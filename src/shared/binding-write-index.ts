@@ -45,6 +45,12 @@ export function bindingWrites(
   return files.flatMap((file) => writeIndex(checker, file).get(binding) ?? []);
 }
 
+/** Whether any identifier write in `files` targets `symbol` (de-aliased). */
+export function bindingIsWritten(checker: ts.TypeChecker, files: readonly ts.SourceFile[], symbol: ts.Symbol): boolean {
+  const binding = deAliasedSymbol(checker, symbol);
+  return binding !== undefined && files.some((file) => writeIndex(checker, file).has(binding));
+}
+
 function writeIndex(checker: ts.TypeChecker, file: ts.SourceFile): WriteIndex {
   let byFile = indexes.get(checker);
   if (!byFile) indexes.set(checker, (byFile = new WeakMap()));

@@ -70,6 +70,13 @@ describe("#7457 the call planner reads function-binding writes from the shared i
     expect(resolvesCall(entry("function g() { let f = 1; f = 2; return f; }"))).toBe(true);
   });
 
+  it.each([
+    ["inside `with`", "with ({} as any) { f = undefined as any; }"],
+    ["by a direct eval", 'eval("f = undefined");'],
+  ])("refuses a binding its file may write where the checker binds no symbol: %s (#7507)", (_route, body) => {
+    expect(resolvesCall(entry(body))).toBe(false);
+  });
+
   it("refuses an imported function whose exporting module writes it", () => {
     const files = {
       "/repo/lib.ts": "export function f(): number { return 1; }\nexport function reset() { (f as any) = undefined; }",

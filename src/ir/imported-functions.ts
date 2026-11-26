@@ -8,7 +8,8 @@
 // another.
 
 import { ts } from "../ts-api.js";
-import { bindingWrites, deAliasedSymbol } from "../shared/binding-write-index.js";
+import { bindingIsWritten, deAliasedSymbol } from "../shared/binding-write-index.js";
+import { hasDynamicScope } from "../shared/binding-writes.js";
 import type { IrSourceId, IrUnitId } from "./identity.js";
 import {
   IrPlanningIdentityInvariantError,
@@ -349,8 +350,14 @@ export function makeIrImportedFunctionResolver(
   const targetForSymbol = (symbol: ts.Symbol | undefined): ResolvedTarget | undefined => {
     const target = deAliasedSymbol(checker, symbol);
     // A written function binding cannot be represented by a cached ref to the original funcIdx. Writes are matched
-    // by symbol, so shadowed locals and same-named declarations in different modules do not poison one another.
-    if (!target || bindingWrites(checker, sourceFiles, target).length > 0) return undefined;
+    // by symbol, so shadowed locals and same-named declarations in different modules do not poison one another. A
+    // `with` or direct `eval` in the declaring file can write it where the checker binds no symbol (#7507).
+    if (
+      !target ||
+      bindingIsWritten(checker, sourceFiles, target) ||
+      (target.declarations ?? []).some((declaration) => hasDynamicScope(declaration.getSourceFile()))
+    )
+      return undefined;
     const declarations = target.declarations ?? [];
     const functions = declarations.filter(ts.isFunctionDeclaration);
     // Declaration merging is still outside this slice, so a single

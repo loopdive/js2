@@ -114,6 +114,11 @@ export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).reflective;
 }
 
+/** (#7455) Whether `Object.prototype` stays the realm's own: nothing patches it and no reflective route reaches it. */
+export function objectPrototypeStaysRealms(sourceFile: ts.SourceFile): boolean {
+  return !sourceMayPatchPrototype(sourceFile, "Object") && !sourceNamesReflectiveRoute(sourceFile);
+}
+
 /** Whether the global object escapes, so a global property may be written under a computed name. */
 export function sourceMayWriteGlobalObject(sourceFile: ts.SourceFile): boolean {
   return prototypeUse(sourceFile).globalObjectEscapes;

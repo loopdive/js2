@@ -24,6 +24,7 @@
  * codegen<->ir import edge.
  */
 import { ts } from "../ts-api.js";
+import { nameSpellings } from "./name-spellings.js";
 
 /** What one store writes into its target. */
 type WriteSource =
@@ -515,43 +516,44 @@ export function occurrenceIsWriteTarget(id: ts.Node): boolean {
  * `codegen/class-heritage-check.ts` so the IR asks the same question.
  */
 export function bindingIsUniqueAndNeverWritten(id: ts.Identifier, declaration: ts.Declaration): boolean {
-  const name = id.text;
-  let bindings = 0;
-  let ownBinding = false;
-  let written = false;
-  const visit = (node: ts.Node): void => {
-    if (written) return;
-    if (ts.isWithStatement(node)) {
-      written = true;
-      return;
-    }
-    if (ts.isIdentifier(node)) {
-      if (node.text === "eval") {
-        written = true;
-        return;
-      }
-      if (node.text === name) {
-        const parent: ts.Node | undefined = node.parent;
-        if (parent !== undefined) {
-          const isBindingSite = isBindingSiteName(node);
-          const isPropertyName =
-            (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
-            (ts.isPropertyAssignment(parent) && parent.name === node) ||
-            (ts.isQualifiedName(parent) && parent.right === node);
-          if (isBindingSite) {
-            bindings += 1;
-            if (parent === declaration) ownBinding = true;
-          } else if (!isPropertyName && occurrenceIsWriteTarget(node)) {
-            written = true;
-            return;
-          }
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(id.getSourceFile());
-  return !written && bindings === 1 && ownBinding;
+  const sourceFile = id.getSourceFile();
+  if (hasWithStatement(sourceFile) || nameSpellings(sourceFile, "eval").some(ts.isIdentifier)) return false;
+  return (
+    nameIsBoundOnceAndNeverWritten(sourceFile, id.text) &&
+    bindingSitesOf(sourceFile, id.text)[0]!.parent === declaration
+  );
+}
+
+/** (#7455) The binding sites of `name` in `sourceFile`: each declaration that binds it, in source order. */
+export function bindingSitesOf(sourceFile: ts.SourceFile, name: string): readonly ts.Identifier[] {
+  return nameSpellings(sourceFile, name).filter(
+    (node): node is ts.Identifier => ts.isIdentifier(node) && isBindingSiteName(node),
+  );
+}
+
+/**
+ * (#7455) Whether `name` has exactly one binding site in `sourceFile` and no identifier spelled with it (a member
+ * name aside) is a write target. Routes that write a binding without spelling it (dynamic code, `with`, the global
+ * object) are the caller's question.
+ */
+export function nameIsBoundOnceAndNeverWritten(sourceFile: ts.SourceFile, name: string): boolean {
+  let bindingSites = 0;
+  for (const node of nameSpellings(sourceFile, name)) {
+    if (!ts.isIdentifier(node) || isMemberName(node)) continue;
+    if (isBindingSiteName(node)) bindingSites++;
+    else if (occurrenceIsWriteTarget(node)) return false;
+  }
+  return bindingSites === 1;
+}
+
+/** `p` in `o.p`, `{ p: v }` or `N.p`: a member name, not a reference to a binding. */
+function isMemberName(node: ts.Identifier): boolean {
+  const { parent } = node;
+  return (
+    (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+    (ts.isPropertyAssignment(parent) && parent.name === node) ||
+    (ts.isQualifiedName(parent) && parent.right === node)
+  );
 }
 
 /** `o` where a JS member write on it (`o.p = v`, `o[k] = v`) declares a property, which the checker counts. */

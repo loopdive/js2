@@ -15,12 +15,7 @@
  * escape has to anticipate every spelling of them.
  */
 
-import { bindingIsUniqueAndNeverWritten } from "../shared/binding-writes.js";
-import {
-  sourceMayPatchPrototype,
-  sourceNamesReflectiveRoute,
-  sourceWritesMemberNamed,
-} from "../shared/intrinsic-prototype-writes.js";
+import { objectPrototypeStaysRealms, sourceWritesMemberNamed } from "../shared/intrinsic-prototype-writes.js";
 import { ts } from "../ts-api.js";
 import {
   emptyObjectBinding,
@@ -30,6 +25,7 @@ import {
 } from "./empty-object-literal.js";
 import { isServedUse, type ServedUsePolicy } from "./dynamic-home-uses.js";
 import type { IrLegacyModuleBindingIdentity } from "./module-bindings.js";
+import { scriptVarHoldsItsInitializer, type NamedVariableDeclaration } from "./module-binding-script-var.js";
 import type { OwnPropertyTest } from "./nodes.js";
 import { isOwnPropertyTest, OWN_PROPERTY_TESTS } from "./object-statics.js";
 import { OBJECT_PROTOTYPE_KEYS } from "./program/builtin-prototype-keys.js";
@@ -85,13 +81,8 @@ function isScriptVar(decl: ts.VariableDeclaration): boolean {
 const servedByDeclaration = new WeakMap<ts.VariableDeclaration, boolean>();
 
 /**
- * The binding only ever holds the literal's object, `Object.prototype` is the
- * realm's own, and every reference is served:
- *   - declared once and never written in any spelling, with no `eval` or
- *     `with` (`bindingIsUniqueAndNeverWritten`), and no member of its name
- *     stored or defined (`this.o = v` writes a script `var`);
- *   - no patch of `Object.prototype` and no reflective route to a prototype
- *     (`Object.setPrototypeOf(o, …)`, `__proto__`, `Reflect`).
+ * The binding only ever holds the literal's object (`scriptVarHoldsItsInitializer`), `Object.prototype` is the
+ * realm's own (`objectPrototypeStaysRealms`), and every reference is served.
  */
 function everyUseIsServed(
   decl: ts.VariableDeclaration,
@@ -100,15 +91,12 @@ function everyUseIsServed(
 ): boolean {
   let served = servedByDeclaration.get(decl);
   if (served === undefined) {
-    const name = decl.name as ts.Identifier;
     const file = decl.getSourceFile();
     const binding = emptyObjectBinding(value, file);
     const policy = openObjectPolicy(query);
     served =
-      bindingIsUniqueAndNeverWritten(name, decl) &&
-      !sourceWritesMemberNamed(file, name.text) &&
-      !sourceMayPatchPrototype(file, "Object") &&
-      !sourceNamesReflectiveRoute(file) &&
+      scriptVarHoldsItsInitializer(decl as NamedVariableDeclaration) &&
+      objectPrototypeStaysRealms(file) &&
       binding !== undefined &&
       binding.references.every((reference) => isServedUse(reference, policy));
     servedByDeclaration.set(decl, served);

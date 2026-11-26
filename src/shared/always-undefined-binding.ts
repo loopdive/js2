@@ -16,8 +16,8 @@
  * it cannot fall through to an undeclared global.
  */
 import { GLOBAL_VALUE_NAMES } from "../checker/inhouse-globals.js";
-import { forEachChild, ts } from "../ts-api.js";
-import { isBindingSiteName, stripParens } from "./binding-writes.js";
+import { ts } from "../ts-api.js";
+import { bindingSitesOf, stripParens } from "./binding-writes.js";
 import { sourceMayWriteBindingUnseen, sourceMayWriteGlobalObject } from "./intrinsic-prototype-writes.js";
 
 /** `function () {}()`: a call with no arguments of a function expression with no parameters and an empty body. */
@@ -78,18 +78,12 @@ export function isAlwaysUndefinedVar(identifier: ts.Identifier): boolean {
 function provingScopes(sourceFile: ts.SourceFile, name: string): ReadonlySet<ts.Node> | undefined {
   if (sourceMayWriteBindingUnseen(sourceFile, name)) return undefined;
   const scopes = new Set<ts.Node>();
-  let declined = false;
-  const visit = (node: ts.Node): void => {
-    if (declined) return;
-    if (ts.isIdentifier(node) && node.text === name && isBindingSiteName(node)) {
-      const scope = undefinedVarScope(node.parent);
-      if (scope === undefined) declined = true;
-      else scopes.add(scope);
-    }
-    forEachChild(node, visit);
-  };
-  visit(sourceFile);
-  if (declined || scopes.size === 0) return undefined;
+  for (const site of bindingSitesOf(sourceFile, name)) {
+    const scope = undefinedVarScope(site.parent);
+    if (scope === undefined) return undefined;
+    scopes.add(scope);
+  }
+  if (scopes.size === 0) return undefined;
   const scriptLevel = scopes.has(sourceFile);
   if (
     scriptLevel &&

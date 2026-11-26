@@ -20,10 +20,17 @@
  * `with` / direct `eval`.
  */
 import { ts } from "../ts-api.js";
-import { hasDynamicScope, outermostParenthesized, type IdentifierWrite } from "../shared/binding-writes.js";
+import {
+  hasDynamicScope,
+  nameIsBoundOnceAndNeverWritten,
+  outermostParenthesized,
+  type IdentifierWrite,
+} from "../shared/binding-writes.js";
+import { nameSpellings } from "../shared/name-spellings.js";
 import { bindingWrites } from "../shared/binding-write-index.js";
 import {
   isValueReference,
+  sourceMayWriteBindingUnseen,
   sourceMayWriteGlobalObject,
   sourceRunsDynamicCode,
 } from "../shared/intrinsic-prototype-writes.js";
@@ -125,11 +132,30 @@ export function scriptVarReadsFollowInitializer(
     // An unresolved name (inside `with`, the checker binds none) may be this binding.
     return symbol === binding || symbol === undefined;
   };
-  return spellingsOf(sourceFile, name.text).every((node) => {
+  return nameSpellings(sourceFile, name.text).every((node) => {
     if (!ts.isIdentifier(node) || !isRead(node)) return true;
     const fn = ts.findAncestor(node.parent, isHoistedFunction);
     return fn ? !callableBefore(fn, statementEnd) : node.pos >= statementEnd;
   });
+}
+
+/**
+ * (#7455) Whether the script var `declaration` holds its initializer's value throughout, on the ordinary pipeline:
+ * its name has one binding site in the file, no identifier spelled with it is a write target, and no route writes it
+ * unseen (dynamic code, `with` or another reflective route, a member write of the name, the global object escaping).
+ * A second binding site is what refuses the writes the checker binds to another declaration: a parameter
+ * initializer writing a body `var` (§10.2.11), an Annex B block function (§B.3.3), a catch parameter re-declared by
+ * `var` (§B.3.5). With one binding site every spelling is this binding or sits in a refused `with`, so the test is
+ * name-based and needs no checker; the selector that asks it has none.
+ */
+export function scriptVarHoldsItsInitializer(declaration: NamedVariableDeclaration): boolean {
+  const sourceFile = declaration.getSourceFile();
+  const { text } = declaration.name;
+  return (
+    !sourceMayWriteBindingUnseen(sourceFile, text) &&
+    !sourceMayWriteGlobalObject(sourceFile) &&
+    nameIsBoundOnceAndNeverWritten(sourceFile, text)
+  );
 }
 
 /**
@@ -151,30 +177,9 @@ function callableBefore(fn: ts.FunctionDeclaration, statementEnd: number): boole
   const sourceFile = fn.getSourceFile();
   // Nameless only as a module's `export default function () {}`, which an importer in a cycle runs first.
   if (fn.name === undefined || sourceMayWriteGlobalObject(sourceFile)) return true;
-  return spellingsOf(sourceFile, fn.name.text).some(
+  return nameSpellings(sourceFile, fn.name.text).some(
     (node) => !isDescendantOf(node, fn) && !placedAfter(node, statementEnd, isHoistedFunction),
   );
-}
-
-const spellingIndexCache = new WeakMap<ts.SourceFile, ReadonlyMap<string, readonly ts.Node[]>>();
-
-/** Every identifier and string literal of `sourceFile` spelled `text`, in source order; the file is indexed once. */
-function spellingsOf(sourceFile: ts.SourceFile, text: string): readonly ts.Node[] {
-  let index = spellingIndexCache.get(sourceFile);
-  if (index === undefined) {
-    const built = new Map<string, ts.Node[]>();
-    const visit = (node: ts.Node): void => {
-      if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
-        const found = built.get(node.text);
-        if (found) found.push(node);
-        else built.set(node.text, [node]);
-      }
-      ts.forEachChild(node, visit);
-    };
-    ts.forEachChild(sourceFile, visit);
-    spellingIndexCache.set(sourceFile, (index = built));
-  }
-  return index.get(text) ?? [];
 }
 
 /**

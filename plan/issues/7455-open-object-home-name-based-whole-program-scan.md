@@ -1,9 +1,10 @@
 ---
 id: 7455
 title: "Ordinary pipeline: `everyUseIsServed` is a third name-based whole-program scan of script-binding writes"
-status: in-progress
+status: done
 created: 2026-11-23
-updated: 2026-11-23
+updated: 2026-11-26
+completed: 2026-11-26
 priority: medium
 horizon: s
 goal: core-semantics
@@ -20,7 +21,11 @@ related: [7354]
 ## Acceptance criteria
 
 - The two questions are separate predicates.
-- The binding-write question uses the one writes query in `src/ir/module-binding-script-var.ts`.
+- The binding-write question uses the one per-file spelling index (`src/shared/name-spellings.ts`) plus the shared
+  route predicates. Plan rev 3 replaced "the one writes query": the selector holds no checker.
+- The "one binding site, no write" test exists once (`nameIsBoundOnceAndNeverWritten` in
+  `src/shared/binding-writes.ts`). It is shared by the open-object home, `bindingIsUniqueAndNeverWritten` and its
+  codegen callers, and `always-undefined-binding`.
 - Ordinary-pipeline output is byte-identical on the equivalence corpus, or every difference is a fix.
 
 ## Implementation Plan (covers #7455 and #7457; rev 2, 2026-11-26, main 41f0654e8c)
@@ -192,3 +197,69 @@ After #7354 H2 the Prepared path's soundness depends on the two agreeing (#7457)
 - The differential found 0 disagreements in 24,949 checks over 1,160 function declarations.
 - Output stays byte-identical to PR 1: the 7,182 equivalence compiles and the 848 o411 and playground rows.
 - The var-merge case is #7480; see #7457's issue file.
+
+## Plan rev 3 (2026-11-26): PR 3 scope and a checker-free binding predicate
+
+Two findings while starting PR 3 change the approved plan. The lead approved both changes.
+
+1. **The selector is checker-free.** `everyUseIsServed` runs inside `src/ir/select.ts`, which by design holds no
+   checker. Checker answers arrive as `IrSelectionOptions`, as `resolveHostGlobal` does. `DynamicHomeQuery` has
+   no checker. The module-binding resolver's `mutable` is syntactic (not `const`), so it does not answer "written".
+   The rev 2 predicate `scriptVarHoldsItsInitializer(checker, decl)` cannot be called from there.
+
+   **Change.** The binding predicate is name-based, with no checker:
+   `scriptVarHoldsItsInitializer(declaration)` in `module-binding-script-var.ts`. Its argument is the rev 2
+   one-binding-site rule itself. With exactly one binding site of the name in the file, every identifier spelled
+   with the name either is that binding or sits inside a `with`, and `with` is refused. So the name-based write
+   test is exact. It is:
+   - one walk shared per file: the module's existing spelling index (`spellingsOf`);
+   - `isBindingSiteName` counts binding sites, which must total 1;
+   - `occurrenceIsWriteTarget` finds writes; any write refuses;
+   - member names are skipped (`o.p`, `{ p: v }`, `N.p`);
+   - the routes are refused through the existing shared predicates: `sourceMayWriteBindingUnseen` (dynamic
+     code, `with` and other reflective routes, a member write of the name) and `sourceMayWriteGlobalObject`.
+
+   The realm predicate is unchanged: `objectPrototypeStaysRealms(file)` in `intrinsic-prototype-writes.ts`.
+
+   **Changed criterion.** "The binding-write question uses the one writes query" becomes: it uses the per-file
+   spelling index plus the shared route predicates. The IR use of `bindingIsUniqueAndNeverWritten` goes, and with
+   it its whole-file walk per carrier declaration. The selector stays checker-free. `bindingIsUniqueAndNeverWritten`
+   keeps its 6 legacy codegen callers.
+
+2. **The scope widening is postponed (PR 4, later).** It has zero Prepared yield, since the Prepared path
+   compiles one script. Only `compileMulti` / `compileProject` programs with several scripts need it, so
+   building it now would be speculative.
+
+   When it comes, the lead prefers threading the program's script files explicitly through the callers (option
+   a) over a registry keyed by checker, which is hidden global state. Its kill tests are PRV-7455's two cases: a
+   write in another script, and a `function o(){}` in another script.
+
+   PR 3 is therefore the predicate split only, with:
+   - the measured admission diff;
+   - the route kill tests;
+   - the Prepared census yield.
+
+## PR 3 measured (2026-11-26, branch `claude/7455-open-object-predicates`; completes #7455)
+
+- **Admission diff.** A temporary probe compared the pre-fold formula with the new predicates for every
+  open-object carrier the selector saw. Over the shared 411-row sample, the playground and the equivalence
+  corpus, 1 carrier changed:
+  - `var obj = {}` in `test/built-ins/Object/defineProperties/15.2.3.7-5-b-84.js` went from admitted to
+    refused;
+  - the cause is the global object escaping as a value (`prop: this`), which allows an unspelled write of
+    `obj`;
+  - it is a conservative fix: the old test missed this route;
+  - that file's output is unchanged in both pipelines.
+- **Byte identity vs PR 2.**
+  - Equivalence corpus: all 7,182 distinct compiles are identical. An apparent 2-key difference was an
+    artifact of compiling the same key twice with different options. Base, PR 1, PR 2 and PR 3 all give the
+    same pair.
+  - Shared sample, Prepared path: all 411 rows are identical (no Prepared yield change).
+  - Shared sample, ordinary pipeline: 8 rows change, every one in a file with `with` or direct `eval`. These
+    are #7507's intended fix.
+- **The fold.** The test "one binding site and no write" now exists once:
+  - `nameIsBoundOnceAndNeverWritten` in `src/shared/binding-writes.ts`, over the per-file spelling index in
+    `src/shared/name-spellings.ts`;
+  - it is shared by `scriptVarHoldsItsInitializer`, `bindingIsUniqueAndNeverWritten` (its 6 codegen callers
+    keep its answers) and `always-undefined-binding` (`bindingSitesOf`).
+- **Scope widening.** Moved to #7538.
