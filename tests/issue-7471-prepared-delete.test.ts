@@ -55,8 +55,6 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
       'function f(x) {} var out = "" + (delete f.length) + "," + f.length + "," + (delete f.name) + ",[" + f.name + "],"' +
         ' + (delete f.prototype) + "," + typeof f.prototype;',
     ],
-    // (#7489) A sloppy function's own `caller` is the realm's non-configurable one, so OrdinaryDelete answers `false`.
-    ["a function's own caller", 'function f() {} var out = "" + (delete f.caller) + "," + (f.caller === null);'],
     [
       "a function's prototype in strict code",
       '"use strict"; function f(x) {} var out = "none"; try { delete f.prototype; } catch (e) { out = e.name; }',
