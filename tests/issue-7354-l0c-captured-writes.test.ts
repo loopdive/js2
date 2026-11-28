@@ -84,6 +84,16 @@ describe("#7354 L0c — closures and functions that write outer bindings", () =>
     );
   });
 
+  // A `var` holding an object literal that closures only read as `o.k` shares their cell like any other captured var.
+  it("reads a member of a captured var's object literal in a closure, a declaration and the owner", async () => {
+    await agrees(
+      'function m() { var o = { y: 5 }; var f = function () { return o.y + 1; }; return "" + f(); }\n' +
+        "function d() { var o = { y: 5 }; function f() { return o.y; } return f() + o.y; }\n" +
+        'function e() { var f = function () { return o.y; }; var r; try { r = f(); } catch (x) { r = "T"; } var o = { y: 2 }; return r + f(); }\n' +
+        'var out = m() + "," + d() + "," + e();',
+    );
+  });
+
   it("ends at the run-time abort where a closure writes a loop head's let", async () => {
     await abortsAtRunTime(
       'function t() { var r = ""; for (let i = 0; i < 3; i++) { var f = function () { i++; }; f(); r += i; } return r; }\nvar out = t();',

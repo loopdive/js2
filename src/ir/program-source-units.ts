@@ -171,7 +171,7 @@ function lowerUnitOnce(
   if (!ts.isFunctionDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
   const sourceRoots = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : declaration;
-  Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts.carries));
+  Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
     booleanReturnBoundary: sourceBooleanAnyResult(input.checker, declaration) ? declaration : undefined,
@@ -251,7 +251,7 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
 function prepareSourceBuiltinResolvers(
   input: SourceUnitLowering["input"],
   roots: ts.FunctionDeclaration | readonly ts.Statement[],
-  carries: (expression: ts.Expression) => boolean,
+  provenance: Pick<ProgramDynamicContracts, "carries" | "localNeedsDynamicCarrier">,
 ) {
   return {
     ...prepareConversionResolvers(
@@ -260,7 +260,13 @@ function prepareSourceBuiltinResolvers(
       roots,
       pristineBuiltinGlobal(input.checker, input.sourceFiles),
     ),
-    ...prepareOrdinaryObjectAccessResolver(input.checker, input.sourceFiles, roots, carries),
+    ...prepareOrdinaryObjectAccessResolver(
+      input.checker,
+      input.sourceFiles,
+      roots,
+      provenance.carries,
+      provenance.localNeedsDynamicCarrier,
+    ),
     ...(input.policy.target === "standalone" && input.policy.backend === "wasmgc"
       ? {
           ...prepareObjectCreateResolver(input.checker, input.sourceFiles, roots),
