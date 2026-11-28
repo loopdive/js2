@@ -75,8 +75,8 @@ describe("#7354 U — a function never entered: node's answer", () => {
       `function G(){ this.r = ${UNLOWERABLE}; } function t(v){ return v instanceof G; } var out = String(t({}));`,
     ],
     [
-      "a legalization refusal (loose equality on a dynamic value)",
-      "function g(v){ return v == v; } var out = typeof g;",
+      "a legalization refusal (a computed-key delete on a dynamic value)",
+      "function g(v){ return delete v[v]; } var out = typeof g;",
     ],
     [
       "strict code",
@@ -158,10 +158,10 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
       "<module-init>__closure_0",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
-    ["a legalization refusal", "function g(v){ return v == v; } g(1);", "g"],
+    ["a legalization refusal", "function g(v){ return delete v[v]; } g(1);", "g"],
     [
       "each of two aborted functions in its own body",
-      `function a(){ return ${UNLOWERABLE}; } function b(v){ return v == v; } try { b(1); } catch (e) {} a();`,
+      `function a(){ return ${UNLOWERABLE}; } function b(v){ return delete v[v]; } try { b(1); } catch (e) {} a();`,
       "b",
     ],
     [

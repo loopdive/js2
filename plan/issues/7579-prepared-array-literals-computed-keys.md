@@ -225,3 +225,7 @@ Composed in the merge of `claude/7352-arrays-a`, not part of this slice's review
   `dynamic-value-chains.ts`, the comment of `carrierKindOf`), no logic. On main `[1] + ""` and `[] == 0` at script
   level now compile and stop at the run-time abort of an array's ToPrimitive, so their two rows in
   `tests/issue-7579-array-literals.test.ts` moved from "refuses" to "aborts".
+  The "legalization refusal" stand-in of `tests/issue-7354-u-abort-bodies.test.ts` is a computed-key `delete` now:
+  main lowers `v == v`.
+- Fourth merge (main with #7663, tests only): in `tests/issue-7354-f0-dead-top-level-bindings.test.ts` main's removal of
+  the two `-` rows and this slice's spread row for `+` of an array both stand.
