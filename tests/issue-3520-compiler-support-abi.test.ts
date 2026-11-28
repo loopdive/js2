@@ -25,7 +25,7 @@ import {
 import { emitBinary } from "../src/emit/binary.js";
 import { compile } from "../src/index.js";
 import { irSupportFuncRef } from "../src/ir/callable-bindings.js";
-import { MATH_LIBRARY } from "../src/stdlib/math/index.js";
+import { SELF_HOSTED_MATH } from "../src/stdlib/math.js";
 
 // Register the expression/statement delegates used by generateModule.
 import "../src/codegen/expressions.js";
@@ -218,8 +218,8 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
   });
 
   it("keys stdlib Math helpers by a closed constant table, not by what a module emits", () => {
-    // Closed: every library function the emitter can produce is on it.
-    for (const builtin of MATH_LIBRARY) {
+    // Closed: every self-hosted builtin the emitter can produce is on it.
+    for (const builtin of SELF_HOSTED_MATH.values()) {
       expect(STDLIB_MATH_ABI_NAMES, builtin.name).toContain(builtin.name);
     }
     for (const name of ["Math_random", "Math_atan", "Math_atan2", "Math_pow", "__math_reduce_trig"]) {
