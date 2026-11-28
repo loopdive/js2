@@ -3,7 +3,7 @@
  * #3141 — self-hosted stdlib driver (pilot: Math helpers).
  *
  * Compiles a builtin written as ORDINARY TypeScript source (see
- * `src/stdlib/math.ts`) through the compiler's OWN pipeline —
+ * `src/stdlib/math/`) through the compiler's OWN pipeline —
  * `lowerFunctionAstToIr` (front-end) → IR hygiene passes →
  * `lowerIrFunctionToWasm` (BackendEmitter) — and registers the result as
  * a defined function, exactly where the hand-emitted `Instr[]` bodies
@@ -30,7 +30,7 @@
  * Scope guard: the pilot's builtins are pure-f64 leaf math. Their IR
  * must never reference globals, objects, closures, or vecs — the resolver
  * below throws on all of those, which turns any accidental dialect growth
- * in `src/stdlib/math.ts` into a loud compile error instead of a miscompile.
+ * in `src/stdlib/math/` into a loud compile error instead of a miscompile.
  * (#3256 widened the STRING arms — resolveString + the emitString* hooks +
  * makeResolver's name-fallback in resolveFunc — for the Tier-1 string
  * family; they are native-strings-mode-only and fail loudly elsewhere.)
@@ -90,7 +90,7 @@ import type { Instr, ValType } from "../ir/types.js";
 import { ensureNativeCharCodeAtHelper, NATIVE_CHARCODEAT_FN } from "./char-code-at-helpers.js";
 import { ensureVecElemSet, ensureVecElemSetForElement, VEC_ELEM_SET_PREFIX } from "./vec-elem-set.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../ir/lower.js";
-import type { StdlibMathBuiltin } from "../stdlib/math.js";
+import type { MathSourceFunction } from "../stdlib/math/index.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, nativeStrHelperHandle, pushDefinedFunc } from "./func-space.js";
@@ -329,30 +329,23 @@ export function buildSelfHostedIr(def: SelfHostedFuncDef, unitId: IrUnitId, from
   return materializeSelfHostedIr(template, unitId);
 }
 
+const f64Params = (arity: number): IrType[] => Array.from({ length: arity }, () => F64);
+
 /**
- * Build the generalized `SelfHostedFuncDef` for a math-pilot builtin.
- * Sibling math helpers are all unary `(f64) -> f64`; the f64 param/return
- * overrides agree with the sources' `: number` annotations (enforced by
- * from-ast's `resolveIrType`), so lowering through the generalized builder
- * yields IR identical to the pilot's un-overridden path. Context-free, so
- * `memoKey` is set to the builtin name.
+ * The typed def of a Math library source function. Every library function is
+ * `(f64, ...) -> f64`, so the def carries no context-relative type and its IR
+ * is memoized under the function name.
  */
-function mathBuiltinDef(builtin: StdlibMathBuiltin): SelfHostedFuncDef {
-  const calleeTypes = new Map<string, { params: readonly IrType[]; returnType: IrType | null }>();
-  for (const callee of builtin.callees) {
-    calleeTypes.set(callee, { params: [F64], returnType: F64 });
-  }
-  // Arity 1 (default) or 2 (`atan2(y, x)`, `pow(base, exp)`) — every param is
-  // f64 either way, matching the sources' `: number` annotations. Context-free,
-  // so memoize.
-  const paramTypes: IrType[] = builtin.arity === 2 ? [F64, F64] : [F64];
+function mathLibraryDef(fn: MathSourceFunction): SelfHostedFuncDef {
   return {
-    name: builtin.name,
-    source: builtin.source,
-    paramTypes,
+    name: fn.name,
+    source: fn.source,
+    paramTypes: f64Params(fn.arity),
     returnType: F64,
-    calleeTypes,
-    memoKey: builtin.name,
+    calleeTypes: new Map(
+      fn.callees.map((callee) => [callee.name, { params: f64Params(callee.arity), returnType: F64 }]),
+    ),
+    memoKey: fn.name,
   };
 }
 
@@ -604,18 +597,10 @@ function lowerAndRegister(ctx: CodegenContext, name: string, ir: IrFunction): nu
 }
 
 /**
- * Lower a self-hosted math builtin against the live context and register
- * it as a defined function under `builtin.name`. Mirrors the hand path's
- * `addMathFunc` registration discipline (stable-regime mint + push,
- * funcMap entry) so call sites cannot tell the difference.
- *
- * Precondition: every name in `builtin.callees` is already registered in
- * `ctx.funcMap` (emitInlineMathFunctions emits Phase-1 cores first).
- *
- * Thin adapter over the generalized `emitSelfHostedFunc` — the math pilot
- * and scale-up families share one emit path (the def carries a `memoKey`
- * so the context-free math IR is still process-cached).
+ * Lower a Math library source function against the live context and register
+ * it under its name. Its callees must already be registered, which emitting
+ * in library order guarantees.
  */
-export function emitSelfHostedMathFunc(ctx: CodegenContext, builtin: StdlibMathBuiltin): number {
-  return emitSelfHostedFunc(ctx, mathBuiltinDef(builtin));
+export function emitSelfHostedMathFunc(ctx: CodegenContext, fn: MathSourceFunction): number {
+  return emitSelfHostedFunc(ctx, mathLibraryDef(fn));
 }
