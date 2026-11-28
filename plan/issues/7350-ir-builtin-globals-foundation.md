@@ -2482,3 +2482,27 @@ carriers in sorted order (134 files). The list is `.tmp/ord-files.txt`.
 | power-of-2 floor set to 0 | 1e-15 and 5e-324 in radix 2 (2) |
 | a non-constant radix read as 10 | `"16"`, a variable radix, the valueOf radix, the throwing valueOf (4) |
 | RangeError reserved always | "a program that raises none has no RangeError constructor" (1) |
+
+## Handover — S5 lane stops here (2026-11-28, budget stop)
+
+**Landed:**
+- #7628 in PR #7573.
+- B3e, plus the #7638 docs and the parked B3b-2 plan, in PR #7598 (merged 2026-11-28; final head `1d8cbb3d3e`).
+- Census on 330caff2a8 for B3e: carriers 819 → 859 (+40 radix rows), o411 118 → 118. Byte gates were identical: 804, 60 and 360.
+
+**Not started, by the budget stop:**
+- B3c.
+- #7503, which is the precondition for #7609 slices B and C.
+
+**Parked:**
+- B3b-2 (a primitive's [[Set]] through a held wrapper prototype). Yield is 0 on 330caff2a8; the plan is kept above.
+
+**Follow-ups that B3e filed:**
+- #7653, the radix formatter's shortest round-trip and the integers above 2^53 − 1. Its fix removes the B3e guard, and it needs the owner's OK because it changes gc bytes.
+- #7654, folding the number-format feature literal.
+- #7655, shared legalization helper units.
+
+**Notes for the next owner:**
+- **The "outside a source program" gap.** `LegalizationProgram.numberFormatRadix` is optional, and the only thing that reaches its gap is a program built by hand with the formatter removed. `legalizeDynamicValues`' default program holds no wrappers, so it never reaches the gap. When the default program can carry the formatter's ref, make the field required and drop the gap and its test (RV-PR7598, non-blocking).
+- **#7664, a possible #7562 regression.** On standalone, `arguments.length` fails in physical setup (`js.closure.arguments-length` cannot be materialized) instead of being refused at select. PR #7598 re-pinned the `tests/issue-7354-p-parameter-contracts` row to that message, so a fix updates that pin.
+- **Leftover worktrees.** `.claude/worktrees/7350-b1`, `-b1b` (58 uncommitted changes), `-b2a` and `-b2b` sit on branches that are not merged into main. They were left in place, not removed.
