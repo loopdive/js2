@@ -197,6 +197,9 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
       `Object.defineProperty(Object, "getOwnPropertyDescriptor", { value: function () { return "g"; } });
 var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     ],
+    // (#7574 r2) A static's ToString is Function.prototype's, its source text, never the root's tag.
+    ["ToString of a static held as a value", "var c = Object.create;\nvar out = String(c);"],
+    ["a static held as a value concatenated", 'var c = Object.create;\nvar out = "" + c;'],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
   it.each([
