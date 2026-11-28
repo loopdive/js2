@@ -1,11 +1,10 @@
 // #7566 — the Math library agrees with the running node.
 //
-// One accuracy test for the library, parameterised by subject: a member joins
-// in the change that ports it to `src/stdlib/math/`. The expectation is always
-// the running node on a generated input set; nothing is stored. Every subject
-// also runs a deliberately wrong twin (its result scaled by two ulp), which
-// must be reported as disagreeing, so each comparison is known to be able to
-// fail.
+// One accuracy test, parameterised by subject: a member joins in the change
+// that ports it to `src/stdlib/math/`. The expectation is always the running
+// node on a generated input set; nothing is stored. Every subject also runs a
+// wrong twin (its result scaled by two ulp), which must be reported as
+// disagreeing, so each comparison is known to be able to fail.
 //
 // `pow` (#7665) is compared by two rules, because node's own `pow` changed:
 // V8's algorithm up to node 22, the platform's `pow` afterwards. Where every
@@ -184,11 +183,8 @@ function binaryExponentOfPowerOfTwo(x: number): number | undefined {
   return fractionIsZero && field !== 0 && field !== 0x7ff ? field - 1023 : undefined;
 }
 
-/**
- * Whether x ** y is fixed by the specification's special-value table or is
- * exactly representable, so that any `pow` with an error below one ulp returns
- * the same double.
- */
+// Whether x ** y is fixed by the specification's special-value table or is exactly
+// representable, so that any `pow` with an error below one ulp returns the same double.
 function everyPowAgrees([x, y]: Pair): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y) || x === 0 || y === 0 || Math.abs(x) === 1) return true;
   if (!Number.isInteger(y)) return x < 0;
