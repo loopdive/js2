@@ -9,6 +9,7 @@
 
 import { ts } from "../ts-api.js";
 import { isAnonymousFunctionDefinition } from "../shared/named-evaluation.js";
+import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 import { builtinSubclassReceiverType } from "./builtin-subclass-receiver.js"; // (#6651 C5) inherited builtin members
 import { memberReceiverStaticType, receiverStaticJsType } from "./declarations/heterogeneous-scalar-var-widening.js"; // (#4495)
 import { carrierNameForAccess } from "./carrier-name-fallback.js"; // (#5187)
@@ -3407,15 +3408,6 @@ function tryEmitRealmGlobalModuleGlobalElementRead(
  * nested re-export chains, and mutable exports continue through the ordinary
  * runtime lane.
  */
-function isAmbientDeclarationContext(node: ts.Node): boolean {
-  if (node.getSourceFile().isDeclarationFile) return true;
-  for (let current: ts.Node | undefined = node; current; current = current.parent) {
-    const modifiers = ts.canHaveModifiers(current) ? ts.getModifiers(current) : undefined;
-    if (modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword)) return true;
-  }
-  return false;
-}
-
 interface RuntimeNamespaceFunctionValueReceiver {
   /** A module namespace binding projects the source file's direct function exports. */
   readonly sourceModule: boolean;
@@ -3444,7 +3436,7 @@ function runtimeNamespaceFunctionValueReceiver(
       ts.isIdentifier(declaration.name) &&
       declaration.body !== undefined &&
       ts.isModuleBlock(declaration.body) &&
-      !isAmbientDeclarationContext(declaration)
+      !isAmbientDeclaration(declaration)
     ) {
       moduleBlocks.add(declaration.body);
     }
