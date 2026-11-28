@@ -163,9 +163,18 @@ export function undefinedCompareOperandAdmissible(other: OperandFamily): boolean
   return other !== "undefined";
 }
 
+function isConcretePrimitive(family: OperandFamily): boolean {
+  return family === "number" || family === "boolean" || family === "string";
+}
+
+/** Strict equality compares different primitive types without coercion. */
+export function disjointPrimitiveEquality(op: ts.SyntaxKind, left: OperandFamily, right: OperandFamily): boolean {
+  return isStrictEqualityOperator(op) && left !== right && isConcretePrimitive(left) && isConcretePrimitive(right);
+}
+
 /** The dynamic carrier boxes exactly these families (`boxConcreteToDynamic`). */
 export function boxableIntoDynamic(family: OperandFamily): boolean {
-  return family === "number" || family === "boolean" || family === "string" || family === "dynamic";
+  return isConcretePrimitive(family) || family === "dynamic";
 }
 
 /**

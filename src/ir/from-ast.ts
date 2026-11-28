@@ -76,6 +76,7 @@ import { isLogicalAssignmentFunctionTarget } from "./logical-assignment-name-tar
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
+  disjointPrimitiveEquality,
   numericReaderOperandsBoxed,
   booleanReadAsNumber,
   compoundRhsReadsToNumber,
@@ -15138,24 +15139,17 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   const lt = typeOfValue(lhs, cx);
   const rt = typeOfValue(rhs, cx);
 
-  // #2949 S5.2 — dynamic equality: `===`/`!==`/`==`/`!=` where either operand
-  // is a boxed-any carrier. The concrete operand is boxed into the carrier
-  // (refining the box tag from a literal's kind where known), the dyn operand
-  // is left as-is, and `dyn.eq` lowers through the CANONICAL
-  // `__any_strict_eq`/`__any_eq` helpers (D4). Must precede the string-operand
-  // path below (a `dyn === "s"` mixes dynamic + string). The payload-less
-  // STRICT `dyn === null`/`dyn === undefined` cases were already handled by
-  // `tryFoldNullCompare`/`tryLowerUndefinedCompare`'s dynamic arms (cheaper
-  // exact `tag.test`), so they never reach here. A fresh wrapper operand
-  // arrives here as the carrier of its ToPrimitive (`lowerBinaryOperands`).
-  // (#7144) Which operand families each operator lowers is
-  // `binaryOperandsAdmissible` — the same predicate the selector consults
-  // before it claims; the arms below are its producers.
-  const operandsAdmissible = binaryOperandsAdmissible(
-    op,
-    irOperandFamily(lt, expr.left),
-    irOperandFamily(rt, expr.right),
-  );
+  // Both operands have been evaluated before IsStrictlyEqual compares their types.
+  const leftFamily = irOperandFamily(lt, expr.left);
+  const rightFamily = irOperandFamily(rt, expr.right);
+  if (
+    cx.unselected &&
+    cx.resolver?.dynamicCarrierIsExternref?.() &&
+    disjointPrimitiveEquality(op, leftFamily, rightFamily)
+  ) {
+    return cx.builder.emitConst({ kind: "bool", value: op === ts.SyntaxKind.ExclamationEqualsEqualsToken }, IR_BOOL);
+  }
+  const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
   if ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) {
     if (isBigIntUnsafeDynamicOperator(op)) refuseBigIntDynamicOperand(cx, expr.left, expr.right);
     const dynEq = tryLowerDynamicEq(expr, op, lhs, rhs, lt, rt, cx);

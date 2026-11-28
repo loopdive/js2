@@ -1,0 +1,30 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { afterEach, it, vi } from "vitest";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+it("evaluates both operands in order before comparing different primitive types", async () => {
+  await agreesWithNode(
+    `var state = {order:""};
+     function left() { state.order += "l"; return 1; }
+     function right() { state.order += "r"; return true; }
+     var eq = left() === right();
+     var ne = right() !== left();
+     var out = state.order + eq + ne;`,
+    true,
+    runnerOptions(),
+  );
+});
+
+it("propagates a throwing operand before deciding strict equality", async () => {
+  await agreesWithNode(
+    `var state = {entered:false};
+     function right() { state.entered = true; if (state.entered) throw 7; return "1"; }
+     var out = "skipped";
+     try { if (1 === right()) out = "equal"; }
+     catch (e) { if (e === 7 && state.entered) out = "caught"; }`,
+    true,
+    runnerOptions(),
+  );
+});
