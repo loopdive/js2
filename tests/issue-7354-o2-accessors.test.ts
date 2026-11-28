@@ -38,6 +38,14 @@ const LOG = "var log = '';";
 describe("#7354 O2 — the getter's receiver", () => {
   it.each([
     [
+      "a getter's property name overlaps a mutated local without capturing it",
+      "function f(n){ var x = n; x += 1; var o = {get x(){ delete this.x; return 2; }}; return o.x + x; } var out = String(f(1));",
+    ],
+    [
+      "a getter uses a lexical value and reads a property named after a different outer binding",
+      "function f(){ var x = function(){ return 7; }; var offset = 1; var o = {x: 2, get other(){ return this.x + offset; }}; return o.other + x(); } var out = String(f());",
+    ],
+    [
       "an inherited getter's `this` is the original object, three links deep too",
       "var a = {}; Object.defineProperty(a, 'x', {get: function(){ return this.tag; }}); var b = Object.create(a);" +
         " var c = Object.create(b); var d = Object.create(c); d.tag = 'd'; c.tag = 'c';" +

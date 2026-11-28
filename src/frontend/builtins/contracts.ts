@@ -3,7 +3,7 @@ import type { IrType } from "../../ir/core/types.js";
 
 /**
  * #3161 — a self-hosted builtin with an explicit typed signature. The
- * generalized shape behind the `StdlibMathBuiltin` pilot descriptor:
+ * generalized shape behind the Math library descriptor (`MathSourceFunction`):
  * positional param types + a typed callee map instead of the pilot's
  * implicit "everything is unary f64".
  *
