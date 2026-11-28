@@ -2066,8 +2066,8 @@ isFinite(x) && ( |x| > 2^53 − 1
   - `Number.prototype.toString(radix) of an integer beyond 2^53 - 1 (#7653)`;
   - `Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)`.
 - With a constant radix (below) the power-of-2 part folds at compile time. A radix that is not a power of 2 leaves
-  `x ≠ floor(x)`, and a power-of-2 radix leaves one threshold compare. Only the shared function (case K3) keeps the
-  5-entry compare chain.
+  `x ≠ floor(x)`, and a power-of-2 radix leaves one threshold compare. The guard runs only for a constant radix:
+  a non-constant one is the named abort (K3).
 - **Measured with `.tmp/b3e-fmt2.mjs`, 14,484 pairs:**
   - the guard passes 3,959 pairs;
   - **0 of them differ from node**;
@@ -2116,13 +2116,14 @@ N=15 TREE=$PWD npx tsx .tmp/b3e-time.mts .tmp/b3e-time-rows.json
   - The constant reaches the call as `coerce.to_externref ← box ← const f64`, and on main `kinds.kindsOf` gives it
     every admitted kind (dumped with `B3E_DUMP=1`), so `toNumber` expands the object and function arms.
   - The constant fold of K1 removes it.
-- **Inline at 8 sites with a dynamic radix is +7.6 KB**, over the 4 KB gate. So the general case is **one shared
-  function per program** (K3, the lead's default).
-  - Its size is **not measured**: the mechanism does not exist yet (acceptance step 2).
-  - Derived from the table, it is about one arm (+912 B, `dyn-1`) once, plus one two-argument call per site.
-- **Inline for a number-only radix** costs +254 B at 1 site and +1,214 B at 8 sites. It is taken only where the
-  branch measures it smaller than the shared function at the same sites (lead's ruling 4). The decision is recorded
-  in the PR with both numbers.
+- **Inline at 8 sites with a dynamic radix is +7.6 KB**, over the 4 KB gate.
+- **Inline for a number-only radix** costs +254 B at 1 site and +1,214 B at 8 sites, which is under the gate.
+- **Decision (delta review at 8b95a342):** a non-constant radix is the named run-time abort (K3). Inline would be
+  allowed for number-only kinds within this budget, and **B3e takes none.** The reasons:
+  - no measured row has a number-only non-constant radix;
+  - on main a constant reaches the call with every kind, so the case is speculative.
+
+  A shared per-program helper unit is #7655.
 
 **Holding `%RangeError%`:**
 
@@ -2145,9 +2146,22 @@ N=15 TREE=$PWD npx tsx .tmp/b3e-time.mts .tmp/b3e-time-rows.json
   - Where the realm holds the Error family (any program that binds a caught value, every test262 harness row), it is
     an ordinary object of `%RangeError.prototype%` (`create(message, selector)`), and `%RangeError%` is pinned:
     +861 / +900 B, measured.
-  - Elsewhere no program code can read a thrown value, so it is the cheap `$Error_struct` with RangeError's builtin
-    tag (-12, `src/codegen/builtin-tags.ts`) and the name `RangeError`, exactly as `__new_TypeError` is there. The
-    host still sees a RangeError.
+  - Elsewhere no program code can read a thrown value, so it is the cheap `$Error_struct`, with RangeError's builtin
+    tag and the name `RangeError`, exactly as `__new_TypeError` is there. The host still sees a RangeError.
+  - **The tag comes from the tag authority, never a literal** (delta A). `BUILTIN_TYPE_TAGS` in
+    `src/codegen/builtin-tags.ts` says TypeError −11 and RangeError −12 (verified). The backend cannot import
+    `src/codegen/` (`allowedEdges`). Today the substrate passes `typeErrorTag: -11` as a literal, and `native-errors.ts`
+    re-asserts that literal.
+  - So the two error tags move into runtime contracts as `NATIVE_ERROR_TAGS` (in `native-realm-catalog.ts`, beside
+    `NATIVE_ERROR_CONSTRUCTORS`). `BUILTIN_TYPE_TAGS`' TypeError and RangeError entries read it, and so do the
+    substrate and `native-errors.ts`. The values are unchanged, so the bytes are identical.
+  - **`__new_RangeError` is reserved only on demand** (delta A). `reserveNativeErrorResources` runs in every
+    substrate (`native-invocation-substrate.ts:182`), and `newTypeError` is always among its functions.
+    - The `create-range-error` use is carried as a plan input, the way the family's `create` dependency is carried:
+      `NativeErrorRequirements.rangeError`, set by the substrate's declaration from the realm requirements' object
+      uses.
+    - Only then are `__new_RangeError`, its reservation key and the "RangeError" literal reserved and filled.
+    - A module with no RangeError use reserves exactly what it does today.
   - Its cost is one constructor body of `__new_TypeError`'s shape plus the literal. **That is not measured.** The
     proxy is that the TypeError path's first throw costs +140 B (`arm` vs `nothrow`, `const-1`).
   - Acceptance measures it on the branch against the gates (> 4 KB or > 10 % compile time). **No grant is requested.**
@@ -2166,16 +2180,15 @@ reads.
 | --- | --- | --- | ---: |
 | K1 | a constant whose ToIntegerOrInfinity is in 2–36 (`undefined` → 10, `10.5` → 10, `16.9` → 16) | radix 10: ToString (`PREPARED_NUMBER_TO_STRING`). Otherwise the folded guard, then the radix body with the constant radix | 36 (`A1_T02`, `A1_T03`, `A2_T01`–`T34`) |
 | K2 | a constant outside 2–36 (`1`, `37`, `0`, `null`, `NaN`, `±Infinity`, `-0`) | the RangeError, with no ToNumber and no formatter | 4 (`A3_T01`–`T04`) |
-| K3 | anything else (a variable, `"16"`, an object with `valueOf`) | a call of the program's shared `__number_to_string_radix(x: f64, radix: carrier) -> string`, which runs steps 2–6 and the guard | 0 |
+| K3 | anything else (a variable, `"16"`, an object with `valueOf`) | the named run-time abort `Number.prototype.toString with a non-constant radix` | 0 |
 
 The constant string `"16"` is K3, not folded. The fold reads numbers, `undefined` and `null` only, because ToNumber
 of a string literal is not this slice's concern.
 
-**K3's mechanism is new.** The legalization maps functions 1:1 today (`legalizeDynamicGlobals`), and units are an
-authenticated inventory (`program-source.ts`, derived units). Acceptance step 2 probes adding one legalization-derived
-unit per program. If that cannot land in this slice, K3 stays a run-time abort by name, `Number.prototype.toString with
-a non-constant radix`. The yield is unchanged (all 40 rows are K1/K2), and the K3 criterion rows become
-`abortsAtRunTime` rows with that reason. They are written either way.
+**K3 is an abort, not a mechanism** (delta B). This slice adds no unit derived from the legalization. A shared
+per-program helper (`(f64, carrier) -> string`, ToNumber inside) has a measured yield of 0 and would have one user,
+so it is #7655 (`plan/issues/7655-shared-legalization-helper-units.md`, backlog). #7655's census counts the other
+users of shared per-program helpers: ToNumber and ToPrimitive cost about 840 B per inline site.
 
 ### The formatter call (PRV-B3e findings 5, 6)
 
@@ -2209,9 +2222,11 @@ there.
 | 3 | `from-ast.ts` `method call .toString(...) on f64 not in slice 4` | **not in B3e** (a typed-number receiver; it refuses with or without a radix; 0 first stops). A recorded refusal row |
 | 4 | `dynamic-realm-calls.ts` `typeError` | `realmError(b, feature, message)`, the one throw tail. `typeError` calls it with `js.object.create-type-error` and is unchanged instruction for instruction (finding 8); `rangeError` calls it with `js.object.create-range-error` |
 | 5 | `src/ir/runtime/ordinary-object-callables.ts` (`create-type-error` row) and `src/ir/runtime/contracts/manifest.ts` (its feature lists) | the `js.object.create-range-error` twin, `[EXTERNAL] → [EXTERNAL]` |
-| 6 | `src/backend/wasmgc/resources/native-errors.ts` `newTypeError` | one parameterised `nativeErrorConstructor(kind)` reserving and filling `__new_TypeError` and `__new_RangeError`. Each delegates to `create(message, selector)` where the family is held, else builds `$Error_struct` with its tag and name. `__new_TypeError`'s body stays byte-identical |
+| 6 | `src/backend/wasmgc/resources/native-errors.ts` `newTypeError` | one parameterised constructor builder used for `__new_TypeError` (always) and `__new_RangeError` (only where `requirements.rangeError`, delta A). Each delegates to `create(message, selector)` where the family is held, else builds `$Error_struct` with its tag (`NATIVE_ERROR_TAGS`) and name. `__new_TypeError`'s body stays byte-identical |
+| 6b | `native-invocation-substrate.ts` (the declaration's `errorRequirements` and reservation keys, `typeErrorTag: -11`) | `rangeError` is carried in `errorRequirements` and adds `:new-RangeError` to the keys only when set. The tags come from `NATIVE_ERROR_TAGS` |
+| 6c | `src/codegen/builtin-tags.ts` TypeError / RangeError | read `NATIVE_ERROR_TAGS` (same values) |
 | 7 | `src/backend/wasmgc/resources/native-source-objects.ts` (the `create-type-error` binding, l207) | `create-range-error` binds `errors.newRangeError` |
-| 8 | `native-realm-requirements.ts` `HELD_FAMILIES`, the Error row | `pinned`: a `create-range-error` use pins `%RangeError%`. That contract is **not** in the row's `contracts`, so it never triggers the family |
+| 8 | `native-realm-requirements.ts` `HELD_FAMILIES`, the Error row | `pinned`: a `create-range-error` use pins `%RangeError%`. That contract is **not** in the row's `contracts`, so it never triggers the family. `%RangeError.prototype%` comes with it **through `heldWith`**: the catalog's NativeError rows (`errorRows` in `native-realm-catalog.ts`) give the constructor and its prototype `heldWith: "%RangeError%"`, and `heldCatalogRows` keeps a row whose `heldWith` is held. No explicit second pin |
 | 9 | `formatter-support.ts`, `runtime-support.ts`, `native-number-format-requirements.ts` | `numberFormatDemand` (above) |
 | 10 | `tests/issue-7561-wrappers.test.ts:200` | the abort row moves to the B3e suite |
 
@@ -2219,7 +2234,7 @@ there.
 
 | module | layer, state | change |
 | --- | --- | --- |
-| `src/ir/program/number-to-string-radix.ts` (**new**) | ir-program | §21.1.3.6 steps 2–6: the K1/K2/K3 classification, the guard, and K3's shared function. One concern. It sits beside `number-to-string-target.ts`, the program's one Number::toString binding, whose naming it follows |
+| `src/ir/program/number-to-string-radix.ts` (**new**) | ir-program | §21.1.3.6 steps 2–6 for a constant radix: the K1/K2/K3 classification and the guard. One concern. It sits beside `number-to-string-target.ts`, the program's one Number::toString binding, whose naming it follows |
 | `src/ir/program/dynamic-builtin-methods.ts` | ir-program, clean | sites 1–2 (net smaller) |
 | `src/ir/program/dynamic-prototype-methods.ts`, `dynamic-value-chains.ts` | ir-program, clean | pass the value, and `toNumber` |
 | `src/ir/program/dynamic-member-access.ts` | ir-program, clean | `boxedConstantOf` (constantKeyOf folded into it) |
@@ -2227,7 +2242,9 @@ there.
 | `src/ir/program/native-realm-requirements.ts` | ir-program, clean | site 8 |
 | `src/ir/program/formatter-support.ts`, `runtime-support.ts`, `native-number-format-requirements.ts` | ir-program, clean | site 9 |
 | `src/ir/runtime/ordinary-object-callables.ts`, `src/ir/runtime/contracts/manifest.ts` | ir-runtime, clean | site 5 |
-| `src/backend/wasmgc/resources/native-errors.ts`, `native-source-objects.ts` | backend-wasmgc, clean | sites 6–7 |
+| `src/backend/wasmgc/resources/native-errors.ts`, `native-source-objects.ts`, `native-invocation-substrate.ts` | backend-wasmgc, clean | sites 6–7 |
+| `src/runtime/contracts/native-realm-catalog.ts` | runtime-contracts | `NATIVE_ERROR_TAGS` |
+| `src/codegen/builtin-tags.ts` | codegen (unmigrated) | site 6c, value-identical |
 
 There is no new import edge. ir-program → ir-runtime and backend-wasmgc → runtime contracts both exist. There is no
 change to `from-ast.ts`, `src/codegen/`, `src/stdlib/` or `src/runtime/wasmgc/`, and the formatter body is untouched
@@ -2258,9 +2275,7 @@ the held-family `pinned` hook; the constant walker.
   | `null`, `NaN`, `0`, `-0`, `±Infinity`, `1`, `37` | RangeError |
   | `10.5` | 10, so ToString |
   | `16.9` | 16 |
-  | `"16"` | K3, 16 |
-  | an object with `valueOf` | K3. `valueOf` is called once, after thisNumberValue |
-  | a `valueOf` that throws | its error, catchable, before any formatting |
+  | `"16"`, a variable, an object with `valueOf` | K3: the named abort, before ToNumber, so no `valueOf` runs |
 
 - **Values.**
   - NaN and ±Infinity are answered in every radix, after the radix is validated (`NaN.toString(1)` throws).
@@ -2279,9 +2294,6 @@ the held-family `pinned` hook; the constant walker.
 Steps first:
 
 1. The option-(a) probe (above). If it is refused, the PR stops for the reviewer. There is no silent switch to (b).
-2. The K3 probe: one legalization-derived unit per program, through the inventory, the ABI and validation. Then
-   measure the shared function at 1 and 8 sites against the inline number-only arm (+254 / +1,214 B above) and record
-   the choice in the PR.
 
 Correctness: every row is in `tests/issue-7350-b3e-number-radix.test.ts`. Each row runs at module level and inside a
 function, and each has a wrong twin that must fail in the same run.
@@ -2293,23 +2305,23 @@ function, and each has a wrong twin that must fail in the same run.
   - **NaN, `Infinity` and `-Infinity` in radix 3 and 36** (finding 1);
   - `0.5` and `-255.5` in radix 2 and 16; `2**-48` in radix 2;
   - **`new Number(0.5).toString(10)` and `.toString(10.5)`**: both `"0.5"`, through ToString, not the radix body;
-  - K3: `"16"`;
-  - **the observable valueOf order**: `var r = {}; r.valueOf = V` (an assignment after the literal, which compiles
-    today), where `V` records its call. It must run once on a Number receiver, after nothing else, and never on a
-    String-object receiver, whose TypeError comes first;
+  - **the observable valueOf order** on a String-object receiver: `var r = {}; r.valueOf = V` (an assignment after
+    the literal, which compiles today), where `V` records its call. The TypeError comes first, and `V` never runs;
   - the shapes of `S15.7.4.2_A1_T02`, `A1_T03`, `A2_T01`, `A2_T16`, `A2_T34` and `A3_T01`–`T04` behind the real
     prelude (`withPrelude`).
 - `throwsAsNode`, and a catch answering `e instanceof RangeError`, `e.name` and `e.message`:
   - radix `1`, `37`, `0`, `null`, `NaN`, `Infinity`, `-Infinity`, `-0`;
   - `new Number(NaN).toString(1)`;
   - a String object with radix `1` (TypeError, not RangeError);
-  - **a radix whose `valueOf` throws** (that error, caught, and the formatter not reached);
   - the K2 throw in a program that binds no caught value (the `$Error_struct` form), seen by the host as a
     RangeError.
 - `abortsAtRunTime(…, reason)`:
   - **radix 2 × `1e-15`**, radix 2 × `5e-324`, radix 3 × `0.5` (the fraction reason);
   - radix 16 × `1e21` (the integer reason);
-  - each with a twin that agrees (radix 2 × `0.5`, radix 16 × `2**53 - 1`).
+  - each with a twin that agrees (radix 2 × `0.5`, radix 16 × `2**53 - 1`);
+  - K3, with the reason `Number.prototype.toString with a non-constant radix`: radix `"16"`, a variable radix, the
+    observable-valueOf radix on a Number receiver (`V` has not run), and a radix whose `valueOf` throws (the abort
+    comes first, so `V` never runs; node throws `V`'s error, recorded as the K3 difference).
 - The recorded refusals: `(255).toString(16)` and `n.toString()` (site 3).
 
 Byte identity:
@@ -2323,6 +2335,10 @@ Byte identity:
   - an object without a usable conversion method.
 
   Both must be identical. So must `__new_TypeError`'s body, with and without the Error family.
+- **RangeError on demand** (delta A): a program with no RangeError use has no `__new_RangeError` function and no
+  `"RangeError"` literal, and its bytes are identical to the base. It is checked on the 804 corpus (identity) and on
+  one program that has the Error family and one that does not. A K2 program without the family has
+  `__new_RangeError`, and one with the family delegates to `create`.
 - `prove-emit-identity`: 60 / 60. The ordinary pipeline: the 180 files of slice 1, default and standalone, 360 / 360.
 
 Census, base vs head, on carriers and o411:
@@ -2330,16 +2346,16 @@ Census, base vs head, on carriers and o411:
 - 0 rows lost, 0 new crashes, 0 new compile errors;
 - expected +40 carriers, +0 o411.
 
-Size: K1 at most +100 B per site (measured +81 / +763). The RangeError constructor without the family, and K3's
-function, are measured on the branch against the gate, as above.
+Size: K1 at most +100 B per site (measured +81 / +763). The RangeError constructor without the family is measured on
+the branch against the gate, as above.
 
 Code quality:
 
 - §21.1.3.6 lives in one new module with one concern. `wrapperMethodTest` shrinks.
 - One constant walker, one throw tail and one parameterised error constructor.
 - One demand predicate. No `"async.native.number-to-string"` literal is added.
-- No branch for an impossible case: `undefined` is tested only where the radix's kinds include it, and the
-  power-of-2 test folds for constants.
+- No branch for an impossible case. The radix is a constant or the abort, so there is no ToNumber and no
+  run-time radix test, and the power-of-2 test folds.
 - No function over 60 lines. No `func-budget-allow` / `loc-budget-allow`.
 - A fresh-context adversarial review gets the diff and this section. Its verdict goes in the PR body.
 
@@ -2348,15 +2364,14 @@ Code quality:
 Estimates:
 
 - about 150 to 200 source lines net:
-  - the new module ~90 (K1/K2/K3, guard, shared function);
-  - backend twin and fold ~25;
+  - the new module ~70 (K1/K2/K3 and the guard);
+  - backend twin, on-demand reservation and tag constant ~35;
   - demand predicate ~15;
   - constant walker ~10;
   - realmError ~10;
 - about 300 test lines.
 
-The new module stays well under the per-file ceiling. If the K3 mechanism needs more than about 80 lines of
-inventory/ABI work, it becomes its own slice (K3 then aborts by name, above).
+The new module stays well under the per-file ceiling.
 
 ### Recommendation
 
@@ -2368,8 +2383,7 @@ size cost is about 100 B per site, measured.
 
 1. **Option (a)'s acceptance.** Is a primary-unit call of a support ref accepted once the demand scan counts it?
    Step 1 decides.
-2. **K3's derived unit.** This is a new legalization capability. Step 2 decides whether it lands here or K3 stays a
-   named abort.
+2. **K3** is a named abort in this slice. The shared helper is #7655.
 3. **The `$Error_struct` RangeError's bytes** are not measured. The proxy is +140 B. If it measures over the gate,
    the PR stops.
 4. **Typed-number receivers** (site 3) are out of scope, with 0 first stops.
@@ -2390,3 +2404,5 @@ size cost is about 100 B per site, measured.
 | 7 | fixed | Rows added: the observable valueOf order (assignment after the literal), a throwing valueOf, NaN/±Infinity × 3 and 36, radix 2 × 1e-15 / 5e-324, `(0.5).toString(10)` and radix 10.5. The `new Number(2)` substitute is gone |
 | 8 | fixed | `typeError` is pinned by a base-vs-head comparison of the legalized unit and the bytes for three programs, plus `__new_TypeError`'s body |
 | 9 | noted | The named aborts stay. Only their condition changed (findings 1, 2) |
+| delta review at 8b95a342: A | fixed | `__new_RangeError` and its literal are reserved only where a `create-range-error` use exists, carried through `NativeErrorRequirements` and the substrate plan. The tags move to `NATIVE_ERROR_TAGS` (runtime contracts), which `BUILTIN_TYPE_TAGS` reads: TypeError −11 and RangeError −12, verified. `%RangeError.prototype%` comes with the pin through `heldWith`. New criterion: no RangeError use means no `__new_RangeError`, no literal, and identical bytes |
+| delta review at 8b95a342: B | fixed | A non-constant radix is the named run-time abort `Number.prototype.toString with a non-constant radix`. No number-only inline path is taken. Acceptance step 2 and the split clause are dropped. The shared per-program helper is #7655 (filed, backlog), with a census plan for its other users |
