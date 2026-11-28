@@ -1,10 +1,11 @@
 ---
 id: 7560
 title: "Prepared path: `Function.prototype.bind` and `apply`"
-status: in-progress
+status: done
 sprint: current
 created: 2026-11-28
 updated: 2026-11-28
+completed: 2026-11-28
 priority: high
 horizon: l
 feasibility: hard
@@ -103,6 +104,116 @@ never a wrong value, a trap where JS throws, invalid Wasm or an exception out of
 31–34 run and its first stop moves to line 35 (`Math.pow`); programs that never bind or apply byte-identical to the
 base on the Prepared path and on the ordinary pipeline.
 
-## Progress
+## Result (2026-11-28)
 
-(in progress)
+Branch `claude/7560-bind-apply`, base `claude/7557-function-call` 2310984484.
+
+**How `bind` and `apply` sit on the one route.** `dynamicBuiltinCall` (`src/ir/program/dynamic-builtin-call.ts`) is
+still the caller's whole body: it reads the vector's first elements and tests `functionMethodRungs`
+(`src/ir/program/dynamic-function-methods.ts`), then `heldBuiltinRungs`. The new rungs:
+
+- `bind` (`bind`): IsCallable(this), then `js.closure.bind` makes a `$BoundFunction` (a closure-root subtype without a
+  funcref, holding `[target, boundThis, ...boundArgs]`), whose `length` and `name` (`boundLength`, `boundName`) the
+  realm seeds through `js.object.init-function`. To the kernel it is a function object like a source closure: its own
+  bag, Function.prototype above it.
+- a bound function (`boundCall`): no dispatch arm runs it, so its call reaches the caller, which reads its record
+  (`boundFunctionTest`, `js.closure.bound`) and calls the target over the spliced vector.
+- `apply` (`apply`): IsCallable(this) first, then the list by the kinds of `argArray`, then the call. An object's list
+  is `js.closure.argument-list(argArray, ToLength(Get(argArray, "length")))`: one runtime loop
+  (`buildArgumentListDefinition`) that calls the installed caller once per index with a null callee, which the ladder
+  answers as Get(this, ToString(index)) (`listElementTest`). So the loop is Wasm and the algorithm is the program's.
+- `dynamicConstruct` and `dynamicInstanceOf` (`dynamic-function-operations.ts`) abort for a bound function, by the
+  same `boundFunctionTest`, only where the source spells `bind`.
+
+**What works** (each agrees with node in a fresh realm, with a wrong twin that throws;
+`tests/issue-7560-bind.test.ts`, `tests/issue-7560-apply.test.ts`):
+
+- `bind`: the bound `this` and arguments with fewer and more call arguments (`f.bind({ v: 7 }, 1)(2, 3)`); `typeof`,
+  `length` (max(0, target's − bound), from the target's own `length`, also 5.7, "3", NaN, ±Infinity), `name`
+  ("bound f", "bound " for a non-string), identity (`f.bind() !== f.bind()`), `instanceof Function`, no own
+  `prototype`; chains (`b1.bind(…)`); targets: source functions, declarations, closures, held statics
+  (`Object.defineProperty.bind(null)`), held methods, `call` itself (`Function.prototype.call.bind(m)(recv, a)`),
+  `apply`, a realm constructor through an alias (its bound call aborts); a strict target sees the bound `this` as
+  given; a bound function as a
+  method, a getter, a callback, a `valueOf`; `bound.call` / `bound.apply` ignore their `thisArg`; writes to
+  Function.prototype and the root are seen through it; a receiver that is not callable throws a TypeError.
+- `apply`: an absent, `undefined` or `null` list; array-likes with holes, without `length`, with more elements than
+  parameters (`f.apply(o, { length: 7, 0: 1, … })`); the length read once and the elements in order through their
+  getters; ToLength ("abc", `true`, "1", −5, 1.99, an object's `valueOf`); a realm array, a function,
+  Function.prototype, an error and a Number object as the list; an inherited index; a primitive list throws a
+  TypeError; a receiver that is not callable throws before the list is read; held built-ins through `apply`;
+  `call.apply`, `apply.call`, `apply.apply`, `bind.apply`, `apply.bind`.
+- A program-written `bind` or `apply` is the program's (replaced on Function.prototype, an own property, through an
+  alias, as a method of another name, through `defineProperty`): the call goes by identity.
+- Without a source function: a bound built-in, a built-in through `apply`.
+
+**What refuses or aborts** (rows of the two test files, or probes):
+
+| case | outcome |
+| --- | --- |
+| `new` of a bound function; `x instanceof bound` | run-time abort ([[Construct]] / [[HasInstance]] are the target's) |
+| `__join(a, ",")`, `__push(a, v)` (the bound `Array.prototype.join` / `push`) | bind runs; the call reaches the method by identity and aborts at its missing body |
+| more than three arguments after `thisArg` through `call`, also `Function.prototype.call.bind(f)(recv, 1, 2, 3, 4)` | run-time abort, as on the base |
+| a sloppy target or callee given `undefined`, `null` or a primitive as `this` | run-time abort, as on the base |
+| a non-empty String object as `apply`'s list; a list of more than 10,000 elements | run-time abort |
+| an array literal or an `arguments` object as the list | refuses / aborts on this base (no array literal, no `arguments`); nothing here waits for them: the list is read through [[Get]] |
+| ToString of a bound function | run-time abort (as for any function) |
+| `(function () {}).bind()`, `f.bind` on a local typed as a closure; `Function.bind(null)` | refuses (front-end limits of the base) |
+| `new f.bind()` by name | run-time abort, as `new f.call()` on the base (`new` of `bind` / `apply` through an alias throws the TypeError) |
+| a program that names `Symbol` in a function and spells `apply` | refuses (the length's ToPrimitive, `ordinaryToPrimitive`'s rule; no ES5 harness file names `Symbol`) |
+| `bound.caller`, `bound.arguments` | run-time abort |
+
+**Cost.** A program that spells neither `bind` nor `apply` is byte-identical to the base: eight Prepared programs
+(a function and `new Number`, `valueOf`, `new Object`, `new Error`, closures, `f.call(o, 2)`, a held
+`hasOwnProperty` through `call`, the `assert.js` + `sta.js` prelude 93,353 B) have the base's sha256. The ordinary
+pipeline: 60 binaries (30 programs, two targets) identical. The prelude plus propertyHelper's lines 31–34:
+154,270 → 157,714 B (+3,444: the second dispatcher, the splice, the bound type and its two functions, the two
+rungs). Median compile of 3 (load 4): prelude 8.0 s → 7.0 s (same bytes: noise); prelude plus the four lines
+19.5 s → 20.5 s.
+
+**Measured** (base 2310984484 → head).
+
+- propertyHelper.js's lines 31–34 after the prelude, each alone and all four with
+  `__hasOwnProperty(o, "x")` / `__propertyIsEnumerable(o, "x")` asserted: base aborts at `bind`; head runs. The whole
+  file: both stop at line 35 at compile time (`math.pow needs callable provider materialization`), which hides the
+  run-time abort on the base; with `Math.pow(2, 32)` written as its value the base aborts and the head runs the
+  file's whole module-init (185,195 B).
+- The 12 `Object/defineProperty` tests that include the harness: the same first stops on base and head, all at
+  compile time (11 `dyn.publish_argc`, #7562's; 1 `null` under an f64 hint). None reaches `bind` until #7562 is on
+  the base.
+- Probes against node in a fresh realm: 135 (91 right with failing twins, 11 refused, 33 aborted), 0 wrong, 0
+  invalid, 0 exceptions out of `compile()`.
+- test262, base → head: `built-ins/Function/prototype/bind/` (100 files) 0 → 37 pass;
+  `…/apply/` (48 files) 0 → 2 pass; the 87-row sample 21 → 22 pass. No pass lost. Five newly passing files with
+  their last assertion flipped all fail. What still stops the two directories: `eval` (31), `this` outside a
+  method (18), `Function(…)` (9), `$262` (6), `arguments.length` (6).
+- Test files, each alone: `issue-7560-bind` 23, `issue-7560-apply` 16, `issue-7557-function-call` 38,
+  `issue-7354-f1-function-kind` 12, `issue-7354-f1b-function-objects` 9, `issue-7354-p1-method-values` 19,
+  `issue-7354-m-prototype-premise` 13, `issue-7354-t2-typeof-standard-globals` 15, `issue-7580-object-statics` 32,
+  `issue-7352-arrays` 28: all pass. Two #3518 files that pin the catalog's rows
+  (`issue-3518-native-realm-requirements`, 1 row; `issue-3518-native-object-realm-declarations`, all rows on a
+  missing `toLocaleString` literal) fail on rows the earlier slices added; they are not touched here.
+- `src/ir/from-ast.ts` 17,388 lines, unchanged. Source diff: 16 files, +943 / −199. No split.
+- Gates pass on the stack base; the boundaries inventory against the base exits 0. With
+  `LOC_GATE_BASE=origin/main` the LOC and function gates fail only in files this branch does not touch
+  (`src/codegen/*`, `src/ir/select.ts`, `src/ir/from-ast.ts`'s functions): main moved.
+
+**Old tests changed.** #7557's abort row for propertyHelper's line 31 and its two refusal rows for a read of
+`apply` / `bind` are agreements in the new files; F1's and F1b's refusal of a Function.prototype key the realm lacks
+reads `toString`.
+
+**Caught while building.**
+
+- The first plan's one call primitive cost every `call`-spelling program a second dispatcher (plan change above).
+- The realm held a prototype's methods as a group, so a program that only calls would have held `apply` and `bind`
+  too; Function.prototype's are held one by one (`SINGLY_HELD_PROTOTYPE_METHODS`).
+- Reserving the caller's functions after its install moved two function indices in every `call`-spelling program
+  (same size, other bytes); the order of the base is kept.
+- `apply`'s list first aborted for the root and Function.prototype as well (`unlessUnheldOwnKey`); a read of
+  `length` and of indices needs only the String-object guard (`unlessStringObject`).
+- `new` of a bound function would have thrown "not a constructor" and `x instanceof bound` "non-object prototype"
+  (node constructs and tests the target): both abort.
+
+**Not done here.** `call` with more than three arguments (the price is in the plan change); [[Construct]] and
+[[HasInstance]] of a bound function; a member access on a closure-typed local (`(function () {}).bind()`), the
+front end's limit #7557 names.

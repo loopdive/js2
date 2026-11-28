@@ -77,14 +77,13 @@ export interface NativeInvocationRequirements {
    * each with its Wasm signature.
    */
   readonly builtinCaller: boolean;
-  readonly callerCallables: readonly BuiltinCallerCallableUse[];
+  readonly callerCallables: readonly ({ readonly kind: BuiltinCallerCallable } & ReturnType<
+    typeof builtinCallerCallableSignature
+  >)[];
   readonly gaps: readonly { readonly unitId: IrUnitId; readonly detail: string }[];
   /** This owner cannot certify other compiler-created callable producers. */
   readonly completionScope: "selected-source-invocation";
 }
-export type BuiltinCallerCallableUse = { readonly kind: BuiltinCallerCallable } & ReturnType<
-  typeof builtinCallerCallableSignature
->;
 /** (#7557) The caller's arity: the built-in, its `this` and its argument vector. */
 export const BUILTIN_CALLER_ARITY = 3;
 const invocationPacks = issuedPacks<NativeInvocationRequirements>(() =>

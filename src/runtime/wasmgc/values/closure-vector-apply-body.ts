@@ -75,7 +75,7 @@ function argumentState(
  * The vector an apply reads its arguments from: the issued vector carrier (a typed parameter), or (#7560) the built-in
  * caller's argument vector (an externref `$ObjVec`), which a built-in callee is handed back with.
  */
-export type ClosureVectorApplyInput =
+type ClosureVectorApplyInput =
   | { readonly kind: "typed"; readonly vectorTypeIdx: number; readonly arrayTypeIdx: number }
   | { readonly kind: "arguments"; readonly vector: ArgumentVectorLayout };
 
