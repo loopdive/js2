@@ -67,6 +67,7 @@ import {
   isLexicalBindingWrite,
   isNonReferenceName,
   skipOuterExpressions,
+  stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
 import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
@@ -6565,18 +6566,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
 function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerObjectLiteral(expr, cx, hint));
-  // #4471 — an empty literal is admitted only when the selector proved it
-  // INERT (`empty-object-literal.ts`), and lowers to a zero-field
-  // `object.new`. The property loop below is already a no-op at zero
-  // properties, so the empty case needs no arm of its own: it falls through to
-  // `emitObjectNew({ fields: [] }, [])`, which the WasmGC/linear resolvers both
-  // register as an ordinary (fieldless) struct. `lowerOrdinaryToPrimitive-
-  // ObjectLiteral` returns null for a zero-property literal, so the
-  // valueOf/toString path is not entered.
-  // (#7128 S1) A referenced empty literal is instead the selector's open
-  // carrier: legacy's raw-externref `$Object`, which the U2 read arm serves.
-  // An open-carrier literal stored into a dynamic-carrier slot crosses onto
-  // the carrier: a property of the slot, not of the admitting arm (#7280 S1).
+  // A referenced empty literal can have an open carrier home. An inert empty literal that no
+  // specialized lowering owns falls through to the zero-field struct below.
   const openCarrierHome = admittedOpenCarrierHome(expr);
   if (openCarrierHome !== undefined) return emitOpenCarrierObject(cx.builder, openCarrierHome);
   // (#7354 O1) The Prepared backend has no closed object struct: a literal it owns is an ordinary object.
@@ -14913,12 +14904,6 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   );
 }
 
-function peelParensExpr(e: ts.Expression): ts.Expression {
-  let inner: ts.Expression = e;
-  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
-  return inner;
-}
-
 function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
   return producesCarrier(expr, dynamicLeaves(cx));
 }
@@ -15345,6 +15330,14 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   return cx.builder.emitBinary(binop, lhs, rhs, IR_BOOL);
 }
 
+function isNumericObjectOperand(source: ts.Expression, cx: LowerCtx): boolean {
+  return (
+    isPreparedObjectLiteral(source, cx) ||
+    ((ts.isFunctionExpression(source) || ts.isArrowFunction(source)) &&
+      functionObjects.isFunctionObject(cx.resolver, source))
+  );
+}
+
 /**
  * Lower an eager operator's operands, left then right. A `null` operand of a
  * numeric reader is ToNumber(null) = +0, and a boolean beside a number its
@@ -15368,12 +15361,17 @@ function lowerBinaryOperands(
     if (isNumericReaderOperator(op) && peelParensExpr(operand).kind === ts.SyntaxKind.NullKeyword) {
       return cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64);
     }
+    const source = skipOuterExpressions(operand);
+    // Keep the object on the carrier until both operands have been evaluated. ToNumber can call user code.
+    if (isToNumericOperator(op) && isNumericObjectOperand(source, cx)) {
+      const value = lowerExpr(operand, cx, irDynamic());
+      return functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "conversion operand");
+    }
     // (#7066) Beside a proven string, a mixed-primitive conditional is its `String(c ? a : b)`:
     // ToPrimitive is the identity on primitive arms, so the `+` stays an unboxed string.
-    const conditional = skipOuterExpressions(operand);
-    if (otherProof === "string" && ts.isConditionalExpression(conditional)) {
-      const mixed = requireMixedPrimitiveConditionalProof(conditional, "string `+` operand", cx);
-      if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional, mixed }, cx);
+    if (otherProof === "string" && ts.isConditionalExpression(source)) {
+      const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
+      if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
