@@ -6358,10 +6358,9 @@ function lowerPreparedOrdinaryPropertyRead(expr: ts.PropertyAccessExpression, cx
       );
     const object = lowerExpr(expr.expression, cx, irVal({ kind: "externref" }));
     if (asVal(cx.builder.typeOf(object))?.kind !== "externref")
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        "ordinary descriptor receiver lost its source carrier",
+      demoteToLegacy(
+        "property-access-unsupported",
+        `ir/from-ast: ordinary read .${ordinary.key} of a receiver off its source carrier (${cx.funcName})`,
       );
     const key = coerceIrValueToExternref(cx.builder, cx.builder.emitStringConst(ordinary.key));
     const value = cx.builder.emitCall(
