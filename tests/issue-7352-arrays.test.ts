@@ -7,7 +7,7 @@
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   abortsAtRunTime,
   agreesWithNode,
