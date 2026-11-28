@@ -37,17 +37,15 @@ import {
 import {
   buildRuntimeEvalValueUnwrap,
   emitPerSourceArms,
-  emitRuntimeEvalProviderActive,
-  emitRuntimeEvalRestoreOnUnwind,
   emitRuntimeEvalTagEnter,
   planRuntimeEvalSourceTags,
   RUNTIME_EVAL_PULL_GLOBALS,
   RUNTIME_EVAL_PUSH_GLOBALS,
   RUNTIME_EVAL_SHARED_TAG,
   runtimeEvalMirrorsPerSource,
-  runtimeEvalProviderExit,
   runtimeEvalSourceTag,
   runtimeEvalTagRestore,
+  runtimeEvalTagSet,
 } from "../runtime-eval-boundary.js";
 import { coerceType, compileExpression } from "../shared.js";
 import { ensureRuntimeEvalCallableCarrier } from "../registry/expression-helper-delegates.js";
@@ -728,11 +726,10 @@ export function emitRuntimeEvalGlobalBindingSeed(
 ): number | undefined {
   if (!runtimeEvalProviderLinkable(ctx)) return undefined;
   ensureRuntimeEvalGlobalBindingSync(ctx);
-  // (#7644) With tags in use the tag is set before the push, which mirrors the entering source's bindings.
   const savedTagLocal = emitRuntimeEvalTagEnter(ctx, fctx, tag);
   const pushIdx = ctx.funcMap.get(RUNTIME_EVAL_PUSH_GLOBALS);
   if (pushIdx !== undefined) fctx.body.push({ op: "call", funcIdx: pushIdx });
-  if (savedTagLocal === undefined) emitRuntimeEvalProviderActive(ctx, fctx, RUNTIME_EVAL_SHARED_TAG);
+  if (savedTagLocal === undefined) fctx.body.push(...runtimeEvalTagSet(ctx, RUNTIME_EVAL_SHARED_TAG));
   return savedTagLocal;
 }
 
@@ -778,11 +775,9 @@ export function ensureRuntimeEvalGlobalCall(ctx: CodegenContext, entry: RuntimeE
   ctx.funcMap.set(name, funcIdx);
   const fctx = runtimeEvalSyncFunctionContext(ctx, name, sources);
   const savedTagLocal = emitRuntimeEvalGlobalBindingSeed(ctx, fctx, RUNTIME_EVAL_SHARED_TAG);
-  const callStart = fctx.body.length;
   sources.forEach((_, index) => fctx.body.push({ op: "local.get", index }));
   if (emitGlobalEnvironmentObject(ctx, fctx) === null) fctx.body.push({ op: "ref.null.extern" });
   fctx.body.push({ op: "call", funcIdx: ctx.funcMap.get(entry) ?? importIdx });
-  emitRuntimeEvalRestoreOnUnwind(ctx, fctx, callStart, savedTagLocal);
   emitRuntimeEvalResultUnwrap(ctx, fctx, savedTagLocal);
   definedFuncAt(ctx, ctx.funcMap.get(name)!)!.locals = fctx.locals;
   return ctx.funcMap.get(name);
@@ -854,7 +849,9 @@ export function emitRuntimeEvalResultUnwrap(
   const envelopeLocal = allocLocal(fctx, `__runtime_eval_result_${fctx.locals.length}`, { kind: "externref" });
   fctx.body.push({ op: "local.set", index: envelopeLocal });
   ensureRuntimeEvalGlobalBindingSync(ctx);
-  fctx.body.push(...runtimeEvalProviderExit(ctx, savedTagLocal));
+  const pullIdx = ctx.funcMap.get(RUNTIME_EVAL_PULL_GLOBALS);
+  if (pullIdx !== undefined) fctx.body.push({ op: "call", funcIdx: pullIdx });
+  fctx.body.push(...runtimeEvalTagRestore(ctx, savedTagLocal));
 
   const externref: ValType = { kind: "externref" };
   const getIdx = ensureLateImport(ctx, "__extern_get_idx", [externref, { kind: "f64" }], [externref]);
@@ -1117,7 +1114,6 @@ export function emitStandaloneDirectEvalRuntime(
     fctx.body.push({ op: "call", funcIdx: objVecNewIdx }, { op: "local.set", index: mappedParamNamesLocal });
   }
 
-  const callStart = fctx.body.length;
   fctx.body.push({ op: "local.get", index: sourceLocal });
   if (emitGlobalEnvironmentObject(ctx, fctx) === null) fctx.body.push({ op: "ref.null.extern" });
   const globalLocal = allocLocal(fctx, `__runtime_direct_eval_global_${fctx.locals.length}`, externref);
@@ -1201,7 +1197,6 @@ export function emitStandaloneDirectEvalRuntime(
   }
   const liveIdx = ctx.funcMap.get(importName) ?? evalIdx;
   fctx.body.push({ op: "call", funcIdx: liveIdx });
-  emitRuntimeEvalRestoreOnUnwind(ctx, fctx, callStart, savedTagLocal);
 
   return emitRuntimeEvalResultUnwrap(ctx, fctx, savedTagLocal);
 }

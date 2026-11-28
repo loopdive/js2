@@ -13,9 +13,9 @@ reasoning_effort: high
 task_type: bugfix
 area: codegen
 goal: runtime-eval
-related: [7530, 7639, 7646, 7647]
+related: [7530, 7639, 7645, 7646, 7647, 7660]
 loc-budget-allow:
-  # 2026-11-28: +3, the import of the push/pull constants that replace its string literals (plan step 1) and the callback tag (step 6)
+  # 2026-11-28: +2, the import of the push/pull constants that replace its string literals (plan step 1) and the callback tag (step 6)
   - src/codegen/object-runtime.ts
   # 2026-11-28: +3, the `runtimeEvalSourceTags` field the plan's A1 condition stores on ctx, with its type import
   - src/codegen/context/types.ts
@@ -108,7 +108,7 @@ main(){return run()*10+run2()}` and dep `function f(){return 3} export function 
 | LATER | `run2(){ const h = eval("(function(){ return f() })"); return [0].map(h)[0]; }` | 41 | 44 | still wrong: a stated limit, pinned at the value measured when it is implemented |
 | THROW1 (one module, #7646) | `try { eval("f = function(){return 2}; t()") } catch {} return f()` | 2 | 1 | 1, unchanged |
 
-LATER stays wrong by design: outside any eval no arm is active, and the default arm is empty for a colliding name (see Stated limits). It no longer reads dep's `f`.
+LATER stays wrong by design: outside any eval no arm is active, and the default arm is empty for a colliding name (see Stated limits). It no longer reads dep's `f` (corrected in Results: except through a nested AOT callback into a module that evals, #7646).
 
 Out of scope:
 
@@ -292,13 +292,27 @@ Approved with one condition, now in the plan:
 
 ## Results (2026-11-28)
 
-Implemented on `agent-7644-impl`, stacked on 3711c8ff35 (#7572 merged in). All plan steps landed. Four rows do not
-reach the plan's "after" value; they are deviations, pinned as stated limits (below).
+Implemented on `agent-7644-impl`. The first round was stacked on 3711c8ff35, with #7572 merged in. The release-review
+(RV) fix round was rebuilt on 544ce2184d, which is origin/main e22715417c with this branch merged in.
+
+All plan steps landed except restore-on-unwind (step 5's throw path). The fix round removed it: it changed no
+measurable row (deviation 3). Several rows do not reach node's value. They are pinned as stated limits, each with
+its tracking issue:
+
+- [#7646](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7646-eval-throw-through-aot-skips-pull): sync
+  between the QuickJS realm and the shared mirror, on a throw and on a callback return.
+- [#7647](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7647-eval-global-mirror-never-retracts-module-binding):
+  the mirror never retracts a module binding.
+- [#7660](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7660-eval-write-to-exported-function-lost): an eval
+  write to an exported function is lost.
+- [#7645](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7645-module-direct-eval-var-write-and-function-read): `var`/`let`
+  writes, outside this issue's scope.
 
 ### Rows
 
-`compileMulti`, standalone, QuickJS provider, IR path off and on (identical in every row). node 22 runs the same
-sources as `.mjs`. "before" is the base 3711c8ff35, "after" is this change.
+All rows are `compileMulti`, standalone, QuickJS provider, IR path off and on; both give the same value in every row.
+node 22 runs the same sources as `.mjs`. "before" is the plan's base (5693efdcf0/3711c8ff35, the same values); for
+P1a/P1b it is the RV report's figure for head. "after" is this change.
 
 | row | node | before | after | status |
 | --- | --- | --- | --- | --- |
@@ -309,90 +323,155 @@ sources as `.mjs`. "before" is the base 3711c8ff35, "after" is this change.
 | NESTFN | 42 | 41 | 42 | fixed |
 | INIT | 42 | 34 | 42 | fixed |
 | CTRL (only dep declares `f`) | 41 | 41 | 41 | kept |
+| P1c (CROSSAOT: c's eval calls dep's `run`, then rebinds `f`) | 42 | 42 | 42 | kept, control |
 | INDIRECT | 41 | 49 | 49 | stated limit, #7647 |
 | NEWFN | 41 | 49 | 49 | stated limit, #7647 |
 | LATER | 41 | 44 | 41 | stated limit, #7647: matches node by accident |
-| THROWCB | 42 | 41 | 41 | stated limit, #7646 |
+| THROWCB | 42 | 41 | 41 | stated limit, #7646 (trigger 1) |
+| STUCK | 45 | 41 | 41 | stated limit, #7646 (trigger 1) |
+| P1a (NESTX: c's eval rebinds `f`, then calls dep's `run`) | 82 | 84 | 84 | stated limit, #7646 (trigger 2) |
+| P1b (CROSSAOT2) | 42 | 44 | 44 | stated limit, #7646 (trigger 2) |
+| EXPORTF | 42 | 31 | 31 | stated limit, #7660 |
+| SINGLE_EXPORTF (one module) | 2 | 1 | 1 | stated limit, #7660 |
 | THROW1 (one module) | 2 | 1 | 1 | unchanged, #7646 |
+| THROWCB2 | 41 | throws | throws | unchanged: dep's callback runs `eval("f()")`, which throws (#7645) |
 | LEX1 / LEX2 | 40 / 42 | 30 / 31 | 30 / 31 | unchanged, #7645 |
 
 `tests/issue-7644-eval-per-module-scope.test.ts` pins the structure on every run:
 
-- EV5's push and pull carry both `__mod_f` globals behind two tag arms, and `run2`'s provider call is under the
-  restore-on-unwind wrap.
-- INIT's `__module_init` sets c's tag, and dep's `run` sets dep's.
-- Single-source output has no tag compare, saved-tag local or unwind local.
+- EV5's push and pull carry both `__mod_f` globals behind two tag arms.
+- INIT's tags are found by the function that sets them, not by global order. `__module_init` (c's eval) and `run`
+  (dep's) each set one source tag, the two differ, and each guards the pull into its own source's `__mod_f`.
+- A single source has no tag compare and no saved-tag local.
+- The RV ambient graphs A and B tag no source.
 
-Under QuickJS, the same file pins every row above: fixed rows at node's value, each limit at its measured value with
-its cause. Run against the base `src`, 11 of its 16 tests fail: all four structural EV5/INIT pins, the six fixed
-rows, and LATER, whose old value was 44.
+Under QuickJS, the same file pins every row in the table except THROW1, THROWCB2 and LEX: fixed rows at node's
+value, each limit at its measured value with its cause. In the first round, run against the base `src`, 11 of its
+16 tests failed: the four structural EV5/INIT pins, the six fixed rows, and LATER, which was 44.
 
 ### Deviations from the approved plan
 
-1. **INDIRECT and NEWFN stay at 49** (node 41). The push defines `f` on the shared global object as a
-   non-configurable property, and nothing removes it. dep's earlier eval leaves dep's `f` there. A tag-1 entry pushes
-   nothing for a colliding name, as the plan says, but `typeof f` still reads that stale property. The plan expected
-   an empty default arm to be enough. Defining the name as `undefined` under tag 1 was considered and deliberately
-   not done (lead's call). Filed as [#7647](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7647-eval-global-mirror-never-retracts-module-binding).
+1. **INDIRECT and NEWFN stay at 49** (node 41).
+   - The push defines `f` on the shared global object as a non-configurable property, and nothing removes it.
+     dep's earlier eval leaves dep's `f` there.
+   - A tag-1 entry pushes nothing for a colliding name, as the plan says, but `typeof f` still reads that stale
+     property. The plan expected an empty default arm to be enough.
+   - Defining the name as `undefined` under tag 1 was considered and deliberately not done (lead's call). Filed as
+     #7647.
 2. **LATER answers 41, node's value, by accident.** `h` runs under tag 1 outside any eval, where nothing is pushed
    for `f`. It reads c's `f` only because c's own eval left that stale property behind. It is pinned as a limit, not
    presented as fixed (#7647).
-3. **THROWCB stays at 41** (node 42). The restore-on-unwind wrap (`buildRestoreOnUnwind`) is emitted and fires: a
-   trace shows `__runtime_direct_eval` throwing with the caller's tag. It pulls and restores the tag, and dep's part
-   answers 4. But QuickJS has not written `f = …` back to the global object when the AOT `t()` throws, so the pull
-   reads c's old `f`. That is the provider-side write-back on the throw path,
-   [#7646](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7646-eval-throw-through-aot-skips-pull)'s
-   mechanism. No row I could build changes when the wrap is removed, so it is pinned structurally.
-4. **Smaller structural choices:**
+   - **Correction:** the plan says the design "no longer reads dep's `f`". That holds except for a nested AOT
+     callback into a module that evals: P1a/P1b, deviation 4.
+3. **Restore-on-unwind is removed** (plan step 5, findings 3 and N3; RV point 4).
+   - **What it did.** It wrapped each provider call at the direct sites and global entries (`buildRestoreOnUnwind`).
+     The wrap fired: a trace showed `__runtime_direct_eval` throwing with the caller's tag.
+   - **No row depends on it.** Every row gives the same value with and without it: THROWCB, STUCK, THROWCB2, a
+     THROWTAG row and two STALE rows built to expose a stale tag.
+   - **Nothing else restores the tag.** The trampolines and the interpreted-callback path only save and restore
+     around their own calls. After such a throw the flag really does keep the eval site's tag.
+   - **Why the stale tag is invisible:**
+     - The same throw unwinds through QuickJS's frames. The eval's writes never leave the realm, so the pull has
+       nothing to recover.
+     - `qjsEvalDepth` is left above 0, so every later apply of an eval-made function skips its realm sync. STUCK
+       therefore gives 41 either way.
+     - A later callback under the stale tag pushes that source's own bindings before it pulls them back, so the
+       source's own globals do not change.
+   - **The decision.** By the rule against defensive code for a case no program can observe, the wrap is gone.
+     `buildRestoreOnUnwind` would have had `restoreThisOnUnwind` as its only user, so that generalisation is
+     reverted too: `named-this-call.ts`, `exception-control.ts` and `try-table.ts` match origin/main again.
+   - **Where the restore moves.** #7646's acceptance now requires the tag restore together with the provider fix
+     that makes the throw path observable.
+4. **P1a stays at 84 and P1b at 44** (node 82 / 42). The RV fix was to push again after an inner exit restores a
+   non-zero tag. It was implemented and changed no row, so it was removed again.
+   - **Cause.** The QuickJS provider keeps its own realm copy of the globals. An eval entry copies shared → realm at
+     its start and realm → shared at its end (`scripts/quickjs-eval-provider.mjs`, ~L3139/3222).
+   - **What happens in P1a:**
+     - c's eval writes `f` into the realm, then calls dep's `run`.
+     - dep's nested eval copies dep's `f` into that same realm and writes 4.
+     - When `run` returns into c's still-running evaluation, nothing refreshes the realm.
+     - So c's exit writes dep's `f` into c's `__mod_f`.
+   - **The re-push cannot help.** It updates only the shared object, not the realm.
+   - **Probe X4.** c `return eval("f = function () { return 2; }; r(); f()")` gives 44 (node 42): inside c's
+     evaluation, `f()` already answers dep's 4.
+   - Tracked in #7646 as trigger 2.
+5. **EXPORTF and SINGLE_EXPORTF**: an eval write to an `export function f` is lost, with one module too. This predates
+   #7644 and is filed as #7660.
+6. **Smaller structural choices:**
    - `stableSourceId` stays private. `runtime-eval-boundary-plan.ts` exports `directEvalSourceFiles(plan, sources)`
-     instead, and `planRuntimeEvalSourceTags(sources, evalSources)` is pure and returns the record, which
-     `applyRuntimeEvalBoundaryPlan` stores on ctx. Exporting `stableSourceId` to `runtime-eval-boundary.ts` added two
-     codegen→ir import edges and failed `check:import-cycles`.
+     instead, and `planRuntimeEvalSourceTags(sources, evalSources)` is pure; `applyRuntimeEvalBoundaryPlan` stores its
+     record on ctx. Exporting `stableSourceId` to `runtime-eval-boundary.ts` added two codegen→ir import edges and
+     failed `check:import-cycles`.
    - `emitPerSourceArms` emits a non-colliding name once itself, so the push and the pull do not each repeat that
      branch.
    - The arms are a flat run of `if (tag == T)` blocks, not an `else` chain. The tags are exclusive, so the meaning
      is the same.
-   - The tag-scan predicate follows the reviewer's note: ambient stubs and overload signatures are skipped by
-     `lastFunctionImplementations` / `registersTopLevelFunction`, moved out of `declarations.ts` into
-     `ast-modifiers.ts`. `declarations.ts` now uses them, so it shrinks by 12 lines. Its namespace-body copy of the
-     same loop uses them too.
+   - **Function names in the scan.** The scan skips exactly what registration skips. `lastFunctionImplementations`
+     and `registersTopLevelFunction` moved from `declarations.ts` into `ast-modifiers.ts`; `declarations.ts` uses
+     them at both of its sites and shrinks.
+   - **Ambient names (RV point 2).** `isAmbientDeclaration` in `ast-modifiers.ts` means a `declare` declaration,
+     anything inside one, or anything in a `.d.ts`. `registersTopLevelFunction` and `recordScriptVarBindingNames`
+     share it, so a `declare var` no longer counts as a script `var` binding. That also removes ambient names from
+     `ctx.globalObjectVarBindings`. The byte gate below includes three single files with `declare var` or
+     `declare namespace`, and RV's graphs A and B. All are identical to origin/main.
+   - **One writer for the active flag (RV nit).** Every write to it goes through `runtimeEvalActiveWrite`, by way
+     of `runtimeEvalTagSet`, `runtimeEvalTagRestore` and `runtimeEvalCallbackTagSet`. The interpreted-callback path
+     in `object-runtime.ts` uses the last of these.
+
+### gc bytes
+
+The tags apply on every target, by the lead's call: there is no no-host gate. So a tagged program's gc bytes change
+too. Of the rows above, these change gc bytes against origin/main (gc, IR off, sha1):
+
+- EV5, READ2, NEST, NESTIND, NESTFN, INIT;
+- INDIRECT, NEWFN, LATER;
+- THROWCB, STUCK, THROWCB2;
+- P1a, P1b, P1c;
+- EXPORTF.
+
+These do not change: THROW1, SINGLE_EXPORTF, LEX1 and LEX2 (one source each), and CTRL (no collision, so untagged).
 
 ### Byte gate
 
-Every row is identical to the base 3711c8ff35 (sha1 per row; compile-error rows compared by message):
+Every row is identical to the base: sha1 per row; compile-error rows compared by message.
 
-- single files, each × gc/standalone × IR off/on, 4,240 rows, 0 differences (372 rows are compile errors in both):
+- **Round 2, against origin/main e22715417c** (`git archive`, `src` as the root): single files, each × gc/standalone
+  × IR off/on, 4,252 rows, 0 differences (372 rows are compile errors in both):
   - the 389-file sample;
   - the eval sample (113 files);
   - the reassign sample (553 files);
-  - the generator/async sample (5 files with a direct eval, whose push reaches a top-level `function*`, an `async
-    function` and an `async function*`).
-- `compileMulti` graphs, × gc/standalone × IR off/on, 32 rows, 0 differences:
+  - the generator/async sample: 5 files with a direct eval, whose push reaches a top-level `function*`, an `async
+    function` and an `async function*`;
+  - 3 ambient files: `declare var` alone, with an eval, and with `declare namespace` plus an eval rebinding `f`.
+- **Multi-file graphs, against origin/main**, × gc/standalone × IR off/on, 40 rows, 0 differences:
   - the clash-free `mhash` graphs: add, live, three, cls, dflt;
   - #7530's EV2;
   - a clash with no direct eval (the #7470/#7530 shape);
-  - a direct eval with no clash.
+  - a direct eval with no clash;
+  - RV's ambient graphs A (`declare var g` in both sources) and B (`globals.d.ts`).
+- **Round 1, against 3711c8ff35:** 4,240 single-file rows and 32 graph rows, 0 differences.
 
 ### Tests and gates
 
-- Each of these passes, with the QuickJS rows running (none skipped): 261 tests in 11 files, covering
-  `tests/issue-7530-*` (EV1–EV4 included), `issue-7632-*`, `issue-7470-*`, `issue-4133-*` (2 files),
-  `issue-2930`, `issue-2931`, `issue-4182-*`, `issue-6880-*` (2 files) and the new `issue-7644-*`.
-- `node scripts/equivalence-gate.mjs`: exit 0: 4,856 passing, 20 failing, all among the 22 known failures in the baseline, so no new regression; 2 baseline failures now pass.
-- Each of these exits 0:
-  - `check-loc-budget` and `check-func-budget`, against the merge base and against `LOC_GATE_BASE=origin/main`. Two
-    +3 grants are in this file's frontmatter: `object-runtime.ts`, `context/types.ts`. There is none in `index.ts`
-    or `declarations.ts`.
-  - `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`, `check:import-cycles`,
+- **Named suites with QuickJS** (none skipped): 11 files, 271 tests, all pass. They cover `tests/issue-7530-*` (EV1–EV4 included),
+  `issue-7632-*`, `issue-7470-*`, `issue-4133-*` (2 files), `issue-2930`, `issue-2931`, `issue-4182-*`,
+  `issue-6880-*` (2 files) and `issue-7644-*`.
+- **Equivalence gate** (`node scripts/equivalence-gate.mjs`): exit 0. 4,856 tests pass and 20 fail. All 20 failures are among the 22 known failures in the baseline, so there is no new regression, and 2 baseline failures now pass.
+- **Ratchet gates.** Each of these exits 0, run unpiped:
+  - `check-loc-budget` and `check-func-budget`, against the merge base and against
+    `LOC_GATE_BASE=$(git rev-parse origin/main)`. Two grants are in this file's frontmatter: `object-runtime.ts`
+    +2 and `context/types.ts` +3. There is none in `index.ts` or `declarations.ts`.
+  - `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`, `check:import-cycles` and
     `check:flat-dir-budget`.
   - `check-compiler-boundaries --mode inventory`, against `HEAD^1` and against `origin/main`. No new src file.
-  - `lint`, `typecheck`, prettier.
+  - `lint`, `typecheck` and prettier.
 
-### lodash-es `compileProject` (median of 3)
+### lodash-es `compileProject` (median of 3, round 1, against 3711c8ff35)
 
 | target | bytes before | bytes after | ms before | ms after |
 | --- | --- | --- | --- | --- |
 | gc | 6,359,057 | 6,359,057 | 28,037 | 27,324 |
 | standalone | 6,232,698 | 6,232,698 | 26,976 | 27,030 |
 
-Bytes are identical. The time differences are within run-to-run noise (gc runs spanned 27.2–32.8 s before).
+Bytes are identical. The time differences are within run-to-run noise: the gc runs before the change already spanned
+27.2–32.8 s.

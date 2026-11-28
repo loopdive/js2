@@ -12,7 +12,6 @@ import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { withSourceBindings } from "./module-bindings/source-binding-projection.js";
 import { ensureExnTag, nextModuleGlobalIdx } from "./registry/imports.js";
 import { addFuncType } from "./registry/types.js";
-import { buildRestoreOnUnwind } from "../wasm/physical/exception-control.js";
 import { recordScriptVarBindingNames } from "./source-scan-predicates.js";
 
 /** The helpers that mirror eval-visible bindings onto the global object (push) and back into their globals (pull). */
@@ -132,10 +131,14 @@ export function runtimeEvalTagsInUse(ctx: CodegenContext): boolean {
   return ctx.runtimeEvalSourceTags !== undefined;
 }
 
+/** Write the i32 `value` leaves on the stack to the active flag. */
+function runtimeEvalActiveWrite(ctx: CodegenContext, value: Instr[]): Instr[] {
+  return [...value, { op: "global.set", index: ensureRuntimeEvalProviderActiveGlobal(ctx) }];
+}
+
 /** Set the active flag to `tag`. */
-export function emitRuntimeEvalProviderActive(ctx: CodegenContext, fctx: FunctionContext, tag: number): void {
-  const globalIdx = ensureRuntimeEvalProviderActiveGlobal(ctx);
-  fctx.body.push({ op: "i32.const", value: tag }, { op: "global.set", index: globalIdx });
+export function runtimeEvalTagSet(ctx: CodegenContext, tag: number): Instr[] {
+  return runtimeEvalActiveWrite(ctx, [{ op: "i32.const", value: tag }]);
 }
 
 /**
@@ -148,48 +151,16 @@ export function emitRuntimeEvalTagEnter(ctx: CodegenContext, fctx: FunctionConte
   fctx.body.push(
     { op: "global.get", index: ensureRuntimeEvalProviderActiveGlobal(ctx) },
     { op: "local.set", index: savedLocal },
+    ...runtimeEvalTagSet(ctx, tag),
   );
-  emitRuntimeEvalProviderActive(ctx, fctx, tag);
   return savedLocal;
 }
 
 /** Put the saved tag back, or clear the flag when none was saved. */
 export function runtimeEvalTagRestore(ctx: CodegenContext, savedTagLocal: number | undefined): Instr[] {
-  return [
-    savedTagLocal === undefined
-      ? { op: "i32.const", value: RUNTIME_EVAL_INACTIVE_TAG }
-      : { op: "local.get", index: savedTagLocal },
-    { op: "global.set", index: ensureRuntimeEvalProviderActiveGlobal(ctx) },
-  ];
-}
-
-/** Leave the provider: pull the bindings back, then {@link runtimeEvalTagRestore}. */
-export function runtimeEvalProviderExit(ctx: CodegenContext, savedTagLocal: number | undefined): Instr[] {
-  const pullIdx = ctx.funcMap.get(RUNTIME_EVAL_PULL_GLOBALS);
-  return [
-    ...(pullIdx === undefined ? [] : [{ op: "call", funcIdx: pullIdx } satisfies Instr]),
-    ...runtimeEvalTagRestore(ctx, savedTagLocal),
-  ];
-}
-
-/**
- * Protect the provider call emitted from `fctx.body[from]` on, so a throw through it with this module's own tag (the
- * provider rethrows a caller's exception with the caller's tag) still pulls and restores the saved tag. Nothing when
- * no tag was saved.
- */
-export function emitRuntimeEvalRestoreOnUnwind(
-  ctx: CodegenContext,
-  fctx: FunctionContext,
-  from: number,
-  savedTagLocal: number | undefined,
-): void {
-  if (savedTagLocal === undefined) return;
-  const unwindLocal = allocLocal(fctx, `__runtime_eval_unwind_${fctx.locals.length}`, { kind: "externref" });
-  const call = fctx.body.splice(from);
-  const restore = runtimeEvalProviderExit(ctx, savedTagLocal);
-  fctx.body.push(
-    buildRestoreOnUnwind({ kind: "val", type: { kind: "externref" } }, call, ensureExnTag(ctx), unwindLocal, restore),
-  );
+  return savedTagLocal === undefined
+    ? runtimeEvalTagSet(ctx, RUNTIME_EVAL_INACTIVE_TAG)
+    : runtimeEvalActiveWrite(ctx, [{ op: "local.get", index: savedTagLocal }]);
 }
 
 /** Do two sources mirror `name`, so that the push and pull carry it per tagged source? */
@@ -224,17 +195,17 @@ export function emitPerSourceArms(ctx: CodegenContext, fctx: FunctionContext, na
 }
 
 /**
- * The tag an interpreted callback runs under: the active one, so a callback inside a source's eval keeps that
+ * Set the tag an interpreted callback runs under: the active one, so a callback inside a source's eval keeps that
  * source's arms, else the shared view.
  */
-export function runtimeEvalCallbackTag(ctx: CodegenContext, activeBeforeLocal: number): Instr[] {
-  if (!runtimeEvalTagsInUse(ctx)) return [{ op: "i32.const", value: RUNTIME_EVAL_SHARED_TAG }];
-  return [
+export function runtimeEvalCallbackTagSet(ctx: CodegenContext, activeBeforeLocal: number): Instr[] {
+  if (!runtimeEvalTagsInUse(ctx)) return runtimeEvalTagSet(ctx, RUNTIME_EVAL_SHARED_TAG);
+  return runtimeEvalActiveWrite(ctx, [
     { op: "local.get", index: activeBeforeLocal },
     { op: "i32.const", value: RUNTIME_EVAL_SHARED_TAG },
     { op: "local.get", index: activeBeforeLocal },
     { op: "select" },
-  ];
+  ]);
 }
 
 /**

@@ -272,7 +272,7 @@ import {
   ensureRuntimeEvalProviderActiveGlobal,
   RUNTIME_EVAL_PULL_GLOBALS,
   RUNTIME_EVAL_PUSH_GLOBALS,
-  runtimeEvalCallbackTag,
+  runtimeEvalCallbackTagSet,
   RUNTIME_EVAL_AOT_CALLABLE_BRAND_A,
   RUNTIME_EVAL_AOT_CALLABLE_BRAND_B,
   RUNTIME_EVAL_INTERP_CALLBACK_BRAND_A,
@@ -7011,8 +7011,7 @@ export function fillApplyClosure(ctx: CodegenContext): void {
             then: [
               { op: "global.get", index: runtimeEvalActiveGlobalIdx },
               { op: "local.set", index: activeBeforeLocal },
-              ...runtimeEvalCallbackTag(ctx, activeBeforeLocal),
-              { op: "global.set", index: runtimeEvalActiveGlobalIdx },
+              ...runtimeEvalCallbackTagSet(ctx, activeBeforeLocal),
               ...(runtimeEvalPushGlobalsIdx === undefined
                 ? []
                 : [{ op: "call", funcIdx: runtimeEvalPushGlobalsIdx } satisfies Instr]),

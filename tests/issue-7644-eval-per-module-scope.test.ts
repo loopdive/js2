@@ -66,6 +66,13 @@ const FIXED: [name: string, node: number, files: Record<string, string>][] = [
   ],
   ["INIT c's eval runs in its module-init code", 42, INIT],
   ["CTRL only dep declares f", 41, graph(`export function run2() { return 1; }`)],
+  [
+    "P1c c's eval calls dep's run, then rebinds its own f",
+    42,
+    graph(
+      `import { run } from "./dep"; function f() { return 1; } export function run2() { const r = run; eval("r(); f = function () { return 2; }"); return f(); }`,
+    ),
+  ],
 ];
 
 /**
@@ -102,8 +109,7 @@ const LIMITS: [name: string, measured: number, node: number, files: Record<strin
       `function f() { return 1; } export function run2() { const h = eval("(function () { return f(); })"); return [0].map(h)[0]; }`,
     ),
   ],
-  // #7646: QuickJS has not written `f = …` back to the global object when the AOT `t()` throws, so the pull on the
-  // unwind path reads c's old `f`. The tag half works: dep's part is 4.
+  // #7646: an AOT throw unwinds through QuickJS before it writes `f = …` back from its realm, so c's write is lost.
   [
     "THROWCB a throw through c's eval, then a callback in dep's eval",
     41,
@@ -113,6 +119,53 @@ const LIMITS: [name: string, measured: number, node: number, files: Record<strin
       `import { run } from "./dep"; import { run2 } from "./c"; export function main() { const a = run2(); return run() * 10 + a; }`,
       `function f() { return 3; } export function run() { eval("f = function () { return 4; }"); const h = eval("(function () { return f(); })"); return [0].map(h)[0]; }`,
     ),
+  ],
+  // #7646: the same throw leaves QuickJS's evaluation depth above 0, so the later call of `h` skips its realm sync
+  // and reads c's old `f`.
+  [
+    "STUCK an eval-made function called after a throw through c's eval",
+    41,
+    45,
+    graph(
+      `function f() { return 1; } function t() { throw 1; } export function run2() { const h = eval("(function () { return f(); })"); try { eval("t()"); } catch (e) {} // @ts-ignore\n f = function () { return 5; }; return [0].map(h)[0]; }`,
+    ),
+  ],
+  // #7646: dep's eval, nested in c's through the AOT call `r()`, writes dep's `f` into the QuickJS realm that c's
+  // running evaluation shares; nothing refreshes that realm when `r()` returns, so c's exit carries dep's `f` back.
+  [
+    "P1a c's eval rebinds f, then calls dep's run",
+    84,
+    82,
+    graph(
+      `import { run } from "./dep"; function f() { return 1; } export function run2() { const r = run; const v = eval("f = function () { return 2; }; r()"); return v * 10 + f(); }`,
+    ),
+  ],
+  [
+    "P1b as P1a, reading only c's f",
+    44,
+    42,
+    graph(
+      `import { run } from "./dep"; function f() { return 1; } export function run2() { const r = run; eval("f = function () { return 2; }; r()"); return f(); }`,
+    ),
+  ],
+  // #7660: an eval write to an exported function is lost, with one module too.
+  [
+    "EXPORTF each module's eval rebinds its own exported f",
+    31,
+    42,
+    graph(
+      `export function f() { return 1; } export function run2() { eval("f = function () { return 2; }"); return f(); }`,
+      entry,
+      `export function f() { return 3; } export function run() { eval("f = function () { return 4; }"); return f(); }`,
+    ),
+  ],
+  [
+    "SINGLE_EXPORTF one module's eval rebinds its exported f",
+    1,
+    2,
+    {
+      "entry.ts": `export function f() { return 1; } export function main() { eval("f = function () { return 2; }"); return f(); }`,
+    },
   ],
 ];
 
@@ -153,24 +206,23 @@ describe("#7644 push and pull per tagged source (structure)", () => {
       expect(pull.map(([, global]) => global).sort()).toEqual([...modF].sort());
       const push = tagArms(funcText(text, "__runtime_eval_push_globals"), "global.get");
       expect(push.map(([, global]) => global).sort()).toEqual([...modF].sort());
-      // The provider call is protected so a throw through it still pulls and restores the caller's tag.
-      expect(funcText(text, "run2")).toMatch(/__runtime_eval_unwind_/);
     });
 
     it(`INIT sets c's own tag at its module-init eval, ir=${experimentalIR}`, async () => {
       const text = await wat(INIT, experimentalIR);
       const active = globalIndices(text, "__runtime_eval_provider_active")[0];
-      const cGlobal = Math.max(...globalIndices(text, "__mod_f"));
-      const pull = tagArms(funcText(text, "__runtime_eval_pull_globals"), "global.set");
-      const cTag = pull.find(([, global]) => global === cGlobal)?.[0];
-      const dGlobal = Math.min(...globalIndices(text, "__mod_f"));
-      const dTag = pull.find(([, global]) => global === dGlobal)?.[0];
-      expect(cTag).toBeDefined();
-      const sets = (body: string): number[] =>
-        [...body.matchAll(new RegExp(`i32\\.const (\\d+)\\s+global\\.set ${active}\\b`, "g"))].map((m) => Number(m[1]));
-      const init = funcText(text, "__module_init");
-      const run = funcText(text, "run");
-      expect([sets(init), sets(run)].map((tags) => tags.filter((tag) => tag > 1))).toEqual([[cTag], [dTag]]);
+      const sourceTags = (func: string): number[] =>
+        [...funcText(text, func).matchAll(new RegExp(`i32\\.const (\\d+)\\s+global\\.set ${active}\\b`, "g"))]
+          .map((m) => Number(m[1]))
+          .filter((tag) => tag > 1);
+      // c's eval runs in `__module_init`, dep's in `run`: each sets one source tag, and they differ.
+      const [cTags, depTags] = [sourceTags("__module_init"), sourceTags("run")];
+      expect([cTags.length, depTags.length]).toEqual([1, 1]);
+      expect(cTags[0]).not.toBe(depTags[0]);
+      // Each tag guards the pull into its own source's `__mod_f`.
+      const pull = new Map(tagArms(funcText(text, "__runtime_eval_pull_globals"), "global.set"));
+      const modF = globalIndices(text, "__mod_f");
+      expect([pull.get(cTags[0]!), pull.get(depTags[0]!)].sort()).toEqual([...modF].sort());
     });
   }
 
@@ -181,14 +233,45 @@ describe("#7644 push and pull per tagged source (structure)", () => {
       },
       false,
     );
-    expect(text).not.toMatch(/__runtime_eval_saved_tag_|__runtime_eval_unwind_/);
-    const active = globalIndices(text, "__runtime_eval_provider_active")[0];
-    const tagCompare = new RegExp(`global\\.get ${active}\\s+i32\\.const \\d+\\s+i32\\.eq`);
-    for (const helper of ["__runtime_eval_push_globals", "__runtime_eval_pull_globals"]) {
-      expect(funcText(text, helper)).not.toMatch(tagCompare);
-    }
+    expectUntagged(text);
   });
+
+  // An ambient name (`declare var`, a declaration file) creates no binding, so it collides with nothing and tags no
+  // source: these graphs keep the untagged output, byte-identical to before #7644.
+  const ambient = `export function run() { return 3; }`;
+  const AMBIENT: [name: string, files: Record<string, string>][] = [
+    [
+      "A declare var g in both sources",
+      graph(
+        `declare var g: any; export function run2() { eval(String.fromCharCode(49)); return 1; }`,
+        entry,
+        `declare var g: any; ${ambient}`,
+      ),
+    ],
+    [
+      "B declare var g in a declaration file",
+      {
+        ...graph(`var g = 1; export function run2() { eval(String.fromCharCode(49)); return g; }`, entry, ambient),
+        "globals.d.ts": `declare var g: any;`,
+      },
+    ],
+  ];
+  for (const experimentalIR of [false, true]) {
+    it.each(AMBIENT)(`%s tags no source, ir=${experimentalIR}`, async (_name, files) => {
+      expectUntagged(await wat(files, experimentalIR));
+    });
+  }
 });
+
+/** No source tag in `text`: no saved-tag local, and no tag compare in the push or the pull. */
+function expectUntagged(text: string): void {
+  expect(text).not.toMatch(/__runtime_eval_saved_tag_/);
+  const active = globalIndices(text, "__runtime_eval_provider_active")[0];
+  const tagCompare = new RegExp(`global\\.get ${active}\\s+i32\\.const \\d+\\s+i32\\.eq`);
+  for (const helper of ["__runtime_eval_push_globals", "__runtime_eval_pull_globals"]) {
+    expect(funcText(text, helper)).not.toMatch(tagCompare);
+  }
+}
 
 // The answers need a real eval engine. Unit CI builds only the refusal provider, so this runs where QuickJS is built
 // (the standalone test262 lane, or a box with JS2WASM_QUICKJS_ARTIFACT_DIR set and the adapter built).
@@ -203,7 +286,9 @@ try {
 async function runMain(files: Record<string, string>, experimentalIR: boolean): Promise<number> {
   const result = await compileMulti(files, "entry.ts", { target: "standalone", experimentalIR });
   expect(result.success, result.errors.map((e) => e.message).join(" | ")).toBe(true);
-  const instance = new WebAssembly.Instance(new WebAssembly.Module(result.binary), {
+  // Asynchronous instantiation yields to the event loop, so the worker still answers vitest's RPC during this
+  // long run of compiles.
+  const { instance } = await WebAssembly.instantiate(result.binary, {
     [RUNTIME_EVAL_IMPORT_MODULE]: instantiateRuntimeEvalNamespace(quickjs!.bundle),
   } as WebAssembly.Imports);
   (instance.exports as { _start?: () => void })._start?.();

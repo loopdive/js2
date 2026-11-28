@@ -2540,7 +2540,6 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
   // Third: collect function declarations (uses resolveWasmType for real type indices)
   for (const stmt of sourceFile.statements) {
     if (ts.isFunctionDeclaration(stmt) && (stmt.name || hasExportModifier(stmt))) {
-      // Skip ambient stubs, shadowed bodies and type-only overload signatures.
       if (!registersTopLevelFunction(stmt, lastTopLevelFnWithBody)) continue;
 
       // Anonymous `export default function() {}` gets the synthetic name "default"
