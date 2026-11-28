@@ -24,7 +24,8 @@ const ID = "var id = function (v) { return v; };\n";
 /** `body` as a function's statements whose result is `out`. */
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), (source) => freshRealmOut(source));
+const aborts = (body: string) =>
+  abortsAtRunTime(body + CALLS, runnerOptions(), undefined, (source) => freshRealmOut(source));
 const PRELUDE = ["assert.js", "sta.js"].map((name) => readFileSync(`test262/harness/${name}`, "utf8")).join("\n");
 
 /** Programs checked at module level and inside a function. */
@@ -127,11 +128,11 @@ var out = "ok";`;
 describe("#7574 — what the slice leaves out refuses or aborts", () => {
   it.each([
     [
-      "a static written through a value, then folded",
+      "a static written through a value, then called",
       'var O = Object; O.defineProperty = function () { return 9; };\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
     ],
     [
-      "a static written through a parameter, then folded",
+      "a static written through a parameter, then called",
       'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
     ],
     ["the root's __proto__ queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],

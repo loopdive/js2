@@ -19,7 +19,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -65,6 +65,15 @@ async function run(source: string): Promise<"returned" | "threw"> {
 /** `@A` is node's answer in the right program and the other one in the wrong program. */
 const PROGRAMS: readonly { name: string; source: string; answers: [string, string] }[] = [
   {
+    name: "a numeric binary evaluates the RHS before converting either object, then converts left first",
+    source:
+      "var order = 0; function step(n) { order = order * 10 + n; return 8; }" +
+      " var n = /** @type {any} */ ({valueOf: function(){return step(2)}}) >>>" +
+      " /** @type {any} */ ({x: step(1), valueOf: function(){step(3); return 1}});" +
+      " if (n !== 4 || order !== @A) throw 1;",
+    answers: ["123", "213"],
+  },
+  {
     // `typeof Object` made this program refuse under O's old static plainness rule (removed by M1, C1).
     // (#7354 T) The name sits in an uncalled function: `typeof Object` now refuses by name, so that function aborts.
     name: "ToString, `+` and ToNumber of a plain object in a program that names 'Object'",
@@ -91,6 +100,13 @@ const PROGRAMS: readonly { name: string; source: string; answers: [string, strin
 ];
 
 describe("#7354 O2b — OrdinaryToPrimitive of an ordinary object", () => {
+  it("converts direct object and function operands of unary signs", async () => {
+    const body =
+      "var calls = 0; var n = -({ valueOf: function () { calls = calls + 1; return 6; } });" +
+      "var out = n === -6 && calls === 1 && isNaN(+function () { return 1; }) ? 'yes' : 'no';";
+    await agreesWithNode(body, true, runnerOptions());
+  }, 180_000);
+
   for (const { name, source, answers } of PROGRAMS) {
     it(
       name,

@@ -458,3 +458,26 @@ Non-blocking, folded: `functionChainAnswer` moved to `dynamic-function-operation
 `builtin-prototype-keys.ts` (the IR's one catalog reader, so no IR module imports the catalog itself);
 `dynamic-object-tag.ts` keeps `objectTagOf` alone: the method table imports it, so the algorithm stays apart without an
 import cycle; the over-width comment; the bytes sentence above (the code section changes too).
+
+## Merge onto main (2026-11-28, main `ed9a1db0db`)
+
+Main had gained #7350 slice 1 (the member rule, `foldsBuiltinMember`), #7486 (abort reasons), #7489, #7609, #7590 and
+the merged #7352. Composed, nothing chosen between the two sides:
+
+- `native-realm-families.ts`: main's `familyProperties(row, entryOf, accessors)` is the one seeding function; the root's
+  held properties go through it (a row with the held subset), and `kernelId` names the root wherever a row refers to it.
+- `dynamic-object-tag.ts`: main's global-object abort (#7609) sits in `objectTag`, which keeps this slice's
+  `(instr, value)` shape, so a call of the realm's `toString` on the global object aborts as the intercepted form does.
+- `functionChainAnswer` stays in `dynamic-function-operations.ts` and takes main's abort reason; the four aborts this
+  slice added name their reason (#7486).
+- `source-plain-objects.ts`: `constructorRead` uses main's `isNonReferenceName` with `foldedRealmReceiver`.
+
+Behaviour that differs from the reviewed head, all toward refusal: the member rule folds a static's call only where
+`Object` does not escape and no write names the key. So a program that both holds `Object` as a value in an escaping
+position (an argument, an alias, an operand of `===`) and calls a static refuses by name
+(`Object.getOwnPropertyDescriptor(Object, "prototype")`), and a static written through a value refuses at compile
+time where it aborted at run time. Three test rows moved from agreement / abort to "refuses"; #7580 holds the statics
+as values and takes these programs back.
+
+Probes (fresh realm, wrong twins): 62 programs, wrong 0. Every realm program stays 117 B smaller than main's, as above;
+ordinary bytes of 4 programs × 2 targets identical to main.

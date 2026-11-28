@@ -6,7 +6,12 @@
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { abortWhereFixed, buildAccessorCall, type AccessorCallOperands } from "./builtin-function-property-bodies.js";
+import {
+  abortWhereFixed,
+  buildAccessorCall,
+  findInStorage,
+  type AccessorCallOperands,
+} from "./builtin-function-property-bodies.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 
@@ -125,7 +130,7 @@ export const CREATE_DATA_PROPERTY =
 /** The kernel operands OrdinarySet reads: its walk, its define, and (#7354 O2) the accessor call. */
 type SourceObjectSetOperands = Pick<
   BuiltinFunctionPrototypeOperands,
-  "lookup" | "findOrdinary" | "defineData" | "bag" | "entryTypeIdx" | "objectTypeIdx"
+  "lookup" | "findOrdinary" | "findOwn" | "objects" | "defineData" | "bag" | "entryTypeIdx" | "objectTypeIdx"
 > &
   AccessorCallOperands;
 /**
@@ -223,13 +228,15 @@ export function buildSourceObjectSetDefinition(
     ],
     body: [
       // A function's own properties live in its bag; (#7354 O1) an ordinary object is its own.
-      { op: "local.get", index: 3 },
-      { op: "call", funcIdx: d.bag },
-      { op: "local.tee", index: storage },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.objectTypeIdx },
-      { op: "local.get", index: 1 },
-      { op: "call", funcIdx: d.findOrdinary },
+      ...findInStorage(
+        d,
+        [
+          { op: "local.get", index: 3 },
+          { op: "call", funcIdx: d.bag },
+          { op: "local.tee", index: storage },
+        ],
+        { op: "local.get", index: 1 },
+      ),
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
       { op: "i32.eqz" },
@@ -285,9 +292,9 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
 
 /**
  * (#7354 P1, G1) `js.object.intrinsic(selector) -> externref`: the realm value `selector` names
- * (`NATIVE_VALUE_INTRINSICS`), a built-in function object through its entry's getter, (#7561) a prototype object
- * through the realm's own read; each initializes the realm first. `values` holds what the realm has; the caller passes
- * only selectors the realm holds (it holds what is named).
+ * (`NATIVE_VALUE_INTRINSICS`), read once the realm is initialized: a built-in function object through its entry's
+ * getter, (#7561) a prototype object and (#7609) the global object from its global. `values` holds what the realm has;
+ * the caller passes only selectors the realm holds (it holds what is named).
  */
 export function buildSourceObjectIntrinsicDefinition(d: {
   readonly values: readonly { readonly selector: number; readonly value: readonly Instr[] }[];

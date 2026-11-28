@@ -25,7 +25,8 @@ const ID = "var id = function (v) { return v; };\n";
 /** `body` as a function's statements whose result is `out`. */
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), (source) => freshRealmOut(source));
+const aborts = (body: string) =>
+  abortsAtRunTime(body + CALLS, runnerOptions(), undefined, (source) => freshRealmOut(source));
 const PRELUDE = ["assert.js", "sta.js"].map((name) => readFileSync(`test262/harness/${name}`, "utf8")).join("\n");
 
 const VALUES: readonly (readonly [string, string])[] = [
@@ -186,9 +187,7 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
       "getOwnPropertyNames called through the value",
       "var n = Object.getOwnPropertyNames;\nvar out = String(n({ a: 1 }).length);",
     ],
-  ])("aborts %s", async (_label, body) => aborts(body), SLOW);
-
-  it.each([
+    // (#7350) An expando statement on `Object` leaves it pristine: the write itself runs, and aborts.
     [
       "a static written with a literal key on the global",
       'Object["defineProperty"] = function () { return "f"; };\nvar out = String(Object.defineProperty({}, "a", {}));',
@@ -198,6 +197,9 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
       `Object.defineProperty(Object, "getOwnPropertyDescriptor", { value: function () { return "g"; } });
 var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     ],
+  ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  it.each([
     ["a computed key off Object", 'var k = "define" + "Property";\nvar out = typeof Object[k];'],
     ["a static the realm does not hold, read as a value", "var f = Object.keys;\nvar out = typeof f;"],
   ])(

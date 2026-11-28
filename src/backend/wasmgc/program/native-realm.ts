@@ -309,9 +309,18 @@ function beginRealm(
   );
   const catalog = requirements.description.catalog,
     held = heldCatalogRows(requirements.description);
+  // (#7489) The realm's entry or object for a catalog id: a bootstrap function's entry is named by its behavior.
+  const entryOf = (id: string): string | undefined => {
+    if (catalog.bootstrap.includes(id))
+      return catalog.intrinsics.find((row) => row.id === id)?.callable?.implementation;
+    return requirements.description.intrinsics.includes(id) || held.some((row) => row.id === id && !row.callable)
+      ? id
+      : undefined;
+  };
   // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each
-  // ((#7561) a held prototype is an object of its family, `familyObjects`). A family member's call through the
-  // dispatcher is the run-time abort, whatever its catalog implementation (`NativeBuiltinFunctionBehavior`).
+  // ((#7561) a held prototype and (#7609) the global object are objects, `familyObjects`). A family member's call
+  // through the dispatcher is the run-time abort, whatever its catalog implementation
+  // (`NativeBuiltinFunctionBehavior`).
   const functions = requirements.description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
   const intrinsics = [...catalog.bootstrap, ...functions].map((id, index) => {
     const row = held.find((row) => row.id === id),
@@ -328,6 +337,7 @@ function beginRealm(
         : call !== undefined && (behavior === "native" || call.implementation === "native");
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
+    const properties = familyProperties(row, entryOf, requirements.description.restrictedFunctionAccessors);
     return {
       id: index < catalog.bootstrap.length ? entry : id,
       behavior: entry,
@@ -344,14 +354,14 @@ function beginRealm(
             : row.prototype!,
       constructible: row.constructible,
       aliases: row.aliases,
-      ...(entry === "native" ? { properties: familyProperties(row) } : {}),
+      ...(properties.length > 0 ? { properties } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     };
   });
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
-    { key: key + ":builtins", intrinsics, ...familyObjects(held) },
+    { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) },
     {
       arguments: substrate.arguments,
       argumentPlan: substrate.argumentPlan,
@@ -515,6 +525,7 @@ function reserveKernelResources(
       storage,
       descriptors,
       kernel,
+      flatten,
       errors: pack.substrate.errors,
       ...(wrappers ? { wrappers } : {}),
       ...(arrays ? { arrays } : {}),

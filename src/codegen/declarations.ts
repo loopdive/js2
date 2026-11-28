@@ -76,6 +76,7 @@ import { heritagePrototypeGetTarget } from "./classes/class-heritage-runtime-get
 import { routeTopLevelClassBodies } from "./prepared-class-body-cutover.js";
 import { collectBindingPatternNames, collectReferencedIdentifiers, functionBodyReferencesThis } from "./closures.js";
 import { nativeTypeFromTypeNode, nativeTypeOfDeclaration } from "./native-type-annotations.js";
+import { parameterMayBeOmitted } from "../shared/omittable-param.js";
 import { widenMixedUndefinedReturn } from "./mixed-return-widening.js"; // (#4641) `T | undefined` return slots
 import { concatCallYieldsDynamicCarrier } from "./array-concat-carrier.js"; // (#4655) concat result-slot carrier
 import { filterResultNeedsDynamicCarrier } from "./array-filter-spec-access.js";
@@ -191,10 +192,10 @@ import {
 import { dispatchModuleInitChunks, emitModuleInitChunk } from "./module-init-chunks.js";
 import { moduleInitChunksRequired, planModuleInitChunks } from "../shared/module-init-chunk-plan.js";
 import { emitModuleInitPrologue, moduleInitPrologueForcesInit } from "./declarations/module-init-prologue.js"; // (#7106) GDI prologue
+import { undefinedCapableSlotType } from "./value-tags.js"; // (#7464)
 import { inferStandaloneRegExpMatchGlobalType } from "./regexp-standalone.js";
 import { mintUntypedRegExpReceiverMembers } from "./regexp-untyped-receiver.js";
 import {
-  isHoistedScriptVar,
   prepareModuleTdzGlobals,
   prepareSelfImportingModuleTdzGlobals,
   registerModuleGlobal,
@@ -202,6 +203,13 @@ import {
   registerModuleTdzGlobal,
   scriptVarRedeclaresAmbientGlobal, // (#6651 V10b)
 } from "./module-global-registration.js";
+import { absoluteGlobalIdx } from "./module-bindings/global-space.js";
+import {
+  moduleNameState,
+  type ModuleNameState,
+  setModuleNameState,
+  withSourceBindings,
+} from "./module-bindings/source-binding-projection.js";
 import { variableSlotHoldsReconstructedFnctorInstance } from "./fnctor-instance-object-slot.js";
 import { callTargetIsRedeclaredFunction } from "./duplicate-function-declaration.js"; // (#4653)
 import { numericReturnsFlagEnabled } from "../derivation-flags.js";
@@ -1111,29 +1119,6 @@ export function functionReturnsThroughWithScope(
 }
 
 /**
- * JavaScript's optional-parameter spellings (`x?: T`, `@param {T=} x`, and
- * `@param {T} [x]`) all admit a call that supplies no value. A native scalar
- * slot cannot represent that value: the generic missing-argument pad for an
- * `f64`/`i32`/`i64` is zero, while JavaScript observes `undefined`. This is
- * especially important for JSDoc declarations imported across a module
- * boundary, where local call-site inference cannot see the caller.
- *
- * Initializers are deliberately excluded. Their existing parameter-default
- * sentinel path evaluates the initializer in the callee, so widening those
- * parameters would change a proven numeric default ABI for no semantic gain.
- */
-export function parameterMayBeOmitted(param: ts.ParameterDeclaration): boolean {
-  const jsdocType = ts.getJSDocType(param);
-  const jsdocTags = ts.getJSDocParameterTags(param);
-  return (
-    param.initializer === undefined &&
-    (param.questionToken !== undefined ||
-      (jsdocType !== undefined && ts.isJSDocOptionalType(jsdocType)) ||
-      jsdocTags.some((tag) => tag.isBracketed === true))
-  );
-}
-
-/**
  * (#3268) Lower a single non-rest function parameter to its Wasm ValType.
  * Consolidates the four byte-identical per-parameter lowering blocks
  * (registerBodyless + collectDeclarations, generator and normal arms):
@@ -1682,11 +1667,6 @@ function runtimeModuleGlobals(ctx: CodegenContext, block: ts.ModuleBlock): Map<s
   return globals;
 }
 
-function exactRuntimeModuleGlobalIndex(ctx: CodegenContext, global: GlobalDef): number | undefined {
-  const position = ctx.mod.globals.indexOf(global);
-  return position < 0 ? undefined : ctx.numImportGlobals + position;
-}
-
 /**
  * Runtime namespace bodies are ordinary emitted JavaScript, unlike ambient
  * declarations and string-literal external modules. Keep their direct
@@ -1761,30 +1741,13 @@ function withDirectRuntimeModuleBindings<T>(
   entries: readonly RuntimeModuleFunctionEntry[],
   action: () => T,
 ): T {
-  const savedGlobals = new Map<
-    string,
-    {
-      readonly hadValue: boolean;
-      readonly value?: GlobalDef;
-      readonly hadTdz: boolean;
-      readonly tdz?: GlobalDef;
-    }
-  >();
+  const savedGlobals = new Map<string, ModuleNameState>();
   for (const [name, entry] of runtimeModuleGlobals(ctx, group.block)) {
-    const value = exactRuntimeModuleGlobalIndex(ctx, entry.value);
-    if (value === undefined) continue;
-    const savedValueIdx = ctx.moduleGlobals.get(name);
-    const savedTdzIdx = ctx.tdzGlobals.get(name);
-    savedGlobals.set(name, {
-      hadValue: ctx.moduleGlobals.has(name),
-      value: savedValueIdx === undefined ? undefined : ctx.mod.globals[localGlobalIdx(ctx, savedValueIdx)],
-      hadTdz: ctx.tdzGlobals.has(name),
-      tdz: savedTdzIdx === undefined ? undefined : ctx.mod.globals[localGlobalIdx(ctx, savedTdzIdx)],
-    });
-    ctx.moduleGlobals.set(name, value);
-    const tdz = entry.tdz ? exactRuntimeModuleGlobalIndex(ctx, entry.tdz) : undefined;
-    if (tdz !== undefined) ctx.tdzGlobals.set(name, tdz);
-    else ctx.tdzGlobals.delete(name);
+    if (absoluteGlobalIdx(ctx, entry.value) === undefined) continue;
+    const saved = moduleNameState(ctx, name);
+    savedGlobals.set(name, saved);
+    // A namespace member never changes whether the name reads as a live function (#7530).
+    setModuleNameState(ctx, name, { ...entry, liveFunction: saved.liveFunction });
   }
   try {
     return withRuntimeModuleCallableBindings(
@@ -1793,14 +1756,7 @@ function withDirectRuntimeModuleBindings<T>(
       action,
     );
   } finally {
-    for (const [name, prior] of savedGlobals) {
-      const value = prior.value ? exactRuntimeModuleGlobalIndex(ctx, prior.value) : undefined;
-      if (prior.hadValue && value !== undefined) ctx.moduleGlobals.set(name, value);
-      else ctx.moduleGlobals.delete(name);
-      const tdz = prior.tdz ? exactRuntimeModuleGlobalIndex(ctx, prior.tdz) : undefined;
-      if (prior.hadTdz && tdz !== undefined) ctx.tdzGlobals.set(name, tdz);
-      else ctx.tdzGlobals.delete(name);
-    }
+    for (const [name, state] of savedGlobals) setModuleNameState(ctx, name, state);
   }
 }
 
@@ -3430,7 +3386,7 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
       // declaration-vs-declaration half of #4204's assignment rule.
       redeclarationWidenedModuleGlobalType(ctx, sourceFile, decl) ??
       inferStandaloneRegExpMatchGlobalType(ctx, decl) ??
-      resolveWasmType(ctx, varType)
+      undefinedCapableSlotType(ctx, decl.name, resolveWasmType(ctx, varType))
     );
   }
 
@@ -3514,7 +3470,7 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
     for (const decl of list.declarations) {
       if (ts.isIdentifier(decl.name)) {
         const wasmType = moduleGlobalWasmType(decl, moduleVarDeclType(decl));
-        registerModuleGlobal(ctx, decl.name.text, wasmType, isHoistedScriptVar(decl) ? decl : undefined);
+        registerModuleGlobal(ctx, decl.name.text, wasmType, decl);
       } else if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
         registerBindingNames(decl.name);
       }
@@ -5642,21 +5598,19 @@ export function compileDeclarations(
     );
   }
 
-  /** Compile one complete top-level entry without changing its source order. */
+  /**
+   * Compile one complete top-level entry without changing its source order. One `__module_init` holds every
+   * module's statements, so each compiles under its own module's bindings (#7470).
+   */
   function compileOrderedModuleInitEntry(fctx: FunctionContext, initEntry: OrderedModuleInitEntry): void {
-    if (initEntry.kind === "static") {
-      emitModuleStaticInitialization(ctx, fctx, initEntry.entry);
-      return;
-    }
-
-    const group = runtimeModuleGroupForStatement(initEntry.statement);
-    if (group) {
+    withSourceBindings(ctx, initEntry.node.getSourceFile(), () => {
+      if (initEntry.kind === "static") return emitModuleStaticInitialization(ctx, fctx, initEntry.entry);
+      const group = runtimeModuleGroupForStatement(initEntry.statement);
+      if (!group) return compileStatement(ctx, fctx, initEntry.statement);
       withRuntimeModuleBindings(ctx, group, exactRuntimeModuleFunctionEntries(ctx, group), () => {
         compileStatement(ctx, fctx, initEntry.statement);
       });
-    } else {
-      compileStatement(ctx, fctx, initEntry.statement);
-    }
+    });
   }
 
   /**
