@@ -181,7 +181,7 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
       "var N = Number; N.isNaN = function () { return 1; }; var out; try { out = Number.isNaN(1); } catch (e) { out = e; }",
       "Number.isNaN is not reachable",
     ],
-    ["loose equality with a wrapper", "var out = new Number(1) == 1;", "dyn.eq (loose)"],
+    // (#7354 L0a) Loose equality with a wrapper is IsLooselyEqual over the carrier now (dynamic-comparisons.ts).
     ["a static of a constructor read", "var p = String.fromCharCode;", "String.fromCharCode is not reachable"],
     ["a constructor's prototype deleted", "var out = delete Number.prototype;", "Number.prototype is not reachable"],
   ])("refuses %s", async (_label, source, expected) => {
