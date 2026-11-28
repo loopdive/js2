@@ -41,8 +41,7 @@ export function producesCarrier(expression: ts.Expression, leaves: CarrierLeaves
 /**
  * (#7354 W) Some value `expression` can yield may be the carrier: the "may" dual of {@link producesCarrier}. A proof
  * that an expression has one primitive representation fails when any of its values may be the carrier. Beyond the
- * flows both questions share, a value also passes on as an operand of `&&` / `||` / `??` and through a type
- * projection; `producesCarrier` does not join through those, as its callers' lowerings do not.
+ * flows both questions share, this conservative check follows nullish coalescing and type projections.
  */
 export function mayYieldCarrier(expression: ts.Expression, leaves: CarrierLeaves): boolean {
   return yieldsCarrier(expression, leaves, "some");
@@ -61,10 +60,13 @@ function yieldsCarrier(expression: ts.Expression, leaves: CarrierLeaves, quantif
       if (answer !== undefined) return answer;
       return ts.isPropertyAccessExpression(e.expression) && carrier(e.expression.expression);
     }
+    if (ts.isBinaryExpression(e) && yieldsOperand(e.operatorToken.kind)) {
+      if (quantifier === "some") return carrier(e.left) || carrier(e.right);
+      return e.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken && carrier(e.left) && carrier(e.right);
+    }
     if (quantifier === "some") {
       const projected = skipOuterExpressions(e);
       if (projected !== e) return carrier(projected);
-      if (ts.isBinaryExpression(e) && yieldsOperand(e.operatorToken.kind)) return carrier(e.left) || carrier(e.right);
     }
     return isCarrierAddition(e, (operand) => carrier(operand) || leaves.addsAsCarrier?.(operand) === true);
   };

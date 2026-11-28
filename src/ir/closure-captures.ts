@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { forEachChild, ts } from "../ts-api.js";
-import { isLexicalBindingWrite, varDeclaratorWrittenNames } from "../shared/binding-writes.js";
+import { isLexicalBindingWrite, isNonReferenceName, varDeclaratorWrittenNames } from "../shared/binding-writes.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
 import type { IrType, IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
@@ -184,7 +184,7 @@ export function analyseClosureCaptures(
       }
       return;
     }
-    if (ts.isIdentifier(node)) {
+    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
       referenced.add(node.text);
       // (#6992) Every write form, destructuring and for-in/for-of heads included.
       if (isLexicalBindingWrite(node)) written.add(node.text);
@@ -194,13 +194,7 @@ export function analyseClosureCaptures(
   for (const parameter of fn.parameters) {
     if (parameter.initializer) visit(parameter.initializer);
   }
-  if (fn.body) {
-    if (ts.isBlock(fn.body)) {
-      for (const s of fn.body.statements) visit(s);
-    } else {
-      visit(fn.body);
-    }
-  }
+  if (fn.body) visit(fn.body);
 
   const outerWrites = collectOuterWrites(fn);
 
