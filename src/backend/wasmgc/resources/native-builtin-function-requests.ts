@@ -56,6 +56,8 @@ export interface NativeBuiltinObject {
   readonly id: string;
   readonly prototype: string;
   readonly primitiveData?: string | number | boolean;
+  /** (#7352) %Array.prototype%, itself an array. */
+  readonly array?: true;
   readonly properties: readonly NativeBuiltinProperty[];
   /** (#7609) An object the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;

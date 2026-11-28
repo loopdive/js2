@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7561) The dynamic value's carrier, its one coercion, the realm's Boolean and (#7350 B3e) the unboxed Number and the
- * native string: a leaf every legalization builder module can import, so none imports another for them.
+ * (#7561) The dynamic value's carrier, its one coercion, a number, the realm's Boolean and (#7350 B3e) the native
+ * string: a leaf every legalization builder module can import, so none imports another for them
+ * (`dynamic-value-chains.ts` re-exports the first three).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";

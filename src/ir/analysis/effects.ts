@@ -40,7 +40,7 @@
 // alters emission for regex-using functions and therefore needs its own
 // equivalence-proven slice, not the slice-1 byte-identical move.
 
-import { forEachNestedBuffer, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { forEachInstrDeep, forEachNestedBuffer, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { RUN_TIME_ABORT_INTRINSICS } from "../core/intrinsics.js";
 
 /**
@@ -464,6 +464,9 @@ export function verifyEmissionSchedule(
   return out;
 }
 
+/** (#7354 O1) The Prepared run-time abort (the legalization's `abort` builder). */
+const isRunTimeAbort = (i: IrInstr): boolean => i.kind === "intrinsic" && RUN_TIME_ABORT_INTRINSICS.has(i.id);
+
 /**
  * DCE facet: side-effecting instructions are always kept regardless of use
  * count. (#2134 slice 1: moved VERBATIM from `passes/dead-code.ts` — an
@@ -535,7 +538,7 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
     // instructions is harmless, so its effect facet stays pure, but it must run even where nothing reads its text, or
     // an operation the realm cannot do (a define, a link) would silently be skipped. (#7486) Kept live, its site id
     // operand is too.
-    (i.kind === "intrinsic" && RUN_TIME_ABORT_INTRINSICS.has(i.id)) ||
+    isRunTimeAbort(i) ||
     // #6921: ToNumber (§7.1.4 → ToPrimitive) and loose `==` with an Object
     // operand (§7.2.14 steps 10-11) run user `valueOf`/`toString` and may
     // throw, so an unused result must still execute. Strict `dyn.eq`
@@ -661,5 +664,12 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
   });
   if (!runsBuffers) return false;
   const fx = effectsOf(i, cache);
-  return fx.writesHeap || fx.writeSlots.size > 0;
+  if (fx.writesHeap || fx.writeSlots.size > 0) return true;
+  // (#7352 r2) The run-time abort keeps what runs it, as it keeps itself: an unread `o.m()` whose arms are only pure
+  // tests and the abort must still end the program there.
+  let aborts = false;
+  forEachInstrDeep(i, (nested) => {
+    aborts ||= isRunTimeAbort(nested);
+  });
+  return aborts;
 }
