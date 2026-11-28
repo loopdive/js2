@@ -31,6 +31,7 @@ import {
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
+import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isScriptThis } from "./this-binding.js";
 
 /**
@@ -95,8 +96,13 @@ export function programObjects(
     present ||=
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
+      isFunctionLocalDeclaration(node) ||
       (ts.isCallExpression(node) && nativeObjectStaticCall(node, () => true) !== undefined);
-    functions ||= ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isAccessor(node);
+    functions ||=
+      ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) ||
+      ts.isAccessor(node) ||
+      isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
     globalObject ||= isScriptThis(node);
     ts.forEachChild(node, visit);

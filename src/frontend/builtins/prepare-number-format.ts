@@ -17,7 +17,7 @@ export function prepareNumberFormatRuntimeSupport(
   source: IrProgramSourcePreparation,
   policy: RuntimeManifestPolicy,
 ): IrRuntimeSupport | undefined {
-  const demandOwners = irNumberFormatDemandOwners(source.ir.functions);
+  const demandOwners = irNumberFormatDemandOwners(source.ir.functions, source.inventory);
   if (demandOwners.length === 0) return undefined;
   if (policy.backend !== "wasmgc" || policy.target !== "standalone")
     throw new Error("number-format support requires wasmgc:standalone native policy");

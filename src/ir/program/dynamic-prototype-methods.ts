@@ -46,6 +46,7 @@ import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.
 import { MEMBER_ACCESS_ARM, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { objectStaticTest, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
+import { radixArgument } from "./number-to-string-radix.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
 const isObjectCoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] !== "type-error";
@@ -191,7 +192,15 @@ export function dynamicPrototypeMethodCall(
       : []),
     ...(name === undefined
       ? []
-      : conversionMethodTests(b, instr, b.program, name, callee, receiver, instr.args.length > 2)),
+      : conversionMethodTests(
+          b,
+          instr,
+          b.program,
+          name,
+          callee,
+          receiver,
+          instr.args.length > 2 ? radixArgument(definitions, instr.args[2]!) : undefined,
+        )),
     ...statics.flatMap(([key, test]) => (name === undefined || name === key ? [test] : [])),
   ];
   if (tests.length === 0) return undefined;
