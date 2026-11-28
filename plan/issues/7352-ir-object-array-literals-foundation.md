@@ -422,3 +422,16 @@ key; their rows now use a computed key), `issue-7354-u-prelude` (compareArray.fo
   without one, the three a built-in test reaches (wrapper `valueOf` / `toString`) end at the run-time abort and the
   array's `join` refuses (no test answers it, so the no-dispatcher refusal applies); arguments are evaluated before the TypeError; a callable own `valueOf`
   is called; the three `length` programs and the element control in one agreement.
+
+## Merge with main's member delete (#7471) and abort reasons (#7486), 2026-11-28
+
+Not part of the PR A review, composed in the merge of `claude/7561-wrappers` (which carries main):
+
+- `constantKey` (`dynamic-member-access.ts`) takes main's `MemberSite` and answers the key the access reads, so the
+  canonical-number key now also serves `delete o[0]` (it refused as a computed key on main). The array test file has a
+  delete row (elements by string and by number, `length`) and the refusal of `delete Array.prototype`, which the realm
+  holds only where the program reads it.
+- `isRunTimeAbort` (`analysis/effects.ts`) is main's `RUN_TIME_ABORT_INTRINSICS`, so the r2 rule (an unread call that
+  only aborts is kept) covers the abort with a site id too.
+- The three array `unsupported` answers of ToPrimitive and the call without a dispatcher carry a (#7486) reason.
+- `tests/issue-7352-arrays.test.ts`: `abortsAtRunTime` gained a `reason` parameter before `node`.

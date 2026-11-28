@@ -22,7 +22,7 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 /** `body` as a function's statements whose result is `out`. */
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), (source) => freshRealmOut(source));
+const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), undefined, freshRealmOut);
 
 /** Programs checked at module level and inside a function. */
 const VALUES: readonly (readonly [string, string])[] = [
@@ -75,6 +75,10 @@ try { var a = Array(); a.length = 4294967296; } catch (e) { out += e.name; }`,
     "a binding that shadows Array is the program's",
     'var f = function (Array) { return Array.isArray(1); };\nvar out = f({ isArray: function () { return "p"; } });',
   ],
+  [
+    "delete of an array's elements and its length",
+    'var a = new Array(1, 2, 3);\nvar out = "" + delete a["1"] + a["1"] + delete a[0] + a[0] + delete a.length + a.length;',
+  ],
 ];
 
 describe("#7352 — Array as a realm value agrees with node", () => {
@@ -104,7 +108,7 @@ describe("#7352 — a call of a value that is not callable", () => {
   it.each(NOT_CALLABLE)("%s: the TypeError", async (_label, statements) => agrees(caught(statements)), SLOW);
   it.each(NOT_CALLABLE.slice(0, 3))(
     "%s: the run-time abort without a source function",
-    async (_label, statements) => abortsAtRunTime(caught(statements), runnerOptions(), freshRealmOut),
+    async (_label, statements) => abortsAtRunTime(caught(statements), runnerOptions(), undefined, freshRealmOut),
     SLOW,
   );
   // Without a source function a call no built-in test answers refuses at compile time: no dispatcher exists.
@@ -171,6 +175,7 @@ describe("#7352 — what PR A leaves out refuses or aborts", () => {
       "dyn.member_get with a computed key",
     ],
     ["Array.from", "var out = String(Array.from);", "Array.from is not reachable on this path yet"],
+    ["Array.prototype deleted", "var out = delete Array.prototype;", "member delete 'prototype' of Array"],
     [
       "Array.isArray written on the global",
       'Array.isArray = function () { return "f"; }; var out = 1;',
