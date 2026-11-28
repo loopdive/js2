@@ -514,3 +514,10 @@ Probes (fresh realm, wrong twins): 92 programs, right 32, refused 31, aborted 29
 fix: 9 wrong). One test group added (six aborts, two TypeError agreements, two controls). Prepared bytes of 6 programs
 that do not name `Object` as a value (the `assert.js` + `sta.js` prelude among them; functions, errors, wrappers and
 arrays converted) and ordinary bytes of 4 programs × 2 targets are identical before and after.
+
+## Merge onto main (2026-11-28, main `a5a3ff92fd`)
+
+Main had gained #7598 (Number.prototype.toString's radix) and #7519 (L0c). Two conflicts, both import lines
+(`dynamic-builtin-methods.ts`: `objectTagOf` beside `numberToStringRadix`; `dynamic-prototype-methods.ts`:
+`functionChainAnswer` from `dynamic-function-operations.ts`, where this slice moved it, beside `radixArgument`); no
+resolution changes logic. 15 of the r2 probes re-run on the merged head: right 8, aborted 7, wrong 0.
