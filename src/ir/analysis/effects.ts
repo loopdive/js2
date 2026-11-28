@@ -40,7 +40,7 @@
 // alters emission for regex-using functions and therefore needs its own
 // equivalence-proven slice, not the slice-1 byte-identical move.
 
-import { forEachInstrDeep, forEachNestedBuffer, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { forEachNestedBuffer, type IrInstr, type IrValueId } from "../core/nodes.js";
 
 /**
  * Per-instruction effect summary. (#1982 introduced this as `SchedFx`,
@@ -64,7 +64,15 @@ export interface IrEffects {
   allSlots: boolean;
   readSlots: Set<number>;
   writeSlots: Set<number>;
+  /**
+   * (#7557) Holds the Prepared run-time abort. The DCE facet's alone (`isSideEffecting`): the abort may be re-ordered
+   * among pure instructions, so no scheduling facet above records it, but it may not be dropped.
+   */
+  aborts: boolean;
 }
+
+/** The Prepared run-time abort (`js.value.unsupported`, the legalization's `abort` builder). */
+const isRunTimeAbort = (i: IrInstr): boolean => i.kind === "intrinsic" && i.id === "js.value.unsupported";
 
 /**
  * Classify one instruction (recursing into nested buffers). Memoize with the
@@ -93,6 +101,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
     allSlots: false,
     readSlots: new Set(),
     writeSlots: new Set(),
+    aborts: isRunTimeAbort(instr),
   };
   // Memoize BEFORE recursing — buffers cannot be cyclic, but this keeps the
   // walk linear in total instr count.
@@ -106,6 +115,7 @@ export function effectsOf(instr: IrInstr, cache: Map<IrInstr, IrEffects> = new M
       fx.allSlots ||= s.allSlots;
       for (const x of s.readSlots) fx.readSlots.add(x);
       for (const x of s.writeSlots) fx.writeSlots.add(x);
+      fx.aborts ||= s.aborts;
     }
   };
   switch (instr.kind) {
@@ -463,9 +473,6 @@ export function verifyEmissionSchedule(
   return out;
 }
 
-/** The Prepared run-time abort (`js.value.unsupported`, the legalization's `abort` builder). */
-const isRunTimeAbort = (i: IrInstr): boolean => i.kind === "intrinsic" && i.id === "js.value.unsupported";
-
 /**
  * DCE facet: side-effecting instructions are always kept regardless of use
  * count. (#2134 slice 1: moved VERBATIM from `passes/dead-code.ts` — an
@@ -662,12 +669,7 @@ export function isSideEffecting(i: IrInstr, cache: Map<IrInstr, IrEffects> = new
   });
   if (!runsBuffers) return false;
   const fx = effectsOf(i, cache);
-  if (fx.writesHeap || fx.writeSlots.size > 0) return true;
-  // (#7557) The abort's effect facet is pure (above), so `effectsOf` does not see one in a buffer; it must run there
-  // as at the top, or a value `if` whose arms only answer or abort is dropped with an unread result.
-  let aborts = false;
-  forEachInstrDeep(i, (nested) => {
-    aborts ||= isRunTimeAbort(nested);
-  });
-  return aborts;
+  // (#7557) The abort in a buffer must run as at the top (`IrEffects.aborts`), or a value `if` whose arms only answer
+  // or abort is dropped with an unread result.
+  return fx.writesHeap || fx.writeSlots.size > 0 || fx.aborts;
 }

@@ -20,10 +20,11 @@
  */
 import { ts } from "../ts-api.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
-import { nativeObjectStaticCall, realmReceiverRead } from "./realm-static-call.js";
+import { nativeObjectStaticCall, objectTagCallReceiver, realmReceiverRead } from "./realm-static-call.js";
 import {
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
+  VALUE_BUILTIN_NAMES,
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
   type RealmFamily,
@@ -36,14 +37,18 @@ const isMemberName = (node: ts.Identifier): boolean =>
   (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ||
   ((ts.isPropertyAssignment(node.parent) || ts.isMethodDeclaration(node.parent)) && node.parent.name === node);
 
-/** `node` is the `m` of a call `x.m(…)`, which reads the member only to call it at that site. */
-const isCalledMemberName = (node: ts.Node): boolean => {
+/**
+ * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
+ * `{ m: v }` or of `x.m = v`.
+ */
+const isCalledOrDefinedMember = (node: ts.Node): boolean => {
   const access = node.parent;
+  if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access)) return access.name === node;
+  if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
+  const site = access.parent;
   return (
-    ts.isPropertyAccessExpression(access) &&
-    access.name === node &&
-    ts.isCallExpression(access.parent) &&
-    access.parent.expression === access
+    (ts.isCallExpression(site) && site.expression === access) ||
+    (ts.isBinaryExpression(site) && site.left === access && site.operatorToken.kind === ts.SyntaxKind.EqualsToken)
   );
 };
 
@@ -62,7 +67,7 @@ export function programObjects(
   let functions = readsDeclarationValue;
   let namesSymbol = false;
   const prototypeMethodNames = new Set<string>();
-  let methodValues = false;
+  const methodValues = new Set<string>();
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
@@ -85,6 +90,12 @@ export function programObjects(
     if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
       return [WRAPPER_OF_PRIMITIVE.boolean];
     return Object.values(WRAPPER_OF_PRIMITIVE);
+  };
+  // (#7574) The `toString` of the object tag the front end folds (`objectTagCallReceiver`) reads no value either.
+  const isFoldedTagMethod = (node: ts.Node): boolean => {
+    const call = node.parent.parent?.parent;
+    const receiver = call !== undefined && ts.isCallExpression(call) ? objectTagCallReceiver(call) : undefined;
+    return receiver !== undefined && receiver.parent.parent === node.parent && isPristineGlobal(receiver);
   };
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
@@ -109,9 +120,10 @@ export function programObjects(
       (ts.isCallExpression(node) && nativeObjectStaticCall(node, () => true) !== undefined);
     functions ||= ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isAccessor(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isMemberName(node);
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && PROTOTYPE_METHOD_NAMES.has(node.text)) {
-      prototypeMethodNames.add(node.text);
-      methodValues ||= node.text === "call" || !isCalledMemberName(node);
+    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+      if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
+      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node) && !isFoldedTagMethod(node))
+        methodValues.add(node.text);
     }
     ts.forEachChild(node, visit);
   };

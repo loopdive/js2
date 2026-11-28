@@ -185,11 +185,13 @@ export function conversionMethodTests(
   radix = false,
   detached = false,
 ): (() => BuiltinMethodTest)[] {
-  const primitives = detached || program.objects.wrappers.size > 0;
   const wrappers = program.objects.wrappers.size > 0;
   return [
     ...(name === "toString" && holdsFamily(program, "error")
-      ? [() => identityTest(b, instr, ERROR_TO_STRING_ID, method, errorToString(b, instr, receiver, primitives))]
+      ? [
+          () =>
+            identityTest(b, instr, ERROR_TO_STRING_ID, method, errorToString(b, instr, receiver, detached || wrappers)),
+        ]
       : []),
     ...((name === "valueOf" || name === "toString") && wrappers
       ? [() => wrapperMethodTest(b, instr, name, method, receiver, radix)]
@@ -200,13 +202,17 @@ export function conversionMethodTests(
   ];
 }
 
+/** (#7557) Whether `callee` is the realm's `Function.prototype.call` (§20.2.3.3), answering `answer`. */
+export const realmCallTest = (b: ChainBuilders, instr: IrInstr, callee: IrValueId, answer: Arm): BuiltinMethodTest =>
+  identityTest(b, instr, FUNCTION_CALL_ID, callee, answer);
+
 /**
  * (#7557) `answer` where the `call` that `holder` holds is the realm's (§20.2.3.3, read through [[Get]]: an own `call`
  * of a method counts as much as a replaced `Function.prototype.call`); any other is the run-time abort.
  */
 function throughRealmCall(b: ChainBuilders, instr: IrInstr, holder: IrValueId, answer: Arm): Arm {
   const [text, key, callee] = [b.fresh(), b.fresh(), b.fresh()];
-  const realms = () => identityTest(b, instr, FUNCTION_CALL_ID, callee, answer);
+  const realms = () => realmCallTest(b, instr, callee, answer);
   return (r) => [
     b.text("call", text),
     carried(text, key),

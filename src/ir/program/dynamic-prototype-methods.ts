@@ -8,11 +8,12 @@
  * can call the program's code, which only the program can run (`stringOf`).
  *
  * (#7557) {@link heldBuiltinRungs} is the one list of those tests over a {@link BuiltinCall}. A method call `o.m(v)`
- * tests the rungs named `m` at its site, a detached call (`var d = Object.defineProperty; d(o, k, v)`) the rungs that
- * read no `this`; any other built-in reached through a value is the dispatcher's built-in arm, which calls the realm's
- * built-in caller, whose body tests every rung (`dynamic-builtin-call.ts`). Where the program creates no source
- * function no dispatcher exists: the site tests those rungs first, then the others, and any other callee is the
- * run-time abort.
+ * tests the rungs named `m` at its site, as it did before a built-in could be called through a value: the callee it
+ * read under `m` is the pristine member in every program that holds no built-in as a value. A call through a value
+ * can be a built-in only where the source reads that built-in's name as a value ({@link heldAsValue}): a detached call
+ * (`var d = Object.defineProperty; d(o, k, v)`) tests the rungs that read no `this` at its site, and any other callee
+ * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
+ * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
@@ -53,15 +54,23 @@ export interface BuiltinCall {
   readonly detached: boolean;
 }
 /**
- * A built-in a callee may be: its name (`hasOwnProperty`, `toString`, …) and its identity test. `thisless`: it reads no
+ * A built-in a callee may be, and its identity test. `name`: the member a call `x.name(…)` reads it under
+ * (`hasOwnProperty`, `toString`, …); `Function.prototype` is no member's method and has none. `thisless`: it reads no
  * `this`, so a detached call may be it at the call's own site, whose constant arguments (the key a query of the root
  * pins, `unlessUnheldOwnKey`) the caller's vector does not carry.
  */
 interface BuiltinRung {
-  readonly name: string;
+  readonly name?: string;
   readonly thisless?: boolean;
   readonly test: () => BuiltinMethodTest;
 }
+
+/**
+ * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
+ * (`ProgramObjects.methodValues`), the only read that reaches it other than the call `x.name(…)`.
+ */
+export const heldAsValue = (b: ObjectStaticBuilders, rung: BuiltinRung): boolean =>
+  rung.name === undefined || b.program.objects.methodValues.has(rung.name);
 
 /** The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver. */
 function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInstr>): string | undefined {
@@ -224,7 +233,6 @@ export function heldBuiltinRungs(
     ...(holdsFamily(b.program, "function")
       ? [
           {
-            name: "",
             test: () =>
               identityTest(b, instr, FUNCTION_PROTOTYPE_ID, callee, (r) => [
                 b.intrinsic(instr, "js.value.undefined", [], r),
@@ -236,9 +244,9 @@ export function heldBuiltinRungs(
 }
 
 /**
- * The legalized dispatcher call, where its callee may be a built-in the realm holds: the site's rungs (the module doc;
- * without a dispatcher, every rung), each answering where the callee is it (`builtinMethodChain`),
- * else the call as it was (or, without a dispatcher, the run-time abort); `undefined` for any other call.
+ * The legalized dispatcher call, where its callee may be a built-in the realm holds: the site's rungs (the module
+ * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
+ * dispatcher, the run-time abort); `undefined` for any other call.
  */
 export function dynamicPrototypeMethodCall(
   b: ObjectStaticBuilders,
@@ -249,14 +257,13 @@ export function dynamicPrototypeMethodCall(
   const name = methodNameOfCall(instr, definitions);
   const [receiver, callee, ...args] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
   const call: BuiltinCall = { instr, receiver, args, detached: name === undefined };
-  const rungs = heldBuiltinRungs(b, call, callee, args.length > 0);
-  const atSite = (rung: BuiltinRung): boolean => rung.name === name || (call.detached && rung.thisless === true);
-  const dispatcher = b.program.objects.functions;
-  const tests = (dispatcher ? rungs.filter(atSite) : [...rungs.filter(atSite), ...rungs.filter((r) => !atSite(r))]).map(
-    (rung) => rung.test,
-  );
+  const atSite = (rung: BuiltinRung): boolean =>
+    call.detached ? rung.thisless === true && heldAsValue(b, rung) : rung.name === name;
+  const tests = heldBuiltinRungs(b, call, callee, args.length > 0)
+    .filter(atSite)
+    .map((rung) => rung.test);
   if (tests.length === 0) return undefined;
   const otherwise = (r: IrValueId): IrInstr[] =>
-    dispatcher ? [{ ...instr, result: r, resultType: CARRIER }] : b.abort(instr, r);
+    b.program.objects.functions ? [{ ...instr, result: r, resultType: CARRIER }] : b.abort(instr, r);
   return builtinMethodChain(b, tests, otherwise, CARRIER)(instr.result!);
 }

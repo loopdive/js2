@@ -2,9 +2,9 @@
 /**
  * (#7557) The body of the realm's built-in caller (`src/ir/realm-builtin-caller.ts`): the dispatcher's built-in arm
  * calls it with a built-in, the call's `this` (any value) and the call's argument vector. The body is one identity
- * ladder: §20.2.3.3 `Function.prototype.call` where the source spells `call`, then every built-in the realm may hold
- * (`heldBuiltinRungs`, the same algorithms a method call writes at its site); any other built-in is the run-time abort,
- * as it was before the caller existed.
+ * ladder: §20.2.3.3 `Function.prototype.call` where the source spells `call`, then every built-in a value of the
+ * program may be (`heldBuiltinRungs` that are `heldAsValue`, the same algorithms a method call writes at its site); any
+ * other built-in is the run-time abort, as it was before the caller existed.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
@@ -13,9 +13,8 @@ import {
   IR_CLOSURE_ARGUMENT_COUNT,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
-import { FUNCTION_CALL_ID } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { heldBuiltinRungs, type BuiltinCall, type Call } from "./dynamic-prototype-methods.js";
+import { builtinMethodChain, realmCallTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { heldAsValue, heldBuiltinRungs, type BuiltinCall, type Call } from "./dynamic-prototype-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { BOOLEAN, CARRIER, F64 } from "./dynamic-value-types.js";
 
@@ -48,7 +47,9 @@ export function dynamicBuiltinCall(b: ObjectStaticBuilders, instr: Call): IrInst
   const call: BuiltinCall = { instr, receiver, args: values.slice(0, BUILTIN_ARGUMENTS), detached: true };
   const tests = [
     ...(calls ? [() => callTest(b, instr, receiver, values, vector)] : []),
-    ...heldBuiltinRungs(b, call, callee, true).map((rung) => rung.test),
+    ...heldBuiltinRungs(b, call, callee, true)
+      .filter((rung) => heldAsValue(b, rung))
+      .map((rung) => rung.test),
   ];
   return [
     ...reads.flatMap((read) => read.instrs),
@@ -88,7 +89,7 @@ function callTest(
       ],
     };
   });
-  return identityTest(b, instr, FUNCTION_CALL_ID, instr.args[0]!, (r) => [
+  return realmCallTest(b, instr, instr.args[0]!, (r) => [
     {
       kind: "call",
       target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_COUNT),

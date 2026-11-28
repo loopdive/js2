@@ -266,6 +266,17 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
   ),
 );
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
+/**
+ * (#7557) The member names of the built-in functions a call through a value may answer (`heldBuiltinRungs`): the
+ * prototype methods held by name, the conversion methods, `Array.isArray` and the `Object` statics.
+ */
+export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
+  ...PROTOTYPE_METHOD_NAMES,
+  "toString",
+  "valueOf",
+  "isArray",
+  ...HELD_OBJECT_STATICS,
+]);
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */
 export const wrapperMethodId = (wrapper: NativeWrapperConstructor, name: string): string =>

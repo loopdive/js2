@@ -43,7 +43,7 @@ import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
 import { realmBuiltinOperand } from "./realm-static-call.js";
 import { pristineBuiltinGlobal, scriptVarOfRealmGlobal } from "./builtin-global-binding.js";
-import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
+import { callsBuiltinsThroughValues, type ProgramObjects } from "./program/dynamic-value-kinds.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type { ValType } from "../wasm/model/instructions.js";
@@ -323,10 +323,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7354 C2) {@link ProgramDynamicContracts.codeStrictness} of a function expression. */
     readonly closureCodeStrictness?: CodeStrictness;
     /**
-     * (#7557) Where closures are function objects, some function value exists and the realm may hold a callable
-     * built-in (the program names a realm constructor, or a prototype method held by name as a value,
-     * `ProgramObjects.methodValues`), a value may be a built-in the dispatcher reaches: module-init installs the
-     * realm's built-in caller.
+     * (#7557) Where closures are function objects and a call through a value may reach a built-in
+     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller.
      */
     readonly realmBuiltinCaller?: () => boolean;
   };
@@ -377,11 +375,14 @@ export function programDynamicContracts(
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
   const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, sourceFiles) : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(sourceFiles) : [];
-  const objects = programObjects(
+  const source = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 || blockFunctions.length > 0,
     pristineBuiltinGlobal(checker, sourceFiles),
   );
+  // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
+  const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
+  const objects = builtinCaller ? { ...source, functions: true } : source;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
@@ -422,8 +423,7 @@ export function programDynamicContracts(
           createsFunctionObjects: () => functionObjects,
           isPristineBuiltinGlobal: pristineBuiltinGlobal(checker, sourceFiles),
           closureCodeStrictness: codeStrictness,
-          realmBuiltinCaller: () =>
-            functionObjects && objects.functions && (objects.realmFamilies.size > 0 || objects.methodValues),
+          realmBuiltinCaller: () => builtinCaller,
         }
       : {},
     result: (declaration) =>

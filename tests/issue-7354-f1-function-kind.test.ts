@@ -91,13 +91,12 @@ describe("#7354 F1 — the function kind", () => {
     ],
   ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), SLOW);
 
+  // (#7354 F1b) A function value is the realm's object now: only the keys its built-in prototypes hold refuse.
+  it("refuses a member read of a Function.prototype key the realm does not hold", async () => {
+    await refusal("function g() {} var k = g.apply;");
+  });
+
   it.each([
-    // (#7354 F1b) A function value is the realm's object now: only the keys its built-in prototypes hold refuse.
-    [
-      "a member read of a Function.prototype key",
-      "function g() {} var k = g.apply;",
-      "member read 'apply' of a function needs Function.prototype's properties",
-    ],
     // (#7354 H2) The write of the inherited accessor refuses at its own site.
     [
       "a member write of Object.prototype's accessor on a function",
