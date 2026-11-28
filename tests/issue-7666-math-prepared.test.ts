@@ -1,0 +1,112 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
+// (exp, log, round, sign) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
+// in #7564's call arm. A member still on a legacy formula, another arity and a program-replaced member are refused.
+//
+// Each program computes `out` and is checked against node, with a wrong answer that must throw
+// (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
+import { afterEach, describe, it, vi } from "vitest";
+import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SLOW = 300_000;
+
+/** Appends a number to `out`, telling -0 from +0 and naming NaN. */
+const ADD = `var out = "";
+function add(v) { var s = "" + v; if (v !== v) s = "NaN"; else if (v === 0) { if (1 / v > 0) s = "+0"; else s = "-0"; } out = out + s + ","; }`;
+
+const MEMBERS = ["exp", "log", "round", "sign"];
+const INPUTS = [
+  "0|-0|1|-1|0.5|-0.5|1.5|2.5|-2.5|0.49999999999999994|709.782712893384|-745.2|1e-300",
+  "1e300|1/0|-1/0|0/0|2.718281828459045|10|0.1|123.456|4503599627370495.5|5e-324|0.3795886692168704|37.26419|-3.999999",
+];
+/** One `add` per member for each input. */
+const calls = (inputs: string) =>
+  inputs
+    .split("|")
+    .map((value) => `x = ${value}; ${MEMBERS.map((member) => `add(Math.${member}(x));`).join(" ")}`)
+    .join("\n");
+
+const PROGRAMS: readonly (readonly [string, string])[] = [
+  ...INPUTS.map(
+    (inputs, index) => [`the members on inputs, part ${index + 1}`, `${ADD}\nvar x;\n${calls(inputs)}`] as const,
+  ),
+  [
+    "non-number arguments convert",
+    `${ADD}
+var u;
+add(Math.exp(null)); add(Math.exp("1")); add(Math.log("")); add(Math.log(" 7 ")); add(Math.round("2.5")); add(Math.round("x"));
+add(Math.sign(true)); add(Math.sign(false)); add(Math.exp(u)); add(Math.sign(u)); add(Math.round(null)); add(Math.sign("-0"));
+add(Math.exp({ valueOf: function () { return 2; } })); add(Math.log({ toString: function () { return "3"; } }));
+add(Math.round({ valueOf: function () { return -0.4; } }));`,
+  ],
+  [
+    "an argument is evaluated, then converted, once",
+    `var out = "";
+var a = { valueOf: function () { out = out + "a"; return 1; } };
+function ea() { out = out + "A"; return a; }
+var r = Math.exp(ea()) + Math.sign(ea()) + Math.round(ea()) + Math.log(ea());
+out = out + r;`,
+  ],
+  [
+    "a call whose result is unused still evaluates and converts its argument",
+    `var out = "";
+var a = { valueOf: function () { out = out + "v"; return 1; } };
+function f() { out = out + "f"; return 2; }
+Math.exp(f()); Math.log(a); Math.round(f()); Math.sign(a);
+out = out + "end";`,
+  ],
+  [
+    "a throwing conversion stops the call",
+    `var out = "";
+var bad = { valueOf: function () { throw 7; } };
+try { Math.exp(bad); } catch (e) { out = out + "caught" + e; }
+try { out = out + Math.log(bad); } catch (e) { out = out + "caught" + e; }`,
+  ],
+  [
+    "a function's untyped parameters convert",
+    `function f(a) { return Math.exp(a); }
+function g(a) { return Math.log(a) + Math.round(a) + Math.sign(a); }
+var out = "" + f(1) + "," + f("2") + "," + f(null) + "," + g(7.5) + "," + g({ valueOf: function () { return 3; } }) + "," + f(true);`,
+  ],
+  [
+    "library members beside the remainder",
+    `var out = "" + Math.exp(2) % 3 + "," + Math.round(7.5 % 2) + "," + Math.log(Math.exp(1)) + "," + Math.exp(Math.log(5));`,
+  ],
+];
+
+describe("#7666 — Math library members on the Prepared path agree with node", () => {
+  for (const [title, source] of PROGRAMS)
+    it(title, { timeout: SLOW }, async () => agreesWithNode(source, true, runnerOptions()));
+});
+
+describe("#7666 — what the library does not answer exactly is refused", () => {
+  it.each([
+    ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
+    ["Math.cos", "var r = Math.cos(1);"],
+    ["Math.tan", "var r = Math.tan(1);"],
+    ["Math.atan", "var r = Math.atan(1);"],
+    ["Math.asin and Math.acos", "var r = Math.asin(0.5) + Math.acos(0.5);"],
+    ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.atan2(1, 2);"],
+    ["Math.exp without an argument", "var r = Math.exp();"],
+    ["Math.exp with an extra argument", "var r = Math.exp(1, 2);"],
+    ["a replaced member", "Math.exp = function () { return 7; }; var r = Math.exp(1);"],
+    ["a member replaced through an alias", "var M = Math; M.exp = function () { return 7; }; var r = Math.exp(1);"],
+    [
+      "a member replaced under a computed key",
+      'var k = "exp"; Math[k] = function () { return 7; }; var r = Math.exp(1);',
+    ],
+    [
+      "a member replaced by Object.defineProperty",
+      'Object.defineProperty(Math, "exp", { value: function () { return 7; } }); var r = Math.exp(1);',
+    ],
+    [
+      "a member replaced after its first call",
+      "function later() { Math.log = function () { return 7; }; } var r = Math.log(10); later(); r = r + Math.log(10);",
+    ],
+  ])("%s", { timeout: SLOW }, async (_name, source) => {
+    await refusal(source, runnerOptions());
+  });
+});
