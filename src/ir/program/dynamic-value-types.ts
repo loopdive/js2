@@ -1,14 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7561) The dynamic value's carrier, its one coercion and the realm's Boolean: a leaf every legalization builder
- * module can import, so none imports another for them (`dynamic-value-chains.ts` re-exports them).
+ * (#7561) The dynamic value's carrier, its one coercion, a number and the realm's Boolean: a leaf every legalization
+ * builder module can import, so none imports another for them (`dynamic-value-chains.ts` re-exports the first three).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 
 /** The dynamic value's carrier, the native externref. */
 export const CARRIER: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "externref" }) });
-
+/** A number. */
+export const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 /** The Boolean the realm's tests and `delete` answer (the chains' `TEST_RESULT` is unbranded). */
 export const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
 

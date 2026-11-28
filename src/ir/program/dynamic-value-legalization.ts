@@ -50,6 +50,7 @@ import { dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-stat
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
+import { dynamicArrayConstruction } from "./dynamic-array-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag.js";
 import { realmConstructorOf, realmIntrinsicOfHelper, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
@@ -138,10 +139,16 @@ export function legalizeDynamicValues(
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
   const objectStatics = { ...builders, stringOf, toNumber, errors, program, definitions };
-  const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) =>
-    ctor.family === "error"
-      ? dynamicErrorConstruction(objectStatics, instr, ctor, args)
-      : dynamicWrapperConstruction(objectStatics, instr, ctor, args);
+  const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
+    switch (ctor.family) {
+      case "error":
+        return dynamicErrorConstruction(objectStatics, instr, ctor, args);
+      case "wrapper":
+        return dynamicWrapperConstruction(objectStatics, instr, ctor, args);
+      case "array":
+        return dynamicArrayConstruction(objectStatics, instr, args);
+    }
+  };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const typeofs = typeofComparisons(fn);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
