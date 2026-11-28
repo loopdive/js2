@@ -67,6 +67,7 @@ import {
   isLexicalBindingWrite,
   isNonReferenceName,
   skipOuterExpressions,
+  stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
 import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
@@ -14913,12 +14914,6 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   );
 }
 
-function peelParensExpr(e: ts.Expression): ts.Expression {
-  let inner: ts.Expression = e;
-  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
-  return inner;
-}
-
 function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
   return producesCarrier(expr, dynamicLeaves(cx));
 }
@@ -14948,13 +14943,16 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
     conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
-    addsAsCarrier: (operand) => primitiveWrapperConstruction(operand, cx) !== undefined,
+    addsAsCarrier: (operand) => addsAsObject(operand, cx),
   };
 }
 
-/** A `+` operand that adds as the carrier: a dynamic value, or a fresh wrapper's ToPrimitive. */
 function addsAsCarrier(operand: ts.Expression, cx: LowerCtx): boolean {
-  return expressionProducesDynamic(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
+  return expressionProducesDynamic(operand, cx) || addsAsObject(operand, cx);
+}
+
+function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
+  return isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
 }
 
 /**
@@ -15375,6 +15373,8 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(conditional, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional, mixed }, cx);
     }
+    if (op === ts.SyntaxKind.PlusToken && isPreparedObjectLiteral(operand, cx))
+      return lowerCarrierOperand(operand, "ordinary object addition", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
   const lhs = lower(expr.left, additiveProofs?.[1]);
