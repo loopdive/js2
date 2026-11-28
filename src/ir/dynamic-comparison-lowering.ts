@@ -7,6 +7,7 @@
  * pipeline the relational helpers are codegen's (`dyn-ops.ts`).
  */
 import { ts } from "../ts-api.js";
+import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { asVal, irVal, type IrType, type IrValueId } from "./nodes.js";
@@ -20,6 +21,7 @@ import { isEqualityOperator } from "./analysis/operand-admissibility.js";
 import { RELATIONAL_OPERATORS, type RelationalOperator } from "../shared/contracts/dynamic-operator-helpers.js";
 
 const I32 = irVal({ kind: "i32" });
+const BOOL = irBool();
 
 /** The relational operator `op` is, if it is one. */
 function relationalOperator(op: ts.SyntaxKind): RelationalOperator | undefined {
@@ -94,7 +96,7 @@ export function tryLowerDynamicRelational(
   const relational = relationalOperator(op);
   if (relational === undefined) return null;
   const helper = (l: IrValueId, r: IrValueId): IrValueId => {
-    const result = host.builder.emitCall(irRuntimeFuncRef(relational.helper), [l, r], I32);
+    const result = host.builder.emitCall(irRuntimeFuncRef(relational.helper), [l, r], BOOL);
     if (result === null) {
       // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
       throw new Error(
@@ -109,7 +111,7 @@ export function tryLowerDynamicRelational(
   if ([lt, rt].every((type) => type.kind === "dynamic" || asVal(type)?.kind === "f64")) {
     const lf = relOperandToF64(lhs, lt, host.builder)!;
     const rf = relOperandToF64(rhs, rt, host.builder)!;
-    return host.builder.emitBinary(relational.number, lf, rf, I32);
+    return host.builder.emitBinary(relational.number, lf, rf, BOOL);
   }
   if (!onPreparedDynamicLane(host)) return null;
   const dynL = carrierOperand(lhs, expr.left, host);
@@ -139,5 +141,5 @@ export function emitStringRelational(
     throw new Error(`ir/from-ast: string compare produced void result (${host.funcName})`);
   }
   const zero = host.builder.emitConst({ kind: "i32", value: 0 }, I32);
-  return host.builder.emitBinary(relational.sign, sign, zero, I32);
+  return host.builder.emitBinary(relational.sign, sign, zero, BOOL);
 }

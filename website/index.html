@@ -444,11 +444,15 @@
       }
 
       /* Conformance diagrams */
+      .conformance-path-comparison {
+        margin-top: 56px;
+      }
+
       .conformance-diagrams {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 48px;
-        margin-top: 56px;
+        margin-top: 40px;
         align-items: start;
         grid-template-rows: auto auto;
       }
@@ -1895,6 +1899,13 @@
           </div>
         </div> -->
 
+        <!-- Both compiler paths' pass rates for the scope in view, in either
+             view; its buttons pick the path of the diagrams below (#7656). -->
+        <t262-path-comparison
+          id="conformance-path-comparison"
+          class="conformance-path-comparison"
+          results-base="./benchmarks/results"
+        ></t262-path-comparison>
         <div class="conformance-diagrams">
           <div class="diagram-panel">
             <div id="conformance-donut-slot">
@@ -1912,10 +1923,6 @@
                  its toggle removed. The trend graph still draws its frozen
                  history as a subdued background series. -->
             <div class="feat-filter conformance-scope-toggle">
-              <label class="feat-toggle" id="conformance-ir-toggle" hidden style="display: none">
-                <input type="checkbox" />
-                <span>IR</span>
-              </label>
               <label class="feat-toggle">
                 <input type="checkbox" id="strict-only-toggle" />
                 <span>Strict mode</span>
@@ -4671,6 +4678,7 @@ console.log(instance.exports.run()); // &rarr; 55</pre
 
     <script type="module" src="./components/site-nav.js"></script>
     <script type="module" src="./components/t262-charts.js"></script>
+    <script type="module" src="./components/t262-path-comparison.js"></script>
     <script type="module" src="./components/perf-benchmark-chart.js"></script>
     <script src="./components/trend-chart.js"></script>
     <script type="module" src="./components/t262-conformance-trend.js"></script>
@@ -4682,7 +4690,6 @@ console.log(instance.exports.run()); // &rarr; 55</pre
       // lane. The frozen host snapshot stays published; only the trend graph
       // draws it, as a background series.
       const HOST_LANE_SELECTED = false;
-      window.t262ViewState.bindIrToggle(document.getElementById("conformance-ir-toggle"));
       window.t262ViewState.applyIrStatus(
         "./benchmarks/results",
         "standalone",
@@ -4697,10 +4704,18 @@ console.log(instance.exports.run()); // &rarr; 55</pre
         }
         node.hidden = false;
         const filename = mode === "host" ? "test262-ir-report.json" : "test262-standalone-ir-report.json";
-        node.textContent = measured
-          ? (report ? window.t262ViewState.irMeasurementLabel(report, mode) : `IR requested · ${mode} · measured`) +
-            ` · benchmarks/results/${filename}`
-          : `IR requested · ${mode} · unmeasured`;
+        if (!measured) {
+          node.textContent = `IR requested · ${mode} · unmeasured`;
+          return;
+        }
+        window.t262ViewState.showIrProvenance(
+          node,
+          (report ? window.t262ViewState.irMeasurementLabel(report, mode) : `IR requested · ${mode} · measured`) +
+            ` · benchmarks/results/${filename}`,
+          mode === "host"
+            ? "./benchmarks/results/test262-editions.json"
+            : "./benchmarks/results/test262-standalone-editions.json",
+        );
       };
       if (IR_SELECTED) {
         const view = window.t262ViewState.read();
@@ -5868,6 +5883,10 @@ console.log(instance.exports.run()); // &rarr; 55</pre
           };
           const renderSelectedConformance = (scope, hostSummary, captionMain, { exactStrictSummary = null } = {}) => {
             const options = conformanceOptions();
+            const pathComparison = document.getElementById("conformance-path-comparison");
+            pathComparison.setAttribute("scope", scope);
+            pathComparison.setAttribute("scope-label", `${captionMain}${options.strictOnly ? ", strict mode" : ""}`);
+            pathComparison.toggleAttribute("strict", options.strictOnly);
             if (!options.hostEnabled) {
               const standalone = getStandaloneSummary(standaloneData, scope, options.strictOnly);
               if (!standalone.summary) {

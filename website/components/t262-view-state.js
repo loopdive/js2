@@ -4,7 +4,9 @@
  *
  * Both pages share the JS-host/standalone lane, ES edition scope and compiler
  * path. The IR view is the default (#7537); `?ir=0` (or `?ir=`) selects the
- * legacy view. Links carry these choices:
+ * legacy view. Both paths' headline numbers are on the page in either view
+ * (components/t262-path-comparison.js); the knob picks the path of the detailed
+ * views. Links carry these choices:
  *
  *   /?mode=standalone&edition=ES2015
  *   /benchmarks/report.html?mode=standalone&edition=ES2020
@@ -104,8 +106,9 @@
   };
 
   // IR artifacts never share the historical URLs or their remote fallbacks.
-  const dataUrl = (href) => {
-    if (!read().ir) return href;
+  // `ir` names the compiler path asked for; every reader defaults to the URL's.
+  const dataUrl = (href, ir = read().ir) => {
+    if (!ir) return href;
     const url = new URL(href, global.document?.baseURI || global.location.href);
     if (url.origin !== global.location.origin) throw new Error("IR data has no historical remote fallback");
     const basename = url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
@@ -147,8 +150,8 @@
     return data.compilerPathVerified === false && ["unknown", "mixed"].includes(data.executionCompilerPath);
   };
 
-  const readData = (data, field, target) => {
-    if (!read().ir) return data;
+  const readData = (data, field, target, ir = read().ir) => {
+    if (!ir) return data;
     if (!measuredIrData(data, target))
       throw new Error("IR data is unmeasured, unavailable or belongs to another runtime");
     if (!field) return data;
@@ -156,8 +159,8 @@
     return data[field];
   };
 
-  const fetchData = async (href, field) => {
-    const response = await global.fetch(dataUrl(href));
+  const fetchData = async (href, field, ir = read().ir) => {
+    const response = await global.fetch(dataUrl(href, ir));
     if (!response.ok) throw new Error("Conformance data unavailable");
     const pathname = new URL(href, global.location.href).pathname;
     // The category and per-file edition maps classify test files by frontmatter,
@@ -167,21 +170,14 @@
       : pathname.includes("standalone")
         ? "standalone"
         : "gc";
-    return readData(await response.json(), field, target);
+    return readData(await response.json(), field, target, ir);
   };
 
-  const bindIrToggle = (label) => {
-    if (!label) return;
-    label.hidden = false;
-    label.style.display = "";
-    const input = label.querySelector("input");
-    if (!input) return;
-    input.checked = read().ir;
-    input.addEventListener("change", () => {
-      write({ ir: input.checked });
-      // A fresh document keeps historical in-flight hydration out of the IR view.
-      global.location.reload();
-    });
+  /** Switches the detailed views to one compiler path. */
+  const selectIr = (ir) => {
+    write({ ir });
+    // A fresh document keeps one path's in-flight hydration out of the other's view.
+    global.location.reload();
   };
 
   const irMeasurementLabel = (data, mode) => {
@@ -203,6 +199,39 @@
       " · " +
       (data.timestamp || "date unknown")
     );
+  };
+
+  // #7616: the merge queue's measurement of the current edition at a commit later than the full
+  // run's, with its own commit and date. Every figure the page draws, sums or scales stays the full
+  // run's, which irMeasurementLabel names.
+  const irCurrentEditionLabel = (envelope) => {
+    const row = envelope.currentEdition;
+    if (!row) return "";
+    return (
+      " · newer " +
+      row.edition +
+      " measurement (edition only): " +
+      row.pass +
+      " / " +
+      row.total +
+      " pass (" +
+      row.pct +
+      "%) · source " +
+      row.sourceSha +
+      " · " +
+      row.measuredAt +
+      " · all other figures are the full run's"
+    );
+  };
+
+  /** Sets an IR provenance line, then appends the newer current-edition measurement when one is published. */
+  const showIrProvenance = (node, label, editionsHref) => {
+    node.textContent = label;
+    fetchData(editionsHref)
+      .then((envelope) => {
+        if (node.textContent === label) node.textContent = label + irCurrentEditionLabel(envelope);
+      })
+      .catch(() => {});
   };
 
   const historicalHostLabel = (data) =>
@@ -260,8 +289,10 @@
     measuredIrData,
     readData,
     fetchData,
-    bindIrToggle,
+    selectIr,
+    documentIr,
     irMeasurementLabel,
+    showIrProvenance,
     historicalHostLabel,
     irStatus,
     applyIrStatus,

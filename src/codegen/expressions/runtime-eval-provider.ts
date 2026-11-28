@@ -7,6 +7,7 @@ import { emitCachedFuncClosureAccess, emitFuncRefAsClosure } from "../closures.j
 import { emitBuiltinNamespaceObject } from "../builtin-static-globals.js";
 import { allocLocal } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
+import { buildIrRuntimeEvalBoundaryPlan } from "../../ir/runtime-eval-boundary-plan.js";
 import {
   currentDirectEvalBindings,
   directEvalRunsAtScriptGlobal,
@@ -45,6 +46,15 @@ import { emitUndefined, ensureLateImport, flushLateImportShifts } from "./late-i
 /** Core-Wasm provider namespace owned by #2928/#2527. */
 export const RUNTIME_EVAL_IMPORT_MODULE = "js2wasm:runtime-eval";
 
+/** Build the program's runtime-eval boundary plan and enable the callable boundary it requires. */
+export function applyRuntimeEvalBoundaryPlan(ctx: CodegenContext, sourceFiles: readonly ts.SourceFile[]): void {
+  ctx.runtimeEvalBoundaryPlan = buildIrRuntimeEvalBoundaryPlan(sourceFiles, ctx.oracle);
+  // (#6956) No runtime-eval provider linked: eval refuses in-module, so no callable boundary.
+  if (ctx.runtimeEvalProviderAbsent !== true && ctx.runtimeEvalBoundaryPlan.callableBoundaryRequired) {
+    ctx.runtimeEvalCallableBoundaryEnabled = true;
+  }
+}
+
 /**
  * (#6979 S7-c) May this build import the `js2wasm:runtime-eval` provider ABI?
  * A capability question, not a semantic one: every native-regime build may,
@@ -53,6 +63,20 @@ export const RUNTIME_EVAL_IMPORT_MODULE = "js2wasm:runtime-eval";
  */
 export function runtimeEvalProviderLinkable(ctx: CodegenContext): boolean {
   return !ctx.wasi;
+}
+
+/** Does this module import the runtime-eval provider ABI (`js2wasm:runtime-eval`)? */
+export function linksRuntimeEvalProvider(ctx: CodegenContext): boolean {
+  return ctx.mod.imports.some((imp) => imp.module === RUNTIME_EVAL_IMPORT_MODULE);
+}
+
+/**
+ * (#7643) This module is one side of the runtime-eval seam: it links the provider, or it defines the provider ABI.
+ * Both sides exchange the runtime value types, so their finality must agree. It keys on the actual import rather than
+ * `sharedRealmMayContainCanonicalValues`, which counts call sites that a folded or provider-absent consumer never links.
+ */
+export function sharesRuntimeEvalValueAbi(ctx: CodegenContext): boolean {
+  return linksRuntimeEvalProvider(ctx) || ctx.runtimeEvalBoundaryPlan?.definesProvider === true;
 }
 
 const RUNTIME_EVAL_PUSH_GLOBALS = "__runtime_eval_push_globals";
@@ -203,7 +227,6 @@ function runtimeEvalSyncFunctionContext(ctx: CodegenContext, name: string, param
 }
 
 function reserveRuntimeEvalGlobalBindingSync(ctx: CodegenContext): void {
-  if (ctx.runtimeEvalGlobalSyncReserved) return;
   const typeIdx = addFuncType(ctx, [], [], "$runtime_eval_global_sync_type");
   for (const name of [RUNTIME_EVAL_PUSH_GLOBALS, RUNTIME_EVAL_PULL_GLOBALS]) {
     const funcIdx = mintDefinedFunc(ctx);
@@ -595,9 +618,24 @@ function emitRuntimeEvalGlobalBindingPullBody(ctx: CodegenContext, fctx: Functio
   }
 }
 
+/**
+ * (#7632) Reserve the push/pull helpers at their first caller, but fill them only from settled bindings: an emitter
+ * reached during declaration collection would otherwise publish the static function value instead of its live
+ * `$__mod_` global and pull nothing back. The fill runs once, at whichever of reservation and settlement comes second.
+ */
 function ensureRuntimeEvalGlobalBindingSync(ctx: CodegenContext): void {
+  if (ctx.runtimeEvalGlobalSyncReserved) return;
   reserveRuntimeEvalGlobalBindingSync(ctx);
-  if (ctx.runtimeEvalGlobalSyncFilled) return;
+  if (ctx.runtimeEvalGlobalBindingsSettled) fillRuntimeEvalGlobalBindingSync(ctx);
+}
+
+/** The eval-visible bindings and their globals are final: no later pass may add a name or retype its global. */
+export function settleRuntimeEvalGlobalBindings(ctx: CodegenContext): void {
+  ctx.runtimeEvalGlobalBindingsSettled = true;
+  if (ctx.runtimeEvalGlobalSyncReserved) fillRuntimeEvalGlobalBindingSync(ctx);
+}
+
+function fillRuntimeEvalGlobalBindingSync(ctx: CodegenContext): void {
   const pushFctx = runtimeEvalSyncFunctionContext(ctx, RUNTIME_EVAL_PUSH_GLOBALS);
   emitRuntimeEvalGlobalBindingPushBody(ctx, pushFctx);
   const pullFctx = runtimeEvalSyncFunctionContext(ctx, RUNTIME_EVAL_PULL_GLOBALS);
@@ -612,7 +650,6 @@ function ensureRuntimeEvalGlobalBindingSync(ctx: CodegenContext): void {
     pullFn.locals = pullFctx.locals;
     pullFn.body = pullFctx.body;
   }
-  ctx.runtimeEvalGlobalSyncFilled = true;
   refreshRuntimeEvalCallableTrampolines(ctx);
 }
 

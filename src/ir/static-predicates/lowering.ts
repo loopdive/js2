@@ -25,7 +25,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irBool } from "../boolean-brand.js";
 import { irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { isUndefinedCompareOperand, type OperandFamily } from "../analysis/operand-admissibility.js";
+import { nullishLiteralFamily, type OperandFamily } from "../analysis/operand-admissibility.js";
 import { ts } from "../../ts-api.js";
 
 type IrStaticPredicateTest = "nan" | "finite" | "integer" | "safe-integer" | "same-value" | "array";
@@ -46,27 +46,22 @@ const IR_STATIC_PREDICATE_TABLE: Readonly<Record<string, IrStaticPredicatePlan>>
   "Array.isArray": { arity: 1, test: "array" },
 };
 
-/** The plan of a direct, non-optional `<Namespace>.<m>(…)` on the ambient namespace, else undefined. */
+/**
+ * The plan of a direct, non-optional `<Namespace>.<m>(…)` on the ambient namespace, else undefined; (#7354 A1) also
+ * undefined where the realm holds the static as a value (`realmHolds`, `Array.isArray` on the Prepared path), whose call
+ * the realm's method call answers.
+ */
 export function staticPredicatePlan(
   call: ts.CallExpression,
   isAmbientNamespace: (receiver: ts.Identifier) => boolean,
+  realmHolds: (path: string) => boolean,
 ): IrStaticPredicatePlan | undefined {
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
   if (callee.questionDotToken !== undefined || call.questionDotToken !== undefined) return undefined;
-  const plan = IR_STATIC_PREDICATE_TABLE[`${callee.expression.text}.${callee.name.text}`];
-  return plan !== undefined && isAmbientNamespace(callee.expression) ? plan : undefined;
-}
-
-/** The family of an operand with no effects and no IR value — `null`, the global `undefined`, `void 0` — else undefined. */
-export function staticPredicateLiteralFamily(
-  operand: ts.Expression,
-  isGlobalUndefined: (operand: ts.Expression) => boolean,
-): "nullish" | "undefined" | undefined {
-  let candidate = operand;
-  while (ts.isParenthesizedExpression(candidate)) candidate = candidate.expression;
-  if (candidate.kind === ts.SyntaxKind.NullKeyword) return "nullish";
-  return isUndefinedCompareOperand(candidate, (_, id) => !isGlobalUndefined(id)) ? "undefined" : undefined;
+  const path = `${callee.expression.text}.${callee.name.text}`;
+  const plan = IR_STATIC_PREDICATE_TABLE[path];
+  return plan !== undefined && isAmbientNamespace(callee.expression) && !realmHolds(path) ? plan : undefined;
 }
 
 export interface IrStaticPredicateHost {
@@ -102,7 +97,7 @@ export function lowerStaticPredicateCall(
     const literal =
       argument === undefined
         ? "undefined"
-        : staticPredicateLiteralFamily(argument, (operand) => host.isUnshadowedGlobal(operand, "undefined"));
+        : nullishLiteralFamily(argument, (operand) => host.isUnshadowedGlobal(operand, "undefined"));
     operands.push(literal !== undefined ? { family: literal } : lowerOperand(argument!, host));
   }
   const b = host.builder;
