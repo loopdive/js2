@@ -176,7 +176,7 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
       // (#7562) `arguments.length` is a closure intrinsic now; this lane cannot reserve it.
       "intrinsic callable js.closure.arguments-length needs runtime function materialization",
     ],
-    ["an extra argument", `${ID}if (id(1, 2) !== 1) throw 1;`, "call to id has 2 args, expected 1"],
+    // (#7354 L0b) An extra argument is expressed now (tests/issue-7354-l0b-statements.test.ts).
   ])("refuses %s", async (_name, source, message) => {
     expect(await refusal(source)).toContain(message);
   });
