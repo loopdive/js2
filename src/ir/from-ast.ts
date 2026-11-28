@@ -15138,9 +15138,8 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   // `tryFoldNullCompare`/`tryLowerUndefinedCompare`'s dynamic arms (cheaper
   // exact `tag.test`), so they never reach here. A fresh wrapper operand
   // arrives here as the carrier of its ToPrimitive (`lowerBinaryOperands`).
-  // (#7144) Which operand families each operator lowers is
-  // `binaryOperandsAdmissible` — the same predicate the selector consults
-  // before it claims; the arms below are its producers.
+  // (#7144) Which operand families each operator lowers is `binaryOperandsAdmissible` — the same predicate the
+  // selector consults before it claims; the arms below are its producers.
   // Both operands have been evaluated before IsStrictlyEqual compares their types.
   const leftFamily = irOperandFamily(lt, expr.left);
   const rightFamily = irOperandFamily(rt, expr.right);
