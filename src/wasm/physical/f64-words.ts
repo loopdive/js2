@@ -17,14 +17,6 @@ export function buildF64HighWordBody(): LeafBody {
   };
 }
 
-/** `(x) ->` the low word of `x` as an unsigned 32-bit integer. */
-export function buildF64LowWordBody(): LeafBody {
-  return {
-    locals: [],
-    body: [...bitsOfParam(0), { op: "i64.const", value: 0xffffffffn }, { op: "i64.and" }, { op: "f64.convert_i64_s" }],
-  };
-}
-
 /**
  * `(hi, lo) ->` the f64 with those words. `hi` may be given signed or unsigned
  * (the shift discards everything above bit 31); `lo` must be in [0, 2^32).
@@ -39,6 +31,34 @@ export function buildF64FromWordsBody(): LeafBody {
       { op: "i64.shl" },
       { op: "local.get", index: 1 },
       { op: "i64.trunc_sat_f64_s" },
+      { op: "i64.or" },
+      { op: "f64.reinterpret_i64" },
+    ],
+  };
+}
+
+/** `(x) ->` `x` with its low word cleared. */
+export function buildF64HighPartBody(): LeafBody {
+  return {
+    locals: [],
+    body: [
+      ...bitsOfParam(0),
+      { op: "i64.const", value: -0x100000000n },
+      { op: "i64.and" },
+      { op: "f64.reinterpret_i64" },
+    ],
+  };
+}
+
+/** `(x) ->` the double in [1, 2) with the fraction bits of `x`: sign cleared, exponent field of 1. */
+export function buildF64SignificandBody(): LeafBody {
+  return {
+    locals: [],
+    body: [
+      ...bitsOfParam(0),
+      { op: "i64.const", value: 0xfffffffffffffn },
+      { op: "i64.and" },
+      { op: "i64.const", value: 0x3ff0000000000000n },
       { op: "i64.or" },
       { op: "f64.reinterpret_i64" },
     ],
