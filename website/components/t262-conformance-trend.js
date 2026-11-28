@@ -56,7 +56,7 @@ const LANE_LABEL = {
 
 // The compiler path the page's detailed views do NOT show (#7656): its own
 // runs, at their own dates, drawn beside the selected path's.
-const OTHER_PATH_LABEL = { true: "IR path (its own runs)", false: "Legacy path (its own runs)" };
+const PATH_NAME = { true: "IR path", false: "Legacy path" };
 
 // The JS-host test262 lane's last measurement day. Its frozen snapshot is
 // still published (scripts/preserve-frozen-host-baseline.mjs), but no run
@@ -81,8 +81,10 @@ const formatHistoryLabel = (date) =>
   `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 const runsCache = new Map();
-// `ir` names the compiler path whose history is read; the page's own by default.
-const fetchRuns = (url, ir = globalThis.t262ViewState?.read().ir) => {
+// `ir` names the compiler path whose history is read. The default is the path
+// this document was loaded for, not the URL's: a lane switch rewrites the URL
+// without reloading, and the drawn line must not change path under its label.
+export const t262FetchRuns = (url, ir = globalThis.t262ViewState?.documentIr) => {
   const key = `${ir}:${url}`;
   if (!runsCache.has(key)) {
     runsCache.set(
@@ -411,11 +413,11 @@ class T262ConformanceTrend extends HTMLElement {
     const isOverallScope = !scope || scope === "overall" || scope === "overall+proposal";
     const files = isOverallScope ? LANE_FILES.overall : LANE_FILES.edition;
 
-    const selectedIr = globalThis.t262ViewState?.read().ir;
+    const selectedIr = globalThis.t262ViewState?.documentIr;
     const [hostRuns, standaloneRuns, otherPathRuns] = await Promise.all([
-      fetchRuns(`${base}/${files.host}`),
-      fetchRuns(`${base}/${files.standalone}`),
-      selectedIr === undefined ? null : fetchRuns(`${base}/${files.standalone}`, !selectedIr),
+      t262FetchRuns(`${base}/${files.host}`),
+      t262FetchRuns(`${base}/${files.standalone}`),
+      selectedIr === undefined ? null : t262FetchRuns(`${base}/${files.standalone}`, !selectedIr),
     ]);
     if (token !== this._renderToken) return;
 
@@ -431,7 +433,10 @@ class T262ConformanceTrend extends HTMLElement {
 
     const hostPoints = t262ClipLaneAt(t262BuildHistoryPoints(hostRuns, extract(hostRuns)), T262_HOST_LANE_RETIRED_AT);
     const standalonePoints = t262BuildHistoryPoints(standaloneRuns, extract(standaloneRuns));
-    const otherPathPoints = t262BuildHistoryPoints(otherPathRuns, extract(otherPathRuns));
+    // Like IR-only, the other path starts at its first measured run.
+    const otherPathPoints = t262BuildHistoryPoints(otherPathRuns, extract(otherPathRuns), {
+      anchorAtProjectStart: false,
+    });
     // Only the overall standalone history records `ir_only_pass`.
     const irOnlyPoints = isOverallScope
       ? t262BuildHistoryPoints(
@@ -462,7 +467,9 @@ class T262ConformanceTrend extends HTMLElement {
     for (const item of this.shadowRoot.querySelectorAll(".item")) {
       const lane = item.dataset.lane;
       const available = !!lanePoints[lane];
-      if (lane === "otherPath") item.querySelector(".label").textContent = OTHER_PATH_LABEL[!selectedIr];
+      if (selectedIr !== undefined && lane === "standalone")
+        item.querySelector(".label").textContent = `${LANE_LABEL.standalone} · ${PATH_NAME[selectedIr]}`;
+      if (lane === "otherPath") item.querySelector(".label").textContent = `${PATH_NAME[!selectedIr]} (its own runs)`;
       item.hidden = (lane === "irOnly" && !isOverallScope) || (lane === "otherPath" && selectedIr === undefined);
       item.dataset.available = String(available);
       item.querySelector(".note").textContent = available ? "" : "(no history yet)";

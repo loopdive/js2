@@ -116,9 +116,9 @@ the page still reloads as `?ir=0` (existing behaviour) and the IR row reads
 - `t262LoadPath(ir, base, fetchData)` (`t262-path-comparison.js`) reads each
   path only from its own files: the IR ones through `t262ViewState.fetchData(…,
   ir = true)`, i.e. the IR URL routing and the `measuredIrData` check; the
-  legacy ones from the historical URLs. A report whose `compilerPath` label
-  belongs to the other path is dropped. IR edition buckets must name the same
-  `baseline_sha` as the IR report.
+  legacy ones from the historical URLs. A legacy report labelled
+  `compilerPath: "ir"` is dropped. IR edition buckets must name the same
+  `baseline_sha` as the IR report; legacy buckets must be the bare array.
 - `t262PathRows` takes each row's commit and date from that row's own report.
 - `statusCounts` returns "absent" for a zero-total or stale summary, so a
   missing figure is never drawn as 0.
@@ -135,6 +135,44 @@ Rendering was checked in Chromium against local fixture JSON (both views, both
 pages, phone width, light and dark colour scheme, with and without an IR
 measurement): the selected row's figure equals the donut's, no page error, no
 horizontal overflow added.
+
+### Review round (2026-11-28)
+
+- **Regression fixed.** On `report.html?mode=host`, clicking "Standalone"
+  rewrites the URL without a reload, and the trend's solid line switched to
+  the IR history while the donut and the selected row stayed legacy. The trend
+  and the comparison now use `t262ViewState.documentIr` — the path the
+  document was loaded for — instead of re-reading the URL. Test: "keeps the
+  trend on the path the document was loaded for across a lane switch".
+- With `?ir=0` and no legacy standalone report the report page falls back to
+  the host lane; the block now stays (legacy row "no measurement", IR row
+  intact). It is hidden only when the host lane is chosen over a published
+  standalone report. Not exercised in the browser, only read.
+- The solid trend line's legend names the selected path ("Standalone pass rate
+  · IR path"). The dashed other-path line starts at its first real run instead
+  of ramping from zero at the project start.
+- A strict edition figure is marked as an estimate where it is shown: "≈"
+  before the percentage and the counts, and "estimate from commit …" as its
+  source. `summary.estimated` carries it; a test pins which scopes set it.
+- Removed guards that no test needed: the label check on edition buckets, the
+  `t262IsEditionScope` filter (the rank lookup already skips unranked buckets)
+  and the clamp on the strict share. `t262PathScopeSummary` is no longer
+  exported. Eleven wrong twins now fail the test file (`.tmp/mutate.cjs`).
+- Each row's button has an accessible name with its path ("IR path: show
+  details").
+- **Real file shapes, checked in the writers.** `test262-sharded.yml` (the
+  step that fills `ir-measurement/`) writes `ir/test262-standalone-editions.json` as
+  `{ ...run, editions }`, where `run` is the IR report's own metadata — so it
+  carries `compilerPath: "ir"`, the report's `baseline_sha` and the measurement
+  counts. `scripts/test262-ir-site-measurements.mjs` refuses to publish it
+  unless `compilerPath === "ir"` and `baseline_sha` equals the report's, and
+  `scripts/build-pages.js` copies it only if it passes `measuredIrData`. The
+  loader's two conditions for IR buckets (the view-state measurement check,
+  same `baseline_sha` as the report) therefore hold for every file the
+  pipeline publishes. The legacy buckets are the bare array
+  `scripts/generate-editions.ts` writes; the loader reads exactly that. The IR
+  history index is `{ ...run, runs: [report metadata rows] }`, which the trend
+  already reads through `summary.pass` / `summary.total`.
 
 ### Limits and follow-ups
 

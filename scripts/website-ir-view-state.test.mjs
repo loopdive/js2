@@ -503,9 +503,10 @@ describe("both compiler paths side by side (#7656)", () => {
   };
   const IR_SOURCE = { sha: "1111111111111111111111111111111111111111", date: "2026-11-20T04:00:00.000Z" };
   const LEGACY_SOURCE = { sha: "2222222222222222222222222222222222222222", date: "2026-11-27T03:00:00.000Z" };
+  const count = (summary) => summary && { pass: summary.pass, total: summary.total };
   const figures = async (files, options) => {
     const { ir, legacy } = await comparison(files, options);
-    return [ir.summary, legacy.summary];
+    return [count(ir.summary), count(legacy.summary)];
   };
   const changed = (mutate) => {
     const files = published();
@@ -518,8 +519,8 @@ describe("both compiler paths side by side (#7656)", () => {
       const { ir, legacy, rows } = await comparison(published(), { scope: "overall" }, query);
       assert.equal(rows.length, 2, query);
       assert.notEqual(ir.label, legacy.label);
-      assert.deepEqual(ir.summary, { pass: 310, total: 1000 }, query);
-      assert.deepEqual(legacy.summary, { pass: 880, total: 1000 }, query);
+      assert.deepEqual(ir.summary, { pass: 310, total: 1000, estimated: false }, query);
+      assert.deepEqual(legacy.summary, { pass: 880, total: 1000, estimated: false }, query);
     }
   });
 
@@ -560,6 +561,52 @@ describe("both compiler paths side by side (#7656)", () => {
       // Legacy: pass 470 × 790/880, fail 30 × 92/100.
       { pass: 422, total: 422 + 28 },
     ]);
+  });
+
+  it("marks only the scaled strict edition figure as an estimate", async () => {
+    const estimated = async (options) => {
+      const { rows } = await comparison(published(), options);
+      return rows.map((row) => row.summary.estimated);
+    };
+    assert.deepEqual(await estimated({ scope: "ES2015", strictOnly: true }), [true, true]);
+    for (const options of [
+      { scope: "ES2015" },
+      { scope: "overall", strictOnly: true },
+      { scope: "overall+proposal" },
+      { scope: "overall", excludeAnnexB: true },
+    ])
+      assert.deepEqual(await estimated(options), [false, false], JSON.stringify(options));
+  });
+
+  it("keeps the trend on the path the document was loaded for across a lane switch", async () => {
+    const { t262FetchRuns } = await import("../website/components/t262-conformance-trend.js");
+    const runs = {
+      [`${RESULTS}/runs/standalone-index.json`]: [{ pass: 880, total: 1000 }],
+      [`${RESULTS}/ir/runs/standalone-index.json`]: { ...irMeasurement, runs: [{ pass: 310, total: 1000 }] },
+    };
+    const loaded = async (query, switchLane) => {
+      const view = page(query);
+      view.window.fetch = async (href) => ({
+        ok: true,
+        json: async () => runs[new URL(href, view.href()).pathname],
+      });
+      globalThis.t262ViewState = view.state;
+      try {
+        switchLane(view.state);
+        // A fresh URL per document: the component caches a history per page load.
+        return await t262FetchRuns(`./benchmarks/results/runs/standalone-index.json?${encodeURIComponent(query)}`);
+      } finally {
+        delete globalThis.t262ViewState;
+      }
+    };
+    // The host lane is always the legacy view; switching to standalone rewrites the URL without a reload.
+    const hostThenStandalone = (state) => {
+      state.write({ mode: "standalone" });
+      assert.equal(state.read().ir, true);
+    };
+    assert.deepEqual(await loaded("?mode=host", hostThenStandalone), [{ pass: 880, total: 1000 }]);
+    assert.deepEqual(await loaded("?ir=0", () => {}), [{ pass: 880, total: 1000 }]);
+    assert.deepEqual(await loaded("", () => {}), [{ pass: 310, total: 1000 }]);
   });
 
   it("says no measurement for a missing path and leaves the other intact", async () => {

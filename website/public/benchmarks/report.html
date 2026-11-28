@@ -2628,8 +2628,11 @@
                 : hostView;
             // Per render, because the lane switch below re-renders without a reload.
             irStatusNode.hidden = true;
-            // Both compiler paths are measured on the standalone target only.
-            pathComparison.hidden = activeMode === "host";
+            // Both compiler paths are measured on the standalone target only, so
+            // the block steps aside for a CHOSEN host lane — not for the host
+            // fallback of a missing legacy standalone report, where the IR row
+            // is still a measurement and the legacy row says it has none.
+            pathComparison.hidden = activeMode === "host" && !!standaloneView;
             window.t262ViewState.applyIrStatus("results", activeMode, irStatusNode);
             if (!IR_SELECTED) {
               irProvenance.hidden = activeMode !== "host";

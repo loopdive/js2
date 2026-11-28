@@ -20,7 +20,7 @@
  * Each row's button switches the page's detailed views to that path
  * (t262ViewState.selectIr); the comparison itself is the same in both views.
  */
-import { T262_EDITION_SCOPE_RANK, t262IsEditionScope, t262NormalizeEditionLabel } from "./t262-charts.js";
+import { T262_EDITION_SCOPE_RANK, t262NormalizeEditionLabel } from "./t262-charts.js";
 
 const T262_COMPILER_PATHS = [
   { ir: true, label: "IR path" },
@@ -48,7 +48,8 @@ const cumulativeEditionCounts = (editions, scope) => {
   const sum = { pass: 0, fail: 0, ce: 0, skip: 0 };
   let matched = false;
   for (const row of editions) {
-    if (!t262IsEditionScope(String(row?.edition ?? "")) || !(editionRank(row.edition) <= selected)) continue;
+    // Proposals and unclassified buckets have no rank and never count.
+    if (!(editionRank(row?.edition) <= selected)) continue;
     const counts = statusCounts(row);
     if (!counts) continue;
     for (const status of STATUSES) sum[status] += counts[status];
@@ -68,20 +69,20 @@ const scaleToStrict = (counts, report) => {
   if (!all || !strict) return null;
   const scaled = {};
   for (const status of STATUSES) {
-    const share = all[status] > 0 ? Math.min(1, strict[status] / all[status]) : 1;
-    scaled[status] = Math.round(counts[status] * share);
+    scaled[status] = Math.round(counts[status] * (all[status] > 0 ? strict[status] / all[status] : 1));
   }
   return scaled;
 };
 
 /**
  * One path's pass / total for a scope, or null when that path has no
- * measurement for it.
+ * measurement for it. `estimated` marks a figure that no run counted.
  */
-export function t262PathScopeSummary(path, { scope = "overall", strictOnly = false, excludeAnnexB = false } = {}) {
+function t262PathScopeSummary(path, { scope = "overall", strictOnly = false, excludeAnnexB = false } = {}) {
   const report = path?.report;
   if (!report) return null;
   let counts;
+  let estimated = false;
   if (scope === "overall") {
     counts = statusCounts(
       strictOnly ? report.strict_summary : excludeAnnexB ? report.scope_summaries?.standard : report.summary,
@@ -90,10 +91,11 @@ export function t262PathScopeSummary(path, { scope = "overall", strictOnly = fal
     counts = statusCounts(strictOnly ? report.strict_full_summary : report.full_summary);
   } else {
     counts = path.editions && cumulativeEditionCounts(path.editions, scope);
+    estimated = strictOnly;
     if (counts && strictOnly) counts = scaleToStrict(counts, report);
   }
   if (!counts) return null;
-  return { pass: counts.pass, total: STATUSES.reduce((total, status) => total + counts[status], 0) };
+  return { pass: counts.pass, total: STATUSES.reduce((total, status) => total + counts[status], 0), estimated };
 }
 
 /**
@@ -102,16 +104,16 @@ export function t262PathScopeSummary(path, { scope = "overall", strictOnly = fal
  */
 export async function t262LoadPath(ir, base, fetchData) {
   const read = (file) => fetchData(`${base}/${file}`, undefined, ir).catch(() => null);
-  const ownPath = (data) => (data?.compilerPath === "ir") === ir;
   const [report, editionData] = await Promise.all([
     read("test262-standalone-report.json"),
     read("test262-standalone-editions.json"),
   ]);
-  if (!report || !ownPath(report)) return { ir, report: null, editions: null };
-  // The legacy buckets are a bare array built with the report; the IR ones name their run.
-  const editions = Array.isArray(editionData) ? editionData : editionData?.editions;
-  const sameRun = Array.isArray(editionData) || editionData?.baseline_sha === report.baseline_sha;
-  return { ir, report, editions: Array.isArray(editions) && ownPath(editionData) && sameRun ? editions : null };
+  // fetchData has already checked an IR file's label; a legacy one is only known not to be IR's.
+  if (!report || (!ir && report.compilerPath === "ir")) return { ir, report: null, editions: null };
+  // The IR buckets are an envelope naming their run (the report's metadata plus
+  // `editions`); the legacy ones are the bare array generate-editions writes.
+  const editions = !ir ? editionData : editionData?.baseline_sha === report.baseline_sha ? editionData.editions : null;
+  return { ir, report, editions: Array.isArray(editions) ? editions : null };
 }
 
 /** The comparison's rows: per path its label, its figure for the scope and the run that measured it. */
@@ -227,18 +229,22 @@ function rowElement({ ir, label, summary, source }, selectedIr) {
   let sourceText = "";
   if (summary) {
     const percent = (summary.pass / summary.total) * 100;
+    const approximately = summary.estimated ? "≈ " : "";
     figure.append(
-      element("strong", "", `${percent.toFixed(1)}%`),
-      `${summary.pass.toLocaleString("en-US")} / ${summary.total.toLocaleString("en-US")} pass`,
+      element("strong", "", `${approximately}${percent.toFixed(1)}%`),
+      `${approximately}${summary.pass.toLocaleString("en-US")} / ${summary.total.toLocaleString("en-US")} pass`,
     );
     fill.style.width = `${percent}%`;
-    sourceText = `commit ${source.sha ? source.sha.slice(0, 9) : "unknown"} · ${source.date ? source.date.slice(0, 10) : "date unknown"}`;
+    sourceText =
+      (summary.estimated ? "estimate from " : "") +
+      `commit ${source.sha ? source.sha.slice(0, 9) : "unknown"} · ${source.date ? source.date.slice(0, 10) : "date unknown"}`;
   } else {
     figure.textContent = "no measurement";
     fill.style.width = "0";
   }
   const button = element("button", "", ir === selectedIr ? "Details shown below" : "Show details");
   button.type = "button";
+  button.setAttribute("aria-label", `${label}: ${button.textContent.toLowerCase()}`);
   button.setAttribute("aria-pressed", String(ir === selectedIr));
   button.disabled = ir !== selectedIr && !summary;
   if (ir !== selectedIr) button.addEventListener("click", () => globalThis.t262ViewState.selectIr(ir));
@@ -255,7 +261,7 @@ class T262PathComparison extends HTMLElement {
     super();
     this.attachShadow({ mode: "open" });
     // The path this document's detailed views were loaded for.
-    this._selectedIr = globalThis.t262ViewState.read().ir;
+    this._selectedIr = globalThis.t262ViewState.documentIr;
     this._renderToken = 0;
   }
 

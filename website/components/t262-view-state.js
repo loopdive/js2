@@ -290,6 +290,7 @@
     readData,
     fetchData,
     selectIr,
+    documentIr,
     irMeasurementLabel,
     showIrProvenance,
     historicalHostLabel,
