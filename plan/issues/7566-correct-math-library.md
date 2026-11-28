@@ -440,3 +440,80 @@ correct values for programs, not rows.
    reference acceptable under #7380, or should the test run node with `--no-use-std-math-pow`?
 5. **Linear lane priority** (slice 12): it has no transcendental `Math` today. Is that wanted now, or after the
    Prepared path reaches its ES5 milestone?
+
+## Slice 1 result (2026-11-28) — landed in this PR
+
+Slice 1 landed in this PR; the issue stays `in-progress` for slices 2 to 12.
+
+What exists now:
+
+- `src/stdlib/math/index.ts` — `MATH_LIBRARY`, an ordered list of functions `{ name, arity, callees, source | build }`
+  (callees are references to other entries, not names), and `mathLibraryClosure(members)`.
+- `src/stdlib/math/exp-log.ts` — `exp` and `log` ported from V8's `ieee754.cc`, with its notices.
+- `src/stdlib/math/words.ts` + `src/wasm/physical/f64-words.ts` — `__f64_hi`, `__f64_lo`, `__f64_from_words`.
+- `src/stdlib/math/rounding.ts` — `round`, `sign`, moved unchanged.
+- `emitInlineMathFunctions` emits `mathLibraryClosure(needed)`; all four `need*` flags and the two phases are gone.
+- `src/stdlib/math.ts` keeps the 20 unported bodies (672 → 493 lines) as two ordered lists.
+
+Measurements (node 22.23.4; input set of `tests/math-library.test.ts` as first written: 3,663 unary inputs, and
+1,928 pairs for `pow`; "wrong kind" as in Finding 2):
+
+| Member | agrees before | agrees after | wrong kind before → after |
+| --- | --- | --- | --- |
+| exp | 3071/3663 | **3663/3663** | 11 → 0 |
+| log | 1706/3663 | **3663/3663** | 0 → 0 |
+| sinh | 1540 | 1999 | 1452 → 1447 |
+| cosh | 3077 | 3577 | 7 → 2 |
+| tanh | 1908 | 2019 | 1442 → 1442 |
+| expm1 | 3220 | 3569 | 3 → 0 |
+| asinh | 718 | 1224 | 2170 → 2170 |
+| acosh | 2530 | 2842 | 695 → 695 |
+| atanh | 2040 | 2075 | 1442 → 1442 |
+| log1p | 3031 | 3621 | 0 → 0 |
+| log10 | 1607 | 2846 | 2 → 2 |
+| pow (pairs) | 1223/1928 | 1357/1928 | 4 → 4 |
+
+- `exp` and `log` also agree 3663/3663 on `wasi` and `gc` (before: 3071 and 1706 on both).
+- Cost, standalone, 2,000,000 calls in a Wasm loop, back to back: `exp` 12,001 B / 35 ms → 12,287 B / 18 to 21 ms;
+  `log` 11,981 B / 16 ms → 12,525 B / 27 to 28 ms (three word-helper calls per `log`).
+- test262, ordinary standalone lane, `built-ins/Math/**` + `language/expressions/exponentiation/**`: 308/327 and
+  41/44 before and after, no row changed status.
+- Byte identity: 24 programs without `Math` on standalone, wasi, gc and linear (23 on linear: one does not
+  compile there, before or after) — all identical. Of 9 further programs using only unported members, round or
+  sign, 8 are identical on standalone, wasi and gc; the ninth (`log2` + `sin` + `round`) lost a `Math_log` that the
+  old `needLog` flag emitted for `log2` although `log2` never calls it.
+
+Deviations from the plan, and things found:
+
+- The plan's probe scripts were not committed, so the Finding-2 input set could not be reproduced exactly. The test
+  generates a set of the same categories from the same seed; it holds every power of two and ten and more random
+  values (about 8,300 inputs in the committed test) because a one-term error in `log`, made during this port, showed on
+  only 12 of 3,663 inputs.
+- `exp` uses `__f64_from_words` for 2^k rather than the squaring loop of the Finding-5 probe: exact, and faster.
+- `scripts/compiler-boundaries.json`: `src/wasm/physical/f64-words.ts` is `clean` / `wasm-physical`. The four
+  `src/stdlib/math/` files are `unmigrated` like their siblings in `src/stdlib/`: a `clean` row must lie under an
+  active layer's root, and no layer has `src/stdlib` as a root.
+- Node 25 (CI) was not executed here: only node 22 is installed and downloads are refused. That `exp` and `log` are
+  V8's own port on node 24/25 rests on Finding 3's reading of the sources. The test requires `Object.is` with the
+  running node, so CI on node 25 is the first execution of that claim.
+- The licence notices in `exp-log.ts` and `THIRD_PARTY_NOTICES.md`: V8's licence text is copied from this
+  machine's node `LICENSE`; the `ieee754.cc` header (Sun notice, Google line) is written from memory because the
+  upstream file could not be fetched. Compare it with upstream before release.
+- The IR runtime manifest (`src/ir/runtime/manifest.ts`) keeps its own dependency lists per `math.*` provider
+  (`["math.exp"]`, `["math.reduce-trig"]`). They duplicate the registry's `callees` and do not know the word
+  helpers. Nothing reads them for emission on the ordinary pipeline; slice 8 should derive them from the registry.
+- `tests/issue-3520-compiler-support-abi.test.ts` imported the removed `SELF_HOSTED_MATH`, so it had to change, and
+  one of its rows was already red on main (`expected 1543 to be 0`). Cause: since 612cea9864 (#6708, native-first
+  by default) every module carries the native string runtime, whose helpers sit on the positional
+  `retained-module-function` fallback. By the lead's ruling the row was narrowed, in its own commit, to what C35
+  owns: no function of its four families is on the fallback. The 1,543 unowned runtime helpers are a separate
+  finding for #3520.
+- Already red on main and unchanged by this slice (file-copy A/B, same counts): `closed-imports` 7,
+  `issue-5106` 2, `issue-5110` 3, `issue-5114` 1, `issue-5132` 3, `issue-1236` 3, `issue-2766` 1, `issue-3522` 2.
+
+For slice 8 and slice 2:
+
+- Admission can be structural on `MATH_LIBRARY`: an entry with `source` lowers through `buildSelfHostedIr`; an entry
+  with `build` is a ready physical body. Both are pure `(f64 × arity) -> f64`.
+- `mathLibraryClosure` returns callees first, so reserving in that order needs no second pass.
+- `pow` goes in `src/stdlib/math/pow.ts` with `callees` naming the word helpers, and its legacy entry is deleted.
