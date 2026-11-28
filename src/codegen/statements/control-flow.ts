@@ -9,7 +9,6 @@ import type { TypeFact } from "../../checker/oracle.js";
 import type { Instr, ValType } from "../../ir/types.js";
 import { popBody, pushBody } from "../context/bodies.js";
 import { allocLocal, allocTempLocal, getLocalType } from "../context/locals.js";
-import { preHoistedBindingIsLive } from "./eager-capture-box.js";
 import type { CodegenContext, FunctionContext, NullGuardFact, NullishExclusion } from "../context/types.js";
 import { emitEagerAsyncPromiseWrap } from "../async-eager-promise.js"; // (#4630)
 import { emitToBoolean, emitToNumber } from "../coercion-engine.js";
@@ -20,7 +19,7 @@ import {
   addUnionImports,
   ensureI32Condition,
   ensureNativeStringHelpers,
-  hoistLetConstWithTdz,
+  preallocateBlockScopedSlots,
   resolveWasmType,
 } from "../index.js";
 import {
@@ -1542,48 +1541,12 @@ export function compileSwitchStatement(ctx: CodegenContext, fctx: FunctionContex
   // here forces a fresh CaseBlock slot and lets closures created by selectors
   // capture the correct binding.
   const caseScopeNames = collectSwitchCaseBlockScopedNames(stmt.caseBlock);
-
-  // Function-body hoisting walks through switches ahead of statement codegen.
-  // A direct CaseBlock declaration can therefore already occupy `localMap`.
-  // Keep that pre-hoisted slot active (nested function declarations may have
-  // captured it); only hide names that are genuinely outer bindings.
-  const caseScopeOuterNames: string[] = [];
-  const directIdentifierNames = new Set<string>();
-  if (fctx.preHoistedLetConstSlots) {
-    for (const clause of stmt.caseBlock.clauses) {
-      for (const clauseStmt of clause.statements) {
-        if (!ts.isVariableStatement(clauseStmt)) continue;
-        const flags = clauseStmt.declarationList.flags;
-        if (
-          !(flags & ts.NodeFlags.Let) &&
-          !(flags & ts.NodeFlags.Const) &&
-          !(flags & ts.NodeFlags.Using) &&
-          !(flags & ts.NodeFlags.AwaitUsing)
-        ) {
-          continue;
-        }
-        for (const decl of clauseStmt.declarationList.declarations) {
-          if (!ts.isIdentifier(decl.name)) continue;
-          const name = decl.name.text;
-          directIdentifierNames.add(name);
-          const record = fctx.preHoistedLetConstSlots.get(decl);
-          // (#5356) …or in the cell minted from that slot: still this clause's own binding.
-          if (!record || !preHoistedBindingIsLive(fctx, name, record)) caseScopeOuterNames.push(name);
-        }
-      }
-    }
-  }
-  for (const name of caseScopeNames) {
-    if (!directIdentifierNames.has(name)) caseScopeOuterNames.push(name);
-  }
-  const caseScopeSaved = saveBlockScopedShadowsForNames(fctx, caseScopeOuterNames);
-  if (caseScopeNames.length > 0) {
-    hoistLetConstWithTdz(
-      ctx,
-      fctx,
-      stmt.caseBlock.clauses.flatMap((clause) => Array.from(clause.statements)),
-    );
-  }
+  const caseScopeSaved = saveBlockScopedShadowsForNames(fctx, caseScopeNames);
+  preallocateBlockScopedSlots(
+    ctx,
+    fctx,
+    stmt.caseBlock.clauses.flatMap((clause) => clause.statements),
+  );
 
   // Use a "target" local to track which clause index to start executing from.
   // Sentinel value = number of clauses means "no match yet".

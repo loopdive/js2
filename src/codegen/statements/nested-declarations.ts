@@ -36,7 +36,7 @@ import {
 } from "../function-declaration-observation.js";
 import { getOrRegisterArgumentsVecType, reserveArgumentsLengthBrand } from "../arguments-length-brand.js";
 import { recordLiftedCaptureBox, recordLiftedCaptureSlots } from "../closures/capture-source-slot.js";
-import { recordEagerCaptureBox } from "./eager-capture-box.js";
+import { blockScopedSlotAt, blockScopedSlotIsBound, recordEagerCaptureBox } from "./eager-capture-box.js";
 import {
   collectOwnerBindingsWrittenAfterDeclaration,
   scopeVariableDeclarations,
@@ -45,7 +45,12 @@ import { popBody, pushBody } from "../context/bodies.js";
 import { recordNestedFunctionBody } from "../context/body-route-audit.js";
 import { reportError } from "../context/errors.js";
 import { allocLocal, getLocalType } from "../context/locals.js";
-import { type CodegenContext, type FunctionContext, type OptionalParamInfo } from "../context/types.js";
+import {
+  type BlockScopedSlot,
+  type CodegenContext,
+  type FunctionContext,
+  type OptionalParamInfo,
+} from "../context/types.js";
 import { installFrameTrap } from "../frame-trap.js";
 import {
   compileNativeGeneratorFunction,
@@ -125,11 +130,11 @@ import {
   RUNTIME_EVAL_STATE_POOL_CAPTURE_NAME,
 } from "../direct-eval-environment.js";
 import {
+  annexBBlockNestedEligible,
   annexBDeclaringRange,
   annexBHoistCancels,
+  annexBSameNameDirectFunctionInScope,
   annexBUpdatesExistingVarBinding,
-  enclosingVarScope,
-  hasInterveningLexicalBinder,
 } from "../../shared/annexb-block-functions.js";
 import { emitArgumentsVecTail, emitRestArgs, prepareRestArgs } from "../arguments-vector-tail.js";
 import {
@@ -1594,23 +1599,6 @@ function compileNestedFunctionDeclarationInScope(
   }
   const writtenAfterDeclaration = collectOwnerBindingsWrittenAfterDeclaration(stmt);
 
-  // (#5148 checkpoint) Resolve the VariableDeclaration a captured NAME refers
-  // to, scanning outward from the nested declaration through its enclosing
-  // function-like scopes (stopping at the first hit — inner shadows win).
-  // Purely syntactic on purpose: this runs during hoisting, when the checker
-  // symbol for the not-yet-compiled binding is the only alternative and the
-  // oracle has no identifier NODE to resolve from.
-  const findScopedVariableDeclaration = (from: ts.Node, name: string): ts.VariableDeclaration | undefined => {
-    let scope: ts.Node | undefined = from.parent;
-    while (scope !== undefined) {
-      const found = scopeVariableDeclarations(scope).get(name);
-      if (found) return found;
-      if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) return undefined;
-      scope = scope.parent;
-    }
-    return undefined;
-  };
-
   let captures: NestedFunctionCapturePlanEntry[] = [];
   // A phase-0 pre-registration is the ABI earlier call sites already emit;
   // keep it across an intermediate promotion (see collectPromotedPreRegisteredSlots).
@@ -1648,14 +1636,16 @@ function compileNestedFunctionDeclarationInScope(
     // singleton — so `new Child()` inside the nested fn constructed from
     // null (react's ChildComponent family). Skip the value capture.
     if (ctx.classSet.has(name) && isSiblingClassDeclarationName(stmt, name)) continue;
-    const localIdx = fctx.localMap.get(name) ?? promotedPreRegisteredSlots.get(name);
+    const capturedDecl = findScopedVariableDeclaration(stmt, name);
+    const pinned = pinnedBlockScopedSlot(fctx, capturedDecl, name);
+    const localIdx = pinned?.valueSlot ?? fctx.localMap.get(name) ?? promotedPreRegisteredSlots.get(name);
     if (localIdx === undefined) continue;
     // A real declaring-frame local wins over a same-named module funcMap entry.
     let type =
       localIdx < fctx.params.length
         ? fctx.params[localIdx]!.type
         : (fctx.locals[localIdx - fctx.params.length]?.type ?? { kind: "f64" });
-    const capturedDecl = findScopedVariableDeclaration(stmt, name);
+    const outerBoxedEntry = pinned ? undefined : fctx.boxedCaptures?.get(name);
     // (#5148 checkpoint) Function declarations hoist, so captures are
     // collected BEFORE the captured binding's declaration statement compiles —
     // and the pre-allocated local can still carry the closed anonymous-shape
@@ -1672,7 +1662,7 @@ function compileNestedFunctionDeclarationInScope(
     if (
       (type.kind === "ref" || type.kind === "ref_null") &&
       !ctx.closureInfoByTypeIdx.has((type as { typeIdx: number }).typeIdx) &&
-      fctx.boxedCaptures?.get(name)?.refCellTypeIdx !== (type as { typeIdx: number }).typeIdx
+      outerBoxedEntry?.refCellTypeIdx !== (type as { typeIdx: number }).typeIdx
     ) {
       const capturedInit = capturedDecl?.initializer;
       if (
@@ -1686,21 +1676,8 @@ function compileNestedFunctionDeclarationInScope(
       }
     }
     // #1205 Stage 3: detect TDZ flag in outer scope (mirrors closures.ts:1326-1336
-    // for the arrow path). The `__tdz_<name>` slot scan is the fallback for the
-    // case where a block-scope shadow cleared `tdzFlagLocals` but the underlying
-    // local still exists.
-    let tdzFlagIdx: number | undefined = fctx.tdzFlagLocals?.get(name);
-    if (tdzFlagIdx === undefined) {
-      const tdzSlotName = `__tdz_${name}`;
-      for (let i = 0; i < fctx.locals.length; i++) {
-        if (fctx.locals[i]!.name === tdzSlotName) {
-          tdzFlagIdx = fctx.params.length + i;
-          if (!fctx.tdzFlagLocals) fctx.tdzFlagLocals = new Map();
-          if (!fctx.tdzFlagLocals.has(name)) fctx.tdzFlagLocals.set(name, tdzFlagIdx);
-          break;
-        }
-      }
-    }
+    // for the arrow path).
+    const tdzFlagIdx = pinned ? pinned.flagSlot : fctx.tdzFlagLocals?.get(name);
     const hasTdzFlag = tdzFlagIdx !== undefined;
     // #1205: We previously force-boxed the value when `hasTdzFlag` was true
     // (mirroring the arrow path at closures.ts:1356). That broke 48+
@@ -1734,7 +1711,6 @@ function compileNestedFunctionDeclarationInScope(
     // cell ref type, so the generic mutable-capture path would re-box to a
     // cell-of-cell. Remember the outer cell's inner value type so the lifted
     // body derefs to the right depth.
-    const outerBoxedEntry = fctx.boxedCaptures?.get(name);
     const alreadyBoxed = !!outerBoxedEntry;
     // (#5303) Read-only capture whose declaring slot was boxed after phase 0:
     // keep the pre-registered value type so already-compiled callers stay valid.
@@ -2594,203 +2570,6 @@ function compileNestedFunctionDeclarationInScope(
  * If a function fails to compile during hoisting (e.g., uses unsupported features),
  * it is rolled back and will be re-attempted during normal statement compilation.
  */
-/** (#2200) Is `node` a scope boundary for var/function hoisting (a function-like
- * or the source file)? Annex B B.3.3 only applies to a `function` nested in a
- * *block* up to the enclosing function/global scope. */
-function isAnnexBScopeBoundary(node: ts.Node): boolean {
-  return (
-    ts.isFunctionDeclaration(node) ||
-    ts.isFunctionExpression(node) ||
-    ts.isArrowFunction(node) ||
-    ts.isMethodDeclaration(node) ||
-    ts.isConstructorDeclaration(node) ||
-    ts.isGetAccessorDeclaration(node) ||
-    ts.isSetAccessorDeclaration(node) ||
-    ts.isSourceFile(node) ||
-    ts.isModuleBlock(node)
-  );
-}
-
-/**
- * (#2552) Is the block-fn name `name` OBSERVED at function scope OUTSIDE its
- * declaring `block`? — i.e. is there a value reference to `name` somewhere in the
- * enclosing Annex-B scope (the nearest function/global boundary containing
- * `block`) that is NOT lexically inside `block` and NOT the declaration's own
- * name?
- *
- * This is the #2552 narrowing. Phase 2 (PR #1769) pre-allocated the outer
- * var-binding (an externref TDZ local + an i32 flag) for EVERY structurally
- * eligible block-nested function. That perturbed local-index layout for the
- * dominant test262 harness shape — a function that merely *contains* a
- * block-nested helper (Array-method and dstr test files wrap assertions + fns
- * in blocks) — and the full gate flagged -1180 (`wasm_compile`/`null_deref` in
- * `Array/prototype` + dstr buckets). The outer binding is only OBSERVABLE via a
- * reference to `name` outside the block; when there is none, the pre-Phase-2
- * codegen (no alloc, no flag, no `annexBOuterBindings` entry) is fully correct
- * and must stay byte-identical. Restricting allocation to the observed case
- * keeps the hot path untouched while still implementing the case-B lifecycle
- * where it is actually visible.
- */
-function annexBNameObservedOutsideRange(name: string, declaringRange: ts.Node): boolean {
-  // Find the enclosing Annex-B scope (function body / source file) holding `block`.
-  let scope: ts.Node = declaringRange.parent;
-  while (scope && !isAnnexBScopeBoundary(scope)) scope = scope.parent;
-  if (!scope) return false;
-  // For a function-like boundary, scan its body; for SourceFile/ModuleBlock, the
-  // node itself is the statement container.
-  const scanRoot: ts.Node =
-    !ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && "body" in scope
-      ? ((scope as ts.FunctionLikeDeclarationBase).body ?? scope)
-      : scope;
-
-  let observed = false;
-  const visit = (node: ts.Node): void => {
-    if (observed) return;
-    // Do not descend into the declaring block itself — references there are the
-    // function's own scope, not the outer binding.
-    if (node === declaringRange) return;
-    // Do not cross into a NESTED function scope (it has its own bindings; a
-    // same-named decl there shadows and is handled on its own pass). The
-    // `scanRoot` boundary itself is allowed (we started inside it).
-    if (node !== scanRoot && isAnnexBScopeBoundary(node)) return;
-    if (ts.isIdentifier(node) && node.text === name && isAnnexBValueReference(node)) {
-      observed = true;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(scanRoot, visit);
-  return observed;
-}
-
-/**
- * (#2552) True when identifier `id` is a value *reference* that could observe the
- * Annex B outer binding — excludes property names (`obj.F`, `{F: …}`),
- * declaration names (the binding sites), and labels. A bare `F`, `typeof F`,
- * `F()`, `F` as an argument, etc. count.
- */
-function isAnnexBValueReference(id: ts.Identifier): boolean {
-  const parent = id.parent;
-  if (!parent) return false;
-  if (ts.isPropertyAccessExpression(parent) && parent.name === id) return false;
-  if (ts.isQualifiedName(parent) && parent.right === id) return false;
-  if ((ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent)) && parent.name === id) return false;
-  if (ts.isBindingElement(parent) && parent.propertyName === id) return false;
-  if (
-    (ts.isVariableDeclaration(parent) ||
-      ts.isParameter(parent) ||
-      ts.isFunctionDeclaration(parent) ||
-      ts.isBindingElement(parent)) &&
-    (parent as { name?: ts.Node }).name === id
-  ) {
-    return false;
-  }
-  if (
-    (ts.isLabeledStatement(parent) || ts.isBreakStatement(parent) || ts.isContinueStatement(parent)) &&
-    parent.label === id
-  ) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * (#2552) Does the enclosing Annex-B scope (the nearest function body / global
- * holding `block`) already declare a function-scoped `var name` or direct
- * `function name`? Per Annex B B.3.3 step 2 ("If instantiatedVarNames does not
- * contain F"), a block-nested `function F` creates NO fresh outer binding when
- * either already exists — the declaration uses that instantiated binding.
- * `var` declarations hoist function-wide, so a `var F` ANYWHERE in the
- * enclosing scope (including nested blocks) counts, but NOT one inside a nested
- * function scope. A direct function declaration is likewise part of the
- * enclosing scope's instantiated names. Excluding these cases keeps the
- * existing binding as the single home for `F`; allocating a separate externref
- * outer binding on top of it either desyncs its type or masks its eagerly
- * initialized function value with `undefined`.
- */
-function annexBSameNameDirectFunctionInScope(
-  name: string,
-  declaringRange: ts.Node,
-): ts.FunctionDeclaration | undefined {
-  let scope: ts.Node = declaringRange.parent;
-  while (scope && !isAnnexBScopeBoundary(scope)) scope = scope.parent;
-  if (!scope) return undefined;
-  const scanRoot: ts.Node =
-    !ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && "body" in scope
-      ? ((scope as ts.FunctionLikeDeclarationBase).body ?? scope)
-      : scope;
-  if (!ts.isSourceFile(scanRoot) && !ts.isModuleBlock(scanRoot) && !ts.isBlock(scanRoot)) return undefined;
-  return scanRoot.statements.find(
-    (statement): statement is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(statement) && statement.name?.text === name && !!statement.body,
-  );
-}
-
-function annexBSameNameVarOrFunctionInScope(name: string, declaringRange: ts.Node): boolean {
-  // No canonical Annex B declaring range may mask an already-instantiated
-  // direct function while its nested declaration is recursively hoisted.
-  if (annexBSameNameDirectFunctionInScope(name, declaringRange)) {
-    return true;
-  }
-  let scope: ts.Node = declaringRange.parent;
-  while (scope && !isAnnexBScopeBoundary(scope)) scope = scope.parent;
-  if (!scope) return false;
-  const scanRoot: ts.Node =
-    !ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && "body" in scope
-      ? ((scope as ts.FunctionLikeDeclarationBase).body ?? scope)
-      : scope;
-  let found = false;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    // Do not descend into a nested function scope (its `var name` is a different
-    // binding). The scanRoot boundary itself is allowed (we started inside it).
-    if (node !== scanRoot && isAnnexBScopeBoundary(node)) return;
-    if (ts.isVariableStatement(node) && (node.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
-      for (const d of node.declarationList.declarations) {
-        if (ts.isIdentifier(d.name) && d.name.text === name) {
-          found = true;
-          return;
-        }
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(scanRoot, visit);
-  return found;
-}
-
-/**
- * (#2200 Phase 2) Is `fnDecl` a block-nested function that IS eligible for the
- * Annex B web-compat outer var-binding (block-nested AND not cancelled)? Returns
- * the declaring `Block` (for the pre-allocation / decl-site init), else `null`
- * (direct function-body decl, or cancelled — Phase 1 handles the latter).
- *
- * (#2552) ADDITIONALLY narrowed: the outer binding is only allocated when the
- * name is OBSERVED outside the declaring block (see
- * `annexBNameObservedOutsideBlock`). A block-fn whose name is never referenced
- * at function scope outside its block needs no outer binding, so it stays
- * byte-identical to pre-Phase-2 codegen — this is what avoids the -1180 hot-path
- * regression. The name must ALSO not be reassigned inside its block (see
- * `annexBNameReassignedInBlock`) — the mutable-binding split is beyond the
- * single-slot flag-gated machinery and reverts to the (passing) pre-Phase-2 path.
- */
-function annexBBlockNestedEligible(fnDecl: ts.FunctionDeclaration): ts.Node | null {
-  const name = fnDecl.name?.text;
-  if (!name || !fnDecl.body) return null;
-  const declaringRange = annexBDeclaringRange(fnDecl);
-  if (declaringRange === null) return null;
-  if (annexBHoistCancels(fnDecl) !== null) return null; // cancelled → Phase 1, no outer binding
-  const scope = enclosingVarScope(fnDecl);
-  if (scope && hasInterveningLexicalBinder(fnDecl.parent, name, scope)) return null;
-  if (!annexBNameObservedOutsideRange(name, declaringRange)) return null; // (#2552) not observed → no binding
-  // The block function's own lexical binding may be reassigned by its body;
-  // that does not mutate the Annex-B outer var binding. Keep the declaration
-  // on the TDZ/closure path so the outer value remains callable after the
-  // block's function activation changes its self binding.
-  if (annexBSameNameVarOrFunctionInScope(name, declaringRange)) return null; // (#2552) existing F → use it
-  return declaringRange;
-}
-
 /**
  * (#2692) Eagerly materialize the ref-cell box for each mutable variable
  * captured by a successfully-hoisted nested `function` declaration.
@@ -2824,6 +2603,11 @@ function emitEagerCaptureBoxes(ctx: CodegenContext, fctx: FunctionContext, funcN
   const caps = ctx.nestedFuncCaptures.get(funcName);
   if (!caps) return;
   for (const cap of caps) {
+    // (#7624) A nested-block binding is keyed by its slot, not its name: its
+    // cell is only reserved here, and is minted (and its TDZ flag reset) at its
+    // block's entry, once per evaluation of the block (`bindBlockScopedSlot`).
+    const blockScoped = blockScopedSlotAt(fctx, cap.outerLocalIdx);
+    if (blockScoped) blockScoped.hoistCaptured = true;
     // Match the call-site predicate exactly: only mutable value captures with a
     // resolved value type are boxed. Immutable captures pass by value.
     if (!cap.mutable || !cap.valType) continue;
@@ -2840,13 +2624,15 @@ function emitEagerCaptureBoxes(ctx: CodegenContext, fctx: FunctionContext, funcN
     // same var), OR the outer slot is itself the canonical cell (#2623
     // alreadyBoxed — re-boxing would create a cell-of-cell). `boxedCaptures.has`
     // covers both: alreadyBoxed ⟺ an outer `boxedCaptures` entry exists.
-    if (fctx.boxedCaptures?.has(cap.name)) continue;
+    if (blockScoped ? fctx.eagerCaptureBoxes?.has(cap.outerLocalIdx) : fctx.boxedCaptures?.has(cap.name)) continue;
     const refCellTypeIdx = getOrRegisterRefCellType(ctx, cap.valType);
     // Mirror the call-site alloc: a NON-null `ref` to the cell, `__boxed_`-named.
     const boxedLocalIdx = allocLocal(fctx, `__boxed_${cap.name}`, {
       kind: "ref",
       typeIdx: refCellTypeIdx,
     });
+    recordEagerCaptureBox(fctx, cap.outerLocalIdx, { cellSlot: boxedLocalIdx, refCellTypeIdx, valType: cap.valType });
+    if (blockScoped) continue;
     // Box the canonical declaration slot's current value (the hoisted default —
     // 0.0 / null — for `var`/`let`; the entry value for a param). All later
     // writes route through the box via `boxedCaptures`, so the end state matches
@@ -2859,7 +2645,6 @@ function emitEagerCaptureBoxes(ctx: CodegenContext, fctx: FunctionContext, funcN
     if (!fctx.boxedCaptures) fctx.boxedCaptures = new Map();
     fctx.boxedCaptures.set(cap.name, { refCellTypeIdx, valType: cap.valType });
     recordLiftedCaptureBox(fctx, cap.name, cap.outerLocalIdx, boxedLocalIdx);
-    recordEagerCaptureBox(fctx, cap.outerLocalIdx, { cellSlot: boxedLocalIdx, refCellTypeIdx, valType: cap.valType });
   }
 }
 
@@ -3079,6 +2864,39 @@ function preRegisteredValueForwarding(
   return valTypesMatch(recorded, outerBoxedEntry.valType);
 }
 
+/**
+ * (#5148 checkpoint) Resolve the VariableDeclaration a captured NAME refers to,
+ * scanning outward from the nested declaration through its enclosing
+ * function-like scopes (stopping at the first hit — inner shadows win). Purely
+ * syntactic on purpose: this runs during hoisting, when the checker symbol for
+ * the not-yet-compiled binding is the only alternative and the oracle has no
+ * identifier NODE to resolve from.
+ */
+function findScopedVariableDeclaration(from: ts.Node, name: string): ts.VariableDeclaration | undefined {
+  let scope: ts.Node | undefined = from.parent;
+  while (scope !== undefined) {
+    const found = scopeVariableDeclarations(scope).get(name);
+    if (found) return found;
+    if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) return undefined;
+    scope = scope.parent;
+  }
+  return undefined;
+}
+
+/**
+ * (#7624) The nested-block record a capture of `name` resolves to, while its
+ * block has not bound the name yet: hoisting runs at function entry, so such a
+ * capture is pinned by declaration, not through `localMap`.
+ */
+function pinnedBlockScopedSlot(
+  fctx: FunctionContext,
+  decl: ts.VariableDeclaration | undefined,
+  name: string,
+): BlockScopedSlot | undefined {
+  const record = decl && fctx.blockScopedSlots?.get(decl);
+  return record && !blockScopedSlotIsBound(fctx, name, record) ? record : undefined;
+}
+
 function preRegisterCapturingSibling(
   ctx: CodegenContext,
   fctx: FunctionContext,
@@ -3099,7 +2917,7 @@ function preRegisterCapturingSibling(
     // Lexical bindings in the exact owner frame shadow graph-global callable
     // projections. Check them before the compatibility funcMap suppression so
     // sibling reservation and real capture analysis agree on the ABI.
-    if (fctx.localMap.has(name)) {
+    if (fctx.localMap.has(name) || pinnedBlockScopedSlot(fctx, findScopedVariableDeclaration(stmt, name), name)) {
       capturesOuter = true;
       break;
     }

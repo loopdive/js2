@@ -140,6 +140,23 @@ const ROWS: Record<string, Row> = {
     ),
   },
 
+  // Controls, green on the base too: every kind of block binds its names at entry and drops them at exit.
+  try_block_after: {
+    files: `let g = 2; export function main(): number { let r = 0; try { let g = 5; r = g; } catch (e) {} return g * 10 + r; }`,
+  },
+  catch_block_after: {
+    files: `let g = 2; export function main(): number { let r = 0; try { throw 1; } catch (e) { let g = 5; r = g; } return g * 10 + r; }`,
+  },
+  finally_block_after: {
+    files: `let g = 2; export function main(): number { let r = 0; try { r = 1; } finally { let g = 5; r = g; } return g * 10 + r; }`,
+  },
+  while_body_before: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; let i = 0; while (i++ < 1) { const g = 5; r = g; } return o * 10 + r; }`,
+  },
+  module_init_loop: {
+    files: `let g = 2; let r = 0; for (let i = 0; i < 1; i++) { let g = 5; r = g; } export function main(): number { return g * 10 + r; }`,
+  },
+
   // B2: block `function`.
   bf_fn_after: {
     files: `let g = 2; export function main(): number { let r = 0; { function g(): number { return 5; } r = g(); } return g * 10 + r; }`,
@@ -192,31 +209,18 @@ const LANES = [
 type Lane = (typeof LANES)[number][0];
 
 const ALL_LANES: readonly Lane[] = LANES.map(([lane]) => lane);
-const IR_OFF: readonly Lane[] = ["standalone, IR off", "gc, IR off"];
 
-/** The lanes of each row measured wrong on origin/main 330caff2a8 (2026-11-28). */
+/**
+ * The lanes of each row still measured wrong (2026-11-28): the per-iteration block-function value rows and the
+ * block `function` rows wait for B-2, the block `class` rows for B-3.
+ */
 const KNOWN_RED: Readonly<Record<string, readonly Lane[]>> = {
-  s_let_before: ALL_LANES,
-  s_var_before: ALL_LANES,
-  s_write_before: ALL_LANES,
-  sw_case_let_early: IR_OFF,
-  sw_case_block_early: IR_OFF,
-  cl_fn_in_block: ALL_LANES,
-  cl_arrow_in_block: ALL_LANES,
-  cm_class_method: ALL_LANES,
-  iter_outer_read: ALL_LANES,
   iter_fn_decl: ALL_LANES,
   fnv_no_outer: ALL_LANES,
   fnv_outer_after: ALL_LANES,
   fnv_call_and_value: ALL_LANES,
-  fnv_call_mut_value: ALL_LANES,
   fnv_identity: ALL_LANES,
-  tdz_iter: ALL_LANES,
-  tdz_iter_after_ok: ALL_LANES,
   sib_mutual_values: ALL_LANES,
-  m_import_before: ALL_LANES,
-  m_import_switch: ALL_LANES,
-  gap2_read_before_block: ALL_LANES,
   bf_fn_after: ALL_LANES,
   bf_fn_early: ALL_LANES,
   bf_sloppy_annexb: ALL_LANES,
