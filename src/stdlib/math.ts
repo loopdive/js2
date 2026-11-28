@@ -386,74 +386,6 @@ export function Math_log10(x: number): number {
 }
 `;
 
-/**
- * Math.pow(b, e) — binary, pure f64 (#3226: NOT a dialect gap). Mirrors the
- * hand `Instr[]` body's special-case ladder op-for-op, then two shared cores:
- *   - integer-exponent fast path (`trunc(e)===e && |e| < 2^31`): exact
- *     exponentiation-by-SQUARING, the f64 encoding of the hand i32 loop
- *     (`powN & 1` → `powN - Math.floor(powN/2)*2 === 1`, `powN >>> 1` →
- *     `Math.floor(powN/2)`) — bit-identical for the non-negative integer counter;
- *   - general path `Math_exp(e * Math_log(|b|/b))` — calls the SAME self-hosted
- *     exp/log, so bit-identical to the hand version (which shares those cores).
- * `i32.and` boolean combines become `&&`; `-0` results use a `-0` literal
- * (survives the IR path) or `b` itself (which is -0 in the neg-zero-base arm);
- * `±Infinity` via `1 / 0` / `-1 / 0`; NaN-out via `0 / 0`. §21.3.2.26 corner
- * `pow(±1, ±Infinity) → NaN` is preserved (checked before the base==1 arm).
- */
-const POW_SOURCE = `
-export function Math_pow(b: number, e: number): number {
-  if (e === 0) return 1;
-  if (b !== b) return b;
-  if (e !== e) return e;
-  if (Math.abs(b) === 1 && Math.abs(e) > 1.7976931348623157e308) return 0 / 0;
-  if (b === 1) return 1;
-  if (e === 1) return b;
-  if (e === -1) return 1 / b;
-  if (e === 0.5) return Math.sqrt(b);
-  if (e === 2) return b * b;
-  if (b === 0) {
-    if (1 / b < 0 && e === Math.trunc(e) && Math.floor(Math.trunc(e) / 2) * 2 !== Math.trunc(e)) {
-      if (e > 0) return b;
-      return 1 / b;
-    }
-    if (e > 0) return 0;
-    return 1 / 0;
-  }
-  if (b > 1.7976931348623157e308) {
-    if (e > 0) return 1 / 0;
-    return 0;
-  }
-  if (b < -1.7976931348623157e308) {
-    if (e === Math.trunc(e) && Math.floor(Math.trunc(e) / 2) * 2 !== Math.trunc(e)) {
-      if (e > 0) return -1 / 0;
-      return -0;
-    }
-    if (e > 0) return 1 / 0;
-    return 0;
-  }
-  if (e === Math.trunc(e) && Math.abs(e) < 2147483648) {
-    let powRes: number = 1;
-    let powBase: number = b;
-    let powN: number = Math.abs(e);
-    while (powN > 0) {
-      let half: number = Math.floor(powN / 2);
-      if (powN - half * 2 === 1) { powRes = powRes * powBase; }
-      powBase = powBase * powBase;
-      powN = half;
-    }
-    if (e < 0) { powRes = 1 / powRes; }
-    return powRes;
-  }
-  if (b < 0) {
-    if (e !== Math.trunc(e)) return 0 / 0;
-    let res: number = Math_exp(e * Math_log(Math.abs(b)));
-    if (Math.floor(Math.trunc(e) / 2) * 2 !== Math.trunc(e)) return -res;
-    return res;
-  }
-  return Math_exp(e * Math_log(b));
-}
-`;
-
 const REDUCE_TRIG: MathLibraryFunction = {
   name: "__math_reduce_trig",
   arity: 1,
@@ -476,7 +408,6 @@ export const LEGACY_CORE_FUNCTIONS: readonly MathLibraryFunction[] = [
   { name: "Math_atan2", arity: 2, callees: [ATAN], source: ATAN2_SOURCE },
   { name: "Math_log2", arity: 1, callees: [], source: LOG2_SOURCE },
   { name: "Math_log10", arity: 1, callees: [MATH_LOG], source: LOG10_SOURCE },
-  { name: "Math_pow", arity: 2, callees: [MATH_EXP, MATH_LOG], source: POW_SOURCE },
   { name: "Math_cbrt", arity: 1, callees: [], source: CBRT_SOURCE },
 ];
 
