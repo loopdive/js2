@@ -40,3 +40,13 @@ it("compares ordinary object identity without invoking either conversion method"
     runnerOptions(),
   );
 });
+
+it("preserves effects beside parenthesized null comparisons", async () => {
+  await agreesWithNode(
+    `var state = {calls:0};
+     function left() { state.calls++; return 1; }
+     var out = "" + ((null) === (null)) + (null != (null)) + (left() === null) + state.calls;`,
+    true,
+    runnerOptions(),
+  );
+});

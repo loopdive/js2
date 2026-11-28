@@ -508,6 +508,18 @@ export function nativeI32OperandsAdmissible(
   return binaryOperandsAdmissible(op, family(expr.left), family(expr.right));
 }
 
+/** Both null literals denote the same singleton under strict and loose equality. */
+export function nullLiteralEquality(expr: ts.BinaryExpression): boolean | undefined {
+  const op = expr.operatorToken.kind;
+  if (
+    !isEqualityOperator(op) ||
+    skipOuterExpressions(expr.left).kind !== ts.SyntaxKind.NullKeyword ||
+    skipOuterExpressions(expr.right).kind !== ts.SyntaxKind.NullKeyword
+  )
+    return undefined;
+  return op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
+}
+
 /** The operand an equality compares with a direct `null` literal (`null === null`: none to type). */
 export function nullComparedOperand(expr: ts.BinaryExpression): ts.Expression | null {
   if (!isEqualityOperator(expr.operatorToken.kind)) return null;

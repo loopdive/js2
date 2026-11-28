@@ -94,6 +94,7 @@ import {
   isUndefinedCompareOperand,
   isGlobalUndefinedIdentifier,
   nullComparedOperand,
+  nullLiteralEquality,
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
@@ -15924,10 +15925,8 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
 function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryFoldNullCompare(expr, op, cx));
-  const isEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
-  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
-  if (!isEq && !isNeq) return null;
-
+  const literalResult = nullLiteralEquality(expr);
+  if (literalResult !== undefined) return cx.builder.emitConst({ kind: "bool", value: literalResult }, IR_BOOL);
   const other = nullComparedOperand(expr);
   if (other === null) return null;
 
@@ -15959,6 +15958,7 @@ function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Lo
   // can never hold `null` and folds to a constant.
   const family = irOperandFamily(otherType, other);
   if (!nullComparisonFolds(op, family)) return null;
+  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
   if (family === "dynamic") {
     const flag = cx.builder.emitTagTest(v, JS_TAG_IDS.Null);
     return isNeq ? cx.builder.emitUnary("i32.eqz", flag, IR_BOOL) : flag;
