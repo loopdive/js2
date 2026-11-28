@@ -6,9 +6,11 @@
  * (`dynamic-builtin-methods.ts`), which imports this module, so the two stay apart without an import cycle. `undefined` and `null` are named before ToObject (steps 1-2), a primitive
  * answers its wrapper's builtinTag, and an object a wrapper's kind by its primitive data (#7561), "Error" for
  * [[ErrorData]] (G1), else "Object"; its `@@toStringTag` is reachable only by naming `Symbol`, which refuses by name.
+ * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
+ * know: where the program holds it, an object that is it ends at the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
+import { GLOBAL_OBJECT_ID, REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
@@ -38,11 +40,33 @@ export function objectTagOf(
   );
 }
 
-/**
- * An object's tag: a wrapper's kind by its primitive data (`undefined` for no wrapper), else each realm brand a value of
- * the program may carry in turn, (#7352) "Array" and "Error", else "Object".
- */
+/** An object's tag: the run-time abort for the global object, else its own (`ownTag`). */
 function objectTag(
+  b: ChainBuilders,
+  program: LegalizationProgram,
+  instr: IrInstr,
+  value: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  if (!program.objects.globalObject) return ownTag(b, program, instr, value, result);
+  const [global, isGlobal] = [b.fresh(), b.fresh()];
+  return [
+    ...b.realmIntrinsic(GLOBAL_OBJECT_ID, global),
+    b.intrinsic(instr, "js.value.strict_eq", [value, global], isGlobal),
+    b.branch(
+      isGlobal,
+      (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
+      (r) => ownTag(b, program, instr, value, r),
+      result,
+    ),
+  ];
+}
+
+/**
+ * A wrapper's kind by its primitive data (`undefined` for no wrapper), else each realm brand a value of the program may
+ * carry in turn, (#7352) "Array" and "Error", else "Object".
+ */
+function ownTag(
   b: ChainBuilders,
   program: LegalizationProgram,
   instr: IrInstr,

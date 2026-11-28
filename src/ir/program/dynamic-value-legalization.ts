@@ -34,9 +34,18 @@ import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.j
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
 import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-add-helper.js";
+import {
+  IR_DYN_DELETE_SLOPPY_HELPER,
+  IR_DYN_DELETE_STRICT_HELPER,
+} from "../../shared/contracts/dynamic-delete-helper.js";
 import { gap } from "./dynamic-value-gap.js";
-import { dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
-import { dynamicConstruct, dynamicCurrentThis, dynamicInstanceOf } from "./dynamic-function-operations.js";
+import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
+import {
+  argumentsCount,
+  dynamicConstruct,
+  dynamicCurrentThis,
+  dynamicInstanceOf,
+} from "./dynamic-function-operations.js";
 import { dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
@@ -45,8 +54,15 @@ import { dynamicObjectConstruction } from "./dynamic-object-constructors.js";
 import { dynamicArrayConstruction } from "./dynamic-array-constructors.js";
 import { dynamicObjectTag } from "./dynamic-builtin-methods.js";
 import { realmConstructorOf, realmIntrinsicOfHelper, type RealmConstruction } from "./dynamic-realm-calls.js";
-import type { RealmConstructor } from "./builtin-prototype-keys.js";
-import { CARRIER, additionBuilder, chainBuilders, conversionBuilders, knownKinds } from "./dynamic-value-chains.js";
+import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
+import {
+  CARRIER,
+  additionBuilder,
+  chainBuilders,
+  conversionBuilders,
+  knownKinds,
+  type AbortSite,
+} from "./dynamic-value-chains.js";
 import {
   NO_OBJECTS,
   IS_OBJECT,
@@ -88,25 +104,27 @@ function unadmittedValue(
 
 /**
  * Rewrite one function. A function without a dynamic value is returned unchanged. `allocations` is the source's
- * registry: (#7354 Str2) ToString's literal arms are string allocation sites.
+ * registry: (#7354 Str2) ToString's literal arms are string allocation sites. (#7486) `abortSite` mints the id of each
+ * run-time abort site, where the build records them.
  */
 export function legalizeDynamicValues(
   fn: IrFunction,
   allocations: AllocSiteRegistry,
   program: LegalizationProgram = { objects: NO_OBJECTS, catches: false },
+  abortSite: AbortSite = () => undefined,
 ): IrFunction {
   if (!containsDynamic(fn)) return fn;
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);
   const kinds = knownKinds(fn, types, definitions, admitted);
-  const builders = chainBuilders(fn, allocations, kinds, admitted);
+  const builders = chainBuilders(fn, allocations, kinds, admitted, abortSite);
   const { intrinsic, fresh, kindTest, anyKind, text, kindChain } = builders;
   const errors = holdsFamily(program, "error");
   const conversions = conversionBuilders(builders, program);
   const { stringOf, toNumber } = conversions;
   const addition = additionBuilder(builders, conversions);
-  // (#7354 O4, O3) What a member read or write is written with (`dynamic-member-access.ts`).
+  // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const memberAccess = {
     ...builders,
     carrier: CARRIER,
@@ -116,7 +134,8 @@ export function legalizeDynamicValues(
     wrappers: program.objects.wrappers,
     root: holdsFamily(program, "object"),
   };
-  // (#7354 C2) What `this`, `new` and `instanceof` are written with (`dynamic-function-operations.ts`).
+  // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
+  // (`dynamic-function-operations.ts`).
   const functionOperations = { ...builders, program, objects: admitted.filter((kind) => IS_OBJECT[kind]) };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
@@ -241,6 +260,12 @@ export function legalizeDynamicValues(
         return dynamicMemberWrite(memberAccess, instr);
       case "dyn.current_this":
         return dynamicCurrentThis(functionOperations, instr);
+      // (#7609) The realm's global object (`this` at script level).
+      case "dyn.global_object":
+        return builders.realmIntrinsic(GLOBAL_OBJECT_ID, instr.result!);
+      case "dyn.arguments_length":
+      case "dyn.publish_argc":
+        return argumentsCount(functionOperations, instr);
       case "dyn.construct": {
         const ctor = realmConstructorOf(instr.callee, definitions);
         return ctor === undefined
@@ -256,12 +281,14 @@ export function legalizeDynamicValues(
         ]);
       }
       // A front-end dynamic helper (`__ir_dyn_lt`, ...) has no runtime declaration; (#7354 Str2-c) `__ir_dyn_add`
-      // is the dynamic `+`, expanded here.
+      // is the dynamic `+` and (#7471) `__ir_dyn_delete_{strict,sloppy}` a member delete, expanded here.
       // (#7354 Fa) The function-value projection's packed callable is its own carrier payload.
       case "call": {
         if (instr.target.binding.kind === "runtime" && instr.target.binding.symbol === IR_DYN_ADD_FN)
           return addition(instr, instr.args, instr.result!);
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
+        if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
+          return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
@@ -320,7 +347,6 @@ export function legalizeDynamicValues(
   if (containsDynamic(legalized)) gap("on a value of composite type");
   return legalized;
 }
-
 /**
  * (#7354 X, O1) A catch binding reads the thrown payload back as the dynamic value, so in a program that reads one,
  * every throw, in whichever function, must be a value of a {@link carrierKindOf}. Any other value refuses by name.

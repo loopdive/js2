@@ -85,7 +85,7 @@ function wrapperMethodTest(
             instr,
             primitive,
             r,
-            (kind, s) => (kind === "number" ? b.abort(instr, s) : text(s)),
+            (kind, s) => (kind === "number" ? b.abort(instr, "Number.prototype.toString with a radix", s) : text(s)),
             PRIMITIVES,
             CARRIER,
           )
@@ -150,7 +150,10 @@ function objectPrototypeMethodTest(
             instr,
             receiver,
             r,
-            (kind, s) => (IS_OBJECT[kind] ? [carried(receiver, s)] : b.abort(instr, s)),
+            (kind, s) =>
+              IS_OBJECT[kind]
+                ? [carried(receiver, s)]
+                : b.abort(instr, "Object.prototype.valueOf of a primitive: needs its wrapper object", s),
             b.kinds.kindsOf(receiver),
             CARRIER,
           );
@@ -206,10 +209,19 @@ export function dynamicObjectTag(
     b.text("toString", text),
     carried(text, key),
     realmCall("js.object.get", [root, key, root], method),
-    ...builtinMethodChain(b, tests, (r) => b.abort(instr, r), CARRIER)(tag),
+    ...builtinMethodChain(
+      b,
+      tests,
+      (r) => b.abort(instr, "Object.prototype.toString replaced by a method the realm cannot call", r),
+      CARRIER,
+    )(tag),
     ...b.stringOf(instr, tag, instr.result!),
   ];
 }
+
+/** (#7486) The reasons of the two run-time aborts below. */
+const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
+const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
 
 /**
  * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a
@@ -226,7 +238,7 @@ export function unlessUnheldOwnKey(
 ): Arm {
   const string = unlessStringObject(b, instr, program, object, key, then);
   if (!holdsFamily(program, "object") || (key !== undefined && !OBJECT_PROTOTYPE_UNHELD_KEYS.has(key))) return string;
-  const root = () => identityTest(b, instr, OBJECT_PROTOTYPE_ID, object, (r) => b.abort(instr, r));
+  const root = () => identityTest(b, instr, OBJECT_PROTOTYPE_ID, object, (r) => b.abort(instr, ROOT_OWN, r));
   return builtinMethodChain(b, [root], string, CARRIER);
 }
 
@@ -253,7 +265,7 @@ function unlessStringObject(
       b.intrinsic(instr, "js.value.is_string", [data], string),
       b.intrinsic(instr, "js.value.to_boolean", [data], characters),
       { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
-      b.branch(indexed, (s) => b.abort(instr, s), then, r, CARRIER),
+      b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
     ];
   };
 }

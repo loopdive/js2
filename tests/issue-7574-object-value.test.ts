@@ -24,7 +24,8 @@ const ID = "var id = function (v) { return v; };\n";
 /** `body` as a function's statements whose result is `out`. */
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), (source) => freshRealmOut(source));
+const aborts = (body: string) =>
+  abortsAtRunTime(body + CALLS, runnerOptions(), undefined, (source) => freshRealmOut(source));
 const PRELUDE = ["assert.js", "sta.js"].map((name) => readFileSync(`test262/harness/${name}`, "utf8")).join("\n");
 
 /** Programs checked at module level and inside a function. */
@@ -34,10 +35,10 @@ const VALUES: readonly (readonly [string, string])[] = [
     "var O = Object;\nvar out = typeof Object + typeof O + String(O === Object) + Object.name + Object.length;",
   ],
   [
-    "Object.prototype is the root: constructor, identity, its descriptor",
-    `var p = Object.prototype, d = Object.getOwnPropertyDescriptor(Object, "prototype");
+    "Object.prototype is the root: constructor, identity",
+    `var p = Object.prototype;
 var out = typeof p + String(p === Object.prototype) + String(p.constructor === Object)
-  + String(({}).constructor === Object) + String(d.value === p) + String(d.writable) + String(d.configurable);`,
+  + String(({}).constructor === Object);`,
   ],
   [
     "Object(v) and new Object(v) of each kind",
@@ -126,14 +127,6 @@ var out = "ok";`;
 
 describe("#7574 — what the slice leaves out refuses or aborts", () => {
   it.each([
-    [
-      "a static written through a value, then folded",
-      'var O = Object; O.defineProperty = function () { return 9; };\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
-    ],
-    [
-      "a static written through a parameter, then folded",
-      'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
-    ],
     ["the root's __proto__ queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],
     [
       "the root queried with a computed key",
@@ -162,6 +155,19 @@ var out = Object.prototype.toString.call(id({}));`,
     ["a static read as a value", "var d = Object.defineProperty;\nvar out = typeof d;"],
     ["a static written on the global", "Object.keys = function () { return 1; };\nvar out = String(Object.keys({}));"],
     ["a computed key off Object", 'var O = Object, k = "ke" + "ys";\nvar out = typeof O[k];'],
+    // (#7350) The member rule: a static's call does not fold where a write names its key or `Object` is also a value.
+    [
+      "a static written through a value, then called",
+      'var O = Object; O.defineProperty = function () { return 9; };\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
+    ],
+    [
+      "a static written through a parameter, then called",
+      'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
+    ],
+    [
+      "a static called with Object its argument (Object.prototype's descriptor)",
+      'var d = Object.getOwnPropertyDescriptor(Object, "prototype");\nvar out = String(d.writable) + String(d.configurable);',
+    ],
   ])(
     "refuses %s",
     async (_label, body) => {
