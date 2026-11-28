@@ -203,6 +203,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(["js.object.create-error", "js.object.error-to-string"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
     implied: bindsCaughtValue,
+    // (#7350 B3e) A RangeError the legalization raises is the family's where it is held, and pins its constructor
+    // (its prototype is `heldWith` it); it never makes the family held.
+    pinned: (uses) => (uses.some((use) => use.feature === "js.object.create-range-error") ? ["%RangeError%"] : []),
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
   // (#7561) each prototype and method as pinned.

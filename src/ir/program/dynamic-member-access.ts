@@ -118,9 +118,14 @@ export function constantArgumentOf(definitions: ReadonlyMap<IrValueId, IrInstr>,
 
 /** The string a once-boxed constant `key` holds, if it is one. */
 export function constantKeyOf(definitions: ReadonlyMap<IrValueId, IrInstr>, key: IrValueId): string | undefined {
-  const box = definitions.get(key);
-  const text = box?.kind === "box" ? definitions.get(box.value) : undefined;
+  const text = boxedOperandOf(definitions, key);
   return text?.kind === "string.const" ? text.value : undefined;
+}
+
+/** (#7350 B3e) The definition of the value the box `value` boxes, if `value` is a box. */
+export function boxedOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): IrInstr | undefined {
+  const box = definitions.get(value);
+  return box?.kind === "box" ? definitions.get(box.value) : undefined;
 }
 
 /**

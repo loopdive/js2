@@ -17592,6 +17592,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/number-to-string-radix.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/typeof-comparisons.ts",
       "state": "clean",
       "layer": "ir-program"

@@ -11,6 +11,7 @@
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
+import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -184,6 +185,11 @@ export interface LegalizationProgram {
   readonly objects: ProgramObjects;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
   readonly catches: boolean;
+  /**
+   * (#7350 B3e) The entry's native radix formatter (`formatter-support.ts`), which Number.prototype.toString calls for a
+   * radix other than 10. A function legalized outside a source program (a unit test) has none.
+   */
+  readonly numberFormatRadix?: IrFuncRef;
 }
 
 /** A program that builds no ordinary object. */

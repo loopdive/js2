@@ -10,11 +10,8 @@ import {
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import type { AllocRegistryMetadataSnapshot } from "../analysis/contracts/allocations.js";
-import {
-  irNativeAsyncCallableDeclaration,
-  nativeAsyncCallablePolicyMismatch,
-  nativeAsyncProviderMismatch,
-} from "../runtime/native-async-callables.js";
+import { nativeAsyncCallablePolicyMismatch, nativeAsyncProviderMismatch } from "../runtime/native-async-callables.js";
+import { numberFormatEntryOf } from "./formatter-support.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import {
   collectNativeStringValueDemands,
@@ -149,8 +146,8 @@ export function deriveNativeNumberFormatRequirements(
   for (const occurrence of census.occurrences) {
     const instruction = occurrence.instruction;
     if (instruction.kind !== "call") continue;
-    const declaration = irNativeAsyncCallableDeclaration(instruction.target);
-    if (declaration?.feature !== "async.native.number-to-string") continue;
+    const declaration = numberFormatEntryOf(instruction.target, program.inventory);
+    if (!declaration) continue;
     const buffer = census.buffers[occurrence.bufferIndex];
     if (!buffer) fail("formatter call has no buffer coordinate");
     if (

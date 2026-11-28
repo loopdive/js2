@@ -21,6 +21,8 @@ const CONTRACTS = [
   ["js.object.has", [REF, REF], [BOOL]],
   // (#7354 O4) the dynamic-value legalization's RequireObjectCoercible TypeError
   ["js.object.create-type-error", [REF], [REF]],
+  // (#7350 B3e) its RangeError twin, Number.prototype.toString's radix outside 2–36
+  ["js.object.create-range-error", [REF], [REF]],
   // (#7354 O3) OrdinarySet, its original receiver beside the object, as Get's
   ["js.object.set", [REF, REF, REF, REF], [BOOL]],
   // (#7354 G1) [[ErrorData]] of an object, an error's creation (message, constructor selector), and

@@ -288,7 +288,13 @@ function beginRealm(
     input.plan.literalRequirements.utf8Storage,
   )!.realmRequirements;
   const key = requirements.description.key,
-    shared = { key: key + ":invocation-substrate" };
+    shared = {
+      key: key + ":invocation-substrate",
+      // (#7350 B3e) A RangeError constructor only where the program raises one.
+      ...(requirements.description.objectUses.some((use) => use.feature === "js.object.create-range-error")
+        ? { rangeError: true as const }
+        : {}),
+    };
   // (#7354 G1) Reserved before the substrate, whose TypeError delegates to it; the kernel fills it.
   const errorCreate = requirements.description.intrinsics.includes("%Error%")
     ? tx.reserveFunction(key + ":error-create", key + ":error-create", {

@@ -2406,3 +2406,79 @@ size cost is about 100 B per site, measured.
 | 9 | noted | The named aborts stay. Only their condition changed (findings 1, 2) |
 | delta review at 8b95a342: A | fixed | `__new_RangeError` and its literal are reserved only where a `create-range-error` use exists, carried through `NativeErrorRequirements` and the substrate plan. The tags move to `NATIVE_ERROR_TAGS` (runtime contracts), which `BUILTIN_TYPE_TAGS` reads: TypeError −11 and RangeError −12, verified. `%RangeError.prototype%` comes with the pin through `heldWith`. New criterion: no RangeError use means no `__new_RangeError`, no literal, and identical bytes |
 | delta review at 8b95a342: B | fixed | A non-constant radix is the named run-time abort `Number.prototype.toString with a non-constant radix`. No number-only inline path is taken. Acceptance step 2 and the split clause are dropped. The shared per-program helper is #7655 (filed, backlog), with a census plan for its other users |
+
+### Result — B3e implemented (2026-11-28, base main `330caff2a8`)
+
+What landed, against the plan as amended at 8b95a342:
+
+- **`src/ir/program/number-to-string-radix.ts`** (new, ir-program, 148 lines). It holds `radixArgument`, the fold, and
+  `numberToStringRadix` (K1/K2/K3 and the guard).
+  - The fold reads `dyn.undefined` as 10, and a boxed `const` f64 / null / bool, or its `f64.neg`.
+  - The guard has two named aborts (#7653). They fire only for finite x, and use the power-of-2 floor
+    2^(52 − 100·b).
+- **Call sites:** `wrapperMethodTest` calls `numberToStringRadix` in place of the abort, and takes the
+  `RadixArgument` value instead of the `radix` flag (`dynamic-prototype-methods.ts` derives it).
+- **Constant walker:** `constantKeyOf` now reads through the shared `boxedOperandOf`.
+- **One throw tail:** `realmError` / `realmErrorThen` (`dynamic-realm-calls.ts`). `typeError` / `typeErrorThen` are
+  its TypeError case.
+- **Option (a):** `numberFormatEntryOf` (`formatter-support.ts`) answers the adapter and the radix body. The demand
+  census (`irNumberFormatDemandOwners`, which now takes the inventory) and the requirements' call collection both
+  use it.
+  - The radix body ref reaches the legalization as `LegalizationProgram.numberFormatRadix`. It is built from the
+    entry source id (`programDynamicContracts`' `numberFormatOwner`).
+  - Acceptance step 1 passed: a radix-16-only program compiles, validates with `JS2WASM_VALIDATE_PREPARED=1`, and
+    agrees.
+- **`js.object.create-range-error`** (manifest, callable declaration, source-objects row with its `"RangeError"`
+  literal):
+  - The substrate carries `rangeError` from the realm requirements' object uses into `NativeErrorRequirements`.
+    `native-errors.ts` reserves and fills `__new_RangeError` only then, through one per-kind loop shared with
+    `__new_TypeError`.
+  - Tags come from `NATIVE_ERROR_TAGS` (runtime contracts), which `BUILTIN_TYPE_TAGS` now reads. The substrate
+    supplies `typeErrorTag` / `rangeErrorTag` from it, not from literals.
+  - The Error row's `pinned` adds `%RangeError%`. Its prototype comes with it through `heldWith`.
+
+**Deviations from the plan:**
+
+- **K1 costs more per site than planned.** It is +116 B at 1 site and +1,080 B at 8 sites (about 138 B per site,
+  measured on the real head). The plan's "≤ 100 B per site" came from a stub with one abort; the real guard has two
+  named abort sites. Both figures are far under the 4 KB gate.
+- **The two tag dependencies stay.** `NativeErrorDependencies.typeErrorTag` (and the new `rangeErrorTag`) are kept,
+  because many fixtures pin that ABI check. Only their source changed, to `NATIVE_ERROR_TAGS`.
+- **Net source growth is +281 lines** (22 files changed, plus the new file), above the plan's estimate of 150 to 200.
+  It is spread over the backend twin (`native-errors.ts` +45), the demand predicate and the threading. No budget
+  grant was needed.
+
+**Measurements (head vs base `330caff2a8`, a `git archive` copy in `.tmp/base-330`):**
+
+| check | result |
+| --- | --- |
+| `scripts/prepared-byte-identity.mts` | 804 / 804 identical (744 bytes, 59 refused, 1 threw); diff empty |
+| `scripts/prove-emit-identity.mjs check` against the base's baseline | 60 / 60 IDENTICAL |
+| ordinary pipeline, 180 files × default + standalone (`.tmp/b3e-ordinary.mts`, assert.js + sta.js) | 360 / 360 identical (328 hashes, 32 errors, the same on both) |
+| typeError units (three callers: nullish read, Error.prototype.toString on a primitive, no usable conversion), binary and WAT sha | identical |
+| no RangeError use ⇒ no `__new_RangeError`, no "RangeError" text (WAT), and bytes unchanged | holds (test row; the 804 corpus is identical) |
+| census carriers (`--harness real`) | 819 → **859** pass; **+40**, exactly the 40 radix rows; 0 lost; 0 other changes |
+| census o411 | 118 → 118; 0 changes |
+| sizes (`.tmp/b3e-snip.mts`) | K1 +116 / +1,080 B at 1 / 8 sites. K2 without the family +1,051 B (the `$Error_struct` twin and the literals). K2 with the family +985 B (1 site) and +1,074 B (8 sites). K3 = base bytes |
+| compile time (`.tmp/b3e-time.mts`, median of 11, unloaded) | K1 413 vs 505 ms; K2 without the family 497 vs 537; K2 with the family 523 vs 545. Within noise, no increase |
+
+**How the 180 files were chosen:** the 46 `Number/prototype/toString` carriers, plus every 14th of the remaining
+carriers in sorted order (134 files). The list is `.tmp/ord-files.txt`.
+
+**Tests:**
+
+- `tests/issue-7350-b3e-number-radix.test.ts`: 44 / 44.
+- The touched suites: 1,671 tests over 27 files, all passing but 8. The 8 also fail on the base, measured:
+  - 7 in `issue-3518-native-invocation-substrate` (the post-completion mutation and source-invocation rows);
+  - 1 in `issue-7354-str2-to-string` ("refuses new String by name").
+- The pinned abort row in `issue-7561-wrappers.test.ts` moved into the B3e suite.
+- The contract table in `issue-3518-ordinary-object-callable-contracts.test.ts` gained the new contract.
+
+**Mutations** (each in a scratch copy, `.tmp/mut`; each turns its own rows red):
+
+| mutation | rows that fail |
+| --- | --- |
+| finite-first dropped (Infinity counted as beyond 2^53) | NaN / ±Infinity × radix 3 and 36, at module level and in a function (2) |
+| power-of-2 floor set to 0 | 1e-15 and 5e-324 in radix 2 (2) |
+| a non-constant radix read as 10 | `"16"`, a variable radix, the valueOf radix, the throwing valueOf (4) |
+| RangeError reserved always | "a program that raises none has no RangeError constructor" (1) |

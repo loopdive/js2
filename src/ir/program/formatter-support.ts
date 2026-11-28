@@ -2,11 +2,15 @@
 
 import { createDerivedIrUnitId } from "../../shared/contracts/identity-values.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { irSupportFuncRef } from "../core/callable-bindings.js";
+import { irCallableBindingKey, irSupportFuncRef } from "../core/callable-bindings.js";
+import type { IrFuncRef } from "../core/value-references.js";
 import { irSupportTypeRef } from "../core/type-references.js";
 import { irSupportRef, type IrType } from "../core/types.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
-import { NATIVE_ASYNC_CALLABLE_DECLARATIONS } from "../runtime/native-async-callables.js";
+import {
+  NATIVE_ASYNC_CALLABLE_DECLARATIONS,
+  irNativeAsyncCallableDeclaration,
+} from "../runtime/native-async-callables.js";
 import { freezePreparedIrValue } from "./data.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "./runtime-abi-identity.js";
 import type { IrFormatterKernelRole, IrNumberFormatRadixSupport, IrRuntimeSupportCallable } from "./runtime-support.js";
@@ -80,4 +84,21 @@ export function numberFormatSetupAssociations(inventory: IrUnitInventory) {
         ? row.ref.binding.bindingId
         : preparedIrRuntimeCallableBindingId(inventory, row.ref),
   }));
+}
+
+/**
+ * (#7350 B3e) The formatter entry a primary unit's call of `ref` reaches, if any: the native adapter (ToString), or
+ * (Number.prototype.toString with a radix other than 10) the radix body of the entry source's batch. One answer for
+ * the demand census and the requirements that authenticate each call; `inventory` names the entry.
+ */
+export function numberFormatEntryOf(
+  ref: IrFuncRef,
+  inventory: IrUnitInventory,
+): Pick<IrRuntimeSupportCallable, "ref" | "params" | "results"> | undefined {
+  const adapter = irNativeAsyncCallableDeclaration(ref);
+  if (adapter?.feature === "async.native.number-to-string") return adapter;
+  if (ref.binding.kind !== "support") return undefined;
+  const entry = inventory.sources.find((source) => source.kind === "entry");
+  const body = entry && numberFormatRadixSupportDeclarations(entry.id).implementation;
+  return body && irCallableBindingKey(body.ref.binding) === irCallableBindingKey(ref.binding) ? body : undefined;
 }
