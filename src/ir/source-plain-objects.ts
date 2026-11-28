@@ -14,7 +14,12 @@ import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
 import { nativeObjectStaticCall, realmConstantRead } from "./realm-static-call.js";
-import { realmConstructorId, type RealmConstructor, type RealmFamily } from "./program/builtin-prototype-keys.js";
+import {
+  STRING_TRIM_METHOD,
+  realmConstructorId,
+  type RealmConstructor,
+  type RealmFamily,
+} from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { isScriptThis } from "./this-binding.js";
 
@@ -46,6 +51,10 @@ export function programObjects(
     return folded ? undefined : ctor;
   };
   const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === STRING_TRIM_METHOD) {
+      wrappers.add("String");
+      realmFamilies.add("wrapper");
+    }
     const ctor = ts.isIdentifier(node) ? constructorRead(node) : undefined;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     // (#7579) An array literal makes an array, as `Array(…)` does.

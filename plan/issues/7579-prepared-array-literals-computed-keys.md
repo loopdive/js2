@@ -219,3 +219,5 @@ Composed in the merge of `claude/7352-arrays-a`, not part of this slice's review
 - `tests/issue-7579-array-literals.test.ts`: `abortsAtRunTime` gained a `reason` parameter before `node`; the row
   "keys through parameters …" is two rows, since main's #7628 refuses a program that reads by an unknown key beside a
   key writer (`Object.defineProperty`): `identifier "Object" is not in scope`.
+- Second merge (arrays-a with main's #7590 and #7662): `isPreparedObjectLiteral` (`from-ast.ts`, main's) asks this
+  slice's `preparedRealmLiteral` and still answers for object literals only.
