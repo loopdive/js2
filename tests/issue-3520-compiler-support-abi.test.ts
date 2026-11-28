@@ -90,7 +90,7 @@ function bindingOrdinal(id: string): number {
 }
 
 describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
-  it("leaves no compiler-support callable on the positional fallback across the five host entries", () => {
+  it("leaves no C35 family function on the positional fallback across the five host entries", () => {
     // Deliberately NOT an absolute-count census. Every C30–C33 slice pinned its
     // own five-entry denominators and every one of those numbers has since
     // drifted, so those suites now report that the playground corpus changed
@@ -105,10 +105,9 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
       const result = compileEntry(entry);
       definedFunctions += result.module.functions.length;
       const entries = abiEntries(result);
-      // The fallback is not empty: since `semanticProviders` defaults to
-      // native-first (#6708, 612cea9864) every module carries the native string
-      // runtime, whose helpers have no role yet. What C35 owns is that none of
-      // ITS families is among them.
+      // The fallback is not empty: every module carries the native core, whose
+      // helpers have no role yet. What C35 owns is that none of ITS families is
+      // among them.
       for (const row of callableRowsForRole(entries, RETAINED_MODULE_FUNCTION_ROLE)) {
         for (const [role, shape] of Object.entries(FAMILY_NAME_SHAPE)) {
           expect(shape(row.displayName ?? ""), `${row.displayName} of ${role} fell to the positional fallback`).toBe(

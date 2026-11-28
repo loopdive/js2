@@ -476,6 +476,17 @@ Measurements (node 22.23.4; input set of `tests/math-library.test.ts` as first w
 - `exp` and `log` also agree 3663/3663 on `wasi` and `gc` (before: 3071 and 1706 on both).
 - Cost, standalone, 2,000,000 calls in a Wasm loop, back to back: `exp` 12,001 B / 35 ms → 12,287 B / 18 to 21 ms;
   `log` 11,981 B / 16 ms → 12,525 B / 27 to 28 ms (three word-helper calls per `log`).
+  The review re-measured by input range (median of 7): wide range `exp` 21.5 → 18 ms, `log` 30 → 27 ms; inputs near 1
+  `exp` 12 → 16–18 ms, `log` 11 → 26 ms. The old series was cheap near 1 and wrong on half the inputs; the cost is
+  the word helpers as calls. Inlining those leaf bodies at call sites is a follow-up, outside this slice.
+- A `Math.log2`-only program changes on every lane including `gc` (−15 B): the never-called `Math_log` stub the old
+  `needLog` flag emitted is gone. Nothing else changes for programs without a ported member.
+- Not executed here: node 25 (CI's node). The accuracy test compares with the running node; if V8 there does not use
+  its own `ieee754` port for `exp`/`log`, the test goes red in the merge queue and the rule becomes "same kind and
+  at most 1 ulp from the running node" — never a stored table.
+- `tests/issue-3520-compiler-support-abi.test.ts`: the row that was red on main (1,543 native-core helpers on the
+  positional fallback) now asserts what C35 owns — none of its four families is there. The unowned helpers need
+  their own issue.
 - test262, ordinary standalone lane, `built-ins/Math/**` + `language/expressions/exponentiation/**`: 308/327 and
   41/44 before and after, no row changed status.
 - Byte identity: 24 programs without `Math` on standalone, wasi, gc and linear (23 on linear: one does not
