@@ -486,3 +486,31 @@ the same rows of `String` and `Boolean` do.
 
 Probes (fresh realm, wrong twins): 62 programs, wrong 0. Every realm program stays 117 B smaller than main's, as above;
 ordinary bytes of 4 programs × 2 targets identical to main.
+
+## Review r2 (2026-11-28, head `d8f0a7d6c0`): NOT MET — fixed
+
+**B1 (blocking, wrong values).** ToString / `+` of a function answered the object tag (`String(Error)`,
+`String(Object.prototype.hasOwnProperty)`, `h + 1`, `String(function () {})`: "[object Function]"). Root cause:
+`ordinaryToPrimitive` (`src/ir/program/ordinary-to-primitive.ts`) asked `js.object.has` whether the receiver holds a
+`toString` and took a miss as "the built-in prototype's, which the realm lacks". That premise held while the root held
+no `toString`; with the Object family the root holds one, so the chain read found it BEHIND Function.prototype's (which
+the realm does not hold) and the method table answered the tag. The same premise was wrong the other way round: a miss
+answered "[object Object]" for an object whose chain has no `toString` at all (`Object.create(null)`, a deleted root
+`toString`), where node throws a TypeError.
+
+Fix, in that one place: where the root holds its conversion methods (`ToPrimitiveBuilders.hasOwn`, present with the
+Object family) an object's chain read is its whole answer (an absent method is skipped, like `valueOf`), and a
+function's `toString` is the one it owns (`js.object.has-own`), else Function.prototype's (the source text: the
+run-time abort for ToString and `+`, NaN for ToNumber, as before). No Prepared program can put an object between a
+function and Function.prototype (`Object.create(f)`, `new` with a function `prototype`: run-time aborts;
+`setPrototypeOf`, `getPrototypeOf`, `extends`, `Function`: refuse), so "owns it" is exact. The array arm is main's
+brand guard, unchanged: an array aborts before any read.
+
+Other receivers: errors, wrappers, plain and inherited objects, user `toString` / `valueOf` on a prototype agree with
+node; arrays, the global object, the `arguments` object and identity-only constructors (`String(Object)`) abort; `==`
+and the relational operators with a dynamic operand refuse.
+
+Probes (fresh realm, wrong twins): 92 programs, right 32, refused 31, aborted 29, wrong 0 (the same programs before the
+fix: 9 wrong). One test group added (six aborts, two TypeError agreements, two controls). Prepared bytes of 6 programs
+that do not name `Object` as a value (the `assert.js` + `sta.js` prelude among them; functions, errors, wrappers and
+arrays converted) and ordinary bytes of 4 programs × 2 targets are identical before and after.

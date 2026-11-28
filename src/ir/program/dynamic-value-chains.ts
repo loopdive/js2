@@ -333,6 +333,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests({ ...builders, stringOf }, instr, program, name, method, object),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
+      ...(holdsFamily(program, "object")
+        ? {
+            hasOwn: (object: IrValueId, key: IrValueId, r: IrValueId) =>
+              builders.selectorCall("js.object.has-own", [object, key], 0, r),
+          }
+        : {}),
       ...(holdsFamily(program, "array")
         ? {
             isArray: (object: IrValueId, r: IrValueId) =>
