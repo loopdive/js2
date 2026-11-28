@@ -35,9 +35,12 @@ import {
   type NativeErrorRequirements,
   type NativeErrorDependencies,
 } from "./native-errors.js";
+import { NATIVE_ERROR_TAGS } from "../../../runtime/contracts/native-realm-catalog.js";
 
 export interface NativeInvocationSubstrateRequirements {
   readonly key: string;
+  /** (#7350 B3e) The program raises a RangeError (`NativeErrorRequirements.rangeError`). */
+  readonly rangeError?: true;
 }
 export interface NativeInvocationSubstrateDependencies {
   readonly vectors: NativeVectorTypeReservations;
@@ -106,8 +109,9 @@ export function declareNativeInvocationSubstrateResources(
   requirements: NativeInvocationSubstrateRequirements,
   types: { readonly vectorBaseKey?: string } = {},
 ): NativeInvocationSubstratePlan {
-  const { key } = record(requirements, ["key"]),
+  const { key, rangeError } = record(requirements, ["key", "rangeError"], ["key"]),
     external = record(types, ["vectorBaseKey"], []);
+  if (rangeError !== undefined && rangeError !== true) fail("invalid RangeError requirement");
   if (typeof key !== "string" || !key) fail("invalid declaration key");
   if (
     Object.hasOwn(external, "vectorBaseKey") &&
@@ -119,7 +123,7 @@ export function declareNativeInvocationSubstrateResources(
     { key: key + ":arguments" },
     { vectorBaseKey: ownedBaseKey ?? (external.vectorBaseKey as string) },
   );
-  const errorRequirements = Object.freeze({ key: key + ":errors" });
+  const errorRequirements = Object.freeze({ key: key + ":errors", ...(rangeError ? { rangeError } : {}) });
   return Object.freeze({
     key,
     ...(ownedBaseKey ? { ownedBaseKey } : {}),
@@ -130,6 +134,7 @@ export function declareNativeInvocationSubstrateResources(
       ...argumentPlan.declarations.map((row) => row.key),
       errorRequirements.key + ":type",
       errorRequirements.key + ":new-TypeError",
+      ...(rangeError ? [errorRequirements.key + ":new-RangeError"] : []),
     ]),
   });
 }
@@ -176,7 +181,8 @@ export function reserveNativeInvocationSubstrateResources(
   );
   const errorDependencies = Object.freeze({
     strings: d.strings,
-    typeErrorTag: -11,
+    typeErrorTag: NATIVE_ERROR_TAGS.TypeError,
+    ...(plan.errorRequirements.rangeError ? { rangeErrorTag: NATIVE_ERROR_TAGS.RangeError } : {}),
     ...(d.errorCreate ? { create: d.errorCreate } : {}),
   });
   const errors = reserveNativeErrorResources(tx, plan.errorRequirements, errorDependencies);
@@ -197,7 +203,12 @@ export function reserveNativeInvocationSubstrateResources(
     plan,
     name,
     types: Object.freeze([...(base ? [base] : []), args.array, args.carrier, errors.type]),
-    functions: Object.freeze([args.newVector, args.push, errors.newTypeError]),
+    functions: Object.freeze([
+      args.newVector,
+      args.push,
+      errors.newTypeError,
+      ...(errors.newRangeError ? [errors.newRangeError] : []),
+    ]),
     filled: false,
   });
   return pack;

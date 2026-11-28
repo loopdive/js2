@@ -7,6 +7,7 @@ import type {
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  raisesRangeError,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
@@ -85,7 +86,11 @@ import {
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
 } from "../resources/native-closures.js";
-import { requireNativeSourceClosureTypes, type NativeSourceClosureTypes } from "../resources/native-source-closures.js";
+import {
+  nativeSourceRefCellTypes,
+  requireNativeSourceClosureTypes,
+  type NativeSourceClosureTypes,
+} from "../resources/native-source-closures.js";
 import {
   nativeInvocationAccessorCalls,
   nativeInvocationFunctions,
@@ -293,7 +298,11 @@ function beginRealm(
     input.plan.literalRequirements.utf8Storage,
   )!.realmRequirements;
   const key = requirements.description.key,
-    shared = { key: key + ":invocation-substrate" };
+    shared = {
+      key: key + ":invocation-substrate",
+      // (#7350 B3e) A RangeError constructor only where the program raises one.
+      ...(raisesRangeError(requirements.description.objectUses) ? { rangeError: true as const } : {}),
+    };
   // (#7354 G1) Reserved before the substrate, whose TypeError delegates to it; the kernel fills it.
   const errorCreate = requirements.description.intrinsics.includes("%Error%")
     ? tx.reserveFunction(key + ":error-create", key + ":error-create", {
@@ -715,7 +724,7 @@ export interface EmittedNativeRealmSlots {
  * Certify the bootstrap, then answer the slots of the tokens the reserved realm enumerated in one index batch
  * (a second enumeration would re-run every pack's ownership checks the certification just ran). (#7354 Fa) With
  * source closures, the slots also hold the closure types the realm borrows and the closure invocation population,
- * which their own `requireCompleted…` checks authenticated.
+ * which their own `requireCompleted…` checks authenticated, and (#7354 L0c) the cell types of mutable captures.
  */
 export function requireCompletedNativeRealmSlots(
   tx: PhysicalModuleReservations,
@@ -732,6 +741,7 @@ export function requireCompletedNativeRealmSlots(
     ...(sourceTypes
       ? [
           ...sourceTypes.shapes.map((shape) => shape.type),
+          ...nativeSourceRefCellTypes(tx, sourceTypes),
           ...nativeClosureReservationInventory(tx, sourceTypes.closures, sourceTypes.closurePlan).filter(
             (row): row is TypeReservation => row.kind === "type",
           ),

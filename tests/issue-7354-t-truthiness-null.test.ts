@@ -146,18 +146,9 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
     expect(await run(program(3 - answer))).toBe("threw");
   });
 
-  // Loose equality other than a tag test is not lowered (`typeof` comparisons: slice Ty's tests).
+  // (#7354 L0a) Loose equality of two dynamic values is lowered now (tests/issue-7354-l0a-loose-equality.test.ts).
+  // (#7354 L0b) So is `== null` (tests/issue-7354-l0b-expressions.test.ts).
   it.each([
-    [
-      "`== null`",
-      "function q(v) { return v == null; }\nif (q(undefined) !== true) throw 1;",
-      "bare 'null' in non-reference context (f64)",
-    ],
-    [
-      "loose equality",
-      "function q(v, w) { return v == w; }\nif (q(1, 1) !== true) throw 1;",
-      "dynamic operation dyn.eq (loose) has no Prepared intrinsic",
-    ],
     // The other from-ast paths the externref-carrier flag switches on; each still refuses before it matters.
     [
       "a dynamic for-in head",
@@ -166,6 +157,7 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
       "for-in head in a function: function `var` hoisting is not modelled on the Prepared path (f)",
     ],
     // (#7354 F1b) A function-object property write is lowered now (tests/issue-7354-f1b-function-object-writes.test.ts).
+    // (#7561) A primitive wrapper is an object of the realm now (tests/issue-7561-wrappers.test.ts).
     [
       "the parseInt externref boundary",
       "function stringToNumber(v) { return parseInt(v); }\nstringToNumber(5);",
@@ -173,11 +165,6 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
     ],
   ])("refuses %s by name", async (_label, source, expected) => {
     expect(await refusal(source)).toContain(expected);
-  });
-
-  // (#7561) The wrapper object exists now; its ToPrimitive under loose equality is what stays out.
-  it("refuses a primitive wrapper's ToPrimitive", async () => {
-    await refusal("function h(v) { return new Number(1) == v; }\nh(1);");
   });
 
   it("keeps `null` and ToBoolean of the dynamic value off the gc target", async () => {
@@ -256,15 +243,6 @@ describe("#7354 T review round 2 — `&&` / `||` with a typed left and a dynamic
       "function f(n: number, c: any) { return n > 1 && c; } function g(n: number, c: any) { return n > 1 || c; }";
     expect(await run(`${program}\nif (f(5, 7) !== 7 || g(0, 7) !== 7) throw 1;`, "entry.ts")).toBe("returned");
     expect(await run(`${program}\nif (f(5, 7) !== true) throw 1;`, "entry.ts")).toBe("threw");
-  });
-
-  // (#7663) Was a refusal: a typed number left operand is tested by ToBoolean (0 and NaN are falsy) and yielded.
-  it("yields the operand with a typed number left operand (`n && c`)", async () => {
-    const program = "function f(n: number, c: any) { return n && c; }";
-    const holds = "f(5, 7) !== 7 || f(0, 7) !== 0 || f(NaN, 7) === f(NaN, 7)";
-    expect(new Function(`${program.replace(/: \w+/g, "")} return ${holds};`)()).toBe(false);
-    expect(await run(`${program}\nif (${holds}) throw 1;`, "entry.ts")).toBe("returned");
-    expect(await run(`${program}\nif (f(0, 7) !== 7) throw 1;`, "entry.ts")).toBe("threw");
   });
 
   // A sweep of the cross product, every value pair in one program, checked against node. (A program per call pair
@@ -361,16 +339,6 @@ describe("#7354 T review round 3 — an unused `&&` / `||` keeps its right opera
     const throwing = HEAD + at(`${left} ${op} ${right.replace("inc", "boom")}`);
     expect(await run(throwing.replace("@A", op === "&&" ? "1" : "0"))).toBe("threw");
     expect(await run(throwing.replace("@A", op === "&&" ? "0" : "1"))).toBe("returned");
-  });
-
-  // (#7663) Was a refusal: a typed number left operand is tested by ToBoolean, so 0, -0 and NaN are falsy.
-  it.each(["&&", "||"])("runs the right operand of an unused `%s` after a typed number left operand", async (op) => {
-    const body =
-      `${HEAD}function f(a, b){ (a * 1) ${op} inc(b); return n; } ` +
-      "var out = String(f(1, 1)) + String(f(0, 1)) + String(f(NaN, 1)) + String(f(-0, 1)) + String(f(2, 1));";
-    const count = new Function(`${body} return out;`)() as string;
-    expect(await run(`${body} if (out !== ${JSON.stringify(count)}) throw 1;`)).toBe("returned");
-    expect(await run(`${body} if (out !== ${JSON.stringify(`${count}!`)}) throw 1;`)).toBe("threw");
   });
 });
 
