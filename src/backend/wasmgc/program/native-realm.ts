@@ -7,6 +7,7 @@ import type {
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  raisesRangeError,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
@@ -297,7 +298,11 @@ function beginRealm(
     input.plan.literalRequirements.utf8Storage,
   )!.realmRequirements;
   const key = requirements.description.key,
-    shared = { key: key + ":invocation-substrate" };
+    shared = {
+      key: key + ":invocation-substrate",
+      // (#7350 B3e) A RangeError constructor only where the program raises one.
+      ...(raisesRangeError(requirements.description.objectUses) ? { rangeError: true as const } : {}),
+    };
   // (#7354 G1) Reserved before the substrate, whose TypeError delegates to it; the kernel fills it.
   const errorCreate = requirements.description.intrinsics.includes("%Error%")
     ? tx.reserveFunction(key + ":error-create", key + ":error-create", {
