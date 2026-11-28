@@ -2,9 +2,10 @@
 //
 // #7564 — `Math.*` calls on the Prepared path. The members the backend emits in place (abs, floor, ceil, sqrt, trunc,
 // fround, max, min, clz32, imul) compile and agree with node, -0 and NaN included; their arguments are evaluated, then
-// converted in order (ToNumber), as node does. The self-hosted members (pow, `**`, exp, log, the trigonometric ones,
-// round, …), Math.random, other arities, the constants and `Math` as a value stay refused: the self-hosted bodies differ
-// from node's results, and the rest has no Prepared lowering yet.
+// converted in order (ToNumber), as node does. The members still on a legacy formula (pow, `**`, the trigonometric
+// ones, …), Math.random, other arities, the constants and `Math` as a value stay refused: the legacy bodies differ
+// from node's results, and the rest has no Prepared lowering yet. (#7666 admits the library members that agree with
+// node: tests/issue-7666-math-prepared.test.ts.)
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
@@ -80,8 +81,8 @@ describe("#7564 — Math members without a node-exact Prepared lowering refuse",
   it.each([
     ["Math.pow (self-hosted, differs from node)", "var r = Math.pow(2, 10);"],
     ["** (the same math.pow intrinsic)", "var a = 2; var r = a ** 10;"],
-    ["Math.exp", "var r = Math.exp(1);"],
-    ["Math.round", "var r = Math.round(1.5);"],
+    ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
+    ["Math.atan2 (a legacy formula)", "var r = Math.atan2(1, 2);"],
     ["Math.random", "var r = Math.random();"],
     ["Math.max with three arguments", "var r = Math.max(1, 2, 3);"],
     ["Math.max without arguments", "var r = Math.max();"],

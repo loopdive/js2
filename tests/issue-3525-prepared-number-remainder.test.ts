@@ -74,7 +74,7 @@ function accepted(source: PreparedIrProgram, backend: (typeof BACKENDS)[number])
 function execute(source: PreparedIrProgram, backend: (typeof BACKENDS)[number]) {
   const token = accepted(source, backend);
   const plan = acceptedPhysicalSetupPlan(token);
-  expect(plan.numberRemainders.map((row) => row.symbol).sort()).toEqual(["__fmod", "__fmod_early_magnitude"]);
+  expect(plan.f64Leaves.map((row) => row.symbol).sort()).toEqual(["__fmod", "__fmod_early_magnitude"]);
   const emitted = emitAcceptedIrProgram(token);
   const receipts = emittedSupportFunctionReceipts(emitted);
   expect(receipts).toHaveLength(2);
@@ -82,10 +82,10 @@ function execute(source: PreparedIrProgram, backend: (typeof BACKENDS)[number]) 
   expect(emitted.emittedUnitIds).toEqual(token.runtime.prepared.functions.map((fn) => fn.unitId));
   expect(emitted.emittedUnitIds).toHaveLength(2);
   expect(emitted.module.functions).toHaveLength(4);
-  for (const row of plan.numberRemainders) {
-    const binding = emittedProgramBindingIndex(emitted, row.bindingId);
+  for (const row of plan.f64Leaves) {
+    const binding = emittedProgramBindingIndex(emitted, row.entry.id);
     expect(binding?.space).toBe("function");
-    expect(receipts).toContainEqual({ key: row.bindingId, index: binding?.index });
+    expect(receipts).toContainEqual({ key: row.entry.id, index: binding?.index });
     expect(emitted.module.functions[binding!.index]?.name).toBe(row.symbol);
   }
   const bytes = emitBinary(emitted.module);
@@ -114,7 +114,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
       });
       const token = accepted(source, backend);
       const plan = acceptedPhysicalSetupPlan(token);
-      expect(plan.numberRemainders).toHaveLength(1);
+      expect(plan.f64Leaves).toHaveLength(1);
       const emitted = emitAcceptedIrProgram(token);
       const support = emittedSupportFunctionReceipts(emitted);
       expect(emitted.emittedUnitIds).toHaveLength(2);
@@ -124,7 +124,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
       expect(userExport?.desc.kind).toBe("func");
       if (userExport?.desc.kind !== "func") throw new Error("real source export missing");
       expect(userExport.desc.index).not.toBe(support[0]!.index);
-      expect(emittedProgramBindingIndex(emitted, plan.numberRemainders[0]!.bindingId)).toEqual({
+      expect(emittedProgramBindingIndex(emitted, plan.f64Leaves[0]!.entry.id)).toEqual({
         space: "function",
         index: support[0]!.index,
       });
@@ -146,7 +146,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
       const source = program();
       execute(source, backend);
       const token = accepted(source, backend);
-      const key = acceptedPhysicalSetupPlan(token).numberRemainders[0]!.bindingId;
+      const key = acceptedPhysicalSetupPlan(token).f64Leaves[0]!.entry.id;
       const original = PhysicalModuleReservations.prototype.fillFunction;
       let suppressed = 0;
       const fill = vi.spyOn(PhysicalModuleReservations.prototype, "fillFunction").mockImplementation(function (
@@ -240,7 +240,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
     // rejected by stage 2 with its own invariant. Acceptance alone throws the remainder join's invariant for four of
     // them, but REFUSES the missing ABI entry by name as an ordinary gap: that forgery is the one only stage 2 sees
     // as a compiler bug.
-    const join = /number remainder has a contradictory ABI\/provider resource join/;
+    const join = /f64 leaf has a contradictory ABI\/provider resource join/;
     for (const [mutant, stage2, accepted] of [
       [missing, /runtime ABI declaration population differs from final semantic demand/, undefined],
       [foreign, /runtime ABI lacks one exact declaration for intrinsic\|\d+:__fmod_early_magnitude/, join],

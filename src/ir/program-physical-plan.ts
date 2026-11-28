@@ -40,7 +40,7 @@ import type { IrFuncRef, IrGlobalRef } from "./core/value-references.js";
 import type { IrTypeRef } from "./core/types.js";
 import { ProgramAbiMap, type ProgramAbiPlanEntry } from "./program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
-import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "./program-runtime-abi.js";
+import { preparedIrRuntimeAbiAnchor } from "./program-runtime-abi.js";
 import { preparedIrDataMismatch } from "./program/data.js";
 import { runsAtStartup } from "./module-init-plan.js";
 import {
@@ -88,10 +88,7 @@ import {
   type PreparedIrProgramRuntimeProjection,
 } from "./program.js";
 import type { ValType } from "./types.js";
-import {
-  irNumberRemainderCallableDeclaration,
-  NUMBER_REMAINDER_RUNTIME_PROVIDERS,
-} from "./runtime/number-remainder-callables.js";
+import { planF64Leaves, type PhysicalF64Leaf } from "./program-f64-leaves.js";
 import { deriveNativeVectorResourcePlan, type NativeVectorResourcePlan } from "./program/native-vector-resources.js";
 import { assertPreparedIrProgram } from "./program-validation.js";
 import {
@@ -196,60 +193,6 @@ export interface PhysicalExceptionTag {
   readonly shared: boolean;
 }
 
-/** Exact demanded canonical Number remainder ABI and its concrete physical variant. */
-export interface PhysicalNumberRemainder {
-  readonly bindingId: IrBindingId;
-  readonly referenceKey: string;
-  readonly symbol: string;
-  readonly earlyMagnitude: boolean;
-  readonly params: readonly ValType[];
-  readonly results: readonly ValType[];
-}
-
-function planNumberRemainders(
-  program: PreparedIrProgram,
-  projection: PreparedIrProgramRuntimeProjection,
-): readonly PhysicalNumberRemainder[] {
-  const resources: PhysicalNumberRemainder[] = [];
-  const keys = new Set<string>();
-  for (const { plan, contract } of program.abi.entries) {
-    if (plan.slotPolicy !== "required" || contract.kind !== "callable") continue;
-    const declaration = irNumberRemainderCallableDeclaration(contract.ref);
-    if (!declaration) continue;
-    const key = irCallableBindingKey(contract.ref.binding);
-    const canonical = NUMBER_REMAINDER_RUNTIME_PROVIDERS.find((provider) => provider.feature === declaration.feature);
-    const providers = projection.prepared.manifest.providers.filter(
-      (provider) => provider.feature === declaration.feature,
-    );
-    if (
-      !canonical ||
-      providers.length !== 1 ||
-      preparedIrDataMismatch(providers[0], canonical) !== undefined ||
-      preparedIrDataMismatch(contract.params, declaration.params) !== undefined ||
-      preparedIrDataMismatch(contract.results, declaration.results) !== undefined ||
-      plan.id !== preparedIrRuntimeCallableBindingId(program.inventory, declaration.ref) ||
-      plan.slotSpace !== "function" ||
-      plan.structuralReferenceKey !== key ||
-      keys.has(key) ||
-      declaration.ref.binding.kind !== "intrinsic"
-    )
-      throw new PreparedIrProgramInvariantError(
-        "invalid-prepared-data",
-        "number remainder has a contradictory ABI/provider resource join",
-      );
-    keys.add(key);
-    resources.push({
-      bindingId: plan.id,
-      referenceKey: key,
-      symbol: declaration.ref.binding.symbol,
-      earlyMagnitude: declaration.ref.binding.symbol === "__fmod_early_magnitude",
-      params: [{ kind: "f64" }, { kind: "f64" }],
-      results: [{ kind: "f64" }],
-    });
-  }
-  return resources;
-}
-
 /** The source closure requirements as the plan describes them: every field but the borrowed demand census. */
 function sourceClosureDescription(
   sourceClosures: NativeSourceClosureRequirements,
@@ -269,7 +212,7 @@ export interface PhysicalSetupPlan {
   readonly target: PreparedIrBackendOptions["target"];
   readonly exceptionTag: PhysicalExceptionTag;
   readonly vectors: NativeVectorResourcePlan;
-  readonly numberRemainders: readonly PhysicalNumberRemainder[];
+  readonly f64Leaves: readonly PhysicalF64Leaf[];
   readonly sourceClosures?: Omit<NativeSourceClosureRequirements, "demands">;
   readonly nativeInvocation?: NativeInvocationPhysicalSetup;
   /** (#7354 O1) The realm functions serving the program's `js.object.*` calls. */
@@ -1298,8 +1241,12 @@ export function planPhysicalSetup(
   const convert = physicalSignatureConverter(program, vectors, gaps, nativeStrings, dynamic.units, sourceClosures);
 
   const functions = planPhysicalFunctionSlots(physical, entries, convert, dynamic.units, gaps);
-  const numberRemainders = planNumberRemainders(program, projection);
-  const remainderIds = new Set(numberRemainders.map((resource) => resource.bindingId));
+  const f64Leaves = planF64Leaves(program, projection, [
+    ...nativeBindings.map((row) => row.entry),
+    ...(hostNumberBoundary?.entries ?? []),
+    ...(asyncFrames?.entries ?? []),
+  ]);
+  const leafIds = new Set(f64Leaves.map((resource) => resource.entry.id));
 
   // 2. Every other required slot: imports, globals, or a gap. Exports are resolved to their space.
   const importedFunctions: PhysicalImportedFunction[] = [];
@@ -1326,7 +1273,7 @@ export function planPhysicalSetup(
       continue;
     }
     if (plan.slotPolicy !== "required") continue;
-    if (nativeIds.has(plan.id) || remainderIds.has(plan.id)) continue;
+    if (nativeIds.has(plan.id) || leafIds.has(plan.id)) continue;
     if (contract.kind === "callable") {
       const binding = contract.ref.binding;
       if (binding.kind === "unit") {
@@ -1394,11 +1341,13 @@ export function planPhysicalSetup(
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
   // 3. Bodies may only reference what the plan reserves; exception use is a reserved resource too.
+  const leafKeys = new Set(f64Leaves.map((leaf) => leaf.referenceKey));
   const reserved = new Set<string>([
     ...functions.map((slot) => irCallableBindingKey({ kind: "unit", unitId: slot.unitId })),
     ...importedFunctions.map((fn) => fn.referenceKey),
     ...(vectors.helper ? [vectors.helper.referenceKey] : []),
-    ...numberRemainders.map((resource) => resource.referenceKey),
+    // A body may call only a leaf the program's own ABI declares; a provider reaches the others.
+    ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.referenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "func").map((row) => nativeReferenceKey(row.reference)),
   ]);
   const reservedGlobals = new Set<string>([
@@ -1431,7 +1380,9 @@ export function planPhysicalSetup(
       } else if (instruction.kind === "intrinsic") {
         // Provider attachment (`attachProvidersToBuffer`) throws on an intrinsic without one before the program freezes.
         const provider = instruction.provider!;
+        const leaf = provider.kind === "callable" && leafKeys.has(irCallableBindingKey(provider.target.binding));
         if (
+          !leaf &&
           missingIntrinsicMaterialization(
             instruction,
             provider,
@@ -1490,7 +1441,7 @@ export function planPhysicalSetup(
     target: options.target,
     exceptionTag: { required: exceptionRequired || options.sharedExceptionTag, shared: options.sharedExceptionTag },
     vectors,
-    numberRemainders,
+    f64Leaves,
     ...(sourceClosures ? { sourceClosures: sourceClosureDescription(sourceClosures) } : {}),
     ...(nativeInvocation ? { nativeInvocation } : {}),
     ...(sourceObjects.setup ? { nativeSourceObjects: sourceObjects.setup } : {}),

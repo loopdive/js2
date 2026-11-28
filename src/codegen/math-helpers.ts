@@ -9,8 +9,21 @@ import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js
 import { recordStdlibMathHelper } from "./compiler-support-abi.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
-import { emitSelfHostedMathFunc } from "./stdlib-selfhost.js";
-import { mathLibraryClosure } from "../stdlib/math/index.js";
+import { emitSelfHostedMathFunc, lowerMathLibraryFunction } from "./stdlib-selfhost.js";
+import type { IrLowerResolver } from "../ir/lower.js";
+import { mathLibraryClosure, type MathLibraryFunction } from "../stdlib/math/index.js";
+import type { WasmFunction } from "../wasm/model/module-records.js";
+
+/**
+ * A library function's body for a module that owns its function space itself:
+ * `resolver` names the function's callees there.
+ */
+export function buildMathLibraryBody(
+  fn: MathLibraryFunction,
+  resolver: IrLowerResolver,
+): Pick<WasmFunction, "locals" | "body"> {
+  return "source" in fn ? lowerMathLibraryFunction(fn, resolver) : fn.build();
+}
 
 // ─── Instruction shorthand helpers ──────────────────────────────────
 const f64c = (v: number): Instr => ({ op: "f64.const", value: v });
