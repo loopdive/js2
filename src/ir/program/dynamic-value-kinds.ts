@@ -11,6 +11,7 @@
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
+import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -185,6 +186,12 @@ export interface LegalizationProgram {
   readonly objects: ProgramObjects;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
   readonly catches: boolean;
+  /**
+   * (#7350 B3e) The entry's native radix formatter (`formatter-support.ts`), which Number.prototype.toString calls for a
+   * radix other than 10. Where it is absent such a call refuses with "Number.prototype.toString(radix) outside a source
+   * program" (`number-to-string-radix.ts`).
+   */
+  readonly numberFormatRadix?: IrFuncRef;
 }
 
 /** A program that builds no ordinary object. */
@@ -232,9 +239,9 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * call (an object, though typed the dynamic value), (#7609) the global object (an object), the dynamic value itself, a
  * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
  * `js.object.create-default` answered (whatever its tag: a function-local object's member access boxes the externref
- * it holds without one), (#7354 Fa) a function value (a packed callable, or (F1b) the dynamic value under the Function
- * tag a declaration's home holds), or, through a coercion or the function-value projection, its operand's kind. Any
- * other value has none.
+ * it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa) a function value (a packed
+ * callable, or (F1b) the dynamic value under the Function tag a declaration's home holds), or, through a coercion or
+ * the function-value projection, its operand's kind. Any other value has none.
  */
 export function carrierKindOf(
   value: IrValueId,
@@ -252,11 +259,11 @@ export function carrierKindOf(
   if (type?.kind === "string") return type.kind;
   if (type?.kind === "callable") return "function";
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";
-  if (
-    definition?.kind === "call" &&
-    irOrdinaryObjectCallableDeclaration(definition.target)?.feature === "js.object.create-default"
-  )
-    return "object";
+  const feature =
+    definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
+  if (feature === "js.object.create-default") return "object";
+  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
+  if (feature === "js.object.get") return "dynamic";
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;

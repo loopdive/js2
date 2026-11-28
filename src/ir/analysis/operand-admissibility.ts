@@ -15,6 +15,7 @@
 
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { isPrimitiveLiteral } from "../descriptor-literal.js";
 
 /**
  * The value family an operand lowers to — the representation class the typing
@@ -163,9 +164,18 @@ export function undefinedCompareOperandAdmissible(other: OperandFamily): boolean
   return other !== "undefined";
 }
 
+function isConcretePrimitive(family: OperandFamily): boolean {
+  return family === "number" || family === "boolean" || family === "string";
+}
+
+/** Strict equality compares different primitive types without coercion. */
+export function disjointPrimitiveEquality(op: ts.SyntaxKind, left: OperandFamily, right: OperandFamily): boolean {
+  return isStrictEqualityOperator(op) && left !== right && isConcretePrimitive(left) && isConcretePrimitive(right);
+}
+
 /** The dynamic carrier boxes exactly these families (`boxConcreteToDynamic`). */
 export function boxableIntoDynamic(family: OperandFamily): boolean {
-  return family === "number" || family === "boolean" || family === "string" || family === "dynamic";
+  return isConcretePrimitive(family) || family === "dynamic";
 }
 
 /**
@@ -296,7 +306,7 @@ export function isNumericReaderOperator(op: ts.SyntaxKind): boolean {
   return isRelationalOperator(op) || isNumericArithmeticOperator(op) || isBitwiseOperator(op);
 }
 
-function isBitwiseOperator(op: ts.SyntaxKind): boolean {
+export function isBitwiseOperator(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.AmpersandToken ||
     op === ts.SyntaxKind.BarToken ||
@@ -497,6 +507,34 @@ export function nativeI32OperandsAdmissible(
         ? "number"
         : "unknown";
   return binaryOperandsAdmissible(op, family(expr.left), family(expr.right));
+}
+
+/** The effect-free nullish operands whose values are known before lowering. */
+export function nullishLiteralFamily(
+  operand: ts.Expression,
+  isGlobalUndefined: (identifier: ts.Identifier) => boolean,
+): "nullish" | "undefined" | undefined {
+  const value = skipOuterExpressions(operand);
+  if (value.kind === ts.SyntaxKind.NullKeyword) return "nullish";
+  return isUndefinedCompareOperand(value, (_, id) => !isGlobalUndefined(id)) ? "undefined" : undefined;
+}
+
+/** A known nullish comparison must still evaluate an object literal's initializers. */
+export function planNullishEquality(
+  expr: ts.BinaryExpression,
+  isGlobalUndefined: (identifier: ts.Identifier) => boolean,
+): { result: boolean; evaluate?: ts.ObjectLiteralExpression } | undefined {
+  const op = expr.operatorToken.kind;
+  if (!isEqualityOperator(op)) return undefined;
+  const left = nullishLiteralFamily(expr.left, isGlobalUndefined);
+  const right = nullishLiteralFamily(expr.right, isGlobalUndefined);
+  if (left === undefined && right === undefined) return undefined;
+  const positive = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
+  if (left !== undefined && right !== undefined)
+    return { result: positive === (left === right || !isStrictEqualityOperator(op)) };
+  const other = skipOuterExpressions(left === undefined ? expr.left : expr.right);
+  if (ts.isObjectLiteralExpression(other)) return { result: !positive, evaluate: other };
+  return isPrimitiveLiteral(other) ? { result: !positive } : undefined;
 }
 
 /** The operand an equality compares with a direct `null` literal (`null === null`: none to type). */
@@ -705,17 +743,23 @@ export function slotWriteVerdict(slot: OperandFamily, value: OperandFamily): Slo
 /**
  * (#7113) The family of a conditional arm the dynamic join (`m ? m : ''`)
  * takes as written, read syntactically by the selector and by from-ast alike:
- * a primitive literal (`number` / `string` / `boolean`) or a value `void x`
- * (`undefined`). `null` = not such an arm (the other arm must then be the
+ * a primitive literal (`number` / `string` / `boolean`), `null` (`nullish`) or
+ * a value `void x` (`undefined`). (#7354 L0b) `typed` answers an arm the syntax
+ * does not decide. `null` = not such an arm (the other arm must then be the
  * dynamic one, or the conditional is not the join).
  */
-export function conditionalJoinArmFamily(arm: ts.Expression): OperandFamily | null {
+export function conditionalJoinArmFamily(
+  arm: ts.Expression,
+  typed?: (arm: ts.Expression) => OperandFamily | null,
+): OperandFamily | null {
   let e = arm;
   while (ts.isParenthesizedExpression(e)) e = e.expression;
   if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return "string";
   if (ts.isNumericLiteral(e)) return "number";
   if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return "boolean";
-  return ts.isVoidExpression(e) ? "undefined" : null;
+  if (e.kind === ts.SyntaxKind.NullKeyword) return "nullish";
+  if (ts.isVoidExpression(e)) return "undefined";
+  return typed?.(e) ?? null;
 }
 
 /**

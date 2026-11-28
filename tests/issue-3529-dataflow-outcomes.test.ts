@@ -24,13 +24,17 @@ function terminalFor(result: Awaited<ReturnType<typeof compile>>, displayName = 
   return outcome!;
 }
 
-async function expectBuildUnsupported(source: string, code: IrUnsupportedCode): Promise<void> {
+async function expectUnsupported(
+  source: string,
+  code: IrUnsupportedCode,
+  stage: "select" | "build" = "build",
+): Promise<void> {
   const result = await compile(source, { fileName: `${code}.ts`, trackIrOutcomes: true });
   const outcome = terminalFor(result);
   expect(outcome).toMatchObject({
     kind: "unsupported",
     code,
-    stage: "build",
+    stage,
     legacyBodyEmitted: true,
     irBodyEmitted: false,
   });
@@ -216,6 +220,7 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
     },
     {
       name: "object/number relational coercion",
+      stage: "select" as const,
       code: "operand-coercion-unsupported" as const,
       source: `
         class Box { valueOf(): number { return 1; } }
@@ -224,6 +229,7 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
     },
     {
       name: "object identity representation",
+      stage: "select" as const,
       code: "operand-coercion-unsupported" as const,
       source: `
         class Box {}
@@ -232,6 +238,7 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
     },
     {
       name: "class/number additive coercion",
+      stage: "select" as const,
       code: "operand-coercion-unsupported" as const,
       source: `
         class Box { valueOf(): number { return 1; } }
@@ -240,7 +247,8 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
     },
     {
       name: "string append without producer encoding evidence",
-      code: "string-evidence-unsupported" as const,
+      stage: "select" as const,
+      code: "body-shape-rejected" as const,
       source: `
         export function test(): string {
           let text = "";
@@ -260,15 +268,15 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
         }
       `,
     },
-  ])("records $name at the exact producer gate", async ({ source, code }) => {
-    await expectBuildUnsupported(source, code);
+  ])("records $name at the exact producer gate", async ({ source, code, stage }) => {
+    await expectUnsupported(source, code, stage);
   });
 
   it.each([
     ["+", `return +new Box();`],
     ["-", `return -new Box();`],
   ])("records unary %s coercion as unsupported", async (_operator, body) => {
-    await expectBuildUnsupported(
+    await expectUnsupported(
       `
         class Box { valueOf(): number { return 1; } }
         export function test(): number { ${body} }
@@ -302,15 +310,26 @@ describe("#3529 P2 — typed dataflow outcomes", () => {
     expect(evaluateIrOutcomePolicy([outcome], "ir-only").ready).toBe(true);
   });
 
-  it.each([
-    ["bare null", `export function test(): number { return +null; }`],
-    [
-      "undefined-valued expression",
-      `export function test(x: number): number { return (void x) === undefined ? 1 : 0; }`,
-    ],
-    ["null versus ambient undefined", `export function test(): number { return null === undefined ? 1 : 0; }`],
-  ])("records %s as an unsupported nullish representation", async (_name, source) => {
-    await expectBuildUnsupported(source, "nullish-value-unsupported");
+  it("refuses a nonliteral void operand in an undefined comparison", async () => {
+    await expectUnsupported(
+      "export function test(x: number): number { return (void x) === undefined ? 1 : 0; }",
+      "nullish-value-unsupported",
+    );
+  });
+
+  it.each(["+null", "null === undefined ? 1 : 0"])("emits and executes %s in IR", async (expression) => {
+    const result = await compile(`export function test(): number { return ${expression}; }`, {
+      fileName: "null-expression.ts",
+      trackIrOutcomes: true,
+    });
+    expect(terminalFor(result)).toMatchObject({
+      kind: "emitted",
+      stage: "patch",
+      irBodyEmitted: true,
+      legacyBodyEmitted: false,
+    });
+    const instance = await instantiateWithRuntime(result);
+    expect((instance.exports.test as () => number)()).toBe(0);
   });
 
   it("materializes reassigned vector references as slots instead of violating the mutation invariant", async () => {
