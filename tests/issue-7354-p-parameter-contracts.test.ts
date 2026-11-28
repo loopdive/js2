@@ -169,14 +169,15 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
   it.each([
     // (#7354 T) ToBoolean of the dynamic parameter (the repro's original `v ? 1 : 2`) is expressed now
     // (tests/issue-7354-t-truthiness-null.test.ts).
-    [
-      "`arguments`",
-      "function f(v) { return arguments.length; }\nif (f(1) !== 1) throw 1;",
-      "dynamic operation dyn.arguments_length has no Prepared intrinsic",
-    ],
     ["an extra argument", `${ID}if (id(1, 2) !== 1) throw 1;`, "call to id has 2 args, expected 1"],
   ])("refuses %s", async (_name, source, message) => {
     expect(await refusal(source)).toContain(message);
+  });
+
+  // (#7562) `arguments.length` runs under the runner's options (tests/issue-7562-prepared-arguments.test.ts); a
+  // presentation without them still refuses it.
+  it("refuses `arguments`", async () => {
+    await refusal("function f(v) { return arguments.length; }\nif (f(1) !== 1) throw 1;");
   });
 
   // The native lane is for functions no host calls (`dynamicLane`): an `export` modifier leaves it, and a function

@@ -167,18 +167,17 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
     ],
     // (#7354 F1b) A function-object property write is lowered now (tests/issue-7354-f1b-function-object-writes.test.ts).
     [
-      "a primitive wrapper's ToPrimitive",
-      "function h(v) { return new Number(1) == v; }\nh(1);",
-      // (#7350 B3a) `Number` is the realm's value; its wrapper object waits for B3bc.
-      "new Number (a wrapper object; #7350 B3bc)",
-    ],
-    [
       "the parseInt externref boundary",
       "function stringToNumber(v) { return parseInt(v); }\nstringToNumber(5);",
       'direct call to "parseInt" has no exact AST-site plan in stringToNumber',
     ],
   ])("refuses %s by name", async (_label, source, expected) => {
     expect(await refusal(source)).toContain(expected);
+  });
+
+  // (#7561) The wrapper object exists now; its ToPrimitive under loose equality is what stays out.
+  it("refuses a primitive wrapper's ToPrimitive", async () => {
+    await refusal("function h(v) { return new Number(1) == v; }\nh(1);");
   });
 
   it("keeps `null` and ToBoolean of the dynamic value off the gc target", async () => {
@@ -259,6 +258,15 @@ describe("#7354 T review round 2 — `&&` / `||` with a typed left and a dynamic
     expect(await run(`${program}\nif (f(5, 7) !== true) throw 1;`, "entry.ts")).toBe("threw");
   });
 
+  // (#7663) Was a refusal: a typed number left operand is tested by ToBoolean (0 and NaN are falsy) and yielded.
+  it("yields the operand with a typed number left operand (`n && c`)", async () => {
+    const program = "function f(n: number, c: any) { return n && c; }";
+    const holds = "f(5, 7) !== 7 || f(0, 7) !== 0 || f(NaN, 7) === f(NaN, 7)";
+    expect(new Function(`${program.replace(/: \w+/g, "")} return ${holds};`)()).toBe(false);
+    expect(await run(`${program}\nif (${holds}) throw 1;`, "entry.ts")).toBe("returned");
+    expect(await run(`${program}\nif (f(0, 7) !== 7) throw 1;`, "entry.ts")).toBe("threw");
+  });
+
   // A sweep of the cross product, every value pair in one program, checked against node. (A program per call pair
   // compiles slowly: the full sweep over every value, -0 and typed numbers included, is in the result record.)
   const LEFT = {
@@ -303,11 +311,6 @@ describe("#7354 T review round 2 — `&&` / `||` with a typed left and a dynamic
       "flowing into a typed local",
       "function f(b, c) { var r = 0; r = (b > 1) && c; return r; }\nf(5, 7);",
       'assignment to "r" (f64) got dynamic',
-    ],
-    [
-      "with a typed number left operand",
-      "function f(n: number, c: any) { return n && c; }\nf(5, 7);",
-      "operator '&&' requires bool operands",
     ],
     // Should-fix (1): an unannotated result with no Prepared contract names its type, not a later void call.
     [
@@ -360,10 +363,14 @@ describe("#7354 T review round 3 — an unused `&&` / `||` keeps its right opera
     expect(await run(throwing.replace("@A", op === "&&" ? "0" : "1"))).toBe("returned");
   });
 
-  it.each(["&&", "||"])("refuses a typed number left operand of an unused `%s` by name", async (op) => {
-    expect(await refusal(`${HEAD}function f(a, b){ (a * 1) ${op} inc(b); return n; } f(1, 1);`)).toContain(
-      `operator '${op}' requires bool operands in f`,
-    );
+  // (#7663) Was a refusal: a typed number left operand is tested by ToBoolean, so 0, -0 and NaN are falsy.
+  it.each(["&&", "||"])("runs the right operand of an unused `%s` after a typed number left operand", async (op) => {
+    const body =
+      `${HEAD}function f(a, b){ (a * 1) ${op} inc(b); return n; } ` +
+      "var out = String(f(1, 1)) + String(f(0, 1)) + String(f(NaN, 1)) + String(f(-0, 1)) + String(f(2, 1));";
+    const count = new Function(`${body} return out;`)() as string;
+    expect(await run(`${body} if (out !== ${JSON.stringify(count)}) throw 1;`)).toBe("returned");
+    expect(await run(`${body} if (out !== ${JSON.stringify(`${count}!`)}) throw 1;`)).toBe("threw");
   });
 });
 

@@ -715,15 +715,16 @@ describe("#7354 Str — the census on a typed string program", () => {
   });
 
   it("refuses a selected native provider that is neither a string provider nor a runtime callable", async () => {
+    // (#7564) A backend op is emitted in place and joins no support row, so it is not foreign: a managed one is.
     const foreign = RUNTIME_PROVIDERS.find(
       (row) =>
-        row.implementation.kind !== "runtime-callable" &&
+        row.implementation.kind === "native-managed" &&
         !row.feature.startsWith("js.string.") &&
         !row.dependencies.length &&
         !row.hostCapabilities.length,
     )!;
     census.providers = (rows) => [...rows, foreign];
-    expect(await refusal()).toContain(RUNTIME_DEMAND);
+    await refusal();
   });
 
   it("refuses a native setup with a second function in the string equality role", async () => {

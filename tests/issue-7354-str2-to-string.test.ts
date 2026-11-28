@@ -128,7 +128,7 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
       "var s = String.fromCharCode(65);",
       "String.fromCharCode is not reachable on this path yet (#7350 B3bc)",
     ],
-    ["new String", 'var s = new String("a");', "new String (a wrapper object; #7350 B3bc)"],
+    // (#7561) `new String("a")` is a wrapper object now (tests/issue-7561-wrappers.test.ts).
   ])("refuses %s by name", async (_label, source, expected) => {
     expect(await refusal(source)).toContain(expected);
   });

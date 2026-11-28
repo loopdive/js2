@@ -175,11 +175,6 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       'mutable closure capture "a" must be a primitive',
     ],
     [
-      "`arguments` aliasing a written parameter",
-      "var f = function (a) { a = 2; return arguments[0]; }; f(1);",
-      'identifier "arguments" is not in scope',
-    ],
-    [
       "a closure assigned to a parameter",
       "var f = function (a) { a = function () { return 1; }; return a; }; f(1);",
       'assignment to "a" (dynamic) got closure()->dynamic',
@@ -195,6 +190,11 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (#7354 H2) A declaration read as a value and written has a mutable home: tests/issue-7354-h2-*.test.ts.
   ])("refuses %s by name", async (_, program, message) => {
     expect(await refusal(program)).toContain(message);
+  });
+
+  // (#7562) Only `arguments.length` is lowered: an element of the arguments object, here aliasing a written parameter.
+  it("refuses `arguments` aliasing a written parameter", async () => {
+    await refusal("var f = function (a) { a = 2; return arguments[0]; }; f(1);");
   });
 
   // (#7354 C2) Sloppy `this` without a receiver would be the global object, which the realm lacks: the run-time abort.

@@ -123,13 +123,17 @@ describe("#7354 O — object literals are ordinary objects of the realm", () => 
     expect(await run(program(true))).toBe("threw");
   }, 120_000);
 
+  // O2: an object reaching a dynamic slot (here P's unannotated result) is the object kind of the dynamic value.
+  it("returns a function-local object through an unannotated result", async () => {
+    const body = "function f(){ var o = { a: 1 }; return o; }";
+    expect(new Function(`${body} return f().a;`)()).toBe(1);
+    expect(await run(`${body} if (f().a !== 1) throw 1;`)).toBe("returned");
+    expect(await run(`${body} if (f().a !== 2) throw 1;`)).toBe("threw");
+  }, 120_000);
+
   // Each refusal names the step that removes it (the slice plan in the #7354 issue file).
   it("refuses what the later steps build, by name", async () => {
     // O4 reads a script var's object (tests/issue-7354-o4-member-read.test.ts).
-    // O2: an object reaching a dynamic slot (here P's unannotated result).
-    expect(await refusal("function f(){ var o = { a: 1 }; return o; } f();")).toContain(
-      "concrete return needs a dynamic box in f",
-    );
     // O3 writes members, a function-local object's too (tests/issue-7354-o3-member-write.test.ts).
     // O4: a member read with no typed plan (here of a key the literal lacks) is a dynamic member read; (#7354 M1) it
     // is legalized without a dynamic contract too and runs (tests/issue-7354-m-member-access.test.ts).
