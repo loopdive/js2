@@ -479,5 +479,10 @@ position (an argument, an alias, an operand of `===`) and calls a static refuses
 time where it aborted at run time. Three test rows moved from agreement / abort to "refuses"; #7580 holds the statics
 as values and takes these programs back.
 
+Main's own rows that pinned `identifier "Object" is not in scope` (five in
+`tests/issue-7350-slice1-expando-escape.test.ts`, one in `tests/issue-7354-o2-accessors.test.ts`) now name what is
+missing (`Object.defineProperty is not reachable on this path yet`); `var O = Object; O.k = 1` aborts at the write, as
+the same rows of `String` and `Boolean` do.
+
 Probes (fresh realm, wrong twins): 62 programs, wrong 0. Every realm program stays 117 B smaller than main's, as above;
 ordinary bytes of 4 programs × 2 targets identical to main.
