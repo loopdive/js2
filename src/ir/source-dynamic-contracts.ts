@@ -428,13 +428,14 @@ export function programDynamicContracts(
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
   const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, startupSources) : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
+  const globals: RealmGlobals = {
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+  };
   const objects = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
-    {
-      isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-      foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
-    },
+    globals,
   );
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
@@ -450,7 +451,7 @@ export function programDynamicContracts(
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
-    pristineBuiltinGlobal(checker, sourceFiles),
+    globals.isPristineGlobal,
     nativeDynamicLane(policy),
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
@@ -474,8 +475,8 @@ export function programDynamicContracts(
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
-          isPristineBuiltinGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-          foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+          isPristineBuiltinGlobal: globals.isPristineGlobal,
+          foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
@@ -505,6 +506,7 @@ export function programDynamicContracts(
         functions,
         provenance.carries,
         sourceFiles,
+        globals,
         allocations,
         {
           objects,
@@ -691,6 +693,7 @@ function legalizeSourceDynamicValues(
   functions: readonly IrFunction[],
   carries: Carries,
   sourceFiles: readonly ts.SourceFile[],
+  globals: RealmGlobals,
   allocations: AllocSiteRegistry,
   program: LegalizationProgram,
   owners: RefusalOwners,
@@ -728,18 +731,7 @@ function legalizeSourceDynamicValues(
   );
   if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index]))
-    refuseImplicitDynamicFlows(
-      checker,
-      policy,
-      roots,
-      carries,
-      owners.aborted,
-      {
-        isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-        foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
-      },
-      converts,
-    );
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts);
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
 }

@@ -236,3 +236,18 @@ Rows that changed with the member rule: #7574's descriptor row and its two "writ
 
 Probes (fresh realm, wrong twins): 35 programs: right 22, aborted 12, refused 1, wrong 0. Bytes: 4 Prepared programs
 that hold no static and 4 ordinary programs × 2 targets identical to #7574's head.
+
+## Merge of #7574's r2 fix and main `a5a3ff92fd` (2026-11-28)
+
+Merged `claude/7574-object-value` `c902e2e888` (its ToPrimitive fix, and main's #7598 and #7519). Two conflicts:
+`dynamic-prototype-methods.ts` (main's radix argument of `conversionMethodTests` beside this slice's `statics` list,
+which already holds main's `Array.isArray` test: both kept, no logic chosen) and `source-plain-objects.ts` (two import
+lines). A static held as a value converts as any function does: `String(Object.create)` and `"" + c` end at the
+source-text abort (they answered "[object Function]").
+
+Review nits folded: `programDynamicContracts` builds its `RealmGlobals` once and hands it to `programObjects`, the
+provenance, the resolver and `legalizeSourceDynamicValues` (three spellings of the pair before).
+
+Probes on the merged head (fresh realm, wrong twins): 15 programs with a static as a value beside a conversion
+(`defineProperty` of a function's `toString`, `create(null)`, `create` of a function, `getPrototypeOf` /
+`setPrototypeOf` of a function): right 5, refused 7, aborted 3, wrong 0.
