@@ -435,3 +435,5 @@ Not part of the PR A review, composed in the merge of `claude/7561-wrappers` (wh
   only aborts is kept) covers the abort with a site id too.
 - The three array `unsupported` answers of ToPrimitive and the call without a dispatcher carry a (#7486) reason.
 - `tests/issue-7352-arrays.test.ts`: `abortsAtRunTime` gained a `reason` parameter before `node`.
+- `tests/issue-7354-m-refusals.test.ts`: the rows "G45: v.a += 1" and "G45: v.a++" are gone. Main's #7375 runs both
+  (they agree with node), its PR did not touch this file, and the file fails on main for these two rows.
