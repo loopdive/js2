@@ -8064,6 +8064,10 @@ not done yet (next part). `from-ast.ts` 17172 → 17152.
   the loop (`assignment … got closure`), a loop head's `let` written by a closure, `for-in` (no dynamic for-in), a bare
   block statement and a block function declaration (L0c2). Wrong: 0.
 
+## Slice L0c part 2
+
+Moved to its own issue: [#7554](7554-prepared-block-function-declarations.md) (one issue per PR, 2026-11-27).
+
 ## Slice O2 r1 fix (2026-11-26, branch `claude/7354-o2-fix` from `main` c3b7be667a; PR 7415 merged without it)
 
 - **Blocker fixed: `new` on an accessor function** constructed an object (node: TypeError). IsConstructor is now the

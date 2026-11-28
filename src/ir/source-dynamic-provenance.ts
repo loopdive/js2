@@ -24,7 +24,7 @@ import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-scri
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
-import { isVarBinding, sharesCell } from "./function-declaration-values.js";
+import { isHoistedVar } from "./function-hoisting.js";
 import type { IrModuleBindingDeclaration, IrScriptVarHome } from "./module-bindings.js";
 import { realmConstantRead } from "./realm-static-call.js";
 
@@ -93,8 +93,7 @@ export function sourceDynamicProvenance(
           localNeedsDynamicCarrier(declaration)),
     );
   const localNeedsDynamicCarrier = (declaration: ts.VariableDeclaration): boolean =>
-    dynamicCarrier &&
-    (rewrittenStringLocal(checker, declaration) || (isVarBinding(declaration) && sharesCell(declaration, checker)));
+    dynamicCarrier && (rewrittenStringLocal(checker, declaration) || isHoistedVar(declaration, checker));
 
   const bindingCarries = (node: ts.Identifier, self: ts.VariableDeclaration | undefined): boolean => {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
