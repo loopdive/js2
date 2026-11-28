@@ -94,7 +94,7 @@ import {
   isUndefinedCompareOperand,
   isGlobalUndefinedIdentifier,
   nullComparedOperand,
-  nullishLiteralEquality,
+  planNullishEquality,
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
@@ -15921,8 +15921,11 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
 function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryFoldNullCompare(expr, op, cx));
-  const literalResult = nullishLiteralEquality(expr, (id) => isUnshadowedGlobalExpression(id, "undefined", cx));
-  if (literalResult !== undefined) return cx.builder.emitConst({ kind: "bool", value: literalResult }, IR_BOOL);
+  const plan = planNullishEquality(expr, (id) => isUnshadowedGlobalExpression(id, "undefined", cx));
+  if (plan !== undefined) {
+    if (plan.evaluate) lowerExpr(plan.evaluate, cx, IR_F64);
+    return cx.builder.emitConst({ kind: "bool", value: plan.result }, IR_BOOL);
+  }
   const other = nullComparedOperand(expr);
   if (other === null) return null;
 

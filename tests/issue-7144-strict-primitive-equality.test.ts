@@ -60,3 +60,18 @@ it("distinguishes global and shadowed undefined in nullish comparisons", async (
     runnerOptions(),
   );
 });
+
+it("compares nullish values without coercion and evaluates object initializers once", async () => {
+  await agreesWithNode(
+    `var state = {calls:0};
+     function touch() { state.calls++; return 1; }
+     var obj = null == {x:touch(), valueOf:function(){throw 1;}};
+     var threw = false;
+     function failInitializer() { if (state.calls) throw 7; return 0; }
+     try { ({x:failInitializer()}) != undefined; } catch (e) { threw = e === 7; }
+     var out = "" + obj + state.calls + threw + (null === "null") + ("null" !== null) + ("" == null)
+       + (undefined == 0) + (false != void 0) + ("x" == "x");`,
+    true,
+    runnerOptions(),
+  );
+});

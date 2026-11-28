@@ -41,7 +41,7 @@ import {
   isUndefinedCompareOperand,
   logicalResultFamily,
   nullComparedOperand,
-  nullishLiteralEquality,
+  planNullishEquality,
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
@@ -474,7 +474,7 @@ export function plannedClosureOperandRefusal(
         ? null
         : { arm: "closure-carrier-helper-operator", node: expr };
     }
-    if (!isTypedBinaryOperator(op) || nullishLiteralEquality(expr, isGlobalUndefined) !== undefined) return null;
+    if (!isTypedBinaryOperator(op) || planNullishEquality(expr, isGlobalUndefined) !== undefined) return null;
     // `tryFoldNullCompare` sees a DIRECT `null` operand only (`(null) === x`
     // lowers the literal like any operand).
     const other = nullComparedOperand(expr);

@@ -15,6 +15,7 @@
 
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { isPrimitiveLiteral } from "../descriptor-literal.js";
 
 /**
  * The value family an operand lowers to — the representation class the typing
@@ -518,18 +519,22 @@ export function nullishLiteralFamily(
   return isUndefinedCompareOperand(value, (_, id) => !isGlobalUndefined(id)) ? "undefined" : undefined;
 }
 
-export function nullishLiteralEquality(
+/** A known nullish comparison must still evaluate an object literal's initializers. */
+export function planNullishEquality(
   expr: ts.BinaryExpression,
   isGlobalUndefined: (identifier: ts.Identifier) => boolean,
-): boolean | undefined {
+): { result: boolean; evaluate?: ts.ObjectLiteralExpression } | undefined {
   const op = expr.operatorToken.kind;
   if (!isEqualityOperator(op)) return undefined;
   const left = nullishLiteralFamily(expr.left, isGlobalUndefined);
-  if (left === undefined) return undefined;
   const right = nullishLiteralFamily(expr.right, isGlobalUndefined);
-  if (right === undefined) return undefined;
-  const equal = left === right || !isStrictEqualityOperator(op);
-  return op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken ? equal : !equal;
+  if (left === undefined && right === undefined) return undefined;
+  const positive = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
+  if (left !== undefined && right !== undefined)
+    return { result: positive === (left === right || !isStrictEqualityOperator(op)) };
+  const other = skipOuterExpressions(left === undefined ? expr.left : expr.right);
+  if (ts.isObjectLiteralExpression(other)) return { result: !positive, evaluate: other };
+  return isPrimitiveLiteral(other) ? { result: !positive } : undefined;
 }
 
 /** The operand an equality compares with a direct `null` literal (`null === null`: none to type). */
