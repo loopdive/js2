@@ -98,8 +98,8 @@ var out = String(1 / new Array(-0).length) + String(1 / a.length) + String(1 / b
   );
 });
 
-// Review r2: a call whose callee is not callable throws the TypeError where a dispatcher exists, and without one (no
-// source function) ends at the run-time abort, whether or not its result is read; it is never skipped.
+// Review r2: a call whose callee is not callable throws the TypeError, with a dispatcher or (#7590) without one (no
+// source function), whether or not its result is read; it is never skipped.
 describe("#7352 — a call of a value that is not callable", () => {
   const NOT_CALLABLE: readonly (readonly [string, string])[] = [
     ["an own valueOf of a wrapper, unread", "var n = new Number(3); n.valueOf = 7; n.valueOf();"],
@@ -111,8 +111,8 @@ describe("#7352 — a call of a value that is not callable", () => {
     `var out = "none"; try { ${statements} } catch (e) { out = String(e instanceof TypeError); }`;
   it.each(NOT_CALLABLE)("%s: the TypeError", async (_label, statements) => agrees(caught(statements)), SLOW);
   it.each(NOT_CALLABLE.slice(0, 3))(
-    "%s: the run-time abort without a source function",
-    async (_label, statements) => abortsAtRunTime(caught(statements), runnerOptions(), undefined, freshRealmOut),
+    "%s: the TypeError without a source function",
+    async (_label, statements) => agreesWithNode(caught(statements), true, runnerOptions(), freshRealmOut),
     SLOW,
   );
   // Without a source function a call no built-in test answers refuses at compile time: no dispatcher exists.
