@@ -174,8 +174,8 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
     expect(await refusal(source)).toContain(message);
   });
 
-  // (#7562) `arguments.length` runs under the runner's options (tests/issue-7562-prepared-arguments.test.ts); a
-  // presentation without them still refuses it.
+  // (#7562) An `arguments` reader needs the invocation pack, which exists only in a program with a function value;
+  // this one has none (tests/issue-7562-prepared-arguments.test.ts covers the ones that run).
   it("refuses `arguments`", async () => {
     await refusal("function f(v) { return arguments.length; }\nif (f(1) !== 1) throw 1;");
   });

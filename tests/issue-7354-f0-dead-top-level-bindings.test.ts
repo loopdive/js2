@@ -456,7 +456,9 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
         try {
           (instantiatePreparedArtifact(elided).instance.exports.__module_init as (() => void) | undefined)?.();
         } catch (error) {
-          ran = (error as object).constructor.name === "RuntimeError" ? "aborted" : "threw";
+          if (error instanceof WebAssembly.RuntimeError) ran = "aborted";
+          else if (error instanceof WebAssembly.Exception) ran = "threw";
+          else throw error;
         }
         // The one program that never answers (its own row above); every other one answers as node does.
         expect({ source, ran }).toEqual({ source, ran: source === REFLECT_ABORT ? "aborted" : node(source) });
