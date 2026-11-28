@@ -36,10 +36,15 @@ import {
 } from "../function-declaration-observation.js";
 import { getOrRegisterArgumentsVecType, reserveArgumentsLengthBrand } from "../arguments-length-brand.js";
 import { recordLiftedCaptureBox, recordLiftedCaptureSlots } from "../closures/capture-source-slot.js";
-import { blockScopedSlotAt, blockScopedSlotIsBound, recordEagerCaptureBox } from "./eager-capture-box.js";
+import {
+  blockScopedLocalName,
+  blockScopedSlotAt,
+  blockScopedSlotIsBound,
+  recordEagerCaptureBox,
+} from "./eager-capture-box.js";
 import {
   collectOwnerBindingsWrittenAfterDeclaration,
-  scopeVariableDeclarations,
+  visibleVariableDeclaration,
 } from "../closures/declaration-write-analysis.js";
 import { popBody, pushBody } from "../context/bodies.js";
 import { recordNestedFunctionBody } from "../context/body-route-audit.js";
@@ -71,6 +76,7 @@ import { isForeignEvalNode } from "../expressions/eval-source.js";
 import { ensureNativeArrayFromIterN } from "../iterator-native.js";
 import { ensureObjectRuntime } from "../object-runtime.js";
 import {
+  blockScopedSlotOf,
   collectClassDeclaration,
   compileClassBodies,
   destructureParamArray,
@@ -1636,8 +1642,8 @@ function compileNestedFunctionDeclarationInScope(
     // singleton — so `new Child()` inside the nested fn constructed from
     // null (react's ChildComponent family). Skip the value capture.
     if (ctx.classSet.has(name) && isSiblingClassDeclarationName(stmt, name)) continue;
-    const capturedDecl = findScopedVariableDeclaration(stmt, name);
-    const pinned = pinnedBlockScopedSlot(fctx, capturedDecl, name);
+    const capturedDecl = visibleVariableDeclaration(stmt, name);
+    const pinned = pinnedBlockScopedSlot(ctx, fctx, capturedDecl, name);
     const localIdx = pinned?.valueSlot ?? fctx.localMap.get(name) ?? promotedPreRegisteredSlots.get(name);
     if (localIdx === undefined) continue;
     // A real declaring-frame local wins over a same-named module funcMap entry.
@@ -2627,10 +2633,14 @@ function emitEagerCaptureBoxes(ctx: CodegenContext, fctx: FunctionContext, funcN
     if (blockScoped ? fctx.eagerCaptureBoxes?.has(cap.outerLocalIdx) : fctx.boxedCaptures?.has(cap.name)) continue;
     const refCellTypeIdx = getOrRegisterRefCellType(ctx, cap.valType);
     // Mirror the call-site alloc: a NON-null `ref` to the cell, `__boxed_`-named.
-    const boxedLocalIdx = allocLocal(fctx, `__boxed_${cap.name}`, {
-      kind: "ref",
-      typeIdx: refCellTypeIdx,
-    });
+    const boxedLocalIdx = allocLocal(
+      fctx,
+      blockScoped ? blockScopedLocalName("__boxed_", cap.name, blockScoped) : `__boxed_${cap.name}`,
+      {
+        kind: "ref",
+        typeIdx: refCellTypeIdx,
+      },
+    );
     recordEagerCaptureBox(fctx, cap.outerLocalIdx, { cellSlot: boxedLocalIdx, refCellTypeIdx, valType: cap.valType });
     if (blockScoped) continue;
     // Box the canonical declaration slot's current value (the hoisted default —
@@ -2865,35 +2875,17 @@ function preRegisteredValueForwarding(
 }
 
 /**
- * (#5148 checkpoint) Resolve the VariableDeclaration a captured NAME refers to,
- * scanning outward from the nested declaration through its enclosing
- * function-like scopes (stopping at the first hit — inner shadows win). Purely
- * syntactic on purpose: this runs during hoisting, when the checker symbol for
- * the not-yet-compiled binding is the only alternative and the oracle has no
- * identifier NODE to resolve from.
- */
-function findScopedVariableDeclaration(from: ts.Node, name: string): ts.VariableDeclaration | undefined {
-  let scope: ts.Node | undefined = from.parent;
-  while (scope !== undefined) {
-    const found = scopeVariableDeclarations(scope).get(name);
-    if (found) return found;
-    if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) return undefined;
-    scope = scope.parent;
-  }
-  return undefined;
-}
-
-/**
  * (#7624) The nested-block record a capture of `name` resolves to, while its
  * block has not bound the name yet: hoisting runs at function entry, so such a
  * capture is pinned by declaration, not through `localMap`.
  */
 function pinnedBlockScopedSlot(
+  ctx: CodegenContext,
   fctx: FunctionContext,
   decl: ts.VariableDeclaration | undefined,
   name: string,
 ): BlockScopedSlot | undefined {
-  const record = decl && fctx.blockScopedSlots?.get(decl);
+  const record = decl && blockScopedSlotOf(ctx, fctx, decl);
   return record && !blockScopedSlotIsBound(fctx, name, record) ? record : undefined;
 }
 
@@ -2917,7 +2909,7 @@ function preRegisterCapturingSibling(
     // Lexical bindings in the exact owner frame shadow graph-global callable
     // projections. Check them before the compatibility funcMap suppression so
     // sibling reservation and real capture analysis agree on the ABI.
-    if (fctx.localMap.has(name) || pinnedBlockScopedSlot(fctx, findScopedVariableDeclaration(stmt, name), name)) {
+    if (fctx.localMap.has(name) || pinnedBlockScopedSlot(ctx, fctx, visibleVariableDeclaration(stmt, name), name)) {
       capturesOuter = true;
       break;
     }

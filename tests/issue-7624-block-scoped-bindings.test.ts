@@ -157,6 +157,61 @@ const ROWS: Record<string, Row> = {
     files: `let g = 2; let r = 0; for (let i = 0; i < 1; i++) { let g = 5; r = g; } export function main(): number { return g * 10 + r; }`,
   },
 
+  // Review of PR #7607 (72c77bd251): a capture resolves through the declaration its function sees, and an inner
+  // binding never shares the outer one's slot, cell or TDZ flag. m1–m3b were wrong on 72c77bd251; m4–m8 on the base.
+  m1_param_vs_later_block: {
+    files: `function m(g: number): number { function f(): number { return g; } let r = 0; { let g = 5; r = g; } return f() * 10 + r; } export function main(): number { return m(2); }`,
+  },
+  m2_block_before_body_let: {
+    files: `function m(): number { let r = 0; { let g = 5; r = g; } let g = 2; function f(): number { return g; } return f() * 10 + r; } export function main(): number { return m(); }`,
+  },
+  m3_outer_and_inner_cell: {
+    files: `export function main(): number { let g = 2; function f(): number { return g; } let r = 0; { let g = 5; function h(): number { return g; } r = f(); } g = 3; return r; }`,
+  },
+  m3b_outer_and_inner_cell: {
+    files: `export function main(): number { let g = 2; function f(): number { return g; } let r = 0; { let g = 5; function h(): number { return g; } r = f(); } g = 3; return r * 10 + f(); }`,
+  },
+  m4_outer_immutable_inner_mutable: {
+    files: `export function main(): number { let g = 2; function f(): number { return g; } let r = 0; { let g = 5; function h(): number { return g++; } r = f() * 10 + h() + h(); } return r; }`,
+  },
+  m5_shadowed_call_before_inner: {
+    files: `export function main(): number { let g = 2; function f(): number { return g; } let r = 0; { r = f(); let g = 5; function h(): number { return g; } r = r * 10 + h(); } g = 3; return r * 10 + f(); }`,
+  },
+  m6_shadowed_call_outer_tdz: {
+    files: `export function main(): number { let r = 0; { try { r = f(); } catch (e) { r = 7; } let g = 5; function h(): number { return g; } r = r * 10 + h(); } let g = 2; function f(): number { return g; } return r * 10 + f(); }`,
+  },
+  m7_block_in_block: {
+    files: `export function main(): number { let r = 0; { let g = 1; function f(): number { return g; } { let g = 5; function h(): number { return g; } r = f() * 10 + h(); } g = 3; r = r * 10 + f(); } return r; }`,
+  },
+  m8_sibling_and_param: {
+    files: `function m(g: number): number { let r = 0; { let g = 5; r = g; } { let g = 6; function k(): number { return g; } r = r * 10 + k(); } function f(): number { return g; } return r * 10 + f(); } export function main(): number { return m(2); }`,
+  },
+  // Loop and labelled bodies: their declarations are block-scoped too (wrong on the base).
+  wh_fn_outer: {
+    files: `let g = 2; export function main(): number { let r = 0; let i = 0; while (i++ < 1) { let g = 5; function k(): number { return g; } r = k(); } return g * 10 + r; }`,
+  },
+  dw_fn_outer: {
+    files: `let g = 2; export function main(): number { let r = 0; do { let g = 5; function k(): number { return g; } r = k(); } while (false); return g * 10 + r; }`,
+  },
+  fin_fn_outer: {
+    files: `let g = 2; export function main(): number { let r = 0; for (const p in { a: 1 }) { let g = 5; function k(): number { return g; } r = k(); } return g * 10 + r; }`,
+  },
+  fof_fn_outer: {
+    files: `let g = 2; export function main(): number { let r = 0; for (const v of [6]) { let g = v; function k(): number { return g; } r = k(); } return g * 10 + r; }`,
+  },
+  lbl_fn_outer: {
+    files: `let g = 2; export function main(): number { let r = 0; lbl: { let g = 5; function k(): number { return g; } r = k(); break lbl; } return g * 10 + r; }`,
+  },
+  wh_fn_no_outer: {
+    files: `export function main(): number { let r = 0; let i = 0; while (i++ < 1) { let h = 5; function k(): number { return h; } r = k(); } return r; }`,
+  },
+  fof_fn_no_outer: {
+    files: `export function main(): number { let r = 0; for (const v of [5]) { let h = v; function k(): number { return h; } r = k(); } return r; }`,
+  },
+  wh_tdz_iter: {
+    files: `export function main(): number { let c = 0; let i = 0; while (i++ < 2) { try { k(); } catch (e) { c++; } let h = i; function k(): number { return h; } } return c; }`,
+  },
+
   // B2: block `function`.
   bf_fn_after: {
     files: `let g = 2; export function main(): number { let r = 0; { function g(): number { return 5; } r = g(); } return g * 10 + r; }`,
@@ -211,8 +266,9 @@ type Lane = (typeof LANES)[number][0];
 const ALL_LANES: readonly Lane[] = LANES.map(([lane]) => lane);
 
 /**
- * The lanes of each row still measured wrong (2026-11-28): the per-iteration block-function value rows and the
- * block `function` rows wait for B-2, the block `class` rows for B-3.
+ * The lanes of each row still measured wrong (2026-11-28): the per-iteration block-function value rows and
+ * `bf_fn_after` / `bf_fn_early` wait for B-2, the block `class` rows for B-3. `bf_sloppy_annexb` is sloppy-mode
+ * Annex B.3.3 over an outer `var`, which B-2 leaves unchanged: it is out of #7624's scope.
  */
 const KNOWN_RED: Readonly<Record<string, readonly Lane[]>> = {
   iter_fn_decl: ALL_LANES,

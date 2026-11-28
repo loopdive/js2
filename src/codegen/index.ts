@@ -354,13 +354,15 @@ import { isDomCapabilityImportName, isDomInteractionImportName } from "../dom-ca
 import { reportError, reportErrorNoNode } from "./context/errors.js";
 import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
 import { hostFreeEnvironment } from "./context/types.js";
-import { bindBlockScopedSlot } from "./statements/eager-capture-box.js";
+import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";
+import { visibleVariableDeclaration } from "./closures/declaration-write-analysis.js";
 import {
   collectBlockScopedNames,
   discardBlockScopedShadows,
   saveBlockScopedShadowsForNames,
 } from "./statements/shared.js";
 import type {
+  BlockScopedSlot,
   ClosureInfo,
   CodegenContext,
   CodegenOptions,
@@ -13438,12 +13440,40 @@ export function hoistLetConstWithTdz(
   // only in `blockScopedSlots`: its name is bound at its block's entry, never at
   // function level, so a read or write of the name outside the block still
   // reaches the outer binding.
+  fctx.blockScopedSlots ??= new Map();
   for (const stmt of stmts) {
     if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, false);
   }
   for (const stmt of stmts) {
     if (!ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, true);
   }
+}
+
+/** The node whose scope a statement's lexical declarations belong to: its block, or a case clause's case block. */
+function lexicalScopeOf(stmt: ts.Statement): ts.Node {
+  return ts.isCaseClause(stmt.parent) || ts.isDefaultClause(stmt.parent) ? stmt.parent.parent : stmt.parent;
+}
+
+/**
+ * (#7624) The `blockScopedSlots` record of `decl`. A loop body's own
+ * declaration is claimed here, on first demand, so only the ones a hoisted
+ * function captures get a function-entry slot. `undefined` when this frame ran
+ * no function-entry hoist (`__module_init`), or `decl` is no nested-block
+ * `let`/`const` of it.
+ */
+export function blockScopedSlotOf(
+  ctx: CodegenContext,
+  fctx: FunctionContext,
+  decl: ts.VariableDeclaration,
+): BlockScopedSlot | undefined {
+  const records = fctx.blockScopedSlots;
+  if (records === undefined || records.has(decl)) return records?.get(decl);
+  const stmt = decl.parent.parent;
+  const loop = ts.isVariableStatement(stmt) && ts.isBlock(stmt.parent) ? stmt.parent.parent : undefined;
+  if (loop && ts.isIterationStatement(loop, false) && loop.statement === stmt.parent) {
+    walkStmtForLetConst(ctx, fctx, stmt, true);
+  }
+  return records.get(decl);
 }
 
 /**
@@ -13464,24 +13494,19 @@ export function preallocateBlockScopedSlots(
   fctx: FunctionContext,
   stmts: readonly ts.Statement[],
 ): void {
-  bindBlockScopedRecords(fctx, stmts, false);
+  bindBlockScopedRecords(fctx, stmts);
   for (const stmt of stmts) {
     if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, false);
   }
 }
 
-/** Bind the `blockScopedSlots` records of `stmts`' own declarations; `onlyHoistCaptured`: only those a hoisted function captures. */
-function bindBlockScopedRecords(
-  fctx: FunctionContext,
-  stmts: readonly ts.Statement[],
-  onlyHoistCaptured: boolean,
-): void {
+/** Bind the `blockScopedSlots` records of `stmts`' own declarations. */
+function bindBlockScopedRecords(fctx: FunctionContext, stmts: readonly ts.Statement[]): void {
   for (const stmt of stmts) {
     if (!ts.isVariableStatement(stmt)) continue;
     for (const decl of stmt.declarationList.declarations) {
       const record = fctx.blockScopedSlots?.get(decl);
-      if (record === undefined || !ts.isIdentifier(decl.name) || (onlyHoistCaptured && !record.hoistCaptured)) continue;
-      bindBlockScopedSlot(fctx, decl.name.text, record);
+      if (record !== undefined && ts.isIdentifier(decl.name)) bindBlockScopedSlot(fctx, decl.name.text, record);
     }
   }
 }
@@ -13491,11 +13516,11 @@ function bindBlockScopedRecords(
  * of its names, bind its own declarations at entry, and drop them at exit, so
  * nothing the block declares stays visible after it.
  *
- * A loop body binds at entry only the records a hoisted function captures (it
- * pins them, and each iteration needs their fresh cell and TDZ flag). Its other
- * declarations keep the slot, and so the type, that their declaration
- * allocates: the hoist's type cascade gives a closure initializer an externref
- * slot, which a loop body must not pay for.
+ * A loop body's own declarations have a record only when a hoisted function
+ * captures them (`blockScopedSlotOf`), and only those are bound at entry: each
+ * iteration needs their fresh cell and TDZ flag. The others keep the slot, and
+ * so the type, that their declaration allocates: the hoist's type cascade gives
+ * a closure initializer an externref slot, which a loop body must not pay for.
  */
 export function compileInBlockScope(
   ctx: CodegenContext,
@@ -13506,7 +13531,7 @@ export function compileInBlockScope(
 ): void {
   const names = collectBlockScopedNames(block);
   const saved = saveBlockScopedShadowsForNames(fctx, names);
-  if (loopBody) bindBlockScopedRecords(fctx, block.statements, true);
+  if (loopBody) bindBlockScopedRecords(fctx, block.statements);
   else preallocateBlockScopedSlots(ctx, fctx, block.statements);
   body();
   discardBlockScopedShadows(fctx, names, saved);
@@ -13980,15 +14005,16 @@ function walkStmtForLetConst(ctx: CodegenContext, fctx: FunctionContext, stmt: t
         }
         const alloc = nested ? allocUnboundLocal : allocLocal;
         const valueSlot = alloc(fctx, name, wasmType);
-        // Only add TDZ flag if static analysis can't prove all accesses are safe
-        const flagSlot = needsTdzFlag(ctx, decl) ? alloc(fctx, `__tdz_${name}`, { kind: "i32" }) : undefined;
         if (nested) {
-          (fctx.blockScopedSlots ??= new Map()).set(
-            decl,
-            flagSlot === undefined ? { valueSlot } : { valueSlot, flagSlot },
-          );
-        } else if (flagSlot !== undefined) {
-          (fctx.tdzFlagLocals ??= new Map()).set(name, flagSlot);
+          const record: BlockScopedSlot = { valueSlot };
+          if (fctx.localMap.has(name) || visibleVariableDeclaration(lexicalScopeOf(stmt), name)) record.shadows = true;
+          // Only add TDZ flag if static analysis can't prove all accesses are safe
+          if (needsTdzFlag(ctx, decl)) {
+            record.flagSlot = alloc(fctx, blockScopedLocalName("__tdz_", name, record), { kind: "i32" });
+          }
+          recordBlockScopedSlot(fctx, decl, record);
+        } else if (needsTdzFlag(ctx, decl)) {
+          (fctx.tdzFlagLocals ??= new Map()).set(name, alloc(fctx, `__tdz_${name}`, { kind: "i32" }));
         }
       }
       if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
@@ -14013,12 +14039,21 @@ function walkStmtForLetConst(ctx: CodegenContext, fctx: FunctionContext, stmt: t
     if (stmt.elseStatement) walkStmtForLetConst(ctx, fctx, stmt.elseStatement, true);
     return;
   }
-  if (ts.isForStatement(stmt)) {
+  if (ts.isIterationStatement(stmt, false)) {
     // Do NOT pre-allocate for-loop let/const initializer variables here.
     // compileForStatement handles their allocation with correct types (e.g. i32
     // for integer loop counters). Pre-allocating here would create duplicate
     // locals: one f64 from the pre-pass, one i32 from codegen — see #954.
-    // The loop body may still declare let/const variables, so recurse into it.
+    // (#7624) The body's own declarations are claimed lazily, only when a
+    // hoisted function captures one (`blockScopedSlotOf`); its nested blocks
+    // are walked as usual.
+    const body = stmt.statement;
+    for (const s of ts.isBlock(body) ? body.statements : [body]) {
+      if (!ts.isVariableStatement(s)) walkStmtForLetConst(ctx, fctx, s, true);
+    }
+    return;
+  }
+  if (ts.isLabeledStatement(stmt)) {
     walkStmtForLetConst(ctx, fctx, stmt.statement, true);
     return;
   }

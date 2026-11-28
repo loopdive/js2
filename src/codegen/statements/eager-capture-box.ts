@@ -39,10 +39,28 @@ export function eagerCaptureBoxOf(fctx: FunctionContext, rawSlot: number): Eager
   return type.typeIdx === box.refCellTypeIdx ? box : undefined;
 }
 
+/** (#7624) Record a nested-block declaration's slots, by declaration and by value slot. */
+export function recordBlockScopedSlot(
+  fctx: FunctionContext,
+  decl: ts.VariableDeclaration,
+  record: BlockScopedSlot,
+): void {
+  (fctx.blockScopedSlots ??= new Map()).set(decl, record);
+  (fctx.blockScopedSlotsBySlot ??= new Map()).set(record.valueSlot, record);
+}
+
 /** (#7624) The nested-block declaration's `blockScopedSlots` record whose value slot is `slot`. */
 export function blockScopedSlotAt(fctx: FunctionContext, slot: number): BlockScopedSlot | undefined {
-  for (const record of fctx.blockScopedSlots?.values() ?? []) if (record.valueSlot === slot) return record;
-  return undefined;
+  return fctx.blockScopedSlotsBySlot?.get(slot);
+}
+
+/**
+ * (#7624) The name of a nested-block binding's TDZ-flag or cell local. `deduplicateLocals` merges same-named `__`
+ * locals of one type, so a binding that shadows an enclosing one of the same name (`record.shadows`) carries its
+ * value slot in the name: the inner and outer bindings must never share a flag or a cell.
+ */
+export function blockScopedLocalName(prefix: "__tdz_" | "__boxed_", name: string, record: BlockScopedSlot): string {
+  return record.shadows ? `${prefix}${name}#${record.valueSlot}` : `${prefix}${name}`;
 }
 
 /**
@@ -72,13 +90,50 @@ export function eagerCaptureCellForCall(
   refCellTypeIdx: number,
 ): number | undefined {
   const box = eagerCaptureBoxOf(fctx, cap.outerLocalIdx);
-  if (box === undefined || box.refCellTypeIdx !== refCellTypeIdx) return undefined;
+  if (box === undefined || box.refCellTypeIdx !== refCellTypeIdx || !ownsCaptureSlot(fctx, cap)) return undefined;
+  return box.cellSlot;
+}
+
+/** The capture's raw slot is this frame's own binding of the name (not one of its leading capture params). */
+function ownsCaptureSlot(fctx: FunctionContext, cap: { name: string; outerLocalIdx: number }): boolean {
   const rawSlotDef =
     cap.outerLocalIdx < fctx.params.length
       ? fctx.params[cap.outerLocalIdx]
       : fctx.locals[cap.outerLocalIdx - fctx.params.length];
-  if (rawSlotDef?.name !== cap.name || (fctx.liftedCaptureNames?.has(cap.name) ?? false)) return undefined;
-  return box.cellSlot;
+  return rawSlotDef?.name === cap.name && !(fctx.liftedCaptureNames?.has(cap.name) ?? false);
+}
+
+/**
+ * (#7624) True when a call site forwards a capture of this frame's own binding
+ * while the NAME denotes a different, shadowing binding (a nested block's
+ * `let` of the same name): name-keyed lookups (`localMap`, `boxedCaptures`,
+ * `tdzFlagLocals`) then answer for the shadowing binding, so the capture must
+ * be read from its own slot, cell and flag.
+ */
+export function captureNameShadowed(fctx: FunctionContext, cap: { name: string; outerLocalIdx: number }): boolean {
+  const live = fctx.localMap.get(cap.name);
+  return (
+    live !== undefined &&
+    live !== cap.outerLocalIdx &&
+    live !== eagerCaptureBoxOf(fctx, cap.outerLocalIdx)?.cellSlot &&
+    ownsCaptureSlot(fctx, cap)
+  );
+}
+
+/**
+ * (#7624) For a call under a shadowing name (`captureNameShadowed`), push a
+ * fresh TDZ flag box of the capture's OWN raw flag: the name-keyed flag maps
+ * answer for the shadowing binding. False when there is nothing to do here.
+ */
+export function pushOwnTdzFlagBox(
+  fctx: FunctionContext,
+  cap: { name: string; outerLocalIdx: number; outerTdzFlagIdx?: number },
+  i32RefCellTypeIdx: number,
+): boolean {
+  const flag = cap.outerTdzFlagIdx;
+  if (flag === undefined || getLocalType(fctx, flag)?.kind !== "i32" || !captureNameShadowed(fctx, cap)) return false;
+  fctx.body.push({ op: "local.get", index: flag }, { op: "struct.new", typeIdx: i32RefCellTypeIdx });
+  return true;
 }
 
 /**

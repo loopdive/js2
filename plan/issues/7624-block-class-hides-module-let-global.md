@@ -414,6 +414,10 @@ and is not a body-level binding.
   - Each row compares with node and is red on `ada18e6bb6` where the tables show a wrong answer.
   - Extra rows: a top-level `class g` plus a block `class g` in another function; a sloppy-script block function
     (B.3.3 must still apply there: node's answer is the oracle).
+  - **Scoped out (lead ruling on PR #7607, 2026-11-28):** `bf_sloppy_annexb` (`var g = 2` plus a sloppy block
+    `function g`, node 15, all lanes 5) is the sloppy Annex B.3.3 web-compat binding over an outer `var`. B-2 changes
+    only strict block functions and keeps the sloppy B.3.3 binding as it is, so this row is not B-2's and stays red in
+    `KNOWN_RED` with that reason. `bf_sloppy_annexb_no_outer` is green.
   - The excluded rows (`gen_*`, `ev_*`) are not in the pin.
 - **Code quality.**
   - The design above holds: nested-block slots are keyed only by declaration, and the name enters `localMap` only
@@ -489,12 +493,14 @@ started. Status stays `in-progress`.
   `sib_mutual_values` (2222). `fnv_call_mut_value` is green (4556): its value shares the per-iteration cell.
 - **Loop bodies and `try`/`catch`/`finally` now share the block-scope sequence.** The plan lists only blocks and
   switches, but a record is never bound otherwise: `tdz_iter_after_ok` wrote a second `$h` local and read 0.
-- **A loop body binds only the records a hoisted function captures** (`hoistCaptured`), not every record. Binding all
-  of them was a byte-gate finding (c): the hoist's type cascade gives a closure initializer an externref slot where
-  the declaration path gives the closure struct, so `for (…) { const inc = () => i + 1; sum += … inc(); }` grew from
-  207 to 304 canonical instructions (an equivalence-suite source). The base never bound a loop body's declarations at
-  entry, so the other declarations keep their declaration-time slot, as before. Plain blocks and
-  `try`/`catch`/`finally` blocks already claimed at entry on the base and bind every record.
+- **A loop body's own declarations get a record lazily, only when a hoisted function captures one**
+  (`blockScopedSlotOf`, called from capture pinning), and only those are bound at entry. Binding every record was a
+  byte-gate finding (c): the hoist's type cascade gives a closure initializer an externref slot where the
+  declaration path gives the closure struct, so `for (…) { const inc = () => i + 1; sum += … inc(); }` grew from 207
+  to 304 canonical instructions (an equivalence-suite source). The base never bound a loop body's declarations at
+  entry, so the others keep their declaration-time slot, and no longer get a dead function-entry slot (review
+  finding 5). Plain blocks and `try`/`catch`/`finally` blocks already claimed at entry on the base and bind every
+  record.
 - **Destructuring declarations in a nested block still bind at function entry** (`ensureLetConstBindingPatternTdzFlags`),
   as before: `let g = 2; … const o = g; { let [g] = [5]; … }` throws on base and new. No plan row covers it.
 - **The arrow path keeps its own `__tdz_<name>` scan** (`closures/arrow-phases.ts`). The plan removes only the
@@ -540,3 +546,56 @@ started. Status stays `in-progress`.
   `language/statements/switch`, `language/statements/class`, `annexB/language`; 5,468 files, completeness gate
   COMPLETE): 4,765 pass, the same as the CI standalone baseline `test262-standalone-current.jsonl` fetched
   2026-11-28 (4,765 pass on those rows). Per-test diff: 0 pass → other, 0 other → pass.
+
+## Review of PR #7607 (head `72c77bd251`, 2026-11-28) and the lead's rulings
+
+| # | finding | disposition |
+| --- | --- | --- |
+| 1 | A body-level function's capture was pinned to a nested block's record: `scopeVariableDeclarations` returns the first pre-order declaration of the whole scope, nested blocks included (m1, m2: node 25, PR 55) | **fixed.** New `visibleVariableDeclaration` (`closures/declaration-write-analysis.ts`) resolves a name through the scopes that enclose the capturer, each asked only for the bindings it introduces itself (`scopeOwnBindings`, cached per scope: lexical declarations of a block, case block, `for` head or `catch`; parameters and `var`s of a function). It replaces `findScopedVariableDeclaration` in the capture plan and in the sibling pre-registration. |
+| 2 | The outer and the inner `g` shared one cell and one TDZ flag (m3: node 2, PR 5; m3b: 23 vs 53) | **fixed**, two causes. (a) `deduplicateLocals` merges same-named `__` locals, so the inner `__tdz_g` / `__boxed_g` merged with the outer ones: a record that shadows an enclosing binding (`BlockScopedSlot.shadows`) now names its flag and cell `__tdz_g#<slot>` / `__boxed_g#<slot>` (`blockScopedLocalName`). (b) A call to the outer capturer inside the block forwarded the cell and flag that the NAME denotes there, the inner ones: `captureNameShadowed` (`eager-capture-box.ts`) detects a capture of this frame's own slot under a shadowing name, and the call site then skips the name-keyed cell branch, the name-keyed boxed value and the name-keyed pre-call TDZ check, and boxes the capture's own raw flag. `saveBlockScopedShadowsForNames` also hides and restores `boxedTdzFlags`, so the inner binding never reads the outer flag box. |
+| 3 | `walkStmtForLetConst` did not recurse into `while`, `do`, `for-in`, `for-of` or labelled bodies (wrong on base too) | **fixed.** Every iteration statement is walked like `for`, and labelled statements recurse. |
+| 4 | `bf_sloppy_annexb` is sloppy B.3.3 over an outer `var` | **scoped out** of B-2 (see the acceptance criteria above); `KNOWN_RED`'s comment says so. |
+| 5 | Loop-body records nobody hoist-captures kept a dead function-entry slot | **fixed.** Loop-body declarations are claimed lazily, on capture (deviation note above). |
+| 6 | Scoped test262, base vs new, per test | done, see "Measured after the review". |
+| 7 | `blockScopedSlotAt` scanned all records | **fixed.** `fctx.blockScopedSlotsBySlot`, written with the declaration map by `recordBlockScopedSlot`, and kept in step by the eval-inline snapshot. |
+
+New pins (66 rows now): m1, m2, m3, m3b (the reviewer's rows), m4–m8 (an immutable outer capture beside a mutable
+inner one, a shadowed call before the inner declaration, a shadowed call in the outer TDZ, block in block, sibling
+blocks beside a parameter; all wrong on the base), and the loop and labelled rows `wh_fn_outer`, `dw_fn_outer`,
+`fin_fn_outer`, `fof_fn_outer`, `lbl_fn_outer`, `wh_fn_no_outer`, `fof_fn_no_outer`, `wh_tdz_iter`. All are green on
+every lane.
+
+Residual risk, not pinned: a hoisted function that fails to hoist and is re-attempted at its textual position inside
+a loop body, before the captured declaration, would claim the record after the body was entered; the declaration
+then allocates its own slot.
+
+### Measured after the review (2026-11-28, working tree on `72c77bd251`, base origin/main `330caff2a8`)
+
+- **Pins:** 66 rows, 264 cells; 48 cells red in `KNOWN_RED` (unchanged: the six value rows, `bf_fn_after`,
+  `bf_fn_early`, `bf_sloppy_annexb`, `bc_class_*`), all others green.
+- **Byte gate** (same corpora and tools as above, new side recompiled): `language/block-scope` 4 differing
+  functions, all allowed by (b) (`f5`, `fn`, as before); `language/statements/switch` 0; the 390-file sample 0;
+  `tests/equivalence` (7,182 compiles) 2, allowed by (b) (as before). Findings (c): 0.
+- **test262, scoped, standalone, base vs new per test** (`language/statements/{for-of,for-await-of,async-function,
+  generators}`, `language/expressions/{generators,async-arrow-function,async-function,async-generator}`,
+  `language/block-scope`; 3,536 files, completeness gate COMPLETE on both): base 3,155 pass, new 3,155 pass; per-test diff 0 pass → other,
+  0 other → pass. (The same as the CI standalone baseline on those rows.)
+- **Equivalence gate:** no new regressions (20 failing, 4,856 passing, 22 known; the same 2 baseline failures pass).
+- **Related suites** (the 89 files above, which include the pin file): 1,297 pass, 77 fail; the same 77 as on the
+  base, 0 new.
+- **Gates:** loc, func, coercion, oracle-ratchet, dead-exports bare; loc and func with `LOC_GATE_BASE=330caff2a8`;
+  compiler-boundaries inventory against `HEAD^1` and `330caff2a8`: all exit 0. Against the current origin/main
+  (`b4c8e56aec`, which moved during the review) loc/func/boundaries report growth only in files this branch does not
+  touch (`src/ir/from-ast.ts`, `declarations.ts`, … and an `activation-demoted` inventory entry): main's post-merge
+  refresh, cleared by merging main, not by this change.
+
+## Follow-ups found during the review (out of #7624's scope, not fixed)
+
+- **Switch TDZ across fallthrough.** `switch (1) { case 0: let h = 1; case 1: try { r = h; } catch { r = 7; } }`:
+  node 7 (the read is in the TDZ), base and new 1 with IR on, 0 with IR off. The direct read of a CaseBlock binding
+  whose declaration was skipped by the jump does not check its flag. (With a block function reading `h` it is right,
+  7.)
+- **A class or object-literal method that captures a block `const` over a module `let`.**
+  `let g = 2; … { const g = 5; class C { m() { return g; } } r = new C().m(); } return o * 10 + r` and the same with
+  `const c = { m() { return g; } }`: node 25, new 22 (the method reads the module `g`), base throws. Method bodies
+  resolve their captures by name through the class-member capture path, which B-1 does not touch.

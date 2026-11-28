@@ -76,3 +76,73 @@ export function scopeVariableDeclarations(scope: ts.Node): Map<string, ts.Variab
   scopeVariableDeclarationCache.set(scope, names);
   return names;
 }
+
+const scopeOwnBindingCache = new WeakMap<ts.Node, Map<string, ts.VariableDeclaration | null>>();
+
+/**
+ * (#7624) The bindings `scope` itself introduces, by name: the lexical declarations of a block, a case block, a
+ * `for` head or a `catch` clause; for a function or the source file, also its parameters and every `var` (not
+ * entering nested functions). `null` marks a binding that is not a plain `VariableDeclaration` (a parameter, a
+ * pattern element, a class or function declaration).
+ */
+function scopeOwnBindings(scope: ts.Node): Map<string, ts.VariableDeclaration | null> {
+  const cached = scopeOwnBindingCache.get(scope);
+  if (cached !== undefined) return cached;
+  const own = new Map<string, ts.VariableDeclaration | null>();
+  const bind = (name: ts.BindingName, decl: ts.VariableDeclaration | null): void => {
+    if (ts.isIdentifier(name)) {
+      if (!own.has(name.text)) own.set(name.text, decl);
+      return;
+    }
+    for (const element of name.elements) if (!ts.isOmittedExpression(element)) bind(element.name, null);
+  };
+  const bindList = (list: ts.VariableDeclarationList): void => {
+    for (const decl of list.declarations) bind(decl.name, ts.isIdentifier(decl.name) ? decl : null);
+  };
+  const statements =
+    ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isModuleBlock(scope)
+      ? scope.statements
+      : ts.isCaseBlock(scope)
+        ? scope.clauses.flatMap((clause) => [...clause.statements])
+        : [];
+  for (const statement of statements) {
+    if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.BlockScoped) {
+      bindList(statement.declarationList);
+    } else if ((ts.isClassDeclaration(statement) || ts.isFunctionDeclaration(statement)) && statement.name) {
+      if (!own.has(statement.name.text)) own.set(statement.name.text, null);
+    }
+  }
+  if ((ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) && scope.initializer) {
+    if (ts.isVariableDeclarationList(scope.initializer) && scope.initializer.flags & ts.NodeFlags.BlockScoped) {
+      bindList(scope.initializer);
+    }
+  }
+  const caught = ts.isCatchClause(scope) ? scope.variableDeclaration : undefined;
+  if (caught) bind(caught.name, ts.isIdentifier(caught.name) ? caught : null);
+  if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) {
+    for (const param of ts.isFunctionLike(scope) ? scope.parameters : []) bind(param.name, null);
+    const vars = (node: ts.Node): void => {
+      if (node !== scope && (ts.isFunctionLike(node) || ts.isClassLike(node))) return;
+      if (ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.BlockScoped)) bindList(node);
+      ts.forEachChild(node, vars);
+    };
+    vars(scope);
+  }
+  scopeOwnBindingCache.set(scope, own);
+  return own;
+}
+
+/**
+ * (#7624) The `VariableDeclaration` that `name` denotes at `from`, resolved through the enclosing scopes up to the
+ * enclosing function (or the source file): the first scope that binds the name wins, so a same-named declaration
+ * in a block that does not enclose `from` is never taken. `undefined` when the name is bound by something else
+ * (a parameter, a pattern, a function or class) or not inside this function.
+ */
+export function visibleVariableDeclaration(from: ts.Node, name: string): ts.VariableDeclaration | undefined {
+  for (let scope = from.parent; scope !== undefined; scope = scope.parent) {
+    const own = scopeOwnBindings(scope);
+    if (own.has(name)) return own.get(name) ?? undefined;
+    if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) return undefined;
+  }
+  return undefined;
+}

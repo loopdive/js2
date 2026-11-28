@@ -7,6 +7,8 @@ import { ts } from "../../ts-api.js";
 import type { Instr, ValType } from "../../ir/types.js";
 import type { FunctionContext, NullGuardFact } from "../context/types.js";
 
+type BoxedTdzFlag = NonNullable<FunctionContext["boxedTdzFlags"]> extends Map<string, infer V> ? V : never;
+
 /**
  * Adjust the depth of all entries in the catchRethrowStack by `delta`.
  * Called wherever breakStack entries are bulk-adjusted for block nesting changes.
@@ -77,6 +79,8 @@ export interface BlockScopeSave {
   constBindings: Map<string, boolean> | null;
   nullGuardAliases: Map<string, NullGuardFact | null> | null;
   boxedCaptures: Map<string, { refCellTypeIdx: number; valType: ValType } | null> | null;
+  /** (#7624) The outer binding's TDZ flag box, hidden like its cell so the block's own binding never reads it. */
+  boxedTdzFlags: Map<string, BoxedTdzFlag | null> | null;
   /** Whether each block name denoted an outer capture before this lexical
    * binding became active. Direct-eval state may shadow that outer capture,
    * but never the active block binding with the same spelling. */
@@ -188,6 +192,7 @@ export function saveBlockScopedShadowsForNames(
   let savedConstBindings: Map<string, boolean> | null = null;
   let savedNullGuardAliases: Map<string, NullGuardFact | null> | null = null;
   let savedBoxedCaptures: Map<string, { refCellTypeIdx: number; valType: ValType } | null> | null = null;
+  let savedBoxedTdzFlags: Map<string, BoxedTdzFlag | null> | null = null;
   let savedDirectEvalOuterBindings: Map<string, boolean> | null = null;
   for (const name of blockNames) {
     if (!savedDirectEvalOuterBindings) savedDirectEvalOuterBindings = new Map();
@@ -203,6 +208,8 @@ export function saveBlockScopedShadowsForNames(
     if (!savedBoxedCaptures) savedBoxedCaptures = new Map();
     savedBoxedCaptures.set(name, fctx.boxedCaptures?.get(name) ?? null);
     fctx.boxedCaptures?.delete(name);
+    (savedBoxedTdzFlags ??= new Map()).set(name, fctx.boxedTdzFlags?.get(name) ?? null);
+    fctx.boxedTdzFlags?.delete(name);
 
     const existing = fctx.localMap.get(name);
     if (existing !== undefined) {
@@ -236,6 +243,7 @@ export function saveBlockScopedShadowsForNames(
     constBindings: savedConstBindings,
     nullGuardAliases: savedNullGuardAliases,
     boxedCaptures: savedBoxedCaptures,
+    boxedTdzFlags: savedBoxedTdzFlags,
     directEvalOuterBindings: savedDirectEvalOuterBindings,
     blockNames,
   };
@@ -260,6 +268,7 @@ export function discardBlockScopedShadows(
     fctx.constBindings?.delete(name);
     fctx.nullGuardAliases?.delete(name);
     fctx.boxedCaptures?.delete(name);
+    fctx.boxedTdzFlags?.delete(name);
     fctx.directEvalOuterBindingNames?.delete(name);
   }
   restoreBlockScopedShadows(fctx, saved);
@@ -312,6 +321,10 @@ export function restoreBlockScopedShadows(fctx: FunctionContext, saved: BlockSco
       if (capture) fctx.boxedCaptures.set(name, capture);
       else fctx.boxedCaptures.delete(name);
     }
+  }
+  for (const [name, box] of saved.boxedTdzFlags ?? []) {
+    if (box) (fctx.boxedTdzFlags ??= new Map()).set(name, box);
+    else fctx.boxedTdzFlags?.delete(name);
   }
   if (saved.directEvalOuterBindings) {
     for (const [name, wasOuterBinding] of saved.directEvalOuterBindings) {

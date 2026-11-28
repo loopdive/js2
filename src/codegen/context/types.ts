@@ -705,6 +705,8 @@ export interface BlockScopedSlot {
   flagSlot?: number;
   /** A hoisted nested function captures it, so each entry of its block resets the TDZ flag. */
   hoistCaptured?: true;
+  /** An enclosing scope of the same function binds the same name: the flag and cell locals get slot-unique names. */
+  shadows?: true;
 }
 
 /** Per-function context. */
@@ -1207,13 +1209,12 @@ export interface FunctionContext {
   /** Map from let/const local variable name → local index of its i32 TDZ flag (0 = uninitialized) */
   tdzFlagLocals?: Map<string, number>;
   /**
-   * (#7624) The value slot (and optional TDZ flag) of each `let`/`const` declared in a NESTED block of this function,
-   * allocated at function entry by `hoistLetConstWithTdz` and keyed only by its declaration. No name resolves to it
-   * outside its block: block entry binds the name to it (`preallocateBlockScopedSlots`), block exit drops the name.
-   * A nested `function` hoisted at function entry pins its captures here, by declaration, because the name is not
-   * bound yet when it compiles.
+   * (#7624) The slots of each `let`/`const` declared in a NESTED block of this function, keyed by declaration and,
+   * in `blockScopedSlotsBySlot`, by value slot (never reused, so that map needs no scope snapshot). No name resolves
+   * to one outside its block: block entry binds the name, block exit drops it, and hoisted functions pin captures here.
    */
   blockScopedSlots?: Map<ts.VariableDeclaration, BlockScopedSlot>;
+  blockScopedSlotsBySlot?: Map<number, BlockScopedSlot>;
   /**
    * (#2200 Annex B B.3.3 Phase 1) Block-nested `function F` declarations whose
    * web-compat outer var-binding is *cancelled* by an intervening lexical
