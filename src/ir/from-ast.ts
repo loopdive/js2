@@ -74,6 +74,7 @@ import { isLogicalAssignmentFunctionTarget } from "./logical-assignment-name-tar
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
+  disjointPrimitiveEquality,
   numericReaderOperandsBoxed,
   booleanReadAsNumber,
   compoundRhsReadsToNumber,
@@ -91,6 +92,7 @@ import {
   isUndefinedCompareOperand,
   isGlobalUndefinedIdentifier,
   nullComparedOperand,
+  planNullishEquality,
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
@@ -9866,9 +9868,8 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     demoteToLegacy("method-call-unsupported", `ir/from-ast: Math.${methodName} not in IR whitelist (${cx.funcName})`);
   }
   // (#7106) `Number.isNaN(x)`, `Object.is(a, b)`, `Array.isArray(x)`: typed by operand family, like Math above.
-  const staticPredicate = staticPredicatePlan(expr, (receiver) =>
-    isAmbientReceiver(receiver, receiverIsDirectModuleBinding, cx),
-  );
+  const ambient = (receiver: ts.Identifier) => isAmbientReceiver(receiver, receiverIsDirectModuleBinding, cx);
+  const staticPredicate = staticPredicatePlan(expr, ambient, functionObjects.realmStatics(cx.resolver));
   if (staticPredicate !== undefined) return lowerStaticPredicateCall(expr, staticPredicate, staticPredicateHost(cx));
 
   // (#3144) `C.m(args)` — static method call on a locally-declared class.
@@ -15140,11 +15141,17 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   // (#7144) Which operand families each operator lowers is
   // `binaryOperandsAdmissible` — the same predicate the selector consults
   // before it claims; the arms below are its producers.
-  const operandsAdmissible = binaryOperandsAdmissible(
-    op,
-    irOperandFamily(lt, expr.left),
-    irOperandFamily(rt, expr.right),
-  );
+  // Both operands have been evaluated before IsStrictlyEqual compares their types.
+  const leftFamily = irOperandFamily(lt, expr.left);
+  const rightFamily = irOperandFamily(rt, expr.right);
+  if (
+    cx.unselected &&
+    cx.resolver?.dynamicCarrierIsExternref?.() &&
+    disjointPrimitiveEquality(op, leftFamily, rightFamily)
+  ) {
+    return cx.builder.emitConst({ kind: "bool", value: op === ts.SyntaxKind.ExclamationEqualsEqualsToken }, IR_BOOL);
+  }
+  const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
   const host = functionObjectLoweringHost(cx);
   if (additive.carrier)
     return emitDynamicAdd(carrierOperand(lhs, expr.left, host)!, carrierOperand(rhs, expr.right, host)!, cx);
@@ -15368,8 +15375,8 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
-    if (op === ts.SyntaxKind.PlusToken && isPreparedObjectLiteral(operand, cx))
-      return lowerCarrierOperand(operand, "ordinary object addition", cx);
+    if ((op === ts.SyntaxKind.PlusToken || isStrictEqualityOperator(op)) && isPreparedObjectLiteral(operand, cx))
+      return lowerCarrierOperand(operand, "ordinary object operand", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
   const lhs = lower(expr.left, additiveProofs?.[1]);
@@ -15816,14 +15823,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const isStrictEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken;
   const isStrictNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
   if (!isStrictEq && !isStrictNeq) return null;
-  const isShadowed = (name: string): boolean => cx.scope.has(name);
+  const isShadowed = (name: string, id: ts.Identifier): boolean => !isUnshadowedGlobalExpression(id, name, cx);
   const leftU = isUndefinedCompareOperand(expr.left, isShadowed);
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
-  if (leftU && rightU) {
-    // `undefined === undefined` → true / `!==` → false.
-    return cx.builder.emitConst({ kind: "bool", value: isStrictEq }, IR_BOOL);
-  }
   const other = leftU ? expr.right : expr.left;
   // A typed array index has a non-undefined TypeScript element type even when
   // the runtime index is out of bounds. Until the IR carries first-class
@@ -15932,10 +15935,11 @@ function tryFoldNullCompare(
 ): { readonly result: IrValueId } | DeclinedNullCompare | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryFoldNullCompare(expr, op, cx));
-  const isEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
-  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
-  if (!isEq && !isNeq) return null;
-
+  const plan = planNullishEquality(expr, (id) => isUnshadowedGlobalExpression(id, "undefined", cx));
+  if (plan !== undefined) {
+    if (plan.evaluate) lowerExpr(plan.evaluate, cx, IR_F64);
+    return { result: cx.builder.emitConst({ kind: "bool", value: plan.result }, IR_BOOL) };
+  }
   const other = nullComparedOperand(expr);
   if (other === null) return null;
 
@@ -15966,6 +15970,7 @@ function tryFoldNullCompare(
   // never folded (legacy emits the runtime check); every other representation
   // can never hold `null` and folds to a constant.
   const family = irOperandFamily(otherType, other);
+  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
   if (!nullComparisonFolds(op, family)) return { operand: other, lowered: v };
   if (family === "dynamic" || family === "externref") {
     const flag = family === "dynamic" ? cx.builder.emitTagTest(v, JS_TAG_IDS.Null) : cx.builder.emitRefIsNull(v);
