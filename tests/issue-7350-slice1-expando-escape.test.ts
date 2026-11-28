@@ -523,21 +523,20 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   it.each([
     ["String.k = v", "String.k = 1; var out = String(5);", NOT_REACHABLE("String.k")],
     ["defineProperty(String, …)", 'Object.defineProperty(String, "k", {value: 1});', NOT_REACHABLE("String.k")],
-    ["an alias write of Object", "var O = Object; O.k = 1;", 'identifier "Object" is not in scope'],
     ["an alias write of eval", "var e = eval; e.k = 1;", 'identifier "eval" is not in scope'],
     ["Boolean.k = v", "Boolean.k = 1; var out = Boolean(0);", NOT_REACHABLE("Boolean.k")],
     ["defineProperty(Boolean, …)", 'Object.defineProperty(Boolean, "k", {value: 1});', NOT_REACHABLE("Boolean.k")],
     ["Boolean.prototype = v", "Boolean.prototype = 1;", NOT_REACHABLE("Boolean.prototype")],
-    ["Object.keys = f", `Object.keys = ${F}; var out = Object.keys({});`, 'identifier "Object" is not in scope'],
+    ["Object.keys = f", `Object.keys = ${F}; var out = Object.keys({});`, NOT_REACHABLE("Object.keys")],
     [
       "Object.defineProperty = f",
       `Object.defineProperty = ${F}; var out = Object.defineProperty({}, "a", {});`,
-      'identifier "Object" is not in scope',
+      NOT_REACHABLE("Object.defineProperty"),
     ],
     [
       "defineProperty(Object, …)",
       'Object.defineProperty(Object, "k", {value: 1});',
-      'identifier "Object" is not in scope',
+      NOT_REACHABLE("Object.defineProperty"),
     ],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
     ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
@@ -550,6 +549,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
   it.each([
     ["String", "var S = String; S.k = 1; var out = String(5);"],
     ["Boolean", "var B = Boolean; B.k = 1; var out = Boolean(0);"],
+    ["Object", "var O = Object; O.k = 1;"],
   ])("an alias write of %s aborts", (_label, source) => abortsAtRunTime(source + CALLS, runnerOptions()), SLOW);
 
   // The write sits in a function nothing calls, which becomes its abort body: the module's own call still does not
@@ -562,7 +562,7 @@ var o = {}; var out = Object.defineProperty(o, "a", {value: 1}) === o;${CALLS}`;
       const result = await compile(source, runnerOptions());
       expect(result.success).toBe(false);
       expect(result.errors.map((error) => error.message)).toContainEqual(
-        expect.stringContaining('identifier "Object" is not in scope in <module-init>'),
+        expect.stringContaining(NOT_REACHABLE("Object.defineProperty")),
       );
     },
     SLOW,

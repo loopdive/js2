@@ -33,14 +33,14 @@ import {
   builtinMethodChain,
   conversionMethodTests,
   identityTest,
-  unlessStringObject,
+  unlessUnheldOwnKey,
 } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf, constantKeyOf } from "./dynamic-member-access.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { functionChainAnswer } from "./dynamic-error-constructors.js";
+import { functionChainAnswer } from "./dynamic-function-operations.js";
 import { radixArgument } from "./number-to-string-radix.js";
 
 type Call = Extract<IrInstr, { kind: "call" }>;
@@ -89,7 +89,7 @@ function ownProperty(
         const own = (s: IrValueId) =>
           boxed(b, instr, (t) => b.selectorCall("js.object.has-own", [receiver, key], Number(enumerable), t), s);
         const known = argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument);
-        return unlessStringObject(b, instr, b.program, receiver, known, own)(r);
+        return unlessUnheldOwnKey(b, instr, b.program, receiver, known, own)(r);
       }
       default:
         return kind === "number" || kind === "boolean"
@@ -119,7 +119,7 @@ function prototypeOf(b: ObjectStaticBuilders, instr: Call, result: IrValueId): I
     isOrdinaryObject(kind)
       ? (s: IrValueId) => [realmCall("js.object.inherits", [argument, receiver], s)]
       : kind === "function"
-        ? (s: IrValueId) => functionChainAnswer(b, instr, b.errors, receiver, constant(false), s, BOOLEAN)
+        ? (s: IrValueId) => functionChainAnswer(b, instr, b.program, receiver, constant(false), s, BOOLEAN)
         : constant(false);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => boxed(b, instr, walk(kind), r);
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);

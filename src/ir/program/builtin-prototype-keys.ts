@@ -11,7 +11,9 @@
  */
 import {
   NATIVE_ERROR_CONSTRUCTORS,
+  NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
   NATIVE_REALM_CATALOG,
+  OBJECT_PROTOTYPE_ID,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REALM_BRAND,
@@ -19,6 +21,7 @@ import {
   modelledRow,
   realmMethodId,
   type NativeErrorConstructor,
+  type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
   type NativeObjectStatic,
   type NativeRealmProperty,
@@ -56,11 +59,19 @@ export function nativeObjectStatic(
  * a built-in function object (`NATIVE_OBJECT_PROTOTYPE_METHODS`).
  */
 export const nativeObjectPrototypeMethod = (name: string): NativeObjectPrototypeMethod | undefined =>
-  nativeLength("Object.prototype", name) === undefined ? undefined : (name as NativeObjectPrototypeMethod);
+  nativeLength("Object.prototype", name) === undefined || objectPrototypeConversion(name) !== undefined
+    ? undefined
+    : (name as NativeObjectPrototypeMethod);
 
-/** (#7354 P1) The catalog id of the native Object.prototype method `name`. */
-export const objectPrototypeMethodId = (name: NativeObjectPrototypeMethod): string =>
+/** (#7354 P1) The catalog id of the native Object.prototype method `name`, (#7574) a conversion method's too. */
+export const objectPrototypeMethodId = (name: NativeObjectPrototypeMethod | NativeObjectPrototypeConversion): string =>
   realmMethodId("Object.prototype", name);
+
+/** (#7574) `name` when it is an Object.prototype method a realm holds with `Object` (`toString`, `valueOf`, …). */
+export const objectPrototypeConversion = (name: string): NativeObjectPrototypeConversion | undefined =>
+  (NATIVE_OBJECT_PROTOTYPE_CONVERSIONS as readonly string[]).includes(name)
+    ? (name as NativeObjectPrototypeConversion)
+    : undefined;
 
 export { STRING_TRIM_METHOD, realmMethodId } from "../../runtime/contracts/native-realm-catalog.js";
 
@@ -75,6 +86,7 @@ interface RealmFamilyNames {
   readonly error: NativeErrorConstructor;
   readonly wrapper: NativeWrapperConstructor;
   readonly array: "Array";
+  readonly object: "Object";
 }
 export type RealmFamily = keyof RealmFamilyNames;
 /**
@@ -97,6 +109,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("error", NATIVE_ERROR_CONSTRUCTORS),
   ...constructors("wrapper", NATIVE_WRAPPER_CONSTRUCTORS),
   ...constructors("array", ["Array"]),
+  ...constructors("object", ["Object"]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
@@ -182,8 +195,11 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
   NATIVE_REALM_CATALOG.intrinsics.flatMap(({ aliases }) => aliases.filter((alias) => /^[A-Za-z]+$/.test(alias))),
 );
 
-/** (#7561) The selectors of `js.object.wrapper-data` and (#7352) `js.object.has-brand`, for every IR reader. */
-export { REALM_BRAND, WRAPPER_DATA };
+/**
+ * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, and (#7574) the catalog id of the
+ * realm's root, for every IR reader.
+ */
+export { OBJECT_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
 export const WRAPPER_OF_PRIMITIVE = {
@@ -223,9 +239,28 @@ const FUNCTION_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Function.prototype%");
 export const functionOwnKeyGap = (name: string): string | undefined =>
   name === "arguments" ? "a sloppy function's own arguments object" : undefined;
 
+/**
+ * (#7574) The keys the realm's root holds where the program holds the Object family: its properties whose value is a
+ * row a family brings (`constructor`, the conversion methods), seeded with the family (`familyObjects`).
+ */
+export const OBJECT_FAMILY_ROOT_KEYS: ReadonlySet<string> = stringKeys(
+  propertiesOf([OBJECT_PROTOTYPE_ID]).filter((property) => {
+    const value = property.kind === "data" && property.value.kind === "intrinsic" ? property.value.id : undefined;
+    return NATIVE_REALM_CATALOG.intrinsics.some(({ id, heldWith }) => heldWith !== undefined && id === value);
+  }),
+);
+
 /** (#7354 P1) Object.prototype's keys the realm's Object.prototype does not hold. */
 const UNPOPULATED_OBJECT_PROTOTYPE_KEYS = new Set(
   [...OBJECT_PROTOTYPE_KEYS].filter((key) => nativeObjectPrototypeMethod(key) === undefined),
+);
+
+/**
+ * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family (`__proto__`,
+ * the Annex B helpers): an own-property query of the root with one of them is unknown, never absent.
+ */
+export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
+  [...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter((key) => !OBJECT_FAMILY_ROOT_KEYS.has(key)),
 );
 
 /**

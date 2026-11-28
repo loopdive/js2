@@ -368,7 +368,7 @@ describe("#7354 O2 — what stays an abort or a refusal", () => {
             " var o = {}; Object.defineProperty(o, 'p', d); Object.defineProperty(o, 'q', e); var out = log + String(o.p) + String(o.q);",
           runnerOptions(),
         ),
-      ).toMatch(/identifier "Object" is not in scope/),
+      ).toMatch(/Object\.defineProperty is not reachable/),
     SLOW,
   );
   it.each([

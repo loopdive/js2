@@ -6,16 +6,17 @@
  * the source decides whether the object kind is admitted. OrdinaryToPrimitive is decided at run time (`ordinary-to-primitive.ts`) and needs to know only
  * whether `@@toPrimitive` is reachable, i.e. whether the program names `Symbol`.
  *
- * (#7354 M1, C1) No question about the built-in prototypes is asked here: no Prepared program can obtain one as a
- * value (tests/issue-7354-m-prototype-premise.test.ts pins every route), so code cannot change one, and naming
- * `String` as a callee or the intercepted `Object.prototype.toString.call(v)` reaches none.
+ * (#7354 M1, C1) A built-in prototype is one a program can change only where it can obtain it: (#7561) a wrapper's
+ * (`wrappers`), (#7352, #7574) Array's or the root through its family (`realmFamilies`). A receiver the front end
+ * folds (a native `Object` static's call, the intercepted `Object.prototype.toString.call(v)`) reaches none.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
-import { nativeObjectStaticCall, realmConstantRead } from "./realm-static-call.js";
+import { foldedRealmReceiver, nativeObjectStaticCall } from "./realm-static-call.js";
 import {
   STRING_TRIM_METHOD,
+  WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
   type RealmConstructor,
   type RealmFamily,
@@ -43,13 +44,27 @@ export function programObjects(
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The family of the realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it
   // the same way, through `realmIntrinsicRead`): a member name, a label or a binding of the same spelling is no such
-  // read, nor (#7350 B3a) the receiver of a constant the front end folds (`realmConstantRead`).
+  // read, nor a receiver the front end folds (`foldedRealmReceiver`), which reaches no object.
   const constructorRead = (node: ts.Identifier): RealmConstructor | undefined => {
     const ctor = realmConstructorId(node.text);
-    if (ctor === undefined || isNonReferenceName(node) || !isPristineGlobal(node)) return undefined;
-    const access = node.parent;
-    const folded = ts.isPropertyAccessExpression(access) && realmConstantRead(access, isPristineGlobal) !== undefined;
-    return folded ? undefined : ctor;
+    return ctor === undefined ||
+      isNonReferenceName(node) ||
+      !isPristineGlobal(node) ||
+      foldedRealmReceiver(node, isPristineGlobal)
+      ? undefined
+      : ctor;
+  };
+  // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
+  const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
+    const site = node.parent;
+    if (!(ts.isCallExpression(site) || ts.isNewExpression(site)) || site.expression !== node) return [];
+    const [argument] = site.arguments ?? [];
+    if (argument === undefined) return [];
+    if (ts.isStringLiteralLike(argument)) return [WRAPPER_OF_PRIMITIVE.string];
+    if (ts.isNumericLiteral(argument)) return [WRAPPER_OF_PRIMITIVE.number];
+    if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
+      return [WRAPPER_OF_PRIMITIVE.boolean];
+    return Object.values(WRAPPER_OF_PRIMITIVE);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAccessExpression(node) && node.name.text === STRING_TRIM_METHOD) {
@@ -66,6 +81,7 @@ export function programObjects(
         (ts.isPropertyAccessExpression(access) && access.name.text === "prototype"))
     )
       wrappers.add(ctor.name);
+    if (ctor?.family === "object") objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
     present ||=
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
