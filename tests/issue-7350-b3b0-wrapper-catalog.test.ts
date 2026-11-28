@@ -80,7 +80,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
         }
     });
 
-    it(`${name}: (#7561) only valueOf and toString are native, and a realm models the constructor's identity`, () => {
+    it(`${name}: the catalog lists the implemented methods and models the constructor's identity`, () => {
       const members = [...ctor.properties, ...prototype.properties].flatMap((property) =>
         property.kind === "data" && property.value.kind === "intrinsic" && property.key.value !== "constructor"
           ? [row(property.value.id)]
@@ -88,7 +88,11 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       );
       expect(
         members.filter((member) => member.callable?.implementation === "native").map((member) => member.id),
-      ).toEqual([`%${name}.prototype.toString%`, `%${name}.prototype.valueOf%`]);
+      ).toEqual([
+        `%${name}.prototype.toString%`,
+        ...(name === "String" ? ["%String.prototype.trim%"] : []),
+        `%${name}.prototype.valueOf%`,
+      ]);
       expect(modelledRow(prototype)).toBe(prototype);
       expect(modelledRow(ctor).properties.map(({ key }) => key.value)).toEqual(ctor.identityOnly);
     });
