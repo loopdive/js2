@@ -441,3 +441,5 @@ Not part of the PR A review, composed in the merge of `claude/7561-wrappers` (wh
   `Array` (its `prototype` written or deleted refuses with "Array.prototype is not reachable"); `ownTag`
   (`dynamic-object-tag.ts`) is this slice's brand chain under main's global-object arm; the wrapper family row of
   `HELD_FAMILIES` names `%GlobalObject%` beside `familyIntrinsics`; an identity-only object's mark is `markObjectFlag`.
+- `tests/issue-7352-arrays.test.ts`: "Array.isArray written on the global" refused before main's expando writes; it
+  now runs and agrees with node, so the row moved from the refusals to the agreement rows.

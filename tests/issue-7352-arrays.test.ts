@@ -76,6 +76,10 @@ try { var a = Array(); a.length = 4294967296; } catch (e) { out += e.name; }`,
     'var f = function (Array) { return Array.isArray(1); };\nvar out = f({ isArray: function () { return "p"; } });',
   ],
   [
+    "Array.isArray written on the global is the program's own",
+    'Array.isArray = function () { return "f"; };\nvar a = new Array(1);\nvar out = String(Array.isArray(a)) + a.length;',
+  ],
+  [
     "delete of an array's elements and its length",
     'var a = new Array(1, 2, 3);\nvar out = "" + delete a["1"] + a["1"] + delete a[0] + a[0] + delete a.length + a.length;',
   ],
@@ -176,11 +180,6 @@ describe("#7352 — what PR A leaves out refuses or aborts", () => {
     ],
     ["Array.from", "var out = String(Array.from);", "Array.from is not reachable on this path yet"],
     ["Array.prototype deleted", "var out = delete Array.prototype;", "Array.prototype is not reachable"],
-    [
-      "Array.isArray written on the global",
-      'Array.isArray = function () { return "f"; }; var out = 1;',
-      'identifier "Array" is not in scope',
-    ],
   ])(
     "refuses %s",
     async (_label, body, reason) => {
