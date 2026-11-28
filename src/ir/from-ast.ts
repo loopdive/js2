@@ -15367,8 +15367,8 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(conditional, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional, mixed }, cx);
     }
-    if (op === ts.SyntaxKind.PlusToken && isPreparedObjectLiteral(operand, cx))
-      return lowerCarrierOperand(operand, "ordinary object addition", cx);
+    if ((op === ts.SyntaxKind.PlusToken || isStrictEqualityOperator(op)) && isPreparedObjectLiteral(operand, cx))
+      return lowerCarrierOperand(operand, "ordinary object operand", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
   const lhs = lower(expr.left, additiveProofs?.[1]);

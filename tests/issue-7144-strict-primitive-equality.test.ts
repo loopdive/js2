@@ -28,3 +28,15 @@ it("propagates a throwing operand before deciding strict equality", async () => 
     runnerOptions(),
   );
 });
+
+it("compares ordinary object identity without invoking either conversion method", async () => {
+  await agreesWithNode(
+    `var obj = {valueOf:function(){throw 1;}, toString:function(){throw 2;}};
+     var alias = obj;
+     var primitive = 1 === {valueOf:function(){throw 3;}};
+     var distinct = {x:1} !== {x:1};
+     var out = "" + primitive + distinct + (alias === obj) + (obj === {valueOf:obj.valueOf});`,
+    true,
+    runnerOptions(),
+  );
+});
