@@ -61,7 +61,12 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
-import { isCommaExpression, isLexicalBindingWrite, skipOuterExpressions } from "../shared/binding-writes.js";
+import {
+  isCommaExpression,
+  isLexicalBindingWrite,
+  skipOuterExpressions,
+  stripParens as peelParensExpr,
+} from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
 import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
 import type { FunctionDeclarationUnit } from "./function-declaration-values.js";
@@ -9975,10 +9980,9 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return result;
   }
 
+  if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType.kind === "dynamic"))
+    return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
   if (recvType.kind === "dynamic") {
-    if (functionObjects.createsFunctionObjects(cx.resolver))
-      // (#7354 F2) [[Get]], then the call with `this`.
-      return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
     // Preserve the static property name for the host-side ordinary-class
     // bridge. IR's dynamic runtime helper intentionally accepts an arbitrary
     // key at execution time, so the finalizer otherwise cannot know which
@@ -14909,12 +14913,6 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   );
 }
 
-function peelParensExpr(e: ts.Expression): ts.Expression {
-  let inner: ts.Expression = e;
-  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
-  return inner;
-}
-
 function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
   return producesCarrier(expr, dynamicLeaves(cx));
 }
@@ -14932,6 +14930,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
         return cx.calleeTypes?.get(call.expression.text)?.returnType?.kind === "dynamic";
       }
       if (!ts.isPropertyAccessExpression(call.expression)) return false;
+      if (functionObjects.usesCarrierMethodCall(call.expression, cx)) return true;
       // (#7338) An admitted `Object` static answers the carrier; (#7339) the test row as its plan's answer says.
       const plan = objectStaticCallPlan(call, objectStaticsRealmOf(cx)); // (#7338) the selector's plan
       if (plan?.kind === "call") return true;
@@ -14944,13 +14943,16 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
     conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
-    addsAsCarrier: (operand) => primitiveWrapperConstruction(operand, cx) !== undefined,
+    addsAsCarrier: (operand) => addsAsObject(operand, cx),
   };
 }
 
-/** A `+` operand that adds as the carrier: a dynamic value, or a fresh wrapper's ToPrimitive. */
 function addsAsCarrier(operand: ts.Expression, cx: LowerCtx): boolean {
-  return expressionProducesDynamic(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
+  return expressionProducesDynamic(operand, cx) || addsAsObject(operand, cx);
+}
+
+function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
+  return isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
 }
 
 /**
@@ -15361,6 +15363,8 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(conditional, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional, mixed }, cx);
     }
+    if (op === ts.SyntaxKind.PlusToken && isPreparedObjectLiteral(operand, cx))
+      return lowerCarrierOperand(operand, "ordinary object addition", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
   const lhs = lower(expr.left, additiveProofs?.[1]);

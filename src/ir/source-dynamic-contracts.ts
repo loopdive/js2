@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import { primitiveTrimCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
@@ -633,6 +634,7 @@ function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: S
   const access = parent.expression;
   if ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && carries(access.expression))
     return true;
+  if (ts.isPropertyAccessExpression(access) && primitiveTrimCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
   const parameter = callee.parameters[parent.arguments.indexOf(value)];

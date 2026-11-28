@@ -61,6 +61,8 @@ export const nativeObjectPrototypeMethod = (name: string): NativeObjectPrototype
 export const objectPrototypeMethodId = (name: NativeObjectPrototypeMethod): string =>
   realmMethodId("Object.prototype", name);
 
+export { STRING_TRIM_METHOD, realmMethodId } from "../../runtime/contracts/native-realm-catalog.js";
+
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");

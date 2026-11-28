@@ -49,6 +49,7 @@ import {
   buildOwnDescriptorDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
+import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
@@ -76,8 +77,10 @@ import type { NativeObjectDescriptorReservations } from "./native-object-descrip
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
+import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 
 export interface NativeSourceObjectDependencies {
+  readonly flatten: NativeStringFlattenReservations;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -193,6 +196,14 @@ type Row =
   | { readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation };
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
+  "js.object.string-trim": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildStringTrimDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
+  },
   "js.object.create-default": {
     signature: { params: [], results: [EXTERNREF] },
     body: (dependencies) => buildSourceObjectCreateDefinition(createOperands(dependencies)),
