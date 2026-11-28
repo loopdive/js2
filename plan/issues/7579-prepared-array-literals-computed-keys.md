@@ -221,3 +221,7 @@ Composed in the merge of `claude/7352-arrays-a`, not part of this slice's review
   key writer (`Object.defineProperty`): `identifier "Object" is not in scope`.
 - Second merge (arrays-a with main's #7590 and #7662): `isPreparedObjectLiteral` (`from-ast.ts`, main's) asks this
   slice's `preparedRealmLiteral` and still answers for object literals only.
+- Third merge (main with L0c/L0c2, #7350 slice 1, #7598): two textual conflicts (an import line of
+  `dynamic-value-chains.ts`, the comment of `carrierKindOf`), no logic. On main `[1] + ""` and `[] == 0` at script
+  level now compile and stop at the run-time abort of an array's ToPrimitive, so their two rows in
+  `tests/issue-7579-array-literals.test.ts` moved from "refuses" to "aborts".

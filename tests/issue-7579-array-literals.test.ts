@@ -131,6 +131,8 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
   it.each([
     // ToPrimitive of an array tests the brand first and aborts before any read.
     ["an array as a computed key", "var o = { 1: 2 }; var out = String(o[[1]]);"],
+    ["concatenation of a literal", 'var out = [1] + "";'],
+    ["loose equality with a literal", "var out = String([] == 0);"],
     [
       "an object key whose string names a member the realm did not materialise",
       'var key = { toString: function () { return "join"; } }; var out = typeof [][key];',
@@ -157,8 +159,6 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
   it.each([
-    ["concatenation of a literal", 'var out = [1] + "";'],
-    ["loose equality with a literal", "var out = String([] == 0);"],
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
     ["destructuring", "var [p, q] = [1, 2]; var out = String(p + q);"],
     ["Array.of", "var out = String(Array.of(1).length);"],
