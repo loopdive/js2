@@ -137,7 +137,11 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(o, k){ o[k] = 1; } f({a:1}, 'a');",
       gapText("dyn.member_set with a computed key"),
     ],
-    ["C5: a number key", "function f(v){ return v[0]; } f('abc');", gapText("dyn.member_get with a computed key")],
+    [
+      "C5: a computed number key",
+      "function f(v, i){ return v[i]; } f('abc', 0);",
+      gapText("dyn.member_get with a computed key"),
+    ],
     [
       "E38: Object.prototype.toString of an object in a program that names Symbol",
       "function f(v){ return Object.prototype.toString.call(v); } var s = typeof Symbol; f({});",
@@ -149,13 +153,6 @@ describe("#7354 M1 — refusals that stay", () => {
       "G45: a method call",
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
-    ],
-    // (#7354 M1) This threw out of compile() ("internal capability violation"): the Prepared path has no selector.
-    ["G45: v.a += 1", "function f(v){ v.a += 1; } f({a:1});", "binary operator '+=' is capability-deferred in f"],
-    [
-      "G45: v.a++",
-      "function f(v){ v.a++; } f({a:1});",
-      "ir/from-ast: unsupported expression kind PostfixUnaryExpression in f",
     ],
     // (#7471) A delete of a constant key runs (tests/issue-7471-prepared-delete); a computed key refuses, as a read's.
     [
