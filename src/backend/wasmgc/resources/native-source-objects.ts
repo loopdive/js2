@@ -196,7 +196,11 @@ type Row =
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
     }
-  | { readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation };
+  | {
+      readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
+      /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
+      readonly literals?: readonly string[];
+    };
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
   "js.object.string-trim": {
@@ -219,6 +223,8 @@ const ROWS = {
   "js.object.define-data": { binds: ({ descriptors }) => descriptors.defineData },
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
+  // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
+  "js.object.create-range-error": { binds: ({ errors }) => errors.newRangeError!, literals: ["RangeError"] },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
@@ -434,9 +440,16 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row: Row = ROWS[feature];
   return "body" in row ? row : undefined;
 };
-/** (#7354 O1) The realm string literals the served contracts' bodies read. */
+/** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
-  return [...new Set(features.filter(isServed).flatMap((feature) => adapterOf(feature)?.literals ?? []))];
+  return [
+    ...new Set(
+      features.filter(isServed).flatMap((feature) => {
+        const row: Row = ROWS[feature];
+        return row.literals ?? [];
+      }),
+    ),
+  ];
 }
 /** The function serving one called contract, under the key its call rows bind. */
 export interface NativeSourceObjectFunction {

@@ -50,7 +50,9 @@ import {
   pristineBuiltinGlobal,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
-import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
+import type { LegalizationProgram } from "./program/dynamic-value-kinds.js";
+import type { IrSourceId } from "../shared/contracts/ir-identity.js";
+import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type { ValType } from "../wasm/model/instructions.js";
@@ -403,6 +405,7 @@ export interface RefusalOwners {
  * (`irOwnedScriptVarHome`), the function declarations read as values, the Annex B block functions and the static
  * function values. Every other answer here reads the whole program. (#7487) `literalFunctionSites`: the program has a
  * literal `Function` site, which makes a value of its source's declaration as a declaration read as a value does.
+ * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  */
 export function programDynamicContracts(
   input: {
@@ -412,8 +415,11 @@ export function programDynamicContracts(
   },
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
-  startupSources: readonly ts.SourceFile[] = sourceFiles,
-  { literalFunctionSites = false }: { readonly literalFunctionSites?: boolean } = {},
+  startupSources: readonly ts.SourceFile[],
+  {
+    literalFunctionSites = false,
+    numberFormatOwner,
+  }: { readonly literalFunctionSites?: boolean; readonly numberFormatOwner: IrSourceId },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
@@ -495,7 +501,12 @@ export function programDynamicContracts(
         provenance.carries,
         sourceFiles,
         allocations,
-        objects,
+        {
+          objects,
+          catches: sourceFiles.some(readsCatchPayload),
+          // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
+          numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
+        },
         owners,
         converts,
       ),
@@ -660,7 +671,7 @@ function legalizeSourceDynamicValues(
   carries: Carries,
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
-  objects: ProgramObjects,
+  program: LegalizationProgram,
   owners: RefusalOwners,
   converts: (call: ts.CallExpression) => boolean,
 ): readonly IrFunction[] {
@@ -679,7 +690,6 @@ function legalizeSourceDynamicValues(
     );
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
-  const catches = sourceFiles.some(readsCatchPayload);
   // A gap is the refusal of the function it was met in.
   const owned = <T>(fn: IrFunction, step: () => T): T => {
     try {
@@ -693,11 +703,9 @@ function legalizeSourceDynamicValues(
     }
   };
   const legalized = retargeted.map((fn) =>
-    owned(fn, () =>
-      legalizeDynamicValues(fn, allocations, { objects, catches }, (reason) => owners.abortSite(fn, reason)),
-    ),
+    owned(fn, () => legalizeDynamicValues(fn, allocations, program, (reason) => owners.abortSite(fn, reason))),
   );
-  if (catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
+  if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index]))
     refuseImplicitDynamicFlows(
       checker,

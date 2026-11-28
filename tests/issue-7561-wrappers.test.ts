@@ -197,7 +197,6 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
     ["a computed index descriptor", 'var s = new String("ab"); return Object.getOwnPropertyDescriptor(s, "0" + "");'],
     ["an index definition", 'Object.defineProperty(new String("ab"), "0", {value: "x"});'],
     ["a String wrapper as a properties map", 'Object.defineProperties({}, new String("ab"));'],
-    ["toString with a radix", "return new Number(255).toString(16);"],
   ])(
     "aborts %s",
     (_label, statement) =>
