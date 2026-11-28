@@ -173,7 +173,8 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
     [
       "`arguments`",
       "function f(v) { return arguments.length; }\nif (f(1) !== 1) throw 1;",
-      "dynamic operation dyn.arguments_length has no Prepared intrinsic",
+      // (#7562) `arguments.length` is a closure intrinsic now; this lane cannot reserve it.
+      "intrinsic callable js.closure.arguments-length needs runtime function materialization",
     ],
     ["an extra argument", `${ID}if (id(1, 2) !== 1) throw 1;`, "call to id has 2 args, expected 1"],
   ])("refuses %s", async (_name, source, message) => {
