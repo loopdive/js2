@@ -49,6 +49,7 @@ import {
   buildOwnDescriptorDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
+import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
@@ -67,8 +68,9 @@ import {
 import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 import {
   buildErrorToStringDefinition,
-  buildIsErrorDefinition,
+  buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
+import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
@@ -76,8 +78,10 @@ import type { NativeObjectDescriptorReservations } from "./native-object-descrip
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
+import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 
 export interface NativeSourceObjectDependencies {
+  readonly flatten: NativeStringFlattenReservations;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -86,6 +90,8 @@ export interface NativeSourceObjectDependencies {
   readonly errors: NativeErrorReservations;
   /** (#7561) Where the realm holds a wrapper prototype: its wrappers. */
   readonly wrappers?: NativeRealmWrappers;
+  /** (#7352) Where the realm holds the Array family: its array creation and define. */
+  readonly arrays?: NativeRealmArrays;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -193,6 +199,14 @@ type Row =
   | { readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation };
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
+  "js.object.string-trim": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildStringTrimDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
+  },
   "js.object.create-default": {
     signature: { params: [], results: [EXTERNREF] },
     body: (dependencies) => buildSourceObjectCreateDefinition(createOperands(dependencies)),
@@ -211,16 +225,19 @@ const ROWS = {
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel }, tx) => buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
+    body: ({ kernel, arrays }, tx) =>
+      buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel), arrays?.define.handle),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
   },
-  "js.object.is-error": {
-    signature: { params: [EXTERNREF], results: [I32] },
-    body: ({ layouts }) => buildIsErrorDefinition({ objectTypeIdx: layouts.object.typeIndex }),
+  "js.object.has-brand": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
   },
+  // (#7352) Only a realm that holds the Array family creates arrays, and only it serves the contract.
+  "js.object.create-array": { binds: ({ arrays }) => arrays!.create },
   // (#7354 G1) Only a realm that holds the Error family has its error creation, and only it serves the contract.
   "js.object.create-error": { binds: ({ kernel }) => kernel.errorCreate! },
   "js.object.error-to-string": {

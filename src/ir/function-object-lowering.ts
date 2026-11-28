@@ -2,6 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import { STRING_TRIM_METHOD } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "./ast-lowering-plans.js";
@@ -19,6 +20,7 @@ import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { realmIntrinsicRead } from "./identifier-read.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { realmIntrinsicHelper } from "./program/dynamic-realm-calls.js";
+import { realmHoldsStatic } from "./program/builtin-prototype-keys.js";
 
 /** Source-owned plan values shared by top-level and lifted lowering contexts. */
 export interface FunctionValueLoweringPlans {
@@ -202,6 +204,31 @@ export function emitFunctionObjectInit(
 export function createsFunctionObjects(resolver: { createsFunctionObjects?(): boolean } | undefined): boolean {
   return resolver?.createsFunctionObjects?.() === true;
 }
+
+/** A primitive method call that reads the mutable String.prototype.trim through the realm. */
+export function primitiveTrimCall(access: ts.PropertyAccessExpression, checker: ts.TypeChecker | undefined): boolean {
+  if (access.name.text !== STRING_TRIM_METHOD || !checker) return false;
+  const flags = checker.getTypeAtLocation(access.expression).flags;
+  return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
+}
+
+/** The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. */
+export function usesCarrierMethodCall(
+  access: ts.PropertyAccessExpression,
+  cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
+  dynamicReceiver = false,
+): boolean {
+  return createsFunctionObjects(cx.resolver) && (dynamicReceiver || primitiveTrimCall(access, cx.checker));
+}
+
+/**
+ * (#7352) Whether the realm holds the static `path` (`"Array.isArray"`) as a function value: only where closures are
+ * function objects, the lane whose program has a realm (`staticPredicatePlan`'s `realmHolds`).
+ */
+export const realmStatics =
+  (resolver: { createsFunctionObjects?(): boolean } | undefined) =>
+  (path: string): boolean =>
+    createsFunctionObjects(resolver) && realmHoldsStatic(path);
 
 /**
  * (#7354 O2) Whether the closure literal `fn` is created as a function object: where closures are, every one except an

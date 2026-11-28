@@ -80,6 +80,14 @@ async function expectLikeNode(program: (right: boolean) => string) {
 
 describe("#7354 Str2 — String(x) on the Prepared path", () => {
   it.each([
+    ["an ordinary object", "String({})", '"[object Object]"', '"undefined"'],
+    ["an own toString", 'String({toString:function(){return "own"},valueOf:function(){throw 7}})', '"own"', '"7"'],
+    [
+      "an object-valued toString",
+      "String({toString:function(){return {}},valueOf:function(){return 42}})",
+      '"42"',
+      '"[object Object]"',
+    ],
     ["a typed string", 'String("ab")', '"ab"', '"a"'],
     ["a typed true", "String(1 < 2)", '"true"', '"false"'],
     ["a typed false", "String(1 > 2)", '"false"', '"true"'],
@@ -121,16 +129,14 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
     );
   });
 
-  // (#7350 B3a) `String` is the realm's function object: the members and `new` it lacks refuse by name.
-  it.each([
-    [
-      "String.fromCharCode",
-      "var s = String.fromCharCode(65);",
+  it("constructs a String wrapper object", async () => {
+    await expectLikeNode((ok) => `var s = new String("a"); if ((typeof s === "object") !== ${ok}) throw 1;`);
+  });
+
+  it("refuses String.fromCharCode by name", async () => {
+    expect(await refusal("var s = String.fromCharCode(65);")).toContain(
       "String.fromCharCode is not reachable on this path yet (#7350 B3bc)",
-    ],
-    // (#7561) `new String("a")` is a wrapper object now (tests/issue-7561-wrappers.test.ts).
-  ])("refuses %s by name", async (_label, source, expected) => {
-    expect(await refusal(source)).toContain(expected);
+    );
   });
 
   // (#7350 B3a) A second argument calls through the realm's value (evaluated, then ignored; `@ts-ignore` silences the

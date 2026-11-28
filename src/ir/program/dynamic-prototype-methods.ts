@@ -12,11 +12,23 @@
  *
  * Only the method-call shape `o.m(v)` is such a call: its receiver is the receiver of the [[Get]] that read the callee,
  * so it is never `undefined` or `null` (that [[Get]] threw). A detached call (`var h = o.m; h(v)`) has another
- * receiver and takes the dispatcher.
+ * receiver and takes the dispatcher. (#7352) `Array.isArray` reads no `this` and no key, so a call whose callee is it
+ * is IsArray in either shape: `X.isArray(v)`, or detached (`var f = Array.isArray; f(v)`). A method read under another
+ * name (`o.m = Array.isArray; o.m(v)`) takes the dispatcher, whose built-in arm aborts.
+ *
+ * Where the program creates no source function no dispatcher exists, and a call that is none of these built-ins is the
+ * run-time abort (a built-in the dispatcher could only abort for).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import { nativeObjectPrototypeMethod, objectPrototypeMethodId } from "./builtin-prototype-keys.js";
+import {
+  IS_ARRAY_ID,
+  REALM_BRAND,
+  realmMethodId,
+  STRING_TRIM_METHOD,
+  nativeObjectPrototypeMethod,
+  objectPrototypeMethodId,
+} from "./builtin-prototype-keys.js";
 import {
   builtinMethodChain,
   conversionMethodTests,
@@ -24,9 +36,9 @@ import {
   unlessStringObject,
 } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf, constantKeyOf } from "./dynamic-member-access.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
-import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-error-constructors.js";
 
@@ -112,19 +124,30 @@ function prototypeOf(b: ObjectStaticBuilders, instr: Call, result: IrValueId): I
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
 
+/** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
+function isArray(b: ObjectStaticBuilders, instr: Call, result: IrValueId): IrInstr[] {
+  const argument = instr.args[2];
+  if (argument === undefined) return boxed(b, instr, constant(false), result);
+  const brand = (s: IrValueId) => b.selectorCall("js.object.has-brand", [argument], REALM_BRAND.array, s);
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    boxed(b, instr, isOrdinaryObject(kind) ? brand : constant(false), r);
+  return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
+}
+
 /**
- * The legalized `o.m(…)`, where `m` may be a method the realm holds: each such method's algorithm where the callee is
- * it (`builtinMethodChain`), else the call as it was; `undefined` for any other call.
+ * The legalized dispatcher call, where its callee may be a built-in the realm holds: each such built-in's algorithm
+ * where the callee is it (`builtinMethodChain`), else the call as it was (or, without a dispatcher, the run-time
+ * abort); `undefined` for any other call.
  */
 export function dynamicPrototypeMethodCall(
   b: ObjectStaticBuilders,
   instr: Call,
   definitions: ReadonlyMap<IrValueId, IrInstr>,
 ): IrInstr[] | undefined {
+  if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
-  if (name === undefined) return undefined;
   const [receiver, callee] = instr.args as [IrValueId, IrValueId];
-  const method = nativeObjectPrototypeMethod(name);
+  const method = name === undefined ? undefined : nativeObjectPrototypeMethod(name);
   const algorithm =
     (held: NonNullable<typeof method>) =>
     (r: IrValueId): IrInstr[] =>
@@ -133,9 +156,46 @@ export function dynamicPrototypeMethodCall(
     ...(method === undefined
       ? []
       : [() => identityTest(b, instr, objectPrototypeMethodId(method), callee, algorithm(method))]),
-    ...conversionMethodTests(b, instr, b.program, name, callee, receiver, instr.args.length > 2),
+    ...(name === STRING_TRIM_METHOD && b.program.objects.wrappers.has("String")
+      ? [
+          () =>
+            identityTest(b, instr, realmMethodId("String.prototype", name), callee, (r) => {
+              const text = b.fresh(),
+                ref = b.fresh();
+              return [
+                ...b.stringOf(instr, receiver, text),
+                carried(text, ref),
+                realmCall("js.object.string-trim", [ref], r),
+              ];
+            }),
+        ]
+      : []),
+    ...(name === undefined
+      ? []
+      : conversionMethodTests(b, instr, b.program, name, callee, receiver, instr.args.length > 2)),
+    ...(holdsFamily(b.program, "array") && (name === undefined || name === "isArray")
+      ? [() => identityTest(b, instr, IS_ARRAY_ID, callee, (r) => isArray(b, instr, r))]
+      : []),
   ];
   if (tests.length === 0) return undefined;
-  const call = (r: IrValueId): IrInstr[] => [{ ...instr, result: r, resultType: CARRIER }];
+  const call = (r: IrValueId): IrInstr[] => {
+    if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
+    const callable = b.fresh();
+    return [
+      ...b.anyKind(instr, ["function"], callee, callable),
+      b.branch(
+        callable,
+        (s) => b.abort(instr, "call of a different builtin through a method value", s),
+        (s) =>
+          typeErrorThen(
+            { ...b, carrier: CARRIER },
+            "Value is not callable",
+            b.intrinsic(instr, "js.value.undefined", [], s),
+          ),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
   return builtinMethodChain(b, tests, call, CARRIER)(instr.result!);
 }

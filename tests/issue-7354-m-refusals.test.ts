@@ -137,7 +137,11 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(o, k){ o[k] = 1; } f({a:1}, 'a');",
       gapText("dyn.member_set with a computed key"),
     ],
-    ["C5: a number key", "function f(v){ return v[0]; } f('abc');", gapText("dyn.member_get with a computed key")],
+    [
+      "C5: a computed number key",
+      "function f(v, i){ return v[i]; } f('abc', 0);",
+      gapText("dyn.member_get with a computed key"),
+    ],
     [
       "E38: Object.prototype.toString of an object in a program that names Symbol",
       "function f(v){ return Object.prototype.toString.call(v); } var s = typeof Symbol; f({});",
@@ -150,7 +154,6 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
     ],
-    // (#7354 O7) `v.a += 1` and `v.a++` on a parameter run (tests/issue-7354-o7-compound-member).
     // (#7471) A delete of a constant key runs (tests/issue-7471-prepared-delete); a computed key refuses, as a read's.
     [
       "G45: delete of a computed key",
