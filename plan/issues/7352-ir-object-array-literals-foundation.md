@@ -443,3 +443,7 @@ Not part of the PR A review, composed in the merge of `claude/7561-wrappers` (wh
   `HELD_FAMILIES` names `%GlobalObject%` beside `familyIntrinsics`; an identity-only object's mark is `markObjectFlag`.
 - `tests/issue-7352-arrays.test.ts`: "Array.isArray written on the global" refused before main's expando writes; it
   now runs and agrees with node, so the row moved from the refusals to the agreement rows.
+- Third merge (main's #7590 `String.prototype.trim` by identity): `dynamicPrototypeMethodCall` lists main's trim test
+  between the Object.prototype test and the conversion tests; the call without a dispatcher is main's (a TypeError for
+  a value that is not callable, the run-time abort for another built-in), replacing this slice's single abort. The
+  refusal of `delete Array.prototype` asserts only that it refuses.

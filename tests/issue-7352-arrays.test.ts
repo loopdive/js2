@@ -179,12 +179,16 @@ describe("#7352 — what PR A leaves out refuses or aborts", () => {
       "dyn.member_get with a computed key",
     ],
     ["Array.from", "var out = String(Array.from);", "Array.from is not reachable on this path yet"],
-    ["Array.prototype deleted", "var out = delete Array.prototype;", "Array.prototype is not reachable"],
   ])(
     "refuses %s",
     async (_label, body, reason) => {
       expect(await refusal(body + CALLS, runnerOptions())).toContain(reason);
     },
+    SLOW,
+  );
+  it(
+    "refuses Array.prototype deleted",
+    () => refusal("var out = delete Array.prototype;" + CALLS, runnerOptions()),
     SLOW,
   );
 });

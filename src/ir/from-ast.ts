@@ -62,7 +62,13 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
-import { isCommaExpression, isLexicalBindingWrite, skipOuterExpressions } from "../shared/binding-writes.js";
+import {
+  isCommaExpression,
+  isLexicalBindingWrite,
+  isNonReferenceName,
+  skipOuterExpressions,
+  stripParens as peelParensExpr,
+} from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
 import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
 import type { FunctionDeclarationUnit } from "./function-declaration-values.js";
@@ -9889,10 +9895,9 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return result;
   }
 
+  if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType.kind === "dynamic"))
+    return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
   if (recvType.kind === "dynamic") {
-    if (functionObjects.createsFunctionObjects(cx.resolver))
-      // (#7354 F2) [[Get]], then the call with `this`.
-      return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
     // Preserve the static property name for the host-side ordinary-class
     // bridge. IR's dynamic runtime helper intentionally accepts an arbitrary
     // key at execution time, so the finalizer otherwise cannot know which
@@ -11677,8 +11682,14 @@ function lowerToBooleanForCondition(
     const zero = cx.builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }));
     return cx.builder.emitBinary("f64.gt", length, zero, IR_BOOL);
   }
-  if (irType.kind === "object" || irType.kind === "class" || irType.kind === "closure" || kind === "ref") {
-    // A statically non-null wasmgc reference is ALWAYS truthy.
+  if (
+    irType.kind === "object" ||
+    irType.kind === "class" ||
+    irType.kind === "closure" ||
+    kind === "ref" ||
+    (kind === "externref" && isPreparedObjectLiteral(conditionExpr, cx))
+  ) {
+    // An object is truthy after its initializer has run.
     return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
   }
   if (
@@ -14356,18 +14367,6 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
       return minus ? cx.builder.emitUnary("f64.neg", number, IR_F64) : number;
     }
     case ts.SyntaxKind.ExclamationToken: {
-      const randType = typeOfValue(rand, cx);
-      // #2949 S5.5 — `!dyn` is ToBoolean then negate (§13.5.7): `dyn.truthy`
-      // (the S5.1 primitive — canonical `__any_unbox_bool` gc / `__is_truthy`
-      // host) feeds the existing `i32.eqz`. Inherits S5.1's documented gc
-      // boxed-NaN-is-truthy byte-parity quirk (host is spec-correct).
-      if (asVal(randType)?.kind === "i32") {
-        // (#4503) `!x` is a JS boolean whatever `x`'s carrier was.
-        return cx.builder.emitUnary("i32.eqz", rand, IR_BOOL);
-      }
-      // (#4512) `!ref` = §7.1.2 ToBoolean(ref) then negate (§13.5.7). The shared
-      // coercion handles dynamic (`dyn.truthy`), string, object/class/closure and
-      // nullable wasmgc refs; a raw host externref returns null → demote.
       const truthy = lowerToBooleanForCondition(rand, expr.operand, cx);
       if (truthy !== null) {
         return cx.builder.emitUnary("i32.eqz", truthy, IR_BOOL);
@@ -14913,12 +14912,6 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   );
 }
 
-function peelParensExpr(e: ts.Expression): ts.Expression {
-  let inner: ts.Expression = e;
-  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
-  return inner;
-}
-
 function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
   return producesCarrier(expr, dynamicLeaves(cx));
 }
@@ -14936,6 +14929,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
         return cx.calleeTypes?.get(call.expression.text)?.returnType?.kind === "dynamic";
       }
       if (!ts.isPropertyAccessExpression(call.expression)) return false;
+      if (functionObjects.usesCarrierMethodCall(call.expression, cx)) return true;
       // (#7338) An admitted `Object` static answers the carrier; (#7339) the test row as its plan's answer says.
       const plan = objectStaticCallPlan(call, objectStaticsRealmOf(cx)); // (#7338) the selector's plan
       if (plan?.kind === "call") return true;
@@ -14948,13 +14942,16 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
     conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
-    addsAsCarrier: (operand) => primitiveWrapperConstruction(operand, cx) !== undefined,
+    addsAsCarrier: (operand) => addsAsObject(operand, cx),
   };
 }
 
-/** A `+` operand that adds as the carrier: a dynamic value, or a fresh wrapper's ToPrimitive. */
 function addsAsCarrier(operand: ts.Expression, cx: LowerCtx): boolean {
-  return expressionProducesDynamic(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
+  return expressionProducesDynamic(operand, cx) || addsAsObject(operand, cx);
+}
+
+function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
+  return isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
 }
 
 /**
@@ -15375,6 +15372,8 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(conditional, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional, mixed }, cx);
     }
+    if (op === ts.SyntaxKind.PlusToken && isPreparedObjectLiteral(operand, cx))
+      return lowerCarrierOperand(operand, "ordinary object addition", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
   const lhs = lower(expr.left, additiveProofs?.[1]);
@@ -16085,10 +16084,13 @@ function boxConcreteToDynamic(v: IrValueId, t: IrType, operand: ts.Expression, c
     return cx.builder.emitBox(v, irDynamic(JS_TAG_IDS.NumberF64));
   }
   // (#7354 O2) An object literal the Prepared path builds as an ordinary object.
-  const literal = peelParensExpr(operand);
-  if (ts.isObjectLiteralExpression(literal) && cx.resolver?.preparedOrdinaryObjectLiteral?.(literal) === true)
-    return cx.builder.emitBox(v, irDynamic(JS_TAG_IDS.Object));
+  if (isPreparedObjectLiteral(operand, cx)) return cx.builder.emitBox(v, irDynamic(JS_TAG_IDS.Object));
   return null;
+}
+
+function isPreparedObjectLiteral(expr: ts.Expression, cx: LowerCtx): boolean {
+  const literal = peelParensExpr(expr);
+  return ts.isObjectLiteralExpression(literal) && cx.resolver?.preparedOrdinaryObjectLiteral?.(literal) === true;
 }
 
 /**
@@ -17116,7 +17118,7 @@ function analyseCaptures(
       }
       return;
     }
-    if (ts.isIdentifier(node)) {
+    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
       referenced.add(node.text);
       // (#6992) Every write form, destructuring and for-in/for-of heads included.
       if (isLexicalBindingWrite(node)) written.add(node.text);
@@ -17126,13 +17128,7 @@ function analyseCaptures(
   for (const parameter of fn.parameters) {
     if (parameter.initializer) visit(parameter.initializer);
   }
-  if (fn.body) {
-    if (ts.isBlock(fn.body)) {
-      for (const s of fn.body.statements) visit(s);
-    } else {
-      visit(fn.body);
-    }
-  }
+  if (fn.body) visit(fn.body);
 
   const outerWrites = collectOuterWrites(fn);
 

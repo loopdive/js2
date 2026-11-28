@@ -22,3 +22,14 @@ it("preserves the selected JS value and runs only a selected right operand", asy
     runnerOptions(),
   );
 });
+
+it("concatenates the selected result of calls and propagates an abrupt left operand", async () => {
+  await agreesWithNode(
+    `var left = function(v) { if (v === 0) throw "first"; return v; };
+     var right = function() { return "right"; };
+     var out = "and:" + (left(1) && right()) + ",or:" + (left(2) || right());
+     try { out += "bad" + (left(0) && right()); } catch (e) { out += e; }`,
+    true,
+    runnerOptions(),
+  );
+});

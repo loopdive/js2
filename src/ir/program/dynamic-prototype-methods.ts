@@ -24,6 +24,8 @@ import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import {
   IS_ARRAY_ID,
   REALM_BRAND,
+  realmMethodId,
+  STRING_TRIM_METHOD,
   nativeObjectPrototypeMethod,
   objectPrototypeMethodId,
 } from "./builtin-prototype-keys.js";
@@ -34,7 +36,7 @@ import {
   unlessStringObject,
 } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf, constantKeyOf } from "./dynamic-member-access.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -154,6 +156,20 @@ export function dynamicPrototypeMethodCall(
     ...(method === undefined
       ? []
       : [() => identityTest(b, instr, objectPrototypeMethodId(method), callee, algorithm(method))]),
+    ...(name === STRING_TRIM_METHOD && b.program.objects.wrappers.has("String")
+      ? [
+          () =>
+            identityTest(b, instr, realmMethodId("String.prototype", name), callee, (r) => {
+              const text = b.fresh(),
+                ref = b.fresh();
+              return [
+                ...b.stringOf(instr, receiver, text),
+                carried(text, ref),
+                realmCall("js.object.string-trim", [ref], r),
+              ];
+            }),
+        ]
+      : []),
     ...(name === undefined
       ? []
       : conversionMethodTests(b, instr, b.program, name, callee, receiver, instr.args.length > 2)),
@@ -162,13 +178,24 @@ export function dynamicPrototypeMethodCall(
       : []),
   ];
   if (tests.length === 0) return undefined;
-  const call = (r: IrValueId): IrInstr[] =>
-    b.program.objects.functions
-      ? [{ ...instr, result: r, resultType: CARRIER }]
-      : b.abort(
-          instr,
-          "a call of a value that is none of the realm's built-ins, in a program that creates no function value",
-          r,
-        );
+  const call = (r: IrValueId): IrInstr[] => {
+    if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
+    const callable = b.fresh();
+    return [
+      ...b.anyKind(instr, ["function"], callee, callable),
+      b.branch(
+        callable,
+        (s) => b.abort(instr, "call of a different builtin through a method value", s),
+        (s) =>
+          typeErrorThen(
+            { ...b, carrier: CARRIER },
+            "Value is not callable",
+            b.intrinsic(instr, "js.value.undefined", [], s),
+          ),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
   return builtinMethodChain(b, tests, call, CARRIER)(instr.result!);
 }
