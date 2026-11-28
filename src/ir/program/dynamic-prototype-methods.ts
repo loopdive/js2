@@ -16,7 +16,12 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import { nativeObjectPrototypeMethod, objectPrototypeMethodId } from "./builtin-prototype-keys.js";
+import {
+  realmMethodId,
+  STRING_TRIM_METHOD,
+  nativeObjectPrototypeMethod,
+  objectPrototypeMethodId,
+} from "./builtin-prototype-keys.js";
 import {
   builtinMethodChain,
   conversionMethodTests,
@@ -24,7 +29,7 @@ import {
   unlessStringObject,
 } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf, constantKeyOf } from "./dynamic-member-access.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -133,9 +138,41 @@ export function dynamicPrototypeMethodCall(
     ...(method === undefined
       ? []
       : [() => identityTest(b, instr, objectPrototypeMethodId(method), callee, algorithm(method))]),
+    ...(name === STRING_TRIM_METHOD && b.program.objects.wrappers.has("String")
+      ? [
+          () =>
+            identityTest(b, instr, realmMethodId("String.prototype", name), callee, (r) => {
+              const text = b.fresh(),
+                ref = b.fresh();
+              return [
+                ...b.stringOf(instr, receiver, text),
+                carried(text, ref),
+                realmCall("js.object.string-trim", [ref], r),
+              ];
+            }),
+        ]
+      : []),
     ...conversionMethodTests(b, instr, b.program, name, callee, receiver, instr.args.length > 2),
   ];
   if (tests.length === 0) return undefined;
-  const call = (r: IrValueId): IrInstr[] => [{ ...instr, result: r, resultType: CARRIER }];
+  const call = (r: IrValueId): IrInstr[] => {
+    if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
+    const callable = b.fresh();
+    return [
+      ...b.anyKind(instr, ["function"], callee, callable),
+      b.branch(
+        callable,
+        (s) => b.abort(instr, "call of a different builtin through a method value", s),
+        (s) =>
+          typeErrorThen(
+            { ...b, carrier: CARRIER },
+            "Value is not callable",
+            b.intrinsic(instr, "js.value.undefined", [], s),
+          ),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
   return builtinMethodChain(b, tests, call, CARRIER)(instr.result!);
 }
