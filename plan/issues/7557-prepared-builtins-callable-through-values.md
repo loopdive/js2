@@ -193,6 +193,86 @@ see every route. Two things the change brought out:
 `f` is a local function expression) still refuses in the front end; it stops 2 of the 47 `call` files and is the next
 blocker for `call` inside test functions.
 
+### Review r1 (2026-11-28, on 70daeeacf3): cost
+
+**Finding (blocking).** Correctness held (about 165 programs against node, 0 wrong), but a program that calls nothing
+through a value paid far more than the budget. Two causes:
+
+1. The caller was installed for any realm constructor plus any function value (`realmFamilies.size > 0 ||
+   methodValues`), with every rung, so `var k = function () {}; k(); var w = new Number(3);` carried
+   Number.prototype.toString's digit formatter.
+2. A program without a source function tested every rung at every call site (the "Result" paragraph above, now
+   superseded).
+
+**The gate, as an invariant.** A built-in function reaches a call through a value only by a read of its member name
+as a value. So:
+
+- `ProgramObjects.methodValues` (`programObjects`, `src/ir/source-plain-objects.ts`) is the set of built-in member
+  names (`VALUE_BUILTIN_NAMES`) the source spells anywhere but as the `m` of a call `x.m(…)`, of a definition
+  (`{ m: v }`, `x.m = v`) or of the folded `Object.prototype.toString.call(v)`.
+- A rung is tested other than under its own name only where its name is in that set (`heldAsValue`,
+  `dynamic-prototype-methods.ts`): in the caller's ladder, and at a detached call's site for the rungs that read no
+  `this`.
+- The caller exists only where `callsBuiltinsThroughValues` holds (`dynamic-value-kinds.ts`): the set is not empty,
+  the source spells `call`, or it names `Function`.
+- A method call `x.m(…)` tests the rungs named `m` at its site and nothing else, exactly as on the base. That is
+  sound without a proof that the member is pristine: the callee is tested by identity, and any other callee goes to
+  the dispatcher (a source function, or the built-in arm and the caller).
+- The gate decides precision only. A built-in that reaches the dispatcher without a rung (a route the walk does not
+  see) is the caller's abort, and without a caller the built-in arm's `unreachable`: never a wrong value.
+
+**One body in every program.** The caller is a function value the dispatcher calls, so where it exists the program
+has a dispatcher (`programDynamicContracts` sets `functions`), also without a source function. The branch that
+inlined every rung at a site is gone. Such a program now answers what it aborted on before
+(`var v = Number.prototype.valueOf; v.call(w)`); one that reads no built-in as a value and calls a non-callable value
+refuses at compile time, as on the base.
+
+**Bytes** (Prepared, runner options; base 49995cc518 → r1 head 70daeeacf3 → this head):
+
+| program | base | r1 head | now |
+| --- | --- | --- | --- |
+| `var k=function(){return 1};k(); var w=new Number(3); if(typeof w!=="object")throw 1;` | 27,420 | 46,353 | 27,420 |
+| `var w=new Number(3); if(w.valueOf()!==3)throw 1;` | 29,605 | 46,452 | 29,605 |
+| `k(); new Object()` | 24,402 | 27,741 | 24,402 |
+| `k(); new Error("x")` | 26,018 | 27,881 | 26,018 |
+| `k(); new Array(2)` | 26,512 | 27,973 | 26,512 |
+| five `w.valueOf()` + five `o.hasOwnProperty("a")` sites, no function | 35,235 | 54,414 | 35,235 |
+| eight programs without a realm constructor | identical | identical | identical |
+| `assert.js` + `sta.js` + `assert.sameValue(1, 1);` | 90,125 | 94,213 | 93,353 |
+
+All six programs are byte-identical to the base. The prelude keeps +3,228 B: it spells `call` (`Array.prototype.map.call`),
+so it carries the caller with the `call` rung.
+
+**Non-blocking findings.**
+
+- F2: the abort in a nested buffer is a facet of `effectsOf` (`IrEffects.aborts`), computed bottom-up once under the
+  caller's cache; `isSideEffecting` no longer walks.
+- F3: `realmCallTest` (`dynamic-builtin-methods.ts`) is the one identity test of the realm's `call`; the tag fold and
+  the caller use it.
+- F4: a rung's `name` is optional (Function.prototype is no member's method); no `""` sentinel.
+- F5: `conversionMethodTests` has one `wrappers` local.
+- F6: F1's and F1b's `apply` rows assert "refuses", no text. P1's "creates no function value" row, a text pin, is
+  a node agreement now (such a program holds the caller).
+
+**Measured on this head.**
+
+- Probes against node in a fresh realm, focused on the routes the gate must see (an alias, a parameter, an object
+  field, a returned value, a descriptor's `value`, `({}).constructor.prototype.valueOf`, a method read off a wrapper
+  instance, a conditional, a string-literal key, the folded tag beside a real read; then called through a value,
+  under another name, via `call`, with a wrong receiver, with `new`): 88 programs, 60 right with failing twins,
+  22 aborted, 6 refused, 0 wrong. The 70 with a source function have the verdicts of the r1 head, one by one. Of the
+  18 without one, 7 answer that aborted or refused there.
+- Compile time, prelude (median of 3, base and head interleaved at load 7): base 8.57 s, now 9.09 s. The ten-site
+  program (single runs): base 1.0 s, r1 head 1.7 s, now 1.0 s.
+- Ordinary pipeline: 60 binaries (30 programs, two targets) byte-identical to the base. Its six largest programs on
+  both targets: base 8.6 s, r1 head 7.4 s, now 7.8 s (load 7; no regression beyond noise).
+- Test files, each alone: `issue-7557-function-call` 41, `issue-7354-p1-method-values` 19,
+  `issue-7354-f1-function-kind` 12, `issue-7354-f1b-function-objects` 9, `issue-7354-m-prototype-premise` 13,
+  `issue-7354-t2-typeof-standard-globals` 15, `issue-7580-object-statics` 32, `issue-7352-arrays` 28: all pass.
+- Gates pass on the stack base; the boundaries inventory against the base exits 0; `src/ir/from-ast.ts` 17,388
+  lines. With `LOC_GATE_BASE=origin/main` the LOC gate fails only in files this branch does not touch (`src/codegen/*`,
+  `src/ir/select.ts`): main moved.
+
 ## Old branch `claude/7354-a1b` (affccb6fe4): problem, plan, results, review r1
 
 Kept as the record the re-build carries its findings from; its family model is gone.
