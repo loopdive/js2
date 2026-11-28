@@ -409,8 +409,10 @@ value, each limit at its measured value with its cause. In the first round, run 
    - **Function names in the scan.** The scan skips exactly what registration skips. `lastFunctionImplementations`
      and `registersTopLevelFunction` moved from `declarations.ts` into `ast-modifiers.ts`; `declarations.ts` uses
      them at both of its sites and shrinks.
-   - **Ambient names (RV point 2).** `isAmbientDeclaration` in `ast-modifiers.ts` means a `declare` declaration,
-     anything inside one, or anything in a `.d.ts`. `registersTopLevelFunction` and `recordScriptVarBindingNames`
+   - **Ambient names (RV point 2).** `isAmbientDeclaration` (the shared one in `src/shared/ambient-declarations.ts`)
+     means a `declare` declaration, anything inside one, or anything in a `.d.ts`. The delta review (D1) found that
+     this PR had added a second copy in `ast-modifiers.ts`, and that `property-access.ts` held a third
+     (`isAmbientDeclarationContext`); both are gone and every caller imports the shared one. `registersTopLevelFunction` and `recordScriptVarBindingNames`
      share it, so a `declare var` no longer counts as a script `var` binding. That also removes ambient names from
      `ctx.globalObjectVarBindings`. The byte gate below includes three single files with `declare var` or
      `declare namespace`, and RV's graphs A and B. All are identical to origin/main.
@@ -427,9 +429,13 @@ too. Of the rows above, these change gc bytes against origin/main (gc, IR off, s
 - INDIRECT, NEWFN, LATER;
 - THROWCB, STUCK, THROWCB2;
 - P1a, P1b, P1c;
-- EXPORTF.
+- EXPORTF;
+- the one-sided class (delta review D2): only one source evals, another declares the same name without eval. ONESIDED
+  (dep evals, c does not; node 41, head 41) and ONESIDED_REV (c evals, dep does not; node 32, head 32) both change
+  against main c67cb1edd1, because the evaluating source is tagged.
 
-These do not change: THROW1, SINGLE_EXPORTF, LEX1 and LEX2 (one source each), and CTRL (no collision, so untagged).
+These do not change: THROW1, SINGLE_EXPORTF, LEX1 and LEX2 (one source each), and CTRL. CTRL is unchanged only because
+c declares no `f`, so nothing collides and no source is tagged.
 
 ### Byte gate
 
