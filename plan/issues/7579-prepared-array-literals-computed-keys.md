@@ -203,3 +203,16 @@ agreement), `-f0` (the kept-binding `+` row converts a spread literal). Run alon
 `issue-7354-o1`, `-o2`, `-m-prototype-premise`, `-t2`, `issue-7500`, `issue-7499`, `issue-7434`, `issue-3518`, and
 `issue-7561-wrappers` sliced (`-t "real harness prelude|leaves out"`; the full file exceeds 9 minutes here).
 `issue-7363-prepared-eval-refusal` has one failure ("does not take a block function"), identical on the base.
+
+## Merge with arrays-a on main (#7471 delete, #7486 abort reasons, #7609), 2026-11-28
+
+Composed in the merge of `claude/7352-arrays-a`, not part of this slice's review:
+
+- `constantKey` (`dynamic-member-access.ts`) takes main's `MemberSite` and answers `undefined` for a computed key: a
+  read and a write go to `computedAccess`, a delete refuses by name as on main (`… with a computed key`).
+- `computedAccess` and `canonicalNumeric` give their run-time aborts a (#7486) reason: the String-object reason of the
+  constant-key arms, the primitive receiver, and `UNPINNED_KEY`.
+- The kind of an array literal's call and of main's `dyn.global_object` are one test in `knownKinds` and
+  `carrierKindOf`.
+- `tests/issue-7352-arrays.test.ts`: the refusal rows carry arrays-a's reasons; "an array literal" and "a computed
+  index key" stay out (this slice runs them).

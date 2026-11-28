@@ -35,7 +35,7 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf, constantKeyOf } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-error-constructors.js";
@@ -62,9 +62,7 @@ function boxed(b: ObjectStaticBuilders, instr: Call, test: (value: IrValueId) =>
 }
 const constant =
   (answer: boolean) =>
-  (result: IrValueId): IrInstr[] => [
-    { kind: "const", value: { kind: "bool", value: answer }, result, resultType: BOOLEAN },
-  ];
+  (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
 /**
  * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
@@ -72,9 +70,15 @@ const constant =
  * Boolean's wrapper owns none; a string's own `length` and indices need the String exotic the realm lacks: the run-time
  * abort.
  */
-function ownProperty(b: ObjectStaticBuilders, instr: Call, enumerable: boolean, result: IrValueId): IrInstr[] {
+function ownProperty(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  method: "hasOwnProperty" | "propertyIsEnumerable",
+  result: IrValueId,
+): IrInstr[] {
   const [receiver, , argument] = instr.args as [IrValueId, IrValueId, IrValueId | undefined];
   const [text, key] = [b.fresh(), b.fresh()];
+  const enumerable = method === "propertyIsEnumerable";
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     switch (MEMBER_ACCESS_ARM[kind]) {
       case "object":
@@ -85,7 +89,9 @@ function ownProperty(b: ObjectStaticBuilders, instr: Call, enumerable: boolean, 
         return unlessStringObject(b, instr, b.program, receiver, known, own)(r);
       }
       default:
-        return kind === "number" || kind === "boolean" ? boxed(b, instr, constant(false), r) : b.abort(instr, r);
+        return kind === "number" || kind === "boolean"
+          ? boxed(b, instr, constant(false), r)
+          : b.abort(instr, `Object.prototype.${method} on a string: needs its own length and index properties`, r);
     }
   };
   return [
@@ -140,10 +146,14 @@ export function dynamicPrototypeMethodCall(
   const name = methodNameOfCall(instr, definitions);
   const [receiver, callee] = instr.args as [IrValueId, IrValueId];
   const method = name === undefined ? undefined : nativeObjectPrototypeMethod(name);
-  const algorithm = (r: IrValueId): IrInstr[] =>
-    method === "isPrototypeOf" ? prototypeOf(b, instr, r) : ownProperty(b, instr, method === "propertyIsEnumerable", r);
+  const algorithm =
+    (held: NonNullable<typeof method>) =>
+    (r: IrValueId): IrInstr[] =>
+      held === "isPrototypeOf" ? prototypeOf(b, instr, r) : ownProperty(b, instr, held, r);
   const tests = [
-    ...(method === undefined ? [] : [() => identityTest(b, instr, objectPrototypeMethodId(method), callee, algorithm)]),
+    ...(method === undefined
+      ? []
+      : [() => identityTest(b, instr, objectPrototypeMethodId(method), callee, algorithm(method))]),
     ...(name === undefined
       ? []
       : conversionMethodTests(b, instr, b.program, name, callee, receiver, instr.args.length > 2)),
@@ -153,6 +163,12 @@ export function dynamicPrototypeMethodCall(
   ];
   if (tests.length === 0) return undefined;
   const call = (r: IrValueId): IrInstr[] =>
-    b.program.objects.functions ? [{ ...instr, result: r, resultType: CARRIER }] : b.abort(instr, r);
+    b.program.objects.functions
+      ? [{ ...instr, result: r, resultType: CARRIER }]
+      : b.abort(
+          instr,
+          "a call of a value that is none of the realm's built-ins, in a program that creates no function value",
+          r,
+        );
   return builtinMethodChain(b, tests, call, CARRIER)(instr.result!);
 }

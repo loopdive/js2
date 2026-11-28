@@ -429,6 +429,7 @@
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
         "src/runtime/wasmgc/values/descriptor-record-bodies.ts",
         "src/runtime/wasmgc/values/object-static-bodies.ts",
+        "src/runtime/wasmgc/values/own-key-walk-bodies.ts",
         "src/runtime/wasmgc/values/ordinary-object-descriptor-accessor.ts",
         "src/runtime/wasmgc/values/ordinary-object-descriptor-common.ts",
         "src/runtime/wasmgc/values/ordinary-object-descriptor-data.ts",
@@ -1924,6 +1925,10 @@
   ],
   "moves": [
     {
+      "from": "src/interp/function-source-text.ts",
+      "to": "src/shared/contracts/function-source-text.ts"
+    },
+    {
       "from": "src/ir/nested-stackification.ts",
       "to": "src/ir/analysis/nested-stackification.ts"
     },
@@ -2039,6 +2044,22 @@
       "destination": "ir-core",
       "owner": "7354-prepared-path",
       "nextBoundary": "Frontend identifier-read resolution order (scope, module binding, global constants, host and ambient globals), shared by from-ast's read and its typeof fold; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/this-binding.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend `this` binding (a function's entry receiver, a method's self, script-level this as the global object) and the script-this predicate the Prepared program scan shares; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/arguments-object.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend lowering of a function's own arguments object (the count read and its refusals), keyed on ast-scope's owner rule; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/function-declaration-values.ts",
@@ -2408,6 +2429,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/shared/contracts/function-source-text.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/ir-preparation-failure.ts",
       "state": "clean",
       "layer": "foundation"
@@ -2434,6 +2460,11 @@
     },
     {
       "path": "src/shared/contracts/dynamic-add-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/dynamic-delete-helper.ts",
       "state": "clean",
       "layer": "foundation"
     },
@@ -5793,12 +5824,28 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/expressions/eval-early-errors.ts",
+      "path": "src/frontend/eval/early-errors.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
+      "destination": "frontend-ts",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
+    },
+    {
+      "path": "src/frontend/eval/script.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
+    },
+    {
+      "path": "src/frontend/eval/declaration-names.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Pure eval-source syntax over a foreign SourceFile (#7363), shared by the legacy fold and the IR; isolate the TypeScript dependency before certifying the complete frontend boundary."
     },
     {
       "path": "src/codegen/expressions/eval-inline.ts",
@@ -6921,6 +6968,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/codegen/module-bindings/global-space.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
       "path": "src/codegen/global-var-bindings.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -7826,6 +7881,14 @@
     },
     {
       "path": "src/codegen/mixed-return-widening.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/codegen/module-bindings/module-binding-table.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -9906,6 +9969,14 @@
     },
     {
       "path": "src/codegen/smi-box-fast-path.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/codegen/module-bindings/source-binding-projection.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -12545,7 +12616,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies. See the src/ir/key-values.ts entry for this file's #7628 import debt."
     },
     {
       "path": "src/ir/class-definition-expressions.ts",
@@ -12733,6 +12804,22 @@
     },
     {
       "path": "src/ir/effects.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/literal-dynamic-code.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/literal-dynamic-code-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
@@ -13234,6 +13321,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/bigint-operand-refusal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7525",
+      "nextBoundary": "Separate the checker-backed BigInt operand predicate (frontend) from the IR refusal it feeds."
     },
     {
       "path": "src/ir/module-bindings.ts",
@@ -15458,6 +15553,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/own-key-walk-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/ordinary-object-descriptor-accessor.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -16569,6 +16669,14 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/codegen/array/array-callback-box-number.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Registers one late import on CodegenContext/FunctionContext; it moves with array-callback-dyn-invoke.ts once callback loops resolve helper indices in the backend."
+    },
+    {
       "path": "src/codegen/array-callback-dyn-invoke.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17461,6 +17569,22 @@
       "nextBoundary": "Source-and-checker proof that an identifier reads the unchanged global built-in (#7354 O1); moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/key-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "One evaluator of a key expression's values (#7628); moves with realm-member-writes.ts under frontend/ts. Debt: class-accessor-safety.ts (destination ir-core) imports it for exactPreparedAccessorExpressionKey; ir-core may not import frontend-ts, so that caller's key reading leaves ir-core with the frontend half, and ir-core receives the exact key as a string."
+    },
+    {
+      "path": "src/ir/realm-member-writes.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Source scan of the keys a program may write on a realm object (#7350, the write half of builtin-global-binding.ts's member rule); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/realm-static-call.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17751,6 +17875,22 @@
     },
     {
       "path": "src/shared/function-mention.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/shared/callee-name-index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/shared/omittable-param.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "ir-core",
