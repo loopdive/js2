@@ -611,17 +611,18 @@ function passedOn(node: ts.Expression): boolean {
 /**
  * (#7354 F2, P1) `value` is an argument of the dispatcher's call, which takes every argument as a carrier whatever the
  * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
- * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`); so is a field (name or value) of an object
- * literal passed to one, a property of the object the call receives.
+ * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
+ * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
+ * property of the object the call receives.
  */
-function dispatchedArgument(value: ts.Expression, carries: Carries): boolean {
+function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
   let argument = value;
   while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
   const call = argument.parent;
   if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
   const callee = call.expression;
   return (
-    carries(callee) ||
+    (carries(callee) && sourceFunctionCallee(checker, call) === undefined) ||
     ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
   );
 }
@@ -647,7 +648,7 @@ function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: S
       sourceDynamicResult(checker, policy, owner, carries)?.kind === "dynamic"
     );
   }
-  if (dispatchedArgument(value, carries)) return true;
+  if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
   if (ts.isPropertyAccessExpression(access) && primitiveTrimCall(access, checker)) return true;
