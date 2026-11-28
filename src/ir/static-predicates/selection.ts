@@ -29,6 +29,7 @@ import {
   logicalResultFamily,
   mayBeElementRead,
   nullComparisonFolds,
+  nullishLiteralFamily,
   slotWriteVerdict,
   undefinedCompareOperandAdmissible,
   type AdditiveLane,
@@ -37,7 +38,7 @@ import {
 import { ts } from "../../ts-api.js";
 import { localIsRewritten } from "../lattice-param-facts.js";
 import { effectiveIrReturnTypeNode } from "../select-expression-structure.js";
-import { LOWERED_FAMILIES, staticPredicateLiteralFamily, staticPredicatePlan, unsignedOperand } from "./lowering.js";
+import { LOWERED_FAMILIES, staticPredicatePlan, unsignedOperand } from "./lowering.js";
 
 export interface IrStaticPredicateSelection {
   /** The receiver is the unshadowed ambient namespace. */
@@ -94,7 +95,7 @@ export function selectStaticPredicateCall(
   const lowered: ts.Expression[] = [];
   const lone = plan.test === "same-value" && call.arguments.length === 1;
   for (const operand of call.arguments) {
-    if (staticPredicateLiteralFamily(operand, options.isGlobalUndefined) !== undefined) continue;
+    if (nullishLiteralFamily(operand, options.isGlobalUndefined) !== undefined) continue;
     const family = expressionFamily(operand, options);
     if (!LOWERED_FAMILIES.has(family)) return refusal("expr-static-predicate-operand", operand);
     // `Object.is(x)`: main answers a number `x` through its boxing path, which reads legacy's f64 `undefined`

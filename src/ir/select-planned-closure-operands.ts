@@ -41,7 +41,7 @@ import {
   isUndefinedCompareOperand,
   logicalResultFamily,
   nullComparedOperand,
-  nullLiteralEquality,
+  nullishLiteralEquality,
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
@@ -295,10 +295,12 @@ export function plannedClosureOperandRefusal(
     forEachChild(node, collect);
   };
   if (fn.body) collect(fn.body);
-  const isGlobalUndefined = (expr: ts.Expression): boolean =>
-    !moduleDeclares(fn.getSourceFile(), "undefined", false) && sources.isGlobalUndefined?.(expr) !== false;
   const parameterNames = new Set(fn.parameters.flatMap((p) => (ts.isIdentifier(p.name) ? [p.name.text] : [])));
   const isClosureSlot = (name: string): boolean => locals.has(name) || parameterNames.has(name);
+  const isGlobalUndefined = (id: ts.Identifier): boolean =>
+    !isClosureSlot(id.text) &&
+    !moduleDeclares(fn.getSourceFile(), "undefined", false) &&
+    sources.isGlobalUndefined?.(id) !== false;
 
   const resolving = new Set<string>();
   const slotProof = (name: string): OperandProof => {
@@ -472,24 +474,19 @@ export function plannedClosureOperandRefusal(
         ? null
         : { arm: "closure-carrier-helper-operator", node: expr };
     }
-    if (!isTypedBinaryOperator(op) || nullLiteralEquality(expr) !== undefined) return null;
+    if (!isTypedBinaryOperator(op) || nullishLiteralEquality(expr, isGlobalUndefined) !== undefined) return null;
     // `tryFoldNullCompare` sees a DIRECT `null` operand only (`(null) === x`
     // lowers the literal like any operand).
     const other = nullComparedOperand(expr);
     if (other !== null) {
-      // `null === undefined` (the identifier) has no lowering; `null === void 0` folds.
-      const undefinedIdentifier = ts.isIdentifier(other) && other.text === "undefined" && !locals.has(other.text);
-      return !undefinedIdentifier && nullComparisonFolds(op, operandProof(other).family)
-        ? null
-        : { arm: "closure-null-compare", node: expr };
+      return nullComparisonFolds(op, operandProof(other).family) ? null : { arm: "closure-null-compare", node: expr };
     }
     if (isSlotFreeI32IdentityLowered(expr)) return null;
     // The strict `undefined` compare has its own lowering (`tryLowerUndefinedCompare`).
-    const isShadowed = (name: string): boolean => locals.has(name);
+    const isShadowed = (_: string, id: ts.Identifier): boolean => !isGlobalUndefined(id);
     const leftUndefined = isUndefinedCompareOperand(expr.left, isShadowed);
     const rightUndefined = isUndefinedCompareOperand(expr.right, isShadowed);
     if (isStrictEqualityOperator(op) && (leftUndefined || rightUndefined)) {
-      if (leftUndefined && rightUndefined) return null;
       const compared = operandProof(leftUndefined ? expr.right : expr.left).family;
       return undefinedCompareOperandAdmissible(compared) ? null : { arm: "closure-undefined-compare", node: expr };
     }

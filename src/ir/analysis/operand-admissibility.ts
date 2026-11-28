@@ -508,16 +508,28 @@ export function nativeI32OperandsAdmissible(
   return binaryOperandsAdmissible(op, family(expr.left), family(expr.right));
 }
 
-/** Both null literals denote the same singleton under strict and loose equality. */
-export function nullLiteralEquality(expr: ts.BinaryExpression): boolean | undefined {
+/** The effect-free nullish operands whose values are known before lowering. */
+export function nullishLiteralFamily(
+  operand: ts.Expression,
+  isGlobalUndefined: (identifier: ts.Identifier) => boolean,
+): "nullish" | "undefined" | undefined {
+  const value = skipOuterExpressions(operand);
+  if (value.kind === ts.SyntaxKind.NullKeyword) return "nullish";
+  return isUndefinedCompareOperand(value, (_, id) => !isGlobalUndefined(id)) ? "undefined" : undefined;
+}
+
+export function nullishLiteralEquality(
+  expr: ts.BinaryExpression,
+  isGlobalUndefined: (identifier: ts.Identifier) => boolean,
+): boolean | undefined {
   const op = expr.operatorToken.kind;
-  if (
-    !isEqualityOperator(op) ||
-    skipOuterExpressions(expr.left).kind !== ts.SyntaxKind.NullKeyword ||
-    skipOuterExpressions(expr.right).kind !== ts.SyntaxKind.NullKeyword
-  )
-    return undefined;
-  return op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
+  if (!isEqualityOperator(op)) return undefined;
+  const left = nullishLiteralFamily(expr.left, isGlobalUndefined);
+  if (left === undefined) return undefined;
+  const right = nullishLiteralFamily(expr.right, isGlobalUndefined);
+  if (right === undefined) return undefined;
+  const equal = left === right || !isStrictEqualityOperator(op);
+  return op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken ? equal : !equal;
 }
 
 /** The operand an equality compares with a direct `null` literal (`null === null`: none to type). */

@@ -94,7 +94,7 @@ import {
   isUndefinedCompareOperand,
   isGlobalUndefinedIdentifier,
   nullComparedOperand,
-  nullLiteralEquality,
+  nullishLiteralEquality,
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
@@ -15816,14 +15816,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const isStrictEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken;
   const isStrictNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
   if (!isStrictEq && !isStrictNeq) return null;
-  const isShadowed = (name: string): boolean => cx.scope.has(name);
+  const isShadowed = (name: string, id: ts.Identifier): boolean => !isUnshadowedGlobalExpression(id, name, cx);
   const leftU = isUndefinedCompareOperand(expr.left, isShadowed);
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
-  if (leftU && rightU) {
-    // `undefined === undefined` → true / `!==` → false.
-    return cx.builder.emitConst({ kind: "bool", value: isStrictEq }, IR_BOOL);
-  }
   const other = leftU ? expr.right : expr.left;
   // A typed array index has a non-undefined TypeScript element type even when
   // the runtime index is out of bounds. Until the IR carries first-class
@@ -15925,23 +15921,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
 function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryFoldNullCompare(expr, op, cx));
-  const literalResult = nullLiteralEquality(expr);
+  const literalResult = nullishLiteralEquality(expr, (id) => isUnshadowedGlobalExpression(id, "undefined", cx));
   if (literalResult !== undefined) return cx.builder.emitConst({ kind: "bool", value: literalResult }, IR_BOOL);
   const other = nullComparedOperand(expr);
   if (other === null) return null;
-
-  // `null === undefined` is intercepted by the null fold before the strict
-  // undefined lowering gets a chance to recognize the ambient identifier.
-  // Phase 1 has no first-class undefined value to materialize here, so record
-  // the precise representation gap rather than recursing into the identifier
-  // arm and surfacing an "identifier not in scope" invariant.
-  if (ts.isIdentifier(other) && other.text === "undefined" && !cx.scope.has("undefined")) {
-    throw new IrUnsupportedError(
-      "nullish-value-unsupported",
-      "build",
-      `ir/from-ast: null/undefined comparison has no first-class undefined representation (${cx.funcName})`,
-    );
-  }
 
   // Lower the non-null side to learn its IrType AND keep any side effects
   // emitted (the IR DCE pass drops the unused result if the producing

@@ -50,3 +50,13 @@ it("preserves effects beside parenthesized null comparisons", async () => {
     runnerOptions(),
   );
 });
+
+it("distinguishes global and shadowed undefined in nullish comparisons", async () => {
+  await agreesWithNode(
+    `function shadow(undefined) { return undefined === null; }
+     var out = "" + (undefined == null) + (null === undefined) + (void 0 != null)
+       + (undefined !== void 0) + shadow(null) + shadow(1);`,
+    true,
+    runnerOptions(),
+  );
+});
