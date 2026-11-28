@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { trimStringBounds } from "./string-whitespace.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 import { buildApplyDecimalExp, type DecimalPowerResources } from "./decimal-scale-bodies.js";
 import {
@@ -11,7 +12,6 @@ import {
   C_DOT,
   C_LC_E,
   C_UC_E,
-  isWsBody,
   emitInfinityExact,
   emitRadixPrefixParse,
   emitExponent,
@@ -55,11 +55,6 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
     { op: "array.get_u", typeIdx: strDataTypeIdx },
     { op: "local.set", index: L_C },
   ];
-  const getCharAt = (idxInstrs: Instr[]): Instr[] => [
-    { op: "local.get", index: L_DATA },
-    ...idxInstrs,
-    { op: "array.get_u", typeIdx: strDataTypeIdx },
-  ];
   return [
     // flat = flatten(s); data = flat.data; i = flat.off; end = off + len
     { op: "local.get", index: 0 },
@@ -79,60 +74,7 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
     { op: "i32.add" },
     { op: "local.set", index: L_END }, // end = off + len
 
-    // --- trim leading whitespace ---
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: L_I },
-            { op: "local.get", index: L_END },
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...getC,
-            ...isWsBody(L_C),
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 },
-            { op: "local.get", index: L_I },
-            { op: "i32.const", value: 1 },
-            { op: "i32.add" },
-            { op: "local.set", index: L_I },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-
-    // --- trim trailing whitespace (shrink end while end>i and data[end-1] ws) ---
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: L_END },
-            { op: "local.get", index: L_I },
-            { op: "i32.le_s" },
-            { op: "br_if", depth: 1 }, // end<=i → done
-            ...getCharAt([{ op: "local.get", index: L_END }, { op: "i32.const", value: 1 }, { op: "i32.sub" }]),
-            { op: "local.set", index: L_C },
-            ...isWsBody(L_C),
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 }, // not ws → done
-            { op: "local.get", index: L_END },
-            { op: "i32.const", value: 1 },
-            { op: "i32.sub" },
-            { op: "local.set", index: L_END },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
+    ...trimStringBounds(strDataTypeIdx, L_DATA, L_I, L_END, L_C),
 
     // --- empty (after trim) → 0 ---
     { op: "local.get", index: L_I },

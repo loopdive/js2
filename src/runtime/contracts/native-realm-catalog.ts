@@ -178,6 +178,7 @@ export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[numb
  * held wrapper prototype's `valueOf` / `toString` (`null` for any other method).
  */
 export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
+export const STRING_TRIM_METHOD = "trim" as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
@@ -185,6 +186,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Error.prototype": ["toString"],
   // (#7561) thisXValue and its ToString (`dynamic-builtin-methods.ts`).
   ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
+  "String.prototype": ["toString", "valueOf", STRING_TRIM_METHOD],
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -368,7 +370,7 @@ const WRAPPER_MEMBERS: Readonly<
       ["toString", 0, ["ThisStringValue"]],
       ["toUpperCase", 0, ["RequireObjectCoercible", "ToString", "StringToCodePoints"]],
       ["toWellFormed", 0, ["RequireObjectCoercible", "ToString", "CodePointAt"]],
-      ["trim", 0, ["TrimString"]],
+      [STRING_TRIM_METHOD, 0, ["TrimString"]],
       ["trimEnd", 0, ["TrimString"]],
       ["trimStart", 0, ["TrimString"]],
       ["valueOf", 0, ["ThisStringValue"]],
