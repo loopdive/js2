@@ -4,7 +4,7 @@
 // (src/ir/program/dynamic-function-operations.ts). Each accepted program runs twice against node: its answer returns,
 // a wrong one throws. Run-time aborts and refusals are asserted by their exact outcome.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, gapText, refusal } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -114,20 +114,22 @@ describe("#7354 C2 — instanceof", () => {
         " var o = new F(); var n = 0; for (var i = 0; i < 3; i++) { if (o instanceof F) n++; if (!(o instanceof F)) n = n + 10; }" +
         " o instanceof F; var out = s.v + x + n;",
     ],
-  ])("%s", (_label, body) => agreesWithNode(body), SLOW);
-
-  it.each([
-    [
-      "in a program that names Symbol (@@hasInstance)",
-      "function F(){} var Symbol = 1; var x = ({}) instanceof F;",
-      gapText("instanceof in a program that names 'Symbol'"),
-    ],
+    // (#7663) Both were refusals; a member is an operand like any other, and an unread `var Symbol` is dropped as dead.
     [
       "a member right operand",
-      "var a = {b: function(){}}; var x = ({}) instanceof a.b;",
-      "instanceof RHS must be a class identifier",
+      "var a = {b: function(){}}; function G(){} a.c = G; var o = new G();" +
+        " var out = String(({}) instanceof a.b) + (o instanceof a.c) + (o instanceof a.b);",
     ],
-  ])("refuses %s", async (_label, source, reason) => {
-    expect(await refusal(source)).toContain(reason);
+    [
+      "a script var named Symbol that nothing reads",
+      "function F(){} var Symbol = 1; var o = new F(); var out = String(({}) instanceof F) + (o instanceof F);",
+    ],
+  ])("%s", (_label, body) => agreesWithNode(body), SLOW);
+
+  // @@hasInstance is not modelled: a program that reads `Symbol` could have installed one.
+  it("refuses in a program that reads Symbol (@@hasInstance)", async () => {
+    await refusal(
+      "function F(){} var Symbol = 1; var out = String(({}) instanceof F) + (new F() instanceof F) + Symbol;",
+    );
   });
 });
