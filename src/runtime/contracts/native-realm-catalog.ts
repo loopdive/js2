@@ -166,6 +166,11 @@ export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
   "URIError",
 ] as const);
 export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
+/**
+ * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
+ * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
+ */
+export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12 } as const);
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];

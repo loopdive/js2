@@ -377,6 +377,8 @@
         "src/runtime/wasmgc/values/parse-number-bodies.ts",
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
+        "src/runtime/wasmgc/values/string-trim-body.ts",
+        "src/runtime/wasmgc/values/string-whitespace.ts",
         "src/runtime/wasmgc/values/string-flatten-bodies.ts",
         "src/runtime/wasmgc/values/string-utf8-decode-bodies.ts",
         "src/runtime/wasmgc/values/argument-vector-bodies.ts",
@@ -17670,6 +17672,11 @@
     },
     {
       "path": "src/ir/program/number-to-string-target.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/number-to-string-radix.ts",
       "state": "clean",
       "layer": "ir-program"
     },

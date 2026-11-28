@@ -28,6 +28,8 @@
  * See plan/issues/sprints/50/1325-instanceof-builtin-type-tag-registry.md.
  */
 
+import { NATIVE_ERROR_TAGS } from "../runtime/contracts/native-realm-catalog.js";
+
 /**
  * Reserved tag values for built-in JS constructors. Negative integers so they
  * do not collide with user class tags (which start at 0 and count up).
@@ -51,8 +53,8 @@ export const BUILTIN_TYPE_TAGS = {
 
   // Errors (Error is the parent of all *Error subclasses)
   Error: -10,
-  TypeError: -11,
-  RangeError: -12,
+  TypeError: NATIVE_ERROR_TAGS.TypeError,
+  RangeError: NATIVE_ERROR_TAGS.RangeError,
   SyntaxError: -13,
   URIError: -14,
   EvalError: -15,
