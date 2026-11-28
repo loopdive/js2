@@ -44,17 +44,23 @@ each only where the source spells the method's name (`ProgramObjects.prototypeMe
 
 | rung | answers | algorithm |
 | --- | --- | --- |
+| an element of an array-like (where `apply` is spelled) | a null callee, which only the list loop passes | Get(this, ToString(index)) |
 | a bound function (where `bind` is spelled) | `js.closure.bound(callee)` is its record | Call(target, boundThis, boundArgs ++ args) |
-| `call` | identity (`realmCallTest`) | Call(this, args[0], args[1..]) |
+| `call` | identity (`functionMethodTest`) | Call(this, args[0], args[1..]), unchanged from #7557 |
 | `apply` | identity | IsCallable(this), then CreateListFromArrayLike(args[1]), then Call |
 | `bind` | identity | IsCallable(this), BoundFunctionCreate, `length` and `name` (§20.2.3.2) |
-| an element of an array-like (where `apply` is spelled) | a null callee, which only the list loop passes | Get(this, ToString(index)) |
 
-**One call primitive.** `js.closure.apply-arguments(callee, this, vector)` is the dispatcher over the caller's own
-argument vector (`buildNativeClosureVectorApplyDefinition`, a second instance of the existing vector apply). Its
-built-in arm hands the vector straight back to the caller, so `Function.prototype.call.bind(m)` (the target is `call`)
-reaches the ladder again. `call`'s count-picked chain and its three-argument limit are removed: the limit is lifted for
-`call`, `apply` and bound calls alike.
+**Call over a list of run-time length.** `js.closure.apply-arguments(callee, this, vector)` is the dispatcher over the
+caller's own argument vector (`buildNativeClosureVectorApplyDefinition`, a second instance of the existing vector
+apply). Its built-in arm hands the vector straight back to the caller, so `Function.prototype.call.bind(m)` (the target
+is `call`) reaches the ladder again. `apply` and a bound function call through it.
+
+**Plan change (measured before the first push of code).** The first plan replaced `call`'s count-picked chain (#7557:
+the dispatcher's methods 0 to 3, picked by the vector's length) by this primitive too, which lifts `call`'s
+three-argument limit. Measured, that costs every program that spells `call` a second dispatcher: the `assert.js` +
+`sta.js` prelude 93,353 → 94,077 B (+724), a one-line `f.call(o, 2)` program +190 B. The cost rule (a program that
+never binds or applies pays nothing) outranks the limit, so `call` keeps its #7557 chain byte for byte and its limit
+stays. Lifting it is one rung's body (`call` → the vector apply); the price is above.
 
 **Layers.**
 
@@ -62,32 +68,35 @@ reaches the ladder again. `call`'s count-picked chain and its three-argument lim
 | --- | --- | --- | --- |
 | contract | `native-realm-catalog.ts` | `apply` and `bind` join `call` in `NATIVE_PROTOTYPE_METHODS["Function.prototype"]`; each is held where its own name is used, so a program that only calls holds `call` alone | the table, `NATIVE_VALUE_INTRINSICS` (appended) |
 | realm holds | `native-realm-requirements.ts` | the per-name rule for Function.prototype | `heldPrototypeMethods` |
-| callables | `closure-invocation-callables.ts` (core, runtime), `manifest.ts`, `native-invocation-requirements.ts` | `apply-arguments`, `arguments` (splice), `bind`, `bound`, `list` beside `argument` / `argument-count`, one table per layer | `SIGNATURES` |
+| callables | `closure-invocation-callables.ts` (core, runtime), `manifest.ts`, `native-invocation-requirements.ts` | `apply-arguments`, `arguments` (splice), `bind`, `bound`, `argument-list` beside `argument` / `argument-count`: one signature table, one list of the caller's callables | `SIGNATURES` |
 | bodies | `builtin-caller-bodies.ts`, `closure-vector-apply-body.ts`, `closure-method-body.ts` | the vector splice, the `$BoundFunction` type (a closure-root subtype holding its record), its make and read, the list loop (it calls the installed caller once per index); the vector apply reads its vector through an operand; the built-in arm's site carries a vector, not locals | the vector apply, the built-in arm |
-| backend | `native-invocation.ts` | the caller's callables as one table (kind → name, signature, body), each reserved where a unit calls it | `fillBuiltinCaller` |
-| ladder | `dynamic-builtin-call.ts`, `dynamic-function-bind.ts` (new: `bind`'s and `apply`'s algorithms) | the rungs above | `heldBuiltinRungs`, `builtinMethodChain`, `realmCallTest`, `toPropertyKey`, `typeErrorThen` |
-| operations | `dynamic-function-operations.ts` | `new` of a bound function and `x instanceof bound` are the run-time abort (their [[Construct]] / [[HasInstance]] are the target's), only where `bind` is spelled | the bound test of the ladder |
+| backend | `native-invocation.ts` | the caller's callables reserved and filled from the requirements' list (name and signature derived, one `switch` for the bodies), each only where a unit calls it | `fillBuiltinCaller` |
+| ladder | `dynamic-builtin-call.ts`, `dynamic-function-methods.ts` (new: the rungs of `call`, `apply`, `bind` and a bound function) | the rungs above | `heldBuiltinRungs`, `builtinMethodChain`, `identityTest`, `unlessUnheldOwnKey`, `typeErrorThen` |
+| operations | `dynamic-function-operations.ts` | `new` of a bound function and `x instanceof bound` are the run-time abort (their [[Construct]] / [[HasInstance]] are the target's), only where `bind` is spelled | `boundFunctionTest`, the ladder's own |
 | gate | `dynamic-value-kinds.ts` | the caller exists where the source spells any Function.prototype method held by name | `callsBuiltinsThroughValues` |
 
-**Duplicates removed.** `callTest`'s count-picked chain (four dispatcher calls picked by the vector's length) becomes
-the one call primitive. The built-in arm builds its vector in one place (`buildArgumentVector`).
+**Duplicates removed.** `realmCallTest` (the identity test of `call`) becomes `functionMethodTest` over the method's
+name, for all three. The built-in arm's vector and the list loop's one-element vector are one `buildArgumentVector`;
+the arm's call of the caller and the loop's are one `callerCall`. The backend's two hand-written reservations of the
+argument reads (name, signature, fill) become the list every caller callable is reserved from.
 
 **Cost rule.** A program that spells neither `bind` nor `apply` gets no new rung, callable or type. One shared body per
 algorithm: the rungs live in the caller, the loop in one runtime function.
 
 **Not in this slice** (each keeps refusing or aborting): the bodies of `Array.prototype.join` / `push` and every other
-array method; `Function(…)`; `Function.prototype.toString`; `new` of a bound function; `instanceof` a bound function;
-an array literal as `apply`'s list until arrays are objects on this base (#7579): the list is read through [[Get]], so
-it needs no change then.
+array method; `Function(…)`; `Function.prototype.toString`; more than three arguments after `thisArg` through `call`;
+`new` of a bound function; `instanceof` a bound function; an array literal or an `arguments` object as `apply`'s list
+until the base has them as objects (#7579, #7562): the list is read through [[Get]], so it needs no change then.
 
 **Composition with #7562** (`arguments.length`, the count protocol `__argc`, on main): the vector apply sets the count
-and the extras from the vector's length (`argumentState`), the same protocol a direct method call writes, so a callee
-reached through `call`, `apply` or a bound function reads its actual count.
+and the extras from the vector's length (`argumentState` in `closure-vector-apply-body.ts`), the same protocol a
+direct method call writes, so a callee reached through `apply` or a bound function reads its actual count; `call`
+passes its count through the dispatcher's methods, as on the base.
 
-**Code-quality criterion.** One route (`dynamicBuiltinCall`), one call primitive (`apply-arguments`), no name-gated
-second dispatcher, no second position test (`realmReceiverRead` is untouched); the caller's callables declared in one
-table per layer; `src/ir/from-ast.ts` does not grow (17,388); no new IR→runtime or IR→codegen import edge; every new
-`src/` file in `scripts/compiler-boundaries.json`.
+**Code-quality criterion.** One route (`dynamicBuiltinCall`), no name-gated second dispatcher, no second position
+test (`realmReceiverRead` is untouched); one primitive for a call over a list of run-time length; the caller's
+callables declared in one table; `src/ir/from-ast.ts` does not grow (17,388); no new IR→runtime, IR→codegen or
+backend→IR import edge; every new `src/` file in `scripts/compiler-boundaries.json`.
 
 **Acceptance.** Node agreement with wrong twins for the brief's cases; refusals / aborts for the out-of-scope ones;
 never a wrong value, a trap where JS throws, invalid Wasm or an exception out of `compile()`; propertyHelper's lines

@@ -28,7 +28,7 @@ import {
   boundFunctionTest,
   builtinMethodChain,
   functionMethodTest,
-  unlessUnheldOwnKey,
+  unlessStringObject,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -199,7 +199,7 @@ function listElementTest(
  * §20.2.3.1 Function.prototype.apply(thisArg, argArray): no arguments for an `undefined` or `null` argArray;
  * CreateListFromArrayLike's TypeError for any other primitive; an object's or a function's elements up to
  * ToLength(Get(argArray, "length")), read in index order. An object whose own index properties the realm lacks
- * (`unlessUnheldOwnKey`: a String object) and a list above {@link LIST_LIMIT} are the run-time abort.
+ * (a String object, `unlessStringObject`) and a list above {@link LIST_LIMIT} are the run-time abort.
  */
 function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
@@ -239,7 +239,7 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
     MEMBER_ACCESS_ARM[kind] === "type-error"
       ? none(r)
       : IS_OBJECT[kind]
-        ? unlessUnheldOwnKey(b, instr, b.program, argArray, undefined, arrayLike)(r)
+        ? unlessStringObject(b, instr, b.program, argArray, undefined, arrayLike)(r)
         : typeErrorThen(
             { ...b, carrier: CARRIER },
             "CreateListFromArrayLike called on non-object",

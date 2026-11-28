@@ -3,7 +3,7 @@
 // #7557 — `Function` as a realm value, `Function.prototype.call`, and built-ins called through values on the Prepared
 // path. A built-in reached through a value (held in a variable, stored under another name, reached by `call`) is the
 // dispatcher's built-in arm, which calls the realm's built-in caller: one identity ladder over the built-ins the realm
-// may hold. `bind`, `apply` and `Function(…)` stay out (#7560, the eval lane).
+// may hold. `bind` and `apply` are #7560's (tests/issue-7560-bind-apply.test.ts); `Function(…)` is the eval lane's.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -211,7 +211,6 @@ describe("#7557 — what ends at the run-time abort", () => {
     ["a sloppy callee given a primitive as this", "var f = function () { return typeof this; }; f.call(5);"],
     ["a read of Function.prototype.toString", "var t = Function.prototype.toString;"],
     ["an Array.prototype method's missing body, reached by call", "var a = Array(1, 2); Array.prototype.join.call(a);"],
-    ["propertyHelper.js's line 31 at bind", "var j = Function.prototype.call.bind(Array.prototype.join);"],
     [
       "an own-property query of Function.prototype through call (its key unknown to the site)",
       'var f = function () {}; Object.prototype.hasOwnProperty.call(Function.prototype, "call");',
@@ -236,8 +235,6 @@ describe("#7557 — what refuses", () => {
   it.each([
     ["Function(…)", 'var k = function () {}; k(); var f = Function("return 1");'],
     ["new Function(…)", 'var k = function () {}; k(); var f = new Function("return 1");'],
-    ["a read of apply off a function", "var k = function () {}; k(); var a = k.apply;"],
-    ["a read of bind off a function", "var k = function () {}; k(); var b = k.bind;"],
     ["a call of Function.prototype by name", "var k = function () {}; k(); Function.prototype(1);"],
   ])("%s", async (_label, source) => {
     await refusal(source, runnerOptions());

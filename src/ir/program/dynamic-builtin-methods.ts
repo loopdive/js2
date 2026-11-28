@@ -328,10 +328,10 @@ export function unlessUnheldOwnKey(
 
 /**
  * (#7561) #7350 B3b-1's interim abort: a String object's index properties are virtual and the realm lacks them (B3c),
- * so an own-property query of `object` with a key that may be an array index is the run-time abort where `object` is a
- * String object; `then` otherwise, and wherever no String object can exist.
+ * so an own-property query of `object` with a key that may be an array index, or (#7560) a read of its elements, is
+ * the run-time abort where `object` is a String object; `then` otherwise, and wherever no String object can exist.
  */
-function unlessStringObject(
+export function unlessStringObject(
   b: ChainBuilders,
   instr: IrInstr,
   program: LegalizationProgram,
