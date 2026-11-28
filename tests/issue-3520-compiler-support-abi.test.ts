@@ -99,14 +99,23 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
     // denominators live in the issue file, where a stale number is a stale note
     // rather than a red gate.
     let definedFunctions = 0;
-    let genericRows = 0;
     const familyRows = new Map<string, number>();
 
     for (const entry of SINGLE_HOST_ENTRIES) {
       const result = compileEntry(entry);
       definedFunctions += result.module.functions.length;
       const entries = abiEntries(result);
-      genericRows += callableRowsForRole(entries, RETAINED_MODULE_FUNCTION_ROLE).length;
+      // The fallback is not empty: since `semanticProviders` defaults to
+      // native-first (#6708, 612cea9864) every module carries the native string
+      // runtime, whose helpers have no role yet. What C35 owns is that none of
+      // ITS families is among them.
+      for (const row of callableRowsForRole(entries, RETAINED_MODULE_FUNCTION_ROLE)) {
+        for (const [role, shape] of Object.entries(FAMILY_NAME_SHAPE)) {
+          expect(shape(row.displayName ?? ""), `${row.displayName} of ${role} fell to the positional fallback`).toBe(
+            false,
+          );
+        }
+      }
       for (const [role, shape] of Object.entries(FAMILY_NAME_SHAPE)) {
         const rows = callableRowsForRole(entries, role);
         familyRows.set(role, (familyRows.get(role) ?? 0) + rows.length);
@@ -125,9 +134,6 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
     for (const role of Object.keys(FAMILY_NAME_SHAPE)) {
       expect(familyRows.get(role) ?? 0, `${role} has no rows`).toBeGreaterThan(0);
     }
-    // The positional `retained-module-function` fallback is now EMPTY on this
-    // corpus — the C30–C35 sequence's terminal state.
-    expect(genericRows).toBe(0);
   });
 
   it("reserves four distinct callable role ordinals", () => {
