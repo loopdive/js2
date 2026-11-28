@@ -22,7 +22,7 @@ import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
 import { MATH_POW } from "./pow.js";
 import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
-import { F64_FROM_WORDS, F64_HIGH_WORD, F64_LOW_WORD } from "./words.js";
+import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
 
 interface MathLibrarySignature {
   /** Module function name; a `Math.<member>` body is named `Math_<member>`. */
@@ -51,8 +51,10 @@ export type MathLibraryFunction = MathSourceFunction | MathWasmFunction;
  */
 export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   F64_HIGH_WORD,
-  F64_LOW_WORD,
   F64_FROM_WORDS,
+  F64_HIGH_PART,
+  F64_SIGNIFICAND,
+  F64_SCALE,
   MATH_EXP,
   MATH_LOG,
   MATH_POW,

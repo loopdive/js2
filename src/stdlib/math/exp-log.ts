@@ -20,7 +20,7 @@
 //
 // V8's licence text is in THIRD_PARTY_NOTICES.md at the repository root.
 import type { MathLibraryFunction } from "./index.js";
-import { F64_FROM_WORDS, F64_HIGH_WORD, F64_LOW_WORD } from "./words.js";
+import { F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
 
 /**
  * exp(x) = 2^k * exp(r) with x = k*ln2 + r, |r| <= 0.5*ln2, and exp(r) from a
@@ -53,10 +53,7 @@ export function Math_exp(x: number): number {
   let t: number = r * r;
   let c: number = r - t * (0.16666666666666602 + t * (-0.0027777777777015593 + t * (0.00006613756321437934 + t * (-0.0000016533902205465252 + t * 4.1381367970572385e-8))));
   if (k === 0) return 1 - ((r * c) / (c - 2) - r);
-  let y: number = 1 - ((lo - (r * c) / (2 - c)) - hi);
-  if (k === 1024) return y * 2 * 8.98846567431158e307;
-  if (k >= -1021) return y * __f64_from_words(0x3ff00000 + k * 0x100000, 0);
-  return y * __f64_from_words(0x3ff00000 + (k + 1000) * 0x100000, 0) * 9.332636185032189e-302;
+  return __f64_scale(1 - ((lo - (r * c) / (2 - c)) - hi), k);
 }
 `;
 
@@ -84,10 +81,10 @@ export function Math_log(x: number): number {
   }
   if (v > 1.7976931348623157e308) return v;
   let hx: number = __f64_hi(v);
-  let e: number = Math.floor(hx / 0x100000);
+  let e: number = Math.floor(hx * 9.5367431640625e-7);
   hx = hx - e * 0x100000;
   let i: number = hx >= 0x6a09c ? 1 : 0;
-  v = __f64_from_words(hx + (i === 1 ? 0x3fe00000 : 0x3ff00000), __f64_lo(v));
+  v = __f64_significand(v) * (1 - 0.5 * i);
   k = k + e - 1023 + i;
   let f: number = v - 1;
   if (hx < 1 || hx > 0xffffd) {
@@ -115,13 +112,13 @@ export function Math_log(x: number): number {
 export const MATH_EXP: MathLibraryFunction = {
   name: "Math_exp",
   arity: 1,
-  callees: [F64_FROM_WORDS],
+  callees: [F64_SCALE],
   source: EXP_SOURCE,
 };
 
 export const MATH_LOG: MathLibraryFunction = {
   name: "Math_log",
   arity: 1,
-  callees: [F64_HIGH_WORD, F64_LOW_WORD, F64_FROM_WORDS],
+  callees: [F64_HIGH_WORD, F64_SIGNIFICAND],
   source: LOG_SOURCE,
 };
