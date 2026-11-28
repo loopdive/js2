@@ -54,6 +54,7 @@ export function familyObjects(
       ...(row.array ? { array: row.array } : {}),
       // A family's ordinary objects hold no accessor in the catalog.
       properties: familyProperties(row, entryOf, false),
+      ...(row.identityOnly ? { identityOnly: true as const } : {}),
     }));
   return objects.length === 0 ? {} : { objects };
 }

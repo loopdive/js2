@@ -152,6 +152,17 @@ function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | und
   return wrapper !== undefined && b.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
 }
 
+/**
+ * (#7561) The realm holds a wrapper constructor's (#7352) or Array's `prototype` only where the program reads it
+ * (`pinnedMembers`), so its write and its delete refuse as a key the constructor's row lacks
+ * (`identityOnlyKeyRefusal`).
+ */
+function unreadPrototype(b: MemberAccessBuilders, recv: IrValueId, name: string): void {
+  const ctor = realmConstructorOf(recv, b.definitions);
+  if ((ctor?.family === "wrapper" || ctor?.family === "array") && name === "prototype")
+    gap(`${ctor.name}.prototype is not reachable on this path yet (#7350 B3bc)`);
+}
+
 /** (#7561) An array-index key on an object that may be a String object, whose index properties the realm lacks. */
 const stringObjectIndex = (b: MemberAccessBuilders, name: string): boolean =>
   b.wrappers.has("String") && isArrayIndexKey(name);
@@ -309,6 +320,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
  */
 export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): IrInstr[] {
   const { name, prelude, key } = constantKey(b, memberSite(member));
+  unreadPrototype(b, member.recv, name);
   return [...prelude, ...constantWrite(b, { ...member, key }, name)];
 }
 
@@ -378,10 +390,7 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
   const [recv, operand] = instr.args as [IrValueId, IrValueId];
   const { name, prelude, key } = constantKey(b, { instr, recv, key: operand, label: instr.target.name });
   const site: MemberSite = { instr, recv, key, label: instr.target.name };
-  // (#7561) The realm holds a wrapper constructor's (#7352) or Array's `prototype` only where the program reads it.
-  const ctor = realmConstructorOf(recv, b.definitions);
-  if ((ctor?.family === "wrapper" || ctor?.family === "array") && name === "prototype")
-    gap(`member delete 'prototype' of ${ctor.name}`);
+  unreadPrototype(b, recv, name);
   const ordinaryDelete = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError): IrInstr[] => {
     if (!strict) return [realmCall("js.object.delete", [recv, key], r)];
     const deleted = b.fresh();

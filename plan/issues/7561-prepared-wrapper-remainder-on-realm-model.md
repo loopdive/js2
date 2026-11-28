@@ -404,3 +404,22 @@ are new in the merge and were not part of either review:
 
 `BOOLEAN` moved to `dynamic-value-types.ts` (main exported one from `dynamic-value-chains.ts`, this slice kept one in
 `dynamic-builtin-methods.ts`, which the chains import).
+
+## Merge with main's global object (#7609), 2026-11-28
+
+- `NATIVE_VALUE_INTRINSICS`: the wrapper constructors, `%GlobalObject%` (main's place), then this slice's prototypes
+  and methods. The wrapper family row of `HELD_FAMILIES` slices from the first wrapper constructor, so it holds the
+  global object as main's row did (alone, where the IR reads it).
+- `dynamic-object-tag.ts` carries main's global-object arm of `Object.prototype.toString` (`objectTag` tests the
+  global object first, then `ownTag`); main's `objectTag` in `dynamic-value-legalization.ts` is gone.
+- `native-realm.ts`: the realm's function entries are the callable rows, which excludes the global object as main's
+  filter did. `js.object.intrinsic` reads a held object (a prototype, the global object) through one arm.
+
+## Merge with main's expando writes (#7350 slice 1, PR 7549), 2026-11-28
+
+Main no longer treats `X.k = v` on a realm constructor as making `X` non-pristine, so the write reaches
+`dynamicMemberWrite`. This slice lets `prototype` pass `identityOnlyKeyRefusal`, and the realm holds a wrapper
+prototype only where the program reads it: `unreadPrototype` (`dynamic-member-access.ts`) refuses the write and the
+delete of a wrapper constructor's `prototype` by the row's own wording. Not in either review. Pins that moved in
+`tests/issue-7561-wrappers.test.ts`: a static written on the constructor, directly or through an alias, now refuses
+with "Number.isNaN is not reachable" (the alias case aborted at run time before).

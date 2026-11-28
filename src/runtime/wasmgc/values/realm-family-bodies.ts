@@ -63,6 +63,8 @@ export interface RealmFamilyOperands {
     /** (#7352) %Array.prototype%, itself an array. */
     readonly array?: true;
     readonly properties: readonly RealmFamilyProperty[];
+    /** (#7609) The catalog models only the object's identity (the global object). */
+    readonly identityOnly?: true;
   }[];
   /** (#7561) Where the realm holds a wrapper prototype: the wrapper `id` of `primitiveData` over `prototype`. */
   readonly wrapperAllocation?: (id: string, primitiveData: string | number | boolean, prototype: Instr[]) => Instr[];
@@ -149,7 +151,7 @@ function define(d: RealmFamilyOperands, target: readonly Instr[], property: Real
 
 /**
  * The members' own properties (on their bags), then the objects'; last, (#7350 B3a) the identity mark on the bag of
- * each identity-only member, once nothing more is defined on it.
+ * each identity-only member and (#7609) on each identity-only object, once nothing more is defined on it.
  */
 export function realmFamilySeed(d: RealmFamilyOperands): Instr[] {
   const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
@@ -164,6 +166,9 @@ export function realmFamilySeed(d: RealmFamilyOperands): Instr[] {
     ),
     ...d.entries.flatMap((entry) =>
       entry.identityOnly ? markObjectFlag(d.objectTypeIdx, bag(entry), BUILTIN_IDENTITY_ONLY_FLAG) : [],
+    ),
+    ...d.objects.flatMap((object) =>
+      object.identityOnly ? markObjectFlag(d.objectTypeIdx, [global(object.global)], BUILTIN_IDENTITY_ONLY_FLAG) : [],
     ),
   ];
 }

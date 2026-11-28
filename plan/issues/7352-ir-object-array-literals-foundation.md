@@ -437,3 +437,7 @@ Not part of the PR A review, composed in the merge of `claude/7561-wrappers` (wh
 - `tests/issue-7352-arrays.test.ts`: `abortsAtRunTime` gained a `reason` parameter before `node`.
 - `tests/issue-7354-m-refusals.test.ts`: the rows "G45: v.a += 1" and "G45: v.a++" are gone. Main's #7375 runs both
   (they agree with node), its PR did not touch this file, and the file fails on main for these two rows.
+- Second merge (main's #7609 global object and #7350 expando writes, through wrappers): `unreadPrototype` covers
+  `Array` (its `prototype` written or deleted refuses with "Array.prototype is not reachable"); `ownTag`
+  (`dynamic-object-tag.ts`) is this slice's brand chain under main's global-object arm; the wrapper family row of
+  `HELD_FAMILIES` names `%GlobalObject%` beside `familyIntrinsics`; an identity-only object's mark is `markObjectFlag`.

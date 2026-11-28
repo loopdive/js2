@@ -175,7 +175,7 @@ describe("#7352 — what PR A leaves out refuses or aborts", () => {
       "dyn.member_get with a computed key",
     ],
     ["Array.from", "var out = String(Array.from);", "Array.from is not reachable on this path yet"],
-    ["Array.prototype deleted", "var out = delete Array.prototype;", "member delete 'prototype' of Array"],
+    ["Array.prototype deleted", "var out = delete Array.prototype;", "Array.prototype is not reachable"],
     [
       "Array.isArray written on the global",
       'Array.isArray = function () { return "f"; }; var out = 1;',
