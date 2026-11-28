@@ -404,6 +404,7 @@ export interface RefusalOwners {
  * (`irOwnedScriptVarHome`), the function declarations read as values, the Annex B block functions and the static
  * function values. Every other answer here reads the whole program. (#7487) `literalFunctionSites`: the program has a
  * literal `Function` site, which makes a value of its source's declaration as a declaration read as a value does.
+ * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  */
 export function programDynamicContracts(
   input: {
@@ -413,11 +414,11 @@ export function programDynamicContracts(
   },
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
-  startupSources: readonly ts.SourceFile[] = sourceFiles,
+  startupSources: readonly ts.SourceFile[],
   {
     literalFunctionSites = false,
     numberFormatOwner,
-  }: { readonly literalFunctionSites?: boolean; readonly numberFormatOwner?: IrSourceId } = {},
+  }: { readonly literalFunctionSites?: boolean; readonly numberFormatOwner: IrSourceId },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
@@ -503,9 +504,7 @@ export function programDynamicContracts(
           objects,
           catches: sourceFiles.some(readsCatchPayload),
           // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
-          ...(numberFormatOwner && {
-            numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
-          }),
+          numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
         },
         owners,
         converts,

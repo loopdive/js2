@@ -187,7 +187,8 @@ export interface LegalizationProgram {
   readonly catches: boolean;
   /**
    * (#7350 B3e) The entry's native radix formatter (`formatter-support.ts`), which Number.prototype.toString calls for a
-   * radix other than 10. A function legalized outside a source program (a unit test) has none.
+   * radix other than 10. Where it is absent such a call refuses with "Number.prototype.toString(radix) outside a source
+   * program" (`number-to-string-radix.ts`).
    */
   readonly numberFormatRadix?: IrFuncRef;
 }

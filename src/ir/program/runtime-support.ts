@@ -7,7 +7,7 @@ import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
-import { numberFormatEntryOf, numberFormatRadixSupportDeclarations } from "./formatter-support.js";
+import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 
@@ -282,6 +282,7 @@ export function irNumberFormatDemandOwners(
   const owners: IrUnitId[] = [];
   const seen = new Set<IrUnitId>();
   const active = new Set<readonly IrInstr[]>();
+  const entryOf = numberFormatEntries(inventory);
   const dense = <T>(items: readonly T[], label: string, visit: (item: T) => void): void => {
     if (!Array.isArray(items)) invalidSupport(`missing ${label}`);
     for (let index = 0; index < items.length; index++) {
@@ -299,7 +300,7 @@ export function irNumberFormatDemandOwners(
       dense(buffer, "executable instructions", (instr) => {
         if (!instr) invalidSupport("missing executable instruction");
         const ref = instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
-        if (ref && numberFormatEntryOf(ref, inventory)) {
+        if (ref && entryOf(ref)) {
           if (instr.kind !== "call") invalidSupport("formatter support requires a direct canonical call");
           demanded = true;
         }

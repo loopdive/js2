@@ -61,22 +61,22 @@ export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
 
-/** The builders a synthesized TypeError is written with. */
-export interface TypeErrorBuilders {
+/** The builders a synthesized realm error (a TypeError or a RangeError) is written with. */
+export interface RealmErrorBuilders {
   readonly carrier: IrType;
   readonly fresh: () => IrValueId;
   readonly text: (value: string, result: IrValueId) => IrInstr;
 }
 
 /** (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each. */
-export type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error";
+type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error";
 
 /**
  * The error `contract` builds, with `message`, as statements that do not complete: the one place the legalization
  * raises one. It is the realm's error, thrown under the program's one exception tag: a source `catch` catches it, and
  * (#7354 M2) a catch that reads it reads the error kind of the dynamic value (`dynamic-value-kinds.ts`).
  */
-export function realmError(b: TypeErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
+function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
   const [text, carried, error] = [b.fresh(), b.fresh(), b.fresh()];
   return [
     b.text(message, text),
@@ -88,7 +88,7 @@ export function realmError(b: TypeErrorBuilders, contract: RealmErrorContract, m
 
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
 export function realmErrorThen(
-  b: TypeErrorBuilders,
+  b: RealmErrorBuilders,
   contract: RealmErrorContract,
   message: string,
   answer: IrInstr,
@@ -97,9 +97,9 @@ export function realmErrorThen(
 }
 
 /** A TypeError with `message` ({@link realmError}). */
-export const typeError = (b: TypeErrorBuilders, message: string): IrInstr[] =>
+export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
   realmError(b, "js.object.create-type-error", message);
 
 /** {@link typeError}, then `answer`. */
-export const typeErrorThen = (b: TypeErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
+export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
   realmErrorThen(b, "js.object.create-type-error", message, answer);

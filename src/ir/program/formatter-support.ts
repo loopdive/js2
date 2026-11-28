@@ -12,11 +12,9 @@ import {
   irNativeAsyncCallableDeclaration,
 } from "../runtime/native-async-callables.js";
 import { freezePreparedIrValue } from "./data.js";
+import { F64, STRING } from "./dynamic-value-types.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "./runtime-abi-identity.js";
 import type { IrFormatterKernelRole, IrNumberFormatRadixSupport, IrRuntimeSupportCallable } from "./runtime-support.js";
-
-const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
-const STRING: IrType = Object.freeze({ kind: "string" });
 
 /** One signature authority shared by the frontend producer and program validation. */
 export function numberFormatRadixSupportDeclarations(sourceId: IrSourceId): {
@@ -86,19 +84,25 @@ export function numberFormatSetupAssociations(inventory: IrUnitInventory) {
   }));
 }
 
+/** The canonical declaration of a formatter entry a call reaches. */
+type NumberFormatEntry = Pick<IrRuntimeSupportCallable, "ref" | "params" | "results">;
+
 /**
  * (#7350 B3e) The formatter entry a primary unit's call of `ref` reaches, if any: the native adapter (ToString), or
- * (Number.prototype.toString with a radix other than 10) the radix body of the entry source's batch. One answer for
- * the demand census and the requirements that authenticate each call; `inventory` names the entry.
+ * (Number.prototype.toString with a radix other than 10) the radix body of the runtime ABI anchor's batch. One answer
+ * for the demand census and the requirements that authenticate each call. A scan of `inventory` asks the one function
+ * returned here, which derives the radix body once, at the first support call it is asked about.
  */
-export function numberFormatEntryOf(
-  ref: IrFuncRef,
-  inventory: IrUnitInventory,
-): Pick<IrRuntimeSupportCallable, "ref" | "params" | "results"> | undefined {
-  const adapter = irNativeAsyncCallableDeclaration(ref);
-  if (adapter?.feature === "async.native.number-to-string") return adapter;
-  if (ref.binding.kind !== "support") return undefined;
-  const entry = inventory.sources.find((source) => source.kind === "entry");
-  const body = entry && numberFormatRadixSupportDeclarations(entry.id).implementation;
-  return body && irCallableBindingKey(body.ref.binding) === irCallableBindingKey(ref.binding) ? body : undefined;
+export function numberFormatEntries(inventory: IrUnitInventory): (ref: IrFuncRef) => NumberFormatEntry | undefined {
+  let radix: { readonly body: NumberFormatEntry; readonly key: string } | undefined;
+  return (ref) => {
+    const adapter = irNativeAsyncCallableDeclaration(ref);
+    if (adapter?.feature === "async.native.number-to-string") return adapter;
+    if (ref.binding.kind !== "support") return undefined;
+    if (radix === undefined) {
+      const body = numberFormatRadixSupportDeclarations(preparedIrRuntimeAbiAnchor(inventory).id).implementation;
+      radix = { body, key: irCallableBindingKey(body.ref.binding) };
+    }
+    return irCallableBindingKey(ref.binding) === radix.key ? radix.body : undefined;
+  };
 }

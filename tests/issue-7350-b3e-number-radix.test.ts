@@ -31,6 +31,15 @@ const SLOW = 300_000;
 const CALLS = "\nvar k = function(){ return 1; }; k();";
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const both = (body: string) => [body, inFunction(body)];
+/** Each row `[name, body, ...rest]` at module level and inside a function. */
+const atBothLevels = <Rest extends unknown[]>(rows: readonly (readonly [string, string, ...Rest])[]) =>
+  rows.flatMap(([name, body, ...rest]) =>
+    both(body).map((program, index): [string, string, ...Rest] => [
+      `${name}${index ? " (function)" : ""}`,
+      program,
+      ...rest,
+    ]),
+  );
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
 /** `expression` caught into `name`: the error's class test, name and message, or "returned". */
 const caught = (name: string, expression: string) =>
@@ -60,6 +69,10 @@ const AGREEING: readonly (readonly [string, string])[] = [
     "var out = new Number(NaN).toString(3) + new Number(Infinity).toString(3) + new Number(-Infinity).toString(36) + new Number(NaN).toString(36);",
   ],
   [
+    "the exact-fraction floors of radix 16 (2^-348) and 32 (2^-448)",
+    "var out = new Number(1.7440603504673385e-105).toString(16) + new Number(1.3758210268297398e-135).toString(32);",
+  ],
+  [
     "power-of-2 fractions in radix 2 and 16, and 2^-48 (3.552713678800501e-15)",
     "var out = new Number(0.5).toString(2) + new Number(-255.5).toString(2) + new Number(-255.5).toString(16) + new Number(3.552713678800501e-15).toString(2);",
   ],
@@ -84,11 +97,7 @@ var out = a + b + seen.v;`,
 ];
 
 describe("#7350 B3e — Number.prototype.toString(radix) agrees with node", () => {
-  it.each(
-    AGREEING.flatMap(([name, body]) =>
-      both(body).map((program, index) => [`${name}${index ? " (function)" : ""}`, program]),
-    ),
-  )("%s", (_name, program) => agrees(program), SLOW);
+  it.each(atBothLevels(AGREEING))("%s", (_name, program) => agrees(program), SLOW);
 });
 
 const ABORT = {
@@ -100,9 +109,10 @@ const ABORTS: readonly (readonly [string, string, string])[] = [
   ["1e-15 in radix 2", "var out = new Number(1e-15).toString(2);", ABORT.fraction],
   ["5e-324 in radix 2", "var out = new Number(5e-324).toString(2);", ABORT.fraction],
   ["0.5 in radix 3", "var out = new Number(0.5).toString(3);", ABORT.fraction],
+  ["2^-349, below the radix-16 floor", "var out = new Number(8.720301752336693e-106).toString(16);", ABORT.fraction],
+  ["2^-449, below the radix-32 floor", "var out = new Number(6.879105134148699e-136).toString(32);", ABORT.fraction],
   ["1e21 in radix 16", "var out = new Number(1e21).toString(16);", ABORT.integer],
   ['the string "16"', 'var out = new Number(255).toString("16");', ABORT.nonConstant],
-  ["a variable radix", "var r = 16; var out = new Number(255).toString(r);", ABORT.nonConstant],
   [
     "a valueOf radix on a Number receiver (not called)",
     'var seen = { v: "" }; var r = {}; r.valueOf = function () { seen.v = "v"; return 2; }; var out = new Number(3).toString(r) + seen.v;',
@@ -115,16 +125,22 @@ const ABORTS: readonly (readonly [string, string, string])[] = [
   ],
 ];
 
+/** A script `var` radix: a global, not known at compile time. Inside a function the same `var` is a constant. */
+const VARIABLE_RADIX = "var r = 16; var out = new Number(255).toString(r);";
+
 describe("#7350 B3e — named run-time aborts", () => {
-  it.each(ABORTS)(
+  it.each([...atBothLevels(ABORTS), ["a variable radix", VARIABLE_RADIX, ABORT.nonConstant] as const])(
     "%s",
     (_name, body, reason) => abortsAtRunTime(body + CALLS, runnerOptions(), reason, freshRealmOut),
     SLOW,
   );
-  it.each([
-    ["0.5 in radix 2", "var out = new Number(0.5).toString(2);"],
-    ["2^53 - 1 in radix 16", "var out = new Number(9007199254740991).toString(16);"],
-  ])("the twin agrees: %s", (_name, body) => agrees(body), SLOW);
+  it.each(
+    atBothLevels([
+      ["0.5 in radix 2", "var out = new Number(0.5).toString(2);"],
+      ["2^53 - 1 in radix 16", "var out = new Number(9007199254740991).toString(16);"],
+    ]),
+  )("the twin agrees: %s", (_name, body) => agrees(body), SLOW);
+  it("a function's variable radix is its constant", () => agrees(inFunction(VARIABLE_RADIX)), SLOW);
 });
 
 describe("#7350 B3e — typed-number receivers still refuse (out of scope)", () => {
@@ -143,28 +159,50 @@ async function wat(source: string): Promise<string> {
   return result.wat!;
 }
 
+/** The function `name` of `text`, up to the next function. */
+function funcOf(text: string, name: string): string {
+  const start = text.indexOf(`(func ${name} `);
+  expect(start).toBeGreaterThanOrEqual(0);
+  return text.slice(start, text.indexOf("\n  (func", start + 1));
+}
+
+/** The native string literal global `index` of `text` holds: the code units its array is built from. */
+function literalGlobal(text: string, index: number): string {
+  const global = text.split("\n").filter((line) => /^\s*\(global /.test(line))[index] ?? "";
+  const [, operands = "", length = "0"] = /((?:i32\.const -?\d+ )+)array\.new_fixed \d+ (\d+)/.exec(global) ?? [];
+  const units = operands
+    .trim()
+    .split(/\s*i32\.const\s*/)
+    .filter(Boolean)
+    .map(Number);
+  return String.fromCharCode(...units.slice(units.length - Number(length)));
+}
+
 describe("#7350 B3e — the RangeError on demand", () => {
-  it(
-    "a program that raises none has no RangeError constructor and no RangeError name",
-    async () => expect(await wat("var out = new Number(255).toString(16);")).not.toContain("RangeError"),
+  it.each(both("var out = new Number(255).toString(16);"))(
+    "a program that raises none has no RangeError constructor and no RangeError name: %s",
+    async (source) => expect(await wat(source)).not.toContain("RangeError"),
     SLOW,
   );
-  it(
-    "without the Error family it is the substrate's $Error_struct, and the host sees it thrown",
-    async () => {
-      const source = "new Number(255).toString(37);";
+  it.each(["new Number(255).toString(37);", "function run() { new Number(255).toString(37); }\nrun();"])(
+    "without the Error family it is the substrate's $Error_struct, tagged RangeError and named, and the host sees it thrown: %s",
+    async (source) => {
       expect(() => runInNewContext(source + CALLS, {})).toThrow(/radix/);
       const text = await wat(source);
-      expect(text).toContain("$__new_RangeError");
       expect(text).not.toContain("%RangeError%");
+      // The builtin RangeError tag (NATIVE_ERROR_TAGS), and the "RangeError" literal as the error's name.
+      const body = funcOf(text, "$__new_RangeError");
+      expect(body).toContain("i32.const -12");
+      const name = /global\.get (\d+)/.exec(body);
+      expect(name && literalGlobal(text, Number(name[1]))).toBe("RangeError");
       expect(await runPrepared(source + CALLS, runnerOptions())).toBe("threw");
     },
     SLOW,
   );
-  it(
-    "with the family held it is a %RangeError.prototype% object",
-    async () => {
-      const text = await wat("var out; try { new Number(255).toString(37); } catch (e) { out = e.name; }");
+  it.each(both("var out; try { new Number(255).toString(37); } catch (e) { out = e.name; }"))(
+    "with the family held it is a %RangeError.prototype% object: %s",
+    async (source) => {
+      const text = await wat(source);
       expect(text).toContain("$__new_RangeError");
       expect(text).toContain("%RangeError.prototype%");
     },

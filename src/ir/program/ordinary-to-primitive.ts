@@ -17,7 +17,7 @@
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { realmCall, typeError, type TypeErrorBuilders } from "./dynamic-realm-calls.js";
+import { realmCall, typeError, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 
@@ -37,7 +37,7 @@ export interface ToPrimitiveAnswer {
 }
 
 /** The builders OrdinaryToPrimitive is written with. */
-export interface ToPrimitiveBuilders extends TypeErrorBuilders {
+export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly branch: (
     cond: IrValueId,
     then: (result: IrValueId) => IrInstr[],

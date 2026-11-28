@@ -12,22 +12,19 @@
  * digits that read back, which the body does not. Each such value is a named abort. NaN and ±Infinity are the body's.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
-import { boxedOperandOf } from "./dynamic-member-access.js";
+import { constantOperandOf } from "./dynamic-member-access.js";
 import { realmErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
 /** A call's radix argument: the ToNumber of a constant (`undefined` read as 10), or a value known only at run time. */
 export type RadixArgument = number | "non-constant";
 
-const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
-const STRING: IrType = Object.freeze({ kind: "string" });
 const MAX_SAFE_INTEGER = 2 ** 53 - 1;
 const RANGE_MESSAGE = "toString() radix argument must be between 2 and 36";
 const NON_CONSTANT = "Number.prototype.toString with a non-constant radix";
@@ -56,16 +53,14 @@ function constantNumber(
 
 /** The radix argument `value` (a carrier value, through its coercion). */
 export function radixArgument(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): RadixArgument {
-  const coercion = definitions.get(value);
-  const boxed = coercion?.kind === "coerce.to_externref" ? coercion.value : value;
-  if (definitions.get(boxed)?.kind === "dyn.undefined") return 10;
-  return constantNumber(definitions, boxedOperandOf(definitions, boxed)) ?? "non-constant";
+  const constant = constantOperandOf(definitions, value);
+  if (constant?.kind === "dyn.undefined") return 10;
+  return constantNumber(definitions, constant) ?? "non-constant";
 }
 
 /** The smallest magnitude whose fraction the radix body prints exactly in `radix`, where `radix` is a power of 2. */
 function exactFractionFloor(radix: number): number | undefined {
-  const bits = Math.log2(radix);
-  return Number.isInteger(bits) ? 2 ** (52 - 100 * bits) : undefined;
+  return (radix & (radix - 1)) === 0 ? 2 ** (52 - 100 * (31 - Math.clz32(radix))) : undefined;
 }
 
 /**

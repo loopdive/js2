@@ -132,6 +132,12 @@ const readsPrototypeMethod = (use: Use): boolean =>
   (use.feature === "js.object.get" &&
     (NATIVE_OBJECT_PROTOTYPE_METHODS as readonly (string | undefined)[]).includes(use.constantKey));
 /** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
+/**
+ * (#7350 B3e) Whether the program raises a RangeError (`js.object.create-range-error`): only then does the realm
+ * reserve its constructor and, where the Error family is held, pin %RangeError%.
+ */
+export const raisesRangeError = (uses: readonly Use[]): boolean =>
+  uses.some((use) => use.feature === "js.object.create-range-error");
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
 const CHAIN_FEATURES: ReadonlySet<string> = new Set(["js.object.get", "js.object.set", "js.object.has"]);
 const readsRestrictedFunctionKey = (use: Use): boolean =>
@@ -205,7 +211,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     implied: bindsCaughtValue,
     // (#7350 B3e) A RangeError the legalization raises is the family's where it is held, and pins its constructor
     // (its prototype is `heldWith` it); it never makes the family held.
-    pinned: (uses) => (uses.some((use) => use.feature === "js.object.create-range-error") ? ["%RangeError%"] : []),
+    pinned: (uses) => (raisesRangeError(uses) ? ["%RangeError%"] : []),
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
   // (#7561) each prototype and method as pinned.

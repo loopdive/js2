@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ts } from "../src/ts-api.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { programDynamicContracts } from "../src/ir/source-dynamic-contracts.js";
+import { createIrSourceId } from "../src/ir/identity.js";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
@@ -248,6 +249,8 @@ describe("#7354 Fa — the closure contracts", () => {
       { checker: program.getTypeChecker(), policy },
       files,
       new AllocSiteRegistry(),
+      files,
+      { numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: names[0]! }) },
     );
     const declarations: ts.VariableDeclaration[] = [];
     const visit = (node: ts.Node): void => {

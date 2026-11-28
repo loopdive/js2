@@ -192,6 +192,7 @@ type Row =
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
+      /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
 /** The contracts the realm serves. A new realm-served contract is one row. */
@@ -422,9 +423,16 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row: Row = ROWS[feature];
   return "body" in row ? row : undefined;
 };
-/** (#7354 O1) The realm string literals the served contracts' bodies read. */
+/** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
-  return [...new Set(features.filter(isServed).flatMap((feature) => (ROWS[feature] as Row).literals ?? []))];
+  return [
+    ...new Set(
+      features.filter(isServed).flatMap((feature) => {
+        const row: Row = ROWS[feature];
+        return row.literals ?? [];
+      }),
+    ),
+  ];
 }
 /** The function serving one called contract, under the key its call rows bind. */
 export interface NativeSourceObjectFunction {

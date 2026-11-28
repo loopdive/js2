@@ -27,11 +27,11 @@ import {
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
-import { realmCall, realmConstructorOf, typeErrorThen, type TypeErrorBuilders } from "./dynamic-realm-calls.js";
+import { realmCall, realmConstructorOf, typeErrorThen, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 
 /** The legalization builders a member access is written with. */
-export interface MemberAccessBuilders extends TypeErrorBuilders {
+export interface MemberAccessBuilders extends RealmErrorBuilders {
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -110,10 +110,21 @@ interface Access {
   readonly primitive: (kind: CarrierKind, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
 }
 
+/**
+ * (#7350 B3e) The constant a call argument `value` carries, through its coercion: the definition a once-boxed
+ * constant boxes, or the `undefined` carrier itself.
+ */
+export function constantOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): IrInstr | undefined {
+  const coercion = definitions.get(value);
+  const carrier = coercion?.kind === "coerce.to_externref" ? coercion.value : value;
+  const definition = definitions.get(carrier);
+  return definition?.kind === "dyn.undefined" ? definition : boxedOperandOf(definitions, carrier);
+}
+
 /** (#7561) The string a constant call argument holds: a once-boxed constant, or its carrier. */
 export function constantArgumentOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): string | undefined {
-  const definition = definitions.get(value);
-  return constantKeyOf(definitions, definition?.kind === "coerce.to_externref" ? definition.value : value);
+  const text = constantOperandOf(definitions, value);
+  return text?.kind === "string.const" ? text.value : undefined;
 }
 
 /** The string a once-boxed constant `key` holds, if it is one. */
@@ -123,7 +134,7 @@ export function constantKeyOf(definitions: ReadonlyMap<IrValueId, IrInstr>, key:
 }
 
 /** (#7350 B3e) The definition of the value the box `value` boxes, if `value` is a box. */
-export function boxedOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): IrInstr | undefined {
+function boxedOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): IrInstr | undefined {
   const box = definitions.get(value);
   return box?.kind === "box" ? definitions.get(box.value) : undefined;
 }
