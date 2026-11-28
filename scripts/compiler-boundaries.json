@@ -17476,6 +17476,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-function-methods.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/realm-static-call.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

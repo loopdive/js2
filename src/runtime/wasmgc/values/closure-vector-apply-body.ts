@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { ArgumentVectorLayout } from "./argument-vector-bodies.js";
 import type { ClosureInvocationLayout } from "./closure-invocation-types.js";
 import { buildClosureFuncrefExtraction, buildClosureMethodCallBody } from "./closure-invocation-bodies.js";
 import { buildClosureMethodArgument } from "./closure-argument-bodies.js";
@@ -71,6 +72,14 @@ function argumentState(
 }
 
 /**
+ * The vector an apply reads its arguments from: the issued vector carrier (a typed parameter), or (#7560) the built-in
+ * caller's argument vector (an externref `$ObjVec`), which a built-in callee is handed back with.
+ */
+export type ClosureVectorApplyInput =
+  | { readonly kind: "typed"; readonly vectorTypeIdx: number; readonly arrayTypeIdx: number }
+  | { readonly kind: "arguments"; readonly vector: ArgumentVectorLayout };
+
+/**
  * Internal apply on the issued argument-vector carrier, not a generic JavaScript
  * array-like implementation. The typed third parameter certifies this boundary;
  * generic length/index access remains the property owner's separate obligation.
@@ -80,8 +89,16 @@ export function buildNativeClosureVectorApplyDefinition(
   entries: readonly NativeClosureMethodEntry[],
   state: ClosureInvocationState,
   failure: ClosureInvocationFailure,
-  input: { readonly vectorTypeIdx: number; readonly arrayTypeIdx: number },
+  input: ClosureVectorApplyInput,
 ): { readonly locals: LocalDef[]; readonly body: Instr[] } {
+  const [vectorTypeIdx, arrayTypeIdx] =
+    input.kind === "typed"
+      ? [input.vectorTypeIdx, input.arrayTypeIdx]
+      : [input.vector.objVecTypeIdx, input.vector.objVecArrTypeIdx];
+  const vector: Instr[] =
+    input.kind === "typed"
+      ? [{ op: "local.get", index: 2 }]
+      : [{ op: "local.get", index: 2 }, { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: vectorTypeIdx }];
   const anyLocal = 3,
     funcLocal = 4,
     length = 5,
@@ -91,7 +108,17 @@ export function buildNativeClosureVectorApplyDefinition(
   const argumentBase = 12;
   const maxArguments = Math.max(0, ...entries.map((entry) => entry.params.length));
   const argumentLocals = Array.from({ length: maxArguments }, (_, index) => argumentBase + index);
-  let dispatch = buildClosureInvocationFailure(failure, 0);
+  let dispatch = buildClosureInvocationFailure(
+    failure,
+    0,
+    input.kind === "arguments"
+      ? {
+          receiver: [{ op: "local.get", index: 1 }],
+          vector: [{ op: "local.get", index: 2 }],
+          undefinedGlobal: state.undefinedGlobal,
+        }
+      : undefined,
+  );
   for (const entry of [...entries].reverse()) {
     const args = entry.params.flatMap((type, index) =>
       buildClosureMethodArgument(argumentLocals[index]!, index, type, state.argc, entry.arguments),
@@ -100,7 +127,7 @@ export function buildNativeClosureVectorApplyDefinition(
       entry,
       anyLocal,
       funcLocal,
-      argumentState(entry.closureArity, state, length, data, input.arrayTypeIdx, extras),
+      argumentState(entry.closureArity, state, length, data, arrayTypeIdx, extras),
       args,
     );
     call.push(...buildClosureResultBody(entry.result));
@@ -120,7 +147,7 @@ export function buildNativeClosureVectorApplyDefinition(
         { op: "local.get", index: data },
         { op: "ref.as_non_null" },
         { op: "i32.const", value: index },
-        { op: "array.get", typeIdx: input.arrayTypeIdx },
+        { op: "array.get", typeIdx: arrayTypeIdx },
       ],
       else: [{ op: "global.get", index: state.undefinedGlobal }, { op: "extern.convert_any" }],
     },
@@ -131,7 +158,7 @@ export function buildNativeClosureVectorApplyDefinition(
       { name: "__callee", type: { kind: "anyref" } },
       { name: "__funcref", type: { kind: "funcref" } },
       { name: "__length", type: { kind: "i32" } },
-      { name: "__data", type: { kind: "ref_null", typeIdx: input.arrayTypeIdx } },
+      { name: "__data", type: { kind: "ref_null", typeIdx: arrayTypeIdx } },
       { name: "__extras", type: { kind: "ref_null", typeIdx: state.extrasArrTypeIdx } },
       { name: "__previous_this", type: { kind: "externref" } },
       { name: "__previous_argc", type: { kind: "i32" } },
@@ -144,7 +171,7 @@ export function buildNativeClosureVectorApplyDefinition(
         ? [{ op: "local.get", index: 1 } as Instr]
         : buildInstallableClosureReceiver(1, state.anyValueTypeIdx)),
       { op: "global.set", index: state.currentThis },
-      { op: "local.get", index: 2 },
+      ...structuredClone(vector),
       { op: "ref.is_null" },
       {
         op: "if",
@@ -154,13 +181,13 @@ export function buildNativeClosureVectorApplyDefinition(
           { op: "local.set", index: length },
         ],
         else: [
-          { op: "local.get", index: 2 },
+          ...structuredClone(vector),
           { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: input.vectorTypeIdx, fieldIdx: 0 },
+          { op: "struct.get", typeIdx: vectorTypeIdx, fieldIdx: 0 },
           { op: "local.set", index: length },
-          { op: "local.get", index: 2 },
+          ...structuredClone(vector),
           { op: "ref.as_non_null" },
-          { op: "struct.get", typeIdx: input.vectorTypeIdx, fieldIdx: 1 },
+          { op: "struct.get", typeIdx: vectorTypeIdx, fieldIdx: 1 },
           { op: "local.set", index: data },
         ],
       },

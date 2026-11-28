@@ -7,6 +7,7 @@ import {
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
+  SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
   realmMethodId,
   type NativeRealmIntrinsic,
@@ -127,13 +128,17 @@ const intrinsicOf = (use: Use): string | undefined =>
   use.feature === "js.object.intrinsic" && use.selector !== undefined
     ? NATIVE_VALUE_INTRINSICS[use.selector]
     : undefined;
-/** (#7354 P1, #7557) Each prototype's methods held by name (`NATIVE_PROTOTYPE_METHODS`): their names and catalog ids. */
-const PROTOTYPE_METHODS = Object.entries(NATIVE_PROTOTYPE_METHODS).map(([parent, names]) => ({
-  names: names as readonly string[],
-  ids: names.map((name) => realmMethodId(parent, name)),
-}));
 /**
- * (#7354 P1, #7557) The prototype methods the realm holds: a prototype's all where some use names one of them, by a
+ * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
+ * together, by name and catalog id: a prototype's all, or (#7560) each alone (`SINGLY_HELD_PROTOTYPE_METHODS`).
+ */
+const PROTOTYPE_METHODS = Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
+  (SINGLY_HELD_PROTOTYPE_METHODS.has(parent) ? names.map((name) => [name]) : [names]).map(
+    (group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) }),
+  ),
+);
+/**
+ * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
  * constant key or as the method itself, since no other read can reach one.
  */
 const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>

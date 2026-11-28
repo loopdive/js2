@@ -170,12 +170,17 @@ export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHOD
 /**
  * (#7354 P1, #7557) The prototype methods a realm holds by name, by the prototype that holds them: where a key of the
  * program names one, the realm holds that prototype's all (`native-realm-requirements.ts`). Object.prototype's P1
- * methods and Function.prototype's `call`.
+ * methods and Function.prototype's `call`, (#7560) `apply` and `bind`.
  */
 export const NATIVE_PROTOTYPE_METHODS = Object.freeze({
   "Object.prototype": NATIVE_OBJECT_PROTOTYPE_METHODS,
-  "Function.prototype": Object.freeze(["call"] as const),
+  "Function.prototype": Object.freeze(["call", "apply", "bind"] as const),
 });
+/**
+ * (#7560) The prototypes of {@link NATIVE_PROTOTYPE_METHODS} whose methods a realm holds one by one, each where a key
+ * names it: a program that only calls holds `call` alone.
+ */
+export const SINGLY_HELD_PROTOTYPE_METHODS: ReadonlySet<string> = new Set(["Function.prototype"]);
 /**
  * (#7574) The Object.prototype methods a realm holds with `Object` (§20.1.3.5-7), each as its own row; the Prepared
  * path answers a call of one by identity (`dynamic-builtin-methods.ts`).

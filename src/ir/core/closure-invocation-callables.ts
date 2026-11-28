@@ -15,6 +15,19 @@ export const IR_CLOSURE_RECEIVER = "js.closure.receiver";
 export const IR_CLOSURE_INSTALL_BUILTIN_CALLER = "js.closure.install-builtin-caller";
 export const IR_CLOSURE_ARGUMENT = "js.closure.argument";
 export const IR_CLOSURE_ARGUMENT_COUNT = "js.closure.argument-count";
+/**
+ * (#7560) What the caller's rungs for `call`, `apply`, `bind` and a bound function are written with:
+ * Call(callee, this, vector) over an argument vector (a built-in callee comes back to the caller); a new vector of a
+ * vector's elements from an index, followed by another's (null: none); a bound function of a target and its record
+ * `[target, boundThis, ...boundArgs]`; a bound function's record (null for any other value); and
+ * CreateListFromArrayLike's list of `count` elements of an object, each read by the caller itself (called with a null
+ * callee, the object as `this` and the index).
+ */
+export const IR_CLOSURE_APPLY_ARGUMENTS = "js.closure.apply-arguments";
+export const IR_CLOSURE_ARGUMENTS = "js.closure.arguments";
+export const IR_CLOSURE_BIND = "js.closure.bind";
+export const IR_CLOSURE_BOUND = "js.closure.bound";
+export const IR_CLOSURE_ARGUMENT_LIST = "js.closure.argument-list";
 const NAMED_KINDS = {
   [IR_CLOSURE_VECTOR_APPLY]: "apply-vector",
   [IR_CLOSURE_UNDEFINED]: "undefined",
@@ -22,6 +35,11 @@ const NAMED_KINDS = {
   [IR_CLOSURE_INSTALL_BUILTIN_CALLER]: "install-builtin-caller",
   [IR_CLOSURE_ARGUMENT]: "argument",
   [IR_CLOSURE_ARGUMENT_COUNT]: "argument-count",
+  [IR_CLOSURE_APPLY_ARGUMENTS]: "apply-arguments",
+  [IR_CLOSURE_ARGUMENTS]: "arguments",
+  [IR_CLOSURE_BIND]: "bind",
+  [IR_CLOSURE_BOUND]: "bound",
+  [IR_CLOSURE_ARGUMENT_LIST]: "argument-list",
 } as const;
 export type ClosureInvocationKind = "method" | (typeof NAMED_KINDS)[keyof typeof NAMED_KINDS];
 export function irClosureMethodReference(arity: number) {

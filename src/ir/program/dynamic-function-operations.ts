@@ -22,7 +22,13 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { ERROR_ID, FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, heldNonConstructors, identityTest } from "./dynamic-builtin-methods.js";
+import {
+  bindsFunctions,
+  boundFunctionTest,
+  builtinMethodChain,
+  heldNonConstructors,
+  identityTest,
+} from "./dynamic-builtin-methods.js";
 import { BOOLEAN } from "./dynamic-value-types.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
@@ -158,8 +164,12 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
       b.branch(test, construct, notConstructor, r, CARRIER),
     ];
   };
-  // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]].
-  const methods = heldNonConstructors(b.program).map((id) => () => identityTest(b, instr, id, callee, notConstructor));
+  // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
+  // its target's (§10.4.1.2), which the dispatcher's call of it is not: the run-time abort.
+  const methods = [
+    ...(bindsFunctions(b.program) ? [() => boundFunctionTest(b, callee, () => builtin)] : []),
+    ...heldNonConstructors(b.program).map((id) => () => identityTest(b, instr, id, callee, notConstructor)),
+  ];
   return [
     ...isFunction.instrs,
     b.branch(
@@ -207,12 +217,17 @@ export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
     ];
     return [...objectValue.instrs, b.branch(objectValue.cond, ordinary, (s) => [unread(s)], r, BOOLEAN)];
   };
+  // (#7560) A bound function's [[HasInstance]] is its target's (§7.3.21 step 2), which this walk does not follow: the
+  // run-time abort, which ends the program before the arm's own (unread) answer.
+  const bound = bindsFunctions(b.program)
+    ? [() => boundFunctionTest(b, target, () => (r) => [...b.abort(instr, b.fresh()), unread(r)])]
+    : [];
   const callable = holds(b, instr, target, ["function"]);
   return [
     ...callable.instrs,
     b.branch(
       callable.cond,
-      hasInstance,
+      builtinMethodChain(b, bound, hasInstance, BOOLEAN),
       throwing(b, "Right-hand side of 'instanceof' is not callable", unread),
       result,
       BOOLEAN,

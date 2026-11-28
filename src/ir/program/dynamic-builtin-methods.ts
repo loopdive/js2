@@ -11,9 +11,10 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
+import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ERROR_TO_STRING_ID,
-  FUNCTION_CALL_ID,
   FUNCTION_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_UNHELD_KEYS,
   IS_ARRAY_ID,
@@ -25,7 +26,9 @@ import {
   isArrayIndexKey,
   objectPrototypeMethodId,
   objectStaticId,
+  functionPrototypeMethodId,
   wrapperMethodId,
+  type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -202,9 +205,45 @@ export function conversionMethodTests(
   ];
 }
 
-/** (#7557) Whether `callee` is the realm's `Function.prototype.call` (§20.2.3.3), answering `answer`. */
-export const realmCallTest = (b: ChainBuilders, instr: IrInstr, callee: IrValueId, answer: Arm): BuiltinMethodTest =>
-  identityTest(b, instr, FUNCTION_CALL_ID, callee, answer);
+/**
+ * (#7560) Whether `value` is a bound function (§10.4.1), answering `answer` over its record
+ * `[target, boundThis, ...boundArgs]` (`js.closure.bound`, null for any other value). Only a program that spells
+ * `bind` can hold one ({@link bindsFunctions}).
+ */
+export function boundFunctionTest(
+  b: ChainBuilders,
+  value: IrValueId,
+  answer: (record: IrValueId) => Arm,
+): BuiltinMethodTest {
+  const [record, unbound, cond] = [b.fresh(), b.fresh(), b.fresh()];
+  return {
+    instrs: [
+      {
+        kind: "call",
+        target: irIntrinsicFuncRef(IR_CLOSURE_BOUND),
+        args: [value],
+        result: record,
+        resultType: CARRIER,
+      },
+      { kind: "unary", op: "ref.is_null", rand: record, result: unbound, resultType: BOOLEAN },
+      { kind: "unary", op: "i32.eqz", rand: unbound, result: cond, resultType: BOOLEAN },
+    ],
+    cond,
+    answer: answer(record),
+  };
+}
+/** (#7560) Whether a value of the program may be a bound function: the source spells `bind`. */
+export const bindsFunctions = (program: LegalizationProgram): boolean =>
+  program.objects.prototypeMethodNames.has("bind");
+
+/** (#7557, #7560) Whether `callee` is the realm's `Function.prototype.<name>` (§20.2.3), answering `answer`. */
+export const functionMethodTest = (
+  b: ChainBuilders,
+  instr: IrInstr,
+  name: FunctionPrototypeMethod,
+  callee: IrValueId,
+  answer: Arm,
+): BuiltinMethodTest => identityTest(b, instr, functionPrototypeMethodId(name), callee, answer);
 
 /**
  * (#7557) `answer` where the `call` that `holder` holds is the realm's (§20.2.3.3, read through [[Get]]: an own `call`
@@ -212,7 +251,7 @@ export const realmCallTest = (b: ChainBuilders, instr: IrInstr, callee: IrValueI
  */
 function throughRealmCall(b: ChainBuilders, instr: IrInstr, holder: IrValueId, answer: Arm): Arm {
   const [text, key, callee] = [b.fresh(), b.fresh(), b.fresh()];
-  const realms = () => realmCallTest(b, instr, callee, answer);
+  const realms = () => functionMethodTest(b, instr, "call", callee, answer);
   return (r) => [
     b.text("call", text),
     carried(text, key),
