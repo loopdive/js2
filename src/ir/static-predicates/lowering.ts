@@ -25,7 +25,7 @@ import type { IrFunctionBuilder } from "../builder.js";
 import { irBool } from "../boolean-brand.js";
 import { irVal, type IrType, type IrValueId } from "../nodes.js";
 import { demoteToLegacy } from "../outcomes.js";
-import { isUndefinedCompareOperand, type OperandFamily } from "../analysis/operand-admissibility.js";
+import { nullishLiteralFamily, type OperandFamily } from "../analysis/operand-admissibility.js";
 import { ts } from "../../ts-api.js";
 
 type IrStaticPredicateTest = "nan" | "finite" | "integer" | "safe-integer" | "same-value" | "array";
@@ -56,17 +56,6 @@ export function staticPredicatePlan(
   if (callee.questionDotToken !== undefined || call.questionDotToken !== undefined) return undefined;
   const plan = IR_STATIC_PREDICATE_TABLE[`${callee.expression.text}.${callee.name.text}`];
   return plan !== undefined && isAmbientNamespace(callee.expression) ? plan : undefined;
-}
-
-/** The family of an operand with no effects and no IR value — `null`, the global `undefined`, `void 0` — else undefined. */
-export function staticPredicateLiteralFamily(
-  operand: ts.Expression,
-  isGlobalUndefined: (operand: ts.Expression) => boolean,
-): "nullish" | "undefined" | undefined {
-  let candidate = operand;
-  while (ts.isParenthesizedExpression(candidate)) candidate = candidate.expression;
-  if (candidate.kind === ts.SyntaxKind.NullKeyword) return "nullish";
-  return isUndefinedCompareOperand(candidate, (_, id) => !isGlobalUndefined(id)) ? "undefined" : undefined;
 }
 
 export interface IrStaticPredicateHost {
@@ -102,7 +91,7 @@ export function lowerStaticPredicateCall(
     const literal =
       argument === undefined
         ? "undefined"
-        : staticPredicateLiteralFamily(argument, (operand) => host.isUnshadowedGlobal(operand, "undefined"));
+        : nullishLiteralFamily(argument, (operand) => host.isUnshadowedGlobal(operand, "undefined"));
     operands.push(literal !== undefined ? { family: literal } : lowerOperand(argument!, host));
   }
   const b = host.builder;

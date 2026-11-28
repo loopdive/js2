@@ -76,6 +76,7 @@ import { isLogicalAssignmentFunctionTarget } from "./logical-assignment-name-tar
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
+  disjointPrimitiveEquality,
   numericReaderOperandsBoxed,
   booleanReadAsNumber,
   compoundRhsReadsToNumber,
@@ -93,6 +94,7 @@ import {
   isUndefinedCompareOperand,
   isGlobalUndefinedIdentifier,
   nullComparedOperand,
+  planNullishEquality,
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
@@ -15128,24 +15130,17 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   const lt = typeOfValue(lhs, cx);
   const rt = typeOfValue(rhs, cx);
 
-  // #2949 S5.2 — dynamic equality: `===`/`!==`/`==`/`!=` where either operand
-  // is a boxed-any carrier. The concrete operand is boxed into the carrier
-  // (refining the box tag from a literal's kind where known), the dyn operand
-  // is left as-is, and `dyn.eq` lowers through the CANONICAL
-  // `__any_strict_eq`/`__any_eq` helpers (D4). Must precede the string-operand
-  // path below (a `dyn === "s"` mixes dynamic + string). The payload-less
-  // STRICT `dyn === null`/`dyn === undefined` cases were already handled by
-  // `tryFoldNullCompare`/`tryLowerUndefinedCompare`'s dynamic arms (cheaper
-  // exact `tag.test`), so they never reach here. A fresh wrapper operand
-  // arrives here as the carrier of its ToPrimitive (`lowerBinaryOperands`).
-  // (#7144) Which operand families each operator lowers is
-  // `binaryOperandsAdmissible` — the same predicate the selector consults
-  // before it claims; the arms below are its producers.
-  const operandsAdmissible = binaryOperandsAdmissible(
-    op,
-    irOperandFamily(lt, expr.left),
-    irOperandFamily(rt, expr.right),
-  );
+  // Both operands have been evaluated before IsStrictlyEqual compares their types.
+  const leftFamily = irOperandFamily(lt, expr.left);
+  const rightFamily = irOperandFamily(rt, expr.right);
+  if (
+    cx.unselected &&
+    cx.resolver?.dynamicCarrierIsExternref?.() &&
+    disjointPrimitiveEquality(op, leftFamily, rightFamily)
+  ) {
+    return cx.builder.emitConst({ kind: "bool", value: op === ts.SyntaxKind.ExclamationEqualsEqualsToken }, IR_BOOL);
+  }
+  const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
   if ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) {
     if (isBigIntUnsafeDynamicOperator(op)) refuseBigIntDynamicOperand(cx, expr.left, expr.right);
     const dynEq = tryLowerDynamicEq(expr, op, lhs, rhs, lt, rt, cx);
@@ -15376,8 +15371,8 @@ function lowerBinaryOperands(
       const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
       if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
-    if (op === ts.SyntaxKind.PlusToken && isPreparedObjectLiteral(operand, cx))
-      return lowerCarrierOperand(operand, "ordinary object addition", cx);
+    if ((op === ts.SyntaxKind.PlusToken || isStrictEqualityOperator(op)) && isPreparedObjectLiteral(operand, cx))
+      return lowerCarrierOperand(operand, "ordinary object operand", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
   const lhs = lower(expr.left, additiveProofs?.[1]);
@@ -15824,14 +15819,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const isStrictEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken;
   const isStrictNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
   if (!isStrictEq && !isStrictNeq) return null;
-  const isShadowed = (name: string): boolean => cx.scope.has(name);
+  const isShadowed = (name: string, id: ts.Identifier): boolean => !isUnshadowedGlobalExpression(id, name, cx);
   const leftU = isUndefinedCompareOperand(expr.left, isShadowed);
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
-  if (leftU && rightU) {
-    // `undefined === undefined` → true / `!==` → false.
-    return cx.builder.emitConst({ kind: "bool", value: isStrictEq }, IR_BOOL);
-  }
   const other = leftU ? expr.right : expr.left;
   // A typed array index has a non-undefined TypeScript element type even when
   // the runtime index is out of bounds. Until the IR carries first-class
@@ -15933,25 +15924,13 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
 function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryFoldNullCompare(expr, op, cx));
-  const isEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
-  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
-  if (!isEq && !isNeq) return null;
-
+  const plan = planNullishEquality(expr, (id) => isUnshadowedGlobalExpression(id, "undefined", cx));
+  if (plan !== undefined) {
+    if (plan.evaluate) lowerExpr(plan.evaluate, cx, IR_F64);
+    return cx.builder.emitConst({ kind: "bool", value: plan.result }, IR_BOOL);
+  }
   const other = nullComparedOperand(expr);
   if (other === null) return null;
-
-  // `null === undefined` is intercepted by the null fold before the strict
-  // undefined lowering gets a chance to recognize the ambient identifier.
-  // Phase 1 has no first-class undefined value to materialize here, so record
-  // the precise representation gap rather than recursing into the identifier
-  // arm and surfacing an "identifier not in scope" invariant.
-  if (ts.isIdentifier(other) && other.text === "undefined" && !cx.scope.has("undefined")) {
-    throw new IrUnsupportedError(
-      "nullish-value-unsupported",
-      "build",
-      `ir/from-ast: null/undefined comparison has no first-class undefined representation (${cx.funcName})`,
-    );
-  }
 
   // Lower the non-null side to learn its IrType AND keep any side effects
   // emitted (the IR DCE pass drops the unused result if the producing
@@ -15968,6 +15947,7 @@ function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Lo
   // can never hold `null` and folds to a constant.
   const family = irOperandFamily(otherType, other);
   if (!nullComparisonFolds(op, family)) return null;
+  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
   if (family === "dynamic") {
     const flag = cx.builder.emitTagTest(v, JS_TAG_IDS.Null);
     return isNeq ? cx.builder.emitUnary("i32.eqz", flag, IR_BOOL) : flag;
