@@ -9,6 +9,7 @@
 import { ts } from "../ts-api.js";
 import type { TypeOracle } from "../checker/oracle.js";
 import { nativeTypeOfDeclaration } from "./native-type-annotations.js";
+import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 
 export function hasExportModifier(node: ts.Node): boolean {
   const modifiers = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
@@ -46,18 +47,6 @@ export function lastFunctionImplementations(statements: readonly ts.Statement[])
     }
   }
   return implementations;
-}
-
-/**
- * (#1282) Is `node` ambient: a `declare` declaration, inside one, or in a `.d.ts`? It names a binding the program
- * does not create.
- */
-export function isAmbientDeclaration(node: ts.Node): boolean {
-  if (node.getSourceFile().isDeclarationFile) return true;
-  for (let current: ts.Node | undefined = node; current; current = current.parent) {
-    if (hasDeclareModifier(current)) return true;
-  }
-  return false;
 }
 
 /**
