@@ -13,6 +13,7 @@ import { sourceWritesPrototype } from "../shared/intrinsic-prototype-writes.js";
 import type { TypeOracle } from "../checker/oracle.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { TYPED_ARRAY_NAMES } from "./index.js";
+import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 
 export function sourceContainsClass(sourceFile: ts.SourceFile): boolean {
   let found = false;
@@ -448,7 +449,7 @@ function walkTopLevelCode(sourceFile: ts.SourceFile, visit: (node: ts.Node) => v
   walk(sourceFile);
 }
 
-/** Script `var` binding names, including declarations nested in top-level control flow. */
+/** Script `var` binding names, including declarations nested in top-level control flow; ambient ones create none. */
 export function recordScriptVarBindingNames(target: Set<string>, sourceFile: ts.SourceFile): void {
   const recordName = (name: ts.BindingName): void => {
     if (ts.isIdentifier(name)) {
@@ -459,7 +460,9 @@ export function recordScriptVarBindingNames(target: Set<string>, sourceFile: ts.
       if (!ts.isOmittedExpression(element)) recordName(element.name);
     }
   };
-  forEachScriptVarDeclaration(sourceFile, (declaration) => recordName(declaration.name));
+  forEachScriptVarDeclaration(sourceFile, (declaration) => {
+    if (!isAmbientDeclaration(declaration)) recordName(declaration.name);
+  });
 }
 
 /** Visit every `var` declaration of the top-level region (never a function or class body), in source order. */
