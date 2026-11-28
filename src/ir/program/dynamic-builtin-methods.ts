@@ -25,6 +25,7 @@ import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { IS_OBJECT, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
+import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 
 /** A built-in method a call may reach: whether the method read is it (`instrs` into `cond`), and its answer. */
 export interface BuiltinMethodTest {
@@ -59,17 +60,18 @@ export function identityTest(
 
 /**
  * The wrappers' method `name` called on `receiver` through `method`, read under that name (read under another name it
- * is no such call: the dispatcher's built-in arm aborts). `radix`: the call passes an argument, which
- * Number.prototype.toString reads as a radix the realm does not format (the run-time abort; String's and Boolean's
- * `toString` ignore it).
+ * is no such call: the dispatcher's built-in arm aborts). `radix`: the call's argument, which (#7350 B3e)
+ * Number.prototype.toString reads as its radix (`number-to-string-radix.ts`; String's and Boolean's `toString` ignore
+ * it).
  */
 function wrapperMethodTest(
   b: BuiltinMethodBuilders,
   instr: IrInstr,
+  program: LegalizationProgram,
   name: "valueOf" | "toString",
   method: IrValueId,
   receiver: IrValueId,
-  radix: boolean,
+  radix: RadixArgument | undefined,
 ): BuiltinMethodTest {
   const [value, absent, cond, primitive] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   b.kinds.learn(primitive, PRIMITIVES);
@@ -80,16 +82,17 @@ function wrapperMethodTest(
   const answer: Arm = (r) =>
     name === "valueOf"
       ? [carried(primitive, r)]
-      : radix
-        ? b.kindChain(
+      : radix === undefined
+        ? text(r)
+        : b.kindChain(
             instr,
             primitive,
             r,
-            (kind, s) => (kind === "number" ? b.abort(instr, "Number.prototype.toString with a radix", s) : text(s)),
+            (kind, s) =>
+              kind === "number" ? numberToStringRadix(b, instr, program, primitive, radix, text)(s) : text(s),
             PRIMITIVES,
             CARRIER,
-          )
-        : text(r);
+          );
   return {
     instrs: [
       ...b.selectorCall("js.object.wrapper-data", [receiver, method], WRAPPER_DATA[name], value),
@@ -173,7 +176,7 @@ export function conversionMethodTests(
   name: string,
   method: IrValueId,
   receiver: IrValueId,
-  radix = false,
+  radix?: RadixArgument,
 ): (() => BuiltinMethodTest)[] {
   const wrappers = program.objects.wrappers.size > 0;
   return [
@@ -181,7 +184,7 @@ export function conversionMethodTests(
       ? [() => identityTest(b, instr, ERROR_TO_STRING_ID, method, errorToString(b, instr, receiver, wrappers))]
       : []),
     ...((name === "valueOf" || name === "toString") && wrappers
-      ? [() => wrapperMethodTest(b, instr, name, method, receiver, radix)]
+      ? [() => wrapperMethodTest(b, instr, program, name, method, receiver, radix)]
       : []),
     ...((name === "valueOf" || name === "toString") && holdsFamily(program, "object")
       ? [() => objectPrototypeMethodTest(b, instr, program, name, method, receiver)]
