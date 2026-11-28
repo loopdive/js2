@@ -1,0 +1,288 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7624 — a block-scoped `let`/`const`/`class`/`function` must be invisible outside its block. Each row is the
+// measured table of plan/issues/7624-block-class-hides-module-let-global.md, run on standalone and gc with
+// `experimentalIR` on and off, and compared with node running the same source.
+//
+// `KNOWN_RED` lists the lanes of each row that still give a wrong answer. They run as `it.fails`, so a lane that
+// starts passing fails the suite until it is taken off the list: each fix commit shrinks the list.
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+import { compile, compileMulti, type CompileOptions, type CompileResult } from "../src/index.js";
+import { buildImports } from "../src/runtime.js";
+
+type Files = string | Record<string, string>;
+interface Row {
+  readonly files: Files;
+  /** Script goal: sloppy function code, so Annex B.3.3 applies. */
+  readonly sloppy?: true;
+}
+
+const dep = `export let g = 2;`;
+const imported = (entry: string): Files => ({ entry, dep });
+const loop2 = "for (let i = 0; i < 2; i++)";
+
+const ROWS: Record<string, Row> = {
+  // B1: `let`/`const`.
+  s_let_before: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; { let g = 5; r = g; } return o * 10 + r; }`,
+  },
+  s_var_before: {
+    files: `var g = 2; export function main(): number { const o = g; let r = 0; { let g = 5; r = g; } return o * 10 + r; }`,
+  },
+  s_write_before: {
+    files: `let g = 2; export function main(): number { g = 3; let r = 0; { let g = 5; r = g; } return g * 10 + r; }`,
+  },
+  sw_case_let_early: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; switch (r) { case 0: let g = 5; r = g; } return o * 10 + r; }`,
+  },
+  sw_case_block_early: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; switch (r) { case 0: { let g = 5; r = g; } } return o * 10 + r; }`,
+  },
+  sw_case_let_after: {
+    files: `let g = 2; export function main(): number { let r = 0; switch (r) { case 0: let g = 5; r = g; } return g * 10 + r; }`,
+  },
+  pd_default: {
+    files: `let g = 2; function m(a: number = g): number { let r = 0; { let g = 5; r = g; } return a * 10 + r; } export function main(): number { return m(); }`,
+  },
+  tdz_inner: {
+    files: `let g = 2; export function main(): number { let r = 0; { try { r = g; } catch (e) { r = 7; } let g = 5; r += g * 0; } return r; }`,
+  },
+  tdz_inner_noouter: {
+    files: `export function main(): number { let r = 0; { try { r = g; } catch (e) { r = 7; } let g = 5; r += g * 0; } return r; }`,
+  },
+  cl_fn_in_block: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; { let g = 5; function k(): number { return g; } r = k(); } return o * 10 + r; }`,
+  },
+  cl_arrow_in_block: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; { let g = 5; const f = (): number => g; r = f(); } return o * 10 + r; }`,
+  },
+  cm_class_method: {
+    files: `let g = 2; class K { m(): number { const o = g; let r = 0; { let g = 5; r = g; } return o * 10 + r; } } export function main(): number { return new K().m(); }`,
+  },
+  iter_outer_read: {
+    files: `let g = 2; export function main(): number { const fs: (() => number)[] = []; const o = g; ${loop2} { let g = i + 4; fs.push((): number => g); } return o * 100 + fs[0]() * 10 + fs[1](); }`,
+  },
+  iter_fn_decl: {
+    files: `let g = 2; export function main(): number { const fs: (() => number)[] = []; const o = g; ${loop2} { let g = i + 4; function k(): number { return g; } fs.push(k); } return o * 100 + fs[0]() * 10 + fs[1](); }`,
+  },
+  iter_no_outer_read: {
+    files: `let g = 2; export function main(): number { const fs: (() => number)[] = []; ${loop2} { let g = i + 4; fs.push((): number => g); } return g * 100 + fs[0]() * 10 + fs[1](); }`,
+  },
+  iter_no_outer: {
+    files: `export function main(): number { const fs: (() => number)[] = []; ${loop2} { let h = i + 4; fs.push((): number => h); } return 200 + fs[0]() * 10 + fs[1](); }`,
+  },
+  fnv_no_outer: {
+    files: `export function main(): number { const fs: (() => number)[] = []; ${loop2} { let h = i + 4; function k(): number { return h; } fs.push(k); } return fs[0]() * 10 + fs[1](); }`,
+  },
+  fnv_outer_after: {
+    files: `let g = 2; export function main(): number { const fs: (() => number)[] = []; ${loop2} { let g = i + 4; function k(): number { return g; } fs.push(k); } return g * 100 + fs[0]() * 10 + fs[1](); }`,
+  },
+  fnv_call_and_value: {
+    files: `export function main(): number { const fs: (() => number)[] = []; let c = 0; ${loop2} { let h = i + 4; function k(): number { return h; } c = c * 10 + k(); fs.push(k); } return c * 100 + fs[0]() * 10 + fs[1](); }`,
+  },
+  fnv_call_mut_value: {
+    files: `export function main(): number { const fs: (() => number)[] = []; let c = 0; ${loop2} { let h = i + 4; function k(): number { return h++; } c = c * 10 + k(); fs.push(k); } return c * 100 + fs[0]() * 10 + fs[1](); }`,
+  },
+  fnv_identity: {
+    files: `export function main(): number { const fs: (() => number)[] = []; ${loop2} { function k(): number { return i; } fs.push(k); } return fs[0] === fs[1] ? 1 : 2; }`,
+  },
+  tdz_iter: {
+    files: `export function main(): number { let c = 0; ${loop2} { try { k(); } catch (e) { c++; } let h = i; function k(): number { return h; } } return c; }`,
+  },
+  tdz_iter_after_ok: {
+    files: `export function main(): number { let c = 0; let s = 0; ${loop2} { try { k(); } catch (e) { c++; } let h = i + 1; s = s * 10 + k(); function k(): number { return h; } } return c * 100 + s; }`,
+  },
+  sib_value: {
+    files: `export function main(): number { let r = 0; { function a(): () => number { return b; } function b(): number { return 1; } r = a()(); } return r; }`,
+  },
+  sib_mutual_loop: {
+    files: `export function main(): number { let s = 0; ${loop2} { const n = i + 2; function ev(x: number): boolean { return x === 0 ? true : od(x - 1); } function od(x: number): boolean { return x === 0 ? false : ev(x - 1); } s = s * 10 + (ev(n) ? 1 : 0) + (od(n) ? 2 : 0); } return s; }`,
+  },
+  sib_mutual_values: {
+    files: `export function main(): number { const fs: (() => number)[] = []; ${loop2} { const n = i + 2; function a(): number { return b() + n; } function b(): number { return n * 10; } fs.push(a); } return fs[0]() * 100 + fs[1](); }`,
+  },
+  m_import_before: {
+    files: imported(
+      `import { g } from "./dep"; export function main(): number { const o = g; let r = 0; { let g = 5; r = g; } return o * 10 + r; }`,
+    ),
+  },
+  m_import_switch: {
+    files: imported(
+      `import { g } from "./dep"; export function main(): number { const o = g; let r = 0; switch (r) { case 0: let g = 5; r = g; } return o * 10 + r; }`,
+    ),
+  },
+  // The gap-2 rows of #7620.
+  gap2_block_after: {
+    files: imported(
+      `import { g } from "./dep"; export function main(): number { let r = 0; { let g = 5; r = g; } return g * 10 + r; }`,
+    ),
+  },
+  gap2_if_const_after: {
+    files: imported(
+      `import { g } from "./dep"; export function main(): number { let r = 0; if (r === 0) { const g = 5; r = g; } return g * 10 + r; }`,
+    ),
+  },
+  gap2_sibling_blocks: {
+    files: imported(
+      `import { g } from "./dep"; export function main(): number { let r = 0; { let g = 5; r = g; } { let g = 6; r = r + g - 6; } return g * 10 + r; }`,
+    ),
+  },
+  gap2_loop_body: {
+    files: imported(
+      `import { g } from "./dep"; export function main(): number { let r = 0; for (let i = 0; i < 1; i++) { let g = 5; r = g; } return g * 10 + r; }`,
+    ),
+  },
+  gap2_read_before_block: {
+    files: imported(
+      `import { g } from "./dep"; export function main(): number { let r = g; { let g = 5; r = r * 10 + g; } return r; }`,
+    ),
+  },
+
+  // B2: block `function`.
+  bf_fn_after: {
+    files: `let g = 2; export function main(): number { let r = 0; { function g(): number { return 5; } r = g(); } return g * 10 + r; }`,
+  },
+  bf_fn_early: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; { function g(): number { return 5; } r = g(); } return o * 10 + r; }`,
+  },
+  bf_ctl_other_name: {
+    files: `let g = 2; export function main(): number { let r = 0; { function h(): number { return 5; } r = h(); } return g * 10 + r; }`,
+  },
+  bf_sloppy_annexb: {
+    files: `var g = 2; export function main(): number { var r = 0; { function g(): number { return 5; } r = g(); } return typeof g === "function" ? 10 + r : r; }`,
+    sloppy: true,
+  },
+  bf_sloppy_annexb_no_outer: {
+    files: `export function main(): number { var r = 0; { function h(): number { return 5; } r = h(); } return typeof h === "function" ? 10 + r : r; }`,
+    sloppy: true,
+  },
+
+  // B3: block `class`.
+  bc_class_after: {
+    files: `let g = 2; export function main(): number { let r = 0; { class g {} r = 5; } return g * 10 + r; }`,
+  },
+  bc_class_early: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; { class g {} r = 5; } return o * 10 + r; }`,
+  },
+  bc_class_used: {
+    files: `let g = 2; export function main(): number { const o = g; let r = 0; { class g { v(): number { return 5; } } r = new g().v(); } return o * 10 + r; }`,
+  },
+  bc_imported_let: {
+    files: imported(
+      `import { g } from "./dep"; export function main(): number { let r = 0; { class g { v(): number { return 5; } } r = new g().v(); } return g * 10 + r; }`,
+    ),
+  },
+  bc_local_let: {
+    files: `export function main(): number { let g = 2; let r = 0; { class g { v(): number { return 5; } } r = new g().v(); } return g * 10 + r; }`,
+  },
+  bc_top_level_and_block: {
+    files: `class g { v(): number { return 7; } } function f(): number { { class g { v(): number { return 5; } } return new g().v(); } } export function main(): number { return new g().v() * 10 + f(); }`,
+  },
+};
+
+const LANES = [
+  ["standalone", { target: "standalone", experimentalIR: true }],
+  ["standalone, IR off", { target: "standalone", experimentalIR: false }],
+  ["gc", { target: "gc", experimentalIR: true }],
+  ["gc, IR off", { target: "gc", experimentalIR: false }],
+] as const satisfies readonly (readonly [string, CompileOptions])[];
+
+type Lane = (typeof LANES)[number][0];
+
+const ALL_LANES: readonly Lane[] = LANES.map(([lane]) => lane);
+const IR_OFF: readonly Lane[] = ["standalone, IR off", "gc, IR off"];
+
+/** The lanes of each row measured wrong on origin/main 330caff2a8 (2026-11-28). */
+const KNOWN_RED: Readonly<Record<string, readonly Lane[]>> = {
+  s_let_before: ALL_LANES,
+  s_var_before: ALL_LANES,
+  s_write_before: ALL_LANES,
+  sw_case_let_early: IR_OFF,
+  sw_case_block_early: IR_OFF,
+  cl_fn_in_block: ALL_LANES,
+  cl_arrow_in_block: ALL_LANES,
+  cm_class_method: ALL_LANES,
+  iter_outer_read: ALL_LANES,
+  iter_fn_decl: ALL_LANES,
+  fnv_no_outer: ALL_LANES,
+  fnv_outer_after: ALL_LANES,
+  fnv_call_and_value: ALL_LANES,
+  fnv_call_mut_value: ALL_LANES,
+  fnv_identity: ALL_LANES,
+  tdz_iter: ALL_LANES,
+  tdz_iter_after_ok: ALL_LANES,
+  sib_mutual_values: ALL_LANES,
+  m_import_before: ALL_LANES,
+  m_import_switch: ALL_LANES,
+  gap2_read_before_block: ALL_LANES,
+  bf_fn_after: ALL_LANES,
+  bf_fn_early: ALL_LANES,
+  bf_sloppy_annexb: ALL_LANES,
+  bc_class_after: ALL_LANES,
+  bc_class_early: ALL_LANES,
+  bc_class_used: ALL_LANES,
+};
+
+type Outcome = string;
+
+/** Node's answer: each file transpiled to CommonJS (a strict module) or, for a sloppy row, run as one script. */
+function nodeOutcome(row: Row): Outcome {
+  const files = typeof row.files === "string" ? { entry: row.files } : row.files;
+  const transpile = (source: string, module: ts.ModuleKind) =>
+    ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ESNext, module } }).outputText;
+  try {
+    if (row.sloppy) {
+      const script = transpile(files.entry!, ts.ModuleKind.ESNext).replace(/\bexport\s+/g, "");
+      return String(runInNewContext(`${script}\nmain();`));
+    }
+    const cache = new Map<string, Record<string, unknown>>();
+    const load = (name: string): Record<string, unknown> => {
+      const known = cache.get(name);
+      if (known) return known;
+      const exports: Record<string, unknown> = {};
+      cache.set(name, exports);
+      const require = (specifier: string) => load(specifier.replace(/^\.\//, ""));
+      runInNewContext(transpile(files[name]!, ts.ModuleKind.CommonJS), { exports, require });
+      return exports;
+    };
+    return String((load("entry").main as () => unknown)());
+  } catch {
+    return "throws";
+  }
+}
+
+async function wasmOutcome(row: Row, options: CompileOptions): Promise<Outcome> {
+  const opts: CompileOptions = row.sloppy ? { ...options, inferModuleStrictArguments: false } : options;
+  let result: CompileResult;
+  if (typeof row.files === "string") {
+    result = await compile(row.files, opts);
+  } else {
+    const sources = Object.fromEntries(Object.entries(row.files).map(([name, source]) => [`${name}.ts`, source]));
+    result = await compileMulti(sources, "entry.ts", opts);
+  }
+  if (!result.success) return `CE: ${result.errors[0]?.message}`;
+  const host = buildImports(result.imports, {}, result.stringPool);
+  const imports = options.target === "standalone" ? {} : { env: host.env, string_constants: host.string_constants };
+  const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
+  try {
+    return String((instance.exports.main as () => unknown)());
+  } catch {
+    return "throws";
+  }
+}
+
+describe("#7624 block-scoped bindings stay inside their block", () => {
+  for (const [name, row] of Object.entries(ROWS)) {
+    describe(name, () => {
+      const expected = nodeOutcome(row);
+      for (const [lane, options] of LANES) {
+        const test = KNOWN_RED[name]?.includes(lane) ? it.fails : it;
+        test(`${lane} answers like node (${expected})`, async () => {
+          expect(await wasmOutcome(row, options)).toBe(expected);
+        }, 60_000);
+      }
+    });
+  }
+});
