@@ -168,7 +168,8 @@ var out = te(function () { new c(); }) + te(function () { new P(); }) + te(funct
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
-// Without a source function no dispatcher exists: a call site tests the held built-ins itself, then aborts.
+// Without a source function the realm's built-in caller is the program's one function value, where the source reads a
+// built-in as a value; a program that reads none has no dispatcher.
 describe("#7557 — in a program without a source function", () => {
   it.each([
     [
@@ -182,19 +183,25 @@ var out = typeof c + typeof Function + (Function.prototype.constructor === Funct
       `var o = {}; o.f = Object.defineProperty; o.f(o, "x", { value: 1 }); o.myValueOf = Number.prototype.valueOf;
 var out = String(o.x); try { o.myValueOf(); } catch (e) { out += e instanceof TypeError; }`,
     ],
+    [
+      "a built-in method read as a value, called through call and through a variable",
+      `var o = { x: 1 }; var h = o.hasOwnProperty; var w = new Number(3); var v = Number.prototype.valueOf;
+var out = String(Object.prototype.hasOwnProperty.call(o, "x")) + String(h.call(o, "y")) + String(v.call(w))
+  + typeof h + String(h === Object.prototype.hasOwnProperty);`,
+    ],
+    [
+      "methods only called under their own names (no caller)",
+      `var w = new Number(3); var o = { a: 1 };
+var out = String(w.valueOf()) + String(o.hasOwnProperty("a")) + w.toString();`,
+    ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions(), freshRealmOut), SLOW);
 
-  it.each([
-    ["a spelled built-in's call", 'Object.prototype.hasOwnProperty.call({ x: 1 }, "x");'],
-    [
-      "a call of a value that is not callable",
+  it("refuses a call of a value that is not callable where no value is a function", async () => {
+    await refusal(
       "var n = {}, r; n.valueOf = 7; try { n.valueOf(); } catch (e) { r = e instanceof TypeError; }",
-    ],
-  ])(
-    "aborts %s",
-    async (_label, body) => abortsAtRunTime(body, runnerOptions(), (source) => runInNewContext(source, {})),
-    SLOW,
-  );
+      runnerOptions(),
+    );
+  });
 });
 
 describe("#7557 — what ends at the run-time abort", () => {

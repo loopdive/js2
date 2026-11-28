@@ -5,8 +5,8 @@
 // `name`, identity); (#7557) a call that does not read it as `o.m(…)` reaches the dispatcher, whose built-in arm calls
 // the realm's built-in caller (the same algorithm, by identity). A value that is not callable keeps the dispatcher's
 // catchable TypeError.
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, describe, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 import { CATCHES } from "./helpers/object-static-probes.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -109,14 +109,15 @@ describe("#7354 P1 — what ends at the run-time abort", () => {
   ])("%s", (_label, body) => abortsAtRunTime(PRELUDE + body, runnerOptions()), SLOW);
 });
 
-describe("#7354 P1 — what refuses", () => {
+describe("#7354 P1 — a program that creates no function value", () => {
   it(
-    "a program that reads a method but creates no function value (the function kind is not admitted)",
-    async () => {
-      expect(await refusal("var o = {a: 1}; var out = typeof o.hasOwnProperty;", runnerOptions())).toBe(
-        "dynamic operation member read 'hasOwnProperty' in a program that creates no function value has no Prepared intrinsic",
-      );
-    },
+    "(#7557) reads a method as a value: the realm's built-in caller admits the function kind",
+    () =>
+      agreesWithNode(
+        "var o = {a: 1}; var h = o.hasOwnProperty; var out = typeof h + String(h === Object.prototype.hasOwnProperty);",
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 });
