@@ -13817,11 +13817,11 @@ function tryLowerAmbientStringToStringCall(expr: ts.CallExpression, cx: LowerCtx
 function lowerToStringOperand(operand: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(operand, cx, irDynamic());
   const type = cx.builder.typeOf(value);
-  if (type.kind === "dynamic") return cx.builder.emitDynToString(value);
-  // A string, a branded boolean or an f64: an unbranded `i32` may be a boolean.
   if (type.kind === "string" || irTypeIsBoolean(type) || asVal(type)?.kind === "f64") {
     return lowerPrimitiveToString(cx.builder, value, carrierStringFamily(type))!;
   }
+  const carrier = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, operand, cx);
+  if (carrier !== null) return cx.builder.emitDynToString(carrier);
   demoteToLegacy(
     "operand-coercion-unsupported",
     `ir/from-ast: String() of ${describeIrType(type)} operand is deferred (${cx.funcName})`,
