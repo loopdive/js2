@@ -157,12 +157,7 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
       "for-in head in a function: function `var` hoisting is not modelled on the Prepared path (f)",
     ],
     // (#7354 F1b) A function-object property write is lowered now (tests/issue-7354-f1b-function-object-writes.test.ts).
-    [
-      "a primitive wrapper's ToPrimitive",
-      "function h(v) { return new Number(1) == v; }\nh(1);",
-      // (#7350 B3a) `Number` is the realm's value; its wrapper object waits for B3bc.
-      "new Number (a wrapper object; #7350 B3bc)",
-    ],
+    // (#7561) A primitive wrapper is an object of the realm now (tests/issue-7561-wrappers.test.ts).
     [
       "the parseInt externref boundary",
       "function stringToNumber(v) { return parseInt(v); }\nstringToNumber(5);",
