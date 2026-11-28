@@ -182,11 +182,7 @@ describe("#7354 H — the dynamic home of a script var", () => {
       "var e = f(); var x = 1; function f() { return x; } function k() { var t = 0; t = x; return t; } k();",
       'assignment to "t" (f64) got dynamic',
     ],
-    [
-      "passed to Math.abs",
-      "var e = f(); var x = 1; function f() { return x; } function k() { return Math.abs(x); } k();",
-      "Math.abs arg must be f64, got dynamic",
-    ],
+    // (#7564) `Math.abs(x)` converts the dynamic home now (below).
     [
       "returned from an annotated number result (TypeScript)",
       "function f(): number { return x; } f(); var x = 1;",
@@ -303,6 +299,14 @@ describe("#7354 H — the dynamic home of a script var", () => {
   it("runs the dynamic home added to a number", async () => {
     expect(await run(`${HOISTED_X}var y = 1; y = x + 1;\nif (y !== 2 || e !== undefined) throw 1;`)).toBe("returned");
     expect(await run(`${HOISTED_X}var y = 1; y = x + 1;\nif (y !== 3) throw 1;`)).toBe("threw");
+  });
+
+  // (#7564) An inline Math member converts its dynamic argument (ToNumber) instead of refusing it.
+  it("runs the dynamic home passed to Math.abs", async () => {
+    const program = "var e = f(); var x = -3; function f() { return x; } function k() { return Math.abs(x); }";
+    expect(new Function(`${program} return [k(), e];`)()).toEqual([3, undefined]);
+    expect(await run(`${program} if (k() !== 3 || e !== undefined) throw 1;`)).toBe("returned");
+    expect(await run(`${program} if (k() !== -3) throw 1;`)).toBe("threw");
   });
 
   // `void 0` is not modelled: the result is dynamic and still compares like JavaScript.
