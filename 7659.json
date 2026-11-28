@@ -1,0 +1,12 @@
+{
+  "id": "7659",
+  "assignee": "codex",
+  "requested_by": "codex",
+  "status": "in-progress",
+  "branch": "codex/shared-string-trim-bounds",
+  "reserved_at": "2026-11-28T14:31:13Z",
+  "claimed_at": "2026-11-28T14:31:13Z",
+  "updated_at": "2026-11-28T14:31:13Z",
+  "write_id": "56412-e1fa4rfv",
+  "pr_scan": "ok"
+}
