@@ -62,7 +62,12 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
-import { isCommaExpression, isLexicalBindingWrite, skipOuterExpressions } from "../shared/binding-writes.js";
+import {
+  isCommaExpression,
+  isLexicalBindingWrite,
+  isNonReferenceName,
+  skipOuterExpressions,
+} from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
 import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
 import type { FunctionDeclarationUnit } from "./function-declaration-values.js";
@@ -17117,7 +17122,7 @@ function analyseCaptures(
       }
       return;
     }
-    if (ts.isIdentifier(node)) {
+    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
       referenced.add(node.text);
       // (#6992) Every write form, destructuring and for-in/for-of heads included.
       if (isLexicalBindingWrite(node)) written.add(node.text);
@@ -17127,13 +17132,7 @@ function analyseCaptures(
   for (const parameter of fn.parameters) {
     if (parameter.initializer) visit(parameter.initializer);
   }
-  if (fn.body) {
-    if (ts.isBlock(fn.body)) {
-      for (const s of fn.body.statements) visit(s);
-    } else {
-      visit(fn.body);
-    }
-  }
+  if (fn.body) visit(fn.body);
 
   const outerWrites = collectOuterWrites(fn);
 
