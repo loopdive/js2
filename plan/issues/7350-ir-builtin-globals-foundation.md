@@ -2026,295 +2026,367 @@ Node is a fresh `vm` realm.
 | `var o = {v: 255}; o.v.toString(16)` (no wrapper in the program) | `ff` | abort: `member read 'toString' of a number needs Number.prototype's properties` (#7561's rule, not B3e) |
 | radix `{ valueOf() { return 2 } }`, and this-before-radix with a `valueOf` radix | `11111111` / TypeError, `valueOf` not called | refusal: `a dynamic value flows into () => number without a conversion` (a function-valued property in an object literal, not B3e) |
 
-**Formatter precision against node** (measured: `.tmp/b3e-fmt.mjs` transcribes `__sh_num_toString_radix` and compares
-it with node's `Number.prototype.toString` for 22 values × 34 radices):
+**Formatter precision against node** (measured: `.tmp/b3e-fmt.mjs` transcribes `__sh_num_toString_radix` into plain
+JS; `.tmp/b3e-fmt2.mjs` compares it with node's `Number.prototype.toString` over 426 values × 34 radices = 14,484
+pairs; `.tmp/b3e-fmt3.mjs` tests the exact power-of-2 condition). The values include 2^-40 … 2^-60 (each exact,
+×(1 + 2^-52) and ×1.1), 1e-15, 1e-16, 1e-20, 5e-324, 1.5e-300, values just around 2^-148, 2^-248, 2^-348 and
+2^-448, the integers around 2^53 and 300 seeded random values from 2^-70 to 2^70:
 
-- It agrees on every integer of magnitude ≤ 2^53 − 1, on ±0, NaN and ±Infinity, in every radix.
-- It agrees on non-integers in radices 2, 4, 8, 16 and 32, except below about 1e-30, where node prints more than its
-  100-digit cap (5e-324, 1.5e-300).
-- It **disagrees** on every non-integer in the other 29 radices. It prints all 100 digits (`(0.5).toString(3)`:
-  `0.111…1`, 100 digits), where V8 stops at the shortest digits that read back
-  (`0.1111111111111111111111111111111112`).
-- It **traps** (`__num_fmt_trap`, uncatchable) on integers above 2^53 − 1 (`(1e21).toString(16)`; node:
-  `3635c9adc5dea00000`).
+- **Integers** of magnitude ≤ 2^53 − 1, ±0, NaN and ±Infinity agree in every radix.
+- **Integers above 2^53 − 1 trap** (`__num_fmt_trap`, uncatchable). For example, `(1e21).toString(16)` is
+  `3635c9adc5dea00000` in node.
+- **Non-integers in a radix that is not a power of 2** disagree. The body prints up to 100 digits, and V8 prints the
+  shortest digits that read back. For example, `(0.5).toString(3)` is `0.1111111111111111111111111111111112` in node.
+- **Non-integers in a power-of-2 radix r = 2^b** agree exactly when the lowest set bit of the fraction is at or above
+  2^(-100·b). Then the exact expansion fits the body's 100-digit cap. This was measured on 446 fractions × 5 radices,
+  with 0 exceptions. Radix 2 therefore disagrees from about 2^-48, not from about 1e-30 as this plan first said:
 
-None of the 40 rows formats such a value. 430 of 748 (value, radix) pairs agree.
+  | radix 2 value | node chars | body chars |
+  | --- | ---: | ---: |
+  | `1e-15` | 103 | 102 |
+  | `1e-16` | 106 | 102 |
+  | `1e-20` | 121 | 102 |
 
-**Size and compile time of holding `%RangeError%`** (measured on the stub, `.tmp/b3e-size.mts`, median of 5
-compiles). Each file is compiled as is, and with `var __heldRangeError = RangeError;` appended, which makes the realm
-hold `%RangeError%` and `%RangeError.prototype%`:
+  The output is silently wrong. A sufficient single-compare form of the condition is |x| ≥ 2^(52 − 100·b): a double's
+  lowest bit is at most 52 binary places below its top bit. That puts the thresholds at 2^-48 for radix 2, 2^-148 for
+  4, 2^-248 for 8, 2^-348 for 16 and 2^-448 for 32.
 
-| row | bytes | + RangeError held | Δ bytes | Δ compile time (median of 5) |
+### The guard (PRV-B3e findings 1, 2)
+
+The guard sits before every call of the radix body, so it applies where radixMV ≠ 10. It aborts by name exactly when
+
+```text
+isFinite(x) && ( |x| > 2^53 − 1
+               || (x ≠ floor(x) && !(radixMV ∈ {2, 4, 8, 16, 32} && |x| ≥ 2^(52 − 100·log2 radixMV))) )
+```
+
+- NaN and ±Infinity are not finite. The body answers them on its first three lines, and they are correct in every
+  radix. The first plan aborted them, and with them all 29 A2 rows in radices that are not powers of 2.
+- The guard has two reasons, one per disjunct:
+  - `Number.prototype.toString(radix) of an integer beyond 2^53 - 1 (#7653)`;
+  - `Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)`.
+- With a constant radix (below) the power-of-2 part folds at compile time. A radix that is not a power of 2 leaves
+  `x ≠ floor(x)`, and a power-of-2 radix leaves one threshold compare. Only the shared function (case K3) keeps the
+  5-entry compare chain.
+- **Measured with `.tmp/b3e-fmt2.mjs`, 14,484 pairs:**
+  - the guard passes 3,959 pairs;
+  - **0 of them differ from node**;
+  - it aborts 805 pairs that would have agreed. The guard is conservative: they are fractions below the magnitude
+    threshold whose lowest bit still fits.
+  - NaN and ±Infinity in radix 3 and 36 pass and agree. 1e-15, 1e-16 and 1e-20 in radix 2 abort.
+
+### Measured sizes (PRV-B3e findings 3, 4)
+
+**Commands.** Run on main and on stub variants of `.tmp/stub-b3e` (a `git archive 330caff2a8` copy).
+`.tmp/b3e-snip.mts` compiles a snippet with the census's options, a function value, and a trailer `throw 1` that
+names no Error. `.tmp/b3e-time.mts` reports the median of 15 alternating compiles.
+
+```bash
+TREE=$PWD npx tsx .tmp/b3e-snip.mts .tmp/b3e-snip-rows.json                                 # main
+B3E_STUB=const TREE=$PWD/.tmp/stub-b3e npx tsx .tmp/b3e-snip.mts .tmp/b3e-snip-sites.json   # K1 shape
+B3E_STUB=arm   TREE=$PWD/.tmp/stub-b3e npx tsx .tmp/b3e-snip.mts .tmp/b3e-snip-sites.json   # inline ToNumber arm
+B3E_STUB=arm B3E_PART=notonumber TREE=$PWD/.tmp/stub-b3e npx tsx .tmp/b3e-snip.mts .tmp/b3e-snip-sites.json
+N=15 TREE=$PWD npx tsx .tmp/b3e-time.mts .tmp/b3e-time-rows.json
+```
+
+**The stub variants:**
+
+- `const` is the constant-radix shape, K1: the guard, one named abort and one formatter call (`PREPARED_NUMBER_TO_STRING`
+  stands in for the radix body; both calls have the same shape).
+- `arm` is the general inline arm. It has the program's `toNumber` of the radix, the range test, the radix-10 test,
+  two formatter calls and a throw. The `typeErrorThen` throw stands in for the RangeError.
+- `notonumber` is `arm` with ToNumber replaced by an unbox. This is the shape for a radix whose kinds are only
+  `number`.
+
+**Programs:**
+
+- `const-N`: `new Number(i).toString(16)` at N sites.
+- `dyn-N`: `function f(r) { return new Number(i).toString(r) + … }`, with N sites, called with `16` and `"8"`.
+
+**Size per site:**
+
+| program | main (abort) | K1: constant radix, guard + call | inline arm, ToNumber | inline arm, number-only radix |
 | --- | ---: | ---: | ---: | ---: |
-| `S15.7.4.2_A2_T01` | 111,736 | 112,636 | +900 | −8.2 % |
-| `S15.7.4.2_A2_T16` | 111,752 | 112,652 | +900 | +0.4 % |
-| `S15.7.4.2_A3_T01` | 113,355 | 114,250 | +895 | +3.0 % |
-| `S15.7.4.2_A1_T02` | 111,751 | 112,651 | +900 | −15.0 % |
-| `S15.7.4.2_A1_T01` | 110,310 | 111,210 | +900 | +15.6 % |
+| `const-1` | 48,894 | 48,975 (**+81**) | 49,806 (+912) | 49,148 (+254) |
+| `const-8` | 65,065 | 65,828 (**+763**) | 72,646 (+7,581) | 66,279 (+1,214) |
+| `dyn-1` | 50,666 | — | 51,578 (**+912**) | 50,920 (+254) |
+| `dyn-8` | 66,424 | — | 74,002 (**+7,578**) | 67,638 (+1,214) |
 
-- **Bytes:** about 900 B, well under the B3 gate of 4 KB. This is an upper bound: it includes the appended global
-  write.
-- **Compile time:** the deltas run from −15 % to +16 % on 5.5 to 7.4 s compiles, so they are noise. **The time cost
-  is not measured.** It is expected to be small, because the hold adds two realm objects and their few properties.
-- **Rows that make no radix call pay nothing, by construction.** The hold is triggered by the legalization's
-  `js.object.create-error` use (below), and only the radix arm emits that use. The 804-program proving corpus has
-  no `toString(<arg>)` at all (searched in `tests/fixtures/prepared-proving-programs.json`).
-- **Not measured: the radix arm's own bytes per call site.** Estimate: 200 to 500 B per site (a ToNumber chain, a
-  range test, two formatter calls and a throw), so 1.6 to 4 KB for a row with 8 sites such as `A2_T01`. If the
-  branch measures more than 4 KB on such a row, the arm is shared as one function per program instead (open
-  question 3).
+- **ToNumber of the radix is about 840 B of the 950 B per site.** This holds even for the constant `16`.
+  - The constant reaches the call as `coerce.to_externref ← box ← const f64`, and on main `kinds.kindsOf` gives it
+    every admitted kind (dumped with `B3E_DUMP=1`), so `toNumber` expands the object and function arms.
+  - The constant fold of K1 removes it.
+- **Inline at 8 sites with a dynamic radix is +7.6 KB**, over the 4 KB gate. So the general case is **one shared
+  function per program** (K3, the lead's default).
+  - Its size is **not measured**: the mechanism does not exist yet (acceptance step 2).
+  - Derived from the table, it is about one arm (+912 B, `dyn-1`) once, plus one two-argument call per site.
+- **Inline for a number-only radix** costs +254 B at 1 site and +1,214 B at 8 sites. It is taken only where the
+  branch measures it smaller than the shared function at the same sites (lead's ruling 4). The decision is recorded
+  in the PR with both numbers.
+
+**Holding `%RangeError%`:**
+
+| program | bytes | compile time (median of 15) |
+| --- | ---: | ---: |
+| `var out = new Number(255).toString(16);` (no Error family) | 48,894 | 347 ms |
+| the same + `var __h = Error;` (family held) | 52,694 (**+3,800**) | 447 ms |
+| the same + `var __h = RangeError;` | 53,539 (**+4,645**) | 453 ms (**+31 %**) |
+| `try { … } catch (e) { … }` (family implied by the bound catch) | 52,703 | — |
+| the same + `RangeError` | 53,564 (**+861**) | — |
+| test262 harness rows (family held by `assert.js`), from the first table | — | +900 B, time within noise |
+
+- In a program without the Error family, the first plan's hold (a `create-error` use triggers the whole family) costs
+  **+4,645 B and +31 % compile time** (+106 ms). The reviewer measured +4,334 B on another program. That is over both
+  gates.
+- The member itself is cheap. Where the family is held it costs +845 to +900 B and about +1 % compile time
+  (447 → 453 ms).
+- **Revised design: the family is not held for B3e's sake.** B3e's RangeError reuses the TypeError's two
+  representations (`native-errors.ts` doc):
+  - Where the realm holds the Error family (any program that binds a caught value, every test262 harness row), it is
+    an ordinary object of `%RangeError.prototype%` (`create(message, selector)`), and `%RangeError%` is pinned:
+    +861 / +900 B, measured.
+  - Elsewhere no program code can read a thrown value, so it is the cheap `$Error_struct` with RangeError's builtin
+    tag (-12, `src/codegen/builtin-tags.ts`) and the name `RangeError`, exactly as `__new_TypeError` is there. The
+    host still sees a RangeError.
+  - Its cost is one constructor body of `__new_TypeError`'s shape plus the literal. **That is not measured.** The
+    proxy is that the TypeError path's first throw costs +140 B (`arm` vs `nothrow`, `const-1`).
+  - Acceptance measures it on the branch against the gates (> 4 KB or > 10 % compile time). **No grant is requested.**
+    If it measures over a gate, the PR stops for the reviewer.
+- K1 rows (a constant radix in range) emit no RangeError, so they hold nothing. That is all 36 A1/A2 carriers.
+
+### Radix cases
+
+The radix argument is classified at compile time by `boxedConstantOf`, the parameterised form of
+`dynamic-member-access.ts`' `constantKeyOf` / `constantArgumentOf`. It looks through `coerce.to_externref ← box ← const`
+and returns a string or a number. `constantKeyOf` becomes its string case, so there is no second walker. `undefined`
+is read as `js.value.undefined`, and `null` as the carrier's null constant, the two forms `carrierKindOf` already
+reads.
+
+| case | radix | code at the site | carriers |
+| --- | --- | --- | ---: |
+| K1 | a constant whose ToIntegerOrInfinity is in 2–36 (`undefined` → 10, `10.5` → 10, `16.9` → 16) | radix 10: ToString (`PREPARED_NUMBER_TO_STRING`). Otherwise the folded guard, then the radix body with the constant radix | 36 (`A1_T02`, `A1_T03`, `A2_T01`–`T34`) |
+| K2 | a constant outside 2–36 (`1`, `37`, `0`, `null`, `NaN`, `±Infinity`, `-0`) | the RangeError, with no ToNumber and no formatter | 4 (`A3_T01`–`T04`) |
+| K3 | anything else (a variable, `"16"`, an object with `valueOf`) | a call of the program's shared `__number_to_string_radix(x: f64, radix: carrier) -> string`, which runs steps 2–6 and the guard | 0 |
+
+The constant string `"16"` is K3, not folded. The fold reads numbers, `undefined` and `null` only, because ToNumber
+of a string literal is not this slice's concern.
+
+**K3's mechanism is new.** The legalization maps functions 1:1 today (`legalizeDynamicGlobals`), and units are an
+authenticated inventory (`program-source.ts`, derived units). Acceptance step 2 probes adding one legalization-derived
+unit per program. If that cannot land in this slice, K3 stays a run-time abort by name, `Number.prototype.toString with
+a non-constant radix`. The yield is unchanged (all 40 rows are K1/K2), and the K3 criterion rows become
+`abortsAtRunTime` rows with that reason. They are written either way.
+
+### The formatter call (PRV-B3e findings 5, 6)
+
+Option (a) is taken, **with the demand scan extended**. The radix body is already bound in every module that formats
+a number, so (a) adds no feature, provider or policy check.
+
+The first plan's demand existed only through the radix-10 branch's `PREPARED_NUMBER_TO_STRING` call. A K1 site with
+radix 16 has no such call, so the scan must recognise the body's call. One predicate, `numberFormatDemand(instr)`, goes
+in `formatter-support.ts`, which already owns `numberFormatRadixSupportDeclarations`. It answers the adapter call and
+a call of `implementation.ref`. Its users:
+
+- `runtime-support.ts` `irNumberFormatDemandOwners` (line ~299);
+- `native-number-format-requirements.ts`' call collection (line ~153);
+- `assertIrRuntimeSupport`'s `batch.calls`.
+
+Option (b) was rejected: it would add a feature row, a provider and the policy plumbing for a body that is already
+there.
+
+**Acceptance step 1** is the probe: a K1 program with only a radix-16 site compiles, validates
+(`JS2WASM_VALIDATE_PREPARED=1`) and runs.
+
+**The fold of the 11 `"async.native.number-to-string"` literals is not part of B3e.** It is #7654
+(`plan/issues/7654-number-format-feature-literal-fold.md`, filed in this commit, backlog).
 
 ### Sites, and what replaces each
 
-| # | site on main | today | B3e |
-| --- | --- | --- | --- |
-| 1 | `src/ir/program/dynamic-builtin-methods.ts` `wrapperMethodTest`, the `radix` arm (line 74–80) | where the call passes an argument and the primitive is a number: `b.abort(…, "Number.prototype.toString with a radix")` | `numberToStringRadix` (below): §21.1.3.6 steps 2–6 on the thisNumberValue that `js.object.wrapper-data` already answered |
-| 2 | same file, `wrapperMethodTest`'s and `conversionMethodTests`' `radix: boolean`; `dynamic-prototype-methods.ts:136`, `instr.args.length > 2` | a flag: "the call passes an argument" | the argument itself (`radix?: IrValueId`, `instr.args[2]`). The arm reads it, so the flag and its second derivation go |
-| 3 | `src/ir/from-ast.ts` `tryLowerNumberToStringCall` / `throwMethodCallNotInSlice` (`method call .toString(...) on f64 not in slice 4`) | a typed-number receiver's `.toString(…)` refuses, **with or without a radix** | **not in B3e.** It is the typed-primitive receiver wall, which #7561 also left alone (B3b-2's open question 3). 0 first stops on both lists. Recorded as an acceptance-criteria refusal row, so it cannot regress silently |
-| 4 | `src/ir/program/dynamic-realm-calls.ts` `typeError` | the legalization's one synthesized error | `realmError(b, ctor, message)` throws a realm error built by a contract. `typeError` keeps its contract (`js.object.create-type-error`, so the bytes of every program that throws one do not change). The new RangeError uses `js.object.create-error` with RangeError's selector. Both share one throw tail |
-| 5 | `src/ir/program/native-realm-requirements.ts` `HELD_FAMILIES`, the Error row | `%Error%`, `%TypeError%`, `Error.prototype.toString` once the family is used; any other NativeError only where an intrinsic read names it | the Error row gains `pinned`: each `js.object.create-error` use pins the constructor of its selector. This is condition 2's "per-member pin with whole-family trigger", the same shape as `pinnedWrapperMembers` |
-| 6 | `tests/issue-7561-wrappers.test.ts:200` | "aborts toString with a radix" | moves into B3e's agreement suite. The abort row goes |
-
-`grep -rn "with a radix" src` on main finds sites 1 and 2 only (and two legacy `src/codegen/` comments, which are not
-touched).
-
-### The algorithm (site 1)
-
-`numberToStringRadix(b, instr, x, radix)` is the answer of the `toString` test where the primitive is a number and
-the call passed `radix`. `x` is thisNumberValue, which `wrapper-data` has already checked and answered (step 1,
-`thisValue` in `buildWrapperDataDefinition`). §21.1.3.6:
-
-1. *(done)* x = thisNumberValue(this). A String object or any other non-Number receiver has already thrown the
-   TypeError here, before the radix is read.
-2. If `radix` is `undefined`, radixMV = 10. The test is `b.anyKind(instr, ["undefined"], radix, …)`, as
-   `dynamicErrorConstruction` tests its message. Where the radix's kinds exclude `undefined`, there is no test.
-3. Otherwise radixMV = ToIntegerOrInfinity(radix). That is `b.toNumber` (the program's ToNumber, which runs a
-   `valueOf` / `toString`, so its throw is catchable), then the range test.
-4. If radixMV is not in 2–36, throw a RangeError (`realmError`, message `toString() radix must be between 2 and 36`,
-   V8's).
-   - The test is `n >= 2 && n < 37` on ToNumber's f64 n, with no `f64.trunc`: ToIntegerOrInfinity of n lies in
-     [2, 36] exactly when n does, for NaN, ±0, ±Infinity and fractions alike. NaN fails both compares, which is
-     ToIntegerOrInfinity(NaN) = 0.
-   - The formatter floors the radix itself (`Math.floor(radix)` in `__sh_num_toString_radix`), and for n ≥ 2 that
-     equals ToIntegerOrInfinity.
-5. If radixMV = 10 (`n >= 10 && n < 11`), return ToString(x): the `format` arm, `PREPARED_NUMBER_TO_STRING`, the
-   same call `stringOf`'s number arm writes. This is not the radix body, whose base-10 fraction digits are not
-   ToString's.
-6. Otherwise return Number::toString(x, radixMV), the native formatter's radix body (below), or the named abort for
-   the values it gets wrong (hazards).
-
-The radix is read once. `undefined` skips ToNumber, and every other value is converted exactly once (`toNumber` on
-the once-evaluated SSA value).
-
-**The formatter call.** The radix body `__sh_num_toString_radix(f64, f64) -> string` already exists in every
-Prepared module that formats a number. It is the support batch's `implementation` (`formatter-support.ts`
-`numberFormatRadixSupportDeclarations`). `number_toString` already calls it, through `radix-thunk`, for every safe
-integer. The arm's step-5 call to `PREPARED_NUMBER_TO_STRING` makes the unit a formatter demand owner, so the batch is
-present wherever the arm is. **The plan does not write a second formatter body, and the slice changes no
-`src/runtime/`, `src/stdlib/` or `src/codegen/` file.** How the IR names the radix body is open question 1:
-
-- **(a) preferred:** call the batch's support ref (`numberFormatRadixSupportDeclarations(sourceId).implementation.ref`)
-  directly;
-- **(b)** a second row on the formatter's closed contract.
-
-### Hazards
-
-- **Order of thisNumberValue and the radix coercion.** thisNumberValue is `wrapper-data`'s, inside the test's
-  `instrs`, before `answer` runs, so the radix's `valueOf` is never called for a non-Number receiver. Measured on
-  main: `s.toString = Number.prototype.toString; s.toString(1)` on a String object throws the TypeError. The
-  criterion row uses a `valueOf` radix that records the call, and it must not run. That row needs the object-literal
-  method refusal (probe table) gone first. Until then, the row uses a radix object built by `new Number(2)`, whose
-  ToNumber is the realm's `valueOf`.
-- **Radix values.**
-
-  | radix | node |
-  | --- | --- |
-  | `undefined` | 10 |
-  | `null` | ToNumber 0 → RangeError |
-  | `NaN` | 0 → RangeError |
-  | `±Infinity` | RangeError |
-  | `16.9` | 16 |
-  | `-0` | 0 → RangeError |
-  | `"16"` | 16 |
-  | `new Number(2)` and a `valueOf` object | 2 |
-  | a `valueOf` that throws | its error, catchable, before any formatting |
-  | a Symbol | not a Prepared value today |
-
-  Every one is a criterion row.
-- **Values.**
-  - Negative numbers: `-` and the magnitude.
-  - `-0`: `"0"` (the body's `abs === 0`).
-  - NaN / ±Infinity: before the radix's digits (the body's first three lines). Like V8, the radix is still validated
-    first: `NaN.toString(1)` throws the RangeError.
-  - Integers up to 2^53 − 1: they agree with node (measured).
-- **Precision of fraction digits.** For a non-integer x in a radix that is not a power of 2, and for any |x| > 2^53
-  − 1, the body disagrees with node or traps (measured above). B3e does **not** fix the formatter. Its shared body
-  is pinned by sha256 in `prepare-number-format.ts` / `runtime-support.ts`, and the legacy standalone lane uses it
-  too, so a fix changes the ordinary pipeline's bytes. B3e emits a **named run-time abort** ahead of the call where
-  the answer would be wrong:
-  - `Number.prototype.toString(radix) of a non-integer in a radix that is not a power of 2`;
-  - `… of an integer beyond 2^53 - 1`.
-
-  The test is `x !== floor(x)` or `|x| > 2^53 − 1`, plus a power-of-2 test on the floored radix, which is a 5-entry
-  compare. A non-integer in a power-of-2 radix calls the body. Its sub-1e-30 miss stays an open question (2), not an
-  abort.
-
-  The formatter fix is a separate issue, to be filed with the PR: port V8's `DoubleToRadixCString` (shortest digits
-  by delta, and integers above 2^53 by repeated division of a double, as V8 does), with node agreement over the
-  748-pair matrix. When it lands, the abort goes.
-- **A catchable RangeError, not a trap.**
-  - The error is the realm's (`js.object.create-error` → `%RangeError.prototype%`), thrown under the program's one
-    exception tag, so a source `catch` catches it.
-  - `e instanceof RangeError` holds where the program reads `RangeError`. The constructor is then named and held, so
-    it is the same object.
-  - `e.name === "RangeError"` (inherited from `%RangeError.prototype%`) and `e.message` hold as in V8.
-  - The A3 rows pass even with a wrong class, so the class is checked by the criterion rows only.
-- **Holding.**
-  - The pin is derived from the IR's `create-error` uses, never from source, so the legalization's decision and the
-    realm's holding cannot disagree (`heldFamilies`' rule).
-  - A program that throws the RangeError but never catches it still holds `%RangeError%`. That costs about 900 B,
-    once per program.
-  - `errorCreate` is reserved only where `%Error%` is held. The create-error use triggers the whole family, so it is.
-  - Today's `create-error` uses come from `dynamicErrorConstruction`, whose constructor is already named, so the pin
-    adds nothing to any program that compiles today.
-- **Kinds.** The answer is a string, so `b.kinds.learn` gives the result the string kind on every path but the throw
-  and the abort.
+| # | site on main | B3e |
+| --- | --- | --- |
+| 1 | `dynamic-builtin-methods.ts` `wrapperMethodTest`, the radix abort (l74–80) | a call of `numberToStringRadix` (new module, below) on thisNumberValue and the radix value |
+| 2 | `radix: boolean` in `wrapperMethodTest` / `conversionMethodTests`, and `instr.args.length > 2` in `dynamic-prototype-methods.ts:136` | `radix?: IrValueId` (`instr.args[2]`) |
+| 3 | `from-ast.ts` `method call .toString(...) on f64 not in slice 4` | **not in B3e** (a typed-number receiver; it refuses with or without a radix; 0 first stops). A recorded refusal row |
+| 4 | `dynamic-realm-calls.ts` `typeError` | `realmError(b, feature, message)`, the one throw tail. `typeError` calls it with `js.object.create-type-error` and is unchanged instruction for instruction (finding 8); `rangeError` calls it with `js.object.create-range-error` |
+| 5 | `src/ir/runtime/ordinary-object-callables.ts` (`create-type-error` row) and `src/ir/runtime/contracts/manifest.ts` (its feature lists) | the `js.object.create-range-error` twin, `[EXTERNAL] → [EXTERNAL]` |
+| 6 | `src/backend/wasmgc/resources/native-errors.ts` `newTypeError` | one parameterised `nativeErrorConstructor(kind)` reserving and filling `__new_TypeError` and `__new_RangeError`. Each delegates to `create(message, selector)` where the family is held, else builds `$Error_struct` with its tag and name. `__new_TypeError`'s body stays byte-identical |
+| 7 | `src/backend/wasmgc/resources/native-source-objects.ts` (the `create-type-error` binding, l207) | `create-range-error` binds `errors.newRangeError` |
+| 8 | `native-realm-requirements.ts` `HELD_FAMILIES`, the Error row | `pinned`: a `create-range-error` use pins `%RangeError%`. That contract is **not** in the row's `contracts`, so it never triggers the family |
+| 9 | `formatter-support.ts`, `runtime-support.ts`, `native-number-format-requirements.ts` | `numberFormatDemand` (above) |
+| 10 | `tests/issue-7561-wrappers.test.ts:200` | the abort row moves to the B3e suite |
 
 ### Target modules and layers (`scripts/compiler-boundaries.json`)
 
 | module | layer, state | change |
 | --- | --- | --- |
-| `src/ir/program/dynamic-builtin-methods.ts` | ir-program, clean | sites 1–2: `numberToStringRadix` beside `errorToString` (a sibling arm in the same shape: a builder of an `Arm`), `radix?: IrValueId`; `BuiltinMethodBuilders` gains `toNumber`, which `conversionBuilders` and the legalization already have |
-| `src/ir/program/dynamic-prototype-methods.ts` | ir-program, clean | passes `instr.args[2]` |
-| `src/ir/program/dynamic-value-chains.ts` | ir-program, clean | `toPrimitive`'s `builtins` passes `toNumber` too (no radix there) |
-| `src/ir/program/dynamic-realm-calls.ts` | ir-program, clean | site 4: `realmError` and the shared throw tail; `typeError` becomes one call of it |
-| `src/ir/program/native-realm-requirements.ts` | ir-program, clean | site 5: the Error row's `pinned` |
-| `tests/issue-7350-b3e-number-radix.test.ts` (new), `tests/issue-7561-wrappers.test.ts` | tests | criteria; site 6 |
+| `src/ir/program/number-to-string-radix.ts` (**new**) | ir-program | §21.1.3.6 steps 2–6: the K1/K2/K3 classification, the guard, and K3's shared function. One concern. It sits beside `number-to-string-target.ts`, the program's one Number::toString binding, whose naming it follows |
+| `src/ir/program/dynamic-builtin-methods.ts` | ir-program, clean | sites 1–2 (net smaller) |
+| `src/ir/program/dynamic-prototype-methods.ts`, `dynamic-value-chains.ts` | ir-program, clean | pass the value, and `toNumber` |
+| `src/ir/program/dynamic-member-access.ts` | ir-program, clean | `boxedConstantOf` (constantKeyOf folded into it) |
+| `src/ir/program/dynamic-realm-calls.ts` | ir-program, clean | site 4 |
+| `src/ir/program/native-realm-requirements.ts` | ir-program, clean | site 8 |
+| `src/ir/program/formatter-support.ts`, `runtime-support.ts`, `native-number-format-requirements.ts` | ir-program, clean | site 9 |
+| `src/ir/runtime/ordinary-object-callables.ts`, `src/ir/runtime/contracts/manifest.ts` | ir-runtime, clean | site 5 |
+| `src/backend/wasmgc/resources/native-errors.ts`, `native-source-objects.ts` | backend-wasmgc, clean | sites 6–7 |
 
-There is no new `src/` file and no new import edge: everything stays inside `ir-program`, and `ir-program →
-runtime-contracts` already exists. There is no change to `src/ir/from-ast.ts`, `src/codegen/`, `src/stdlib/`,
-`src/runtime/` or `src/backend/`. Option (b) of open question 1 would add `src/ir/runtime/native-async-callables.ts`
-(ir-runtime, clean) and `src/backend/wasmgc/program/native-number-format.ts` (backend-wasmgc).
+There is no new import edge. ir-program → ir-runtime and backend-wasmgc → runtime contracts both exist. There is no
+change to `from-ast.ts`, `src/codegen/`, `src/stdlib/` or `src/runtime/wasmgc/`, and the formatter body is untouched
+(#7653 owns it).
 
-**Reuses:**
-
-- the native formatter's radix body and ToString's `PREPARED_NUMBER_TO_STRING`;
-- `wrapper-data`'s thisNumberValue;
-- the program's ToNumber (`toNumber`);
-- `anyKind` / `branch` / `kindChain`;
-- `js.object.create-error` and the realm's `errorCreate`;
-- the held-family table's `pinned` hook.
+**Reuses:** the radix body and `PREPARED_NUMBER_TO_STRING`; wrapper-data's thisNumberValue; the program's
+`toNumber`; `anyKind` / `branch` / `kindChain`; the TypeError's two representations and `create(message, selector)`;
+the held-family `pinned` hook; the constant walker.
 
 **Removes:**
 
-- the radix abort and its reason;
-- the `radix: boolean` flag and its second derivation (`instr.args.length > 2`);
-- the throw sequence `typeError` would otherwise duplicate for RangeError (one tail);
-- the "aborts toString with a radix" row.
+- the radix abort and its flag;
+- the second constant walker (`constantKeyOf` becomes `boxedConstantOf`'s string case);
+- the duplicate the RangeError would otherwise add: one throw tail, and one parameterised constructor in
+  `native-errors.ts`;
+- the abort test row.
 
-If option (b) is taken, it also folds the 11 literal `"async.native.number-to-string"` comparisons (listed by `grep
--rn '"async.native.number-to-string"' src`) into one predicate.
+### Hazards
 
-**Does not add:**
+- **thisNumberValue before the radix.** wrapper-data answers inside the test's `instrs`, before the answer runs, so
+  a non-Number receiver throws its TypeError before the radix's `valueOf` is called. This was measured on main for a
+  String object with radix 1. The criterion row observes it directly (below).
+- **Radix values.** These are K1/K2/K3 above:
 
-- a second formatter;
-- a per-radix body;
-- a `ToIntegerOrInfinity` helper with one user (the range test needs no truncation);
-- any source-side rule for holding.
+  | radix | case and answer |
+  | --- | --- |
+  | `undefined` | 10 |
+  | `null`, `NaN`, `0`, `-0`, `±Infinity`, `1`, `37` | RangeError |
+  | `10.5` | 10, so ToString |
+  | `16.9` | 16 |
+  | `"16"` | K3, 16 |
+  | an object with `valueOf` | K3. `valueOf` is called once, after thisNumberValue |
+  | a `valueOf` that throws | its error, catchable, before any formatting |
+
+- **Values.**
+  - NaN and ±Infinity are answered in every radix, after the radix is validated (`NaN.toString(1)` throws).
+  - `-0` gives `"0"`; negative numbers give a sign and the magnitude.
+  - Integers above 2^53 − 1 and fractions beyond the formatter's cap are the guard's named aborts (#7653). There is
+    never a wrong string and never an uncatchable trap.
+- **The RangeError is catchable.** It is thrown under the program's one tag.
+  - Where a catch binds it, it is a `%RangeError.prototype%` object: `instanceof RangeError` (where `RangeError` is
+    read: the same held object), `name` and `message` hold.
+  - Where nothing can bind it, it is the `$Error_struct` form, which only the host sees.
+- **The pin follows the IR.** It is derived from the `create-range-error` use, never from source. The legalization's
+  choice and the realm's holding cannot disagree.
 
 ### Acceptance criteria
 
-Correctness, in `tests/issue-7350-b3e-number-radix.test.ts`. Each row runs at module level and inside a function,
-each with a wrong twin that must fail in the same run:
+Steps first:
 
-- `agreesWithNode(…, runnerOptions())` (`tests/helpers/prepared-node-agreement.ts`):
-  - receivers: `Number.prototype` itself, `new Number(v)`, a Number wrapper reached through a variable, and the method
-    read off `Number.prototype` and assigned to a Number wrapper's own `toString`;
-  - values `0`, `-0`, `1`, `-1`, `255`, `-255`, `2**53 - 1`, `NaN`, `±Infinity`;
-  - radices `2`, `8`, `10`, `16`, `36`, `undefined`, `16.9`, `"16"`, `new Number(2)`;
-  - `0.5` and `-255.5` in radix 2 and 16 (power-of-2 fractions);
-  - the shapes of `S15.7.4.2_A1_T02`, `A1_T03`, `A2_T01`, `A2_T16`, `A2_T34` and `A3_T01`–`A3_T04` behind the real
-    prelude (`withPrelude`, as in `tests/issue-7561-wrappers.test.ts`).
-- `throwsAsNode`, plus a catch that answers `e instanceof RangeError`, `e.name` and `e.message`: radix `1`, `37`, `0`,
-  `null`, `NaN`, `Infinity`, `-Infinity`, `-0`. Also `NaN.toString(1)` on a wrapper (the radix is validated before the
-  NaN short-circuit), and a String object calling Number.prototype.toString with radix `1` (TypeError first, not
-  RangeError).
-- `abortsAtRunTime(…, reason)`: `new Number(0.5).toString(3)` and `new Number(1e21).toString(16)` (the two named
-  aborts), each with a twin in radix 2 that agrees.
-- A recorded refusal: `(255).toString(16)` and `n.toString()` keep `method call .toString(...) on f64 not in slice 4`
-  (site 3, out of scope).
+1. The option-(a) probe (above). If it is refused, the PR stops for the reviewer. There is no silent switch to (b).
+2. The K3 probe: one legalization-derived unit per program, through the inventory, the ABI and validation. Then
+   measure the shared function at 1 and 8 sites against the inline number-only arm (+254 / +1,214 B above) and record
+   the choice in the PR.
+
+Correctness: every row is in `tests/issue-7350-b3e-number-radix.test.ts`. Each row runs at module level and inside a
+function, and each has a wrong twin that must fail in the same run.
+
+- `agreesWithNode(…, runnerOptions())`:
+  - receivers: `Number.prototype`, `new Number(v)`, a wrapper through a variable, and `Number.prototype.toString`
+    assigned to a wrapper's own `toString`;
+  - values `0`, `-0`, `1`, `-1`, `255`, `-255`, `2**53 - 1` in radices `2`, `8`, `16`, `36`, `undefined`, `16.9`;
+  - **NaN, `Infinity` and `-Infinity` in radix 3 and 36** (finding 1);
+  - `0.5` and `-255.5` in radix 2 and 16; `2**-48` in radix 2;
+  - **`new Number(0.5).toString(10)` and `.toString(10.5)`**: both `"0.5"`, through ToString, not the radix body;
+  - K3: `"16"`;
+  - **the observable valueOf order**: `var r = {}; r.valueOf = V` (an assignment after the literal, which compiles
+    today), where `V` records its call. It must run once on a Number receiver, after nothing else, and never on a
+    String-object receiver, whose TypeError comes first;
+  - the shapes of `S15.7.4.2_A1_T02`, `A1_T03`, `A2_T01`, `A2_T16`, `A2_T34` and `A3_T01`–`T04` behind the real
+    prelude (`withPrelude`).
+- `throwsAsNode`, and a catch answering `e instanceof RangeError`, `e.name` and `e.message`:
+  - radix `1`, `37`, `0`, `null`, `NaN`, `Infinity`, `-Infinity`, `-0`;
+  - `new Number(NaN).toString(1)`;
+  - a String object with radix `1` (TypeError, not RangeError);
+  - **a radix whose `valueOf` throws** (that error, caught, and the formatter not reached);
+  - the K2 throw in a program that binds no caught value (the `$Error_struct` form), seen by the host as a
+    RangeError.
+- `abortsAtRunTime(…, reason)`:
+  - **radix 2 × `1e-15`**, radix 2 × `5e-324`, radix 3 × `0.5` (the fraction reason);
+  - radix 16 × `1e21` (the integer reason);
+  - each with a twin that agrees (radix 2 × `0.5`, radix 16 × `2**53 - 1`).
+- The recorded refusals: `(255).toString(16)` and `n.toString()` (site 3).
 
 Byte identity:
 
 - `scripts/prepared-byte-identity.mts`: 804 / 804 identical, base `330caff2a8` (a `git archive` copy) vs head. No
-  proving program calls `toString(<arg>)`, so none can change. A change is a defect, not an explanation.
+  proving program calls `toString(<arg>)`.
+- **`typeError` is pinned by a unit comparison** (finding 8). For three programs that reach its callers, compare base
+  and head on two things: the legalized IR function (JSON of the unit) and the module bytes. The programs:
+  - a nullish member read;
+  - `Error.prototype.toString` on a primitive with a wrapper family held;
+  - an object without a usable conversion method.
+
+  Both must be identical. So must `__new_TypeError`'s body, with and without the Error family.
 - `prove-emit-identity`: 60 / 60. The ordinary pipeline: the 180 files of slice 1, default and standalone, 360 / 360.
-  No `src/codegen/`, `src/stdlib/` or `src/runtime/` file changes.
 
 Census, base vs head, on carriers and o411:
 
 - 0 rows lost, 0 new crashes, 0 new compile errors;
-- expected +40 carriers (the 40 listed above), +0 o411;
-- any other change is listed row by row.
+- expected +40 carriers, +0 o411.
 
-Suites: #7561's, B3a's, B3b-0's and slice 1's pass, and so does `tests/issue-7354-*` for errors (G1).
+Size: K1 at most +100 B per site (measured +81 / +763). The RangeError constructor without the family, and K3's
+function, are measured on the branch against the gate, as above.
 
 Code quality:
 
-- One arm for §21.1.3.6, a sibling of `errorToString`, parameterised by the argument value, not by a flag.
-- One throw tail for TypeError and RangeError. `typeError`'s emitted instructions are unchanged.
-- One pin rule shape for the Error and wrapper families.
-- No new formatter, no duplicated `"async.native.number-to-string"` literal, no branch for a case that cannot occur:
-  the radix's `undefined` test exists only where its kinds include `undefined`.
-- `dynamic-builtin-methods.ts` stays under 300 lines. No function over 60 lines. No `func-budget-allow` /
-  `loc-budget-allow`.
+- §21.1.3.6 lives in one new module with one concern. `wrapperMethodTest` shrinks.
+- One constant walker, one throw tail and one parameterised error constructor.
+- One demand predicate. No `"async.native.number-to-string"` literal is added.
+- No branch for an impossible case: `undefined` is tested only where the radix's kinds include it, and the
+  power-of-2 test folds for constants.
+- No function over 60 lines. No `func-budget-allow` / `loc-budget-allow`.
 - A fresh-context adversarial review gets the diff and this section. Its verdict goes in the PR body.
 
 ### Size
 
 Estimates:
 
-- about 60 to 80 source lines added and 15 removed:
-  - `numberToStringRadix` ~35;
-  - `realmError` ~10 net;
-  - the Error row's `pinned` ~8;
-  - the flag-to-value change ~5;
-  - the two named-abort guards ~10;
-- about 200 test lines.
+- about 150 to 200 source lines net:
+  - the new module ~90 (K1/K2/K3, guard, shared function);
+  - backend twin and fold ~25;
+  - demand predicate ~15;
+  - constant walker ~10;
+  - realmError ~10;
+- about 300 test lines.
 
-`dynamic-builtin-methods.ts` goes from 191 to about 235 lines. No grant.
+The new module stays well under the per-file ceiling. If the K3 mechanism needs more than about 80 lines of
+inventory/ABI work, it becomes its own slice (K3 then aborts by name, above).
 
 ### Recommendation
 
-**Take it.** Its measured yield is 40 carriers (an upper bound, measured; a correct implementation reaches it), the
-second-largest first stop on the carriers list after `.call` / `.apply` (G4 / #7349 S7, 53). The o411 yield is 0. The
-slice is small, stays in one layer, writes no formatter, and turns an uncatchable abort into the specification's
-answer, apart from two named aborts that the formatter fix later removes.
+**Take it, as revised.** The yield is +40 carriers, measured (the reviewer reproduced it: 40 at the abort, 41/41
+behind a ToString stub). All 40 are K1/K2, so the yield needs neither K3's new mechanism nor the Error family. Their
+size cost is about 100 B per site, measured.
 
 ### Risks and open questions for the plan reviewer
 
-1. **How the IR calls the radix body.**
-   - (a) Call the support batch's `implementation.ref` from a primary unit. That needs no new feature, but whether
-     validation (`validation.ts`, `runtime-support.ts` `assertIrRuntimeSupport`, the `batch.calls` occurrences) and
-     the physical plan accept a primary call to a support callable is **not verified**. The first step of the branch
-     is a 10-line probe of it.
-   - (b) A second row on the formatter's closed contract (`js.number.to-string-radix`, `(f64, f64) -> string`), bound
-     to `radix-body` in the physical plan. That touches the demand scan, `native-number-format-requirements.ts` and
-     the provider census, and it folds the 11 duplicated feature literals into one predicate.
+1. **Option (a)'s acceptance.** Is a primary-unit call of a support ref accepted once the demand scan counts it?
+   Step 1 decides.
+2. **K3's derived unit.** This is a new legalization capability. Step 2 decides whether it lands here or K3 stays a
+   named abort.
+3. **The `$Error_struct` RangeError's bytes** are not measured. The proxy is +140 B. If it measures over the gate,
+   the PR stops.
+4. **Typed-number receivers** (site 3) are out of scope, with 0 first stops.
+5. **The guard is conservative.** It aborts 805 of 14,484 pairs that would agree (tiny power-of-2 fractions). The
+   exact lowest-bit test is possible but costs a loop. #7653 removes both aborts.
+6. **Scope.** No Math, arrays, descriptor semantics, `with` or global object.
 
-   The plan prefers (a), and (b) if (a) is refused.
-2. **Precision.** The two named aborts make the slice correct but not complete. The reviewer may prefer fixing the
-   formatter first: it is a separate change to a shared, sha-pinned body that alters the legacy standalone output of
-   every fractional `toString(radix)`. That output is wrong today, so by "foundations first" it is not preserved, but
-   it does not belong in this slice. The sub-1e-30 miss in power-of-2 radices (100-digit cap) is left as is: no row
-   or probe reaches it.
-3. **Arm size.** The arm's per-site bytes are an estimate. If a row with 8 sites grows more than 4 KB, the arm
-   becomes one shared function per program, `(x, radix) -> string`, called from each site. That would be a design
-   change, reviewed again.
-4. **The typed-number wall (site 3).** `(255).toString(16)` and even `(255).toString()` refuse in `from-ast.ts`. It
-   has 0 first stops on both lists, and the 10 latent rows above stop earlier. Fixing it means boxing the receiver
-   into the dynamic arm under `from-ast.ts`'s no-growth rule, which is its own issue once a census shows yield.
-5. **B3bc text (corrected in this commit).** l585, l671 and l761 called `S15.7.4.2_A4_*` the RangeError rows. They
-   are the TypeError rows; the RangeError rows are `A3_*`, and the three lines now say so. Their T01, T02 and T05 trap in the dispatcher (a method read under another name), not in B3e.
-6. **Scope.** No Math, arrays, descriptor semantics, `with` or global object. `%RangeError%` is held through the
-   Error family only.
+### Changelog after PRV-B3e (2026-11-28)
+
+| finding | verdict | change, with the measurement |
+| --- | --- | --- |
+| 1 (blocker) | fixed | The guard tests finite x only. NaN and ±Infinity in radix 3 and 36 pass and agree (`.tmp/b3e-fmt2.mjs`). New rows in agreesWithNode |
+| 2 (blocker) | fixed | The power-of-2 exception now needs \|x\| ≥ 2^(52 − 100·log2 r), a sufficient form of the exact lowest-bit condition (0 exceptions on 446 × 5). Over 14,484 pairs: 0 where the guard passes and the body differs; 805 conservative aborts. 1e-15 / 1e-16 / 1e-20 in radix 2 abort. New abort rows |
+| 3 | fixed | Measured both cases. Without the family the first design costs +4,645 B and +31 % compile time; with it, +861 / +900 B and about +1 %. The revised design holds nothing for B3e: K1 rows emit no RangeError, a held family pins `%RangeError%` only, and elsewhere the RangeError is the `$Error_struct` twin of `__new_TypeError`. No grant; the twin's bytes are measured on the branch (proxy +140 B) |
+| 4 | fixed | Measured at 1 and 8 sites: inline with ToNumber +912 / +7,578 B (dynamic radix) and +912 / +7,581 (constant); number-only inline +254 / +1,214; K1 +81 / +763. ToNumber is about 840 B of each site, so K1 folds constants and K3 is one shared per-program function. Inline only for number-only kinds, and only if it measures smaller (step 2) |
+| 5 | fixed | Option (a) with `numberFormatDemand`, which recognises `implementation.ref`, in its three users. The probe is acceptance step 1 |
+| 6 | fixed | The fold is #7654, filed in this commit (backlog, unclaimed, 11 sites listed) |
+| 7 | fixed | Rows added: the observable valueOf order (assignment after the literal), a throwing valueOf, NaN/±Infinity × 3 and 36, radix 2 × 1e-15 / 5e-324, `(0.5).toString(10)` and radix 10.5. The `new Number(2)` substitute is gone |
+| 8 | fixed | `typeError` is pinned by a base-vs-head comparison of the legalized unit and the bytes for three programs, plus `__new_TypeError`'s body |
+| 9 | noted | The named aborts stay. Only their condition changed (findings 1, 2) |
