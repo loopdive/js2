@@ -62,7 +62,13 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
-import { isCommaExpression, isLexicalBindingWrite, skipOuterExpressions } from "../shared/binding-writes.js";
+import {
+  isCommaExpression,
+  isLexicalBindingWrite,
+  isNonReferenceName,
+  skipOuterExpressions,
+  stripParens as peelParensExpr,
+} from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
 import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
 import type { FunctionDeclarationUnit } from "./function-declaration-values.js";
@@ -6560,18 +6566,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
 function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerObjectLiteral(expr, cx, hint));
-  // #4471 — an empty literal is admitted only when the selector proved it
-  // INERT (`empty-object-literal.ts`), and lowers to a zero-field
-  // `object.new`. The property loop below is already a no-op at zero
-  // properties, so the empty case needs no arm of its own: it falls through to
-  // `emitObjectNew({ fields: [] }, [])`, which the WasmGC/linear resolvers both
-  // register as an ordinary (fieldless) struct. `lowerOrdinaryToPrimitive-
-  // ObjectLiteral` returns null for a zero-property literal, so the
-  // valueOf/toString path is not entered.
-  // (#7128 S1) A referenced empty literal is instead the selector's open
-  // carrier: legacy's raw-externref `$Object`, which the U2 read arm serves.
-  // An open-carrier literal stored into a dynamic-carrier slot crosses onto
-  // the carrier: a property of the slot, not of the admitting arm (#7280 S1).
+  // A referenced empty literal can have an open carrier home. An inert empty literal that no
+  // specialized lowering owns falls through to the zero-field struct below.
   const openCarrierHome = admittedOpenCarrierHome(expr);
   if (openCarrierHome !== undefined) return emitOpenCarrierObject(cx.builder, openCarrierHome);
   // (#7354 O1) The Prepared backend has no closed object struct: a literal it owns is an ordinary object.
@@ -9890,10 +9886,9 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return result;
   }
 
+  if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType.kind === "dynamic"))
+    return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
   if (recvType.kind === "dynamic") {
-    if (functionObjects.createsFunctionObjects(cx.resolver))
-      // (#7354 F2) [[Get]], then the call with `this`.
-      return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
     // Preserve the static property name for the host-side ordinary-class
     // bridge. IR's dynamic runtime helper intentionally accepts an arbitrary
     // key at execution time, so the finalizer otherwise cannot know which
@@ -13812,11 +13807,11 @@ function tryLowerAmbientStringToStringCall(expr: ts.CallExpression, cx: LowerCtx
 function lowerToStringOperand(operand: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(operand, cx, irDynamic());
   const type = cx.builder.typeOf(value);
-  if (type.kind === "dynamic") return cx.builder.emitDynToString(value);
-  // A string, a branded boolean or an f64: an unbranded `i32` may be a boolean.
   if (type.kind === "string" || irTypeIsBoolean(type) || asVal(type)?.kind === "f64") {
     return lowerPrimitiveToString(cx.builder, value, carrierStringFamily(type))!;
   }
+  const carrier = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, operand, cx);
+  if (carrier !== null) return cx.builder.emitDynToString(carrier);
   demoteToLegacy(
     "operand-coercion-unsupported",
     `ir/from-ast: String() of ${describeIrType(type)} operand is deferred (${cx.funcName})`,
@@ -14908,12 +14903,6 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   );
 }
 
-function peelParensExpr(e: ts.Expression): ts.Expression {
-  let inner: ts.Expression = e;
-  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
-  return inner;
-}
-
 function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
   return producesCarrier(expr, dynamicLeaves(cx));
 }
@@ -14931,6 +14920,7 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
         return cx.calleeTypes?.get(call.expression.text)?.returnType?.kind === "dynamic";
       }
       if (!ts.isPropertyAccessExpression(call.expression)) return false;
+      if (functionObjects.usesCarrierMethodCall(call.expression, cx)) return true;
       // (#7338) An admitted `Object` static answers the carrier; (#7339) the test row as its plan's answer says.
       const plan = objectStaticCallPlan(call, objectStaticsRealmOf(cx)); // (#7338) the selector's plan
       if (plan?.kind === "call") return true;
@@ -14943,13 +14933,16 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
     conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
-    addsAsCarrier: (operand) => primitiveWrapperConstruction(operand, cx) !== undefined,
+    addsAsCarrier: (operand) => addsAsObject(operand, cx),
   };
 }
 
-/** A `+` operand that adds as the carrier: a dynamic value, or a fresh wrapper's ToPrimitive. */
 function addsAsCarrier(operand: ts.Expression, cx: LowerCtx): boolean {
-  return expressionProducesDynamic(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
+  return expressionProducesDynamic(operand, cx) || addsAsObject(operand, cx);
+}
+
+function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
+  return isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
 }
 
 /**
@@ -15340,6 +15333,14 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   return cx.builder.emitBinary(binop, lhs, rhs, IR_BOOL);
 }
 
+function isNumericObjectOperand(source: ts.Expression, cx: LowerCtx): boolean {
+  return (
+    isPreparedObjectLiteral(source, cx) ||
+    ((ts.isFunctionExpression(source) || ts.isArrowFunction(source)) &&
+      functionObjects.isFunctionObject(cx.resolver, source))
+  );
+}
+
 /**
  * Lower an eager operator's operands, left then right. A `null` operand of a
  * numeric reader is ToNumber(null) = +0, and a boolean beside a number its
@@ -15363,13 +15364,20 @@ function lowerBinaryOperands(
     if (isNumericReaderOperator(op) && peelParensExpr(operand).kind === ts.SyntaxKind.NullKeyword) {
       return cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64);
     }
+    const source = skipOuterExpressions(operand);
+    // Keep the object on the carrier until both operands have been evaluated. ToNumber can call user code.
+    if (isToNumericOperator(op) && isNumericObjectOperand(source, cx)) {
+      const value = lowerExpr(operand, cx, irDynamic());
+      return functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "conversion operand");
+    }
     // (#7066) Beside a proven string, a mixed-primitive conditional is its `String(c ? a : b)`:
     // ToPrimitive is the identity on primitive arms, so the `+` stays an unboxed string.
-    const conditional = skipOuterExpressions(operand);
-    if (otherProof === "string" && ts.isConditionalExpression(conditional)) {
-      const mixed = requireMixedPrimitiveConditionalProof(conditional, "string `+` operand", cx);
-      if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional, mixed }, cx);
+    if (otherProof === "string" && ts.isConditionalExpression(source)) {
+      const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
+      if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
+    if (op === ts.SyntaxKind.PlusToken && isPreparedObjectLiteral(operand, cx))
+      return lowerCarrierOperand(operand, "ordinary object addition", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
   const lhs = lower(expr.left, additiveProofs?.[1]);
@@ -17114,7 +17122,7 @@ function analyseCaptures(
       }
       return;
     }
-    if (ts.isIdentifier(node)) {
+    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
       referenced.add(node.text);
       // (#6992) Every write form, destructuring and for-in/for-of heads included.
       if (isLexicalBindingWrite(node)) written.add(node.text);
@@ -17124,13 +17132,7 @@ function analyseCaptures(
   for (const parameter of fn.parameters) {
     if (parameter.initializer) visit(parameter.initializer);
   }
-  if (fn.body) {
-    if (ts.isBlock(fn.body)) {
-      for (const s of fn.body.statements) visit(s);
-    } else {
-      visit(fn.body);
-    }
-  }
+  if (fn.body) visit(fn.body);
 
   const outerWrites = collectOuterWrites(fn);
 
