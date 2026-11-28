@@ -1,7 +1,8 @@
 ---
 id: 7656
 title: "The site shows the test262 numbers of both compiler paths side by side"
-status: in-progress
+status: done
+completed: 2026-11-28
 created: 2026-11-28
 updated: 2026-11-28
 assignee: ttraenkler/site-both-paths
@@ -57,7 +58,7 @@ for the scope in view" and into a provenance (commit + date):
 - `t262-charts.js`: `T262_EDITION_SCOPE_RANK`, `t262IsEditionScope`,
   `t262NormalizeEditionLabel` for the cumulative edition order.
 - The pages keep computing the selected path's detailed views as before; they
-  only set the comparison's `scope` / `strict` / `annex-b` attributes where
+  only set the comparison's `scope` / `strict` / `without-annex-b` attributes where
   they already react to the edition slider and the filters.
 
 **The switch** — the "IR" checkbox on both pages is removed. Each comparison
@@ -78,3 +79,83 @@ the view-state functions gain a parameter instead of a sibling function.
 each number sits under its own label with its own commit and date; a missing
 or mislabelled file of one path leaves the other row intact and reads "no
 measurement" (never zero, never the other path's figure).
+
+## Result
+
+### What a visitor sees
+
+On both pages, with no query flag, a block titled "test262 pass rate by
+compiler path · <scope>" sits above the diagrams (landing page) and above the
+report (report page). It has two rows, "IR path" and "Legacy path". Each row
+shows the percentage, pass / total, a pass-rate bar, and "commit <sha> ·
+<date>" of the run that measured it. A line below says the two paths are
+measured by separate CI runs on the standalone target.
+
+- The block follows the scope in view: the edition slider (cumulative edition
+  scopes, "+ proposals"), the strict-mode filter, and on the report page the
+  Annex B filter. The scope is named in the title.
+- Each row ends in a button. The selected path's reads "Details shown below"
+  (pressed); the other reads "Show details" and switches the diagrams,
+  category table, error patterns and edition bars to that path. This replaces
+  the "IR" checkbox.
+- A path without a usable measurement reads "no measurement", has an empty
+  bar and no commit, and its button is disabled. The other row is unaffected.
+- The trend chart draws the other path's standalone history as a thin
+  long-dashed line with its own legend entry ("Legacy path (its own runs)"
+  under the IR view, "IR path (its own runs)" under the legacy view).
+- On the report page the block is hidden under the retired JS-host lane
+  (`?mode=host`), which neither path's comparison describes.
+
+URLs are unchanged: the default is the IR view, `?ir=0` the legacy view; the
+comparison is identical in both. When the IR status file says "unavailable"
+the page still reloads as `?ir=0` (existing behaviour) and the IR row reads
+"no measurement".
+
+### How the two paths are kept apart
+
+- `t262LoadPath(ir, base, fetchData)` (`t262-path-comparison.js`) reads each
+  path only from its own files: the IR ones through `t262ViewState.fetchData(…,
+  ir = true)`, i.e. the IR URL routing and the `measuredIrData` check; the
+  legacy ones from the historical URLs. A report whose `compilerPath` label
+  belongs to the other path is dropped. IR edition buckets must name the same
+  `baseline_sha` as the IR report.
+- `t262PathRows` takes each row's commit and date from that row's own report.
+- `statusCounts` returns "absent" for a zero-total or stale summary, so a
+  missing figure is never drawn as 0.
+
+### Tests (`scripts/website-ir-view-state.test.mjs`, already run by `ci.yml`)
+
+Eight new cases on values, with different figures per path so a swap is a
+different number. Each was checked against a hand-made wrong twin of the module
+(`.tmp/mutate.cjs`, eight mutations, all fail): rows swapped; label check
+removed; zero instead of absent; run check removed; one commit for both rows;
+edition sum not bounded; strict filter ignored.
+
+Rendering was checked in Chromium against local fixture JSON (both views, both
+pages, phone width, light and dark colour scheme, with and without an IR
+measurement): the selected row's figure equals the donut's, no page error, no
+horizontal overflow added.
+
+### Limits and follow-ups
+
+- The legacy edition buckets file is a bare array with no commit of its own;
+  an edition-scoped legacy figure carries the legacy report's commit and date
+  (the two files are built together). The IR buckets are checked against
+  their report.
+- A strict edition scope is an estimate on both rows (the path's own strict
+  share applied to the cumulative edition sum), the same estimate the landing
+  page's donut draws. The landing page still has its own copy of the cumulative
+  sum and strict scaling for the donut (`getStandaloneCumulativeEditionSummary`
+  and `applySummaryRatios` in `website/index.html`), and both pages still have
+  their own host-free rewrite. Folding those into `t262PathScopeSummary` is a
+  separate cleanup: it changes the donut's degraded fallbacks and needs its own
+  review. Not filed yet.
+- The newer merge-queue figure for the current edition (#7616) is still shown
+  only in the IR view's provenance line, not in the comparison row.
+- Not verifiable offline: the deployed site and the real IR artifacts. The IR
+  fixtures were derived from the legacy report.
+- Open, not touched here: `scripts/test262-ir-site-measurements.mjs` still
+  prints one `fatal: path … exists on disk` line per skipped pre-#7616 run and
+  no summary.
+- `tests/issue-4362-test262-paths-compact.test.ts` fails on main as well
+  (5 of 5, same assertion with this change reverted); not caused here.
