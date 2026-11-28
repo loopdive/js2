@@ -137,7 +137,7 @@ does not carry them. `exp` and `log` are untouched and still agree on all inputs
   assertion named under deviations. Four are red on both
   (`issue-1236` 3, `issue-2766` 1, `issue-3522` 2, `issue-3518-provider-verification-ownership` 1), with the same
   failing tests.
-- Byte identity: 28 programs without `pow` or `**` (among them `exp`, `log`, `sqrt`, the trig, hyperbolic and
+- Byte identity, against main 24ce87a317: 28 programs without `pow` or `**` (among them `exp`, `log`, `sqrt`, the trig, hyperbolic and
   ES2015 members) are identical on standalone, wasi and gc; on linear 13 are identical and 15 fail to compile with
   the same error before and after.
 - Constant folding (`src/codegen/literals.ts`, `expressions/misc.ts`, `codegen/index.ts`, `ir/key-values.ts`)
