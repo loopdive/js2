@@ -37,13 +37,10 @@ import { emitThrowJsError } from "./helpers.js";
 import { reportError } from "../context/errors.js";
 import { isStrictContext } from "../../shared/is-strict-function.js";
 import { evalAnnexBDeclarationsInlineSupported, hasScriptScopeAnnexBFunction } from "./eval-annexb.js";
-import { EVAL_SOURCE_FILENAME } from "./eval-source.js";
-import {
-  evalBodyHasUseStrictDirective,
-  foldedEvalStaticSyntaxError,
-  parseEvalScript,
-  providerOwnsEvalDeclarations,
-} from "./eval-script.js";
+import { EVAL_SOURCE_FILENAME } from "../../frontend/eval/script.js";
+import { addFoldedEvalBindingNames, foldedEvalDeclarationNames } from "../../frontend/eval/declaration-names.js";
+import { evalBodyHasUseStrictDirective, foldedEvalStaticSyntaxError } from "../../frontend/eval/script.js";
+import { parseEvalScript, providerOwnsEvalDeclarations } from "./eval-script.js";
 import {
   ensureRuntimeEvalGlobalCall,
   RUNTIME_EVAL_IMPORT_MODULE,
@@ -59,6 +56,7 @@ import {
 } from "../direct-eval-environment.js";
 import { noteStaticFunctionOwner, recordStaticFunctionSelfName } from "../static-function-self-names.js";
 import { emitRefusedDynamicFunction, isRuntimeEvalProviderAbsent } from "./standalone-dynamic-code.js";
+import { fitsFunctionSourceText, functionSourceText } from "../../shared/contracts/function-source-text.js";
 export { emitStandaloneDirectEvalRuntime } from "./runtime-eval-provider.js";
 
 /**
@@ -376,59 +374,6 @@ function nearestExecutionContainer(n: ts.Node): ts.Node {
     p = p.parent;
   }
   return n;
-}
-
-function addFoldedEvalBindingNames(name: ts.BindingName, names: Set<string>): void {
-  if (ts.isIdentifier(name)) {
-    names.add(name.text);
-    return;
-  }
-  for (const element of name.elements) {
-    if (ts.isOmittedExpression(element)) continue;
-    addFoldedEvalBindingNames(element.name, names);
-  }
-}
-
-interface FoldedEvalDeclarationNames {
-  varNames: ReadonlySet<string>;
-  blockFunctionNames: ReadonlySet<string>;
-}
-
-/** Collect ordinary VarDeclaredNames separately from sloppy Annex-B block
- * functions. The former collide with intervening lexical records; the latter
- * use B.3.3's cancellation rule and must fall back instead of throwing. */
-export function foldedEvalDeclarationNames(sourceFile: ts.SourceFile): FoldedEvalDeclarationNames {
-  const varNames = new Set<string>();
-  const blockFunctionNames = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isFunctionDeclaration(node)) {
-      if (node.name) {
-        (ts.isSourceFile(node.parent) ? varNames : blockFunctionNames).add(node.name.text);
-      }
-      return;
-    }
-    if (
-      ts.isFunctionExpression(node) ||
-      ts.isArrowFunction(node) ||
-      ts.isMethodDeclaration(node) ||
-      ts.isGetAccessorDeclaration(node) ||
-      ts.isSetAccessorDeclaration(node) ||
-      ts.isConstructorDeclaration(node) ||
-      ts.isClassDeclaration(node) ||
-      ts.isClassExpression(node)
-    ) {
-      return;
-    }
-    if (ts.isVariableDeclaration(node)) {
-      const list = node.parent;
-      if (ts.isVariableDeclarationList(list) && (list.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
-        addFoldedEvalBindingNames(node.name, varNames);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  ts.forEachChild(sourceFile, visit);
-  return { varNames, blockFunctionNames };
 }
 
 /**
@@ -1532,16 +1477,15 @@ function synthesizeStaticNewFunction(
     consts.push(s);
   }
 
-  // §20.2.1.1.1: the LAST argument is the body; the rest form the parameter list
-  // (comma-joined so `("a","b,c","…")` flattens to params a, b, c). No args →
-  // `function anonymous() {}` (empty body, empty params).
+  // §20.2.1.1.1: the LAST argument is the body; the rest form the parameter list, comma-joined so
+  // `("a","b,c","…")` flattens to params a, b, c. No args → an empty body and parameter list.
   const body = consts.length > 0 ? consts[consts.length - 1]! : "";
   const paramSrc = consts.slice(0, -1).join(",");
 
   // A unique synthesized name; `mod.functions.length` is monotonic within a
   // compile, so two `new Function` sites never collide.
   const fnName = `__new_function_${ctx.mod.functions.length}`;
-  const synthSrc = `function ${fnName}(${paramSrc}) {\n${body}\n}`;
+  const synthSrc = functionSourceText(fnName, paramSrc, body);
 
   const sf = ts.createSourceFile(
     EVAL_SOURCE_FILENAME,
@@ -1550,15 +1494,14 @@ function synthesizeStaticNewFunction(
     /* setParentNodes */ true,
     ts.ScriptKind.JS,
   );
+  // Malformed params/body, or text that parses only with the two run together (§20.2.1.1.1 parses them as separate
+  // goals), is a SyntaxError in JS: decline to the existing path rather than force a compile error (#2928).
   const parseDiag = (sf as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics;
-  if (parseDiag && parseDiag.length > 0) {
-    // Malformed params/body — real JS throws SyntaxError. Fall through to the
-    // existing path rather than force a compile error (the dynamic path / stub
-    // preserves current behaviour; strict SyntaxError semantics are #2928).
+  const fnDecl = sf.statements[0];
+  if (parseDiag?.length || !fnDecl || !ts.isFunctionDeclaration(fnDecl) || !fnDecl.body) return undefined;
+  const block = fnDecl.body;
+  if (!fitsFunctionSourceText(synthSrc, fnName, paramSrc, sf.statements.length, block.getStart(sf), block.end))
     return undefined;
-  }
-  if (sf.statements.length !== 1 || !ts.isFunctionDeclaration(sf.statements[0]!)) return undefined;
-  const fnDecl = sf.statements[0] as ts.FunctionDeclaration;
   recordStaticFunctionSelfName(ctx, fnName, args);
 
   // (#2923 park-fix parity) A `"use strict"` directive prologue in the
@@ -2212,6 +2155,5 @@ function synthesizeThrowingFunctionStub(
 registerExpressionHelpers({
   emitStandaloneGlobalEvalRuntime,
   ensureRuntimeEvalCallableCarrier,
-  foldedEvalDeclarationNames,
   resolveConstantString,
 });

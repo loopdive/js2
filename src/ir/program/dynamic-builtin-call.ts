@@ -47,13 +47,18 @@ export function dynamicBuiltinCall(b: ObjectStaticBuilders, instr: Call): IrInst
   const call: BuiltinCall = { instr, receiver, args: values.slice(0, BUILTIN_ARGUMENTS), detached: true };
   const tests = [
     ...(calls ? [() => callTest(b, instr, receiver, values, vector)] : []),
-    ...heldBuiltinRungs(b, call, callee, true)
+    ...heldBuiltinRungs(b, call, callee, "non-constant")
       .filter((rung) => heldAsValue(b, rung))
       .map((rung) => rung.test),
   ];
   return [
     ...reads.flatMap((read) => read.instrs),
-    ...builtinMethodChain(b, tests, (r) => b.abort(instr, r), CARRIER)(instr.result!),
+    ...builtinMethodChain(
+      b,
+      tests,
+      (r) => b.abort(instr, "call through a value of a built-in the realm cannot call", r),
+      CARRIER,
+    )(instr.result!),
   ];
 }
 
@@ -97,6 +102,11 @@ function callTest(
       result: count,
       resultType: F64,
     },
-    ...builtinMethodChain(b, passing, (s) => b.abort(instr, s), CARRIER)(r),
+    ...builtinMethodChain(
+      b,
+      passing,
+      (s) => b.abort(instr, `Function.prototype.call with more than ${CALL_ARGUMENTS} arguments after thisArg`, s),
+      CARRIER,
+    )(r),
   ]);
 }

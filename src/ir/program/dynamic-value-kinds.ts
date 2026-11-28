@@ -11,6 +11,7 @@
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
+import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -31,6 +32,8 @@ export const TYPEOF_NAME = {
   object: "object",
 } as const;
 export type CarrierKind = keyof typeof TYPEOF_NAME;
+/** "a number", "an object": the kind as a refusal names a value of it. */
+export const article = (kind: CarrierKind) => (kind === "object" ? "an object" : `a ${kind}`);
 /** The kinds each `typeof` answer stands for: `TYPEOF_NAME` read backwards. */
 export const KINDS_OF_TYPEOF: ReadonlyMap<string, readonly CarrierKind[]> = new Map(
   [...new Set(Object.values(TYPEOF_NAME))].map((answer) => [
@@ -162,14 +165,17 @@ export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_AR
  * walk): whether it builds ordinary objects, so the object kind is admitted, (F1) whether it creates function values
  * (source closures, which the dispatcher calls), so the function kind is, (O2b) whether it names `Symbol`, the only
  * way to `@@toPrimitive` and `@@toStringTag`, (G1, #7350 B3a) the realm constructor families it names as values
- * (built-in function values; an Error constructor makes objects), and (#7561) the wrapper kinds whose objects it can
- * obtain (`new X(…)`, `X.prototype`): only such a program can hold a wrapper or change a wrapper prototype.
+ * (built-in function values; an Error constructor makes objects), (#7609) whether script code reads `this`, the
+ * realm's global object: an ordinary object whose own properties the realm does not know (`identityOnly`), so the
+ * realm's kernel aborts every query of them, and (#7561) the wrapper kinds whose objects it can obtain (`new X(…)`,
+ * `X.prototype`): only such a program can hold a wrapper or change a wrapper prototype.
  * (#7580) The `Object` statics a value read may reach (`staticValues`).
  */
 export interface ProgramObjects {
   readonly present: boolean;
   readonly functions: boolean;
   readonly namesSymbol: boolean;
+  readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   readonly staticValues: ReadonlySet<string>;
@@ -198,6 +204,12 @@ export interface LegalizationProgram {
   readonly objects: ProgramObjects;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
   readonly catches: boolean;
+  /**
+   * (#7350 B3e) The entry's native radix formatter (`formatter-support.ts`), which Number.prototype.toString calls for a
+   * radix other than 10. Where it is absent such a call refuses with "Number.prototype.toString(radix) outside a source
+   * program" (`number-to-string-radix.ts`).
+   */
+  readonly numberFormatRadix?: IrFuncRef;
 }
 
 /** A program that builds no ordinary object. */
@@ -205,6 +217,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   present: false,
   functions: false,
   namesSymbol: false,
+  globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
   staticValues: new Set<string>(),
@@ -245,12 +258,12 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
  * (#7354 M1, C2) The one answer to "which kind does the carrier hold `value` as". Without `boxTag`, `value` is in
  * carrier form (the coercion and throw rules); with it, `value` is the operand of a box to the dynamic value with that
  * tag refinement (the box arm, and the kind a box proves to the chains). The rules, in order: a Boolean (its tag or
- * `js.boolean.box`), `null` (its tag or the null constant, the carrier's null reference), the dynamic value itself, a
- * native string (its own payload), a number (an f64 or `js.number.box`), (#7354 O2) the ordinary object
- * `js.object.create-default` answered (whatever its tag: a function-local object's member access boxes the externref
- * it holds without one), (#7354 Fa) a function value (a packed callable, or (F1b) the dynamic value under the Function
- * tag a declaration's home holds), or, through a coercion or the function-value projection, its operand's kind. Any
- * other value has none.
+ * `js.boolean.box`), `null` (its tag or the null constant, the carrier's null reference), (#7609) the global object (an
+ * object), the dynamic value itself, a native string (its own payload), a number (an f64 or `js.number.box`), (#7354
+ * O2) the ordinary object `js.object.create-default` answered (whatever its tag: a function-local object's member
+ * access boxes the externref it holds without one), (L0a) the carrier the realm's `js.object.get` answered, (#7354 Fa)
+ * a function value (a packed callable, or (F1b) the dynamic value under the Function tag a declaration's home holds),
+ * or, through a coercion or the function-value projection, its operand's kind. Any other value has none.
  */
 export function carrierKindOf(
   value: IrValueId,
@@ -263,15 +276,16 @@ export function carrierKindOf(
   const produced = (id: IntrinsicId) => definition?.kind === "intrinsic" && definition.id === id;
   if (boxTag === JS_TAG_IDS.Boolean || produced("js.boolean.box")) return "boolean";
   if (boxTag === JS_TAG_IDS.Null || (definition?.kind === "const" && definition.value.kind === "null")) return "null";
+  if (definition?.kind === "dyn.global_object") return "object";
   if (type?.kind === "dynamic") return type.tag === JS_TAG_IDS.Function ? "function" : "dynamic";
   if (type?.kind === "string") return type.kind;
   if (type?.kind === "callable") return "function";
   if ((type?.kind === "val" && type.val.kind === "f64") || produced("js.number.box")) return "number";
-  if (
-    definition?.kind === "call" &&
-    irOrdinaryObjectCallableDeclaration(definition.target)?.feature === "js.object.create-default"
-  )
-    return "object";
+  const feature =
+    definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
+  if (feature === "js.object.create-default") return "object";
+  // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
+  if (feature === "js.object.get") return "dynamic";
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;

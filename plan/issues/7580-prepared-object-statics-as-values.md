@@ -210,3 +210,44 @@ ran it and aborted at the next folded call. A write that takes no effect is unch
   one more unenforced inventory edge, round one's `source-plain-objects.ts` → `shared/intrinsic-prototype-writes.ts`
   (seven sibling IR modules import the same walk).
 - Not re-run in r1: the `mw-00` test262 sample.
+
+## Merge onto main through #7574 (2026-11-28)
+
+Composed with main's #7350 slice 1 (the member rule), #7486, #7489, #7609, #7590 and the delete lowering:
+
+- **The member rule and the held statics meet in one predicate.** The front end folds `Object.m(…)` only where
+  `foldsBuiltinMember` holds (`Object` does not escape, no write names `m`). `realmReceiverRead` now asks that same
+  predicate (`RealmGlobals`), so a call the member rule leaves unfolded counts as a read of the static: the family is
+  held, `staticValues` names it, and the dispatcher answers it by identity. With the weaker "pristine" test such a call
+  compiled to the dispatcher's built-in arm, the run-time abort (`o.constructor === Object` beside
+  `Object.defineProperty(o, …)`).
+- `abortWhereMarked` is the one flag test of the kernel: main's identity-only abort (#7609) and `abortWhereFixed` both
+  call it. `familyProperties` is main's (`entryOf`); `isRootMethod` and `holdsFixedProperty` sit beside it.
+- The flow rule: `dispatchedArgument` keeps main's `primitiveTrimCall` arm, and no longer takes a direct call of a
+  source function for a dispatcher call (`sourceFunctionCallee`): on `49995cc518` a dynamic value flowed into an
+  annotated parameter unrefused (`tests/issue-7354-u-abort-bodies.test.ts`, two rows).
+- `delete O.create` is lowered on main now: it aborts in `buildBuiltinFunctionDeleteOwn`, as the invariant says.
+
+Rows that changed with the member rule: #7574's descriptor row and its two "written through a value" aborts are back
+(this slice answers or aborts them); an expando statement on `Object` (`Object["defineProperty"] = f`,
+`Object.defineProperty(Object, "m", …)`) compiles, since it no longer unbinds the name, and aborts at the write; main's
+`logged()` rows of `tests/issue-7354-o2-accessors.test.ts` (three) and the uncalled-write row of
+`tests/issue-7350-slice1-expando-escape.test.ts` agree with node.
+
+Probes (fresh realm, wrong twins): 35 programs: right 22, aborted 12, refused 1, wrong 0. Bytes: 4 Prepared programs
+that hold no static and 4 ordinary programs × 2 targets identical to #7574's head.
+
+## Merge of #7574's r2 fix and main `a5a3ff92fd` (2026-11-28)
+
+Merged `claude/7574-object-value` `c902e2e888` (its ToPrimitive fix, and main's #7598 and #7519). Two conflicts:
+`dynamic-prototype-methods.ts` (main's radix argument of `conversionMethodTests` beside this slice's `statics` list,
+which already holds main's `Array.isArray` test: both kept, no logic chosen) and `source-plain-objects.ts` (two import
+lines). A static held as a value converts as any function does: `String(Object.create)` and `"" + c` end at the
+source-text abort (they answered "[object Function]").
+
+Review nits folded: `programDynamicContracts` builds its `RealmGlobals` once and hands it to `programObjects`, the
+provenance, the resolver and `legalizeSourceDynamicValues` (three spellings of the pair before).
+
+Probes on the merged head (fresh realm, wrong twins): 15 programs with a static as a value beside a conversion
+(`defineProperty` of a function's `toString`, `create(null)`, `create` of a function, `getPrototypeOf` /
+`setPrototypeOf` of a function): right 5, refused 7, aborted 3, wrong 0.

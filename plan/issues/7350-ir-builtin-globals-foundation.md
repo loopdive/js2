@@ -583,7 +583,7 @@ B3b and B3c are one slice (review finding 13): a wrapper is useless without ToPr
   prototype itself (`Number.prototype.toString(16)` is "0"). Their `this` is thisXValue: the payload of a primitive or
   of a wrapper of that kind, else a TypeError.
 - `Number.prototype.toString(radix)` (§21.1.3.6): thisNumberValue first; `radix` undefined → 10; otherwise
-  ToIntegerOrInfinity(radix), outside 2–36 a RangeError (test262 `S15.7.4.2_A4_*`); radix 10 is ToString, any other
+  ToIntegerOrInfinity(radix), outside 2–36 a RangeError (test262 `S15.7.4.2_A3_*`); radix 10 is ToString, any other
   the native number formatter's radix bodies.
 - Every other method is a function object (real `name`, `length`, [[Prototype]] `%Function.prototype%`, no
   `prototype`) whose own properties can be read, written and deleted.
@@ -668,7 +668,7 @@ Correctness:
      `built-ins/Number/S15.7.5_A1_T02.js` (`(new Number()).toString === Number.prototype.toString`),
      `built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-4-85.js` (descriptor of `Boolean.prototype.toString`),
      `built-ins/Number/prototype/toString/S15.7.4.2_A2_T14.js` (Number.prototype's +0), and the
-     `S15.7.4.2_A4_*` RangeError rows.
+     `S15.7.4.2_A3_*` RangeError rows.
    Each gained row gets a mutated twin (flip one expected value) that must fail in the same run.
 2. A probe matrix against node, each row with a wrong twin, at module level and inside a function:
    - B3a: the three names in every value position; `X.name`, `X.length`; `String.prototype`, `Number.isNaN`,
@@ -758,7 +758,7 @@ Code quality:
 | 8 key lists | Diffed against node 22: equal; acceptance criterion 9 |
 | 9 folded constants | A fold is not a use; holding trigger listed; byte-equality criterion for `Number.MAX_VALUE` vs the literal |
 | 10 member cost | Gate up front (> 4 KB or > 10 % compile time ⇒ per-member holding), fallback rule, estimate from G1's measured cost |
-| 11 `toString(radix)` | undefined → 10, RangeError outside 2–36, probes and `S15.7.4.2_A4_*` rows |
+| 11 `toString(radix)` | undefined → 10, RangeError outside 2–36, probes and `S15.7.4.2_A3_*` rows |
 | 12 empty calls | `String()` / `Number()` / `Boolean()` direct and through the realm value; probes |
 | 13 slicing | B3b and B3c merged into B3bc with its yield |
 | other | `claude/7350-string-call` cited (`b05ac39870…`, feature commit `e50febcb71`); B3a absorbs it, the branch closes in its favour |
@@ -1476,3 +1476,1033 @@ All three are measured on the branch.
   (`--base HEAD^1` and `--base origin/main`).
 - With `LOC_GATE_BASE=origin/main`, the loc and func gates fail, but only on files this branch does not touch:
   `src/codegen/*` and `src/ir/from-ast.ts` (+2). Main has moved past the base.
+
+### Slice 1 result (2026-11-27, branch `claude/7350-expando-escape` on main `2af9fc6e7c`)
+
+**Built** (one code commit):
+
+- *Expando fix.* `makeIrAmbientBindingPredicate` gains the quantifier `"every-but-expando"`: `"every"`, except that a
+  JS property declaration on the name (`X.k = v;`, `X["k"] = v;`, `Object.defineProperty(X, "k", d);`) does not count
+  against "lib only". It reuses `isJsPropertyDeclarationTarget` (`shared/binding-writes.ts`, already imported). Only
+  `pristineBuiltinGlobal` asks it.
+- *Escape rule.* `builtin-global-binding.ts` walks the sources once (`bindingFacts`, which replaces
+  `boundOrWrittenNames`) for two facts: the names declared or assigned (as before), and the names some reference of
+  which escapes (`keepsValue`). A reference keeps the value when it is a callee, the object of a member read that is no
+  store target (`occurrenceIsWriteTarget`: assignment, compound, `++` / `--`, `delete`, destructuring, for-in / for-of)
+  and is not `__defineGetter__` / `__defineSetter__`, a `typeof` operand, or the right side of `instanceof`. Type
+  positions are skipped; `extends X` counts. The new export `builtinMembersFold(checker, sourceFiles)` answers
+  "pristine and never escapes", from the same cached facts as `pristineBuiltinGlobal`.
+- *The folds that ask it:* the resolver's `foldsBuiltinMembers` (`source-dynamic-contracts.ts`), read by from-ast's
+  `isAmbientReceiver` (Math methods, the static predicates `Number.isNaN` / `isFinite` / `Object.is`,
+  `JSON.stringify`, the unadmitted-`defineProperty` check), and the host's `foldsMembers`
+  (`FunctionObjectLoweringHost`), read by `realm-static-call.ts` for the `Object` statics' call form and the pristine
+  `Math` call; `realmBuiltinOperand` takes both answers (`RealmGlobals`). Number's constants (`realmConstantRead`),
+  the realm read of a name and the Error constructor's argument exemption keep the pristine answer.
+- `realm-static-call.ts` gets the fact through its host interface; no new import edge, no new `src/` file.
+- `tests/issue-7350-slice1-expando-escape.test.ts` (65 tests): the two facts per spelling; the expando statement forms
+  for `eval`, `Object`, `Error`, `String`, `Number`, `Boolean`; S8.5_A9's shape, constants beside writes, Error's
+  expandos and alias write against node with a wrong twin; every escape spelling of `Number.isNaN` refusing by name; the
+  non-escaping folds still answering node's value. Mutation check: with `foldsBuiltinMembers` wired to the pristine
+  answer, 3 of the rows fail (alias write, write through a parameter, a write in an uncalled function).
+
+**Deviations from the plan:**
+
+- *The expando acceptance is a fourth quantifier, not a change of `"every"`.* `"every"` serves about twenty
+  lib-only consumers in both pipelines (`select-object-statics`, `object-create-call`, `ambient-intrinsics`' Math and
+  static values, RegExp statics, `builtin-proto-member`, …) that fold writable members without the escape fact. Changing
+  `"every"` would admit, for example, `Object.create = f; Object.create(null)` to the native fold there, and would change
+  ordinary-pipeline bytes. On the Prepared path the realm names are read through `pristineBuiltinGlobal`
+  (`realmIntrinsicRead`, `realm-static-call.ts`), so that one predicate is where the fix is needed.
+- *B3a's pin of `Boolean.prototype = 1;`* changes from `identifier "Boolean" is not in scope` to
+  `Boolean.prototype is not reachable on this path yet (#7350 B3bc)`: the statement is an expando.
+- *What an escaping member does today:* every wrapper row and `Number.isNaN` refuse by name at the identity row
+  (`X.k is not reachable on this path yet`); `Object`, `eval` and `Math` are no values on this path, so their member
+  writes refuse as `identifier "X" is not in scope`; an alias write of `String` / `Boolean` keeps B3a's run-time abort.
+  No row folds. B3b-1 turns the identity refusals into reads through the realm.
+- `prepare-number-conversion.ts`'s own `canonical()` lib-file test is not relaxed, so a program with an expando on
+  `String` / `Number` / `Boolean` loses the source-bound conversion plan for `X(v)` (the call reaches the realm's
+  value). No census row is affected; relax it with B3b-1 if a row needs it.
+
+**Holes for #7503** (its issue file is on `origin/claude/prepared-eval-a7`; S2 adds these rows there):
+
+- A reference through the global object (`globalThis.Number`, `this.Number`, a global-object alias) is not seen by
+  the escape walk.
+- Code run by eval or the `Function` constructor is not walked. **Once S2's A4 lands (pristine `eval`), the escape walk
+  must cover eval sources**, as `bindingFacts` covers the program's files; A4's planned `DeleteExpression` edit to
+  `boundOrWrittenNames` now goes into `bindingFacts`' visit (the expando fix also widens A4's pristine `eval`: an
+  expando on `eval` no longer disqualifies it).
+- A route that names no `X`: `X.prototype.constructor`, `(1).constructor`, `"".constructor`, `({}).constructor`. All
+  refuse or abort today (no wrapper prototype is reachable; `.constructor` on a string refuses); B3b-1 makes them
+  reachable and must treat a `constructor` read off a held prototype as an escape of its constructor.
+
+**Measured** (base `2af9fc6e7c`, a `git archive` copy, vs head):
+
+- `prepared-byte-identity.mts`: 804 / 804 identical (744 bytes, 59 refused, 1 threw on both); the diff is empty.
+- `prove-emit-identity`: 60 / 60 identical.
+- Ordinary pipeline: 110 test262 files (30 whose source has an expando statement on a realm name or `Math`, plus 80
+  carriers), each compiled with `assert.js` + `sta.js` at the default and the standalone target: 220 / 220 identical.
+- Census (`prepared-census.mts --harness real`):
+
+  | list | base pass | head pass | gained | lost | new crashes |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | carriers (1,977) | 228 | 229 | 1 (`S8.5_A9.js`) | 0 | 0 |
+  | o411 (411) | 83 | 83 | 0 | 0 | 0 |
+
+  On carriers the only changed row is `S8.5_A9.js`; on o411 no row changes.
+- Tests: the new test, B3a's test, B3b-0's test and the 7 B3a pin files pass. `tests/issue-2856-module-bindings.test.ts`
+  fails 14 rows on base and head alike (ordinary pipeline, unrelated).
+- Gates exit 0: loc, func (also with `LOC_GATE_BASE=origin/main`), coercion sites, oracle ratchet, dead exports,
+  typecheck, import cycles, compiler boundaries (`--base HEAD^1` and `--base origin/main`).
+
+**After review RV-PR7549** (2026-11-27, on `795a5945fe`; #7502 not yet merged, so no merge of main here):
+
+- *1, BLOCK, the escape rule was unsound: fixed.* "No reference of `X` escapes" did not stop a write of `X.k` by a
+  route that never spells `X`: `X.prototype.constructor`, an instance's `constructor`, `this` in a method or getter `X`
+  inherits from `Function.prototype` / `Object.prototype`, an `export { X }`. The rule is now the *member rule*: `X.k`
+  folds when `X` is pristine, no reference of `X` escapes, **and no write in the program may store or define the key
+  `k` on a realm object** (new module `src/ir/realm-member-writes.ts`). A write is a store target `o.k` / `o["k"]`
+  (assignment, compound, `++` / `--`, `delete`, destructuring, for-in / for-of) or a key writer called as a member
+  (`defineProperty`, `defineProperties`, `assign`, `__defineGetter__`, `__defineSetter__`; keys from its literal
+  operands). A computed key, any other mention of a key writer, `with` and a reference to `Reflect` write every key.
+  A write reaches no realm object only when its receiver is a fresh value (a literal, a function or class expression)
+  or a name every binding of which holds one, that nothing assigns and that no reaching write names as a key (a
+  top-level binding is a global-object property); the largest such set is found by dropping names until none is
+  written. The key is what makes it cheap: the harness writes `this.message`, `assert.throws`, … but never a folded
+  key. The routes a)–d) and their twins are pinned (`facts` rows: 26 stop the fold, 7 keep it); the doc of
+  `foldsBuiltinMember` states the guarantee. The name rule is kept beside it: dropping it would widen folds and change
+  bytes, a separate change.
+- *2, BLOCK, duplicated predicate: folded.* `isNonReferenceName` now lives in `src/shared/binding-writes.ts` with
+  closure-signature-flow's explicit parent-kind list (one guard added: a node without a parent is a reference). It
+  replaces closure-signature-flow's copy, builtin-global-binding's (which matched an export specifier and a binding
+  element's key by `name` / `propertyName`, finding 1d), function-local-var's `isIdentifierReference`,
+  select-expression-structure's `identifierIsValueReference` (7 uses in `select.ts`) and source-plain-objects'
+  `isMemberName`. The twins' differences were not deliberate: each list was a subset of the others (getter, setter,
+  property-declaration, qualified-name and enum-member names; labels and declaration names in source-plain-objects,
+  whose `familyRead` already excluded them through `isPristineGlobal`). Bytes unchanged (below).
+- *3, nit, four names: fixed.* One name, `foldsBuiltinMember`, for the export, the facts field, the resolver hook,
+  the contracts field, the host field and the realm-static-call parameters. It is singular now that the fact is per
+  member.
+- *4, nit, `binds` rebuilt per call: fixed.* `isLib` and `binds` are built once per predicate.
+- *Test changes outside this issue.* Three `#7354 O2` ToPropertyDescriptor rows used a `logged(d, k, v)` helper that
+  defines a computed key on a parameter; that may write any key on any object, so no `Object` static folds beside it.
+  The helper is now an object literal of logging getters (same read order checked). `#7354 O1` (13) used
+  `defineProperties(n, n)` with `n` from `Object.create` (not a fresh value to the scan); its map is now `5`, which
+  likewise defines nothing. `Object.create(…)` as a fresh value was left out: it needs the member rule's own answer for
+  `Object.create` (a fixed point over two facts) for one test row.
+
+**Measured after the review** (base `795a5945fe`, a `git archive` copy, vs head):
+
+- `prepared-byte-identity.mts`: 804 / 804 identical (744 bytes, 59 refused, 1 threw); the diff is empty.
+- `prove-emit-identity`: 60 / 60 identical.
+- Ordinary pipeline: the 110 files of slice 1 plus 70 with getters, setters, labels or a declaration named `Symbol`
+  (the folded predicate's differences), `assert.js` + `sta.js`, default and standalone: 360 / 360 identical.
+- Census (`--harness real`): carriers 229 → 229, o411 83 → 83; 0 gained, 0 lost, 0 new crashes, no row changes.
+  `S8.5_A9.js` keeps passing: `Number.NaN` is a constant and folds on the pristine answer.
+- Tests: slice 1's test (98), B3a's, B3b-0's, the 7 B3a pin files and the folded predicate's callers'
+  (closure signatures, function-local var, G1, O1, O2, O2b, #7564 Math, #7118): 22 files, 781 tests pass.
+- Gates exit 0: loc, func, coercion sites, oracle ratchet, dead exports, typecheck, import cycles, compiler boundaries
+  (`--base HEAD^1` and `--base origin/main`; `realm-member-writes.ts` classified beside `builtin-global-binding.ts`).
+  With `LOC_GATE_BASE=origin/main` (`ad10f474ca`) func passes and loc fails only on `src/ir/program-physical-plan.ts`
+  (+1), which this branch does not touch: main has moved past the base.
+
+**After review RV-PR7549, round 2** (2026-11-28, on `e104f5a5a0`; review of `716f742e04`: BLOCK, soundness). The
+member rule missed a key writer called without its name being spelled. Lead's calls, in order:
+
+- *1(b), landed: readers of an operand's values.* `getOwnPropertyDescriptors`, `values`, `entries` and
+  `getOwnPropertyDescriptor` join `KEY_WRITERS` as readers (`{ target: 0 }`): a call as a member counts as a write of
+  every key **on its operand**, so a fresh operand (a literal, a fresh name) still folds; any other spelling writes
+  every key on any object, as for the writers. `getOwnPropertyDescriptor` by a literal key (`readKey`) writes nothing:
+  it hands out that key's value only, which holds a key writer only under the writer's own name (itself a counted
+  mention) or after a write of every key. `getOwnPropertyNames` and `keys` are left out: they hand out names, which
+  reach a value only through a computed read (rule a), a descriptor read or `Reflect`. Without the literal-key case,
+  (b) cost 8 carriers and 1 o411 pass (`getOwnPropertyDescriptor/15.2.3.3-4-191`, `-194`, `-196` … `-201`:
+  `Object.getOwnPropertyDescriptor(Number, "MAX_VALUE")`); with it, nothing.
+- *1(a), measured, NOT landed: a read by a key that is no literal* (`o[k]`, `` o[`a${b}`] ``, `var {[k]: d} = o`,
+  `({[k]: d} = o)`, counted as a write of every key on any object; any receiver may inherit a key writer). Census, base
+  `e104f5a5a0`, (a) on top of the landed head: carriers 229 → 215 (−14: the 8 `getOwnPropertyDescriptor/15.2.3.3-4-*`
+  rows above and `defineProperty/15.2.3.6-3-5`, `-6`, `-7`, `-10`, `-11`, `-12`, now the run-time abort), o411
+  83 → 40 (−43: `Object.create` / `defineProperty` / `defineProperties` / `getOwnPropertyDescriptor` / `Math` rows,
+  now `"Object"` / `"Math"` not in scope or the abort). Cause: `assert.js`'s `compareArray` reads `b[i]` and `a[i]`,
+  so every test262 program writes every key and no writable member folds (checked: the `assert.js` + `sta.js` prelude
+  alone defeats `Math.abs`'s fold; without that one line it folds). Left for the lead's decision; until then the doc
+  of `foldsBuiltinMember` lists the route under "Not yet seen". The patch and its six test rows are kept out of the
+  branch.
+- *2, landed: `Object.create(…)` results are fresh* (`Freshness = "fresh" | "created"`, `freshnessOf`,
+  `objectCreateCallee`). A created value, or a name only ever bound to fresh or created values, is fresh while
+  `create` folds: every `Object` it is read off is pristine, `Object` never escapes, and no reaching write names
+  `create`. The last is part of `realmWrittenKeys`' fixed point (the created values are dropped with the names until
+  nothing written rebinds them). A helper's parameter is never fresh. O1 (13) is back to its original input
+  (`Object.defineProperties(n, n)`) and agrees with node; its original-shape refusal pin (`e104f5a5a0`) is removed, as
+  it pinned the same input to a refusal that no longer happens and the row itself now covers it.
+- *3, nit, landed:* `KEY_WRITERS`' doc says that matching every spelling of a member name (a declaration's, a
+  string's) is an intended over-approximation.
+- *Tests* (`issue-7350-slice1-expando-escape`, 111): stop rows for the descriptor routes (values of
+  `getOwnPropertyDescriptors(Object)`, a descriptor read by a computed key, a held reader) and for created values
+  (`create` written, directly and by a route that names no `Object`; `Object` escaping; `Object` declared; a parameter
+  given a created value); keep rows for fresh operands and an iterator's `values()`, literal-key descriptor reads,
+  own names only, writes on a created value, a created map. Mutation checks: without the readers 3 stop rows fail;
+  without the created-value conditions 4 more fail; with (a) removed from its patch, exactly its 6 rows fail.
+
+**Measured after round 2** (base `e104f5a5a0`, a `git archive` copy, vs head):
+
+- `prepared-byte-identity.mts`: 804 / 804 identical (744 bytes, 59 refused, 1 threw); the diff is empty.
+- `prove-emit-identity`: 60 / 60 identical.
+- Ordinary pipeline: the same 180 files, `assert.js` + `sta.js`, default and standalone: 360 / 360 identical.
+- Census (`--harness real`):
+
+  | list | base pass | head pass | gained | lost | new crashes |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | carriers (1,977) | 229 | 229 | 0 | 0 | 0 |
+  | o411 (411) | 83 | 83 | 0 | 0 | 0 |
+  | carriers, with (a) | 229 | 215 | 0 | 14 | 0 |
+  | o411, with (a) | 83 | 40 | 0 | 43 | 0 |
+
+  No row changes on the landed head. Without `readKey`, (b) alone measured carriers 221, o411 82.
+- Tests: the same 22 files, 797 tests pass.
+- Gates exit 0: loc, func, coercion sites, oracle ratchet, dead exports, typecheck, import cycles, compiler boundaries
+  (`--base HEAD^1` and `--base origin/main`). With `LOC_GATE_BASE=origin/main` (`91ed0c420c`) loc fails on
+  `src/ir/program-physical-plan.ts` (+1) and func on `from-ast.ts::lowerBinary` (+8): neither changes in this round;
+  main has moved past the branch (no merge of main here, #7502 not yet merged).
+
+**Fallback for 1(a), chosen by the lead (2026-11-28).** The naive rule costs −14 carrier and −43 o411 passes. Its
+six routes are therefore listed under "Not yet seen" in the `foldsBuiltinMember` doc and pinned as `it.fails` rows
+(fold = false) in `tests/issue-7350-slice1-expando-escape.test.ts`. They are tracked as #7628
+(`plan/issues/7628-realm-write-scan-computed-key-writers.md`), which B3b-1 (#7561) depends on.
+
+**Merge with main after #7502 (2026-11-28).** #7502's `DeleteExpression` arm is now in `bindingFacts`' visit and
+goes into `assigned`, so `delete eval` still lands in `taken`. `GLOBAL_ALIASES` stays exported for #7502's
+`ownThisEscapes`. The `foldsBuiltinMember` doc's eval line follows S2's wording, minus the `globalThis` clause,
+which the write scan now covers.
+
+## Implementation Plan — B3b-2 (2026-11-28, on main 330caff2a8)
+
+**Parked: yield 0 on 330caff2a8** (lead decision, 2026-11-28). No carrier or o411 row stops first at the B3b-2 site, and replacing the abort with step 2.b's answer changes none of the 302 failing rows; the plan below is kept for when a measured row needs it.
+
+B3b-2 is the **write half** of a primitive's member access through a held wrapper prototype. B3b-1 landed as #7561,
+which already took the read half (#7561 decision 2: a primitive of a kind whose prototype the program can obtain,
+`ProgramObjects.wrappers`, reads through `%X.prototype%` with the primitive as receiver), so B3b-1's interim
+primitive *refusal* is gone from main. What is left is one run-time abort and the step-2.b operand of the set body.
+
+### Measured (2026-11-28, main `330caff2a8`, no code change)
+
+Commands (in this worktree, `test262/` a symlink to the checkout; result files are scratch, not committed):
+
+```bash
+sed 's|^test/||' plan/samples/7354-o411.txt > .tmp/o411-files.txt
+npx tsx scripts/ir-census/prepared-census.mts --files .tmp/o411-files.txt --out .tmp/main-o411.jsonl --harness real --jobs 3
+npx tsx scripts/ir-census/prepared-census.mts --files plan/samples/7350-b3bc/carriers.txt --out .tmp/main-carriers.jsonl --harness real --jobs 3
+```
+
+| list | rows | pass | fail | compile error | skip (negative) | crash |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| carriers | 1,977 | 819 | 278 | 846 | 33 | 1 |
+| o411 | 411 | 118 | 36 | 237 | 20 | 0 |
+
+**First stops at a B3b-2 site: 0 carriers, 0 o411.** Attribution:
+
+- The census reports the first run-time abort's reason (`abort.detail`, with `siteFrame`) for 142 of the 278
+  carrier fails and 30 of the 36 o411 fails. No reason is B3b-2's ("member write 'k' of a … whose prototype chain
+  holds the key"); no compile refusal names B3b-2; no row's abort-body list (`aborts`) does either.
+- The other 136 + 6 fails trap without a site: in the dispatcher's method arms (`__call_fn_method_N`, 119 carriers)
+  or in the realm's `findOwn` / `ownKeys` / `deleteOwn` (identity-only misses). The B3b-2 abort always carries its
+  site, so none of them is B3b-2's.
+- **Stub check** (cheap, measured). A `git archive` copy of main with the B3b-2 abort replaced by step 2.b's answer for
+  a data property or a miss (`held = absent`: sloppy no-op, strict TypeError; a setter is not called), re-run on all
+  302 failing rows of both lists: **0 rows change** (status or abort reason).
+
+So the yield is **0; 0** (measured upper bound), and the slice table's claim "B3b-2 is 0; 0; 0 as first stops"
+holds for carriers and o411 on current main (l420 was not re-run). B3b-2 is a correctness completion: it turns an
+uncatchable abort into the specification's answer.
+
+**B3c, measured the same way** (slice-table row 5): **1 carrier, 0 o411.**
+
+- carriers: `built-ins/Object/getOwnPropertyDescriptor/15.2.3.3-3-14.js` ("an own-property operation on a String
+  object with a key that may be an index": `getOwnPropertyDescriptor(new String("123"), "2")`).
+- The one o411 row with the sloppy-`this` abort, `language/expressions/call/11.2.3-3_8.js`, is `this` of `undefined`
+  (a sloppy function called without a receiver): the global object (#7609 A2), not B3c's primitive half.
+- Not B3c either: `language/types/string/S8.4_A3.js` ("member read 'length' of a string needs its own length and
+  index properties", a primitive's own keys, #7352).
+
+What the failing carriers stop at instead (first-stop counts on main, measured): `.call` / `.apply` read off a
+function (G4 / #7349 S7) 53; `Number.prototype.toString with a radix` 40; String methods without an algorithm (B3d)
+about 45 site aborts plus most of the 119 dispatcher-arm traps (not attributed by name: an estimate).
+
+**Behaviour probes on main** (Prepared entry, runner options, a receiver that reaches `dyn.member_set` through a
+parameter: `function put(v) { v.x = 1 } put("a")`), against node in a fresh realm:
+
+| program | node | main |
+| --- | --- | --- |
+| `String.prototype.x = 0`, sloppy write of `x` on a string | no-op | abort |
+| the same, strict | TypeError | abort |
+| setter-less accessor on `Boolean.prototype`, strict write on `true` | TypeError | abort |
+| strict setter on `String.prototype`, `this` seen | the primitive | abort |
+| strict write of `length` on a string, String family held | TypeError | abort |
+| a miss, family held, sloppy / strict | no-op / TypeError | agrees / agrees |
+| a getter on `Number.prototype` read through `5` (strict getter) | "number" | agrees (#7561) |
+
+A **statically typed** primitive receiver never reaches this site: `"a".x = 1`, `(5).z = 2`, `true.g = 1` refuse in
+the front end ("property assignment on string / f64 / i32 is not in slice 4", `from-ast.ts` `lowerPropertyAssignment`;
+reads: ".x on string is not in slice 2"). Both lists have 0 first stops there. That wall is out of B3b-2's scope
+(open question 3).
+
+### Sites, and what replaces each
+
+| # | site on main | today | B3b-2 |
+| --- | --- | --- | --- |
+| 1 | `src/ir/program/dynamic-member-access.ts` `dynamicMemberWrite`, the `primitive` arm (~line 345–359: `held`, "whose prototype chain holds the key") | where the kind's prototype is held, `js.object.has` on it, then the abort if found, else the absent answer | `js.object.set(%X.prototype%, key, value, primitive)` and the same PutValue branch as the object and function arms (sloppy: ignore `false`; strict: TypeError on `false`). The `has` call and the abort go |
+| 2 | same file, the module doc (lines 8–12) and `dynamicMemberWrite`'s doc | "a write meeting a key on it is the run-time abort (§10.1.9.2 step 2.b, a setter's call, is #7350 B3b-2)" | states the rule: OrdinarySet on the held prototype with the primitive as Receiver |
+| 3 | same file, `Access.missing` of the write | no string-own-key case: `"ab"["0"] = 1` on a held String prototype reaches the walk | where the String prototype is held, a constant array-index key on a string is missing ("its own index properties", #7350 B3c), so the existing refusal / abort machinery (`memberAccess`) answers it. `length` needs no case (below) |
+| 4 | `src/runtime/wasmgc/values/source-object-bodies.ts` `buildSourceObjectSetDefinition` | a primitive receiver traps at `findInStorage`'s `ref.cast` (`bag`) | step 2.b behind an optional operand (design below) |
+| 5 | `src/backend/wasmgc/resources/native-builtin-functions.ts` `operands()` | `...(wrappers && { wrapperAllocation })` | the same spread also supplies the operand; `realmWrapperRepresentation(...)` is built once for both |
+
+`grep -rn "B3b-2" src` on main finds exactly sites 1 and 2. No other interim abort or refusal is B3b-2's:
+
+- the read arm is #7561's;
+- the delete arm involves no prototype: a primitive's [[Delete]] is on its wrapper's own keys, already answered;
+- a sloppy setter or getter called with a primitive `this` is `dynamicCurrentThis`'s sloppy abort
+  (`dynamic-function-operations.ts:92`): B3c;
+- the String-object index aborts (`stringObjectIndex`, `unlessStringObject`): B3c.
+
+### The step-2.b operand
+
+`SourceObjectSetOperands` gains `primitiveReceiver?: (value: readonly Instr[]) => Instr[]`. It is a test that leaves
+an i32: the value is a primitive of a held wrapper kind. The body uses it once, before it reads the receiver's own
+storage:
+
+```text
+if primitiveReceiver(local 3):            ;; §10.1.9.2 with Receiver not an Object
+  inherited                                ;; lookup(object, key): status 1 -> requireWritable, status > 2 -> trap
+  i32.const 0; return                      ;; a data property (writable or not) or a miss: step 2.b, false
+findInStorage(bag(receiver)) …             ;; unchanged
+inherited
+define(CREATE_DATA_PROPERTY)
+```
+
+- `inherited` is today's lookup segment (`lookup`, the status test, `requireWritable`), extracted into one constant
+  that both paths use, not copied.
+- `requireWritable` already does the rest: an accessor with a setter calls it with local 3 (the primitive) as
+  `this` and answers `true`; a setter-less accessor and a read-only data property answer `false`.
+- A writable data property falls through `requireWritable`, and the primitive path answers `false` instead of
+  CreateDataProperty: step 2.b.
+- Where the operand is absent the emitted body is instruction-for-instruction today's. The backend passes it only
+  under `...(wrappers && …)`, that is, only where the realm holds a wrapper family.
+
+The test is built from `primitive-wrapper-bodies.ts`' `SLOT[kind].isPrimitive`, which `buildWrapperDataDefinition`
+already uses, over the held kinds (`realmWrapperKinds`). It is one new export, `heldPrimitiveTest(d, kinds, value)`,
+which ORs the held kinds' tests. Rejected:
+
+- a flag (`primitiveReceivers: true`) with the test inside the set body: a boolean operand whose meaning is
+  "re-derive what the backend already knows";
+- "no `$Object` and no function" (`ref.test` plus `match`): it would accept a non-held carrier that no caller passes,
+  and the realm's own representation already answers "a primitive of kind X".
+
+### The IR arm
+
+`dynamicMemberWrite`'s `set()` and `putValue` take the base (the object the walk starts at) and the receiver as
+parameters, instead of reading `instr.recv` for both. The object and function arms pass `instr.recv` twice. The
+primitive arm of a held kind passes the realm's `%X.prototype%` (`b.realmIntrinsic`, as the read arm does) and
+`instr.recv`.
+
+So the three arms are one parameterised PutValue arm. The primitive arm of an **unheld** kind keeps `absent`: the
+static premise, and its bytes.
+
+### Target modules and layers (`scripts/compiler-boundaries.json`)
+
+| module | layer | change |
+| --- | --- | --- |
+| `src/ir/program/dynamic-member-access.ts` | ir-program (clean) | sites 1–3 |
+| `src/runtime/wasmgc/values/source-object-bodies.ts` | native-runtime (clean) | site 4 |
+| `src/runtime/wasmgc/values/primitive-wrapper-bodies.ts` | native-runtime (clean) | `heldPrimitiveTest` beside `SLOT` |
+| `src/backend/wasmgc/resources/native-builtin-functions.ts` | backend-wasmgc (clean) | site 5 |
+
+No new file, no new import edge: backend → native-runtime and ir-program → runtime contracts already exist. No change
+to `src/ir/from-ast.ts`, `src/codegen/` or `native-source-objects.ts` (its `js.object.set` row already passes
+`nativeBuiltinFunctionOperands`).
+
+**Reuses:**
+
+- the kernel's one set entry (`js.object.set`) and its walk, `requireWritable` and `buildAccessorCall`;
+- `heldPrototype`, `b.realmIntrinsic` and `memberAccess`'s refusal / abort chain;
+- `SLOT.isPrimitive`, `realmWrapperKinds` and `realmWrapperRepresentation`.
+
+**Removes:**
+
+- the `has`-then-abort arm and its reason;
+- the primitive arm's own copy of the PutValue branch (folded into the parameterised arm);
+- the second `realmWrapperRepresentation` call in `operands()`;
+- the stale B3b-2 doc text.
+
+**Does not add:** a second set entry, a wrapper allocation for ToObject (unobservable: step 2.b never writes the
+wrapper), or a selector-side rule.
+
+### Hazards
+
+- **Order.** The value is evaluated before the set (unchanged `dyn.member_set` operands). One lookup, then at most
+  one setter call. No getter runs on a write.
+- **`this` is the primitive, not a wrapper.** The setter is called with local 3. A *strict* setter sees the
+  primitive. A *sloppy* setter takes ToObject(this) (§10.2.1.2), which is `dynamicCurrentThis`'s sloppy abort until
+  B3c. Pinned as an abort row, so the slice cannot answer it wrongly.
+- **ToObject.** No wrapper is allocated: the only effects of [[Set]] are the setter call and the answer, so the
+  wrapper's identity is unobservable.
+- **Strict vs sloppy.** `instr.sloppy` picks: ignore `false`, or throw a TypeError. The message is one per arm
+  (V8 has three: "Cannot create property", "Cannot assign to read only property", "… which has only a getter"). Tests
+  check the class only.
+- **A read-only data property** on the chain answers `false`, like a writable one (step 2.b). The difference shows
+  only in V8's message.
+- **A setter on the chain above `%X.prototype%`.** `lookup` walks the chain, so an accessor on `%Object.prototype%`
+  is found. A user-defined one is unreachable today (`Object` is no value: "not in scope"; `__proto__` refuses), and
+  the walk is already right once it is reachable (#7561 item 2). The realm's incomplete Object.prototype (status 2)
+  is a miss, as today. The write's `missing` keeps refusing Object.prototype's accessor keys.
+- **A string's own keys.**
+  - `length`: the walk finds `%String.prototype%`'s own `length` {!w} and answers `false`. That is the answer of the
+    string's own non-writable `length`, and `%String.prototype%.length` is non-configurable, so no accessor can stand
+    there.
+  - An index key: the primitive's own non-writable index must shadow a setter on the prototype, and only a non-empty
+    string has it. It is refused or aborts until B3c (site 3).
+- **Identity-only objects** on the chain: the walk's `abortIfUnmodelled` (`parentLink`) still traps, unchanged.
+
+### Acceptance criteria
+
+Correctness, each row in `tests/issue-7350-b3b2-primitive-set.test.ts`:
+
+- Rows with `agreesWithNode(…, runnerOptions(), freshRealmOut)`, each with its wrong twin. Every program writes a
+  built-in, so the fresh realm is required. Each is run at module level and inside a function, and with the receiver
+  reaching `dyn.member_set` (a parameter):
+  - `String.prototype.x = 0` and a sloppy write of `x` on a string: a no-op; `x` read back is 0 through the
+    primitive and through `new String`;
+  - an inherited strict setter on `Number.prototype` called by a sloppy and by a strict write: called once, `this`
+    the primitive (`typeof this`, `this === 5`), the setter's argument the written value;
+  - a write of `X.prototype` read back through a primitive and through a wrapper (B3bc criterion 2, B3b-2);
+  - a compound write `v.c += 1` with an inherited `c`: the get, then the set's `false`;
+  - `length` written on a string with the String family held: sloppy no-op;
+  - a miss and a hit on each of String, Number and Boolean.
+- Rows with `throwsAsNode`, or a catch that answers `e instanceof TypeError`, in strict code: an inherited writable
+  data property (`"use strict"`, `String.prototype.x = 0`), a read-only one (`defineProperty(String.prototype, "r",
+  {value: 1})`), a setter-less accessor on `Boolean.prototype`, and `length` on a string. Each also checks that no own
+  property was created.
+- Rows with `abortsAtRunTime(…, reason, freshRealmOut)`:
+  - a sloppy setter on a wrapper prototype, called through a primitive (B3c's `this`);
+  - a constant index key written on a string with the String family held (site 3), unless the receiver can only be a
+    string, which is a refusal by name.
+- `Object.prototype.foo = 1; (5).foo` (B3bc criterion 2): still refuses by name (`Object` is no value). It is
+  recorded, not built.
+- `check:prepared-bytes` (`scripts/prepared-byte-identity.mts`): 804 / 804 identical, base `330caff2a8` (a
+  `git archive` copy) vs head. Only row 582 names a wrapper. If it changes, the change is explained (it would mean
+  that row declares `js.object.set` and holds Number), before the hold is released.
+- `prove-emit-identity`: 60 / 60 identical. Ordinary pipeline: the 180 files of slice 1, default and standalone,
+  360 / 360 identical. No `src/codegen/` file changes.
+- Census on carriers and o411, base vs head: 0 lost, 0 new crashes. Expected gained: 0. A gain is listed row by row.
+- The #7561 suite, B3a's, B3b-0's, slice 1's and `tests/issue-7354-o3-member-write.test.ts` and `tests/issue-7354-f1b-function-object-writes.test.ts` pass.
+
+Code quality:
+
+- One PutValue arm for object, function and primitive, parameterised by base and receiver. No `has`-then-abort.
+- One set body. The step-2.b path reuses the extracted `inherited` segment. With the operand absent, the body is
+  byte-identical (the criterion above).
+- The operand is a test built from `SLOT.isPrimitive`, not a flag, and is present only under `wrappers`.
+- No `func-budget-allow` / `loc-budget-allow`.
+- A fresh-context adversarial review gets the diff and this section; its verdict goes in the PR body.
+
+### Size
+
+About 40 to 60 source lines net, with deletions about equal to additions in `dynamic-member-access.ts`, and about
+150 test lines. Every touched file stays far below the 1,500-line ceiling. `dynamicMemberWrite` (~60 lines) and
+`buildSourceObjectSetDefinition` (~95) stay below 300 lines. No budget grant.
+
+### Recommendation
+
+The measured yield is 0 (carriers, o411). B3c's is 1 carrier, 0 o411. Neither is a yield slice. By the "foundations
+first" rule, the next slice by measured size is not B3b-2 or B3c but `.call` / `.apply` on functions (G4 / #7349 S7,
+53 carriers), `Number.prototype.toString(radix)` (40 carriers), and B3d's String methods (about 45 named aborts plus
+unattributed dispatcher traps, an estimate).
+
+If the #7350 lane continues in order anyway, take B3b-2 before B3c:
+
+- B3b-2 is small;
+- it removes one uncatchable abort;
+- B3c's sloppy `this` then also covers the sloppy setters B3b-2 reaches.
+
+Measuring B3c first is not needed: it is measured above.
+
+### Risks and open questions for the plan reviewer
+
+1. **Row 582.** If `ProgramObjects.wrappers` holds Number for `new Number(1)` inside a refused unit, and the program
+   declares `js.object.set`, its bytes change. That would be a #7561 holding question (a refused unit's IR should
+   hold nothing), not a B3b-2 defect. Checked by the byte criterion.
+2. **The operand's test.** `SLOT.isPrimitive` over the held kinds vs "no `$Object` and no function". The plan picks
+   the first. The reviewer may prefer the second for a smaller body; both keep the bytes where no wrapper family is
+   held.
+3. **Typed primitive receivers** (`"a".x = 1` refusing in `from-ast.ts`). They have 0 first stops on both lists. When
+   they do matter, the fix is to box the receiver and take the dynamic arm. That is a `from-ast.ts` change under its
+   no-growth rule, so it stays out of this slice; it would be its own issue if a census run shows yield.
+4. **Session B's areas.** B3b-2 needs none of them. The chain above `%X.prototype%` is Object.prototype (#7561
+   item 2, `Object` as a value), not the global object or descriptor semantics.
+5. **l420** was not re-run here. The slice table's 0 for it is from the B3a run.
+
+## Implementation Plan — B3e: Number.prototype.toString(radix) (2026-11-28, on main 330caff2a8)
+
+B3e is §21.1.3.6 `Number.prototype.toString(radix)` on the Prepared path, and the `%RangeError%` it throws.
+#7561 (B3b-1) left it here on purpose, in its decision 3: "`Number.prototype.toString(radix)` and `%RangeError%`
+holding stay with #7350 (row 20 becomes an abort or a refusal by name, as on W2)". On main that row is the run-time
+abort `Number.prototype.toString with a radix`, and `tests/issue-7561-wrappers.test.ts` pins it ("aborts toString
+with a radix").
+
+### Measured (2026-11-28, main `330caff2a8`)
+
+The worktree's `src/`, `tests/` and `scripts/` are identical to `330caff2a8` (`git diff 330caff2a8 HEAD --stat --
+src tests scripts` is empty). The baseline census is the B3b-2 run above, reused: `.tmp/main-carriers.jsonl`,
+`.tmp/main-o411.jsonl`, scratch, not committed.
+
+**First stop at the radix site.** The field is the census row's `abort.detail` (the run-time abort site that
+trapped, `trapFrame: "__js_value_unsupported_at"`, `siteFrame: "__module_init_chunk_0"`). The reason string is
+`Number.prototype.toString with a radix`.
+
+```bash
+python3 -c "import json; print(sum((json.loads(l).get('abort') or {}).get('detail') == 'Number.prototype.toString with a radix' for l in open('.tmp/main-carriers.jsonl')))"   # 40
+# the same over .tmp/main-o411.jsonl: 0. No other field of either file names a radix.
+```
+
+| list | rows | first stop at the radix site | of which RangeError rows | pass behind the stub | next stop of the rest |
+| --- | ---: | ---: | ---: | ---: | --- |
+| carriers (`plan/samples/7350-b3bc/carriers.txt`) | 1,977 | **40** (all `fail`) | 4 (`S15.7.4.2_A3_T01`–`T04`) | **40 / 40** | none |
+| o411 (`plan/samples/7354-o411.txt`) | 411 | **0** | 0 | — | — |
+
+The 40 rows are all in `built-ins/Number/prototype/toString/`:
+
+- `S15.7.4.2_A1_T02`, `A1_T03`: radix `10` and `undefined`;
+- `S15.7.4.2_A2_T01`–`A2_T34`: radix 2 to 36 (every radix but 10);
+- `S15.7.4.2_A3_T01`–`A3_T04`: radix `1`, `37`, `null`, `0`, each inside `try { …; throw new Test262Error(…) }
+  catch (e) {}`.
+
+Each A1/A2 row formats only `0`, `-1`, `1`, `NaN`, `+Infinity` and `-Infinity`, on `Number.prototype` and on
+`new Number(…)`. Those values read the same in every radix.
+
+The A3 rows **do not observe the RangeError**. Their `catch (e) {}` also catches the `Test262Error` thrown when no
+error comes, so they pass whatever the call does, as long as it returns or throws a catchable error. No row of
+either list checks that the error is a RangeError. The RangeError arm is a correctness requirement and has no yield.
+
+**Upper bound (stub, measured).** A `git archive 330caff2a8` copy in `.tmp/stub-b3e`, with `node_modules` and
+`test262` symlinked. The one abort in `dynamic-builtin-methods.ts` (`wrapperMethodTest`) is replaced by an
+environment switch: `B3E_STUB=text` gives ToString (radix 10), `B3E_STUB=throw` gives a catchable TypeError.
+
+```bash
+B3E_STUB=text  npx tsx scripts/ir-census/prepared-census.mts --files .tmp/b3e-radix-all.txt --out .tmp/b3e-stub-text.jsonl  --harness real --jobs 3 --tree .tmp/stub-b3e
+B3E_STUB=throw npx tsx scripts/ir-census/prepared-census.mts --files .tmp/b3e-radix-a3.txt  --out .tmp/b3e-stub-throw.jsonl --harness real --jobs 3 --tree .tmp/stub-b3e
+```
+
+- `text`: 40 / 40 pass.
+- `throw`, on the 4 A3 rows: 4 / 4 pass.
+
+So the yield is **+40 carriers, +0 o411**, an upper bound that is measured. A correct implementation reaches it,
+because every A1/A2 value prints the same in every radix and the A3 rows accept any catchable throw.
+
+**The other rows of the directory** (carriers, on main; not this slice's yield):
+
+- `S15.7.4.2_A1_T01` already passes.
+- `S15.7.4.2_A4_T01`, `T02`, `T05` (thisNumberValue's TypeError, not RangeError; the B3bc text at l585, l671 and
+  l761 called them the RangeError rows and is corrected to `A3_*`) trap in `__call_fn_method_0`. Their second block calls
+  the method under another name (`s2.myToString = Number.prototype.toString; s2.myToString()`). That is the
+  dispatcher's built-in arm, which `dynamicPrototypeMethodCall` reaches only for a method read under its own name. A
+  probe shows that the same call under the name `toString` already throws the TypeError on main.
+- `A4_T03` and `T04` are compile errors (`unknown class "Date"` / `"Object"`).
+
+**Latent rows** (measured): files of either list that call `.toString(<arg>)` outside these 40. There are 8
+carriers and 2 o411. All stop earlier, at compile time (`globalThis` not in scope 7, `unknown class "Object"` 2,
+`.toLocaleUpperCase` 1). Their `.toString(16)` calls are on typed numbers (site 3 below), so B3e does not move them.
+
+**Probes** (`.tmp/b3e-probe.mts`, runner options, the census's compile options, a function value in the program).
+Node is a fresh `vm` realm.
+
+| program | node | main |
+| --- | --- | --- |
+| `new Number(255).toString(16)` | `ff` | abort (site 1) |
+| `Number.prototype.toString(16)` | `0` | abort (site 1) |
+| `new Number(255).toString(10)` / `(undefined)` / `(16.9)` / `("16")` | `255` / `255` / `ff` / `ff` | abort (site 1) |
+| `new Number(255).toString(null / NaN / Infinity / -0)`, caught, `e instanceof RangeError` | `true` | abort (site 1) |
+| `new Number(-255).toString(16)`, `(0.5).toString(2)`, `(-0).toString(2)` | `-ff`, `0.1`, `0` | abort (site 1) |
+| `s.toString = Number.prototype.toString; s.toString(1)` on a String object | TypeError | **agrees**: thisNumberValue comes first already |
+| `(255).toString(16)`, `var n = 255; n.toString(16)` | `ff` | refusal: `method call .toString(...) on f64 not in slice 4` (site 3) |
+| `(255).toString()`, `n.toString()` (no radix) | `255` | the **same refusal**: site 3 is not about the radix |
+| `var o = {v: 255}; o.v.toString(16)` (no wrapper in the program) | `ff` | abort: `member read 'toString' of a number needs Number.prototype's properties` (#7561's rule, not B3e) |
+| radix `{ valueOf() { return 2 } }`, and this-before-radix with a `valueOf` radix | `11111111` / TypeError, `valueOf` not called | refusal: `a dynamic value flows into () => number without a conversion` (a function-valued property in an object literal, not B3e) |
+
+**Formatter precision against node** (measured: `.tmp/b3e-fmt.mjs` transcribes `__sh_num_toString_radix` into plain
+JS; `.tmp/b3e-fmt2.mjs` compares it with node's `Number.prototype.toString` over 426 values × 34 radices = 14,484
+pairs; `.tmp/b3e-fmt3.mjs` tests the exact power-of-2 condition). The values include 2^-40 … 2^-60 (each exact,
+×(1 + 2^-52) and ×1.1), 1e-15, 1e-16, 1e-20, 5e-324, 1.5e-300, values just around 2^-148, 2^-248, 2^-348 and
+2^-448, the integers around 2^53 and 300 seeded random values from 2^-70 to 2^70:
+
+- **Integers** of magnitude ≤ 2^53 − 1, ±0, NaN and ±Infinity agree in every radix.
+- **Integers above 2^53 − 1 trap** (`__num_fmt_trap`, uncatchable). For example, `(1e21).toString(16)` is
+  `3635c9adc5dea00000` in node.
+- **Non-integers in a radix that is not a power of 2** disagree. The body prints up to 100 digits, and V8 prints the
+  shortest digits that read back. For example, `(0.5).toString(3)` is `0.1111111111111111111111111111111112` in node.
+- **Non-integers in a power-of-2 radix r = 2^b** agree exactly when the lowest set bit of the fraction is at or above
+  2^(-100·b). Then the exact expansion fits the body's 100-digit cap. This was measured on 446 fractions × 5 radices,
+  with 0 exceptions. Radix 2 therefore disagrees from about 2^-48, not from about 1e-30 as this plan first said:
+
+  | radix 2 value | node chars | body chars |
+  | --- | ---: | ---: |
+  | `1e-15` | 103 | 102 |
+  | `1e-16` | 106 | 102 |
+  | `1e-20` | 121 | 102 |
+
+  The output is silently wrong. A sufficient single-compare form of the condition is |x| ≥ 2^(52 − 100·b): a double's
+  lowest bit is at most 52 binary places below its top bit. That puts the thresholds at 2^-48 for radix 2, 2^-148 for
+  4, 2^-248 for 8, 2^-348 for 16 and 2^-448 for 32.
+
+### The guard (PRV-B3e findings 1, 2)
+
+The guard sits before every call of the radix body, so it applies where radixMV ≠ 10. It aborts by name exactly when
+
+```text
+isFinite(x) && ( |x| > 2^53 − 1
+               || (x ≠ floor(x) && !(radixMV ∈ {2, 4, 8, 16, 32} && |x| ≥ 2^(52 − 100·log2 radixMV))) )
+```
+
+- NaN and ±Infinity are not finite. The body answers them on its first three lines, and they are correct in every
+  radix. The first plan aborted them, and with them all 29 A2 rows in radices that are not powers of 2.
+- The guard has two reasons, one per disjunct:
+  - `Number.prototype.toString(radix) of an integer beyond 2^53 - 1 (#7653)`;
+  - `Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)`.
+- With a constant radix (below) the power-of-2 part folds at compile time. A radix that is not a power of 2 leaves
+  `x ≠ floor(x)`, and a power-of-2 radix leaves one threshold compare. The guard runs only for a constant radix:
+  a non-constant one is the named abort (K3).
+- **Measured with `.tmp/b3e-fmt2.mjs`, 14,484 pairs:**
+  - the guard passes 3,959 pairs;
+  - **0 of them differ from node**;
+  - it aborts 805 pairs that would have agreed. The guard is conservative: they are fractions below the magnitude
+    threshold whose lowest bit still fits.
+  - NaN and ±Infinity in radix 3 and 36 pass and agree. 1e-15, 1e-16 and 1e-20 in radix 2 abort.
+
+### Measured sizes (PRV-B3e findings 3, 4)
+
+**Commands.** Run on main and on stub variants of `.tmp/stub-b3e` (a `git archive 330caff2a8` copy).
+`.tmp/b3e-snip.mts` compiles a snippet with the census's options, a function value, and a trailer `throw 1` that
+names no Error. `.tmp/b3e-time.mts` reports the median of 15 alternating compiles.
+
+```bash
+TREE=$PWD npx tsx .tmp/b3e-snip.mts .tmp/b3e-snip-rows.json                                 # main
+B3E_STUB=const TREE=$PWD/.tmp/stub-b3e npx tsx .tmp/b3e-snip.mts .tmp/b3e-snip-sites.json   # K1 shape
+B3E_STUB=arm   TREE=$PWD/.tmp/stub-b3e npx tsx .tmp/b3e-snip.mts .tmp/b3e-snip-sites.json   # inline ToNumber arm
+B3E_STUB=arm B3E_PART=notonumber TREE=$PWD/.tmp/stub-b3e npx tsx .tmp/b3e-snip.mts .tmp/b3e-snip-sites.json
+N=15 TREE=$PWD npx tsx .tmp/b3e-time.mts .tmp/b3e-time-rows.json
+```
+
+**The stub variants:**
+
+- `const` is the constant-radix shape, K1: the guard, one named abort and one formatter call (`PREPARED_NUMBER_TO_STRING`
+  stands in for the radix body; both calls have the same shape).
+- `arm` is the general inline arm. It has the program's `toNumber` of the radix, the range test, the radix-10 test,
+  two formatter calls and a throw. The `typeErrorThen` throw stands in for the RangeError.
+- `notonumber` is `arm` with ToNumber replaced by an unbox. This is the shape for a radix whose kinds are only
+  `number`.
+
+**Programs:**
+
+- `const-N`: `new Number(i).toString(16)` at N sites.
+- `dyn-N`: `function f(r) { return new Number(i).toString(r) + … }`, with N sites, called with `16` and `"8"`.
+
+**Size per site:**
+
+| program | main (abort) | K1: constant radix, guard + call | inline arm, ToNumber | inline arm, number-only radix |
+| --- | ---: | ---: | ---: | ---: |
+| `const-1` | 48,894 | 48,975 (**+81**) | 49,806 (+912) | 49,148 (+254) |
+| `const-8` | 65,065 | 65,828 (**+763**) | 72,646 (+7,581) | 66,279 (+1,214) |
+| `dyn-1` | 50,666 | — | 51,578 (**+912**) | 50,920 (+254) |
+| `dyn-8` | 66,424 | — | 74,002 (**+7,578**) | 67,638 (+1,214) |
+
+- **ToNumber of the radix is about 840 B of the 950 B per site.** This holds even for the constant `16`.
+  - The constant reaches the call as `coerce.to_externref ← box ← const f64`, and on main `kinds.kindsOf` gives it
+    every admitted kind (dumped with `B3E_DUMP=1`), so `toNumber` expands the object and function arms.
+  - The constant fold of K1 removes it.
+- **Inline at 8 sites with a dynamic radix is +7.6 KB**, over the 4 KB gate.
+- **Inline for a number-only radix** costs +254 B at 1 site and +1,214 B at 8 sites, which is under the gate.
+- **Decision (delta review at 8b95a342):** a non-constant radix is the named run-time abort (K3). Inline would be
+  allowed for number-only kinds within this budget, and **B3e takes none.** The reasons:
+  - no measured row has a number-only non-constant radix;
+  - on main a constant reaches the call with every kind, so the case is speculative.
+
+  A shared per-program helper unit is #7655.
+
+**Holding `%RangeError%`:**
+
+| program | bytes | compile time (median of 15) |
+| --- | ---: | ---: |
+| `var out = new Number(255).toString(16);` (no Error family) | 48,894 | 347 ms |
+| the same + `var __h = Error;` (family held) | 52,694 (**+3,800**) | 447 ms |
+| the same + `var __h = RangeError;` | 53,539 (**+4,645**) | 453 ms (**+31 %**) |
+| `try { … } catch (e) { … }` (family implied by the bound catch) | 52,703 | — |
+| the same + `RangeError` | 53,564 (**+861**) | — |
+| test262 harness rows (family held by `assert.js`), from the first table | — | +900 B, time within noise |
+
+- In a program without the Error family, the first plan's hold (a `create-error` use triggers the whole family) costs
+  **+4,645 B and +31 % compile time** (+106 ms). The reviewer measured +4,334 B on another program. That is over both
+  gates.
+- The member itself is cheap. Where the family is held it costs +845 to +900 B and about +1 % compile time
+  (447 → 453 ms).
+- **Revised design: the family is not held for B3e's sake.** B3e's RangeError reuses the TypeError's two
+  representations (`native-errors.ts` doc):
+  - Where the realm holds the Error family (any program that binds a caught value, every test262 harness row), it is
+    an ordinary object of `%RangeError.prototype%` (`create(message, selector)`), and `%RangeError%` is pinned:
+    +861 / +900 B, measured.
+  - Elsewhere no program code can read a thrown value, so it is the cheap `$Error_struct`, with RangeError's builtin
+    tag and the name `RangeError`, exactly as `__new_TypeError` is there. The host still sees a RangeError.
+  - **The tag comes from the tag authority, never a literal** (delta A). `BUILTIN_TYPE_TAGS` in
+    `src/codegen/builtin-tags.ts` says TypeError −11 and RangeError −12 (verified). The backend cannot import
+    `src/codegen/` (`allowedEdges`). Today the substrate passes `typeErrorTag: -11` as a literal, and `native-errors.ts`
+    re-asserts that literal.
+  - So the two error tags move into runtime contracts as `NATIVE_ERROR_TAGS` (in `native-realm-catalog.ts`, beside
+    `NATIVE_ERROR_CONSTRUCTORS`). `BUILTIN_TYPE_TAGS`' TypeError and RangeError entries read it, and so do the
+    substrate and `native-errors.ts`. The values are unchanged, so the bytes are identical.
+  - **`__new_RangeError` is reserved only on demand** (delta A). `reserveNativeErrorResources` runs in every
+    substrate (`native-invocation-substrate.ts:182`), and `newTypeError` is always among its functions.
+    - The `create-range-error` use is carried as a plan input, the way the family's `create` dependency is carried:
+      `NativeErrorRequirements.rangeError`, set by the substrate's declaration from the realm requirements' object
+      uses.
+    - Only then are `__new_RangeError`, its reservation key and the "RangeError" literal reserved and filled.
+    - A module with no RangeError use reserves exactly what it does today.
+  - Its cost is one constructor body of `__new_TypeError`'s shape plus the literal. **That is not measured.** The
+    proxy is that the TypeError path's first throw costs +140 B (`arm` vs `nothrow`, `const-1`).
+  - Acceptance measures it on the branch against the gates (> 4 KB or > 10 % compile time). **No grant is requested.**
+    If it measures over a gate, the PR stops for the reviewer.
+- K1 rows (a constant radix in range) emit no RangeError, so they hold nothing. That is all 36 A1/A2 carriers.
+
+### Radix cases
+
+The radix argument is classified at compile time by `boxedConstantOf`, the parameterised form of
+`dynamic-member-access.ts`' `constantKeyOf` / `constantArgumentOf`. It looks through `coerce.to_externref ← box ← const`
+and returns a string or a number. `constantKeyOf` becomes its string case, so there is no second walker. `undefined`
+is read as `js.value.undefined`, and `null` as the carrier's null constant, the two forms `carrierKindOf` already
+reads.
+
+| case | radix | code at the site | carriers |
+| --- | --- | --- | ---: |
+| K1 | a constant whose ToIntegerOrInfinity is in 2–36 (`undefined` → 10, `10.5` → 10, `16.9` → 16) | radix 10: ToString (`PREPARED_NUMBER_TO_STRING`). Otherwise the folded guard, then the radix body with the constant radix | 36 (`A1_T02`, `A1_T03`, `A2_T01`–`T34`) |
+| K2 | a constant outside 2–36 (`1`, `37`, `0`, `null`, `NaN`, `±Infinity`, `-0`) | the RangeError, with no ToNumber and no formatter | 4 (`A3_T01`–`T04`) |
+| K3 | anything else (a variable, `"16"`, an object with `valueOf`) | the named run-time abort `Number.prototype.toString with a non-constant radix` | 0 |
+
+The constant string `"16"` is K3, not folded. The fold reads numbers, `undefined` and `null` only, because ToNumber
+of a string literal is not this slice's concern.
+
+**K3 is an abort, not a mechanism** (delta B). This slice adds no unit derived from the legalization. A shared
+per-program helper (`(f64, carrier) -> string`, ToNumber inside) has a measured yield of 0 and would have one user,
+so it is #7655 (`plan/issues/7655-shared-legalization-helper-units.md`, backlog). #7655's census counts the other
+users of shared per-program helpers: ToNumber and ToPrimitive cost about 840 B per inline site.
+
+### The formatter call (PRV-B3e findings 5, 6)
+
+Option (a) is taken, **with the demand scan extended**. The radix body is already bound in every module that formats
+a number, so (a) adds no feature, provider or policy check.
+
+The first plan's demand existed only through the radix-10 branch's `PREPARED_NUMBER_TO_STRING` call. A K1 site with
+radix 16 has no such call, so the scan must recognise the body's call. One predicate, `numberFormatDemand(instr)`, goes
+in `formatter-support.ts`, which already owns `numberFormatRadixSupportDeclarations`. It answers the adapter call and
+a call of `implementation.ref`. Its users:
+
+- `runtime-support.ts` `irNumberFormatDemandOwners` (line ~299);
+- `native-number-format-requirements.ts`' call collection (line ~153);
+- `assertIrRuntimeSupport`'s `batch.calls`.
+
+Option (b) was rejected: it would add a feature row, a provider and the policy plumbing for a body that is already
+there.
+
+**Acceptance step 1** is the probe: a K1 program with only a radix-16 site compiles, validates
+(`JS2WASM_VALIDATE_PREPARED=1`) and runs.
+
+**The fold of the 11 `"async.native.number-to-string"` literals is not part of B3e.** It is #7654
+(`plan/issues/7654-number-format-feature-literal-fold.md`, filed in this commit, backlog).
+
+### Sites, and what replaces each
+
+| # | site on main | B3e |
+| --- | --- | --- |
+| 1 | `dynamic-builtin-methods.ts` `wrapperMethodTest`, the radix abort (l74–80) | a call of `numberToStringRadix` (new module, below) on thisNumberValue and the radix value |
+| 2 | `radix: boolean` in `wrapperMethodTest` / `conversionMethodTests`, and `instr.args.length > 2` in `dynamic-prototype-methods.ts:136` | `radix?: IrValueId` (`instr.args[2]`) |
+| 3 | `from-ast.ts` `method call .toString(...) on f64 not in slice 4` | **not in B3e** (a typed-number receiver; it refuses with or without a radix; 0 first stops). A recorded refusal row |
+| 4 | `dynamic-realm-calls.ts` `typeError` | `realmError(b, feature, message)`, the one throw tail. `typeError` calls it with `js.object.create-type-error` and is unchanged instruction for instruction (finding 8); `rangeError` calls it with `js.object.create-range-error` |
+| 5 | `src/ir/runtime/ordinary-object-callables.ts` (`create-type-error` row) and `src/ir/runtime/contracts/manifest.ts` (its feature lists) | the `js.object.create-range-error` twin, `[EXTERNAL] → [EXTERNAL]` |
+| 6 | `src/backend/wasmgc/resources/native-errors.ts` `newTypeError` | one parameterised constructor builder used for `__new_TypeError` (always) and `__new_RangeError` (only where `requirements.rangeError`, delta A). Each delegates to `create(message, selector)` where the family is held, else builds `$Error_struct` with its tag (`NATIVE_ERROR_TAGS`) and name. `__new_TypeError`'s body stays byte-identical |
+| 6b | `native-invocation-substrate.ts` (the declaration's `errorRequirements` and reservation keys, `typeErrorTag: -11`) | `rangeError` is carried in `errorRequirements` and adds `:new-RangeError` to the keys only when set. The tags come from `NATIVE_ERROR_TAGS` |
+| 6c | `src/codegen/builtin-tags.ts` TypeError / RangeError | read `NATIVE_ERROR_TAGS` (same values) |
+| 7 | `src/backend/wasmgc/resources/native-source-objects.ts` (the `create-type-error` binding, l207) | `create-range-error` binds `errors.newRangeError` |
+| 8 | `native-realm-requirements.ts` `HELD_FAMILIES`, the Error row | `pinned`: a `create-range-error` use pins `%RangeError%`. That contract is **not** in the row's `contracts`, so it never triggers the family. `%RangeError.prototype%` comes with it **through `heldWith`**: the catalog's NativeError rows (`errorRows` in `native-realm-catalog.ts`) give the constructor and its prototype `heldWith: "%RangeError%"`, and `heldCatalogRows` keeps a row whose `heldWith` is held. No explicit second pin |
+| 9 | `formatter-support.ts`, `runtime-support.ts`, `native-number-format-requirements.ts` | `numberFormatDemand` (above) |
+| 10 | `tests/issue-7561-wrappers.test.ts:200` | the abort row moves to the B3e suite |
+
+### Target modules and layers (`scripts/compiler-boundaries.json`)
+
+| module | layer, state | change |
+| --- | --- | --- |
+| `src/ir/program/number-to-string-radix.ts` (**new**) | ir-program | §21.1.3.6 steps 2–6 for a constant radix: the K1/K2/K3 classification and the guard. One concern. It sits beside `number-to-string-target.ts`, the program's one Number::toString binding, whose naming it follows |
+| `src/ir/program/dynamic-builtin-methods.ts` | ir-program, clean | sites 1–2 (net smaller) |
+| `src/ir/program/dynamic-prototype-methods.ts`, `dynamic-value-chains.ts` | ir-program, clean | pass the value, and `toNumber` |
+| `src/ir/program/dynamic-member-access.ts` | ir-program, clean | `boxedConstantOf` (constantKeyOf folded into it) |
+| `src/ir/program/dynamic-realm-calls.ts` | ir-program, clean | site 4 |
+| `src/ir/program/native-realm-requirements.ts` | ir-program, clean | site 8 |
+| `src/ir/program/formatter-support.ts`, `runtime-support.ts`, `native-number-format-requirements.ts` | ir-program, clean | site 9 |
+| `src/ir/runtime/ordinary-object-callables.ts`, `src/ir/runtime/contracts/manifest.ts` | ir-runtime, clean | site 5 |
+| `src/backend/wasmgc/resources/native-errors.ts`, `native-source-objects.ts`, `native-invocation-substrate.ts` | backend-wasmgc, clean | sites 6–7 |
+| `src/runtime/contracts/native-realm-catalog.ts` | runtime-contracts | `NATIVE_ERROR_TAGS` |
+| `src/codegen/builtin-tags.ts` | codegen (unmigrated) | site 6c, value-identical |
+
+There is no new import edge. ir-program → ir-runtime and backend-wasmgc → runtime contracts both exist. There is no
+change to `from-ast.ts`, `src/codegen/`, `src/stdlib/` or `src/runtime/wasmgc/`, and the formatter body is untouched
+(#7653 owns it).
+
+**Reuses:** the radix body and `PREPARED_NUMBER_TO_STRING`; wrapper-data's thisNumberValue; the program's
+`toNumber`; `anyKind` / `branch` / `kindChain`; the TypeError's two representations and `create(message, selector)`;
+the held-family `pinned` hook; the constant walker.
+
+**Removes:**
+
+- the radix abort and its flag;
+- the second constant walker (`constantKeyOf` becomes `boxedConstantOf`'s string case);
+- the duplicate the RangeError would otherwise add: one throw tail, and one parameterised constructor in
+  `native-errors.ts`;
+- the abort test row.
+
+### Hazards
+
+- **thisNumberValue before the radix.** wrapper-data answers inside the test's `instrs`, before the answer runs, so
+  a non-Number receiver throws its TypeError before the radix's `valueOf` is called. This was measured on main for a
+  String object with radix 1. The criterion row observes it directly (below).
+- **Radix values.** These are K1/K2/K3 above:
+
+  | radix | case and answer |
+  | --- | --- |
+  | `undefined` | 10 |
+  | `null`, `NaN`, `0`, `-0`, `±Infinity`, `1`, `37` | RangeError |
+  | `10.5` | 10, so ToString |
+  | `16.9` | 16 |
+  | `"16"`, a variable, an object with `valueOf` | K3: the named abort, before ToNumber, so no `valueOf` runs |
+
+- **Values.**
+  - NaN and ±Infinity are answered in every radix, after the radix is validated (`NaN.toString(1)` throws).
+  - `-0` gives `"0"`; negative numbers give a sign and the magnitude.
+  - Integers above 2^53 − 1 and fractions beyond the formatter's cap are the guard's named aborts (#7653). There is
+    never a wrong string and never an uncatchable trap.
+- **The RangeError is catchable.** It is thrown under the program's one tag.
+  - Where a catch binds it, it is a `%RangeError.prototype%` object: `instanceof RangeError` (where `RangeError` is
+    read: the same held object), `name` and `message` hold.
+  - Where nothing can bind it, it is the `$Error_struct` form, which only the host sees.
+- **The pin follows the IR.** It is derived from the `create-range-error` use, never from source. The legalization's
+  choice and the realm's holding cannot disagree.
+
+### Acceptance criteria
+
+Steps first:
+
+1. The option-(a) probe (above). If it is refused, the PR stops for the reviewer. There is no silent switch to (b).
+
+Correctness: every row is in `tests/issue-7350-b3e-number-radix.test.ts`. Each row runs at module level and inside a
+function, and each has a wrong twin that must fail in the same run.
+
+- `agreesWithNode(…, runnerOptions())`:
+  - receivers: `Number.prototype`, `new Number(v)`, a wrapper through a variable, and `Number.prototype.toString`
+    assigned to a wrapper's own `toString`;
+  - values `0`, `-0`, `1`, `-1`, `255`, `-255`, `2**53 - 1` in radices `2`, `8`, `16`, `36`, `undefined`, `16.9`;
+  - **NaN, `Infinity` and `-Infinity` in radix 3 and 36** (finding 1);
+  - `0.5` and `-255.5` in radix 2 and 16; `2**-48` in radix 2;
+  - **`new Number(0.5).toString(10)` and `.toString(10.5)`**: both `"0.5"`, through ToString, not the radix body;
+  - **the observable valueOf order** on a String-object receiver: `var r = {}; r.valueOf = V` (an assignment after
+    the literal, which compiles today), where `V` records its call. The TypeError comes first, and `V` never runs;
+  - the shapes of `S15.7.4.2_A1_T02`, `A1_T03`, `A2_T01`, `A2_T16`, `A2_T34` and `A3_T01`–`T04` behind the real
+    prelude (`withPrelude`).
+- `throwsAsNode`, and a catch answering `e instanceof RangeError`, `e.name` and `e.message`:
+  - radix `1`, `37`, `0`, `null`, `NaN`, `Infinity`, `-Infinity`, `-0`;
+  - `new Number(NaN).toString(1)`;
+  - a String object with radix `1` (TypeError, not RangeError);
+  - the K2 throw in a program that binds no caught value (the `$Error_struct` form), seen by the host as a
+    RangeError.
+- `abortsAtRunTime(…, reason)`:
+  - **radix 2 × `1e-15`**, radix 2 × `5e-324`, radix 3 × `0.5` (the fraction reason);
+  - radix 16 × `1e21` (the integer reason);
+  - each with a twin that agrees (radix 2 × `0.5`, radix 16 × `2**53 - 1`);
+  - K3, with the reason `Number.prototype.toString with a non-constant radix`: radix `"16"`, a variable radix, the
+    observable-valueOf radix on a Number receiver (`V` has not run), and a radix whose `valueOf` throws (the abort
+    comes first, so `V` never runs; node throws `V`'s error, recorded as the K3 difference).
+- The recorded refusals: `(255).toString(16)` and `n.toString()` (site 3).
+
+Byte identity:
+
+- `scripts/prepared-byte-identity.mts`: 804 / 804 identical, base `330caff2a8` (a `git archive` copy) vs head. No
+  proving program calls `toString(<arg>)`.
+- **`typeError` is pinned by a unit comparison** (finding 8). For three programs that reach its callers, compare base
+  and head on two things: the legalized IR function (JSON of the unit) and the module bytes. The programs:
+  - a nullish member read;
+  - `Error.prototype.toString` on a primitive with a wrapper family held;
+  - an object without a usable conversion method.
+
+  Both must be identical. So must `__new_TypeError`'s body, with and without the Error family.
+- **RangeError on demand** (delta A): a program with no RangeError use has no `__new_RangeError` function and no
+  `"RangeError"` literal, and its bytes are identical to the base. It is checked on the 804 corpus (identity) and on
+  one program that has the Error family and one that does not. A K2 program without the family has
+  `__new_RangeError`, and one with the family delegates to `create`.
+- `prove-emit-identity`: 60 / 60. The ordinary pipeline: the 180 files of slice 1, default and standalone, 360 / 360.
+
+Census, base vs head, on carriers and o411:
+
+- 0 rows lost, 0 new crashes, 0 new compile errors;
+- expected +40 carriers, +0 o411.
+
+Size: K1 at most +100 B per site (measured +81 / +763). The RangeError constructor without the family is measured on
+the branch against the gate, as above.
+
+Code quality:
+
+- §21.1.3.6 lives in one new module with one concern. `wrapperMethodTest` shrinks.
+- One constant walker, one throw tail and one parameterised error constructor.
+- One demand predicate. No `"async.native.number-to-string"` literal is added.
+- No branch for an impossible case. The radix is a constant or the abort, so there is no ToNumber and no
+  run-time radix test, and the power-of-2 test folds.
+- No function over 60 lines. No `func-budget-allow` / `loc-budget-allow`.
+- A fresh-context adversarial review gets the diff and this section. Its verdict goes in the PR body.
+
+### Size
+
+Estimates:
+
+- about 150 to 200 source lines net:
+  - the new module ~70 (K1/K2/K3 and the guard);
+  - backend twin, on-demand reservation and tag constant ~35;
+  - demand predicate ~15;
+  - constant walker ~10;
+  - realmError ~10;
+- about 300 test lines.
+
+The new module stays well under the per-file ceiling.
+
+### Recommendation
+
+**Take it, as revised.** The yield is +40 carriers, measured (the reviewer reproduced it: 40 at the abort, 41/41
+behind a ToString stub). All 40 are K1/K2, so the yield needs neither K3's new mechanism nor the Error family. Their
+size cost is about 100 B per site, measured.
+
+### Risks and open questions for the plan reviewer
+
+1. **Option (a)'s acceptance.** Is a primary-unit call of a support ref accepted once the demand scan counts it?
+   Step 1 decides.
+2. **K3** is a named abort in this slice. The shared helper is #7655.
+3. **The `$Error_struct` RangeError's bytes** are not measured. The proxy is +140 B. If it measures over the gate,
+   the PR stops.
+4. **Typed-number receivers** (site 3) are out of scope, with 0 first stops.
+5. **The guard is conservative.** It aborts 805 of 14,484 pairs that would agree (tiny power-of-2 fractions). The
+   exact lowest-bit test is possible but costs a loop. #7653 removes both aborts.
+6. **Scope.** No Math, arrays, descriptor semantics, `with` or global object.
+
+### Changelog after PRV-B3e (2026-11-28)
+
+| finding | verdict | change, with the measurement |
+| --- | --- | --- |
+| 1 (blocker) | fixed | The guard tests finite x only. NaN and ±Infinity in radix 3 and 36 pass and agree (`.tmp/b3e-fmt2.mjs`). New rows in agreesWithNode |
+| 2 (blocker) | fixed | The power-of-2 exception now needs \|x\| ≥ 2^(52 − 100·log2 r), a sufficient form of the exact lowest-bit condition (0 exceptions on 446 × 5). Over 14,484 pairs: 0 where the guard passes and the body differs; 805 conservative aborts. 1e-15 / 1e-16 / 1e-20 in radix 2 abort. New abort rows |
+| 3 | fixed | Measured both cases. Without the family the first design costs +4,645 B and +31 % compile time; with it, +861 / +900 B and about +1 %. The revised design holds nothing for B3e: K1 rows emit no RangeError, a held family pins `%RangeError%` only, and elsewhere the RangeError is the `$Error_struct` twin of `__new_TypeError`. No grant; the twin's bytes are measured on the branch (proxy +140 B) |
+| 4 | fixed | Measured at 1 and 8 sites: inline with ToNumber +912 / +7,578 B (dynamic radix) and +912 / +7,581 (constant); number-only inline +254 / +1,214; K1 +81 / +763. ToNumber is about 840 B of each site, so K1 folds constants and K3 is one shared per-program function. Inline only for number-only kinds, and only if it measures smaller (step 2) |
+| 5 | fixed | Option (a) with `numberFormatDemand`, which recognises `implementation.ref`, in its three users. The probe is acceptance step 1 |
+| 6 | fixed | The fold is #7654, filed in this commit (backlog, unclaimed, 11 sites listed) |
+| 7 | fixed | Rows added: the observable valueOf order (assignment after the literal), a throwing valueOf, NaN/±Infinity × 3 and 36, radix 2 × 1e-15 / 5e-324, `(0.5).toString(10)` and radix 10.5. The `new Number(2)` substitute is gone |
+| 8 | fixed | `typeError` is pinned by a base-vs-head comparison of the legalized unit and the bytes for three programs, plus `__new_TypeError`'s body |
+| 9 | noted | The named aborts stay. Only their condition changed (findings 1, 2) |
+| delta review at 8b95a342: A | fixed | `__new_RangeError` and its literal are reserved only where a `create-range-error` use exists, carried through `NativeErrorRequirements` and the substrate plan. The tags move to `NATIVE_ERROR_TAGS` (runtime contracts), which `BUILTIN_TYPE_TAGS` reads: TypeError −11 and RangeError −12, verified. `%RangeError.prototype%` comes with the pin through `heldWith`. New criterion: no RangeError use means no `__new_RangeError`, no literal, and identical bytes |
+| delta review at 8b95a342: B | fixed | A non-constant radix is the named run-time abort `Number.prototype.toString with a non-constant radix`. No number-only inline path is taken. Acceptance step 2 and the split clause are dropped. The shared per-program helper is #7655 (filed, backlog), with a census plan for its other users |
+
+### Result — B3e implemented (2026-11-28, base main `330caff2a8`)
+
+What landed, against the plan as amended at 8b95a342:
+
+- **`src/ir/program/number-to-string-radix.ts`** (new, ir-program, 148 lines). It holds `radixArgument`, the fold, and
+  `numberToStringRadix` (K1/K2/K3 and the guard).
+  - The fold reads `dyn.undefined` as 10, and a boxed `const` f64 / null / bool, or its `f64.neg`.
+  - The guard has two named aborts (#7653). They fire only for finite x, and use the power-of-2 floor
+    2^(52 − 100·b).
+- **Call sites:** `wrapperMethodTest` calls `numberToStringRadix` in place of the abort, and takes the
+  `RadixArgument` value instead of the `radix` flag (`dynamic-prototype-methods.ts` derives it).
+- **Constant walker:** `constantKeyOf` now reads through the shared `boxedOperandOf`.
+- **One throw tail:** `realmError` / `realmErrorThen` (`dynamic-realm-calls.ts`). `typeError` / `typeErrorThen` are
+  its TypeError case.
+- **Option (a):** `numberFormatEntryOf` (`formatter-support.ts`) answers the adapter and the radix body. The demand
+  census (`irNumberFormatDemandOwners`, which now takes the inventory) and the requirements' call collection both
+  use it.
+  - The radix body ref reaches the legalization as `LegalizationProgram.numberFormatRadix`. It is built from the
+    entry source id (`programDynamicContracts`' `numberFormatOwner`).
+  - Acceptance step 1 passed: a radix-16-only program compiles, validates with `JS2WASM_VALIDATE_PREPARED=1`, and
+    agrees.
+- **`js.object.create-range-error`** (manifest, callable declaration, source-objects row with its `"RangeError"`
+  literal):
+  - The substrate carries `rangeError` from the realm requirements' object uses into `NativeErrorRequirements`.
+    `native-errors.ts` reserves and fills `__new_RangeError` only then, through one per-kind loop shared with
+    `__new_TypeError`.
+  - Tags come from `NATIVE_ERROR_TAGS` (runtime contracts), which `BUILTIN_TYPE_TAGS` now reads. The substrate
+    supplies `typeErrorTag` / `rangeErrorTag` from it, not from literals.
+  - The Error row's `pinned` adds `%RangeError%`. Its prototype comes with it through `heldWith`.
+
+**Deviations from the plan:**
+
+- **K1 costs more per site than planned.** It is +116 B at 1 site and +1,080 B at 8 sites (about 138 B per site,
+  measured on the real head). The plan's "≤ 100 B per site" came from a stub with one abort; the real guard has two
+  named abort sites. Both figures are far under the 4 KB gate.
+- **The two tag dependencies stay.** `NativeErrorDependencies.typeErrorTag` (and the new `rangeErrorTag`) are kept,
+  because many fixtures pin that ABI check. Only their source changed, to `NATIVE_ERROR_TAGS`.
+- **Net source growth is +281 lines** (22 files changed, plus the new file), above the plan's estimate of 150 to 200.
+  It is spread over the backend twin (`native-errors.ts` +45), the demand predicate and the threading. No budget
+  grant was needed.
+
+**Measurements (head vs base `330caff2a8`, a `git archive` copy in `.tmp/base-330`):**
+
+| check | result |
+| --- | --- |
+| `scripts/prepared-byte-identity.mts` | 804 / 804 identical (744 bytes, 59 refused, 1 threw); diff empty |
+| `scripts/prove-emit-identity.mjs check` against the base's baseline | 60 / 60 IDENTICAL |
+| ordinary pipeline, 180 files × default + standalone (`.tmp/b3e-ordinary.mts`, assert.js + sta.js) | 360 / 360 identical (328 hashes, 32 errors, the same on both) |
+| typeError units (three callers: nullish read, Error.prototype.toString on a primitive, no usable conversion), binary and WAT sha | identical |
+| no RangeError use ⇒ no `__new_RangeError`, no "RangeError" text (WAT), and bytes unchanged | holds (test row; the 804 corpus is identical) |
+| census carriers (`--harness real`) | 819 → **859** pass; **+40**, exactly the 40 radix rows; 0 lost; 0 other changes |
+| census o411 | 118 → 118; 0 changes |
+| sizes (`.tmp/b3e-snip.mts`) | K1 +116 / +1,080 B at 1 / 8 sites. K2 without the family +1,051 B (the `$Error_struct` twin and the literals). K2 with the family +985 B (1 site) and +1,074 B (8 sites). K3 = base bytes |
+| compile time (`.tmp/b3e-time.mts`, median of 11, unloaded) | K1 413 vs 505 ms; K2 without the family 497 vs 537; K2 with the family 523 vs 545. Within noise, no increase |
+
+**How the 180 files were chosen:** the 46 `Number/prototype/toString` carriers, plus every 14th of the remaining
+carriers in sorted order (134 files). The list is `.tmp/ord-files.txt`.
+
+**Tests:**
+
+- `tests/issue-7350-b3e-number-radix.test.ts`: 44 / 44.
+- The touched suites: 1,671 tests over 27 files, all passing but 8. The 8 also fail on the base, measured:
+  - 7 in `issue-3518-native-invocation-substrate` (the post-completion mutation and source-invocation rows);
+  - 1 in `issue-7354-str2-to-string` ("refuses new String by name").
+- The pinned abort row in `issue-7561-wrappers.test.ts` moved into the B3e suite.
+- The contract table in `issue-3518-ordinary-object-callable-contracts.test.ts` gained the new contract.
+
+**Mutations** (each in a scratch copy, `.tmp/mut`; each turns its own rows red):
+
+| mutation | rows that fail |
+| --- | --- |
+| finite-first dropped (Infinity counted as beyond 2^53) | NaN / ±Infinity × radix 3 and 36, at module level and in a function (2) |
+| power-of-2 floor set to 0 | 1e-15 and 5e-324 in radix 2 (2) |
+| a non-constant radix read as 10 | `"16"`, a variable radix, the valueOf radix, the throwing valueOf (4) |
+| RangeError reserved always | "a program that raises none has no RangeError constructor" (1) |
+
+## Handover — S5 lane stops here (2026-11-28, budget stop)
+
+**Landed:**
+- #7628 in PR #7573.
+- B3e, plus the #7638 docs and the parked B3b-2 plan, in PR #7598 (merged 2026-11-28; final head `1d8cbb3d3e`).
+- Census on 330caff2a8 for B3e: carriers 819 → 859 (+40 radix rows), o411 118 → 118. Byte gates were identical: 804, 60 and 360.
+
+**Not started, by the budget stop:**
+- B3c.
+- #7503, which is the precondition for #7609 slices B and C.
+
+**Parked:**
+- B3b-2 (a primitive's [[Set]] through a held wrapper prototype). Yield is 0 on 330caff2a8; the plan is kept above.
+
+**Follow-ups that B3e filed:**
+- #7653, the radix formatter's shortest round-trip and the integers above 2^53 − 1. Its fix removes the B3e guard, and it needs the owner's OK because it changes gc bytes.
+- #7654, folding the number-format feature literal.
+- #7655, shared legalization helper units.
+
+**Notes for the next owner:**
+- **The "outside a source program" gap.** `LegalizationProgram.numberFormatRadix` is optional, and the only thing that reaches its gap is a program built by hand with the formatter removed. `legalizeDynamicValues`' default program holds no wrappers, so it never reaches the gap. When the default program can carry the formatter's ref, make the field required and drop the gap and its test (RV-PR7598, non-blocking).
+- **#7664, a possible #7562 regression.** On standalone, `arguments.length` fails in physical setup (`js.closure.arguments-length` cannot be materialized) instead of being refused at select. PR #7598 re-pinned the `tests/issue-7354-p-parameter-contracts` row to that message, so a fix updates that pin.
+- **Leftover worktrees.** `.claude/worktrees/7350-b1`, `-b1b` (58 uncommitted changes), `-b2a` and `-b2b` sit on branches that are not merged into main. They were left in place, not removed.

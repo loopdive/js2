@@ -32,6 +32,7 @@ import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { IS_OBJECT, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
+import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 
 /** A built-in method a call may reach: whether the method read is it (`instrs` into `cond`), and its answer. */
 export interface BuiltinMethodTest {
@@ -66,17 +67,18 @@ export function identityTest(
 
 /**
  * The wrappers' method `name` called on `receiver` through `method`, read under that name (read under another name it
- * is no such call: the dispatcher's built-in arm aborts). `radix`: the call passes an argument, which
- * Number.prototype.toString reads as a radix the realm does not format (the run-time abort; String's and Boolean's
- * `toString` ignore it).
+ * is no such call: the dispatcher's built-in arm aborts). `radix`: the call's argument, which (#7350 B3e)
+ * Number.prototype.toString reads as its radix (`number-to-string-radix.ts`; String's and Boolean's `toString` ignore
+ * it).
  */
 function wrapperMethodTest(
   b: BuiltinMethodBuilders,
   instr: IrInstr,
+  program: LegalizationProgram,
   name: "valueOf" | "toString",
   method: IrValueId,
   receiver: IrValueId,
-  radix: boolean,
+  radix: RadixArgument | undefined,
 ): BuiltinMethodTest {
   const [value, absent, cond, primitive] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   b.kinds.learn(primitive, PRIMITIVES);
@@ -87,16 +89,17 @@ function wrapperMethodTest(
   const answer: Arm = (r) =>
     name === "valueOf"
       ? [carried(primitive, r)]
-      : radix
-        ? b.kindChain(
+      : radix === undefined
+        ? text(r)
+        : b.kindChain(
             instr,
             primitive,
             r,
-            (kind, s) => (kind === "number" ? b.abort(instr, s) : text(s)),
+            (kind, s) =>
+              kind === "number" ? numberToStringRadix(b, instr, program, primitive, radix, text)(s) : text(s),
             PRIMITIVES,
             CARRIER,
-          )
-        : text(r);
+          );
   return {
     instrs: [
       ...b.selectorCall("js.object.wrapper-data", [receiver, method], WRAPPER_DATA[name], value),
@@ -162,7 +165,10 @@ function objectPrototypeMethodTest(
             instr,
             receiver,
             r,
-            (kind, s) => (IS_OBJECT[kind] ? [carried(receiver, s)] : b.abort(instr, s)),
+            (kind, s) =>
+              IS_OBJECT[kind]
+                ? [carried(receiver, s)]
+                : b.abort(instr, "Object.prototype.valueOf of a primitive: needs its wrapper object", s),
             b.kinds.kindsOf(receiver),
             CARRIER,
           );
@@ -182,7 +188,7 @@ export function conversionMethodTests(
   name: string,
   method: IrValueId,
   receiver: IrValueId,
-  radix = false,
+  radix?: RadixArgument,
   detached = false,
 ): (() => BuiltinMethodTest)[] {
   const wrappers = program.objects.wrappers.size > 0;
@@ -194,7 +200,7 @@ export function conversionMethodTests(
         ]
       : []),
     ...((name === "valueOf" || name === "toString") && wrappers
-      ? [() => wrapperMethodTest(b, instr, name, method, receiver, radix)]
+      ? [() => wrapperMethodTest(b, instr, program, name, method, receiver, radix)]
       : []),
     ...((name === "valueOf" || name === "toString") && holdsFamily(program, "object")
       ? [() => objectPrototypeMethodTest(b, instr, program, name, method, receiver)]
@@ -217,7 +223,12 @@ function throughRealmCall(b: ChainBuilders, instr: IrInstr, holder: IrValueId, a
     b.text("call", text),
     carried(text, key),
     realmCall("js.object.get", [holder, key, holder], callee),
-    ...builtinMethodChain(b, [realms], (s) => b.abort(instr, s), CARRIER)(r),
+    ...builtinMethodChain(
+      b,
+      [realms],
+      (s) => b.abort(instr, "a `call` that is not Function.prototype.call", s),
+      CARRIER,
+    )(r),
   ];
 }
 
@@ -256,9 +267,19 @@ export function dynamicObjectTag(
       carried(text, key),
       realmCall("js.object.get", [holder, key, holder], method),
     ],
-    builtinMethodChain(b, tests, (r) => b.abort(instr, r), CARRIER),
+    builtinMethodChain(
+      b,
+      tests,
+      (r) => b.abort(instr, "Object.prototype.toString replaced by a method the realm cannot call", r),
+      CARRIER,
+    ),
   );
 }
+
+/** (#7486) The reasons of the run-time aborts below. */
+const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
+const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
+const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
 
 /**
  * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a
@@ -276,12 +297,12 @@ export function unlessUnheldOwnKey(
 ): Arm {
   const partial = (
     [
-      ["object", OBJECT_PROTOTYPE_ID, OBJECT_PROTOTYPE_UNHELD_KEYS],
-      ["function", FUNCTION_PROTOTYPE_ID, FUNCTION_PROTOTYPE_UNHELD_KEYS],
+      ["object", OBJECT_PROTOTYPE_ID, OBJECT_PROTOTYPE_UNHELD_KEYS, ROOT_OWN],
+      ["function", FUNCTION_PROTOTYPE_ID, FUNCTION_PROTOTYPE_UNHELD_KEYS, FUNCTION_PROTOTYPE_OWN],
     ] as const
-  ).flatMap(([family, id, unheld]) =>
+  ).flatMap(([family, id, unheld, reason]) =>
     holdsFamily(program, family) && (key === undefined || unheld.has(key))
-      ? [() => identityTest(b, instr, id, object, (r) => b.abort(instr, r))]
+      ? [() => identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r))]
       : [],
   );
   return builtinMethodChain(b, partial, unlessStringObject(b, instr, program, object, key, then), CARRIER);
@@ -310,7 +331,7 @@ function unlessStringObject(
       b.intrinsic(instr, "js.value.is_string", [data], string),
       b.intrinsic(instr, "js.value.to_boolean", [data], characters),
       { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
-      b.branch(indexed, (s) => b.abort(instr, s), then, r, CARRIER),
+      b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
     ];
   };
 }

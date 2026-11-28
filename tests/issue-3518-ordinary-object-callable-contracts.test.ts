@@ -21,6 +21,8 @@ const CONTRACTS = [
   ["js.object.has", [REF, REF], [BOOL]],
   // (#7354 O4) the dynamic-value legalization's RequireObjectCoercible TypeError
   ["js.object.create-type-error", [REF], [REF]],
+  // (#7350 B3e) its RangeError twin, Number.prototype.toString's radix outside 2–36
+  ["js.object.create-range-error", [REF], [REF]],
   // (#7354 O3) OrdinarySet, its original receiver beside the object, as Get's
   ["js.object.set", [REF, REF, REF, REF], [BOOL]],
   // (#7354 G1, #7352) a realm brand of an object ([[ErrorData]], an array), an error's creation (message, constructor selector), and
@@ -35,6 +37,12 @@ const CONTRACTS = [
   ["js.object.descriptor-define", [REF, REF, REF], []],
   ["js.object.descriptors-define", [REF, REF], []],
   ["js.object.own-descriptor", [REF, REF], [REF]],
+  // (#7471) OrdinaryDelete of a canonical key
+  ["js.object.delete", [REF, REF], [BOOL]],
+  // (#7377) EnumerateObjectProperties as a snapshot list, the list's length and its key at an index
+  ["js.object.for-in-keys", [REF], [REF]],
+  ["js.object.key-list-length", [REF], [{ kind: "val", val: { kind: "i32" } }]],
+  ["js.object.key-list-get", [REF, { kind: "val", val: { kind: "i32" } }], [REF]],
 ] as const;
 
 describe("ordinary object semantic contracts", () => {

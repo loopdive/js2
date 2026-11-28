@@ -7,6 +7,7 @@ import type {
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  raisesRangeError,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
@@ -40,13 +41,7 @@ import {
   type NativeStringValueReservations,
 } from "./native-string-values.js";
 import { readNativeRealmLiteralInput } from "./native-realm-literals.js";
-import {
-  familyObjects,
-  familyProperties,
-  heldMemberProperties,
-  holdsFixedProperty,
-  isRootMethod,
-} from "./native-realm-families.js";
+import { familyObjects, familyProperties, holdsFixedProperty, isRootMethod } from "./native-realm-families.js";
 import {
   fillNativeRealmArrays,
   nativeRealmArrayInventory,
@@ -91,7 +86,11 @@ import {
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
 } from "../resources/native-closures.js";
-import { requireNativeSourceClosureTypes, type NativeSourceClosureTypes } from "../resources/native-source-closures.js";
+import {
+  nativeSourceRefCellTypes,
+  requireNativeSourceClosureTypes,
+  type NativeSourceClosureTypes,
+} from "../resources/native-source-closures.js";
 import {
   nativeInvocationAccessorCalls,
   nativeInvocationFunctions,
@@ -299,7 +298,11 @@ function beginRealm(
     input.plan.literalRequirements.utf8Storage,
   )!.realmRequirements;
   const key = requirements.description.key,
-    shared = { key: key + ":invocation-substrate" };
+    shared = {
+      key: key + ":invocation-substrate",
+      // (#7350 B3e) A RangeError constructor only where the program raises one.
+      ...(raisesRangeError(requirements.description.objectUses) ? { rangeError: true as const } : {}),
+    };
   // (#7354 G1) Reserved before the substrate, whose TypeError delegates to it; the kernel fills it.
   const errorCreate = requirements.description.intrinsics.includes("%Error%")
     ? tx.reserveFunction(key + ":error-create", key + ":error-create", {
@@ -315,11 +318,19 @@ function beginRealm(
   );
   const catalog = requirements.description.catalog,
     held = heldCatalogRows(requirements.description);
+  // (#7489) The realm's entry or object for a catalog id: a bootstrap function's entry is named by its behavior.
+  const entryOf = (id: string): string | undefined => {
+    if (catalog.bootstrap.includes(id))
+      return catalog.intrinsics.find((row) => row.id === id)?.callable?.implementation;
+    return requirements.description.intrinsics.includes(id) || held.some((row) => row.id === id && !row.callable)
+      ? id
+      : undefined;
+  };
   // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each
-  // ((#7561) a held prototype is an object of its family, `familyObjects`). A family member's call through the
-  // dispatcher is the run-time abort, whatever its catalog implementation (`NativeBuiltinFunctionBehavior`).
+  // ((#7561) a held prototype and (#7609) the global object are objects, `familyObjects`). A family member's call
+  // through the dispatcher is the run-time abort, whatever its catalog implementation
+  // (`NativeBuiltinFunctionBehavior`).
   const functions = requirements.description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
-  const values = new Set(requirements.description.intrinsics);
   const intrinsics = [...catalog.bootstrap, ...functions].map((id, index) => {
     const row = held.find((row) => row.id === id),
       call = row?.callable;
@@ -335,6 +346,7 @@ function beginRealm(
         : call !== undefined && (behavior === "native" || call.implementation === "native");
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
+    const properties = familyProperties(row, entryOf, requirements.description.restrictedFunctionAccessors);
     return {
       id: index < catalog.bootstrap.length ? entry : id,
       behavior: entry,
@@ -351,18 +363,14 @@ function beginRealm(
             : row.prototype!,
       constructible: row.constructible,
       aliases: row.aliases,
-      ...(entry === "native" ? { properties: familyProperties(row) } : {}),
-      // (#7557) Function.prototype is seeded with the function values the realm holds, as the root (`familyObjects`).
-      ...(entry === "function-prototype" && heldMemberProperties(row, values).length > 0
-        ? { properties: heldMemberProperties(row, values) }
-        : {}),
+      ...(properties.length > 0 ? { properties } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     };
   });
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
-    { key: key + ":builtins", intrinsics, ...familyObjects(held) },
+    { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) },
     {
       arguments: substrate.arguments,
       argumentPlan: substrate.argumentPlan,
@@ -526,6 +534,7 @@ function reserveKernelResources(
       storage,
       descriptors,
       kernel,
+      flatten,
       errors: pack.substrate.errors,
       ...(wrappers ? { wrappers } : {}),
       ...(arrays ? { arrays } : {}),
@@ -716,7 +725,7 @@ export interface EmittedNativeRealmSlots {
  * Certify the bootstrap, then answer the slots of the tokens the reserved realm enumerated in one index batch
  * (a second enumeration would re-run every pack's ownership checks the certification just ran). (#7354 Fa) With
  * source closures, the slots also hold the closure types the realm borrows and the closure invocation population,
- * which their own `requireCompleted…` checks authenticated.
+ * which their own `requireCompleted…` checks authenticated, and (#7354 L0c) the cell types of mutable captures.
  */
 export function requireCompletedNativeRealmSlots(
   tx: PhysicalModuleReservations,
@@ -733,6 +742,7 @@ export function requireCompletedNativeRealmSlots(
     ...(sourceTypes
       ? [
           ...sourceTypes.shapes.map((shape) => shape.type),
+          ...nativeSourceRefCellTypes(tx, sourceTypes),
           ...nativeClosureReservationInventory(tx, sourceTypes.closures, sourceTypes.closurePlan).filter(
             (row): row is TypeReservation => row.kind === "type",
           ),

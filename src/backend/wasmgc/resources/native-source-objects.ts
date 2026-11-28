@@ -4,9 +4,11 @@
  * through the `js.object.*` contracts (`ordinary-object-callables.ts`); each contract it calls binds one function
  * here, whose signature is the contract's and whose algorithm is the realm's own. A row either
  *   - adapts the realm (`create-default`, `get`, (#7354 O3) `set`, (#7354 O2b) `has`, (#7354 F1b) `init-function`,
- *     (#7354 C2) `create-with-prototype`, `inherits`):
+ *     (#7354 C2) `create-with-prototype`, `inherits`, (#7377) `for-in-keys` and its list's `key-list-length`,
+ *     `key-list-get`):
  *     a function this module reserves, with the contract's signature and a body (`source-object-bodies.ts`,
- *     `source-function-object-bodies.ts`) over the realm's storage, kernel and descriptor packs; or
+ *     `source-function-object-bodies.ts`, `own-key-walk-bodies.ts`, `argument-vector-bodies.ts`) over the realm's
+ *     storage, kernel and descriptor packs; or
  *   - binds a realm function as it is (`define-data`, (#7354 O2) `define-accessor`: the descriptor pack's public
  *     defines; (#7354 O4)
  *     `create-type-error`: the invocation substrate's TypeError constructor; (#7354 O1) `create-null`: the storage's
@@ -34,6 +36,8 @@ import {
   buildSourceFunctionInitDefinition,
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
+import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildToBooleanBody, buildToBooleanLocals } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import {
   buildToPropertyDescriptorDefinition,
@@ -45,6 +49,7 @@ import {
   buildOwnDescriptorDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
+import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
@@ -75,8 +80,10 @@ import type { NativeObjectDescriptorReservations } from "./native-object-descrip
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
+import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 
 export interface NativeSourceObjectDependencies {
+  readonly flatten: NativeStringFlattenReservations;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -191,9 +198,21 @@ type Row =
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
     }
-  | { readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation };
+  | {
+      readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
+      /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
+      readonly literals?: readonly string[];
+    };
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
+  "js.object.string-trim": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) =>
+      buildStringTrimDefinition(
+        nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten.flatten.handle,
+      ),
+  },
   "js.object.create-default": {
     signature: { params: [], results: [EXTERNREF] },
     body: (dependencies) => buildSourceObjectCreateDefinition(createOperands(dependencies)),
@@ -206,6 +225,8 @@ const ROWS = {
   "js.object.define-data": { binds: ({ descriptors }) => descriptors.defineData },
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
+  // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
+  "js.object.create-range-error": { binds: ({ errors }) => errors.newRangeError!, literals: ["RangeError"] },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
@@ -244,7 +265,7 @@ const ROWS = {
     },
   },
   "js.object.init-function": {
-    signature: { params: [EXTERNREF, EXTERNREF, F64, I32], results: [] },
+    signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32], results: [] },
     body: (dependencies, tx) => {
       const key = literalKey(tx, dependencies);
       return buildSourceFunctionInitDefinition({
@@ -252,6 +273,7 @@ const ROWS = {
         create: createOperands(dependencies),
         prototypeKey: key("prototype"),
         constructorKey: key("constructor"),
+        callerKey: key("caller"),
       });
     },
   },
@@ -295,7 +317,8 @@ const ROWS = {
     signature: { params: [I32], results: [EXTERNREF] },
     body: ({ kernel }, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, kernel);
-      // (#7561) A held prototype object, (#7574) and the realm's root, is read after the realm's initialization.
+      // (#7561, #7609) A held object (a prototype, the global object), (#7574) and the realm's root, is read after the
+      // realm's initialization.
       const { root, intrinsics } = kernel.requests.requirements;
       const value = (id: string): readonly Instr[] | undefined => {
         if (id === OBJECT_PROTOTYPE_ID && root)
@@ -304,7 +327,11 @@ const ROWS = {
         // value where the realm seeds it with a function value it holds (its `constructor`, `call`).
         const held =
           id === FUNCTION_PROTOTYPE_ID
-            ? intrinsics.some((row) => row.behavior === "function-prototype" && row.properties !== undefined)
+            ? intrinsics.some(
+                (row) =>
+                  row.behavior === "function-prototype" &&
+                  row.properties?.some(({ value }) => value.kind === "intrinsic"),
+              )
             : kernel.entries.some((entry) => entry.id === id);
         if (held) return [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
@@ -377,6 +404,35 @@ const ROWS = {
         findOwn: kernel.functions.findOwn.handle,
       }),
   },
+  "js.object.delete": { binds: ({ kernel }) => kernel.functions.deleteOwn },
+  "js.object.for-in-keys": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildForInKeysDefinition({
+        ...nativeBuiltinFunctionOperands(tx, kernel),
+        ownKeys: kernel.functions.ownKeys.handle,
+        ownDescriptor: kernel.functions.ownDescriptor.handle,
+        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      }),
+  },
+  "js.object.key-list-length": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: argumentVectorLength(nativeBuiltinFunctionOperands(tx, kernel), [{ op: "local.get", index: 0 }]),
+    }),
+  },
+  "js.object.key-list-get": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: argumentVectorElement(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        [{ op: "local.get", index: 0 }],
+        [{ op: "local.get", index: 1 }],
+      ),
+    }),
+  },
 } as const satisfies Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, Row>>>;
 /** A contract the realm serves. */
 export type NativeSourceObjectFeature = keyof typeof ROWS;
@@ -399,9 +455,16 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row: Row = ROWS[feature];
   return "body" in row ? row : undefined;
 };
-/** (#7354 O1) The realm string literals the served contracts' bodies read. */
+/** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
-  return [...new Set(features.filter(isServed).flatMap((feature) => adapterOf(feature)?.literals ?? []))];
+  return [
+    ...new Set(
+      features.filter(isServed).flatMap((feature) => {
+        const row: Row = ROWS[feature];
+        return row.literals ?? [];
+      }),
+    ),
+  ];
 }
 /** The function serving one called contract, under the key its call rows bind. */
 export interface NativeSourceObjectFunction {

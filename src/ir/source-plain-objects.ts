@@ -19,23 +19,27 @@
  * names.
  */
 import { ts } from "../ts-api.js";
+import { isNonReferenceName } from "../shared/binding-writes.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
-import { nativeObjectStaticCall, objectTagCallReceiver, realmReceiverRead } from "./realm-static-call.js";
+import {
+  nativeObjectStaticCall,
+  objectTagCallReceiver,
+  realmReceiverRead,
+  type RealmGlobals,
+} from "./realm-static-call.js";
 import {
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
+  STRING_TRIM_METHOD,
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
   type RealmFamily,
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
-
-/** `node` names a member (`x.Symbol`, `{ Symbol: 1 }`), not a binding. */
-const isMemberName = (node: ts.Identifier): boolean =>
-  (ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ||
-  ((ts.isPropertyAssignment(node.parent) || ts.isMethodDeclaration(node.parent)) && node.parent.name === node);
+import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { isScriptThis } from "./this-binding.js";
 
 /**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
@@ -61,13 +65,14 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
   readsDeclarationValue: boolean,
-  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+  globals: RealmGlobals,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
   let namesSymbol = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
+  let globalObject = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
@@ -75,8 +80,8 @@ export function programObjects(
   // same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`), which reaches no object.
   const constructorRead = (node: ts.Identifier) => {
     const ctor = realmConstructorId(node.text);
-    if (ctor === undefined || isMemberName(node) || !isPristineGlobal(node)) return undefined;
-    const { folded, member } = realmReceiverRead(node, isPristineGlobal);
+    if (ctor === undefined || isNonReferenceName(node) || !globals.isPristineGlobal(node)) return undefined;
+    const { folded, member } = realmReceiverRead(node, globals);
     return folded ? undefined : { ctor, member };
   };
   // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
@@ -95,11 +100,15 @@ export function programObjects(
   const isFoldedTagMethod = (node: ts.Node): boolean => {
     const call = node.parent.parent?.parent;
     const receiver = call !== undefined && ts.isCallExpression(call) ? objectTagCallReceiver(call) : undefined;
-    return receiver !== undefined && receiver.parent.parent === node.parent && isPristineGlobal(receiver);
+    return receiver !== undefined && receiver.parent.parent === node.parent && globals.isPristineGlobal(receiver);
   };
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === STRING_TRIM_METHOD) {
+      wrappers.add("String");
+      realmFamilies.add("wrapper");
+    }
     const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -117,9 +126,15 @@ export function programObjects(
     present ||=
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
+      isFunctionLocalDeclaration(node) ||
       (ts.isCallExpression(node) && nativeObjectStaticCall(node, () => true) !== undefined);
-    functions ||= ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isAccessor(node);
-    namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isMemberName(node);
+    functions ||=
+      ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) ||
+      ts.isAccessor(node) ||
+      isFunctionLocalDeclaration(node);
+    namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
+    globalObject ||= isScriptThis(node);
     if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node) && !isFoldedTagMethod(node))
@@ -130,11 +145,12 @@ export function programObjects(
   sourceFiles.forEach(visit);
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   return {
-    present: present || realmFamilies.has("error"),
+    present: present || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,
     prototypeMethodNames,
     methodValues,
+    globalObject,
     realmFamilies,
     wrappers,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,

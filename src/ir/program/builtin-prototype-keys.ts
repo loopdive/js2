@@ -83,9 +83,13 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
+export { STRING_TRIM_METHOD, realmMethodId } from "../../runtime/contracts/native-realm-catalog.js";
+
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
+/** (#7609) The catalog id of the global object. */
+export { GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
 
 /** (#7350 B3a) The realm's constructor families and their names: (#7354 G1) the Error constructors, the wrappers. */
 interface RealmFamilyNames {
@@ -237,10 +241,18 @@ const accessorKeys = (...intrinsicIds: readonly string[]): ReadonlySet<string> =
 export const OBJECT_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Object.prototype%");
 
 /**
- * (#7354 G1) The accessor keys `Function.prototype` adds on a function's chain: `caller` and `arguments`, whose
- * setter is %ThrowTypeError% (§10.2.4, AddRestrictedFunctionProperties).
+ * (#7354 G1, #7489) The accessor keys `Function.prototype` adds on a function's chain, `caller` and `arguments`, whose
+ * getter and setter are %ThrowTypeError% (§10.2.4, AddRestrictedFunctionProperties). The realm's Function.prototype
+ * holds both, and a sloppy plain function owns a `caller` (`null`, `js.object.init-function`).
  */
-export const FUNCTION_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Function.prototype%");
+const FUNCTION_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Function.prototype%");
+
+/**
+ * (#7489) What an access of a function's `arguments` lacks: a sloppy function's own `arguments` is V8's live arguments
+ * object, which no Prepared function owns, so the realm's accessor would answer a sloppy function with a TypeError.
+ */
+export const functionOwnKeyGap = (name: string): string | undefined =>
+  name === "arguments" ? "a sloppy function's own arguments object" : undefined;
 
 /** The keys of the realm object `object` whose value is a member of a family (`member`), seeded with the family. */
 const familyKeys = (
@@ -318,12 +330,13 @@ export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
 );
 
 /**
- * (#7354 F1b) The keys a read of a source function reaches on Function.prototype and Object.prototype: every key the
- * catalog gives them but `length` and `name`, which every function value owns from its creation.
+ * (#7354 F1b) The keys a read of a source function reaches on Function.prototype and Object.prototype that the realm
+ * does not hold: every key the catalog gives them but `length` and `name`, which every function value owns from its
+ * creation, and (#7489) Function.prototype's accessors, which the realm holds.
  */
 const FUNCTION_REACHABLE_KEYS = new Set(
   [...realmStringKeys("%Function.prototype%"), ...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter(
-    (key) => key !== "length" && key !== "name",
+    (key) => key !== "length" && key !== "name" && !FUNCTION_PROTOTYPE_ACCESSOR_KEYS.has(key),
   ),
 );
 

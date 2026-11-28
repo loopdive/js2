@@ -22,6 +22,8 @@ import {
   IS_ARRAY_ID,
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   REALM_BRAND,
+  realmMethodId,
+  STRING_TRIM_METHOD,
   nativeObjectStatic,
   objectPrototypeMethodId,
 } from "./builtin-prototype-keys.js";
@@ -34,10 +36,11 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf, constantKeyOf } from "./dynamic-member-access.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { objectStaticTest, toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
+import { radixArgument, type RadixArgument } from "./number-to-string-radix.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
 type Arm = (result: IrValueId) => IrInstr[];
@@ -91,9 +94,7 @@ function boxed(b: ObjectStaticBuilders, instr: Call, test: (value: IrValueId) =>
 }
 const constant =
   (answer: boolean) =>
-  (result: IrValueId): IrInstr[] => [
-    { kind: "const", value: { kind: "bool", value: answer }, result, resultType: BOOLEAN },
-  ];
+  (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
 /** The kinds the call's receiver may hold that ToObject(this value) admits: all of them for a detached call. */
 const receiverKinds = (b: ObjectStaticBuilders, call: BuiltinCall): readonly CarrierKind[] =>
@@ -113,10 +114,16 @@ const toObjectTypeError = (b: ObjectStaticBuilders, call: BuiltinCall, r: IrValu
  * Boolean's wrapper owns none; a string's own `length` and indices need the String exotic the realm lacks: the run-time
  * abort.
  */
-function ownProperty(b: ObjectStaticBuilders, call: BuiltinCall, enumerable: boolean, result: IrValueId): IrInstr[] {
+function ownProperty(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: "hasOwnProperty" | "propertyIsEnumerable",
+  result: IrValueId,
+): IrInstr[] {
   const { instr, receiver } = call;
   const argument = call.args[0];
   const [text, key] = [b.fresh(), b.fresh()];
+  const enumerable = method === "propertyIsEnumerable";
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     switch (MEMBER_ACCESS_ARM[kind]) {
       case "object":
@@ -129,7 +136,9 @@ function ownProperty(b: ObjectStaticBuilders, call: BuiltinCall, enumerable: boo
       case "type-error":
         return toObjectTypeError(b, call, r);
       default:
-        return kind === "number" || kind === "boolean" ? boxed(b, instr, constant(false), r) : b.abort(instr, r);
+        return kind === "number" || kind === "boolean"
+          ? boxed(b, instr, constant(false), r)
+          : b.abort(instr, `Object.prototype.${method} on a string: needs its own length and index properties`, r);
     }
   };
   return [
@@ -181,6 +190,25 @@ function isArray(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId):
 }
 
 /**
+ * §22.1.3.32 String.prototype.trim: RequireObjectCoercible(this value), then TrimString of its ToString (the
+ * program's code where it is an object, `stringOf`).
+ */
+function trim(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const { instr, receiver } = call;
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    if (MEMBER_ACCESS_ARM[kind] === "type-error")
+      return typeErrorThen(
+        { ...b, carrier: CARRIER },
+        "String.prototype.trim called on null or undefined",
+        b.intrinsic(instr, "js.value.undefined", [], r),
+      );
+    const [text, ref] = [b.fresh(), b.fresh()];
+    return [...b.stringOf(instr, receiver, text), carried(text, ref), realmCall("js.object.string-trim", [ref], r)];
+  };
+  return b.kindChain(instr, receiver, result, arm, receiverKinds(b, call), CARRIER);
+}
+
+/**
  * (#7557) Every built-in the realm may hold that a call through `callee` can answer, in the order a call tests them:
  * the Object.prototype methods whose names the source spells, the conversion methods, `Array.isArray` where the program
  * holds the Array family, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`)
@@ -190,7 +218,7 @@ export function heldBuiltinRungs(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   callee: IrValueId,
-  radix: boolean,
+  radix: RadixArgument | undefined,
 ): BuiltinRung[] {
   const { instr, receiver } = call;
   const { objects } = b.program;
@@ -204,9 +232,20 @@ export function heldBuiltinRungs(
       name,
       test: () =>
         identityTest(b, instr, objectPrototypeMethodId(name), callee, (r) =>
-          name === "isPrototypeOf" ? prototypeOf(b, call, r) : ownProperty(b, call, name === "propertyIsEnumerable", r),
+          name === "isPrototypeOf" ? prototypeOf(b, call, r) : ownProperty(b, call, name, r),
         ),
     })),
+    ...(objects.wrappers.has("String")
+      ? [
+          {
+            name: STRING_TRIM_METHOD,
+            test: () =>
+              identityTest(b, instr, realmMethodId("String.prototype", STRING_TRIM_METHOD), callee, (r) =>
+                trim(b, call, r),
+              ),
+          },
+        ]
+      : []),
     ...conversion("toString"),
     ...conversion("valueOf"),
     ...(holdsFamily(b.program, "array")
@@ -246,7 +285,7 @@ export function heldBuiltinRungs(
 /**
  * The legalized dispatcher call, where its callee may be a built-in the realm holds: the site's rungs (the module
  * doc), each answering where the callee is it (`builtinMethodChain`), else the call as it was (or, without a
- * dispatcher, the run-time abort); `undefined` for any other call.
+ * dispatcher, the run-time abort of a function value and the TypeError of any other); `undefined` for any other call.
  */
 export function dynamicPrototypeMethodCall(
   b: ObjectStaticBuilders,
@@ -259,11 +298,29 @@ export function dynamicPrototypeMethodCall(
   const call: BuiltinCall = { instr, receiver, args, detached: name === undefined };
   const atSite = (rung: BuiltinRung): boolean =>
     call.detached ? rung.thisless === true && heldAsValue(b, rung) : rung.name === name;
-  const tests = heldBuiltinRungs(b, call, callee, args.length > 0)
+  const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
+  const tests = heldBuiltinRungs(b, call, callee, radix)
     .filter(atSite)
     .map((rung) => rung.test);
   if (tests.length === 0) return undefined;
-  const otherwise = (r: IrValueId): IrInstr[] =>
-    b.program.objects.functions ? [{ ...instr, result: r, resultType: CARRIER }] : b.abort(instr, r);
+  const otherwise = (r: IrValueId): IrInstr[] => {
+    if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
+    const callable = b.fresh();
+    return [
+      ...b.anyKind(instr, ["function"], callee, callable),
+      b.branch(
+        callable,
+        (s) => b.abort(instr, "call of a different builtin through a method value", s),
+        (s) =>
+          typeErrorThen(
+            { ...b, carrier: CARRIER },
+            "Value is not callable",
+            b.intrinsic(instr, "js.value.undefined", [], s),
+          ),
+        r,
+        CARRIER,
+      ),
+    ];
+  };
   return builtinMethodChain(b, tests, otherwise, CARRIER)(instr.result!);
 }

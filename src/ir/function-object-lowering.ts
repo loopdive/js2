@@ -2,6 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import { STRING_TRIM_METHOD } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "./ast-lowering-plans.js";
@@ -53,6 +54,8 @@ export interface FunctionObjectLoweringHost {
   readonly createsFunctionObjects: () => boolean;
   /** (#7354 O1) The identifier reads the unchanged global built-in of its name (`builtin-global-binding.ts`). */
   readonly isPristineGlobal: (identifier: ts.Identifier) => boolean;
+  /** (#7350) The member rule (`foldsBuiltinMember`): a fold of `X.k`, the identifier being `X`, reads the built-in. */
+  readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   readonly lowerExpression: (source: ts.Expression) => IrValueId;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
@@ -108,6 +111,21 @@ export function lowerTopLevelFunctionValue(
   return cx.builder.emitGlobalGet(cache, { kind: "callable", signature: plan.signature });
 }
 
+/** (#7489) The program's strictness of `fn`'s code; without an answer the function refuses by name. */
+function functionCodeStrict(
+  fn: ts.FunctionLikeDeclaration,
+  resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
+): boolean {
+  const strict = resolver?.closureCodeStrictness?.(fn).functionCodeStrict;
+  if (strict === undefined)
+    throw new IrUnsupportedError(
+      "type-resolution-unsupported",
+      "build",
+      "a function object's own caller needs its code's strictness",
+    );
+  return strict;
+}
+
 /**
  * (#7354 O2) Whether a source function has [[Construct]]: a function declaration or expression (MakeConstructor in
  * §10.2.9's callers); an arrow, a method, an accessor, a generator or an async function has none. `init-function`
@@ -121,6 +139,19 @@ function isConstructorFunction(fn: ts.FunctionLikeDeclaration): boolean {
   );
 }
 
+/** SetFunctionName's name of a source function; a computed key the compiler cannot evaluate refuses by name. */
+function ownFunctionName(fn: Parameters<typeof emitFunctionObjectInit>[2]): string {
+  const key =
+    ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
+  if (key === undefined)
+    throw new IrUnsupportedError(
+      "type-resolution-unsupported",
+      "build",
+      "the name of a function under a computed key needs the key's value",
+    );
+  return (ts.isGetAccessor(fn) ? "get " : ts.isSetAccessor(fn) ? "set " : "") + key;
+}
+
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
@@ -130,31 +161,36 @@ function isConstructorFunction(fn: ts.FunctionLikeDeclaration): boolean {
  * dynamic value, and no function value reaches the kernel without one. (#7354 O2) An object literal's accessor is
  * one too (`Object.getOwnPropertyDescriptor` reads it): named `get k` / `set k`, not a constructor
  * ({@link isFunctionObject} says which closures). A function whose name is a computed key the compiler cannot evaluate refuses by name.
+ *
+ * (#7489) A sloppy constructor function (a declaration or expression, neither a generator nor async: the functions
+ * §17.1 lets an implementation extend) owns V8's `caller`, read only and `null`; every other function's `caller` is
+ * Function.prototype's %ThrowTypeError% accessor. The strictness is the program's (`closureCodeStrictness`); where
+ * it has no answer for such a function the function refuses by name, since a guess would answer a sloppy function's
+ * `caller` with the accessor's TypeError.
+ *
+ * (#7487) `name`, when given, is the name SetFunctionName gives instead of the function's own: a dynamic function's
+ * is `"anonymous"`.
  */
 export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
   closure: IrValueId,
   fn: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration | ts.AccessorDeclaration,
+  resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
+  name: string = ownFunctionName(fn),
 ): void {
   const type = builder.typeOf(closure);
   // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
-  const key =
-    ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
-  if (key === undefined)
-    throw new IrUnsupportedError(
-      "type-resolution-unsupported",
-      "build",
-      "the name of a function under a computed key needs the key's value",
-    );
-  const name = (ts.isGetAccessor(fn) ? "get " : ts.isSetAccessor(fn) ? "set " : "") + key;
+  const isConstructor = isConstructorFunction(fn);
+  const ownsCaller = isConstructor && !functionCodeStrict(fn, resolver);
   builder.emitCall(
     irIntrinsicFuncRef("js.object.init-function"),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
       builder.emitCoerceToExternref(builder.emitStringConst(name)),
       builder.emitConst({ kind: "f64", value: expectedArgumentCountOfParams(fn.parameters) }, irVal({ kind: "f64" })),
-      builder.emitConst({ kind: "bool", value: isConstructorFunction(fn) }, irVal({ kind: "i32", boolean: true })),
+      builder.emitConst({ kind: "bool", value: isConstructor }, irVal({ kind: "i32", boolean: true })),
+      builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
     ],
     null,
   );
@@ -165,8 +201,36 @@ export function emitFunctionObjectInit(
  * with native strings (`source-dynamic-contracts.ts`). There every closure literal that can become a value is created
  * as a function object (`emitFunctionObjectInit`) and may be stored as a member.
  */
-export function createsFunctionObjects(resolver: { createsFunctionObjects?(): boolean } | undefined): boolean {
+export function createsFunctionObjects(resolver: LaneResolver): boolean {
   return resolver?.createsFunctionObjects?.() === true;
+}
+
+/** The resolver (or host) answer both predicates read. */
+export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
+
+/**
+ * (#7354 L0a, L0b) Whether the program is lowered on the Prepared dynamic-value lane, where the front end puts what it
+ * cannot type into the carrier and its legalization implements JavaScript's conversions. That lane is exactly where
+ * closures are function objects (one resolver answer, above); this name is for the sites that ask about the lane.
+ */
+export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
+  return createsFunctionObjects(resolver);
+}
+
+/** A primitive method call that reads the mutable String.prototype.trim through the realm. */
+export function primitiveTrimCall(access: ts.PropertyAccessExpression, checker: ts.TypeChecker | undefined): boolean {
+  if (access.name.text !== STRING_TRIM_METHOD || !checker) return false;
+  const flags = checker.getTypeAtLocation(access.expression).flags;
+  return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
+}
+
+/** The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. */
+export function usesCarrierMethodCall(
+  access: ts.PropertyAccessExpression,
+  cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
+  dynamicReceiver = false,
+): boolean {
+  return createsFunctionObjects(cx.resolver) && (dynamicReceiver || primitiveTrimCall(access, cx.checker));
 }
 
 /**
