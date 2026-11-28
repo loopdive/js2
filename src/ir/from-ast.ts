@@ -192,6 +192,12 @@ import {
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
 import { IrFunctionBuilder } from "./builder.js";
+import {
+  denseArrayReductionPlan,
+  denseFillPlanForLiteral,
+  denseFillPlanForLoop,
+  isNestedBitwiseResult,
+} from "./dense-array-plans.js";
 import type { IrSiteId } from "./core/nodes.js";
 import type { IrSourceId } from "../shared/contracts/ir-identity.js";
 import type {
@@ -209,11 +215,9 @@ import { describeIrType } from "./describe-ir-type.js";
 import {
   enclosingFunctionBody,
   isFunctionLocalDeclaration,
-  capturedBindings,
-  isVarBinding,
-  sharesCell,
   type FunctionDeclarationValue,
 } from "./function-declaration-values.js";
+import { annexBApplies, blockFunctionScope, hoistedBodyNames, sharesCell } from "./function-hoisting.js";
 import * as annexB from "./annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -378,6 +382,7 @@ import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
+  isVarDeclarationList,
   moduleInitContainsNestedVar,
   type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
@@ -2229,172 +2234,6 @@ function thenArmTerminates(stmt: ts.Statement): boolean {
   return false;
 }
 
-interface DenseArrayReductionPlan {
-  readonly accumulatorDeclaration: ts.VariableStatement;
-  readonly fillLoop: ts.ForStatement;
-  readonly fillValue: ts.Expression;
-  readonly accumulatorName: string;
-  readonly returnStatement: ts.ReturnStatement;
-}
-
-function referencesIdentifier(expr: ts.Expression, name: string): boolean {
-  let found = false;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (ts.isIdentifier(node) && node.text === name) {
-      found = true;
-      return;
-    }
-    forEachChild(node, visit);
-  };
-  visit(expr);
-  return found;
-}
-
-/**
- * Eliminate a local dense array that is filled and then consumed exactly once
- * by an i32 sum reduction. The array never escapes and both loops are pure, so
- * accumulating the generated value in the fill loop preserves iteration order
- * while avoiding a large, immediately-dead WasmGC allocation.
- */
-function denseArrayReductionPlan(stmts: readonly ts.Statement[]): DenseArrayReductionPlan | null {
-  if (stmts.length !== 5) return null;
-  const [arrayStatement, fillStatement, accumulatorStatement, reductionStatement, returnStatement] = stmts;
-  if (
-    !arrayStatement ||
-    !fillStatement ||
-    !accumulatorStatement ||
-    !reductionStatement ||
-    !returnStatement ||
-    !ts.isVariableStatement(arrayStatement) ||
-    !ts.isForStatement(fillStatement) ||
-    !ts.isVariableStatement(accumulatorStatement) ||
-    !ts.isForStatement(reductionStatement) ||
-    !ts.isReturnStatement(returnStatement)
-  ) {
-    return null;
-  }
-
-  const arrayDeclaration = arrayStatement.declarationList.declarations[0];
-  if (
-    arrayStatement.declarationList.declarations.length !== 1 ||
-    !arrayDeclaration ||
-    !arrayDeclaration.initializer ||
-    !ts.isArrayLiteralExpression(arrayDeclaration.initializer)
-  ) {
-    return null;
-  }
-  const fillPlan = denseFillPlanForLiteral(arrayDeclaration.initializer);
-  if (!fillPlan || fillPlan.loop !== fillStatement) return null;
-  const fillBody = ts.isBlock(fillStatement.statement)
-    ? fillStatement.statement.statements[0]
-    : fillStatement.statement;
-  if (!fillBody || !ts.isExpressionStatement(fillBody) || !ts.isBinaryExpression(fillBody.expression)) return null;
-  const fillValue = fillBody.expression.right;
-  if (!isNestedBitwiseResult(fillValue)) return null;
-
-  const accumulatorDeclaration = accumulatorStatement.declarationList.declarations[0];
-  if (
-    accumulatorStatement.declarationList.declarations.length !== 1 ||
-    !accumulatorDeclaration ||
-    !ts.isIdentifier(accumulatorDeclaration.name) ||
-    !accumulatorDeclaration.initializer ||
-    !ts.isNumericLiteral(accumulatorDeclaration.initializer) ||
-    Number(accumulatorDeclaration.initializer.text) !== 0
-  ) {
-    return null;
-  }
-  const accumulatorName = accumulatorDeclaration.name.text;
-  if (referencesIdentifier(fillValue, accumulatorName)) return null;
-
-  const reductionInit = reductionStatement.initializer;
-  if (
-    !reductionInit ||
-    !ts.isVariableDeclarationList(reductionInit) ||
-    reductionInit.declarations.length !== 1 ||
-    !reductionInit.declarations[0]?.initializer ||
-    !ts.isIdentifier(reductionInit.declarations[0].name) ||
-    !ts.isNumericLiteral(reductionInit.declarations[0].initializer) ||
-    Number(reductionInit.declarations[0].initializer.text) !== 0
-  ) {
-    return null;
-  }
-  const reductionIndex = reductionInit.declarations[0].name.text;
-  const reductionCondition = reductionStatement.condition;
-  const reductionIncrement = reductionStatement.incrementor;
-  if (
-    !reductionCondition ||
-    !ts.isBinaryExpression(reductionCondition) ||
-    reductionCondition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
-    !ts.isIdentifier(reductionCondition.left) ||
-    reductionCondition.left.text !== reductionIndex ||
-    !ts.isPropertyAccessExpression(reductionCondition.right) ||
-    !ts.isIdentifier(reductionCondition.right.expression) ||
-    reductionCondition.right.expression.text !== fillPlan.arrayName ||
-    reductionCondition.right.name.text !== "length" ||
-    !reductionIncrement ||
-    (!ts.isPrefixUnaryExpression(reductionIncrement) && !ts.isPostfixUnaryExpression(reductionIncrement)) ||
-    reductionIncrement.operator !== ts.SyntaxKind.PlusPlusToken ||
-    !ts.isIdentifier(reductionIncrement.operand) ||
-    reductionIncrement.operand.text !== reductionIndex
-  ) {
-    return null;
-  }
-
-  const reductionBody = ts.isBlock(reductionStatement.statement)
-    ? reductionStatement.statement.statements[0]
-    : reductionStatement.statement;
-  if (!reductionBody || !ts.isExpressionStatement(reductionBody) || !ts.isBinaryExpression(reductionBody.expression)) {
-    return null;
-  }
-  const assignment = reductionBody.expression;
-  const reduced = peelExpr(assignment.right);
-  if (
-    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !ts.isIdentifier(assignment.left) ||
-    assignment.left.text !== accumulatorName ||
-    !ts.isBinaryExpression(reduced) ||
-    reduced.operatorToken.kind !== ts.SyntaxKind.BarToken ||
-    i32LiteralValue(reduced.right) !== 0
-  ) {
-    return null;
-  }
-  const addition = peelExpr(reduced.left);
-  if (
-    !ts.isBinaryExpression(addition) ||
-    addition.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
-    !ts.isIdentifier(addition.left) ||
-    addition.left.text !== accumulatorName ||
-    !ts.isElementAccessExpression(addition.right) ||
-    !ts.isIdentifier(addition.right.expression) ||
-    addition.right.expression.text !== fillPlan.arrayName ||
-    !ts.isIdentifier(addition.right.argumentExpression) ||
-    addition.right.argumentExpression.text !== reductionIndex
-  ) {
-    return null;
-  }
-
-  const returned = returnStatement.expression ? peelExpr(returnStatement.expression) : null;
-  const returnIsAccumulator =
-    returned !== null &&
-    (ts.isIdentifier(returned)
-      ? returned.text === accumulatorName
-      : ts.isBinaryExpression(returned) &&
-        returned.operatorToken.kind === ts.SyntaxKind.BarToken &&
-        ts.isIdentifier(returned.left) &&
-        returned.left.text === accumulatorName &&
-        i32LiteralValue(returned.right) === 0);
-  if (!returnIsAccumulator) return null;
-
-  return {
-    accumulatorDeclaration: accumulatorStatement,
-    fillLoop: fillStatement,
-    fillValue,
-    accumulatorName,
-    returnStatement,
-  };
-}
-
 /**
  * The terminator after a tail `switch` / loop / `try`: control that falls out
  * of the construct reaches the function's implicit return. Void → the empty
@@ -2421,13 +2260,20 @@ function terminateTailFallOut(cx: LowerCtx): void {
 
 function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): void {
   // (#7354 L0b) An EmptyStatement completes empty (§14.4); on the Prepared lane it neither lowers nor is the tail.
-  // (L0c) A function declaration in a function body with the lane's all-dynamic contract is hoisted there before the
-  // statements run (§10.2.11 step 36); an annotated one keeps the nested-function lowering.
+  // (L0c) A function body binds its hoisted names and declarations before its statements run (§10.2.11).
   const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
-  const hoisted = lane ? hoistFunctionDeclarations(statements, cx) : new Set<ts.Statement>();
-  const stmts = lane
-    ? statements.filter((statement) => !ts.isEmptyStatement(statement) && !hoisted.has(statement))
-    : statements;
+  const body = statements[0]?.parent;
+  const hoisted =
+    lane && body !== undefined && body === enclosingFunctionBody(body)
+      ? hoistFunctionBody(body as ts.Block, cx)
+      : new Set<ts.Statement>();
+  lowerStatementSequence(
+    lane ? statements.filter((statement) => !ts.isEmptyStatement(statement) && !hoisted.has(statement)) : statements,
+    cx,
+  );
+}
+
+function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): void {
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
@@ -2473,31 +2319,82 @@ function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): 
 }
 
 /**
- * (#7354 L0c) The function declarations of `statements` with the all-dynamic contract, hoisted. In a function body,
- * each binding a nested function shares (`capturedBindings`) first gets the activation's one cell: a `var` and each
- * declaration's name a cell of the carrier (`undefined`), so a closure reads a sibling or itself at call time; a
- * parameter a cell of its value. Then each declaration's cell gets its function value, in source order (last wins).
+ * (#7354 L0c) A function body's entry on the Prepared lane: each name it binds at entry (`hoistedBodyNames`) and each
+ * top-level declaration with the all-dynamic contract holds the carrier's `undefined`, in a cell where a function
+ * captures it (so it reads a sibling, itself or a `var` at call time) or else a slot, and a captured parameter moves
+ * into a cell (`sharesCell`); then the declarations get their values in source order, so a later one of the same name
+ * wins. Answers the declarations, whose statements need no more lowering.
  */
-function hoistFunctionDeclarations(statements: readonly ts.Statement[], cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const declarations = statements.filter(
+function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
+  const declarations = body.statements.filter(
     (s): s is ts.FunctionDeclaration =>
       isFunctionLocalDeclaration(s) && cx.resolver?.dynamicClosureSignature?.(s) !== undefined,
   );
-  if (declarations.some((d) => cx.scope.has(d.name!.text)))
+  const parameters = new Set(
+    (body.parent as ts.FunctionLikeDeclaration).parameters.flatMap((p) => [...collectPatternBindingNames(p.name)]),
+  );
+  if (declarations.some((d) => parameters.has(d.name!.text)))
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: function declaration shares a parameter's name in ${cx.funcName}`,
     );
-  const body = statements[0]?.parent;
-  const captured =
-    body && ts.isBlock(body) && ts.isFunctionLike(body.parent) ? capturedBindings(body, cx.checker!) : [];
-  const [parameters, vars] = [[...captured].filter(ts.isParameter), [...captured].filter(isVarBinding)];
-  for (const parameter of parameters) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
-  const names = [...declarations, ...vars].map((d) => (d.name as ts.Identifier).text);
-  for (const name of new Set(names.filter((n) => !cx.scope.has(n)))) {
-    const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic());
-    cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner: irDynamic() }, hoisted: body });
+  const names = new Map([
+    ...hoistedBodyNames(body, cx.checker!),
+    ...declarations.map((d) => [d.name!.text, "cell"] as const),
+  ]);
+  for (const [name, storage] of names) {
+    if (parameters.has(name)) continue;
+    if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
+    else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
+  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
+    if (sharesCell(parameter, cx.checker!)) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
+  assignFunctionValues(declarations, cx);
+  return new Set(declarations);
+}
+
+/**
+ * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
+ * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
+ * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`lowerBlockFunctionEvaluation`). One
+ * whose var binding a catch parameter of the name shadows refuses. A block function of global code is the script's
+ * (`annexb-block-function-lowering.ts`).
+ */
+function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
+  const declarations = statements.filter(
+    (s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && enclosingFunctionBody(s) !== undefined,
+  );
+  for (const declaration of declarations) {
+    const name = declaration.name!.text;
+    const body = enclosingFunctionBody(declaration);
+    if (cx.resolver?.dynamicClosureSignature?.(declaration) === undefined)
+      demoteToLegacy("body-shape-rejected", `ir/from-ast: block function ${name} is not hoisted in ${cx.funcName}`);
+    const outer = cx.scope.get(name);
+    // A sloppy block may repeat a function (B.3.3.4): the name is bound once.
+    const scope = blockFunctionScope(declaration);
+    if (outer?.kind === "local" && outer.blockFunction?.scope === scope) continue;
+    let varBinding: HoistedVarBinding | undefined;
+    if (annexBApplies(declaration)) {
+      if ((outer?.kind !== "local" && outer?.kind !== "slot") || outer.bodyVar !== body)
+        demoteToLegacy("body-shape-rejected", `ir/from-ast: the var binding of block function ${name} is shadowed`);
+      varBinding = outer;
+    }
+    bindHoistedCell(name, { blockFunction: { scope, ...(varBinding ? { varBinding } : {}) } }, cx);
+  }
+  assignFunctionValues(declarations, cx);
+}
+
+function bindHoistedCell(
+  name: string,
+  role: { readonly bodyVar: ts.Block } | { readonly blockFunction: BlockFunctionBinding },
+  cx: LowerCtx,
+): void {
+  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic());
+  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner: irDynamic() }, ...role });
+}
+
+function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], cx: LowerCtx): void {
   for (const declaration of declarations) {
     const value = functionObjects.functionObjectDynamicValue(
       lowerDynamicClosure(declaration, cx)!,
@@ -2506,11 +2403,29 @@ function hoistFunctionDeclarations(statements: readonly ts.Statement[], cx: Lowe
     );
     cx.builder.emitRefCellSet((cx.scope.get(declaration.name!.text) as { readonly value: IrValueId }).value, value);
   }
-  return new Set(declarations);
+}
+
+/**
+ * (#7354 L0c) Evaluating a block function declaration, which its block bound at entry: an Annex B one copies its block
+ * cell into its function's var binding (B.3.3.1 b.ii); any other does nothing. A function statement its block did not
+ * bind (a constructor body, global code) refuses.
+ */
+function lowerBlockFunctionEvaluation(declaration: ts.FunctionDeclaration, cx: LowerCtx): void {
+  const binding = cx.scope.get(declaration.name!.text);
+  if (binding?.kind !== "local" || binding.blockFunction?.scope !== blockFunctionScope(declaration))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: unsupported body statement FunctionDeclaration in ${cx.funcName}`,
+    );
+  const target = binding.blockFunction.varBinding;
+  if (target === undefined) return;
+  const value = cx.builder.emitRefCellGet(binding.value, irDynamic());
+  if (target.kind === "slot") cx.builder.emitSlotWrite(target.slotIndex, value);
+  else cx.builder.emitRefCellSet(target.value, value);
 }
 
 /** The type of a cell holding a value of `type`: a scalar, or (#7354 L0c) on the Prepared lane the dynamic value. */
-function capturedCellType(type: IrType, cx: LowerCtx): IrType | undefined {
+function refCellInnerType(type: IrType, cx: LowerCtx): IrType | undefined {
   const scalar = asVal(type);
   if (scalar) return irVal(scalar);
   return type.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
@@ -2520,25 +2435,21 @@ function capturedCellType(type: IrType, cx: LowerCtx): IrType | undefined {
 function bindCapturedLocal(name: string, cx: LowerCtx): void {
   const live = cx.scope.get(name);
   if (live?.kind !== "local" || live.type.kind === "boxed") return;
-  const inner = capturedCellType(live.type, cx);
+  const inner = refCellInnerType(live.type, cx);
   if (!inner) return;
   const cell = cx.builder.emitRefCellNew(live.value, inner);
   cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner } });
 }
 
 /**
- * The cell a closure's mutable capture of `name` passes. (#7354 L0c) On the Prepared lane it is the binding's own, made
- * where the binding is (`capturedBindings`): a cell made here, in a block or a loop body, would not be the one the
- * enclosing scope reads. Elsewhere the local moves into a cell here.
+ * The cell binding a closure's mutable capture of `name` passes. (#7354 L0c) On the Prepared lane it is the binding's
+ * own, made where the binding is (`hoistedBodyNames`, `sharesCell`): a cell made here, in a block or a loop body, would
+ * not be the one the enclosing scope reads. Elsewhere the local moves into a cell here.
  */
-function mutableCaptureCell(
-  name: string,
-  code: IrUnsupportedCode,
-  cx: LowerCtx,
-): Extract<ScopeBinding, { kind: "local" }> {
+function mutableCaptureCell(name: string, code: IrUnsupportedCode, cx: LowerCtx) {
   const live = cx.scope.get(name);
   if (live?.kind === "local" && live.type.kind !== "boxed" && !functionObjects.onPreparedDynamicLane(cx.resolver)) {
-    if (!capturedCellType(live.type, cx))
+    if (!refCellInnerType(live.type, cx))
       demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`);
     bindCapturedLocal(name, cx);
   }
@@ -2577,6 +2488,14 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
   const s = stmts[i]!;
   if (ts.isVariableStatement(s)) {
     lowerVarDecl(s, cx);
+    return false;
+  }
+  // (#7354 L0c) On the Prepared lane a block, and a block function's evaluation, are body statements.
+  if (
+    functionObjects.onPreparedDynamicLane(cx.resolver) &&
+    (ts.isBlock(s) || (ts.isFunctionDeclaration(s) && s.parent !== enclosingFunctionBody(s)))
+  ) {
+    lowerStmt(s, cx);
     return false;
   }
   // Slice 3 (#1169c): nested function declaration. Adds a
@@ -2774,7 +2693,7 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
     lowerTail(s.thenStatement, { ...cx, scope: new Map(cx.scope) });
 
     cx.builder.openReservedBlock(elseId);
-    lowerStatementList(rest, { ...cx, scope: new Map(cx.scope) });
+    lowerStatementSequence(rest, { ...cx, scope: new Map(cx.scope) });
     return true;
   }
   demoteToLegacy(
@@ -2965,6 +2884,7 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
   if (ts.isBlock(stmt)) {
     // Fork scope — declarations inside the block stay local to this arm.
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
+    hoistBlockFunctions(stmt.statements, childCx);
     lowerStatementList(stmt.statements, childCx);
     return;
   }
@@ -3092,6 +3012,16 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     terminateTailFallOut(cx);
     return;
   }
+  // (#7354 L0c) A block function's evaluation ending a block of a function whose fall-out returns.
+  if (
+    ts.isFunctionDeclaration(stmt) &&
+    functionObjects.onPreparedDynamicLane(cx.resolver) &&
+    (cx.returnType === null || cx.returnType.kind === "dynamic")
+  ) {
+    lowerStmt(stmt, cx);
+    terminateTailFallOut(cx);
+    return;
+  }
   demoteToLegacy(
     "body-shape-rejected",
     `ir/from-ast: unsupported tail statement ${ts.SyntaxKind[stmt.kind]} in ${cx.funcName}`,
@@ -3119,6 +3049,14 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
  *     route through the slot — this preserves the cross-iteration value
  *     semantics without requiring SSA phi nodes.
  */
+/** (#7354 L0c) A block function's cell: the scope that binds it and, for Annex B, the var binding it assigns. */
+interface BlockFunctionBinding {
+  readonly scope: ts.Node;
+  readonly varBinding?: HoistedVarBinding;
+}
+
+type HoistedVarBinding = Extract<ScopeBinding, { kind: "local" | "slot" }>;
+
 type ScopeBinding =
   | {
       kind: "local";
@@ -3126,10 +3064,12 @@ type ScopeBinding =
       type: IrType;
       stringEncoding?: Encoding;
       /**
-       * (#7354 L0c) A cell bound at entry to this function body for a hoisted function or `var`: a `var` declaration
-       * of the name in that function is a write.
+       * (#7354 L0c) A cell bound at this function body's entry for a hoisted function or `var`: a `var` declaration of
+       * the name in that body is a write.
        */
-      hoisted?: ts.Node;
+      bodyVar?: ts.Block;
+      /** (#7354 L0c) The cell of a block function, bound at its block's entry. */
+      blockFunction?: BlockFunctionBinding;
     }
   | {
       /**
@@ -3209,6 +3149,8 @@ type ScopeBinding =
        */
       i32Storage?: true;
       stringEncoding?: Encoding;
+      /** (#7354 L0c) As a `local`'s: a hoisted `var` no function names. */
+      bodyVar?: ts.Block;
     };
 
 /**
@@ -3915,18 +3857,6 @@ function isFusedI32Lowerable(e: ts.Expression, cx: LowerCtx): boolean {
   return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads);
 }
 
-/**
- * A nested bitwise result is already the exact 32-bit pattern the enclosing
- * bitwise operator's ToInt32 conversion consumes. This deliberately includes
- * `>>>`: its JavaScript NUMBER result may be above INT32_MAX, so it is not a
- * generally signed-i32-valued expression, but converting that uint32 result
- * back through ToInt32 preserves the same 32 bits.
- */
-function isNestedBitwiseResult(e: ts.Expression): boolean {
-  const inner = peelExpr(e);
-  return ts.isBinaryExpression(inner) && isIrBitwiseOperatorToken(inner.operatorToken.kind);
-}
-
 /** Invariant R — read a promoted slot and widen to the f64 every consumer expects. */
 function readPromotedI32Slot(slotIndex: number, cx: LowerCtx): IrValueId {
   return cx.builder.emitUnary("f64.convert_i32_s", cx.builder.emitSlotRead(slotIndex), IR_F64);
@@ -4557,7 +4487,12 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   }
   const name = d.name.text;
   const hoisted = cx.scope.get(name);
-  if (hoisted?.kind === "local" && hoisted.hoisted === enclosingFunctionBody(d) && isVarBinding(d)) {
+  if (
+    (hoisted?.kind === "local" || hoisted?.kind === "slot") &&
+    hoisted.bodyVar === enclosingFunctionBody(d) &&
+    ts.isVariableDeclarationList(d.parent) &&
+    isVarDeclarationList(d.parent)
+  ) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
@@ -4900,18 +4835,31 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
     cx.scope.set(name, { kind: "local", value: cx.builder.emitDynUndefined(), type: irDynamic() });
     return;
   }
+  bindUndefinedDynamicSlot(
+    name,
+    (initialize) => (isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize()),
+    cx,
+  );
+}
+
+/** A slot of the dynamic value bound to `name`, `undefined` where `place` emits its first write. */
+function bindUndefinedDynamicSlot(
+  name: string,
+  place: (initialize: () => void) => void,
+  cx: LowerCtx,
+  bodyVar?: ts.Block,
+): void {
   const representation = resolveMutableLocalRepresentation(irDynamic(), true, cx);
   if (!representation)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic var '${name}' has no slot (${cx.funcName})`);
   const slotIndex = cx.builder.declareSlot(name, representation.storageType);
-  const initialize = () => cx.builder.emitSlotWrite(slotIndex, cx.builder.emitDynUndefined());
-  if (isInLoopOfOwnFunction(d)) cx.builder.emitAtBlockHead(initialize);
-  else initialize();
+  place(() => cx.builder.emitSlotWrite(slotIndex, cx.builder.emitDynUndefined()));
   cx.scope.set(name, {
     kind: "slot",
     slotIndex,
     type: representation.bindingType,
     ...(representation.asType ? { asType: representation.asType } : {}),
+    ...(bodyVar ? { bodyVar } : {}),
   });
 }
 
@@ -5018,6 +4966,13 @@ function lowerResolvedModuleBindingTdzCheck(name: string, binding: ModuleBinding
     );
   }
   if (binding.tdzGlobalRef && binding.omitTdzReadCheck !== true) {
+    // (#7354 L0c) The Prepared lane has no TDZ ReferenceError to throw (no runtime constructor, no carrier kind for
+    // a catch): the function refuses, not the whole program.
+    if (functionObjects.onPreparedDynamicLane(cx.resolver))
+      demoteToLegacy(
+        "body-shape-rejected",
+        `ir/from-ast: TDZ check of '${name}' has no Prepared throw in ${cx.funcName}`,
+      );
     const tdz = cx.builder.emitGlobalGet(binding.tdzGlobalRef, irVal({ kind: "i32" }));
     const cond = cx.builder.emitUnary("i32.eqz", tdz, irVal({ kind: "i32" }));
     const thenBody = cx.builder.collectBodyInstrs(() => {
@@ -5426,7 +5381,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       // produce an IR value. The callable form is handled by `lowerCall`.
       demoteToLegacy(
         "body-shape-rejected",
-        `ir/from-ast: bare reference to nested function "${expr.text}" not in slice 3 (${cx.funcName})`,
+        `ir/from-ast: nested function "${expr.text}" read as a value; only its call is lowered (${cx.funcName})`,
       );
     }
     // Slice 3 (#1169c): refcell-typed bindings need a deref on read.
@@ -5556,133 +5511,6 @@ function arrayLiteralWideningEscapes(expr: ts.ArrayLiteralExpression, cx: LowerC
   // hold — but NOT the intrinsic `boolean` (= `true | false`) which is uniform.
   if (ctxElem.isUnion() && !(ctxElem.flags & ts.TypeFlags.Boolean)) return true;
   return false;
-}
-
-function isPureDenseFillRhs(expr: ts.Expression, arrayName: string): boolean {
-  if (ts.isParenthesizedExpression(expr)) return isPureDenseFillRhs(expr.expression, arrayName);
-  if (
-    ts.isNumericLiteral(expr) ||
-    ts.isStringLiteral(expr) ||
-    expr.kind === ts.SyntaxKind.TrueKeyword ||
-    expr.kind === ts.SyntaxKind.FalseKeyword ||
-    expr.kind === ts.SyntaxKind.NullKeyword
-  ) {
-    return true;
-  }
-  if (ts.isIdentifier(expr)) return expr.text !== arrayName;
-  if (ts.isPrefixUnaryExpression(expr)) {
-    return (
-      (expr.operator === ts.SyntaxKind.PlusToken ||
-        expr.operator === ts.SyntaxKind.MinusToken ||
-        expr.operator === ts.SyntaxKind.TildeToken ||
-        expr.operator === ts.SyntaxKind.ExclamationToken) &&
-      isPureDenseFillRhs(expr.operand, arrayName)
-    );
-  }
-  if (!ts.isBinaryExpression(expr)) return false;
-  const operator = expr.operatorToken.kind;
-  if (operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment) return false;
-  if (operator === ts.SyntaxKind.CommaToken) return false;
-  return isPureDenseFillRhs(expr.left, arrayName) && isPureDenseFillRhs(expr.right, arrayName);
-}
-
-interface DenseFillPlan {
-  readonly arrayName: string;
-  readonly indexName: string;
-  readonly bound: ts.Expression;
-  readonly loop: ts.ForStatement;
-}
-
-function denseFillPlanForLiteral(expr: ts.ArrayLiteralExpression): DenseFillPlan | null {
-  // The direct-store optimization relies on the empty-literal allocation arm
-  // reserving the loop bound as backing capacity and publishing that bound as
-  // the final length. A non-empty literal keeps its fixed initial capacity and
-  // length, so its indexed writes must retain the grow-and-length helper.
-  if (expr.elements.length !== 0) return null;
-  const declaration = expr.parent;
-  if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return null;
-  const declarationList = declaration.parent;
-  const declarationStatement = declarationList.parent;
-  const block = declarationStatement.parent;
-  if (
-    !ts.isVariableDeclarationList(declarationList) ||
-    !ts.isVariableStatement(declarationStatement) ||
-    (!ts.isBlock(block) && !ts.isSourceFile(block))
-  ) {
-    return null;
-  }
-  const statements = block.statements;
-  const statementIndex = statements.indexOf(declarationStatement);
-  const loop = statements[statementIndex + 1];
-  if (statementIndex < 0 || !loop || !ts.isForStatement(loop)) return null;
-
-  const initializer = loop.initializer;
-  if (!initializer || !ts.isVariableDeclarationList(initializer) || initializer.declarations.length !== 1) return null;
-  const indexDeclaration = initializer.declarations[0];
-  if (
-    !ts.isIdentifier(indexDeclaration.name) ||
-    !indexDeclaration.initializer ||
-    !ts.isNumericLiteral(indexDeclaration.initializer) ||
-    Number(indexDeclaration.initializer.text) !== 0
-  ) {
-    return null;
-  }
-  const indexName = indexDeclaration.name.text;
-  const condition = loop.condition;
-  if (
-    !condition ||
-    !ts.isBinaryExpression(condition) ||
-    condition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
-    !ts.isIdentifier(condition.left) ||
-    condition.left.text !== indexName ||
-    (!ts.isIdentifier(condition.right) && !ts.isNumericLiteral(condition.right))
-  ) {
-    return null;
-  }
-  const incrementor = loop.incrementor;
-  if (
-    !incrementor ||
-    (!ts.isPrefixUnaryExpression(incrementor) && !ts.isPostfixUnaryExpression(incrementor)) ||
-    incrementor.operator !== ts.SyntaxKind.PlusPlusToken ||
-    !ts.isIdentifier(incrementor.operand) ||
-    incrementor.operand.text !== indexName
-  ) {
-    return null;
-  }
-  const loopStatements = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
-  if (loopStatements.length !== 1 || !ts.isExpressionStatement(loopStatements[0])) return null;
-  const assignment = loopStatements[0].expression;
-  const arrayName = declaration.name.text;
-  if (
-    !ts.isBinaryExpression(assignment) ||
-    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !ts.isElementAccessExpression(assignment.left) ||
-    !ts.isIdentifier(assignment.left.expression) ||
-    assignment.left.expression.text !== arrayName ||
-    !ts.isIdentifier(assignment.left.argumentExpression) ||
-    assignment.left.argumentExpression.text !== indexName ||
-    !isPureDenseFillRhs(assignment.right, arrayName)
-  ) {
-    return null;
-  }
-  return { arrayName, indexName, bound: condition.right, loop };
-}
-
-function denseFillPlanForLoop(loop: ts.ForStatement): DenseFillPlan | null {
-  const parent = loop.parent;
-  if (!ts.isBlock(parent) && !ts.isSourceFile(parent)) return null;
-  const loopIndex = parent.statements.indexOf(loop);
-  const previous = parent.statements[loopIndex - 1];
-  if (
-    loopIndex < 1 ||
-    !previous ||
-    !ts.isVariableStatement(previous) ||
-    previous.declarationList.declarations.length !== 1
-  ) {
-    return null;
-  }
-  const initializer = previous.declarationList.declarations[0].initializer;
-  return initializer && ts.isArrayLiteralExpression(initializer) ? denseFillPlanForLiteral(initializer) : null;
 }
 
 /**
@@ -7048,14 +6876,15 @@ function boxDynamicStoreOperand(value: IrValueId, expr: ts.Expression, cx: Lower
 }
 
 /**
- * A read of `node` lowers to the dynamic value: a dynamic local, slot or module global in scope, (#7106 Stage 4) a
- * `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic global out of scope.
+ * A read of `node` lowers to the dynamic value: a dynamic local (or, #7354 L0c, a cell of it), slot or module global
+ * in scope, (#7106 Stage 4) a `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic
+ * global out of scope.
  */
 function bindingHoldsDynamic(node: ts.Identifier | ts.ThisExpression, cx: LowerCtx): boolean {
   const binding = cx.scope.get(ts.isIdentifier(node) ? node.text : "this");
-  if (binding?.kind === "local" || binding?.kind === "moduleGlobal") return binding.type.kind === "dynamic";
-  if (binding?.kind === "slot") return (binding.asType ?? binding.type).kind === "dynamic";
-  return binding === undefined && ts.isIdentifier(node) && functionObjects.readsDynamicGlobal(node, cx.resolver);
+  if (binding?.kind === "moduleGlobal") return binding.type.kind === "dynamic";
+  if (binding !== undefined) return heldType(binding)?.kind === "dynamic";
+  return ts.isIdentifier(node) && functionObjects.readsDynamicGlobal(node, cx.resolver);
 }
 
 /**
@@ -12847,8 +12676,16 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));
-    lowerBodyStatements(stmt.statements, childCx);
+    lowerBlockStatements(stmt.statements, childCx);
     joinScopeStringEncodingFacts(cx.scope, [childCx.scope]);
+    return;
+  }
+  // (#7372) A script's block function; (#7354 L0c) a function's, whose `if` arm is a block of its own (B.3.4).
+  if (ts.isFunctionDeclaration(stmt) && annexB.evaluateBlockFunction(stmt, annexBHost(cx))) return;
+  if (ts.isFunctionDeclaration(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) {
+    const blockCx: LowerCtx = ts.isIfStatement(stmt.parent) ? { ...cx, scope: new Map(cx.scope) } : cx;
+    if (ts.isIfStatement(stmt.parent)) hoistBlockFunctions([stmt], blockCx);
+    lowerBlockFunctionEvaluation(stmt, blockCx);
     return;
   }
   if (ts.isVariableStatement(stmt)) {
@@ -12944,7 +12781,6 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     lowerEarlyReturn(stmt, cx);
     return;
   }
-  if (ts.isFunctionDeclaration(stmt) && annexB.evaluateBlockFunction(stmt, annexBHost(cx))) return;
   demoteToLegacy(
     "body-shape-rejected",
     `ir/from-ast: unsupported body statement ${ts.SyntaxKind[stmt.kind]} in ${cx.funcName}`,
@@ -12962,6 +12798,12 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
     lowerStmt(s, cx);
     if (cx.builder.activeBufferBranched()) return;
   }
+}
+
+/** A block's statements, its functions bound at its entry (`hoistBlockFunctions`). */
+function lowerBlockStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  hoistBlockFunctions(statements, cx);
+  lowerBodyStatements(statements, cx);
 }
 
 /**
@@ -12996,7 +12838,7 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
       type: field.type,
     });
   }
-  lowerBodyStatements(stmt.statement.statements, bodyCx);
+  lowerBlockStatements(stmt.statement.statements, bodyCx);
 }
 
 /**
@@ -13170,6 +13012,10 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
     pendingLoopLabel: undefined,
   };
   annexB.instantiateBlockFunctions(stmt.caseBlock, annexBHost(switchCx));
+  hoistBlockFunctions(
+    clauses.flatMap((clause) => [...clause.statements]),
+    switchCx,
+  );
   const tests: (number | null)[] = [];
   const bodies: (readonly IrInstr[])[] = [];
   for (let k = 0; k < clauses.length; k++) {
@@ -14007,9 +13853,13 @@ function tryLowerDynamicConditionalValue(expr: ts.ConditionalExpression, cx: Low
     if (ts.isConditionalExpression(e)) return isDynamicConditionalValueShape(e);
     // (#7354 L0c) On the Prepared lane a call through a binding of the dynamic value (a function declaration's cell)
     // answers the dynamic value, whatever the checker infers for its result.
-    const callee =
-      ts.isCallExpression(e) && ts.isIdentifier(e.expression) ? cx.scope.get(e.expression.text) : undefined;
-    if (callee && functionObjects.onPreparedDynamicLane(cx.resolver)) return heldType(callee)?.kind === "dynamic";
+    if (
+      ts.isCallExpression(e) &&
+      ts.isIdentifier(e.expression) &&
+      cx.scope.has(e.expression.text) &&
+      functionObjects.onPreparedDynamicLane(cx.resolver)
+    )
+      return bindingHoldsDynamic(e.expression, cx);
     return ts.isIdentifier(e) && bindingHoldsDynamic(e, cx);
   };
   const isDynamicConditionalValueShape = (e: ts.ConditionalExpression): boolean => {
@@ -17146,7 +16996,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   // ── Try body ────────────────────────────────────────────────────────
   const tryScope = new Map(cx.scope);
   const tryCx: LowerCtx = { ...cx, scope: tryScope, noEarlyReturn: regionBarsEarlyReturn };
-  const tryBody = cx.builder.collectBodyInstrs(() => lowerBodyStatements(stmt.tryBlock.statements, tryCx));
+  const tryBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.tryBlock.statements, tryCx));
 
   // ── Catch handler ───────────────────────────────────────────────────
   let catchClause: { payloadSlot: number; body: readonly IrInstr[] } | undefined;
@@ -17180,7 +17030,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     }
     const catchCx: LowerCtx = { ...cx, scope: catchScope, noEarlyReturn: regionBarsEarlyReturn };
     const catchBody = cx.builder.collectBodyInstrs(() =>
-      lowerBodyStatements(stmt.catchClause!.block.statements, catchCx),
+      lowerBlockStatements(stmt.catchClause!.block.statements, catchCx),
     );
     // Include writes on catch paths that throw before normal completion;
     // those paths still enter `finally` and must not retain narrower facts.
@@ -17201,7 +17051,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   if (stmt.finallyBlock) {
     const finallyScope = new Map(joinedTryScope);
     const finallyCx: LowerCtx = { ...cx, scope: finallyScope, noEarlyReturn: true };
-    finallyBody = cx.builder.collectBodyInstrs(() => lowerBodyStatements(stmt.finallyBlock!.statements, finallyCx));
+    finallyBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.finallyBlock!.statements, finallyCx));
     continuationScope = finallyScope;
   }
 
