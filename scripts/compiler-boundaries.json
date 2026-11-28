@@ -2286,16 +2286,6 @@
       "layer": "native-runtime"
     },
     {
-      "path": "src/runtime/wasmgc/values/string-trim-body.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/string-whitespace.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
       "path": "src/runtime/wasmgc/values/string-flatten-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
