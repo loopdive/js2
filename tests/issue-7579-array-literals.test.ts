@@ -23,7 +23,7 @@ const CALLS = "\nvar k = function(){ return 1; }; k();";
 /** `body` as a function's statements whose result is `out`. */
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), (source) => freshRealmOut(source));
+const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), undefined, freshRealmOut);
 
 /** Programs checked at module level and inside a function (several checks per program: each compile costs seconds). */
 const BOTH: readonly (readonly [string, string])[] = [
@@ -105,15 +105,19 @@ o[key] = (log.s = log.s + "v", 1); o[twice] += 1; o[twice]++; x[new Number(1)] =
 var out = log.s + o.a + n.c + o.b + x[1] + x.length;`,
   ],
   [
-    "keys through parameters; a nullish receiver's TypeError; strict and sloppy writes to read-only indices",
+    "keys through parameters; a nullish receiver's TypeError",
     `function f(o, k) { return o[k]; } function g(o, k) { o[k] = 1; return o; }
 var out = String(f({ a: 1 }, "a")) + String(f([5, 6], 1)) + String(g({ a: 0 }, "a").a) + String(g([0, 0], 1)[1]);
 var n = null, k = "x", u;
-try { n[k]; } catch (e) { out += e.name; } try { u[k] = 1; } catch (e) { out += e.name; }
-var a = [1]; Object.defineProperty(a, "0", { writable: false }); var i = 0;
+try { n[k]; } catch (e) { out += e.name; } try { u[k] = 1; } catch (e) { out += e.name; }`,
+  ],
+  // (#7628) Apart from the row above: a read by an unknown key beside a key writer makes `Object` the program's own.
+  [
+    "strict and sloppy writes to read-only indices",
+    `var a = [1]; Object.defineProperty(a, "0", { writable: false }); var i = 0;
 var s = function () { "use strict"; try { a[i] = 2; } catch (e) { return e.name; } };
 var b = [1]; Object.defineProperty(b, "length", { writable: false }); var j = 3; b[j] = 2;
-out += s() + a[0] + b.length + String(b[3]);`,
+var out = s() + a[0] + b.length + String(b[3]);`,
   ],
 ];
 

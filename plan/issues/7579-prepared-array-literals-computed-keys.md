@@ -216,3 +216,6 @@ Composed in the merge of `claude/7352-arrays-a`, not part of this slice's review
   `carrierKindOf`.
 - `tests/issue-7352-arrays.test.ts`: the refusal rows carry arrays-a's reasons; "an array literal" and "a computed
   index key" stay out (this slice runs them).
+- `tests/issue-7579-array-literals.test.ts`: `abortsAtRunTime` gained a `reason` parameter before `node`; the row
+  "keys through parameters …" is two rows, since main's #7628 refuses a program that reads by an unknown key beside a
+  key writer (`Object.defineProperty`): `identifier "Object" is not in scope`.
