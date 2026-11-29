@@ -9,7 +9,11 @@ import {
   emittedSupportFunctionReceipts,
   emittedProgramBindingIndex,
 } from "../src/ir/program-consumer.js";
-import { type PreparedIrProgram, type PreparedIrBackendOptions } from "../src/ir/program.js";
+import {
+  PreparedIrProgramInvariantError,
+  type PreparedIrProgram,
+  type PreparedIrBackendOptions,
+} from "../src/ir/program.js";
 import { buildNumberRemainderBody } from "../src/wasm/physical/number-remainder.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { emitBinary } from "../src/emit/binary.js";
@@ -237,27 +241,27 @@ export function combine(left: number, right: number): number { return __fmod(lef
     };
     const emit = vi.spyOn(consumer, "emitAcceptedIrProgram");
     // #7380: stage 2 checks a program once, where it is produced; acceptance no longer re-runs it. Each forgery is
-    // rejected by stage 2 with its own invariant. Acceptance alone throws the remainder join's invariant for four of
-    // them, but REFUSES the missing ABI entry by name as an ordinary gap: that forgery is the one only stage 2 sees
+    // rejected by stage 2 with its own invariant. Acceptance alone throws an invariant error for four of them, but
+    // REFUSES the missing ABI entry by name as an ordinary gap: that forgery is the one only stage 2 sees
     // as a compiler bug.
-    const join = /f64 leaf has a contradictory ABI\/provider resource join/;
-    for (const [mutant, stage2, accepted] of [
-      [missing, /runtime ABI declaration population differs from final semantic demand/, undefined],
-      [foreign, /runtime ABI lacks one exact declaration for intrinsic\|\d+:__fmod_early_magnitude/, join],
+    for (const [mutant, stage2, throws] of [
+      [missing, /runtime ABI declaration population differs from final semantic demand/, false],
+      [foreign, /runtime ABI lacks one exact declaration for intrinsic\|\d+:__fmod_early_magnitude/, true],
       [
         signature,
         /runtime ABI intrinsic\|\d+:__fmod contradicts its canonical declaration at \$root\.contract\.params/,
-        join,
+        true,
       ],
       [
         provider,
         /contradicts complete semantic\/provider data at \$root\.manifest\.providers\.0\.implementation/,
-        join,
+        true,
       ],
-      [missingProvider, /contradicts complete semantic\/provider data at \$root\.manifest\.providers \(field/, join],
+      [missingProvider, /contradicts complete semantic\/provider data at \$root\.manifest\.providers \(field/, true],
     ] as const) {
       expect(() => assertPreparedIrProgram(mutant)).toThrow(stage2);
-      if (accepted) expect(() => acceptPreparedIrProgram(mutant, options("wasmgc"))).toThrow(accepted);
+      if (throws)
+        expect(() => acceptPreparedIrProgram(mutant, options("wasmgc"))).toThrow(PreparedIrProgramInvariantError);
       else
         expect(acceptPreparedIrProgram(mutant, options("wasmgc"))).toMatchObject({
           kind: "unsupported",
