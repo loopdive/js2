@@ -1,7 +1,8 @@
 ---
 id: 7673
 title: "Prepared IR path: compile() throws on harness/decimalToHexString.js (charAt delegation produced no value)"
-status: in-progress
+status: done
+completed: 2026-11-29
 sprint: current
 created: 2026-11-29
 updated: 2026-11-29
@@ -40,3 +41,22 @@ Compiling any test that includes test262's `harness/decimalToHexString.js` on th
 **Quality criterion.** The two callers that can see a `null` plan (the element read and the method call) decline the same way; no lane test, no Prepared-only branch in from-ast.
 
 **Correctness criteria.** No exception out of `compile()` for any probe around the shape; a function that holds the read aborts when called and leaves the rest of the program answering as node; the ordinary pipeline's bytes are unchanged.
+
+## Result (2026-11-29)
+**Fix.** `src/ir/from-ast.ts:lowerElementAccess`: the string arm no longer throws when `lowerStringMethodCall("charAt", …)` answers `null`; it falls through to the element read's typed refusal. One line of comment in, the `throw` and its comment out: `from-ast.ts` 17044 → 17043 lines.
+
+**What a program gets now.** The function that holds the read refuses with `element access on string with index … not in slice 12`; under abort bodies (the test262 runner's mode) it compiles to a run-time abort, so `decimalToHexString(65)` aborts when called and every other function answers. The harness file is not *answered* yet: that needs string methods on the Prepared lane (a `charAt` plan for its resolver), which is a feature of its own.
+
+**Siblings.** `lowerStringMethodCall` has three callers:
+- the element read (this fix);
+- the method call `s.<m>(…)`: already declines a `null` plan with a typed refusal (`method call .charAt(...) on string not in slice 4`), for `charAt`, `charCodeAt`, `substring`, `slice`, `indexOf` alike — probed, no throw;
+- the `String.prototype.<m>.call(…)` / `new String(v).<m>(…)` borrow, which raises an invariant on `null`: not reachable on the Prepared lane, whose `isAmbientStringBinding` answers yes only for the callee of a direct `String(v)` call, never for the root of a borrow — probed (`charAt`, `charCodeAt`, `indexOf`, `substring` borrows compile and abort at run time).
+No other string use reaches a plain `throw`: `s == null`, `s.foo`, `s.charAt` as a value, `s[i]` with an unproven, negative, fractional or string index, a `while` loop index, a nested function's read of the outer literal.
+
+**Probes against node (fresh realm, each agreement with a wrong twin), 42 programs.** Main's sources: 7 of the first 22 throw out of `compile()`. This branch: 5 right, 34 aborted, 3 refused by a TypeScript diagnostic, 0 wrong, 0 thrown.
+
+**test262 files that include `decimalToHexString.js`.** 82 files name it (the measurement's "2" was its ES5 sample). A sample of 17 (every 5th, plus `test/harness/decimalToHexString.js`): main's sources throw out of `compile()` for all 17; this branch 0 throw — 16 refuse for another reason (`decodeURI` / `decodeURIComponent` / `encodeURIComponent` have no call plan, an array literal has no vec), 1 aborts at run time.
+
+**Bytes.** 9 Prepared programs that compile (the `assert.js` + `sta.js` prelude twice among them) and 6 ordinary programs × gc / standalone, two of them the proven string element read itself (`hex[n & 0xf]`, a counted loop's `s[i]`): sha256 identical to main's sources.
+
+**Tests.** `tests/issue-7673-decimal-to-hex-harness.test.ts`: 2 node agreements with wrong twins, 5 run-time aborts, 1 refusal; 93 s. `tests/issue-2972.test.ts` (the ordinary pipeline's test of this delegation) fails 5 of 9 rows on main's sources and the same 5 here.
