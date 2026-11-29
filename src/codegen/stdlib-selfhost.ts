@@ -91,6 +91,7 @@ import { ensureNativeCharCodeAtHelper, NATIVE_CHARCODEAT_FN } from "./char-code-
 import { ensureVecElemSet, ensureVecElemSetForElement, VEC_ELEM_SET_PREFIX } from "./vec-elem-set.js";
 import { lowerIrFunctionToWasm, type IrLowerResolver } from "../ir/lower.js";
 import type { MathSourceFunction } from "../stdlib/math/index.js";
+import type { WasmFunction } from "../wasm/model/module-records.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, nativeStrHelperHandle, pushDefinedFunc } from "./func-space.js";
@@ -372,12 +373,21 @@ export function emitSelfHostedFunc(ctx: CodegenContext, def: SelfHostedFuncDef):
   // (#3256) native-strings defs build against the live ctx (string-slot
   // ValTypes need resolveString()); everything else stays resolver-less.
   const fromAst = def.dialect === "native-strings" ? makeNativeStringsBuildResolver(ctx) : undefined;
+  return lowerAndRegister(ctx, def.name, providerAttachedIr(def, ctx.wasi ? "wasi" : "standalone", fromAst));
+}
+
+/** A def's IR with the providers of its intrinsics attached: what any resolver can lower. */
+function providerAttachedIr(
+  def: SelfHostedFuncDef,
+  target: "wasi" | "standalone",
+  fromAst: IrFromAstResolver | undefined,
+): IrFunction {
   const ir = buildSelfHostedIr(def, createSelfHostedIrUnitId(def.name), fromAst);
   const prepared = prepareIrRuntimeManifest({
     functions: [ir],
     sourceFile: `<stdlib:${def.name}>`,
     policy: {
-      target: ctx.wasi ? "wasi" : "standalone",
+      target,
       backend: "wasmgc",
       // (#3526 F1-S1, F1-S2) Self-hosted stdlib bodies own no JS-host imports,
       // so both number-boundary arms AND the boolean box arm resolve to
@@ -397,8 +407,23 @@ export function emitSelfHostedFunc(ctx: CodegenContext, def: SelfHostedFuncDef):
       hostCallbackWrap: HOST_CALLBACK_WRAP_POLICY_DISABLED,
     },
   });
-  const funcIdx = lowerAndRegister(ctx, def.name, prepared?.functions[0] ?? ir);
-  return funcIdx;
+  return prepared?.functions[0] ?? ir;
+}
+
+/**
+ * Lower a Math library source function for a module that owns its function
+ * space itself: `resolver` names the function's callees there. A pure f64
+ * body selects the same providers on every target.
+ */
+export function lowerMathLibraryFunction(
+  fn: MathSourceFunction,
+  resolver: IrLowerResolver,
+): Pick<WasmFunction, "locals" | "body"> {
+  const { locals, body } = lowerIrFunctionToWasm(
+    providerAttachedIr(mathLibraryDef(fn), "standalone", undefined),
+    resolver,
+  ).func;
+  return { locals, body };
 }
 
 /**
