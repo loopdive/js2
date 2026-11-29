@@ -908,7 +908,7 @@ function compileExactAmbientShadowedModuleBinding(
 ): ValType | undefined {
   const declaration = findUserBindingDecl(id);
   if (!declaration || !ts.isVariableDeclaration(declaration)) return undefined;
-  const binding = ctx.programAbiGlobals?.moduleBinding(declaration);
+  const binding = ctx.irEnabled ? ctx.programAbiGlobals?.moduleBinding(declaration) : undefined; // (#7622, #7650)
   if (!binding) return hoistedScriptVarRead(ctx, fctx, declaration);
   const localIdx = ctx.mod.globals.indexOf(binding.value);
   if (localIdx < 0) return undefined;

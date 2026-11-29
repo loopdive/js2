@@ -10,8 +10,9 @@
  * `toString` "[object Object]"; (F1b) a function's absent `toString` is Function.prototype.toString, the source text the
  * closure does not carry, which the caller answers (`ToPrimitiveAnswer.text`). (#7574) Where the realm's root holds its
  * own conversion methods, the chain's Get is an object's whole answer (a method its chain lacks is absent: a
- * null-prototype chain, a deleted method), and a function's `toString` is the one it owns, else Function.prototype's,
- * never the root's behind it (`ToPrimitiveBuilders.hasOwn`). In a program that creates no function
+ * null-prototype chain, a deleted method), and a function's `toString` is the one it owns, else (#7557) the one the
+ * program wrote on Function.prototype (`ToPrimitiveBuilders.functionPrototype`), else Function.prototype's own, never
+ * the root's behind it (`ToPrimitiveBuilders.hasOwn`). In a program that creates no function
  * value no method can be callable, so only `toString` is consulted. `@@toPrimitive` (§7.1.1 step 2) is reachable only
  * by naming `Symbol`, and such a program refuses by name. (#7354 G1) An error's `toString` is the realm's
  * Error.prototype.toString, which the dispatcher cannot call: recognised by identity and answered here; (#7561) so are
@@ -69,6 +70,11 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
    * owns `key` (HasOwnProperty), into the i32 `result`.
    */
   readonly hasOwn?: (object: IrValueId, key: IrValueId, result: IrValueId) => IrInstr[];
+  /**
+   * (#7557) Where the program holds the Function family, and so can write Function.prototype: the realm's
+   * Function.prototype, into `result`.
+   */
+  readonly functionPrototype?: (result: IrValueId) => IrInstr[];
   /** (#7354 A1) Where the program holds arrays: whether `object` is one (its brand), into the i32 `result`. */
   readonly isArray?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
@@ -105,11 +111,20 @@ export function ordinaryToPrimitive(
     // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
     // one. A root that holds its `toString` leaves an object's chain none to lack.
     if (name !== "toString" || (b.hasOwn && kind === "object")) return [...named, ...method(r)];
-    const held = b.fresh();
     const absent = (s: IrValueId) => answer.text(kind === "object" ? "[object Object]" : undefined, s);
-    // The realm lacks Function.prototype's `toString`, so a chain read would find the root's behind it.
-    const find = b.hasOwn?.(object, key, held) ?? [realmCall("js.object.has", [object, key], held)];
-    return [...named, ...find, b.branch(held, method, absent, r, answer.type)];
+    const where = (holds: (held: IrValueId) => IrInstr[], otherwise: (s: IrValueId) => IrInstr[]) => {
+      const held = b.fresh();
+      return (s: IrValueId): IrInstr[] => [...holds(held), b.branch(held, method, otherwise, s, answer.type)];
+    };
+    const { hasOwn, functionPrototype } = b;
+    if (!hasOwn) return [...named, ...where((held) => [realmCall("js.object.has", [object, key], held)], absent)(r)];
+    // The realm lacks Function.prototype's `toString`, so a chain read would find the root's behind it: a function's is
+    // the one it owns, else the one the program wrote on Function.prototype.
+    const prototype = b.fresh();
+    const written = functionPrototype
+      ? (s: IrValueId) => [...functionPrototype(prototype), ...where((held) => hasOwn(prototype, key, held), absent)(s)]
+      : absent;
+    return [...named, ...where((held) => hasOwn(object, key, held), written)(r)];
   };
   // (#7354 A1) An array's `toString` is Array.prototype's (`join`), which the realm does not hold yet: whatever
   // its chain holds (a program may write Object.prototype's `toString` / `valueOf`), an array aborts before any read.

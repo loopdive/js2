@@ -65,6 +65,9 @@ export function createCodegenContext(
   irPlanningIdentityContext?: IrPlanningIdentityContext,
 ): CodegenContext {
   programAbiSession?.assertModule(mod);
+  // (#7622) The source-callable sidecar always gets the identity context; IR planning sees it only with a session,
+  // so the IR-only equality guards in ir-fnctor-parameter-planning.ts hold only with a session (IR or the census).
+  const planningIdentity = programAbiSession ? irPlanningIdentityContext : undefined;
   const targetProfile = resolveCompileTargetProfile(options);
   // #1524 — strict-mode default policy. WASI builds enforce the dual-mode
   // architectural principle (`CLAUDE.md` → "JS host optional"); pass
@@ -95,7 +98,8 @@ export function createCodegenContext(
     mod,
     targetProfile,
     programAbiSession,
-    irPlanningIdentityContext,
+    irPlanningIdentityContext: planningIdentity,
+    irEnabled: options?.experimentalIR === true,
     checker,
     sourceIsModule: false,
     // (#1930) THE type-query boundary. New codegen code MUST prefer
@@ -135,7 +139,7 @@ export function createCodegenContext(
     irPostClaimErrors: [],
     // #3519 — normal compiles pay no ledger allocation cost.
     irOutcomes: options?.trackIrOutcomes ? [] : undefined,
-    irBodyRouteAuditSession: createBodyRouteAudit(options, irPlanningIdentityContext, targetProfile.target),
+    irBodyRouteAuditSession: createBodyRouteAudit(options, planningIdentity, targetProfile.target),
     lastKnownNode: null,
     externClasses: new Map(),
     pseudoExternClasses: new Map(),
@@ -511,7 +515,7 @@ export function createCodegenContext(
   ctx.programAbiModuleInitCallables = new ProgramAbiModuleInitCallableRegistry(
     ctx,
     programAbiSession,
-    irPlanningIdentityContext,
+    planningIdentity,
   );
   ctx.programAbiSourceCallables = new ProgramAbiSourceCallableRegistry(
     ctx,
@@ -523,14 +527,10 @@ export function createCodegenContext(
     ctx.programAbiCallables = new ProgramAbiCallableRegistry(programAbiSession, ctx);
     ctx.programAbiGlobals = new ProgramAbiGlobalRegistry(programAbiSession, ctx);
     ctx.programAbiExports = new ProgramAbiExportRegistry(programAbiSession, ctx);
-    if (irPlanningIdentityContext) {
-      ctx.programAbiClassCallables = new ProgramAbiClassCallableRegistry(
-        programAbiSession,
-        ctx,
-        irPlanningIdentityContext,
-      );
-      ctx.programAbiFnctors = new ProgramAbiFnctorRegistry(programAbiSession, ctx, irPlanningIdentityContext);
-      ctx.programAbiTypes = new ProgramAbiTypeRegistry(programAbiSession, ctx, irPlanningIdentityContext);
+    if (planningIdentity) {
+      ctx.programAbiClassCallables = new ProgramAbiClassCallableRegistry(programAbiSession, ctx, planningIdentity);
+      ctx.programAbiFnctors = new ProgramAbiFnctorRegistry(programAbiSession, ctx, planningIdentity);
+      ctx.programAbiTypes = new ProgramAbiTypeRegistry(programAbiSession, ctx, planningIdentity);
     }
   }
 
