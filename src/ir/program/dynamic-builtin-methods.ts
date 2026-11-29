@@ -12,12 +12,16 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
+import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
+import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ERROR_TO_STRING_ID,
   WRAPPER_DATA,
   WRAPPER_OF_PRIMITIVE,
+  functionPrototypeMethodId,
   objectPrototypeMethodId,
   wrapperMethodId,
+  type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -267,6 +271,46 @@ export const conversionMethodTests = (
       () =>
         test(b, call),
   );
+
+/** (#7557, #7560) Whether `callee` is the realm's `Function.prototype.<name>` (§20.2.3), answering `answer`. */
+export const functionMethodTest = (
+  b: ChainBuilders,
+  instr: IrInstr,
+  name: FunctionPrototypeMethod,
+  callee: IrValueId,
+  answer: Arm,
+): BuiltinMethodTest => identityTest(b, instr, functionPrototypeMethodId(name), callee, answer);
+
+/**
+ * (#7560) Whether `value` is a bound function (§10.4.1), answering `answer` over its record
+ * `[target, boundThis, ...boundArgs]` (`js.closure.bound`, null for any other value). Only a program that spells
+ * `bind` can hold one ({@link bindsFunctions}).
+ */
+export function boundFunctionTest(
+  b: ChainBuilders,
+  value: IrValueId,
+  answer: (record: IrValueId) => Arm,
+): BuiltinMethodTest {
+  const [record, unbound, cond] = [b.fresh(), b.fresh(), b.fresh()];
+  return {
+    instrs: [
+      {
+        kind: "call",
+        target: irIntrinsicFuncRef(IR_CLOSURE_BOUND),
+        args: [value],
+        result: record,
+        resultType: CARRIER,
+      },
+      { kind: "unary", op: "ref.is_null", rand: record, result: unbound, resultType: BOOLEAN },
+      { kind: "unary", op: "i32.eqz", rand: unbound, result: cond, resultType: BOOLEAN },
+    ],
+    cond,
+    answer: answer(record),
+  };
+}
+/** (#7560) Whether a value of the program may be a bound function: the source spells `bind`. */
+export const bindsFunctions = (program: LegalizationProgram): boolean =>
+  program.objects.prototypeMethodNames.has("bind");
 
 /** The tests in turn, each answering where it holds, else `otherwise`; into the arm's result, of `resultType`. */
 export function builtinMethodChain(
