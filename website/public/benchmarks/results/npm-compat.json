@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-11-28T20:56:18.563Z",
+  "generatedAt": "2026-11-28T23:37:13.849Z",
   "measuredRange": {
     "oldest": "2026-11-28T20:15:25.124Z",
-    "newest": "2026-11-28T20:55:17.809Z"
+    "newest": "2026-11-28T23:36:13.766Z"
   },
   "correctness": {
     "definition": {
@@ -148,10 +148,30 @@
   "refresh": {
     "status": "partial",
     "stalePackages": [
-      "lit",
-      "react-dom"
+      "acorn",
+      "axios",
+      "clsx",
+      "cookie",
+      "eslint",
+      "hono",
+      "jest",
+      "jsdom",
+      "lodash",
+      "lodash-es",
+      "marked",
+      "moment",
+      "prettier",
+      "react",
+      "redux",
+      "styled-components",
+      "stylelint",
+      "tailwindcss",
+      "three",
+      "typescript",
+      "uuid",
+      "webpack"
     ],
-    "freshCount": 22,
+    "freshCount": 2,
     "totalCount": 24
   },
   "packages": [
@@ -962,7 +982,12 @@
         "scannedFiles": 20,
         "externalDependencies": []
       },
-      "weeklyDownloads": 275892096
+      "weeklyDownloads": 275892096,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:15:27.255Z"
+      }
     },
     {
       "name": "typescript",
@@ -2668,7 +2693,12 @@
           "source-map-support"
         ]
       },
-      "weeklyDownloads": 250686863
+      "weeklyDownloads": 250686863,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:55:17.809Z"
+      }
     },
     {
       "name": "acorn",
@@ -3247,7 +3277,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 240886853
+      "weeklyDownloads": 240886853,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:18:16.454Z"
+      }
     },
     {
       "name": "cookie",
@@ -3781,7 +3816,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 173435452
+      "weeklyDownloads": 173435452,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:15:31.978Z"
+      }
     },
     {
       "name": "lodash",
@@ -4467,7 +4507,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 164859858
+      "weeklyDownloads": 164859858,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:19:43.249Z"
+      }
     },
     {
       "name": "react",
@@ -5924,7 +5969,12 @@
         "scannedFiles": 3,
         "externalDependencies": []
       },
-      "weeklyDownloads": 162687688
+      "weeklyDownloads": 162687688,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:18:03.412Z"
+      }
     },
     {
       "name": "eslint",
@@ -6462,7 +6512,12 @@
           "node:worker_threads"
         ]
       },
-      "weeklyDownloads": 152308132
+      "weeklyDownloads": 152308132,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:20:32.419Z"
+      }
     },
     {
       "name": "react-dom",
@@ -6472,11 +6527,11 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 1434686,
+        "durationMs": 2207160,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 187930430,
+        "binaryBytes": 188019053,
         "categories": {},
         "error": null
       },
@@ -6511,8 +6566,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 94027,
-            "binaryBytes": 15524350,
+            "durationMs": 131962,
+            "binaryBytes": 15536029,
             "invalidBatches": 0
           },
           "validation": {
@@ -6531,8 +6586,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 210205,
-            "binaryBytes": 14994168,
+            "durationMs": 318726,
+            "binaryBytes": 15003099,
             "invalidBatches": 7
           },
           "validation": {
@@ -6551,8 +6606,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 97911,
-            "binaryBytes": 5981984,
+            "durationMs": 145894,
+            "binaryBytes": 5986106,
             "invalidBatches": 2
           },
           "validation": {
@@ -6571,8 +6626,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 26019,
-            "binaryBytes": 925565,
+            "durationMs": 37535,
+            "binaryBytes": 926252,
             "invalidBatches": 0
           },
           "validation": {
@@ -6595,7 +6650,7 @@
             "status": "fail",
             "passed": 0,
             "total": 3,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -6632,7 +6687,7 @@
             "status": "fail",
             "passed": 0,
             "total": 44,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -6783,7 +6838,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -6799,7 +6854,7 @@
             "status": "fail",
             "passed": 0,
             "total": 9,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -6863,7 +6918,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -6876,7 +6931,7 @@
             "status": "fail",
             "passed": 0,
             "total": 8,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -6943,7 +6998,7 @@
             "status": "fail",
             "passed": 0,
             "total": 12,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -7037,7 +7092,7 @@
             "status": "fail",
             "passed": 0,
             "total": 23,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "skipped"
@@ -7167,7 +7222,7 @@
             "status": "fail",
             "passed": 0,
             "total": 3,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -7186,7 +7241,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -7199,7 +7254,7 @@
             "status": "fail",
             "passed": 0,
             "total": 5,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -7299,7 +7354,7 @@
             "status": "fail",
             "passed": 0,
             "total": 6,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -7348,7 +7403,7 @@
             "status": "fail",
             "passed": 0,
             "total": 74,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -7961,7 +8016,7 @@
             "status": "fail",
             "passed": 0,
             "total": 83,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -8238,7 +8293,7 @@
             "status": "fail",
             "passed": 0,
             "total": 31,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "skipped"
@@ -8443,7 +8498,7 @@
             "status": "fail",
             "passed": 0,
             "total": 11,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -9020,7 +9075,7 @@
             "status": "fail",
             "passed": 0,
             "total": 7,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -9111,7 +9166,7 @@
             "status": "fail",
             "passed": 0,
             "total": 3,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -9223,7 +9278,7 @@
             "status": "fail",
             "passed": 0,
             "total": 3,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -9596,7 +9651,7 @@
             "status": "fail",
             "passed": 0,
             "total": 14,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -9735,7 +9790,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -9921,7 +9976,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -9934,7 +9989,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10310,7 +10365,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10479,7 +10534,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10492,7 +10547,7 @@
             "status": "fail",
             "passed": 0,
             "total": 6,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10526,7 +10581,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10539,7 +10594,7 @@
             "status": "fail",
             "passed": 0,
             "total": 6,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10585,7 +10640,7 @@
             "status": "fail",
             "passed": 0,
             "total": 9,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -10676,7 +10731,7 @@
             "status": "fail",
             "passed": 0,
             "total": 4,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10698,7 +10753,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10714,7 +10769,7 @@
             "status": "fail",
             "passed": 0,
             "total": 29,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "skipped"
@@ -10925,7 +10980,7 @@
             "status": "fail",
             "passed": 0,
             "total": 5,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -10978,7 +11033,7 @@
             "status": "fail",
             "passed": 0,
             "total": 54,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -11150,7 +11205,7 @@
             "status": "fail",
             "passed": 0,
             "total": 4,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -11187,7 +11242,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -11203,7 +11258,7 @@
             "status": "fail",
             "passed": 0,
             "total": 9,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -11488,7 +11543,7 @@
             "status": "fail",
             "passed": 0,
             "total": 3,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -11525,7 +11580,7 @@
             "status": "fail",
             "passed": 0,
             "total": 32,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -11673,7 +11728,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11774,7 +11829,7 @@
             "status": "fail",
             "passed": 0,
             "total": 7,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -11820,7 +11875,7 @@
             "status": "fail",
             "passed": 0,
             "total": 10,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -11863,7 +11918,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11999,7 +12054,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -12123,7 +12178,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -12139,7 +12194,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -12158,7 +12213,7 @@
             "status": "fail",
             "passed": 0,
             "total": 9,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -12210,7 +12265,7 @@
             "status": "fail",
             "passed": 0,
             "total": 29,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "skipped"
@@ -12328,7 +12383,7 @@
             "status": "fail",
             "passed": 0,
             "total": 8,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -12478,7 +12533,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -12605,7 +12660,7 @@
             "status": "fail",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -12627,7 +12682,7 @@
             "status": "fail",
             "passed": 0,
             "total": 10,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -12685,7 +12740,7 @@
             "status": "fail",
             "passed": 0,
             "total": 2,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:d16171aa4efd7408 threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:2e2645f543fd411f threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "trapped"
@@ -12729,8 +12784,8 @@
               "flatten"
             ],
             "optimizationLevel": 4,
-            "compileDurationMs": 9511.498038999998,
-            "moduleCompileDurationMs": 5.026920000000246,
+            "compileDurationMs": 13560.348544,
+            "moduleCompileDurationMs": 4.901698000001488,
             "binaryBytes": 594550,
             "moduleImportCount": 44,
             "functionImportCount": 35
@@ -12740,53 +12795,53 @@
             "placement": "standalone",
             "inputMode": "compile-time-static",
             "sampleOp": "react-dom package import + text.length",
-            "wasmUs": 0.0008751689498273325,
-            "nodeUs": 0.0004534114673181021,
-            "wasmStdUs": 0.0000018271897554184826,
-            "nodeStdUs": 5.830384640585596e-7,
-            "ratio": 0.5183277151965545,
-            "ratioStd": 0.0009912980275690914,
+            "wasmUs": 0.0013334987544760635,
+            "nodeUs": 0.0005049230327780991,
+            "wasmStdUs": 0.000005712367857135481,
+            "nodeStdUs": 0.0000015110234580759918,
+            "ratio": 0.37881404476425606,
+            "ratioStd": 0.0016662111238108723,
             "ratioSamples": [
-              0.5174475095109182,
-              0.5189479679306145,
-              0.5192961327034649,
-              0.5196766970565654,
-              0.5169021255338675,
-              0.5178780293695853,
-              0.5190946917625835,
-              0.5183277151965545,
-              0.5168671429094374
+              0.37506853444310895,
+              0.37828140340891414,
+              0.3808494288485843,
+              0.37918245045638665,
+              0.37828146151492015,
+              0.3788650190365878,
+              0.3812358595942951,
+              0.37829793820403534,
+              0.37881404476425606
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 6727589,
+            "iters": 4419024,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.0008790278359750105,
-              0.0008753540086950947,
-              0.0008730711700727891,
-              0.0008732123796504651,
-              0.0008761499847866051,
-              0.0008748376275664311,
-              0.0008734658136814031,
-              0.0008751689498273325,
-              0.0008768920039554798
+              0.0013513051750787676,
+              0.0013335827096666,
+              0.0013325442450644335,
+              0.0013376546495334116,
+              0.0013334987544760635,
+              0.0013324512381016076,
+              0.0013338818707483394,
+              0.0013333808551394414,
+              0.0013329047319043394
             ],
             "nodeSamplesUs": [
-              0.00045485076451604105,
-              0.0004542631840322369,
-              0.0004533824821936884,
-              0.0004537881252856573,
-              0.00045288378942266185,
-              0.00045305918658246645,
-              0.0004534114673181021,
-              0.0004536243221749693,
-              0.00045323666472459994
+              0.0005068320516021821,
+              0.0005044695389745439,
+              0.0005074987146482575,
+              0.0005072151678744581,
+              0.0005044378577715309,
+              0.0005048191636886905,
+              0.0005085236015919896,
+              0.0005044152283399842,
+              0.0005049230327780991
             ],
-            "compileDurationMs": 18584.289209,
-            "moduleCompileDurationMs": 6.7822049999995215,
-            "instantiateDurationMs": 10.16179700000066,
+            "compileDurationMs": 26802.010232999997,
+            "moduleCompileDurationMs": 9.59942299999966,
+            "instantiateDurationMs": 14.341913000000204,
             "binaryBytes": 963294,
             "moduleImportCount": 0,
             "functionImportCount": 0,
@@ -12804,11 +12859,11 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 14244
+                "durationMs": 20746
               }
             ],
             "rawBinaryBytes": 1193050,
-            "optimizeDurationMs": 14244,
+            "optimizeDurationMs": 20746,
             "optimizationOmittedPasses": [
               "flatten"
             ]
@@ -12818,53 +12873,53 @@
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
             "sampleOp": "react-dom package import + text.length",
-            "wasmUs": 0.03399566394068437,
-            "nodeUs": 0.0004622746717650562,
-            "wasmStdUs": 0.0008600631208925911,
-            "nodeStdUs": 0.00000870006131782673,
-            "ratio": 0.013548386210562058,
-            "ratioStd": 0.0004685619173566406,
+            "wasmUs": 0.045890292766933426,
+            "nodeUs": 0.0005027210103389265,
+            "wasmStdUs": 0.00045156509281322853,
+            "nodeStdUs": 0.000009023385432755258,
+            "ratio": 0.010959397144435267,
+            "ratioStd": 0.00019575748793359838,
             "ratioSamples": [
-              0.013041917117154134,
-              0.013252747081915178,
-              0.013564202296061994,
-              0.013284817335919272,
-              0.013548386210562058,
-              0.013196931406134534,
-              0.013798102429241779,
-              0.014337008960422549,
-              0.014434334624391698
+              0.01082276875952276,
+              0.010930326144751923,
+              0.011515359301407157,
+              0.010913965422947003,
+              0.011007319477685459,
+              0.011189030668437934,
+              0.01102076373595067,
+              0.010919976405026373,
+              0.010959397144435267
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 1426641,
+            "iters": 348400,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.0354453005346141,
-              0.034262971553459205,
-              0.03314080977624865,
-              0.034456737188962056,
-              0.03418903354102344,
-              0.03399566394068437,
-              0.03397917626088301,
-              0.03326067384857176,
-              0.03224306605516034
+              0.04663065442020606,
+              0.045890292766933426,
+              0.04610375143512549,
+              0.045945935706083664,
+              0.045705157864520264,
+              0.04481129448909301,
+              0.04562622273248673,
+              0.04590487370837717,
+              0.04587122847301757
             ],
             "nodeSamplesUs": [
-              0.0004622746717650562,
-              0.00045407849627284927,
-              0.00044952864806034566,
-              0.00045775145954713743,
-              0.0004632062305796457,
-              0.0004486384451312129,
-              0.00046884815450892443,
-              0.00047685857899666526,
-              0.0004654072047565496
+              0.000504672789895108,
+              0.0005015958668207325,
+              0.0005309012629182359,
+              0.0005014523536211432,
+              0.0005030912743928226,
+              0.0005013949483308655,
+              0.0005028358208985979,
+              0.0005012801377711942,
+              0.0005027210103389265
             ],
-            "compileDurationMs": 18493.257181,
-            "moduleCompileDurationMs": 7.188106000001426,
-            "instantiateDurationMs": 10.099394000000757,
+            "compileDurationMs": 26866.717260999998,
+            "moduleCompileDurationMs": 8.213057999997545,
+            "instantiateDurationMs": 15.669032000001607,
             "binaryBytes": 963238,
             "moduleImportCount": 0,
             "functionImportCount": 0,
@@ -12882,11 +12937,11 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 14255
+                "durationMs": 20757
               }
             ],
             "rawBinaryBytes": 1192976,
-            "optimizeDurationMs": 14255,
+            "optimizeDurationMs": 20758,
             "optimizationOmittedPasses": [
               "flatten"
             ],
@@ -12895,7 +12950,7 @@
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-11-28T20:41:36.126Z",
+      "measuredAt": "2026-11-28T23:36:13.766Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -13055,12 +13110,7 @@
           "scheduler"
         ]
       },
-      "weeklyDownloads": 139740993,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-11-28T20:41:36.126Z"
-      }
+      "weeklyDownloads": 139740993
     },
     {
       "name": "prettier",
@@ -13683,7 +13733,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117242232
+      "weeklyDownloads": 117242232,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:24:33.163Z"
+      }
     },
     {
       "name": "tailwindcss",
@@ -14302,7 +14357,12 @@
         "scannedFiles": 4,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117155768
+      "weeklyDownloads": 117155768,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:16:48.179Z"
+      }
     },
     {
       "name": "axios",
@@ -16161,7 +16221,12 @@
           "zlib"
         ]
       },
-      "weeklyDownloads": 112353408
+      "weeklyDownloads": 112353408,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:21:34.027Z"
+      }
     },
     {
       "name": "clsx",
@@ -16625,7 +16690,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 104930549
+      "weeklyDownloads": 104930549,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:15:25.124Z"
+      }
     },
     {
       "name": "jsdom",
@@ -17118,7 +17188,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 89317829
+      "weeklyDownloads": 89317829,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:27:01.864Z"
+      }
     },
     {
       "name": "marked",
@@ -17705,7 +17780,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 60496071
+      "weeklyDownloads": 60496071,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:17:09.951Z"
+      }
     },
     {
       "name": "webpack",
@@ -18645,7 +18725,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 55617769
+      "weeklyDownloads": 55617769,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:23:32.521Z"
+      }
     },
     {
       "name": "hono",
@@ -21198,7 +21283,12 @@
         "scannedFiles": 24,
         "externalDependencies": []
       },
-      "weeklyDownloads": 53123258
+      "weeklyDownloads": 53123258,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:20:15.615Z"
+      }
     },
     {
       "name": "jest",
@@ -24144,7 +24234,12 @@
           "jest-config"
         ]
       },
-      "weeklyDownloads": 46631732
+      "weeklyDownloads": 46631732,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:18:25.712Z"
+      }
     },
     {
       "name": "lodash-es",
@@ -24862,7 +24957,12 @@
         "externalDependencies": [],
         "graphTruncated": true
       },
-      "weeklyDownloads": 42294984
+      "weeklyDownloads": 42294984,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:24:15.832Z"
+      }
     },
     {
       "name": "redux",
@@ -25749,7 +25849,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 40344956
+      "weeklyDownloads": 40344956,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:17:20.221Z"
+      }
     },
     {
       "name": "moment",
@@ -27156,7 +27261,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 34294671
+      "weeklyDownloads": 34294671,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:19:45.582Z"
+      }
     },
     {
       "name": "three",
@@ -28734,7 +28844,12 @@
         "scannedFiles": 2,
         "externalDependencies": []
       },
-      "weeklyDownloads": 12487515
+      "weeklyDownloads": 12487515,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:24:26.321Z"
+      }
     },
     {
       "name": "styled-components",
@@ -29458,7 +29573,12 @@
           "stylis"
         ]
       },
-      "weeklyDownloads": 11029759
+      "weeklyDownloads": 11029759,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:17:19.332Z"
+      }
     },
     {
       "name": "stylelint",
@@ -32523,7 +32643,12 @@
           "write-file-atomic"
         ]
       },
-      "weeklyDownloads": 10427988
+      "weeklyDownloads": 10427988,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-28T20:21:03.762Z"
+      }
     },
     {
       "name": "lit",
@@ -32533,11 +32658,11 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 10398,
+        "durationMs": 14057,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 987459,
+        "binaryBytes": 988146,
         "categories": {}
       },
       "validation": {
@@ -34731,51 +34856,51 @@
             "placement": "js-host",
             "inputMode": "runtime-dynamic",
             "sampleOp": "select one of two runtime-owned callbacks",
-            "wasmUs": 5.884786512621087,
-            "nodeUs": 0.0027634685420420244,
-            "wasmStdUs": 0.03038438438966428,
-            "nodeStdUs": 0.000654573592829908,
-            "ratio": 0.0004695953771840695,
-            "ratioStd": 0.00011023184239647225,
+            "wasmUs": 9.014904526359258,
+            "nodeUs": 0.005593915164715146,
+            "wasmStdUs": 0.037653178000528364,
+            "nodeStdUs": 0.0002928637430483261,
+            "ratio": 0.0006201889403120767,
+            "ratioStd": 0.000031480842525386016,
             "ratioSamples": [
-              0.0006187265666104686,
-              0.0008015218815602841,
-              0.00046026285601070656,
-              0.0004550938066422544,
-              0.0004642795951783031,
-              0.0004695953771840695,
-              0.00048024045116783844,
-              0.0004824777517972908,
-              0.00045713322398908485
+              0.000608398703713256,
+              0.0006205473258297316,
+              0.0006880843273579703,
+              0.0006201889403120767,
+              0.0006573674716363963,
+              0.0006667182243682025,
+              0.0005842364319267764,
+              0.0006062761330769231,
+              0.0006182083278003704
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 47778,
+            "iters": 29516,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              5.82534363096062,
-              5.927127129640532,
-              5.8629116748290135,
-              5.9161664992256755,
-              5.882920298045247,
-              5.884786512621087,
-              5.890234145422059,
-              5.8510342417014485,
-              5.904378207542923
+              9.091300853774559,
+              9.014485973709647,
+              9.058619223470044,
+              9.010353672583854,
+              9.086341679089266,
+              9.014904526359258,
+              8.989741394498559,
+              9.007788995799089,
+              9.083721371458635
             ],
             "nodeSamplesUs": [
-              0.003604294864110425,
-              0.004750722089196485,
-              0.0026984804719953166,
-              0.0026924107328619926,
-              0.0027313198544426692,
-              0.0027634685420420244,
-              0.002828728703481697,
-              0.002822993846625081,
-              0.0026990874456649903
+              0.005531135654503659,
+              0.005593915164715146,
+              0.006233093915173365,
+              0.005588121696036809,
+              0.005973065456007318,
+              0.006010401138663116,
+              0.005252134436266281,
+              0.005461207479945932,
+              0.00561563219925393
             ],
-            "compileDurationMs": 2641.7871690000175,
+            "compileDurationMs": 3663.750266999996,
             "binaryBytes": 72158,
             "moduleImportCount": 17,
             "functionImportCount": 17,
@@ -34800,53 +34925,53 @@
             "reason": "the pinned Lit callback probe currently covers the JS-host lane only"
           }
         },
-        "wasmUs": 5.884786512621087,
-        "nodeUs": 0.0027634685420420244,
-        "wasmStdUs": 0.03038438438966428,
-        "nodeStdUs": 0.000654573592829908,
-        "ratio": 0.0004695953771840695,
-        "ratioStd": 0.00011023184239647225,
+        "wasmUs": 9.014904526359258,
+        "nodeUs": 0.005593915164715146,
+        "wasmStdUs": 0.037653178000528364,
+        "nodeStdUs": 0.0002928637430483261,
+        "ratio": 0.0006201889403120767,
+        "ratioStd": 0.000031480842525386016,
         "ratioSamples": [
-          0.0006187265666104686,
-          0.0008015218815602841,
-          0.00046026285601070656,
-          0.0004550938066422544,
-          0.0004642795951783031,
-          0.0004695953771840695,
-          0.00048024045116783844,
-          0.0004824777517972908,
-          0.00045713322398908485
+          0.000608398703713256,
+          0.0006205473258297316,
+          0.0006880843273579703,
+          0.0006201889403120767,
+          0.0006573674716363963,
+          0.0006667182243682025,
+          0.0005842364319267764,
+          0.0006062761330769231,
+          0.0006182083278003704
         ],
         "measurementOrder": "alternating-paired",
         "ratioEstimator": "median-of-paired-ratios",
-        "iters": 47778,
+        "iters": 29516,
         "warmupRounds": 2,
         "measuredRounds": 9,
         "wasmSamplesUs": [
-          5.82534363096062,
-          5.927127129640532,
-          5.8629116748290135,
-          5.9161664992256755,
-          5.882920298045247,
-          5.884786512621087,
-          5.890234145422059,
-          5.8510342417014485,
-          5.904378207542923
+          9.091300853774559,
+          9.014485973709647,
+          9.058619223470044,
+          9.010353672583854,
+          9.086341679089266,
+          9.014904526359258,
+          8.989741394498559,
+          9.007788995799089,
+          9.083721371458635
         ],
         "nodeSamplesUs": [
-          0.003604294864110425,
-          0.004750722089196485,
-          0.0026984804719953166,
-          0.0026924107328619926,
-          0.0027313198544426692,
-          0.0027634685420420244,
-          0.002828728703481697,
-          0.002822993846625081,
-          0.0026990874456649903
+          0.005531135654503659,
+          0.005593915164715146,
+          0.006233093915173365,
+          0.005588121696036809,
+          0.005973065456007318,
+          0.006010401138663116,
+          0.005252134436266281,
+          0.005461207479945932,
+          0.00561563219925393
         ]
       },
       "knownBugs": [],
-      "measuredAt": "2026-11-28T20:20:45.124Z",
+      "measuredAt": "2026-11-28T23:04:19.025Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -34874,12 +34999,7 @@
           "lit-html/is-server.js"
         ]
       },
-      "weeklyDownloads": 6829692,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-11-28T20:20:45.124Z"
-      }
+      "weeklyDownloads": 6829692
     }
   ]
 }

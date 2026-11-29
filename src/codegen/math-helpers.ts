@@ -1,53 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Pure Wasm implementations of Math transcendental functions.
- *
- * These replace host imports for Math.sin, Math.cos, Math.exp, Math.log,
- * Math.tan, Math.atan, Math.asin, Math.acos, Math.atan2, Math.pow,
- * Math.log2, Math.log10, Math.sinh, Math.cosh, Math.tanh,
- * Math.asinh, Math.acosh, Math.atanh, Math.cbrt, Math.expm1, Math.log1p.
- *
- * All implementations use polynomial (minimax/Chebyshev) approximations
- * with arithmetic range reduction. Precision target: within 4 ULP of
- * IEEE 754 for the common range.
- *
- * #3141/#3204/#3233/#3226 — nearly the whole family is now SELF-HOSTED: written
- * as ordinary TS source in `src/stdlib/math.ts`, compiled through the compiler's
- * own IR pipeline (`stdlib-selfhost.ts`) instead of hand-emitted `Instr[]` —
- * the derived family (sinh/cosh/tanh, asinh/acosh/atanh, cbrt, expm1, log1p),
- * the log/trig cores (log/log2, reduce_trig, sin/cos/tan, atan/asin/acos),
- * atan2 (#3233), and exp/pow/log10 (#3226 established none needs new dialect
- * intrinsics — the presumed i32-bit-op / reinterpret / f64.nearest gaps are all
- * avoidable in pure f64). The ONLY Math core still hand-written here is
- * `random` — a host RNG import, not a dialect gap.
+ * Emits the function bodies behind `Math.*` into a module: the Math library
+ * (`src/stdlib/math/`) and `Math.random`, the one member written here because
+ * it needs module state or a WASI import.
  */
 import type { Instr, ValType } from "../ir/types.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
 import { recordStdlibMathHelper } from "./compiler-support-abi.js";
 import type { CodegenContext } from "./context/types.js";
 import { addFuncType } from "./registry/types.js";
-import { emitSelfHostedMathFunc } from "./stdlib-selfhost.js"; // (#3141) self-hosted stdlib driver
-import {
-  SELF_HOSTED_MATH,
-  LOG_BUILTIN,
-  LOG2_BUILTIN,
-  REDUCE_TRIG_BUILTIN,
-  SIN_BUILTIN,
-  COS_BUILTIN,
-  ATAN_BUILTIN,
-  TAN_BUILTIN,
-  ASIN_BUILTIN,
-  ACOS_BUILTIN,
-  ATAN2_BUILTIN,
-  EXP_BUILTIN,
-  LOG10_BUILTIN,
-  POW_BUILTIN,
-} from "../stdlib/math.js"; // (#3141/#3204/#3233/#3226) TS-source builtin bodies
+import { emitSelfHostedMathFunc } from "./stdlib-selfhost.js";
+import { mathLibraryClosure } from "../stdlib/math/index.js";
 
 // ─── Instruction shorthand helpers ──────────────────────────────────
-// Only `Math.random` remains hand-emitted (WASI `random_get` host import —
-// not a dialect gap); every other Math core is self-hosted TS source in
-// `src/stdlib/math.ts`. These are the few shorthands its body still needs.
 const f64c = (v: number): Instr => ({ op: "f64.const", value: v });
 const mul: Instr = { op: "f64.mul" };
 const i32const = (v: number): Instr => ({ op: "i32.const", value: v });
@@ -191,121 +156,18 @@ export function emitInlineMathFunctions(ctx: CodegenContext, needed: Set<string>
     }
   }
 
-  // Determine which core functions we need based on what's requested
-  const needSinCos = needed.has("sin") || needed.has("cos") || needed.has("tan");
-  const needExp =
-    needed.has("exp") ||
-    needed.has("sinh") ||
-    needed.has("cosh") ||
-    needed.has("tanh") ||
-    needed.has("pow") ||
-    needed.has("expm1");
-  const needLog =
-    needed.has("log") ||
-    needed.has("log2") ||
-    needed.has("log10") ||
-    needed.has("pow") ||
-    needed.has("asinh") ||
-    needed.has("acosh") ||
-    needed.has("atanh") ||
-    needed.has("log1p");
-  const needAtan = needed.has("atan") || needed.has("asin") || needed.has("acos") || needed.has("atan2");
-
-  // ─── Phase 1: Core functions ──────────────────────────────────────
-
-  // Range reduction helper for sin/cos — self-hosted (#3204 follow-up).
-  if (needSinCos) {
-    addedFuncs.set("__math_reduce_trig", emitSelfHostedMathFunc(ctx, REDUCE_TRIG_BUILTIN));
-  }
-
-  // ─── Math.sin ─────────────────────────────────────────────────────
-  // Self-hosted; calls __math_reduce_trig (registered just above).
-  if (needed.has("sin") || needed.has("tan")) {
-    addedFuncs.set("Math_sin", emitSelfHostedMathFunc(ctx, SIN_BUILTIN));
-  }
-
-  // ─── Math.cos ─────────────────────────────────────────────────────
-  // Self-hosted; calls __math_reduce_trig.
-  if (needed.has("cos") || needed.has("tan")) {
-    addedFuncs.set("Math_cos", emitSelfHostedMathFunc(ctx, COS_BUILTIN));
-  }
-
-  // ─── Math.exp ─────────────────────────────────────────────────────
-  // Self-hosted (#3226): 2^n by pure-f64 repeated squaring (no i32 bit-ops /
-  // reinterpret needed). Early core — emitted before its callers (sinh/cosh/
-  // tanh/expm1/pow) so their `Math_exp` calls resolve by funcMap name.
-  if (needExp) {
-    addedFuncs.set("Math_exp", emitSelfHostedMathFunc(ctx, EXP_BUILTIN));
-  }
-
-  // ─── Math.log ─────────────────────────────────────────────────────
-  // log(x) using range reduction to [0.5, 2) then atanh series
-  if (needLog) {
-    addedFuncs.set("Math_log", emitSelfHostedMathFunc(ctx, LOG_BUILTIN));
-  }
-
-  // ─── Math.atan ────────────────────────────────────────────────────
-  // Self-hosted (#3204 follow-up). Leaf — no callees. The nested mid-body
-  // statement-if range reduction is the NATURAL form (works post-#2856/#2981).
-  if (needAtan) {
-    addedFuncs.set("Math_atan", emitSelfHostedMathFunc(ctx, ATAN_BUILTIN));
-  }
-
-  // ─── Phase 2: Derived functions ───────────────────────────────────
-
-  // Math.tan = sin/cos — self-hosted; calls Math_sin / Math_cos.
-  if (needed.has("tan")) {
-    addedFuncs.set("Math_tan", emitSelfHostedMathFunc(ctx, TAN_BUILTIN));
-  }
-
-  // Math.asin = atan(x / sqrt(1 - x*x)) — self-hosted; calls Math_atan.
-  if (needed.has("asin")) {
-    addedFuncs.set("Math_asin", emitSelfHostedMathFunc(ctx, ASIN_BUILTIN));
-  }
-
-  // Math.acos = pi/2 - atan(x/sqrt(1-x*x)) — self-hosted; calls Math_atan.
-  if (needed.has("acos")) {
-    addedFuncs.set("Math_acos", emitSelfHostedMathFunc(ctx, ACOS_BUILTIN));
-  }
-
-  // Math.atan2(y, x) — self-hosted (#3233): binary, pure f64, calls the
-  // self-hosted Math_atan (registered just above via `needAtan`).
-  if (needed.has("atan2")) {
-    addedFuncs.set("Math_atan2", emitSelfHostedMathFunc(ctx, ATAN2_BUILTIN));
-  }
-
-  // Math.log2(x) = e + log2(f), computed via range reduction (exact for powers of 2)
-  // Locals: 0=x, 1=e, 2=f, 3=t, 4=t2
-  if (needed.has("log2")) {
-    addedFuncs.set("Math_log2", emitSelfHostedMathFunc(ctx, LOG2_BUILTIN));
-  }
-
-  // Math.log10 — self-hosted (#3226): `Math.floor(result + 0.5)` replaces the
-  // hand `f64.nearest` (bit-identical within the <1e-12 correction guard).
-  // Calls the early-core self-hosted Math_log (registered above).
-  if (needed.has("log10")) {
-    addedFuncs.set("Math_log10", emitSelfHostedMathFunc(ctx, LOG10_BUILTIN));
-  }
-
-  // Math.pow — self-hosted (#3226): pure-f64 exp-by-squaring + exp(e·log b)
-  // general path, calling the self-hosted Math_exp / Math_log. Binary (arity 2).
-  if (needed.has("pow")) {
-    addedFuncs.set("Math_pow", emitSelfHostedMathFunc(ctx, POW_BUILTIN));
-  }
-
-  // ─── Self-hosted subset (#3141) ───────────────────────────────────
-  // sinh/cosh/tanh, asinh/acosh/atanh, cbrt, round, sign, expm1 and log1p are no
-  // longer hand-emitted `Instr[]`. Their bodies are ordinary TS source
-  // in `src/stdlib/math.ts`, compiled through the compiler's own IR
-  // pipeline (`stdlib-selfhost.ts`) and registered here, at the same
-  // point in the emission order the hand-written versions occupied.
-  // Phase-1 cores (Math_exp / Math_log) are already in ctx.funcMap, so
-  // the source-level sibling calls resolve. Numeric behavior is
-  // bit-identical (op-for-op mirrors — see src/stdlib/math.ts header).
-  for (const [method, builtin] of SELF_HOSTED_MATH) {
-    if (needed.has(method)) {
-      addedFuncs.set(builtin.name, emitSelfHostedMathFunc(ctx, builtin));
-    }
+  for (const fn of mathLibraryClosure(needed)) {
+    const funcIdx =
+      "source" in fn
+        ? emitSelfHostedMathFunc(ctx, fn)
+        : (ctx.funcMap.get(fn.name) ??
+          addMathFunc({
+            name: fn.name,
+            params: Array.from({ length: fn.arity }, () => f64Type),
+            results: f64Result,
+            ...fn.build(),
+          }));
+    addedFuncs.set(fn.name, funcIdx);
   }
 
   // (#3520 C35) Record the whole emitted family for Program ABI ownership.
