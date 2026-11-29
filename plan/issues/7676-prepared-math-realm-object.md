@@ -20,7 +20,7 @@ related: [7668, 7557, 7666, 7560]
 
 # #7676 — `Math` as a realm object on the Prepared whole-program IR path
 
-First tier-3 downgrade of a built-in binding from [#7668](7668-three-typing-tiers.md) (gap h, slice S8, for `Math`).
+First tier-3 downgrade of a built-in binding from [#7668](7668-three-typing-tiers.md) (gap h, slice S8, for `Math`). With it, a tier-1 extension: a `Math` the program never obtains stays proven.
 
 ## Problem
 
@@ -74,83 +74,104 @@ Acceptance:
 
 ## Result (2026-11-29)
 
-Measured at main `ca1d5a7f93` (with #7560 and #7667 merged), node v22, this machine.
+Measured at main `615c99fad0` (with #7560 and #7667), node v22, this machine.
 
-**Which proof failed, and where the decision lives.** The refusal came from the identifier read: `Math` had no value
-(`classifyIdentifierRead` answered `unresolved`) once `foldsBuiltinMember` (`builtin-global-binding.ts`) said no,
-because `var d = Object.defineProperty` counts as a write of every key on any object. The decision is unchanged and
-in one place: `foldsBuiltinMember` proves, and `realmReceiverRead` (`realm-static-call.ts`) answers what a reference
-of a realm global reads. A folded call reads nothing; any other reference is now the realm's `Math`. `tierOf` was
-not built.
+Two things were built, in #7668's terms:
 
-As built:
+- **Tier 1 extended: the reachability rule.** The by-key count of `foldsBuiltinMember` exists because a write can
+  reach a realm name without spelling it (`(1).constructor`, `X.prototype.constructor`). `Math` has no such route: it
+  is no constructor and no value's [[Prototype]], and the global object answers no query on this path. So where no
+  reference lets `Math` escape and every kept reference reads one of its own members (or is a `typeof` operand), the
+  program never obtains the object, no write of any key reaches it, and its members fold whatever the program writes
+  elsewhere (a held `Object.defineProperty`, a computed key). The harness shape is this case.
+  `builtin-global-binding.ts`: `readsOwnMember`, the fact `handed`; `NAME_ONLY_REALM_OBJECTS`
+  (`builtin-prototype-keys.ts`) lists the objects the rule holds for, with their own keys.
+- **Tier 3 fallback: the realm object.** Where `Math` is obtained (an alias, an argument, a write target, the `this`
+  of a member it inherits), it is the realm's object and a call reads the member at run time through #7557's identity
+  dispatcher.
+
+| bytes | main | first version (realm object only) | head |
+| --- | ---: | ---: | ---: |
+| lines 27–28 (`var d = Object.defineProperty`) | 53,694 | 53,694 | 53,694 |
+| + line 35 (`Math.pow(2, 32) - 1`) | refused | 88,394 | 56,242 |
+| + a second and a third call site | refused | 90,711 / 93,017 | 56,278 / 56,312 |
+| prelude + `propertyHelper.js` lines 1–35 | refused | 232,316 | 195,814 |
+| prelude + whole `propertyHelper.js` | refused | 239,486 (40 s) | 202,855 (27 s) |
+| the same with line 35's call replaced by its constant | 200,324 (28 s) | | 200,324 |
+| prelude + `Math.pow` (no held `defineProperty`) | 94,506 | 94,506 | 94,506 |
+
+The harness shape cannot be compared with main byte for byte (main refuses it). Its cost over the same program with
+the call replaced by a constant is 2,531 bytes, the `pow` leaf and its helpers: the cost of the folded call on main
+(94,506 − 91,916 = 2,590 beside the prelude).
+
+**"No other route", checked by reading and by running** (each program holds `Object.defineProperty` and tries to
+replace `Math.pow`): `this.Math` at script level and `Object.getOwnPropertyDescriptor(this, "Math")` abort in the
+kernel (the global object is identity-only); `globalThis.Math` refuses (`globalThis` is not in scope); a sloppy
+function's `this` refuses (a direct call installs no receiver). Routes through a reference the rule sees are
+downgrades, and agree with node: a method or a getter on `Object.prototype` that receives `Math` as `this`
+(`Math.m()`, `Math.g`), and `w.call(Math)`. Not seen, as before this issue: code the eval provider or `Function`
+runs (#7503).
+
+**Where the decision lives.** One place, unchanged: `foldsBuiltinMember` proves, `realmReceiverRead`
+(`realm-static-call.ts`) answers what a reference of a realm global reads. `tierOf` was not built.
+
+As built, the fallback:
 
 | Step | Where |
 | --- | --- |
-| catalog | `native-realm-catalog.ts` `mathRows`: `%Math%` and 37 function rows (ES2026: the 35 of ES2015, `f16round`, `sumPrecise`), 33 of them native (`NATIVE_MATH_FUNCTIONS`) |
+| catalog | `native-realm-catalog.ts` `mathRows`: `%Math%` and 37 function rows (ES2026), 33 of them native (`NATIVE_MATH_FUNCTIONS`) |
 | name | `builtin-prototype-keys.ts`: family `math` in the table of realm globals; `BUILTIN_RUNG_NAMES.math` |
-| read | `identifier-read.ts` (unchanged rule; `realmTypeof` answers `typeof`), `function-object-lowering.ts` (the read is a function only where the row has a [[Call]]) |
+| read | `identifier-read.ts` (unchanged rule; `realmTypeof` answers `typeof`), `function-object-lowering.ts` (a function only where the row has a [[Call]]) |
 | held | `native-realm-requirements.ts`: one `HELD_FAMILIES` row; `functionMembers` is the pin rule the prototypes and `Math` share |
 | call | `dynamic-prototype-methods.ts`: one group of rungs; `builtin-method-algorithms.ts` `mathFunction` |
-| tag, call of `Math` | `dynamic-object-tag.ts` (one list of realm objects that name their tag), `dynamic-value-legalization.ts` (TypeError) |
+| tag, call of `Math` | `dynamic-object-tag.ts`, `dynamic-value-legalization.ts` (TypeError) |
 
 No kernel file and no backend file changed. `src/ir/from-ast.ts`: 17,044 → 17,040 lines.
 
-Deviations from the plan:
+Notes:
 
-- **The realm holds every Math function where a key may be computed**, not only the ones the program names. A held
-  `Object.defineProperty` is called with a run-time key, and `Math` is a fully modelled object (a miss answers
-  absent), so every key must be there. This is the pin rule of the prototypes, and it is what makes the harness
-  shape cost what it does (below).
-- `max` and `min` called off an argument vector (`mx.call(null, 1, 2)`) are a named run-time abort: the vector's
-  count is known only at run time. At a call site they fold every argument.
-- `Math.PI` and the other value properties now fold wherever `Math` is the unchanged global (they are
-  `{!w, !c}`); before, a read of one was refused. `Math.random`, `Math.hypot`, `f16round` and `sumPrecise` are held as
-  functions whose call is the run-time abort of a built-in without a rung.
-- A member on a legacy formula (`sin`, `atan2`, …) stays refused by its name, also off the realm's `Math`.
+- The realm object holds every Math function where a key may be computed (a miss of it answers absent). That is
+  +28.8 KB, paid only by a program that obtains `Math` and has such a key.
+- `Math.PI` and the other value properties fold wherever `Math` is the unchanged global (`{!w, !c}`); a read of one
+  was refused before.
+- `max` and `min` off an argument vector (`mx.call(null, 1, 2)`) are a named run-time abort. `Math.random`,
+  `Math.hypot`, `f16round`, `sumPrecise` are held as functions whose call is the abort of a built-in without a rung.
+- A member on a legacy formula (`sin`, `atan2`, …) stays refused by its name on both tiers.
+- A call the fold arm refuses for its arity (`Math.max()`, `Math.pow(2)`) stays refused where `Math` is never
+  obtained, as on main; the rung answers it where `Math` is obtained.
 
-Not generalised, and why: `Object`'s statics already take this route (a call that does not fold reads the static off
-the realm and takes #7580's rung), `Array.isArray` never folds, and no realm holds a `Number` or `String` static
-(their rows are identity-only), so nothing else had the same refusal with the same fix.
+Not generalised: `Object`'s statics already downgrade this way (#7580), `Array.isArray` never folds, and no realm
+holds a `Number` or `String` static. The reachability rule is a table with one row (`Math`); a constructor cannot
+join it.
 
 Measurements:
 
-- **Probes against node in a fresh realm**, each agreement with a wrong twin (`.tmp/p.mts`, not committed; run before
-  the merge of main, and the committed test repeats the main ones after it): 31 programs, about 190 sub-checks. 18
-  right, 10 refused, 3 aborted, 0 wrong, 0 invalid, 0 exceptions. Right: members by name with signed zeros; argument
-  rules; functions as values (`===`, `typeof`, `length`, `name`, through a variable, through `call`); descriptors and
-  own-property queries; a member replaced by assignment, `defineProperty`, a held `defineProperty`, an alias, an
-  accessor, inside a later-called function; a value that is not callable; a deleted member; strict code. Refused or
-  aborted for a reason of their own, not Math's: `in` (no Prepared intrinsic), `arguments.length` in a function
-  expression, a string's `length`.
-- **The harness lever** (`assert.js` + `sta.js` + `propertyHelper.js` + a trivial body): main stops at
-  `identifier "Math" is not in scope` (lines 1–35 and the whole file). Head compiles both and the whole file runs to
-  its end.
-- **40 ES5 files that include `propertyHelper.js`** (every 20th of 809): main 0 compile (40 × the Math refusal). Head
-  25 compile, 0 pass. Next stops: 25 run-time aborts in a harness function body (three looked at: `verifyProperty`'s
-  empty array `failures`, twice; a computed key in `verifyEqualTo`; one test's `arguments` object), then compile
-  refusals: an empty array that escapes (11), `Date` (2), `Object.freeze` / `Object.isExtensible` (2).
+- **The harness lever**: main refuses `assert.js` + `sta.js` + `propertyHelper.js` at
+  `identifier "Math" is not in scope`; head compiles it and it runs to its end.
+- **40 ES5 files that include `propertyHelper.js`** (every 20th of 809): main 0 compile (40 × the Math refusal); head
+  25 compile, 0 pass, the same with the first version and with the rule. Next stops: 25 run-time aborts in a harness
+  function body (looked at: `verifyProperty`'s empty array `failures`, twice; a computed key in `verifyEqualTo`; one
+  test's `arguments` object), then an empty array that escapes (11), `Date` (2), `Object.freeze` /
+  `Object.isExtensible` (2).
 - **Byte identity, Prepared path**: 10 programs the same sha256 on main and head (the prelude with and without
   `Math.pow`; four using Math members; `%`; objects; a variable named `max` beside a member named `pow`; a held
-  `defineProperty` without Math). Two differ on purpose: both read `Math.PI`.
+  `defineProperty` without Math), and the whole harness with a constant for line 35. Two differ on purpose: both
+  read `Math.PI`.
 - **Byte identity, ordinary pipeline**: 15 programs × `gc` and `standalone`, 30 of 30 identical.
-- **Cost of the dynamic arm.** Lines 27–28 alone: 53,694 bytes. With line 35: 88,394 (+34.7 KB). Of that, 28.8 KB is
-  the Math object with its 37 functions (about 780 bytes per built-in function object in the kernel's ladders), 4.9
-  KB the first member and its rung. Each further call site of the same member: +2.3 KB; a second member: +1.6 KB.
-  In the whole harness: 200,324 bytes and 28 s without line 35's call, 239,486 bytes and 40 s with it (one run each
-  on a loaded machine). This is above the bar #7557 set (+8 KB, +0.7 s).
+- **Probes against node in a fresh realm**, each agreement with a wrong twin (`.tmp/p.mts`, not committed): with the
+  first version 31 programs (about 190 sub-checks): 18 right, 10 refused, 3 aborted, 0 wrong, 0 invalid, 0
+  exceptions. With the rule, 8 route programs: 4 right, 2 refused, 2 aborted, 0 wrong; of the earlier programs
+  rerun, the ones that only call members by name now fold (one is refused by the fold arm's arity rule).
 
-Tests: `tests/issue-7676-math-realm-object.test.ts` (8 agreement programs with wrong twins, 5 refusals, 1 abort;
-about 4.5 minutes here). Rows that changed because the behaviour did: `tests/issue-7666-math-prepared.test.ts` loses
-four "a replaced member is refused" rows, `tests/issue-7564-prepared-math.test.ts` loses "a constant" and "Math as a
-value", `tests/issue-7350-slice1-expando-escape.test.ts` loses "Math.abs = f refuses by name". Each is now an
-agreement row in the new file.
+Tests: `tests/issue-7676-math-realm-object.test.ts`: 4 agreement programs with wrong twins (never obtained;
+obtained; written by every route; strict), 5 refusals, 2 aborts; about 2 min 45 s here. Rows that changed because
+the behaviour did: `issue-7666-math-prepared` loses four "a replaced member is refused" rows, `issue-7564-prepared-math`
+"a constant" and "Math as a value", `issue-7350-slice1-expando-escape` "Math.abs = f refuses by name",
+`issue-7354-h-script-var-dynamic-home` "holding a built-in member", `issue-7354-t2-typeof-standard-globals` its two
+`typeof Math` rows (the abort-body row now uses `JSON`).
 
-Open, for the next slice:
+Open, for a next slice:
 
-1. **Size.** Hold only the functions a constant key names where no computed key can reach `Math`: where every use of
-   the realm's `Math` value is a member read by a constant own key. That is a fact about the IR the realm
-   requirements do not have today. The other way is a cheaper built-in function object in the kernel.
+1. A call the fold arm refuses for its arity could fold `max` / `min` over every argument, as the rung does.
 2. `max` / `min` off an argument vector.
-3. A pristine `Math` call of another arity (`Math.max(1, 2, 3)`, `Math.pow(2)`) is still refused by the fold arm; the
-   rung answers it, so the fold arm could hand it over.
+3. The size of the realm object where it is held (a cheaper built-in function object in the kernel).
