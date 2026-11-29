@@ -126,6 +126,7 @@ import { isDirectObjectCreateNullCall } from "../frontend/builtins/prepare-objec
 import {
   constantMemberRead,
   lowerRealmConversionCall,
+  objectTagCallReceiver,
   realmToNumber,
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
@@ -212,14 +213,10 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./remainder-fast-path.js";
-import { lowerModuleInitStatements } from "./module-init-chunk-lowering.js";
+import { lowerModuleInitStatements, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { someReturnedValue } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
-import {
-  enclosingFunctionBody,
-  isFunctionLocalDeclaration,
-  type FunctionDeclarationValue,
-} from "./function-declaration-values.js";
+import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { annexBApplies, blockFunctionScope, hoistedBodyNames, sharesCell } from "./function-hoisting.js";
 import * as annexB from "./annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
@@ -637,9 +634,7 @@ export type CodeStrictness = (code: ts.FunctionLikeDeclaration | ts.SourceFile) 
   readonly ambientThisStrict?: boolean;
 };
 
-export interface IrFromAstResolver extends PreparedAsyncFromAstResolver {
-  /** (#7106) Reserve one `<module-init>` chunk function's Wasm name in the module's name space. */
-  moduleInitChunkName?(preferred: string): string;
+export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleInitResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
@@ -998,8 +993,6 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver {
    * module declarations return undefined.
    */
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
-  /** (#7354 F1b) The function declarations a script's module-init makes as values (`function-declaration-values.ts`). */
-  moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
   /**
@@ -7390,9 +7383,11 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
 
   // #3053 U1 / #2949 S5.4 — indexed read `recv[key]` on a dynamic receiver: the unified reader (#3053 U0), a
   // string-literal key as `.k`'s, (#7579) any other key the dynamic value its access converts (as a write's key).
-  if (recvType.kind === "dynamic") {
-    if (!isStringLitKey) return cx.builder.emitDynMemberGet(recv, lowerDynamicStoreOperand(arg, cx));
-    return dynamicNamedPropertyRead(recv, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
+  // (#7557) A string-literal key on a raw externref receiver is the named read `recv.key` (`lowerPropertyAccess`).
+  if (recvType.kind === "dynamic" || (isStringLitKey && isRawExternrefReceiver(recvType, cx))) {
+    const carrier = recvType.kind === "dynamic" ? recv : cx.builder.emitBox(recv, irDynamic());
+    if (!isStringLitKey) return cx.builder.emitDynMemberGet(carrier, lowerDynamicStoreOperand(arg, cx));
+    return dynamicNamedPropertyRead(carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
   }
 
   // (#3565) DESIGNED slice-12 residual demote — an element READ on a
@@ -9616,18 +9611,11 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`:
   // the operand must already be the dynamic carrier (the selector admits no
   // statically primitive operand); the classifier runs in the lane's runtime.
+  const tagReceiver = objectTagCallReceiver(expr);
   if (
-    methodName === "call" &&
-    ts.isPropertyAccessExpression(expr.expression.expression) &&
-    expr.expression.expression.name.text === "toString" &&
-    ts.isPropertyAccessExpression(expr.expression.expression.expression) &&
-    expr.expression.expression.expression.name.text === "prototype" &&
-    ts.isIdentifier(expr.expression.expression.expression.expression) &&
-    expr.expression.expression.expression.expression.text === "Object" &&
-    expr.arguments.length === 1 &&
-    !ts.isSpreadElement(expr.arguments[0]!) &&
+    tagReceiver !== undefined &&
     cx.scope.get("Object") === undefined &&
-    cx.resolver?.isAmbientBinding?.(expr.expression.expression.expression.expression) !== false
+    cx.resolver?.isAmbientBinding?.(tagReceiver) !== false
   ) {
     const raw = lowerExpr(expr.arguments[0]!, cx, irDynamic());
     const rawType = cx.builder.typeOf(raw);

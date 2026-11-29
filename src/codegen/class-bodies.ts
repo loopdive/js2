@@ -936,8 +936,9 @@ function resolveClassAccessorParameterType(
   member: ts.SetAccessorDeclaration,
   param: ts.ParameterDeclaration,
 ): ValType {
-  const unitId = ctx.irPlanningIdentityContext?.unitIdByDeclaration.get(member);
-  const terminal = unitId === undefined ? undefined : ctx.irPlanningIdentityContext?.terminalByUnitId.get(unitId);
+  const identity = ctx.irEnabled ? ctx.irPlanningIdentityContext : undefined; // (#7622) IR-owned ABI only
+  const unitId = identity?.unitIdByDeclaration.get(member);
+  const terminal = unitId === undefined ? undefined : identity?.terminalByUnitId.get(unitId);
   if (param.type === undefined) {
     if (terminal?.containingTerminalOwnerId !== undefined) return resolveIrDynamicCarrierType(ctx);
     // Top-level collection intentionally keeps the checker-derived direct ABI.

@@ -170,6 +170,7 @@ export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_AR
  * realm's global object: an ordinary object whose own properties the realm does not know (`identityOnly`), so the
  * realm's kernel aborts every query of them, and (#7561) the wrapper kinds whose objects it can obtain (`new X(…)`,
  * `X.prototype`): only such a program can hold a wrapper or change a wrapper prototype.
+ * (#7580) The `Object` statics a value read may reach (`staticValues`).
  */
 export interface ProgramObjects {
   readonly present: boolean;
@@ -178,7 +179,28 @@ export interface ProgramObjects {
   readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
+  readonly staticValues: ReadonlySet<string>;
+  /**
+   * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
+   * object tag the front end folds (`Object.prototype.toString.call(v)`), which reads no member.
+   */
+  readonly prototypeMethodNames: ReadonlySet<string>;
+  /**
+   * (#7557) The names of the built-ins a value may be (`VALUE_BUILTIN_NAMES`) that the source reads as a value: spelled
+   * anywhere but as the `m` of a call `x.m(…)`, which answers at its own site (`dynamicPrototypeMethodCall`), or of a
+   * definition (`{ m: v }`, `x.m = v`). No other read reaches such a built-in, so only these can be called through a
+   * value.
+   */
+  readonly methodValues: ReadonlySet<string>;
 }
+
+/**
+ * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
+ * (`dynamic-builtin-call.ts`), so the caller exists: the source spells `call` (every `f.call(…)` reaches the realm's
+ * `call` through the dispatcher), reads a built-in's name as a value, or names `Function`, whose prototype is callable.
+ */
+export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
+  objects.prototypeMethodNames.has("call") || objects.methodValues.size > 0 || objects.realmFamilies.has("function");
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
@@ -202,6 +224,9 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
+  staticValues: new Set<string>(),
+  prototypeMethodNames: new Set<string>(),
+  methodValues: new Set<string>(),
 });
 
 /**
@@ -215,8 +240,9 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 
 /**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
- * an error, (#7561) a wrapper or (#7352) an array, which are ordinary objects, and (F1) the function kind only where it
- * creates function values or (G1) may hold a built-in one (a realm constructor, an error's methods).
+ * an error, (#7561) a wrapper, (#7352) an array or (#7574) the realm's root, which are ordinary objects, and (F1) the
+ * function kind only where it creates function values or (G1) may hold a built-in one (a realm constructor, an error's
+ * methods).
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;
@@ -226,6 +252,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         program.objects.present ||
         holdsFamily(program, "error") ||
         holdsFamily(program, "array") ||
+        holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins),
   );

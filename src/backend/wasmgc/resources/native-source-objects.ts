@@ -58,6 +58,8 @@ import {
 } from "./native-builtin-functions.js";
 import {
   NATIVE_VALUE_INTRINSICS,
+  FUNCTION_PROTOTYPE_ID,
+  OBJECT_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   realmMethodId,
 } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -315,10 +317,23 @@ const ROWS = {
     signature: { params: [I32], results: [EXTERNREF] },
     body: ({ kernel }, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, kernel);
-      // (#7561, #7609) A held object (a prototype, the global object) is read after the realm's initialization.
+      // (#7561, #7609) A held object (a prototype, the global object), (#7574) and the realm's root, is read after the
+      // realm's initialization.
+      const { root, intrinsics } = kernel.requests.requirements;
       const value = (id: string): readonly Instr[] | undefined => {
-        if (kernel.entries.some((entry) => entry.id === id))
-          return [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
+        if (id === OBJECT_PROTOTYPE_ID && root)
+          return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
+        // (#7557) Function.prototype is the bootstrap entry (named by its behavior, aliased by its id): a program
+        // value where the realm seeds it with a function value it holds (its `constructor`, `call`).
+        const held =
+          id === FUNCTION_PROTOTYPE_ID
+            ? intrinsics.some(
+                (row) =>
+                  row.behavior === "function-prototype" &&
+                  row.properties?.some(({ value }) => value.kind === "intrinsic"),
+              )
+            : kernel.entries.some((entry) => entry.id === id);
+        if (held) return [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return (
           object && [

@@ -1,7 +1,8 @@
 ---
 id: 7574
 title: "Prepared path: `Object` as a realm value (the constructor, `Object.prototype`, `Object(v)` / `new Object(v)`)"
-status: ready
+status: done
+completed: 2026-11-27
 sprint: current
 created: 2026-11-27
 updated: 2026-11-27
@@ -375,3 +376,148 @@ Code quality (CLAUDE.md, "IR path: code quality comes first"):
   not run.
 - The size estimates.
 - That TypeScript's expando merge covers `Object["k"] = v` (the table lists "refuses or aborts" for that reason).
+
+## Result (2026-11-27, branch `claude/7574-object-value`, base `claude/7352-arrays-a` `a851be4a78`)
+
+**Built** (`src/`: about +450 / −130):
+
+- Catalog: `%Object%` an identity row (`length`, `name`, `prototype`), held with itself; `toString`, `valueOf`,
+  `toLocaleString` native and held one by one (`NATIVE_OBJECT_PROTOTYPE_CONVERSIONS`); `%Object%`,
+  `%Object.prototype%` and the three appended to `NATIVE_VALUE_INTRINSICS`. `METHOD_IDS` is P1's id list.
+- Holding: an `object` row of `REALM_CONSTRUCTORS` and of `HELD_FAMILIES`; the root is one more `PinnedPrototype` of
+  the one pin function (obtained wherever `%Object%` is read). The backend's `familyObjects` also yields the root's
+  properties whose value is a held family member (`constructor`, the held methods), seeded on the kernel's
+  `object-prototype`; `js.object.intrinsic` reads the root through the kernel's `objectPrototype`. No second root.
+- IR: `dynamic-object-constructors.ts` (`Object(v)` / `new Object(v)`: `create-default`, the value itself,
+  `create-wrapper`); `Object.prototype` reads the realm's root; a primitive reads and writes through the root where the
+  program holds the family (`primitiveBase`); Object.prototype's `toString` / `valueOf` are rows of the one
+  method-by-identity table, so P1's call, OrdinaryToPrimitive and the object tag share them; `dyn.object_tag` is a call
+  of the root's `toString` where the family is held (another method aborts); `functionChainAnswer` answers `true` for
+  the root (one identity chain with the `%Error%` abort); an own-property query of the root with a key it lacks
+  (`__proto__`, the Annex B helpers, or a computed key) aborts (`unlessUnheldOwnKey`, beside the String-object guard).
+- Source fact: `constructorRead` excludes the receivers the front end folds (a native static's call, the object tag,
+  whose shape test `objectTagCallReceiver` moved out of `from-ast.ts`); `Object(v)` adds the wrapper kinds it may make.
+- Folded: `ObjectStaticBuilders.errors` (dead after `functionChainAnswer` takes the program).
+
+**Refuses or aborts** (`tests/issue-7574-object-value.test.ts`): `Object.keys(o)`, any non-native static and a static
+read as a value (#7580); `Object.keys = f` (Object not pristine); a computed key off `Object`; `var O = Object;
+O.defineProperty = f` and the same through a parameter abort at the write; the root queried as own with a key it
+lacks; the object tag through a written `toString`; `delete Object.defineProperty` (no `delete`). Inside a function,
+`Object(o) === o` for a function-local literal aborts (the function-local object operand, as on the base).
+
+Not built: zero-argument `new Object()` stays the realm's `create-default` through `%Object%` (#7575 is not on this
+base); `toLocaleString` is held but its call aborts; a computed-key `Object.prototype.hasOwnProperty(k)` aborts
+instead of answering.
+
+**Proof** (local node 22, load 2–6 from other agents):
+
+- Probes in a fresh realm, each agreement with a wrong twin: 27 programs, right 16, refused 4, aborted 7, wrong 0,
+  invalid 0, exceptions 0 (two wrong answers and one invalid module found on the way were fixed: an own query of the
+  root's `__proto__` / Annex B keys answered `false`; the tag answer was not carried into the carrier).
+- Harness: the 12 `propertyHelper.js` programs of `built-ins/Object/defineProperty` stopped at line 28 (`"Object" is
+  not in scope`); all 12 now first stop at line 31 (`"Function" is not in scope`, #7557). Lines 28–30 refuse by name
+  after it (`Object.defineProperty is not reachable on this path yet`, #7580).
+- Prelude (`assert.js` + `sta.js` + one assertion): 90,242 → 90,125 B; median of 3 compiles 6.5 → 6.2 s and
+  6.7 → 6.5 s (two interleaved sessions).
+- Cost: `var O = Object; typeof O` 24,840 B; `Object.prototype.hasOwnProperty.call(o, "x")` 49,329 B against
+  46,774 B for `o.hasOwnProperty("x")` (+2.5 KB: `%Object%`, the root's `constructor`; the call itself aborts until
+  #7557).
+- Bytes: ordinary pipeline 30 programs × 2 targets identical. Prepared: every realm program is 117 B smaller (the global
+  section shrinks, and the code section's global indices shift with it): `%Object%` and the three methods are no longer rows of every realm, so their names and the
+  statics' keys are no longer realm literals. 12 programs that name `Object` only as a native static's receiver or in
+  the object tag: same outcome, each exactly −117 B.
+- test262, own runner, `mw-00` (87 rows): pass 18 → 19 (`S15.2.1.1_A2_T13`), fail 11 → 11, compile error 58 → 57, no
+  pass lost.
+- `src/ir/from-ast.ts` 17,395 → 17,393. Gates at the merge base: all pass. With `LOC_GATE_BASE=origin/main` the LOC and
+  function budgets fail only on files this branch does not touch (`src/codegen/…`): main moving.
+
+Pins moved: `issue-7354-m-prototype-premise` (Object.prototype is obtainable; `Object.getPrototypeOf` refuses by its
+static's name), `issue-7354-m-refusals` (G45 refuses by the static's name), `issue-7354-t2` (`typeof Object` agrees).
+
+## Review r1 (2026-11-27, head `bce3d557da`): NOT MET — fixed
+
+**F1 (blocking, wrong values).** `constructorRead` took an `Object` read as folded whenever the access's parent was a
+native static's call, without checking the access was that call's callee: in `Object.defineProperty(Object.prototype,
+…)` the argument's `Object` counted as folded, the family was not held, and the primitive read, the root's own-key
+guard and the object tag skipped the root while the read still answered it (`typeof
+Object.getOwnPropertyDescriptor(Object.prototype, "__proto__")` "undefined"; a key defined on the root read off `1` as
+`undefined`; the tag "[object Object]" after a defined `toString`). Fix: one predicate, `foldedRealmReceiver`
+(`src/ir/realm-static-call.ts`): the receiver of a constant the front end folds, or the head of the member chain that
+is exactly a folded call's callee (a native static's, or the object tag's). Every other position of `Object` holds the
+family.
+
+Probes (fresh realm, wrong twins): 20 programs, right 9, refused 7, aborted 4, wrong 0 — `Object.prototype` as a
+folded static's argument (`defineProperty` with a value or a getter, `getOwnPropertyDescriptor`, `create`;
+`defineProperties` aborts), as a non-native static's argument (`getPrototypeOf`, `keys`, `isFrozen`,
+`preventExtensions`, `freeze`: refuse by name), passed to a program function that writes it, stored in a literal,
+returned, in a comma expression; `Object` passed to a function that writes its `prototype`. Tests: four rows added
+(two agreements, two aborts). The 12 static-call programs keep their r0 bytes; ordinary bytes on 6 programs identical.
+
+Non-blocking, folded: `functionChainAnswer` moved to `dynamic-function-operations.ts` (its local `BOOLEAN` folded into
+`dynamic-value-types.ts`'s); `OBJECT_PROTOTYPE_ID` joins the existing catalog re-export line of
+`builtin-prototype-keys.ts` (the IR's one catalog reader, so no IR module imports the catalog itself);
+`dynamic-object-tag.ts` keeps `objectTagOf` alone: the method table imports it, so the algorithm stays apart without an
+import cycle; the over-width comment; the bytes sentence above (the code section changes too).
+
+## Merge onto main (2026-11-28, main `ed9a1db0db`)
+
+Main had gained #7350 slice 1 (the member rule, `foldsBuiltinMember`), #7486 (abort reasons), #7489, #7609, #7590 and
+the merged #7352. Composed, nothing chosen between the two sides:
+
+- `native-realm-families.ts`: main's `familyProperties(row, entryOf, accessors)` is the one seeding function; the root's
+  held properties go through it (a row with the held subset), and `kernelId` names the root wherever a row refers to it.
+- `dynamic-object-tag.ts`: main's global-object abort (#7609) sits in `objectTag`, which keeps this slice's
+  `(instr, value)` shape, so a call of the realm's `toString` on the global object aborts as the intercepted form does.
+- `functionChainAnswer` stays in `dynamic-function-operations.ts` and takes main's abort reason; the four aborts this
+  slice added name their reason (#7486).
+- `source-plain-objects.ts`: `constructorRead` uses main's `isNonReferenceName` with `foldedRealmReceiver`.
+
+Behaviour that differs from the reviewed head, all toward refusal: the member rule folds a static's call only where
+`Object` does not escape and no write names the key. So a program that both holds `Object` as a value in an escaping
+position (an argument, an alias, an operand of `===`) and calls a static refuses by name
+(`Object.getOwnPropertyDescriptor(Object, "prototype")`), and a static written through a value refuses at compile
+time where it aborted at run time. Three test rows moved from agreement / abort to "refuses"; #7580 holds the statics
+as values and takes these programs back.
+
+Main's own rows that pinned `identifier "Object" is not in scope` (five in
+`tests/issue-7350-slice1-expando-escape.test.ts`, one in `tests/issue-7354-o2-accessors.test.ts`) now name what is
+missing (`Object.defineProperty is not reachable on this path yet`); `var O = Object; O.k = 1` aborts at the write, as
+the same rows of `String` and `Boolean` do.
+
+Probes (fresh realm, wrong twins): 62 programs, wrong 0. Every realm program stays 117 B smaller than main's, as above;
+ordinary bytes of 4 programs × 2 targets identical to main.
+
+## Review r2 (2026-11-28, head `d8f0a7d6c0`): NOT MET — fixed
+
+**B1 (blocking, wrong values).** ToString / `+` of a function answered the object tag (`String(Error)`,
+`String(Object.prototype.hasOwnProperty)`, `h + 1`, `String(function () {})`: "[object Function]"). Root cause:
+`ordinaryToPrimitive` (`src/ir/program/ordinary-to-primitive.ts`) asked `js.object.has` whether the receiver holds a
+`toString` and took a miss as "the built-in prototype's, which the realm lacks". That premise held while the root held
+no `toString`; with the Object family the root holds one, so the chain read found it BEHIND Function.prototype's (which
+the realm does not hold) and the method table answered the tag. The same premise was wrong the other way round: a miss
+answered "[object Object]" for an object whose chain has no `toString` at all (`Object.create(null)`, a deleted root
+`toString`), where node throws a TypeError.
+
+Fix, in that one place: where the root holds its conversion methods (`ToPrimitiveBuilders.hasOwn`, present with the
+Object family) an object's chain read is its whole answer (an absent method is skipped, like `valueOf`), and a
+function's `toString` is the one it owns (`js.object.has-own`), else Function.prototype's (the source text: the
+run-time abort for ToString and `+`, NaN for ToNumber, as before). No Prepared program can put an object between a
+function and Function.prototype (`Object.create(f)`, `new` with a function `prototype`: run-time aborts;
+`setPrototypeOf`, `getPrototypeOf`, `extends`, `Function`: refuse), so "owns it" is exact. The array arm is main's
+brand guard, unchanged: an array aborts before any read.
+
+Other receivers: errors, wrappers, plain and inherited objects, user `toString` / `valueOf` on a prototype agree with
+node; arrays, the global object, the `arguments` object and identity-only constructors (`String(Object)`) abort; `==`
+and the relational operators with a dynamic operand refuse.
+
+Probes (fresh realm, wrong twins): 92 programs, right 32, refused 31, aborted 29, wrong 0 (the same programs before the
+fix: 9 wrong). One test group added (six aborts, two TypeError agreements, two controls). Prepared bytes of 6 programs
+that do not name `Object` as a value (the `assert.js` + `sta.js` prelude among them; functions, errors, wrappers and
+arrays converted) and ordinary bytes of 4 programs × 2 targets are identical before and after.
+
+## Merge onto main (2026-11-28, main `a5a3ff92fd`)
+
+Main had gained #7598 (Number.prototype.toString's radix) and #7519 (L0c). Two conflicts, both import lines
+(`dynamic-builtin-methods.ts`: `objectTagOf` beside `numberToStringRadix`; `dynamic-prototype-methods.ts`:
+`functionChainAnswer` from `dynamic-function-operations.ts`, where this slice moved it, beside `radixArgument`); no
+resolution changes logic. 15 of the r2 probes re-run on the merged head: right 8, aborted 7, wrong 0.

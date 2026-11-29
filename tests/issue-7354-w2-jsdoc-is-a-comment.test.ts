@@ -51,17 +51,9 @@ describe("#7354 W2 — JSDoc is a comment on the Prepared path", () => {
     );
   });
 
-  // Found, not fixed: a typed home is still chosen from the tag when every store is typed (the checker only accepts
-  // the string initializer with semantic diagnostics off, as the test262 runner compiles).
-  it("refuses by name a `@type {number}` script var initialized with a string", async () => {
-    const result = await compile('/** @type {number} */ var t = "s";\nvar out = typeof t;', {
-      ...preparedOptions(),
-      skipSemanticDiagnostics: true,
-    });
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain(
-      "module binding 't' initializer is string but its global is f64",
-    );
+  // (#7667) The source is parsed without its JSDoc, so the tag chooses no typed home either.
+  it("initializes a `@type {number}` script var with a string as node does", async () => {
+    await agreesWithNode('/** @type {number} */ var t = "s";\nvar out = typeof t + t;');
   });
 
   it("still types a syntactically annotated parameter", async () => {

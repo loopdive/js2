@@ -277,12 +277,6 @@ export class ProgramAbiSourceCallableRegistry {
     readonly identityContext?: IrPlanningIdentityContext,
   ) {
     session?.assertModule(ctx.mod);
-    if (!session && identityContext) {
-      throw new ProgramAbiInvariantError(
-        "context-session-mismatch",
-        "source-callable registry cannot accept a planning identity context without a Program ABI session",
-      );
-    }
     if (session && identityContext && identityContext.inventory !== session.inventory) {
       throw new ProgramAbiInvariantError(
         "context-session-mismatch",

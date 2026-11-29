@@ -51,14 +51,17 @@ import { dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-stat
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
+import { dynamicObjectConstruction } from "./dynamic-object-constructors.js";
 import { dynamicArrayConstruction, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
-import { dynamicObjectTag } from "./dynamic-object-tag.js";
+import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
+  REALM_BUILTIN_CALL_HELPER,
   isArrayLiteralCall,
   realmConstructorOf,
   realmIntrinsicOfHelper,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
+import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
   CARRIER,
@@ -140,14 +143,21 @@ export function legalizeDynamicValues(
     wrappers: program.objects.wrappers,
     stringOf,
     toNumber,
+    root: holdsFamily(program, "object"),
+    functionPrototype: holdsFamily(program, "function"),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
-  const functionOperations = { ...builders, program, objects: admitted.filter((kind) => IS_OBJECT[kind]) };
+  const functionOperations = {
+    ...builders,
+    program,
+    objects: admitted.filter((kind) => IS_OBJECT[kind]),
+    nonConstructors: heldNonConstructors(program),
+  };
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
-  const objectStatics = { ...builders, stringOf, toNumber, errors, program, definitions };
+  const objectStatics = { ...builders, stringOf, toNumber, program, definitions };
   const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
     switch (ctor.family) {
       case "error":
@@ -156,6 +166,11 @@ export function legalizeDynamicValues(
         return dynamicWrapperConstruction(objectStatics, instr, ctor, args);
       case "array":
         return dynamicArrayConstruction(objectStatics, instr, args);
+      case "object":
+        return dynamicObjectConstruction(objectStatics, instr, args);
+      // (#7557) CreateDynamicFunction parses source text: the eval lane's.
+      case "function":
+        return gap("Function(…) (dynamic code)");
     }
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
@@ -249,7 +264,7 @@ export function legalizeDynamicValues(
         return kindChain(instr, instr.value, instr.result!, (kind, result) => [text(TYPEOF_NAME[kind], result)]);
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
-        return dynamicObjectTag(builders, program, instr);
+        return dynamicObjectTag({ ...builders, stringOf }, program, instr);
       case "string.const":
         return typeofs.consumed.has(instr.result!) ? [] : [instr];
       case "dyn.undefined":
@@ -301,6 +316,7 @@ export function legalizeDynamicValues(
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
+        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
         if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);

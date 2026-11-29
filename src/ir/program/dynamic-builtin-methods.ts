@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 G1, #7561) The realm's built-in methods the dispatcher cannot call, answered where a call may reach one: in
- * OrdinaryToPrimitive (`ordinary-to-primitive.ts`) and in P1's method call (`dynamic-prototype-methods.ts`). Each is a
+ * OrdinaryToPrimitive (`ordinary-to-primitive.ts`), in P1's method call (`dynamic-prototype-methods.ts`) and in the
+ * folded object tag (`dynamic-object-tag-call.ts`). Each is a
  * {@link BuiltinMethodTest} on the method the call read: by identity with the realm's function object (an
  * Object.prototype method, Error.prototype.toString), or for the wrappers' `valueOf` and `toString` (§22.1.3.35 /
  * §22.1.3.29, §21.1.3.7 / §21.1.3.6, §20.3.3.3 / §20.3.3.2) through the realm: `js.object.wrapper-data` answers
@@ -11,11 +12,25 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { ERROR_TO_STRING_ID, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE, isArrayIndexKey } from "./builtin-prototype-keys.js";
+import {
+  ERROR_TO_STRING_ID,
+  WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
+  objectPrototypeMethodId,
+  wrapperMethodId,
+} from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-import { IS_OBJECT, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  MEMBER_ACCESS_ARM,
+  holdsFamily,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
+import { toObjectOf } from "./dynamic-object-constructors.js";
+import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 
 /** A built-in method a call may reach: whether the method read is it (`instrs` into `cond`), and its answer. */
@@ -48,6 +63,14 @@ export function identityTest(
     answer,
   };
 }
+
+/**
+ * The kinds the `this` of a built-in's call may hold: any for a `detached` call (the built-in caller's); else never
+ * `undefined` or `null`, since the [[Get]] that read the callee of a method call threw for them and ToPrimitive
+ * converts an object.
+ */
+export const receiverKinds = (b: ChainBuilders, receiver: IrValueId, detached: boolean): readonly CarrierKind[] =>
+  b.kinds.kindsOf(receiver).filter((kind) => detached || MEMBER_ACCESS_ARM[kind] !== "type-error");
 
 /**
  * The wrappers' method `name` called on `receiver` through `method`, read under that name (read under another name it
@@ -97,11 +120,11 @@ function wrapperMethodTest(
 
 /**
  * (§20.5.3.4) Error.prototype.toString of `receiver`: the realm's for an object; a TypeError for a primitive, which
- * reaches it only where a program can write it to a wrapper prototype (`wrappers`).
+ * reaches it only where a program can write it to a wrapper prototype or (#7557) call it with any `this` (`primitives`).
  */
-function errorToString(b: ChainBuilders, instr: IrInstr, receiver: IrValueId, wrappers: boolean): Arm {
+function errorToString(b: ChainBuilders, instr: IrInstr, receiver: IrValueId, primitives: boolean): Arm {
   const object: Arm = (r) => [realmCall("js.object.error-to-string", [receiver], r)];
-  if (!wrappers) return object;
+  if (!primitives) return object;
   return (r) =>
     b.kindChain(
       instr,
@@ -120,61 +143,130 @@ function errorToString(b: ChainBuilders, instr: IrInstr, receiver: IrValueId, wr
     );
 }
 
+/** §20.1.3.6 Object.prototype.toString's answer: the tag of `receiver`. */
+export const tagAnswer =
+  (b: ChainBuilders, program: LegalizationProgram, instr: IrInstr, receiver: IrValueId): Arm =>
+  (r) => {
+    const tag = b.fresh();
+    return [...objectTagOf(b, program, instr, receiver, tag), carried(tag, r)];
+  };
+
 /**
- * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
- * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
- * may be a wrapper. The one list OrdinaryToPrimitive and P1's call share.
+ * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of
+ * `receiver`, the Object constructor's own (`toObjectOf`): its TypeError for `undefined` and `null`, which only a
+ * `detached` call's `this` can be ({@link receiverKinds}), a primitive's wrapper where the realm holds its prototype,
+ * else the run-time abort) called on `receiver` through `method`.
  */
-export function conversionMethodTests(
+function objectPrototypeMethodTest(
   b: BuiltinMethodBuilders,
   instr: IrInstr,
   program: LegalizationProgram,
-  name: string,
+  name: "valueOf" | "toString",
   method: IrValueId,
   receiver: IrValueId,
-  radix?: RadixArgument,
-): (() => BuiltinMethodTest)[] {
-  const wrappers = program.objects.wrappers.size > 0;
+  detached: boolean,
+): BuiltinMethodTest {
+  const answer: Arm =
+    name === "toString"
+      ? tagAnswer(b, program, instr, receiver)
+      : (r) =>
+          b.kindChain(
+            instr,
+            receiver,
+            r,
+            (kind, s) => {
+              if (MEMBER_ACCESS_ARM[kind] === "type-error")
+                return typeErrorThen(
+                  { ...b, carrier: CARRIER },
+                  "Cannot convert undefined or null to object",
+                  b.intrinsic(instr, "js.value.undefined", [], s),
+                );
+              const object = toObjectOf(b, receiver, kind, s);
+              return object && (object.wrapper === undefined || program.objects.wrappers.has(object.wrapper))
+                ? object.instrs
+                : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
+            },
+            receiverKinds(b, receiver, detached),
+            CARRIER,
+          );
+  return identityTest(b, instr, objectPrototypeMethodId(name), method, answer);
+}
+
+/**
+ * A call of a conversion method read as `method`: its `this`, the argument Number.prototype.toString reads as its
+ * radix, and (#7557) whether `this` may be any value (`detached`: the built-in caller's).
+ */
+export interface ConversionCall {
+  readonly instr: IrInstr;
+  readonly method: IrValueId;
+  readonly receiver: IrValueId;
+  readonly radix?: RadixArgument;
+  readonly detached?: boolean;
+}
+/** A conversion method the realm holds: the catalog ids of its function objects, and its test at a call. */
+export interface ConversionMethod {
+  readonly ids: readonly string[];
+  readonly test: (b: BuiltinMethodBuilders, call: ConversionCall) => BuiltinMethodTest;
+}
+
+/**
+ * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
+ * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
+ * may be a wrapper, (#7574) Object.prototype's where the program can obtain the root. The one list OrdinaryToPrimitive,
+ * P1's call, the object tag and (#7557) the built-in caller share.
+ */
+export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
+  if (name !== "valueOf" && name !== "toString") return [];
+  const wrappers = [...program.objects.wrappers];
   return [
     ...(name === "toString" && holdsFamily(program, "error")
-      ? [() => identityTest(b, instr, ERROR_TO_STRING_ID, method, errorToString(b, instr, receiver, wrappers))]
+      ? [
+          {
+            ids: [ERROR_TO_STRING_ID],
+            test: (b: BuiltinMethodBuilders, { instr, method, receiver, detached }: ConversionCall) =>
+              identityTest(
+                b,
+                instr,
+                ERROR_TO_STRING_ID,
+                method,
+                errorToString(b, instr, receiver, detached === true || wrappers.length > 0),
+              ),
+          },
+        ]
       : []),
-    ...((name === "valueOf" || name === "toString") && wrappers
-      ? [() => wrapperMethodTest(b, instr, program, name, method, receiver, radix)]
+    ...(wrappers.length > 0
+      ? [
+          {
+            ids: wrappers.map((wrapper) => wrapperMethodId(wrapper, name)),
+            test: (b: BuiltinMethodBuilders, { instr, method, receiver, radix }: ConversionCall) =>
+              wrapperMethodTest(b, instr, program, name, method, receiver, radix),
+          },
+        ]
+      : []),
+    ...(holdsFamily(program, "object")
+      ? [
+          {
+            ids: [objectPrototypeMethodId(name)],
+            test: (b: BuiltinMethodBuilders, { instr, method, receiver, detached }: ConversionCall) =>
+              objectPrototypeMethodTest(b, instr, program, name, method, receiver, detached === true),
+          },
+        ]
       : []),
   ];
 }
 
-/** (#7486) The reason of `unlessStringObject`'s run-time abort. */
-const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
-
-/**
- * (#7561) #7350 B3b-1's interim abort: a String object's index properties are virtual and the realm lacks them (B3c),
- * so an own-property query of `object` with a key that may be an array index (`key`, when it is a constant) is the
- * run-time abort where `object` is a String object; `then` otherwise, and wherever no String object can exist.
- */
-export function unlessStringObject(
-  b: ChainBuilders,
-  instr: IrInstr,
+/** {@link conversionMethods}' tests at `call`. */
+export const conversionMethodTests = (
+  b: BuiltinMethodBuilders,
   program: LegalizationProgram,
-  object: IrValueId,
-  key: string | undefined,
-  then: Arm,
-): Arm {
-  if (!program.objects.wrappers.has("String") || (key !== undefined && !isArrayIndexKey(key))) return then;
-  // Only a non-empty string has index properties (String.prototype's is "").
-  return (r) => {
-    const [absent, data, string, characters, indexed] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-    return [
-      { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-      ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
-      b.intrinsic(instr, "js.value.is_string", [data], string),
-      b.intrinsic(instr, "js.value.to_boolean", [data], characters),
-      { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
-      b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
-    ];
-  };
-}
+  name: string,
+  call: ConversionCall,
+): (() => BuiltinMethodTest)[] =>
+  conversionMethods(program, name).map(
+    ({ test }) =>
+      () =>
+        test(b, call),
+  );
 
 /** The tests in turn, each answering where it holds, else `otherwise`; into the arm's result, of `resultType`. */
 export function builtinMethodChain(

@@ -29,6 +29,7 @@ import { ensureLateImport, flushLateImportShifts } from "../expressions/late-imp
 import { nativeGeneratorInfoForForOfSubject, tryCompileNativeGeneratorForOf } from "../generators-native.js";
 import {
   addIteratorImports,
+  compileInBlockScope,
   ensureI32Condition,
   ensureNativeStringHelpers,
   nativeStringType,
@@ -62,7 +63,7 @@ import { emitForInStaticUnroll } from "./for-in-static-unroll.js"; // (#4561)
 // closed SHAPE — it carries own properties in the #4008 bag, so it must enumerate
 // dynamically rather than unroll its declared (inherited, non-enumerable) members.
 import { forInReceiverIsDynamic } from "../builtin-instance-key-presence.js";
-import { blockLoop, restoreBlockScopedShadows, saveBlockScopedShadows, shiftLoopDepths } from "./shared.js";
+import { blockLoop, shiftLoopDepths } from "./shared.js";
 import {
   bodyHasMatchingCharRead,
   collectForInHeadClosureCaptures,
@@ -190,11 +191,9 @@ function forOfToObjectTypeError(ctx: CodegenContext, fctx: FunctionContext): Ins
  */
 function compileLoopBodyWithShadows(ctx: CodegenContext, fctx: FunctionContext, body: ts.Statement): void {
   if (ts.isBlock(body)) {
-    const savedScope = saveBlockScopedShadows(fctx, body);
-    for (const s of body.statements) {
-      compileStatement(ctx, fctx, s);
-    }
-    restoreBlockScopedShadows(fctx, savedScope);
+    compileInBlockScope(ctx, fctx, body, true, () => {
+      for (const s of body.statements) compileStatement(ctx, fctx, s);
+    });
   } else {
     compileStatement(ctx, fctx, body);
   }

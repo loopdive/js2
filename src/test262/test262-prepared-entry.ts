@@ -490,6 +490,8 @@ function present(
     analyzeMultiSource(graph, entryFile, undefined, {
       allowJs: options.allowJs,
       skipSemanticDiagnostics: options.skipSemanticDiagnostics,
+      // (#7667) On the native dynamic lane a JSDoc tag types nothing (`syntacticAnnotation`), for the checker too.
+      jsDocIsComment: profile.target === "standalone",
       ...(options.platform ? { platform: options.platform } : {}),
     });
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.

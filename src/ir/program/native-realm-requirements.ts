@@ -1,15 +1,25 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
   GLOBAL_OBJECT_ID,
+  HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
-  NATIVE_OBJECT_PROTOTYPE_METHODS,
+  NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
+  NATIVE_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   modelledRow,
+  realmMethodId,
   type NativeRealmIntrinsic,
 } from "../../runtime/contracts/native-realm-catalog.js";
-import { ERROR_TO_STRING_ID, IS_ARRAY_ID } from "./builtin-prototype-keys.js";
+import {
+  ERROR_TO_STRING_ID,
+  FUNCTION_PROTOTYPE_ID,
+  IS_ARRAY_ID,
+  OBJECT_PROTOTYPE_ID,
+  objectPrototypeMethodId,
+  objectStaticId,
+} from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
@@ -125,19 +135,26 @@ const intrinsicOf = (use: Use): string | undefined =>
   use.feature === "js.object.intrinsic" && use.selector !== undefined
     ? NATIVE_VALUE_INTRINSICS[use.selector]
     : undefined;
-const METHOD_IDS = NATIVE_VALUE_INTRINSICS.slice(0, NATIVE_OBJECT_PROTOTYPE_METHODS.length);
-/** (#7354 P1) A use that reads a native Object.prototype method: the [[Get]] of its name, or the method itself. */
-const readsPrototypeMethod = (use: Use): boolean =>
-  METHOD_IDS.includes(intrinsicOf(use) ?? "") ||
-  (use.feature === "js.object.get" &&
-    (NATIVE_OBJECT_PROTOTYPE_METHODS as readonly (string | undefined)[]).includes(use.constantKey));
-/** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
+/** (#7354 P1, #7557) Each prototype's methods held by name (`NATIVE_PROTOTYPE_METHODS`): their names and catalog ids. */
+const PROTOTYPE_METHODS = Object.entries(NATIVE_PROTOTYPE_METHODS).map(([parent, names]) => ({
+  names: names as readonly string[],
+  ids: names.map((name) => realmMethodId(parent, name)),
+}));
+/**
+ * (#7354 P1, #7557) The prototype methods the realm holds: a prototype's all where some use names one of them, by a
+ * constant key or as the method itself, since no other read can reach one.
+ */
+const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
+  PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
+    uses.some((use) => ids.includes(intrinsicOf(use) ?? "") || names.includes(use.constantKey ?? "")) ? ids : [],
+  );
 /**
  * (#7350 B3e) Whether the program raises a RangeError (`js.object.create-range-error`): only then does the realm
  * reserve its constructor and, where the Error family is held, pin %RangeError%.
  */
 export const raisesRangeError = (uses: readonly Use[]): boolean =>
   uses.some((use) => use.feature === "js.object.create-range-error");
+/** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
 const CHAIN_FEATURES: ReadonlySet<string> = new Set(["js.object.get", "js.object.set", "js.object.has"]);
 const readsRestrictedFunctionKey = (use: Use): boolean =>
@@ -198,11 +215,18 @@ const ARRAY_PROTOTYPE: PinnedPrototype = {
   creates: (use) => use.feature === "js.object.create-array",
   always: [],
 };
+/** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
+const OBJECT_PROTOTYPE: PinnedPrototype = {
+  name: "Object",
+  creates: (use) => intrinsicOf(use) === "%Object%",
+  always: [],
+};
 /**
  * (#7350 condition 2) The members a realm holds of the prototypes `prototypes`: each prototype the IR reads or creates
  * an object of, with its constructor, the methods it always holds, and the methods whose name a use spells as a
  * constant key, or every method where a use's key may be computed. A member not held is then one no key of the
- * program reaches.
+ * program reaches. (#7580) A constructor's own function members (the statics a realm models) are held where a
+ * constant key names them: the constructor is an identity row, so a computed key that misses it aborts in the kernel.
  */
 const pinnedMembers =
   (prototypes: readonly PinnedPrototype[]) =>
@@ -210,20 +234,19 @@ const pinnedMembers =
     const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
     const every = uses.some((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
     return prototypes.flatMap(({ name, creates, always }) => {
-      const prototype = `%${name}.prototype%`;
+      const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
       if (!uses.some(creates) && !named.has(prototype)) return [];
-      const methods = NATIVE_REALM_CATALOG.intrinsics
-        .find(({ id }) => id === prototype)!
-        .properties.flatMap((property) => {
+      const methods = (id: string, computed: boolean) =>
+        modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!).properties.flatMap((property) => {
           const key = property.key.value;
           return property.kind === "data" &&
             property.value.kind === "intrinsic" &&
             key !== "constructor" &&
-            (every || keys.has(key) || always.includes(key))
+            (computed || keys.has(key) || always.includes(key))
             ? [property.value.id]
             : [];
         });
-      return [`%${name}%`, prototype, ...methods];
+      return [ctor, prototype, ...methods(ctor, false), ...methods(prototype, every)];
     });
   };
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
@@ -258,6 +281,26 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: pinnedMembers([ARRAY_PROTOTYPE]),
     throws: ["%RangeError%"],
   },
+  // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
+  // pinned.
+  {
+    members: [
+      "%Object%",
+      OBJECT_PROTOTYPE_ID,
+      ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map(objectPrototypeMethodId),
+      ...HELD_OBJECT_STATICS.map(objectStaticId),
+    ],
+    contracts: new Set(),
+    base: ["%Object%", OBJECT_PROTOTYPE_ID],
+    pinned: pinnedMembers([OBJECT_PROTOTYPE]),
+  },
+  // (#7557) The Function family: `Function`, read itself or through `Function.prototype` (the realm's bootstrap
+  // function, seeded with its `constructor`). Function.prototype's methods are held by name (`heldPrototypeMethods`).
+  {
+    members: ["%Function%", FUNCTION_PROTOTYPE_ID],
+    contracts: new Set(),
+    base: ["%Function%"],
+  },
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each
@@ -285,13 +328,19 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
 /**
  * (#7354 G1) The catalog rows of the realm `description` holds: those of every realm and those its held values bring,
  * (#7350 B3b-0) each as far as a realm models it (`modelledRow`); (#7561) a family row without the properties whose
- * value the realm does not hold, which no key of the program reaches (`pinnedMembers`).
+ * value the realm does not hold, which no key of the program reaches (`pinnedMembers`). (#7580) A callable row of
+ * every realm is a function value only where the realm holds it (`intrinsics`, as P1's methods and `Object`'s statics).
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const held = description.catalog.intrinsics.flatMap((row) =>
     row.heldWith === undefined || description.intrinsics.includes(row.heldWith) ? [modelledRow(row)] : [],
   );
-  const ids = new Set(held.map(({ id }) => id));
+  const values = new Set([...description.catalog.bootstrap, ...description.intrinsics]);
+  const ids = new Set(
+    held.flatMap(({ id, heldWith, callable }) =>
+      callable !== undefined && heldWith === undefined && !values.has(id) ? [] : [id],
+    ),
+  );
   return held.map((row) => {
     const properties = row.properties.filter(
       (property) => property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id),
@@ -316,8 +365,7 @@ function calculate(
     !!source &&
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = numberUses(access);
-  const families = heldFamilies(access.uses, program);
-  const methods = access.uses.some(readsPrototypeMethod);
+  const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
   if (!selectedSource && !access.uses.length && !numbers.length) return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
@@ -328,7 +376,7 @@ function calculate(
     sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
     sourceAllocationOccurrences: source?.allocations.map((row) => row.occurrence) ?? [],
     objectUses: access.uses,
-    intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => (methods && METHOD_IDS.includes(id)) || families.has(id)),
+    intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     numberUses: numbers,
     unavailable: [

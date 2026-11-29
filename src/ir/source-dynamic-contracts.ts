@@ -50,7 +50,7 @@ import {
   pristineBuiltinGlobal,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
-import type { LegalizationProgram } from "./program/dynamic-value-kinds.js";
+import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
 import type { IrSourceId } from "../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
@@ -119,10 +119,8 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
 /**
  * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, the body can
  * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
- * whatever the checker infers for it. A JSDoc `@returns` adds no arm: where the checker reads it, it is the
- * returned value's contextual type, so a value that may be dynamic meets the implicit-flow rule at the `return`
- * (or, under #7354 H, makes the result dynamic, which from-ast refuses against the tag); where the checker does
- * not attach it to the declaration, the result is typed from the body.
+ * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
+ * from the body.
  */
 function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carries): boolean {
   return (
@@ -158,8 +156,8 @@ function dynamicLane(policy: SourcePolicy, declaration: ts.FunctionDeclaration |
 
 /**
  * The dynamic (or host Promise) contract of a parameter, if its lane admits one; natively also an unannotated one.
- * (#7354 W2) Only a syntactic annotation types a parameter natively (`syntacticAnnotation`): under a JSDoc `@param`
- * it holds the dynamic value whatever the checker reads from the tag. Provenance asks it of a parameter read.
+ * (#7354 W2) Only a syntactic annotation types a parameter natively (`syntacticAnnotation`); a JSDoc `@param` is a
+ * comment (#7667). Provenance asks it of a parameter read.
  */
 function sourceDynamicParameter(
   checker: ts.TypeChecker,
@@ -351,6 +349,11 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7354 C2) {@link ProgramDynamicContracts.codeStrictness} of a function expression. */
     readonly closureCodeStrictness?: CodeStrictness;
     /**
+     * (#7557) Where closures are function objects and a call through a value may reach a built-in
+     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller.
+     */
+    readonly realmBuiltinCaller?: () => boolean;
+    /**
      * (#7471) The helper a `delete` of a member calls: its enclosing code's strictness, the rule a dynamic PutValue's
      * failure follows (unknown code is strict, as there).
      */
@@ -428,11 +431,18 @@ export function programDynamicContracts(
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
   const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, startupSources) : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
-  const objects = programObjects(
+  const globals: RealmGlobals = {
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+  };
+  const source = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
-    pristineBuiltinGlobal(checker, sourceFiles),
+    globals,
   );
+  // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
+  const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
+  const objects = builtinCaller ? { ...source, functions: true } : source;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
@@ -447,7 +457,7 @@ export function programDynamicContracts(
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
-    pristineBuiltinGlobal(checker, sourceFiles),
+    globals.isPristineGlobal,
     nativeDynamicLane(policy),
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
@@ -471,9 +481,10 @@ export function programDynamicContracts(
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
-          isPristineBuiltinGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-          foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+          isPristineBuiltinGlobal: globals.isPristineGlobal,
+          foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
+          realmBuiltinCaller: () => builtinCaller,
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
           dynamicForInPlan: () => FOR_IN_PLAN,
@@ -502,6 +513,7 @@ export function programDynamicContracts(
         functions,
         provenance.carries,
         sourceFiles,
+        globals,
         allocations,
         {
           objects,
@@ -619,32 +631,38 @@ function passedOn(node: ts.Expression): boolean {
 }
 
 /**
+ * (#7354 F2, P1) `value` is an argument of the dispatcher's call, which takes every argument as a carrier whatever the
+ * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
+ * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
+ * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
+ * property of the object the call receives.
+ */
+function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
+  let argument = value;
+  while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
+  const callee = call.expression;
+  return (
+    (carries(callee) && sourceFunctionCallee(checker, call) === undefined) ||
+    ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
+  );
+}
+
+/**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
- * binding that may hold it, or (#7354 W2) the initializer of such a binding, an argument for a parameter whose
- * contract is dynamic, a value returned from a function whose result is. The checker reads the type of the last
- * three from a JSDoc tag, which is a comment (`syntacticAnnotation`); a syntactically annotated binding, parameter
- * or result never holds the dynamic value, so the flow into it stays checked.
+ * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
+ * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
+ * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
+ * function's returned value have no contextual type, since no JSDoc tag is parsed on this lane.
  */
 function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: SourcePolicy, carries: Carries) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
-  if (ts.isVariableDeclaration(parent))
-    return parent.initializer === value && ts.isIdentifier(parent.name) && carries(parent.name);
-  if (ts.isReturnStatement(parent)) {
-    const owner = ts.findAncestor(parent, ts.isFunctionLike);
-    return (
-      owner !== undefined &&
-      ts.isFunctionDeclaration(owner) &&
-      sourceDynamicResult(checker, policy, owner, carries)?.kind === "dynamic"
-    );
-  }
+  if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
-  // (#7354 F2, P1) A method call on a dynamic receiver is the [[Get]], then the dispatcher's call, which takes every
-  // argument as a carrier whatever the lib types the method (`o.hasOwnProperty(k)`'s `PropertyKey`).
   const access = parent.expression;
-  if ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && carries(access.expression))
-    return true;
   if (ts.isPropertyAccessExpression(access) && primitiveTrimCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
@@ -672,6 +690,7 @@ function legalizeSourceDynamicValues(
   functions: readonly IrFunction[],
   carries: Carries,
   sourceFiles: readonly ts.SourceFile[],
+  globals: RealmGlobals,
   allocations: AllocSiteRegistry,
   program: LegalizationProgram,
   owners: RefusalOwners,
@@ -709,18 +728,7 @@ function legalizeSourceDynamicValues(
   );
   if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index]))
-    refuseImplicitDynamicFlows(
-      checker,
-      policy,
-      roots,
-      carries,
-      owners.aborted,
-      {
-        isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-        foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
-      },
-      converts,
-    );
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts);
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
 }

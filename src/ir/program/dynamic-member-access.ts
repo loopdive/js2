@@ -17,11 +17,14 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
+  functionPrototypeHolds,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   functionOwnKeyGap,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
+  OBJECT_FAMILY_ROOT_KEYS,
+  OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
@@ -59,6 +62,10 @@ export interface MemberAccessBuilders extends RealmErrorBuilders {
   readonly stringOf: Conversion;
   readonly toNumber: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
+  /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
+  readonly root: boolean;
+  /** (#7557) The program can obtain `Function.prototype` (it holds the Function family). */
+  readonly functionPrototype: boolean;
   readonly branch: (
     cond: IrValueId,
     then: (result: IrValueId) => IrInstr[],
@@ -173,11 +180,18 @@ function constantKey(
   return { name, prelude: [b.text(name, text), carried(text, key)], key };
 }
 
-/** (#7561) The realm prototype a primitive of `kind` reads through, where the program can obtain it. */
+/** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
 function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
   return wrapper !== undefined && b.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
 }
+
+/**
+ * The realm object a primitive of `kind` reads and writes through: its wrapper prototype ({@link heldPrototype}), else
+ * (#7574) the root where the program can obtain it (a key outside the wrapper prototype is the root's).
+ */
+const primitiveBase = (b: MemberAccessBuilders, kind: CarrierKind): string | undefined =>
+  heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
 /**
  * (#7561) The realm holds a wrapper constructor's (#7352) or Array's `prototype` only where the program reads it
@@ -231,8 +245,8 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
         return access.object(r, abort, throwTypeError);
       case "function":
         return access.function(r, throwTypeError);
-      // Only this arm assumes the built-in prototypes are the specification's (the object arm is the realm's own
-      // [[Get]] / [[Set]]): no Prepared program can obtain one to change it (M1, C1; the premise test pins it).
+      // Only this arm assumes a built-in prototype the program cannot obtain is the specification's (the object arm is
+      // the realm's own [[Get]] / [[Set]]); one it can obtain, it reads through (`primitiveBase`).
       case "primitive":
         return access.primitive(kind, r, throwTypeError);
     }
@@ -267,11 +281,15 @@ export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, re
 
 /** The read of the constant key `name`. */
 function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, result: IrValueId): IrInstr[] {
-  // (#7561) A wrapper constructor's (#7352) or Array's `prototype` is read only and non-configurable: the realm's
-  // prototype object.
+  // (#7561) A wrapper constructor's, (#7352) Array's, (#7574) Object's or (#7557) Function's `prototype` is read only
+  // and non-configurable: the realm's prototype object.
   const ctor = realmConstructorOf(instr.recv, b.definitions);
-  if (name === "prototype" && (ctor?.family === "array" || (ctor?.family === "wrapper" && b.wrappers.has(ctor.name))))
-    return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
+  const heldFamilyPrototype =
+    ctor?.family === "array" ||
+    ctor?.family === "object" ||
+    ctor?.family === "function" ||
+    (ctor?.family === "wrapper" && b.wrappers.has(ctor.name));
+  if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
   // (#7354 P1) A method the realm's Object.prototype holds: an object's or a function's read finds it through the
   // realm's [[Get]]; a primitive's wrapper prototype lacks it, and no program can change one (M1), so its read answers
   // Object.prototype's own. The value is a function object, so the function kind must be admitted.
@@ -282,10 +300,11 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     gap(`member read '${name}' (V8's own error property) where a value may be an error`);
   // (#7354 C2) [[Get]] on the chain from `base`: a key Object.prototype holds is found by `js.object.has` only on the
   // object's own or source-built chain, which [[Get]] answers exactly; a miss means the answer is Object.prototype's,
-  // which the realm lacks ((#7354 P1) but for the methods it holds, which [[Get]] finds there).
+  // which the realm lacks ((#7354 P1) but for the methods it holds, which [[Get]] finds there, and (#7574) the keys the
+  // root holds where the program can obtain it, which the pin rule holds for every constant key that names one).
   const objectRead = (base: IrValueId, kind: CarrierKind, r: IrValueId, abort: Abort): IrInstr[] => {
     const get = (s: IrValueId) => [realmCall("js.object.get", [base, instr.key, instr.recv], s)];
-    if (!BUILTIN_REACHABLE_KEYS.object.has(name)) return get(r);
+    if (!BUILTIN_REACHABLE_KEYS.object.has(name) || (b.root && OBJECT_FAMILY_ROOT_KEYS.has(name))) return get(r);
     const found = b.fresh();
     const absent = (s: IrValueId) =>
       abort(`member read '${name}' of ${article(kind)} without it: Object.prototype's own, which the realm lacks`, s);
@@ -307,7 +326,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       if (kind === "function")
         return (
           functionOwnKeyGap(name) ??
-          (BUILTIN_REACHABLE_KEYS.function.has(name) ? "Function.prototype's properties" : undefined)
+          (BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
+            ? "Function.prototype's properties"
+            : undefined)
         );
       if (MEMBER_ACCESS_ARM[kind] !== "primitive") return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
@@ -327,7 +348,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     function: (r) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], r)],
     // (#7561) [[Get]] on the held prototype, with the primitive as receiver.
     primitive: (kind, r) => {
-      const prototype = heldPrototype(b, kind);
+      const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return inherited(r);
       const base = b.fresh();
       return [
@@ -412,7 +433,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
     primitive: (kind, r, throwTypeError) => {
       const absent = (s: IrValueId) =>
         instr.sloppy === true ? [unread(s)] : throwTypeError(`Cannot create property '${name}' on ${kind}`, s);
-      const prototype = heldPrototype(b, kind);
+      const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
       // (#7561) A key on the held prototype's chain may be a setter or read only (#7350 B3b-2): the run-time abort.
       const [base, found] = [b.fresh(), b.fresh()];

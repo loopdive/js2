@@ -30,7 +30,6 @@ import { allocLocal, getLocalType } from "./context/locals.js";
 import { attachSourcePos, getSourcePos } from "./context/source-pos.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { compileExpression, registerCompileStatement } from "./shared.js";
-import { collectBlockScopedNames, discardBlockScopedShadows, saveBlockScopedShadows } from "./statements/shared.js";
 import { resetCompletionValueForStatement, sinkExpressionStatementValue } from "./statements/eval-completion-value.js";
 import { compileWithStatement } from "./with-scope.js";
 import { expressionRunsUserCode, looseEqualityCoercesAnOperand } from "./module-init-collection.js"; // (#4433) bare `typeof f();` · (#5270 R3-F1) loose-eq guard
@@ -59,7 +58,7 @@ import {
 } from "./statements/nested-declarations.js";
 import { compileVariableStatement } from "./statements/variables.js";
 // (#5271 step 2.3) block-entry pre-allocation of the block's own lexical slots.
-import { preallocateBlockScopedSlots } from "./index.js";
+import { compileInBlockScope } from "./index.js";
 import { emitLocalTdzInit } from "./statements/tdz.js";
 import { definedFuncAt } from "./func-space.js"; // (#1916 S2) positional-read chokepoint
 import { coerceType } from "./type-coercion.js";
@@ -559,20 +558,11 @@ function compileStatementInner(ctx: CodegenContext, fctx: FunctionContext, stmt:
     // `if (isZonedDateTime(e)) { const n = … }` arm poisoned the outer
     // `const n = calendarOf(e)`, so the calendar id read back as `null` and the
     // `%calendarImpl%` lookup that followed dereferenced a null pointer.
-    // `discardBlockScopedShadows` drops the block's own new names and then
-    // restores any genuine outer shadows — the CaseBlock path has used exactly
-    // this for the same reason.
-    const blockNames = collectBlockScopedNames(stmt);
-    const savedLocals = saveBlockScopedShadows(fctx, stmt); // (#6994) own pre-hoist slots are not outer
-    // (#5271 step 2.3) The block's declarative environment exists before its
-    // first statement runs (§13.2.14), so its own `let`/`const` slots must too —
-    // otherwise a closure built earlier in the block captures the outer (or
-    // same-spelled module-global) binding instead of the block's.
-    preallocateBlockScopedSlots(ctx, fctx, stmt.statements);
-    for (const s of stmt.statements) {
-      compileStatement(ctx, fctx, s);
-    }
-    discardBlockScopedShadows(fctx, blockNames, savedLocals);
+    // `compileInBlockScope` drops the block's own new names and then restores
+    // any genuine outer shadows — the CaseBlock path does exactly this too.
+    compileInBlockScope(ctx, fctx, stmt, false, () => {
+      for (const s of stmt.statements) compileStatement(ctx, fctx, s);
+    });
     return;
   }
 
