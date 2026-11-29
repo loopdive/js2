@@ -156,8 +156,8 @@ function dynamicLane(policy: SourcePolicy, declaration: ts.FunctionDeclaration |
 
 /**
  * The dynamic (or host Promise) contract of a parameter, if its lane admits one; natively also an unannotated one.
- * (#7354 W2) Only a syntactic annotation types a parameter natively (`syntacticAnnotation`): under a JSDoc `@param`
- * it holds the dynamic value whatever the checker reads from the tag. Provenance asks it of a parameter read.
+ * (#7354 W2) Only a syntactic annotation types a parameter natively (`syntacticAnnotation`); a JSDoc `@param` is a
+ * comment (#7667). Provenance asks it of a parameter read.
  */
 function sourceDynamicParameter(
   checker: ts.TypeChecker,

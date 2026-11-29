@@ -1118,16 +1118,6 @@ export interface MultiTypedAST {
   syntacticDiagnostics: readonly ts.Diagnostic[];
 }
 
-/** The options a program source is parsed with: {@link AnalyzeOptions.jsDocIsComment} leaves its JSDoc unparsed. */
-function sourceParseOptions(
-  base: ts.ScriptTarget | ts.CreateSourceFileOptions,
-  analyzeOptions: AnalyzeOptions | undefined,
-): ts.ScriptTarget | ts.CreateSourceFileOptions {
-  if (!analyzeOptions?.jsDocIsComment) return base;
-  const options = typeof base === "object" ? base : { languageVersion: base };
-  return { ...options, jsDocParsingMode: ts.JSDocParsingMode.ParseNone };
-}
-
 /**
  * Parse and type-check multiple TS source files.
  * In-memory CompilerHost — no filesystem needed.
@@ -1169,11 +1159,12 @@ export function analyzeMultiSource(
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
   const compilerHost: ts.CompilerHost = {
+    // createProgram forwards this into the options each source is parsed with.
+    ...(analyzeOptions?.jsDocIsComment ? { jsDocParsingMode: ts.JSDocParsingMode.ParseNone } : {}),
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        const parse = sourceParseOptions(languageVersion, analyzeOptions);
-        return ts.createSourceFile(name, userContent, parse, true, multiFileScriptKind(name));
+        return ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
