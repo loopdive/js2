@@ -9,19 +9,28 @@
  * (#7354 M1, C1) A built-in prototype is one a program can change only where it can obtain it: (#7561) a wrapper's
  * (`wrappers`), (#7352, #7574) Array's or the root through its family (`realmFamilies`). A receiver the front end
  * folds (a native `Object` static's call, the intercepted `Object.prototype.toString.call(v)`) reaches none.
+ *
+ * (#7580) A call `Object.m(…)` is answered by the folded built-in without reading `Object.m`. The invariant that
+ * makes this right is the kernel's, not this walk's: no run-time write reaches a static of `Object`, because the
+ * kernel aborts every define, and every [[Set]] or delete that would take effect, on `%Object%`
+ * (`NativeRealmIntrinsic.fixed`), whatever route obtained the object (an alias, the root's `constructor` under any
+ * key, a descriptor's `value`). The walk decides only precision: which statics a call through a value may be
+ * (`staticValues`), every held one where `Object` is handed on (`var O = Object`, `f(Object)`), else those a read
+ * names.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
-import { foldedRealmReceiver, nativeObjectStaticCall } from "./realm-static-call.js";
+import { nativeObjectStaticCall, realmReceiverRead, type RealmGlobals } from "./realm-static-call.js";
 import {
+  HELD_OBJECT_STATICS,
   STRING_TRIM_METHOD,
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
-  type RealmConstructor,
   type RealmFamily,
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
+import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isScriptThis } from "./this-binding.js";
 
@@ -34,7 +43,7 @@ import { isScriptThis } from "./this-binding.js";
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
   readsDeclarationValue: boolean,
-  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+  globals: RealmGlobals,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -42,17 +51,14 @@ export function programObjects(
   let globalObject = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
-  // (#7354 G1) The family of the realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it
-  // the same way, through `realmIntrinsicRead`): a member name, a label or a binding of the same spelling is no such
-  // read, nor a receiver the front end folds (`foldedRealmReceiver`), which reaches no object.
-  const constructorRead = (node: ts.Identifier): RealmConstructor | undefined => {
+  // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
+  // through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a label or a binding of the
+  // same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`), which reaches no object.
+  const constructorRead = (node: ts.Identifier) => {
     const ctor = realmConstructorId(node.text);
-    return ctor === undefined ||
-      isNonReferenceName(node) ||
-      !isPristineGlobal(node) ||
-      foldedRealmReceiver(node, isPristineGlobal)
-      ? undefined
-      : ctor;
+    if (ctor === undefined || isNonReferenceName(node) || !globals.isPristineGlobal(node)) return undefined;
+    const { folded, member } = realmReceiverRead(node, globals);
+    return folded ? undefined : { ctor, member };
   };
   // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
   const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
@@ -66,22 +72,27 @@ export function programObjects(
       return [WRAPPER_OF_PRIMITIVE.boolean];
     return Object.values(WRAPPER_OF_PRIMITIVE);
   };
+  // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
+  const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyAccessExpression(node) && node.name.text === STRING_TRIM_METHOD) {
       wrappers.add("String");
       realmFamilies.add("wrapper");
     }
-    const ctor = ts.isIdentifier(node) ? constructorRead(node) : undefined;
+    const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
+    const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
     const access = node.parent;
     if (
       ctor?.family === "wrapper" &&
-      ((ts.isNewExpression(access) && access.expression === node) ||
-        (ts.isPropertyAccessExpression(access) && access.name.text === "prototype"))
+      ((ts.isNewExpression(access) && access.expression === node) || read?.member === "prototype")
     )
       wrappers.add(ctor.name);
-    if (ctor?.family === "object") objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
+    if (ctor?.family === "object") {
+      objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
+      if (read?.member !== undefined && HELD_OBJECT_STATICS.includes(read.member)) staticValues.add(read.member);
+    }
     present ||=
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
@@ -97,6 +108,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,
@@ -104,5 +116,6 @@ export function programObjects(
     globalObject,
     realmFamilies,
     wrappers,
+    staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
   };
 }

@@ -45,6 +45,22 @@ export function familyProperties(
 }
 
 /**
+ * (#7580) Whether `row`, a function value the realm holds without a family, is the root's own property (P1's
+ * methods), which the kernel installs there; any other (`Object`'s statics) is held by its family's property lists.
+ */
+export const isRootMethod = (heldRows: readonly NativeRealmIntrinsic[], row: NativeRealmIntrinsic): boolean =>
+  row.heldWith === undefined &&
+  heldRows
+    .find(({ id }) => id === OBJECT_PROTOTYPE_ID)!
+    .properties.some(
+      (property) => property.kind === "data" && property.value.kind === "intrinsic" && property.value.id === row.id,
+    );
+
+/** (#7580) Whether the realm holds one of the properties the held row `row` fixes (`NativeRealmIntrinsic.fixed`). */
+export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
+  row.properties.some(({ key }) => key.kind === "string" && row.fixed?.includes(key.value));
+
+/**
  * The held families' ordinary objects, each after the object it links to (catalog order), and (#7574) the root's
  * properties whose value is a held family member, as the kernel's requirement fields: none where the realm holds no
  * family, so such a realm's requirements are what they were.

@@ -14,11 +14,11 @@
 // whose fold still answers node's value.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
-import { compile } from "../src/test262/test262-prepared-entry.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -528,16 +528,6 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["defineProperty(Boolean, …)", 'Object.defineProperty(Boolean, "k", {value: 1});', NOT_REACHABLE("Boolean.k")],
     ["Boolean.prototype = v", "Boolean.prototype = 1;", NOT_REACHABLE("Boolean.prototype")],
     ["Object.keys = f", `Object.keys = ${F}; var out = Object.keys({});`, NOT_REACHABLE("Object.keys")],
-    [
-      "Object.defineProperty = f",
-      `Object.defineProperty = ${F}; var out = Object.defineProperty({}, "a", {});`,
-      NOT_REACHABLE("Object.defineProperty"),
-    ],
-    [
-      "defineProperty(Object, …)",
-      'Object.defineProperty(Object, "k", {value: 1});',
-      NOT_REACHABLE("Object.defineProperty"),
-    ],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
     ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
     ["Math.abs = f", `Math.abs = ${F}; var out = Math.abs(-1);`, 'identifier "Math" is not in scope'],
@@ -552,19 +542,29 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["Object", "var O = Object; O.k = 1;"],
   ])("an alias write of %s aborts", (_label, source) => abortsAtRunTime(source + CALLS, runnerOptions()), SLOW);
 
-  // The write sits in a function nothing calls, which becomes its abort body: the module's own call still does not
-  // fold, so the program refuses rather than answer with the native static.
+  // (#7580) `Object` holds `defineProperty` as a value, fixed: a write of it, and a new key on the identity row, abort.
+  it.each([
+    ["Object.defineProperty = f", `Object.defineProperty = ${F}; var out = Object.defineProperty({}, "a", {});`],
+    ["defineProperty(Object, …)", 'Object.defineProperty(Object, "k", {value: 1});'],
+  ])(
+    "%s aborts",
+    (_label, source) =>
+      abortsAtRunTime(source + CALLS, runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    SLOW,
+  );
+
+  // The write sits in a function nothing calls: the module's own call does not fold, (#7580) reads the static `Object`
+  // holds and answers as node.
   it(
-    "a write in an uncalled function stops the fold elsewhere",
-    async () => {
-      const source = `function patch() { Object.defineProperty = function (o) { return o; }; }
-var o = {}; var out = Object.defineProperty(o, "a", {value: 1}) === o;${CALLS}`;
-      const result = await compile(source, runnerOptions());
-      expect(result.success).toBe(false);
-      expect(result.errors.map((error) => error.message)).toContainEqual(
-        expect.stringContaining(NOT_REACHABLE("Object.defineProperty")),
-      );
-    },
+    "a write in an uncalled function leaves the call elsewhere its answer",
+    () =>
+      agreesWithNode(
+        `function patch() { Object.defineProperty = function (o) { return o; }; }
+var o = {}; var out = String(Object.defineProperty(o, "a", {value: 1}) === o) + o.a;${CALLS}`,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
     SLOW,
   );
 });

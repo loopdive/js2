@@ -169,6 +169,7 @@ export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_AR
  * realm's global object: an ordinary object whose own properties the realm does not know (`identityOnly`), so the
  * realm's kernel aborts every query of them, and (#7561) the wrapper kinds whose objects it can obtain (`new X(…)`,
  * `X.prototype`): only such a program can hold a wrapper or change a wrapper prototype.
+ * (#7580) The `Object` statics a value read may reach (`staticValues`).
  */
 export interface ProgramObjects {
   readonly present: boolean;
@@ -177,6 +178,7 @@ export interface ProgramObjects {
   readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
+  readonly staticValues: ReadonlySet<string>;
 }
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
@@ -201,6 +203,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
+  staticValues: new Set<string>(),
 });
 
 /**
