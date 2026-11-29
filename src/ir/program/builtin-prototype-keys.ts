@@ -285,6 +285,7 @@ export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_MET
  * ({@link VALUE_BUILTIN_NAMES}), so a rung and the walk cannot differ.
  */
 export const BUILTIN_RUNG_NAMES = Object.freeze({
+  call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   methods: NATIVE_OBJECT_PROTOTYPE_METHODS,
   trim: STRING_TRIM_METHOD,
   conversions: ["toString", "valueOf"],

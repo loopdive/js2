@@ -13,6 +13,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
   ERROR_TO_STRING_ID,
+  BUILTIN_RUNG_NAMES,
   FUNCTION_CALL_ID,
   FUNCTION_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_UNHELD_KEYS,
@@ -352,22 +353,27 @@ function unlessStringObject(
 }
 
 /**
- * (#7557) The built-in functions the program may hold that the realm's built-in caller answers and that have no
- * [[Construct]]: the methods held by name whose names the source spells, `Array.isArray`, the statics read as values,
- * `Function.prototype`, and the conversion methods of the families the program holds. `new` of one is IsConstructor's
- * TypeError (`dynamicConstruct`), never the caller's [[Call]].
+ * (#7557) The built-in functions a value of the program may be (the source reads the name as a value,
+ * `ProgramObjects.methodValues`) that the realm's built-in caller answers and that have no [[Construct]]: the methods
+ * held by name, `Array.isArray`, the statics, `Function.prototype`, and the conversion methods and `trim` of the
+ * families the program holds. `new` of one is IsConstructor's TypeError (`dynamicConstruct`), never the caller's
+ * [[Call]].
  */
 export function heldNonConstructors(program: LegalizationProgram): readonly string[] {
   const { objects } = program;
-  const conversions = ["toString", "valueOf"] as const;
+  const read = (name: string): boolean => objects.methodValues.has(name);
+  const conversions = BUILTIN_RUNG_NAMES.conversions.filter(read);
   return [
-    ...[...objects.prototypeMethodNames].map((name) => PROTOTYPE_METHOD_IDS.get(name)!),
-    ...(holdsFamily(program, "array") ? [IS_ARRAY_ID] : []),
+    ...[...objects.prototypeMethodNames].filter(read).map((name) => PROTOTYPE_METHOD_IDS.get(name)!),
+    ...(holdsFamily(program, "array") && read(BUILTIN_RUNG_NAMES.isArray) ? [IS_ARRAY_ID] : []),
     ...[...objects.staticValues].map(objectStaticId),
     ...(holdsFamily(program, "function") ? [FUNCTION_PROTOTYPE_ID] : []),
-    ...(holdsFamily(program, "error") ? [ERROR_TO_STRING_ID] : []),
+    ...(holdsFamily(program, "error") && read("toString") ? [ERROR_TO_STRING_ID] : []),
     ...(holdsFamily(program, "object") ? conversions.map(objectPrototypeMethodId) : []),
     ...[...objects.wrappers].flatMap((wrapper) => conversions.map((name) => wrapperMethodId(wrapper, name))),
+    ...(objects.wrappers.has("String") && read(BUILTIN_RUNG_NAMES.trim)
+      ? [wrapperMethodId("String", BUILTIN_RUNG_NAMES.trim)]
+      : []),
   ];
 }
 
