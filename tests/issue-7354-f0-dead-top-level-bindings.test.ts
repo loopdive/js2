@@ -163,7 +163,7 @@ const KEPT_THROW = "var x = -({ valueOf: function () { throw 1; } });";
 // Global-object reflection the pass cannot see; the Prepared path refuses each, or never answers.
 const REFLECTS = [
   ["a computed global key", `${DEAD} var k = "p" + "q"; var v = globalThis[k];`, 'identifier "globalThis"'],
-  ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`, 'identifier "Object"'],
+  ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`, 'identifier "globalThis"'],
 ] as const;
 // (#7609) Script-level `this` is the realm's sealed global object: enumerating it ends at the run-time abort.
 const REFLECT_ABORT = `${DEAD} var c = 0; for (var k in this) { c = c + 1; }`;

@@ -307,4 +307,13 @@ No pass lost, 41 gained; every head failure is the run-time abort. The last asse
 files (`S11.1.4_A2`, `property-cast-nan-infinity`, `length/S15.4.5.1_A1.2_T1`): all three fail (the first by the
 thrown Test262Error, the two others at the abort inside `assert.sameValue`'s message).
 
+**Rows red on main, in files this branch changes** (measured on main's own tree `ca1d5a7f93`; the pre-push hook runs
+every root test file a branch modifies, so they blocked the push). Each follows the compiler's node-checked behaviour:
+
+- `tests/issue-7354-f0-dead-top-level-bindings.test.ts`, "refuses Object.keys of the global object": the refusal names
+  `globalThis` since `Object` is a value (#7574).
+- `tests/issue-7354-m-refusals.test.ts`, "ends a read of Object.prototype's hasOwnProperty / isPrototypeOf /
+  propertyIsEnumerable off an object at the run-time abort": the realm's Object.prototype holds the three
+  (`nativeObjectPrototypeMethod`), so the read answers; they left the abort table for one agreement row.
+
 `src/ir/from-ast.ts`: main 17,044 → head 17,043 lines.
