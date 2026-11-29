@@ -191,6 +191,13 @@ export interface ProgramObjects {
    * value.
    */
   readonly methodValues: ReadonlySet<string>;
+  /**
+   * (#7671) How a program that does not hold the root can leave an object without the `toString` its realm chain is
+   * taken to end in: it deletes a property (a held built-in prototype's `toString`, whose objects carry their own
+   * tag), or calls the folded `Object.create`, whose object's chain may not end at the root.
+   */
+  readonly deletes: boolean;
+  readonly createsFromPrototype: boolean;
 }
 
 /**
@@ -229,6 +236,8 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
+  deletes: false,
+  createsFromPrototype: false,
 });
 
 /**
