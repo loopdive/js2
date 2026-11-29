@@ -5442,22 +5442,36 @@ function emitSharedRuntimeProviderExports(ctx: CodegenContext): void {
   }
 }
 
+/**
+ * (#7622) The context for one whole compile. Every compile builds the identity
+ * context, for exact declaration → function lookups. The Program ABI session it
+ * feeds is planned, sealed and published only for IR and for the
+ * `trackIrOutcomes` census that observes it.
+ */
+function createProgramCodegenContext(
+  mod: WasmModule,
+  checker: ts.TypeChecker,
+  options: CodegenOptions | undefined,
+  sourceFiles: readonly ts.SourceFile[],
+  inventoryOptions: BuildIrUnitInventoryOptions,
+): CodegenContext {
+  const identity = buildIrPlanningIdentityContext(buildIrUnitInventory(sourceFiles, inventoryOptions));
+  const session =
+    options?.experimentalIR || options?.trackIrOutcomes ? new ProgramAbiSession(identity.inventory, mod) : undefined;
+  return createCodegenContext(mod, checker, options, session, identity);
+}
+
 export function generateModule(
   ast: TypedAST,
   options?: CodegenOptions,
   inventoryOptions: BuildIrUnitInventoryOptions = {},
 ): GeneratedModule {
   const mod = createEmptyModule();
-  const irPlanningIdentityContext =
-    options?.experimentalIR || options?.trackIrOutcomes
-      ? buildIrPlanningIdentityContext(
-          buildIrUnitInventory([ast.sourceFile], { ...inventoryOptions, entrySource: ast.sourceFile }),
-        )
-      : undefined;
-  const programAbiSession = irPlanningIdentityContext
-    ? new ProgramAbiSession(irPlanningIdentityContext.inventory, mod)
-    : undefined;
-  const ctx = createCodegenContext(mod, ast.checker, options, programAbiSession, irPlanningIdentityContext);
+  const ctx = createProgramCodegenContext(mod, ast.checker, options, [ast.sourceFile], {
+    ...inventoryOptions,
+    entrySource: ast.sourceFile,
+  });
+  const { irPlanningIdentityContext } = ctx;
   ctx.callableSourceFiles = [ast.sourceFile];
   importStandaloneLinkErrorCtorCells(ctx); // (#6723 D4) before any defined global
   ctx.irBodyRouteAuditSession?.registerGenerator("single", "generateModule");
@@ -5884,15 +5898,15 @@ export function generateModule(
     }
     prepareIdentityPreservingStructuralParams(ctx, [ast.sourceFile]);
     collectDeclarations(ctx, ast.sourceFile);
-    // #3522 R3: exact fields that reference a later local class are collected
-    // provisionally as externref. Finalize their already-observed storage slot
-    // in place before class-shape planning snapshots the Program ABI layout.
-    finalizeForwardClassFieldLayouts(ctx, ast.sourceFile);
-    // #3522 R3: callable slots with exact references to a later local class
-    // must receive their final struct ABI before prepared IR planning decides
-    // which direct bodies will never run. The direct body compiler retains its
-    // idempotent re-resolution as a temporary hybrid assertion.
-    finalizeForwardClassCallableAbis(ctx, ast.sourceFile);
+    // #3522 R3: exact fields and callable slots that name a later local class
+    // are collected provisionally as externref. Finalize them in place before
+    // class-shape planning snapshots the Program ABI layout and prepared IR
+    // decides which direct bodies never run (the direct body compiler keeps its
+    // idempotent re-resolution as a hybrid assertion). (#7622) IR only.
+    if (ctx.irEnabled) {
+      finalizeForwardClassFieldLayouts(ctx, ast.sourceFile);
+      finalizeForwardClassCallableAbis(ctx, ast.sourceFile);
+    }
     // #2847: declaration collection has now materialized the initial struct
     // field table. Brand proven boolean i32 slots before compiling bodies so
     // direct/dynamic reads preserve JS boolean identity at their use sites.
@@ -9779,19 +9793,11 @@ function compileMultiPreparedProgramOverlays(
  */
 export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOptions): GeneratedCodegenModule {
   const mod = createEmptyModule();
-  const irPlanningIdentityContext =
-    options?.experimentalIR || options?.trackIrOutcomes
-      ? buildIrPlanningIdentityContext(
-          buildIrUnitInventory(multiAst.sourceFiles, {
-            entrySource: multiAst.entryFile,
-            checker: multiAst.checker,
-          }),
-        )
-      : undefined;
-  const programAbiSession = irPlanningIdentityContext
-    ? new ProgramAbiSession(irPlanningIdentityContext.inventory, mod)
-    : undefined;
-  const ctx = createCodegenContext(mod, multiAst.checker, options, programAbiSession, irPlanningIdentityContext);
+  const ctx = createProgramCodegenContext(mod, multiAst.checker, options, multiAst.sourceFiles, {
+    entrySource: multiAst.entryFile,
+    checker: multiAst.checker,
+  });
+  const { irPlanningIdentityContext } = ctx;
   ctx.callableSourceFiles = multiAst.sourceFiles;
   importStandaloneLinkErrorCtorCells(ctx); // (#6723 D4) before any defined global
   const irAuthority = makeIrPlanningAuthority(multiAst.checker, irPlanningIdentityContext, options?.experimentalIR);

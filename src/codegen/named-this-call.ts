@@ -259,7 +259,7 @@ function declarationOwnsHandle(
   declaration: ts.FunctionDeclaration,
   targetFuncIdx: FuncHandle,
 ): boolean {
-  const registry = ctx.programAbiSourceCallables;
+  const registry = ctx.irEnabled ? ctx.programAbiSourceCallables : undefined; // (#7622, #7650)
   const identity = registry?.identityContext;
   const unitId = identity?.unitIdByDeclaration.get(declaration);
   return (
