@@ -16,7 +16,7 @@ import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
-import type { RealmFamily } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_METHODS, type RealmFamily } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
@@ -196,11 +196,14 @@ export interface ProgramObjects {
 
 /**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
- * (`dynamic-builtin-call.ts`), so the caller exists: the source spells `call` (every `f.call(…)` reaches the realm's
- * `call` through the dispatcher), reads a built-in's name as a value, or names `Function`, whose prototype is callable.
+ * (`dynamic-builtin-call.ts`), so the caller exists: the source spells a Function.prototype method held by name (every
+ * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
+ * built-in's name as a value, or names `Function`, whose prototype is callable.
  */
 export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
-  objects.prototypeMethodNames.has("call") || objects.methodValues.size > 0 || objects.realmFamilies.has("function");
+  FUNCTION_PROTOTYPE_METHODS.some((name) => objects.prototypeMethodNames.has(name)) ||
+  objects.methodValues.size > 0 ||
+  objects.realmFamilies.has("function");
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {

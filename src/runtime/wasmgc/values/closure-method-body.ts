@@ -13,7 +13,12 @@ import {
 import { buildClosureMethodArgument, type ClosureArgumentConversion } from "./closure-argument-bodies.js";
 import { buildClosureResultBody, type ClosureResultConversion } from "./closure-result-bodies.js";
 import { buildInstallableClosureReceiver } from "./closure-receiver-bodies.js";
-import { buildBuiltinCallerCall, type BuiltinCallerArm } from "./builtin-caller-bodies.js";
+import {
+  buildArgumentVector,
+  buildBuiltinCallerCall,
+  type BuiltinCallerArm,
+  type BuiltinCallSite,
+} from "./builtin-caller-bodies.js";
 
 export interface NativeClosureMethodEntry extends ClosureInvocationArityEntry {
   /** Exact selected allocation carrier, including capture or builtin metadata identity. */
@@ -46,13 +51,6 @@ export interface ClosureInvocationFailure {
   readonly builtinCaller?: BuiltinCallerArm;
 }
 
-/** (#7557) The call a built-in callee is the caller's call of: its receiver and its argument locals. */
-export interface BuiltinCallSite {
-  readonly receiver: Instr[];
-  readonly argumentLocals: readonly number[];
-  readonly undefinedGlobal: number;
-}
-
 /**
  * The dispatch's last arm, for the callee in the externref local `callee`: a built-in (a closure-root callee) is the
  * run-time abort, or (#7557) at a `site`, the installed built-in caller's call; any other value is the TypeError.
@@ -73,14 +71,7 @@ export function buildClosureInvocationFailure(
   const root = buildClosureRootTest(callee, failure.builtinRootTypeIdx);
   if (!failure.builtinCaller || !site)
     return [...root, { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] }, ...typeError];
-  const call = buildBuiltinCallerCall(
-    failure.builtinCaller,
-    site.receiver,
-    callee,
-    site.argumentLocals,
-    site.undefinedGlobal,
-    [{ op: "unreachable" }],
-  );
+  const call = buildBuiltinCallerCall(failure.builtinCaller, site, callee, [{ op: "unreachable" }]);
   return [...root, { op: "if", blockType: { kind: "val", type: { kind: "externref" } }, then: call, else: typeError }];
 }
 
@@ -174,11 +165,18 @@ export function buildNativeClosureMethodDefinition(
     result: anyLocal + 5,
   };
   const omittedLocal = anyLocal + 6;
-  let dispatch = buildClosureInvocationFailure(failure, 1, {
-    receiver: [{ op: "local.get", index: 0 }],
-    argumentLocals: Array.from({ length: arity }, (_, index) => index + 2),
-    undefinedGlobal: state.undefinedGlobal,
-  });
+  let dispatch = buildClosureInvocationFailure(
+    failure,
+    1,
+    failure.builtinCaller && {
+      receiver: [{ op: "local.get", index: 0 }],
+      vector: buildArgumentVector(
+        failure.builtinCaller.vector,
+        Array.from({ length: arity }, (_, index): Instr[] => [{ op: "local.get", index: index + 2 }]),
+      ),
+      undefinedGlobal: state.undefinedGlobal,
+    },
+  );
   for (const entry of [...entries].reverse()) {
     const argumentLocals = entry.params.map((_, index) => (index < arity ? index + 2 : omittedLocal));
     const argumentsBody = entry.params.flatMap((type, index) =>
