@@ -20,8 +20,9 @@
 import type { WasmFunction } from "../../wasm/model/module-records.js";
 import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
 import { MATH_EXP, MATH_LOG } from "./exp-log.js";
+import { MATH_POW } from "./pow.js";
 import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
-import { F64_FROM_WORDS, F64_HIGH_WORD, F64_LOW_WORD } from "./words.js";
+import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
 
 interface MathLibrarySignature {
   /** Module function name; a `Math.<member>` body is named `Math_<member>`. */
@@ -50,25 +51,54 @@ export type MathLibraryFunction = MathSourceFunction | MathWasmFunction;
  */
 export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
   F64_HIGH_WORD,
-  F64_LOW_WORD,
   F64_FROM_WORDS,
+  F64_HIGH_PART,
+  F64_SIGNIFICAND,
+  F64_SCALE,
   MATH_EXP,
   MATH_LOG,
+  MATH_POW,
   ...LEGACY_CORE_FUNCTIONS,
   MATH_ROUND,
   MATH_SIGN,
   ...LEGACY_DERIVED_FUNCTIONS,
 ];
 
-/** The functions the given `Math` members need, callees included, in library order. */
-export function mathLibraryClosure(members: Iterable<string>): readonly MathLibraryFunction[] {
-  const roots = new Set([...members].map((member) => `Math_${member}`));
+const MEMBER_PREFIX = "Math_";
+
+/** The `Math` member a library function is the body of; undefined for a helper only library bodies call. */
+export function mathLibraryMember(fn: MathLibraryFunction): string | undefined {
+  return fn.name.startsWith(MEMBER_PREFIX) ? fn.name.slice(MEMBER_PREFIX.length) : undefined;
+}
+
+/** `roots` and everything they call. */
+export function withMathCallees(roots: readonly MathLibraryFunction[]): ReadonlySet<MathLibraryFunction> {
   const reached = new Set<MathLibraryFunction>();
   const reach = (fn: MathLibraryFunction): void => {
     if (reached.has(fn)) return;
     reached.add(fn);
     fn.callees.forEach(reach);
   };
-  MATH_LIBRARY.filter((fn) => roots.has(fn.name)).forEach(reach);
+  roots.forEach(reach);
+  return reached;
+}
+
+/** The functions the given `Math` members need, callees included, in library order. */
+export function mathLibraryClosure(members: Iterable<string>): readonly MathLibraryFunction[] {
+  const wanted = new Set<string | undefined>(members);
+  const reached = withMathCallees(MATH_LIBRARY.filter((fn) => wanted.has(mathLibraryMember(fn))));
   return MATH_LIBRARY.filter((fn) => reached.has(fn));
 }
+
+const LEGACY_FUNCTIONS: ReadonlySet<MathLibraryFunction> = new Set([
+  ...LEGACY_CORE_FUNCTIONS,
+  ...LEGACY_DERIVED_FUNCTIONS,
+]);
+
+/**
+ * The functions that agree with node on every input: written from the reference
+ * algorithms, and calling nothing that is still on a legacy formula.
+ */
+export const EXACT_MATH_LIBRARY: readonly MathLibraryFunction[] = MATH_LIBRARY.filter((fn) =>
+  [...withMathCallees([fn])].every((reached) => !LEGACY_FUNCTIONS.has(reached)),
+);

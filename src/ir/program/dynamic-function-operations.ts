@@ -9,6 +9,7 @@
  * object as the receiver.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
@@ -27,7 +28,8 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { functionChainAnswer } from "./dynamic-error-constructors.js";
+import { ERROR_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
@@ -198,7 +200,7 @@ export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
     const walk = (kind: CarrierKind, s: IrValueId): IrInstr[] =>
       isOrdinaryObject(kind)
         ? [realmCall("js.object.inherits", [value, prototype], s)]
-        : functionChainAnswer(b, instr, holdsFamily(b.program, "error"), prototype, (t) => [unread(t)], s, BOOLEAN);
+        : functionChainAnswer(b, instr, b.program, prototype, (t) => [unread(t)], s, BOOLEAN);
     const ordinary = (s: IrValueId): IrInstr[] => [
       ...getPrototype(b, target, prototype),
       ...prototypeObject.instrs,
@@ -223,4 +225,32 @@ export function dynamicInstanceOf(b: Builders, instr: InstanceOf): IrInstr[] {
       BOOLEAN,
     ),
   ];
+}
+
+/** (#7486) The reason of the walk's run-time abort. */
+const ERROR_WALK = "a function's [[Prototype]] walk for %Error%";
+
+/**
+ * The answer of a walk over a function's [[Prototype]] chain for `prototype` (OrdinaryHasInstance's step 6,
+ * isPrototypeOf's step 3): `no` (false), but (#7574) `true` where the program holds the Object family and `prototype`
+ * is the realm's root, which ends every function's chain, and where the program holds the Error family and
+ * `prototype` is `%Error%` the run-time abort, which ends the program before the arm's own (unread) answer (`dynamic-error-constructors.ts`).
+ */
+export function functionChainAnswer(
+  b: ChainBuilders,
+  instr: IrInstr,
+  program: LegalizationProgram,
+  prototype: IrValueId,
+  no: (r: IrValueId) => IrInstr[],
+  r: IrValueId,
+  resultType: IrType,
+): IrInstr[] {
+  const yes = (s: IrValueId): IrInstr[] => [booleanConst(true, s)];
+  const tests = [
+    ...(holdsFamily(program, "object") ? [() => identityTest(b, instr, OBJECT_PROTOTYPE_ID, prototype, yes)] : []),
+    ...(holdsFamily(program, "error")
+      ? [() => identityTest(b, instr, ERROR_ID, prototype, (s) => [...b.abort(instr, ERROR_WALK, b.fresh()), ...no(s)])]
+      : []),
+  ];
+  return builtinMethodChain(b, tests, no, resultType)(r);
 }

@@ -10,7 +10,7 @@ import {
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly entryTypeIdx: number;
@@ -40,19 +40,29 @@ const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objec
 /** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
 const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
   d.entries.some((entry) => entry.identityOnly) || holdsIdentityOnlyObject(d);
+/** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
+const abortWhereMarked = (objectTypeIdx: number, storage: readonly Instr[], flag: number): Instr[] => [
+  ...storage,
+  { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 4 },
+  n(flag),
+  { op: "i32.and" },
+  { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+];
+/**
+ * (#7580) The abort of a write about to take effect on a fixed bag (`BUILTIN_FIXED_FLAG`), which `storage` pushes: the
+ * IR answers its statics without reading them, so no define, [[Set]] or delete may change one, whatever route reached
+ * the object. Emitted only where the realm holds such an entry.
+ */
+export const abortWhereFixed = (
+  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objectTypeIdx">,
+  storage: readonly Instr[],
+): Instr[] =>
+  d.entries.some((entry) => entry.fixed) ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG) : [];
 /** The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`). */
-function abortIfIdentityOnly(
+const abortIfIdentityOnly = (
   d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx">,
   object: readonly Instr[],
-): Instr[] {
-  return [
-    ...object,
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
-    n(BUILTIN_IDENTITY_ONLY_FLAG),
-    { op: "i32.and" },
-    { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
-  ];
-}
+): Instr[] => abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG);
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
  * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
@@ -110,7 +120,8 @@ export function buildBuiltinFunctionHasOwn(d: BuiltinFunctionPropertyOperands): 
 }
 /**
  * Returns the logical target, never its implementation bag. (#7350 B3a) Where the realm holds an identity-only entry,
- * the key is first looked up among the target's own properties, so a define of a key such an entry misses aborts.
+ * the key is first looked up among the target's own properties, so a define of a key such an entry misses aborts;
+ * (#7580) any define on a fixed entry does.
  */
 export function buildBuiltinFunctionDefine(
   d: BuiltinFunctionPropertyOperands,
@@ -120,6 +131,7 @@ export function buildBuiltinFunctionDefine(
   return {
     locals: [],
     body: [
+      ...abortWhereFixed(d, bag(d)),
       ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as Instr] : []),
       get(0),
       call(d.bag),
@@ -258,6 +270,7 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
       { op: "i32.eqz" },
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
+      ...abortWhereFixed(d, bag(d)),
       ...nonnull(3),
       ...entryField(d, 3, 2),
       n(flags.tombstone),
@@ -342,6 +355,7 @@ export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands)
       { op: "i32.and" },
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
+      ...abortWhereFixed(d, bag(d)),
       ...nonnull(3),
       get(2),
       { op: "any.convert_extern" },

@@ -12,6 +12,9 @@ import { addFuncType } from "./registry/types.js";
 import { emitSelfHostedMathFunc } from "./stdlib-selfhost.js";
 import { mathLibraryClosure } from "../stdlib/math/index.js";
 
+/** The one codegen entry a module that owns its function space needs for a library source body. */
+export { lowerMathLibraryFunction } from "./stdlib-selfhost.js";
+
 // ─── Instruction shorthand helpers ──────────────────────────────────
 const f64c = (v: number): Instr => ({ op: "f64.const", value: v });
 const mul: Instr = { op: "f64.mul" };

@@ -169,6 +169,7 @@ export const isOrdinaryObject = (kind: CarrierKind): boolean => MEMBER_ACCESS_AR
  * realm's global object: an ordinary object whose own properties the realm does not know (`identityOnly`), so the
  * realm's kernel aborts every query of them, and (#7561) the wrapper kinds whose objects it can obtain (`new X(…)`,
  * `X.prototype`): only such a program can hold a wrapper or change a wrapper prototype.
+ * (#7580) The `Object` statics a value read may reach (`staticValues`).
  */
 export interface ProgramObjects {
   readonly present: boolean;
@@ -177,6 +178,7 @@ export interface ProgramObjects {
   readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
+  readonly staticValues: ReadonlySet<string>;
 }
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
@@ -201,6 +203,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
+  staticValues: new Set<string>(),
 });
 
 /**
@@ -214,8 +217,9 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 
 /**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
- * an error, (#7561) a wrapper or (#7352) an array, which are ordinary objects, and (F1) the function kind only where it
- * creates function values or (G1) may hold a built-in one (a realm constructor, an error's methods).
+ * an error, (#7561) a wrapper, (#7352) an array or (#7574) the realm's root, which are ordinary objects, and (F1) the
+ * function kind only where it creates function values or (G1) may hold a built-in one (a realm constructor, an error's
+ * methods).
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;
@@ -225,6 +229,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         program.objects.present ||
         holdsFamily(program, "error") ||
         holdsFamily(program, "array") ||
+        holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins),
   );

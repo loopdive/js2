@@ -428,10 +428,14 @@ export function programDynamicContracts(
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
   const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, startupSources) : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
+  const globals: RealmGlobals = {
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+  };
   const objects = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
-    pristineBuiltinGlobal(checker, sourceFiles),
+    globals,
   );
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
@@ -447,7 +451,7 @@ export function programDynamicContracts(
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
-    pristineBuiltinGlobal(checker, sourceFiles),
+    globals.isPristineGlobal,
     nativeDynamicLane(policy),
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
@@ -471,8 +475,8 @@ export function programDynamicContracts(
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
-          isPristineBuiltinGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-          foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+          isPristineBuiltinGlobal: globals.isPristineGlobal,
+          foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
@@ -502,6 +506,7 @@ export function programDynamicContracts(
         functions,
         provenance.carries,
         sourceFiles,
+        globals,
         allocations,
         {
           objects,
@@ -619,6 +624,25 @@ function passedOn(node: ts.Expression): boolean {
 }
 
 /**
+ * (#7354 F2, P1) `value` is an argument of the dispatcher's call, which takes every argument as a carrier whatever the
+ * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
+ * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
+ * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
+ * property of the object the call receives.
+ */
+function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
+  let argument = value;
+  while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
+  const callee = call.expression;
+  return (
+    (carries(callee) && sourceFunctionCallee(checker, call) === undefined) ||
+    ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
+  );
+}
+
+/**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
  * binding that may hold it, or (#7354 W2) the initializer of such a binding, an argument for a parameter whose
  * contract is dynamic, a value returned from a function whose result is. The checker reads the type of the last
@@ -639,12 +663,9 @@ function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: S
       sourceDynamicResult(checker, policy, owner, carries)?.kind === "dynamic"
     );
   }
+  if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
-  // (#7354 F2, P1) A method call on a dynamic receiver is the [[Get]], then the dispatcher's call, which takes every
-  // argument as a carrier whatever the lib types the method (`o.hasOwnProperty(k)`'s `PropertyKey`).
   const access = parent.expression;
-  if ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && carries(access.expression))
-    return true;
   if (ts.isPropertyAccessExpression(access) && primitiveTrimCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
@@ -672,6 +693,7 @@ function legalizeSourceDynamicValues(
   functions: readonly IrFunction[],
   carries: Carries,
   sourceFiles: readonly ts.SourceFile[],
+  globals: RealmGlobals,
   allocations: AllocSiteRegistry,
   program: LegalizationProgram,
   owners: RefusalOwners,
@@ -709,18 +731,7 @@ function legalizeSourceDynamicValues(
   );
   if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index]))
-    refuseImplicitDynamicFlows(
-      checker,
-      policy,
-      roots,
-      carries,
-      owners.aborted,
-      {
-        isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-        foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
-      },
-      converts,
-    );
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts);
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
 }

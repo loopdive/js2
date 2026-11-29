@@ -10,7 +10,8 @@ import type { RuntimeProviderDefinition } from "./contracts/manifest.js";
 const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 const PARAMS = Object.freeze([F64, F64]);
 const RESULTS = Object.freeze([F64]);
-const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.freeze([
+/** The two remainder recipes, each under the intrinsic symbol its provider and the IR call it by. */
+export const NUMBER_REMAINDER_DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.freeze([
   Object.freeze({
     feature: "js.number.remainder",
     ref: irIntrinsicFuncRef("__fmod"),
@@ -29,14 +30,14 @@ const DECLARATIONS: readonly IrRuntimeCallableDeclaration[] = Object.freeze([
 export function irNumberRemainderCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {
   if (ref.binding.kind !== "intrinsic") return undefined;
   const symbol = ref.binding.symbol;
-  return DECLARATIONS.find(
+  return NUMBER_REMAINDER_DECLARATIONS.find(
     (declaration) => declaration.ref.binding.kind === "intrinsic" && declaration.ref.binding.symbol === symbol,
   );
 }
 
 /** Pure f64 Wasm bodies require neither host capabilities nor backend-specific carriers. */
 export const NUMBER_REMAINDER_RUNTIME_PROVIDERS: readonly RuntimeProviderDefinition[] = Object.freeze(
-  DECLARATIONS.map((declaration, index) => {
+  NUMBER_REMAINDER_DECLARATIONS.map((declaration, index) => {
     if (declaration.ref.binding.kind !== "intrinsic")
       throw new Error("number remainder declaration requires an intrinsic binding");
     return Object.freeze({
