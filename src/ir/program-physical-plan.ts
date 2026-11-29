@@ -1341,13 +1341,13 @@ export function planPhysicalSetup(
     if (exportNames.size === exportNames.add(name).size) gaps.add(`export ${name} is declared twice`);
 
   // 3. Bodies may only reference what the plan reserves; exception use is a reserved resource too.
-  const leafKeys = new Set(f64Leaves.map((leaf) => leaf.referenceKey));
+  const leafKeys = new Set(f64Leaves.map((leaf) => leaf.entry.structuralReferenceKey));
   const reserved = new Set<string>([
     ...functions.map((slot) => irCallableBindingKey({ kind: "unit", unitId: slot.unitId })),
     ...importedFunctions.map((fn) => fn.referenceKey),
     ...(vectors.helper ? [vectors.helper.referenceKey] : []),
     // A body may call only a leaf the program's own ABI declares; a provider reaches the others.
-    ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.referenceKey),
+    ...f64Leaves.filter((leaf) => entries.has(leaf.entry.id)).map((leaf) => leaf.entry.structuralReferenceKey),
     ...nativeBindings.filter((row) => row.reference.kind === "func").map((row) => nativeReferenceKey(row.reference)),
   ]);
   const reservedGlobals = new Set<string>([

@@ -973,9 +973,9 @@ function reserveF64Leaves(
       params: [...resource.params],
       results: [...resource.results],
     });
-    if (functionsByKey.has(resource.referenceKey) || resourcesByBinding.has(resource.entry.id))
+    if (functionsByKey.has(resource.entry.structuralReferenceKey) || resourcesByBinding.has(resource.entry.id))
       emissionFailed("f64 leaf has competing physical owners");
-    functionsByKey.set(resource.referenceKey, token);
+    functionsByKey.set(resource.entry.structuralReferenceKey, token);
     resourcesByBinding.set(resource.entry.id, token);
     supportFunctions.set(token.object, token);
   }
@@ -1012,7 +1012,7 @@ function bindPhysicalAbi(
   }
   for (const leaf of plan.f64Leaves) {
     const token = resourcesByBinding.get(leaf.entry.id);
-    if (!token || token.kind !== "function" || functionsByKey.get(leaf.referenceKey) !== token)
+    if (!token || token.kind !== "function" || functionsByKey.get(leaf.entry.structuralReferenceKey) !== token)
       emissionFailed("f64 leaf lost its exact reserved ABI owner");
     abi.bindFinalIndex(leaf.entry.id, { space: "function", index: reservations.physicalIndex(token) });
   }

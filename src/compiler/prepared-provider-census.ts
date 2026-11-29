@@ -190,7 +190,10 @@ function f64LeafRows(
     preparedIrRuntimeCallableBindingId(program.inventory, ref),
     irCallableBindingKey(ref.binding),
   ]);
-  const resources = emittedPhysicalSetupPlan(emission).f64Leaves.map((row) => [row.entry.id, row.referenceKey]);
+  const resources = emittedPhysicalSetupPlan(emission).f64Leaves.map(({ entry }) => [
+    entry.id,
+    entry.structuralReferenceKey,
+  ]);
   if (!canonical || symbols.size !== providers.length || preparedIrDataMismatch(expected, resources) !== undefined)
     return undefined;
   return leaves.map(({ ref, arity }) => {

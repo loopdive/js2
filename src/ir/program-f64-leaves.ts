@@ -23,8 +23,7 @@ import type { FunctionReservation, PhysicalModuleReservations } from "../wasm/ph
 /** One demanded pure f64 leaf callable: its ABI entry and the signature of the function that owns it. */
 export interface PhysicalF64Leaf {
   /** The program's own entry when its IR calls the leaf; a supplemental one when only a provider or a leaf does. */
-  readonly entry: ProgramAbiPlanEntry;
-  readonly referenceKey: string;
+  readonly entry: ProgramAbiPlanEntry & { readonly structuralReferenceKey: string };
   readonly symbol: string;
   readonly params: readonly ValType[];
   readonly results: readonly ValType[];
@@ -61,7 +60,6 @@ export function planF64Leaves(
     if (occupied.order.sourceOrder === anchor.order) order = Math.max(order, occupied.order.declarationOrder + 1);
   const leaves = f64LeafClosure(symbols).map(({ ref, arity }): PhysicalF64Leaf => {
     const id = preparedIrRuntimeCallableBindingId(program.inventory, ref);
-    const key = irCallableBindingKey(ref.binding);
     const existing = entries.get(id);
     const contract = {
       kind: "callable",
@@ -69,11 +67,11 @@ export function planF64Leaves(
       params: Array.from({ length: arity }, () => F64_IR),
       results: [F64_IR],
     };
-    const entry: ProgramAbiPlanEntry = {
+    const entry: PhysicalF64Leaf["entry"] = {
       id,
       order: existing?.plan.order ?? { sourceOrder: anchor.order, declarationOrder: order++ },
       displayName: ref.name,
-      structuralReferenceKey: key,
+      structuralReferenceKey: irCallableBindingKey(ref.binding),
       slotPolicy: "required",
       slotSpace: "function",
       intent: {
@@ -84,7 +82,7 @@ export function planF64Leaves(
     };
     if (existing && preparedIrDataMismatch(existing, { plan: entry, contract }) !== undefined) throw contradictory();
     const params = Array.from({ length: arity }, () => F64);
-    return { entry, referenceKey: key, symbol: ref.name, params, results: [F64] };
+    return { entry, symbol: ref.name, params, results: [F64] };
   });
   const planned = new Set(leaves.map((leaf) => leaf.entry.id));
   for (const { plan, contract } of program.abi.entries)
