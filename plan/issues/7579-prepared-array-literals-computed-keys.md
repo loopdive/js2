@@ -232,7 +232,9 @@ Composed in the merge of `claude/7352-arrays-a`, not part of this slice's review
 
 ## Onto main 2026-11-29
 
-Head merged with main `ca1d5a7f93` (#7557, #7574, #7580, #7665/#7666, #7667, #7669, then #7560 bind / apply).
+Head merged with main three times as it moved: `1445eaf091` (#7557, #7574, #7580, #7665/#7666, #7667, #7669),
+`ca1d5a7f93` (#7560 bind / apply), `3a5a3d0329` (#7671, #7673; no conflict). The numbers below were re-measured on the
+last head against the last main, and are the same on all three.
 
 **Conflicts** (all textual; no rule was changed on both sides):
 
@@ -283,7 +285,7 @@ abort here, for the slices that own them: a computed write of a new non-numeric 
 aborted; 8 refused; wrong 0, invalid 0, exceptions 0, traps 0. They are the coverage targets (32), a sample of the
 adversarial probes above (34) and 6 on the new message arm.
 
-**Bytes** (sha256, main `ca1d5a7f93` vs head):
+**Bytes** (sha256, main `3a5a3d0329` vs head):
 
 | program | main | head |
 | --- | --- | --- |
@@ -291,8 +293,9 @@ adversarial probes above (34) and 6 on the new message arm.
 | `assert.js` + `sta.js` + one assertion | 91,959 B | 94,090 B: `assert.compareArray` reads `b[i]`, `a[i]`, which lower now |
 | ordinary pipeline, 4 programs × gc / standalone | — | identical |
 
-**test262, Prepared path** (own runner, `assert.js` + `sta.js` + includes; base main `1445eaf091`, and on `ca1d5a7f93`
-the 85 files the head does not pass re-run on main: none passes there):
+**test262, Prepared path** (own runner, `assert.js` + `sta.js` + includes; the full base run is main
+`1445eaf091`; on `ca1d5a7f93` and on `3a5a3d0329` the 85 files the head does not pass were re-run on main, and none
+passes there):
 
 | directory | files | main pass / fail / ce | head pass / fail / ce |
 | --- | ---: | --- | --- |
@@ -307,7 +310,7 @@ No pass lost, 41 gained; every head failure is the run-time abort. The last asse
 files (`S11.1.4_A2`, `property-cast-nan-infinity`, `length/S15.4.5.1_A1.2_T1`): all three fail (the first by the
 thrown Test262Error, the two others at the abort inside `assert.sameValue`'s message).
 
-**Rows red on main, in files this branch changes** (measured on main's own tree `ca1d5a7f93`; the pre-push hook runs
+**Rows red on main, in files this branch changes** (measured on main's own tree `ca1d5a7f93`, unchanged on `3a5a3d0329`; the pre-push hook runs
 every root test file a branch modifies, so they blocked the push). Each follows the compiler's node-checked behaviour:
 
 - `tests/issue-7354-f0-dead-top-level-bindings.test.ts`, "refuses Object.keys of the global object": the refusal names
@@ -316,4 +319,4 @@ every root test file a branch modifies, so they blocked the push). Each follows 
   propertyIsEnumerable off an object at the run-time abort": the realm's Object.prototype holds the three
   (`nativeObjectPrototypeMethod`), so the read answers; they left the abort table for one agreement row.
 
-`src/ir/from-ast.ts`: main 17,044 → head 17,043 lines.
+`src/ir/from-ast.ts`: main 17,043 → head 17,042 lines.
