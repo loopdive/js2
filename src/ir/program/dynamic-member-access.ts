@@ -31,7 +31,13 @@ import {
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
-import { realmCall, realmConstructorOf, typeErrorThen, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
+import {
+  realmCall,
+  realmConstructorOf,
+  typeErrorOf,
+  typeErrorThen,
+  type RealmErrorBuilders,
+} from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
 import type { KnownKinds } from "./dynamic-value-chains.js";
@@ -62,6 +68,7 @@ export interface MemberAccessBuilders extends RealmErrorBuilders {
   readonly stringOf: Conversion;
   readonly toNumber: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
+  readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
   /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
   readonly root: boolean;
   /** (#7557) The program can obtain `Function.prototype` (it holds the Function family). */
@@ -116,8 +123,8 @@ interface Access {
   readonly resultType: IrType;
   /** What the realm lacks to answer the access for a receiver of `kind`, if it lacks something. */
   readonly missing: (kind: CarrierKind) => string | undefined;
-  /** V8's TypeError message for a nullish receiver. */
-  readonly nullishMessage: (kind: CarrierKind) => string;
+  /** A nullish receiver of `kind`: V8's TypeError. */
+  readonly nullish: (kind: CarrierKind, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
   /** The answer of an arm whose value no code reads (after a throw or the abort, or a sloppy write's ignored failure). */
   readonly unread: (result: IrValueId) => IrInstr;
   /** (#7354 C2) `abort`: the run-time abort, for an answer only a built-in prototype the realm lacks holds. */
@@ -240,7 +247,7 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
     if (refused.includes(kind)) return abort(refusal(access, [kind]), r);
     switch (MEMBER_ACCESS_ARM[kind]) {
       case "type-error":
-        return throwTypeError(access.nullishMessage(kind), r);
+        return access.nullish(kind, r, throwTypeError);
       case "object":
         return access.object(r, abort, throwTypeError);
       case "function":
@@ -339,7 +346,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
           : undefined)
       );
     },
-    nullishMessage: (kind) => `Cannot read properties of ${kind} (reading '${name}')`,
+    nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
     object: (r, abort) =>
       stringObjectIndex(b, name)
@@ -423,7 +430,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
       if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name)) return "Object.prototype's accessor";
       return kind === "function" ? functionOwnKeyGap(name) : undefined;
     },
-    nullishMessage: (kind) => `Cannot set properties of ${kind} (setting '${name}')`,
+    nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot set properties of ${kind} (setting '${name}')`, r),
     unread,
     object: (r, abort, throwTypeError) =>
       stringObjectIndex(b, name)
@@ -477,7 +484,7 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     operation: `member delete '${name}'`,
     resultType: BOOLEAN,
     missing: (kind) => (kind === "function" ? functionOwnKeyGap(name) : undefined) ?? stringOwnKey(kind, name),
-    nullishMessage: () => "Cannot convert undefined or null to object",
+    nullish: (_kind, r, throwTypeError) => throwTypeError("Cannot convert undefined or null to object", r),
     unread: (r) => booleanConst(false, r),
     object: (r, abort, throwTypeError) =>
       stringObjectIndex(b, name)
@@ -505,6 +512,12 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
 function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): Access {
   const write = instr.kind === "dyn.member_set" ? instr : undefined;
   const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
+  /** The key as the one `kind` an arm of its chain holds, so a conversion of it there is that kind's alone. */
+  const keyAs = (kind: CarrierKind): readonly [IrInstr, IrValueId] => {
+    const key = b.fresh();
+    b.kinds.learn(key, [kind]);
+    return [carried(instr.key, key), key];
+  };
   const keyed = (receiver: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError): IrInstr[] => {
     const access = (key: IrValueId, s: IrValueId): IrInstr[] =>
       write === undefined
@@ -520,11 +533,8 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
         b.branch(found, (t) => access(key, t), absent, s, b.carrier),
       ];
     };
-    // Each arm reads the key as the one kind it holds there, so a conversion of it is that kind's alone.
     const byKind = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
-      const key = b.fresh();
-      b.kinds.learn(key, [kind]);
-      const narrowed = carried(instr.key, key);
+      const [narrowed, key] = keyAs(kind);
       if (kind === "string") return [narrowed, ...named(key, s)];
       const [text, converted] = [b.fresh(), b.fresh()];
       const conversion = [narrowed, ...b.stringOf(instr, key, text), carried(text, converted)];
@@ -539,7 +549,29 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
     operation,
     resultType: b.carrier,
     missing: () => undefined,
-    nullishMessage: (kind) => `Cannot ${write === undefined ? "read" : "set"} properties of ${kind}`,
+    // V8's message names the key: a primitive's string. An object's or a function's is V8's own rendering of it
+    // (`#<Object>`, a source text, or nothing), which the realm lacks.
+    nullish: (receiver, r) => {
+      const [verb, naming] = write === undefined ? ["read", "reading"] : ["set", "setting"];
+      const byKey = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
+        const arm = MEMBER_ACCESS_ARM[kind];
+        if (arm === "object" || arm === "function")
+          return b.abort(instr, `${operation} of ${receiver} by ${article(kind)}: its message names the key`, s);
+        const [narrowed, key] = keyAs(kind);
+        const [text, open, named, close, message] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+        return [
+          narrowed,
+          ...b.stringOf(instr, key, text),
+          b.text(`Cannot ${verb} properties of ${receiver} (${naming} '`, open),
+          b.concat(open, text, named),
+          b.text("')", close),
+          b.concat(named, close, message),
+          ...typeErrorOf(b, message),
+          unread(s),
+        ];
+      };
+      return b.kindChain(instr, instr.key, r, byKey, b.kindsOf(instr.key), b.carrier);
+    },
     unread,
     object: (r, abort, throwTypeError) =>
       b.wrappers.has("String") ? abort(stringObjectIndexReason(operation), r) : keyed("object", r, throwTypeError),

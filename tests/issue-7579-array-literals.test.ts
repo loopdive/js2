@@ -111,6 +111,35 @@ var out = String(f({ a: 1 }, "a")) + String(f([5, 6], 1)) + String(g({ a: 0 }, "
 var n = null, k = "x", u;
 try { n[k]; } catch (e) { out += e.name; } try { u[k] = 1; } catch (e) { out += e.name; }`,
   ],
+  [
+    "a nullish receiver's TypeError names a primitive key by its string (as V8), read and strict write",
+    `function f(o, k) { try { return o[k]; } catch (e) { return e.message; } }
+function g(o, k) { "use strict"; try { o[k] = 1; return "no"; } catch (e) { return e.name + e.message; } }
+var u;
+var out = f(null, "a") + "|" + f(u, 1.5) + "|" + f(u, u) + "|" + f(null, null) + "|" + f(null, false) + "|" + f(null, "")
+  + "|" + f(u, 0 / 0) + "|" + g(null, "a") + "|" + g(u, -0) + "|" + g(null, 1e21) + "|" + g(null, u);`,
+  ],
+  [
+    "an accessor on the prototype chain gets the original receiver: getter and setter, name and number keys",
+    `var p = {};
+Object.defineProperty(p, "x", { get: function () { return this; } });
+Object.defineProperty(p, "7", { get: function () { return this.tag; } });
+Object.defineProperty(p, "3", { set: function (v) { this.got = v; } });
+Object.defineProperty(Array.prototype, "5", { get: function () { return this; }, configurable: true });
+var o = Object.create(p), kx = "x", k7 = 7, k3 = 3, a = [1], k5 = 5; o.tag = "me"; p.tag = "proto"; o[k3] = "v";
+var out = String(o[kx] === o) + String(o[kx] === p) + o[k7] + String(o.got) + String(p.got)
+  + String(a[k5] === a) + String(a[k5] === Array.prototype);`,
+  ],
+  [
+    "negative, fractional, signed-zero, NaN, infinite and 2**32-1 keys",
+    `var a = ["z", "o"], n = -1, h = 0.5, z = -0, q = 0 / 0, i = 1 / 0, m = -1 / 0, t = Math.pow(2, 32) - 1;
+var out = String(a[n]) + String(a[h]) + a[z] + a[0 * -1];
+a[n] = "n"; a[h] = "h"; a[z] = "w"; a[q] = "q"; a[i] = "i"; a[m] = "m"; a[t] = "t";
+out += a.length + a["-1"] + a["0.5"] + a[0] + String(a["-0"]) + a["NaN"] + a["Infinity"] + a["-Infinity"]
+  + a["4294967295"] + a[n] + a[h] + a[q] + a[i] + a[m] + a[t];
+var o = {}, d = -2, e = 2.25; o[d] = "d"; o[e] = "e"; o[z] = "c";
+out += o["-2"] + o["2.25"] + o["0"] + String(o["-0"]) + o[0];`,
+  ],
   // (#7628) Apart from the row above: a read by an unknown key beside a key writer makes `Object` the program's own.
   [
     "strict and sloppy writes to read-only indices",
@@ -142,11 +171,20 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ["a computed read of an absent name", 'var o = { a: 1 }, k = "b"; var out = String(o[k]);'],
     ["a computed write of a new name", 'var o = {}, k = "x"; o[k] = 1; var out = String(o.x);'],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
+    // A string's and a String object's index properties are not built (`stringOwnKey`, #7350 B3c).
     ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
+    ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
+    ["a computed key past a String object's length", 'var s = new String("ab"), i = 2; var out = String(s[i]);'],
+    // V8's message renders an object key its own way (`#<Object>`, a function's source, or nothing).
+    [
+      "a nullish receiver with an object key",
+      'var n = null, k = {}, out = "no"; try { n[k]; } catch (e) { out = e.message; }',
+    ],
     [
       "a computed key where a String object may be",
       'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
     ],
+    ["Object.getOwnPropertyNames of an array", "var out = Object.getOwnPropertyNames([1]).join();"],
     ["arguments", "var f = function () { return arguments[0]; }; var out = String(f(3));"],
     [
       "for-of over a literal in a function",
@@ -162,7 +200,6 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
     ["destructuring", "var [p, q] = [1, 2]; var out = String(p + q);"],
     ["Array.of", "var out = String(Array.of(1).length);"],
-    ["Object.getOwnPropertyNames of an array", "var out = Object.getOwnPropertyNames([1]).join();"],
     ["JSON", "var out = JSON.stringify([1]);"],
     ["bind", "var f = function () { return 1; }.bind(null); var out = String(f());"],
   ])("refuses %s", async (_label, body) => refusal(body + CALLS, runnerOptions()), SLOW);

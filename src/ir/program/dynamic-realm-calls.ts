@@ -90,19 +90,29 @@ export interface RealmErrorBuilders {
 type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error";
 
 /**
- * The error `contract` builds, with `message`, as statements that do not complete: the one place the legalization
- * raises one. It is the realm's error, thrown under the program's one exception tag: a source `catch` catches it, and
- * (#7354 M2) a catch that reads it reads the error kind of the dynamic value (`dynamic-value-kinds.ts`).
+ * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
+ * place the legalization raises one. It is the realm's error, thrown under the program's one exception tag: a source
+ * `catch` catches it, and (#7354 M2) a catch that reads it reads the error kind of the dynamic value
+ * (`dynamic-value-kinds.ts`).
  */
-function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
-  const [text, carried, error] = [b.fresh(), b.fresh(), b.fresh()];
+function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text: IrValueId): IrInstr[] {
+  const [carried, error] = [b.fresh(), b.fresh()];
   return [
-    b.text(message, text),
     { kind: "coerce.to_externref", value: text, result: carried, resultType: b.carrier },
     realmCall(contract, [carried], error),
     { kind: "throw", value: error, result: null, resultType: null },
   ];
 }
+
+/** {@link realmErrorOf} with the constant `message`. */
+function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
+  const text = b.fresh();
+  return [b.text(message, text), ...realmErrorOf(b, contract, text)];
+}
+
+/** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
+export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
+  realmErrorOf(b, "js.object.create-type-error", text);
 
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
 export function realmErrorThen(
