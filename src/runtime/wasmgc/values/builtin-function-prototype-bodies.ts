@@ -80,6 +80,22 @@ export function settledParent(d: BuiltinFunctionPrototypeOperands, cursor: numbe
   ]);
 }
 /**
+ * (#7670) The run-time abort where the object `value` leaves is one of the realm's own objects (the root, a held
+ * prototype): the engine a test runs beside gives a built-in object its own keys in its own order, which the catalog
+ * does not record, so an answer that lists or counts the keys that are not enumerable is unknown.
+ */
+export function abortWhereRealmObject(d: BuiltinFunctionPrototypeOperands, value: readonly Instr[]): Instr[] {
+  return [
+    call(d.initializer),
+    ...[d.objectPrototype, ...d.objects.map((object) => object.global)].flatMap((index): Instr[] => [
+      ...value,
+      { op: "global.get", index },
+      call(d.sameValue),
+      { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+    ]),
+  ];
+}
+/**
  * Native bounded lookup: 0 absent, 1 present, 2 missing realm parent/population,
  * 3 unknown carrier. The owner admits only an effectively final ordinary type;
  * extensible roots need an authenticated heterogeneous own-property dispatcher.

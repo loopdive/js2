@@ -60,6 +60,7 @@ import { buildStringIndexKeyDefinition } from "../../../runtime/wasmgc/values/st
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { abortWhereIdentityOnly } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
+import { abortWhereRealmObject } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
@@ -183,6 +184,7 @@ function integrityOperands(
     preventExtensions: kernel.functions.preventExtensions.handle,
     isExtensible: kernel.functions.isExtensible.handle,
     abortWhereIdentityOnly: (object) => abortWhereIdentityOnly(d, object),
+    abortWhereRealmObject: (object) => abortWhereRealmObject(d, object),
   };
 }
 /** ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's types. */
@@ -507,6 +509,8 @@ const ROWS = {
         createArray: dependencies.arrays!.create.handle,
         indexKey: helpers.indexKey!,
         defineOwn: dependencies.descriptors.defineData.handle,
+        abortWhereRealmObject: (object) =>
+          abortWhereRealmObject(nativeBuiltinFunctionOperands(tx, dependencies.kernel), object),
       }),
   },
   "js.object.prototype-of": {

@@ -53,7 +53,7 @@ its call is the run-time abort.
 | runtime | new `object-integrity-bodies.ts` | SetIntegrityLevel and TestIntegrityLevel (§7.3.15-16, level 0 = extensibility alone) over ONE walk; EnumerableOwnProperties / GetOwnPropertyKeys into a realm array; OrdinaryGetPrototypeOf | `eachOwnKey`, the kernel roles above, the array create and the pack's define |
 | runtime | `source-object-bodies.ts` | OrdinarySet's CreateDataProperty answers `false` on a non-extensible receiver, emitted only where the realm serves `set-integrity` | the one `js.object.set` |
 | backend | `native-source-objects.ts` | four rows; the record helpers become one helper table (the index-key formatter joins) | `buildStringIndexKeyDefinition` |
-| realm holds | `native-realm-requirements.ts` | `own-keys` brings the Array family, `prototype-of` the Object family; the contracts that read every own key hold every member of a pinned prototype (`COMPUTED_KEY_CONTRACTS`) | `HELD_FAMILIES`, `pinnedMembers` |
+| realm holds | `native-realm-requirements.ts` | `own-keys` brings the Array family, `prototype-of` the Object family | `HELD_FAMILIES`, `pinnedMembers` |
 | IR statics | new `dynamic-object-integrity.ts` | one table row per static (contract, selector, what a primitive answers) and one parameterised arm; `dynamic-object-statics.ts` dispatches to it | `kindChain`, `unlessUnheldOwnKey`, `realmCall` |
 | source fact | `source-plain-objects.ts` | a program that calls `keys` / `getOwnPropertyNames` may hold an array, one that calls `getPrototypeOf` the root | `realmFamilies` |
 | front end | `realm-static-call.ts` | only the two per-static tables (`DESCRIPTOR_DEPTH`, `constantOwnKeys`) | — |
@@ -95,6 +95,12 @@ current files encode this. This slice implements node's rule.
   kept its size and changed six bytes).
 - **Errors.** V8 gives every error an own `stack` the realm lacks, so `getOwnPropertyNames`, `isSealed` and
   `isFrozen` of an error abort (`keys` and the three mutators do not depend on it and answer).
+- **Built-in prototypes.** A walk over one would have to equal V8's own keys in V8's order, which the catalog does
+  not record (`getOwnPropertyNames(Error.prototype)` answered another order). The first cut held every member of a
+  prototype for these contracts (`COMPUTED_KEY_CONTRACTS`); that is removed. Instead `getOwnPropertyNames`, and an
+  `isSealed` / `isFrozen` that would have to walk, abort on any of the realm's own objects
+  (`abortWhereRealmObject`: the root and every held prototype, by identity in the realm). `keys` and the mutators
+  still answer them: enumerable properties of a built-in prototype are the program's own additions.
 - **Identity-only constructors** (`Array`, `Boolean`, …): their unknown statics can only make a level fail, so
   `isSealed` / `isFrozen` answer `false` and abort only where the known properties would answer `true`.
 
@@ -115,39 +121,42 @@ methods such as `push` (abort); both must go through `js.object.set` when they l
 
 **Proof** (local node 22; other agents on the machine):
 
-- Probes vs node in a fresh realm, each agreement with a wrong twin: 86 programs: right 63, refused 2, aborted 21,
-  wrong 0, invalid 0, exceptions 0. Two wrong values were found on the way and fixed: `keys` returned no enumerable
-  key (a bitwise AND of a test and a flag), and `getOwnPropertyNames` of an error lacked `stack`. Three of the aborts
-  are main's (`o.a--` as a value, a `var Object` shadow, a mixed-kind ternary).
+- Probes vs node in a fresh realm, each agreement with a wrong twin: 94 programs: right 66, refused 3, aborted 25,
+  wrong 0, invalid 0, exceptions 0. Three wrong values were found on the way and fixed: `keys` returned no enumerable
+  key (a bitwise AND of a test and a flag), `getOwnPropertyNames` of an error lacked `stack`, and of
+  `Error.prototype` had another order. Three of the aborts are main's (`o.a--` as a value, a `var Object` shadow, a
+  mixed-kind ternary). About a third of the probes ran before the last two changes and were not all run again; the
+  test file and the test262 directories were.
 - test262, Prepared path, pass / fail / compile error, ES5-named files (`seal`: the first 30 files, it has no
   ES5-named ones). Base: 0 pass in every directory.
 
   | directory | files | base | head |
   | --- | ---: | --- | --- |
   | preventExtensions | 34 | 0 / 0 / 34 | 13 / 1 / 20 |
-  | isExtensible | 36 | 0 / 0 / 36 | 23 / 6 / 7 |
+  | isExtensible | 36 | 0 / 0 / 36 | 27 / 2 / 7 |
   | isSealed | 30 | 0 / 0 / 30 | 21 / 3 / 6 |
   | freeze | 44 | 0 / 0 / 44 | 17 / 3 / 24 |
   | isFrozen | 56 | 0 / 0 / 56 | 42 / 5 / 9 |
   | keys | 49 | 0 / 2 / 47 | 23 / 0 / 26 |
   | getPrototypeOf | 37 | 0 / 2 / 35 | 11 / 18 / 8 |
   | seal (30) | 30 | 0 / 0 / 30 | 9 / 3 / 18 |
-  | total | 316 | 0 | 159 |
+  | total | 316 | 0 | 163 |
 
   Every head "fail" is a run-time abort, none a thrown assertion. Four passing files with the last assertion flipped
   all fail. What the rest stop at: `Math` not in scope 58 (the harness), array literals 17, a computed-key read 9,
-  `RegExp` / `Date` / `JSON` 25; aborts: `getPrototypeOf` of a function or a primitive 18, the global object 8,
+  `RegExp` / `Date` / `JSON` 25; aborts: `getPrototypeOf` of a function or a primitive 18, the global object 4,
   String objects and `arguments` 6, an error's `isSealed` 3.
 - Bytes, Prepared path, base vs head, 9 programs: 8 identical (objects, defineProperty, arrays, `var O = Object`, a
   static as a value, errors, for-in, the `assert.js` + `sta.js` prelude). The ninth reads
-  `Object.getOwnPropertyNames` as a value (propertyHelper's three lines): 161,459 → 163,007 B, its rung is the
+  `Object.getOwnPropertyNames` as a value (propertyHelper's three lines): 161,459 → 163,073 B, its rung is the
   algorithm now. Ordinary pipeline, 4 programs × gc / standalone: identical.
 - Tests: `tests/issue-7670-object-statics-es5.test.ts`, 23 rows (15 agreements with wrong twins, 8 aborts); about 7
   minutes under vitest on the shared machine, over the 4-minute aim. Rows moved in five existing files because the
   static they used as "not native" is native now: #7580 (`getOwnPropertyNames` through the value agrees, the
   unheld static is `assign`), #7574 and #7350 slice 1 (`values` instead of `keys`), #7354 M refusals (`assign`
   instead of `freeze`), #7354 M prototype premise (`Object.getPrototypeOf(1)` is the run-time abort, no longer the
-  compile refusal).
+  compile refusal). In the M-refusals file three rows were red on main since #7557 (a read of `o.hasOwnProperty` is a
+  value now, no abort); the row list excludes the methods the realm holds.
 - `src/ir/from-ast.ts` 17,044 → 17,044. New files 188 and 174 lines. Gates (LOC, function, coercion, oracle, dead
   exports, import cycles, IR layering; LOC and function also against `origin/main`), typecheck and the
   compiler-boundaries inventory pass.
@@ -158,7 +167,5 @@ methods such as `push` (abort); both must go through `js.object.set` when they l
   primitive (its wrapper's prototype).
 - Every static on the global object, on `Object.prototype`, `Function.prototype`, a non-empty String object;
   `keys` / `getOwnPropertyNames` of a string primitive; `getOwnPropertyNames` of a function (V8's own `arguments`).
-- A program that calls `keys`, an integrity level beyond extensibility, or `getOwnPropertyNames` holds every method
-  of each prototype it can obtain, so that a walk over a built-in prototype is complete. Seen in the test file: the
-  one program that also made a Number wrapper took 101 s where its neighbours took 13–28 s (not a clean measurement).
+- `getOwnPropertyNames`, and a walking `isSealed` / `isFrozen`, of a built-in prototype (above).
 - A replaced static: the statement form and every alias route abort, a computed key refuses (#7580's `fixed`).

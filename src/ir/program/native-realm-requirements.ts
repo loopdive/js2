@@ -186,17 +186,14 @@ interface HeldFamily {
 }
 /**
  * (#7561) The contracts whose key may be computed at run time (`hasOwnProperty`, `getOwnPropertyDescriptor`,
- * `defineProperty` take it through ToPropertyKey), (#7670) or which read every own key. Every other key-taking contract
- * has a constant key, or reads only enumerable keys, which no wrapper prototype member is
- * (tests/issue-7561-wrappers.test.ts lists them).
+ * `defineProperty` take it through ToPropertyKey). Every other key-taking contract has a constant key, or reads only
+ * enumerable keys, which no wrapper prototype member is (tests/issue-7561-wrappers.test.ts lists them); (#7670) one
+ * that reads the others too aborts on a prototype the realm holds (`abortWhereRealmObject`).
  */
 export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
   "js.object.own-descriptor",
   "js.object.descriptor-define",
-  "js.object.set-integrity",
-  "js.object.test-integrity",
-  "js.object.own-keys",
 ]);
 /**
  * (#7350 condition 2) A constructor whose prototype object a realm holds member by member: whether a use creates an

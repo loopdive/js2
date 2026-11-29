@@ -26,6 +26,8 @@ export interface ObjectIntegrityOperands extends OwnKeyWalkOperands {
   readonly undefinedValue: readonly Instr[];
   /** The run-time abort where the object the instructions leave is identity-only: its own keys are unknown. */
   readonly abortWhereIdentityOnly: (object: readonly Instr[]) => Instr[];
+  /** The run-time abort where it is one of the realm's own objects, whose hidden keys are the engine's. */
+  readonly abortWhereRealmObject: (object: readonly Instr[]) => Instr[];
 }
 
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -97,6 +99,7 @@ export function buildTestIntegrityDefinition(d: ObjectIntegrityOperands): Source
       get(1),
       { op: "i32.eqz" },
       when(answer(1)),
+      ...d.abortWhereRealmObject([get(0)]),
       ...eachOwnKey(d, [get(0)], WALK, [
         ...bit(flags.configurable),
         when(answer(0)),
@@ -120,11 +123,14 @@ export interface OwnKeyArrayOperands extends OwnKeyWalkOperands {
   readonly indexKey: FuncHandle;
   /** The descriptor pack's public data define `(object, key, value, word)`. */
   readonly defineOwn: FuncHandle;
+  /** The run-time abort where the object is one of the realm's own objects, whose hidden keys are the engine's. */
+  readonly abortWhereRealmObject: (object: readonly Instr[]) => Instr[];
 }
 
 /**
  * `js.object.own-keys(object, selector) -> array`: the own string keys in [[OwnPropertyKeys]] order (§10.1.11), for
- * `OWN_KEYS.enumerable` only the enumerable ones (EnumerableOwnProperties, §7.3.23), as CreateArrayFromList.
+ * `OWN_KEYS.enumerable` only the enumerable ones (EnumerableOwnProperties, §7.3.23), as CreateArrayFromList. Every
+ * name of one of the realm's own objects is the abort (`abortWhereRealmObject`); its enumerable ones are the program's.
  */
 export function buildOwnKeysDefinition(d: OwnKeyArrayOperands): SourceObjectDefinition {
   const [list, array] = [6, 7];
@@ -146,6 +152,10 @@ export function buildOwnKeysDefinition(d: OwnKeyArrayOperands): SourceObjectDefi
   return {
     locals: [...WALK_LOCALS, { name: "list", type: EXTERNREF }, { name: "array", type: EXTERNREF }],
     body: [
+      get(1),
+      n(OWN_KEYS.all),
+      { op: "i32.eq" },
+      when(d.abortWhereRealmObject([get(0)])),
       call(d.newVector),
       set(list),
       ...eachOwnKey(d, [get(0)], WALK, collect),
