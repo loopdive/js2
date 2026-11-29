@@ -172,6 +172,7 @@ import {
 } from "../ir/module-init-plan.js";
 import type { IrRuntimeEvalBoundaryPlan } from "../ir/runtime-eval-boundary-plan.js";
 import {
+  buildIrUnitInventory,
   type BuildIrUnitInventoryOptions,
   type IrBindingId,
   type IrClassId,
@@ -182,6 +183,7 @@ import {
   type IrUnitId,
 } from "../ir/identity.js";
 import {
+  buildIrPlanningIdentityContext,
   requireIrPlanningSourceId,
   requireIrPlanningOwnerUnitId,
   type IrPlanningIdentityContext,
@@ -221,14 +223,14 @@ import {
   programCallableSelectionOptions,
   removeMultiIrAttemptedCallableUnits,
 } from "./multi-prepared-callable-orchestration.js";
-import { createProgramCodegenContext } from "./context/create-context.js";
+import { createCodegenContext } from "./context/create-context.js";
 import {
   expressionHasWidenedStaticType,
   functionReturnsWidenedValue,
   markIndexedPropertyStale,
 } from "./strict-eq-stale-type.js";
 import { bindingHoldsStandaloneClassProto } from "./class-proto-object.js"; // (#7053)
-import type { PublishedProgramAbi } from "./program-abi-session.js";
+import { ProgramAbiSession, type PublishedProgramAbi } from "./program-abi-session.js";
 import { sourceFunctionHandleForDeclaration } from "./program-abi-source-callable-planning.js";
 import { stripHostBridgeExports } from "./host-bridge-exports.js";
 import { publishStandaloneLinkBoundaryExports } from "./standalone-link-boundary.js"; // (#5383 S2d)
@@ -5426,6 +5428,25 @@ function emitSharedRuntimeProviderExports(ctx: CodegenContext): void {
       exportFunc(ctx.mod, name, funcIdx);
     }
   }
+}
+
+/**
+ * (#7622) The context for one whole compile. Every compile builds the identity
+ * context, for exact declaration → function lookups. The Program ABI session it
+ * feeds is planned, sealed and published only for IR and for the
+ * `trackIrOutcomes` census that observes it.
+ */
+function createProgramCodegenContext(
+  mod: WasmModule,
+  checker: ts.TypeChecker,
+  options: CodegenOptions | undefined,
+  sourceFiles: readonly ts.SourceFile[],
+  inventoryOptions: BuildIrUnitInventoryOptions,
+): CodegenContext {
+  const identity = buildIrPlanningIdentityContext(buildIrUnitInventory(sourceFiles, inventoryOptions));
+  const session =
+    options?.experimentalIR || options?.trackIrOutcomes ? new ProgramAbiSession(identity.inventory, mod) : undefined;
+  return createCodegenContext(mod, checker, options, session, identity);
 }
 
 export function generateModule(

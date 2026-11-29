@@ -18,6 +18,9 @@ related: [7620, 7558, 7650]
 loc-budget-allow:
   - src/codegen/class-bodies.ts
   - src/codegen/context/types.ts
+  # 2026-11-29: createProgramCodegenContext lives in index.ts (+6), which already imports ir/identity and
+  # ir/planning-identity; in context/create-context.ts it added two codegen->ir value edges (import-cycles ratchet).
+  - src/codegen/index.ts
 ---
 
 # #7622 — the IR identity context gate breaks IR-off namespace calls and namespace values

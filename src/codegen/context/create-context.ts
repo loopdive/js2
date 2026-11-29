@@ -6,8 +6,7 @@
  */
 import { ts } from "../../ts-api.js";
 import type { WasmModule } from "../../ir/types.js";
-import { buildIrUnitInventory, type BuildIrUnitInventoryOptions } from "../../ir/identity.js";
-import { buildIrPlanningIdentityContext, type IrPlanningIdentityContext } from "../../ir/planning-identity.js";
+import type { IrPlanningIdentityContext } from "../../ir/planning-identity.js";
 import { createTypeOracle } from "../../checker/oracle-backend.js";
 import { UsageInference } from "../../checker/usage-inference.js";
 import { resolveCompileTargetProfile, type CompileTargetProfile } from "../../target-profile.js";
@@ -15,7 +14,7 @@ import { getOrRegisterVecType, registerNativeStringTypes } from "../registry/typ
 import { RUNTIME_RECGROUP_ABI_VERSION, RUNTIME_RECGROUP_TYPE_NAMES } from "../../emit/canonical-recgroup.js";
 import { nativeLiteralRegExpEngineConfig } from "../regexp-standalone.js";
 import { createFallbackCounts } from "../fallback-telemetry.js";
-import { ProgramAbiSession } from "../program-abi-session.js";
+import type { ProgramAbiSession } from "../program-abi-session.js";
 import { createBodyRouteAudit } from "./body-route-audit.js";
 import { ProgramAbiClassCallableRegistry } from "../program-abi-class-callable-planning.js";
 import { ProgramAbiCallableRegistry } from "../program-abi-callable-planning.js";
@@ -56,25 +55,6 @@ function createObjectShapeAssignmentState() {
     objectLiteralAssignedPropertyTypes: new Map<string, ts.Type[]>(),
     objectLiteralIndexedAssignedPropertyTypes: new Map<ts.Declaration, ts.Type[]>(),
   };
-}
-
-/**
- * (#7622) The context for one whole compile. Every compile builds the identity
- * context, for exact declaration → function lookups. The Program ABI session it
- * feeds is planned, sealed and published only for IR and for the
- * `trackIrOutcomes` census that observes it.
- */
-export function createProgramCodegenContext(
-  mod: WasmModule,
-  checker: ts.TypeChecker,
-  options: CodegenOptions | undefined,
-  sourceFiles: readonly ts.SourceFile[],
-  inventoryOptions: BuildIrUnitInventoryOptions,
-): CodegenContext {
-  const identity = buildIrPlanningIdentityContext(buildIrUnitInventory(sourceFiles, inventoryOptions));
-  const session =
-    options?.experimentalIR || options?.trackIrOutcomes ? new ProgramAbiSession(identity.inventory, mod) : undefined;
-  return createCodegenContext(mod, checker, options, session, identity);
 }
 
 export function createCodegenContext(
