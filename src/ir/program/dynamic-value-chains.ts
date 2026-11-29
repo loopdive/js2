@@ -237,12 +237,12 @@ export function chainBuilders(
     const text = fresh();
     return [...abortText(instr, reason, text), carried(text, result)];
   };
-  /** The realm's `feature` on `args` and, last, the constant `selector`, into `result`. */
+  /** The realm's `feature` on `args` and, last, the constant `selector`, into `result` (if the contract has one). */
   const selectorCall = (
     feature: OrdinaryObjectRuntimeFeature,
     args: readonly IrValueId[],
     selector: number,
-    result: IrValueId,
+    result: IrValueId | null,
   ): IrInstr[] => {
     const value = fresh();
     return [i32(selector, value), realmCall(feature, [...args, value], result)];

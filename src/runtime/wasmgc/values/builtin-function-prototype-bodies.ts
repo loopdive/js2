@@ -67,6 +67,19 @@ export function ordinaryParent(
   ];
 }
 /**
+ * {@link ordinaryParent} where a gap is the run-time abort anywhere but at the realm's Object.prototype, whose link is
+ * the end of the chain: its own properties are the only ones the realm may lack, and nothing lies beyond it.
+ */
+export function settledParent(d: BuiltinFunctionPrototypeOperands, cursor: number, next: number): Instr[] {
+  return ordinaryParent(d, cursor, next, [
+    get(cursor),
+    { op: "global.get", index: d.objectPrototype },
+    call(d.sameValue),
+    { op: "i32.eqz" },
+    { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+  ]);
+}
+/**
  * Native bounded lookup: 0 absent, 1 present, 2 missing realm parent/population,
  * 3 unknown carrier. The owner admits only an effectively final ordinary type;
  * extensible roots need an authenticated heterogeneous own-property dispatcher.

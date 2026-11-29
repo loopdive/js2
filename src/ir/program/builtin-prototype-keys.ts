@@ -207,6 +207,8 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
  * realm's root, for every IR reader.
  */
 export { OBJECT_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
+/** (#7670) The selectors of `js.object.set-integrity` / `js.object.test-integrity`, and of `js.object.own-keys`. */
+export { INTEGRITY_LEVEL, OWN_KEYS } from "../../runtime/contracts/native-realm-catalog.js";
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
 export const WRAPPER_OF_PRIMITIVE = {

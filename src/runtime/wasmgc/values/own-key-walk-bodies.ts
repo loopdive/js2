@@ -6,7 +6,7 @@
  */
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { argumentVectorEach, argumentVectorElement, type ArgumentVectorTypes } from "./argument-vector-bodies.js";
-import { ordinaryParent, type BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
+import { settledParent, type BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import type { SourceObjectDefinition } from "./source-object-bodies.js";
 
@@ -124,13 +124,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
       op: "if",
       blockType: { kind: "empty" },
       then: [get(cursor), { op: "call", funcIdx: d.getPrototypeOf }, set(next)],
-      else: ordinaryParent(d, cursor, next, [
-        get(cursor),
-        { op: "global.get", index: d.objectPrototype },
-        { op: "call", funcIdx: d.sameValue },
-        { op: "i32.eqz" },
-        { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-      ]),
+      else: settledParent(d, cursor, next),
     },
   ];
   const empty: Instr[] = [get(result), { op: "return" }];

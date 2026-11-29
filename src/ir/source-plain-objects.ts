@@ -15,12 +15,13 @@
  * kernel aborts every define, and every [[Set]] or delete that would take effect, on `%Object%`
  * (`NativeRealmIntrinsic.fixed`), whatever route obtained the object (an alias, the root's `constructor` under any
  * key, a descriptor's `value`). The walk decides only precision: which statics a call through a value may be
- * (`staticValues`), every held one where `Object` is handed on (`var O = Object`, `f(Object)`), else those a read
- * names.
+ * (`staticValues`), every held one the source spells where `Object` is handed on (`var O = Object`, `f(Object)`), else
+ * those a read names. A static obtained any other way is a built-in the dispatcher aborts for.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
+import { objectStaticFamily } from "./program/dynamic-object-integrity.js";
 import { nativeObjectStaticCall, realmReceiverRead, type RealmGlobals } from "./realm-static-call.js";
 import {
   HELD_OBJECT_STATICS,
@@ -72,9 +73,18 @@ export function programObjects(
       return [WRAPPER_OF_PRIMITIVE.boolean];
     return Object.values(WRAPPER_OF_PRIMITIVE);
   };
-  // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
+  // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call), and (#7670)
+  // those the source spells at all: where `Object` is handed on, a [[Get]] reaches a static only under a constant key
+  // (the realm holds one where a constant key names it, `pinnedMembers`).
   const staticValues = new Set<string>();
+  const spelledStatics = new Set<string>();
+  // (#7670) The statics the source calls by name off `Object`, whatever `Object` is there.
+  const calledStatics = new Set<string>();
   const visit = (node: ts.Node): void => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && HELD_OBJECT_STATICS.includes(node.text))
+      spelledStatics.add(node.text);
+    const called = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
+    if (called !== undefined) calledStatics.add(called);
     if (ts.isPropertyAccessExpression(node) && node.name.text === STRING_TRIM_METHOD) {
       wrappers.add("String");
       realmFamilies.add("wrapper");
@@ -97,7 +107,7 @@ export function programObjects(
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
-      (ts.isCallExpression(node) && nativeObjectStaticCall(node, () => true) !== undefined);
+      called !== undefined;
     functions ||=
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
@@ -109,6 +119,12 @@ export function programObjects(
   };
   sourceFiles.forEach(visit);
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
+  const reachableValues = escapes ? spelledStatics : staticValues;
+  // (#7670) What a static the program may call hands it: an array (`keys`), the root (`getPrototypeOf`).
+  for (const name of [...calledStatics, ...reachableValues]) {
+    const family = objectStaticFamily(name);
+    if (family !== undefined) realmFamilies.add(family);
+  }
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,
@@ -116,6 +132,6 @@ export function programObjects(
     globalObject,
     realmFamilies,
     wrappers,
-    staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
+    staticValues: reachableValues,
   };
 }

@@ -64,6 +64,19 @@ const abortIfIdentityOnly = (
   object: readonly Instr[],
 ): Instr[] => abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG);
 /**
+ * (#7670) The abort of a question about every own property of the function or object `object` leaves where its
+ * storage is identity-only (an entry's bag as much as an object). Emitted only where the realm holds one.
+ */
+export const abortWhereIdentityOnly = (d: BuiltinFunctionPropertyOperands, object: readonly Instr[]): Instr[] =>
+  holdsIdentityOnly(d)
+    ? abortIfIdentityOnly(d, [
+        ...object,
+        call(d.bag),
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      ])
+    : [];
+/**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
  * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
  * identity-only object.

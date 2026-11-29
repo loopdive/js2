@@ -5,7 +5,8 @@
  * padded with `undefined` to the catalog's length; this module writes the specification's steps that precede the
  * realm's descriptor bodies (`object-static-bodies.ts`): each argument's kind test (a TypeError for a primitive) and
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
- * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
+ * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`). (#7670) The
+ * statics of one argument taken as a whole are `dynamic-object-integrity.ts`'s.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
@@ -14,6 +15,7 @@ import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, unlessUnheldOwnKey, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
+import { dynamicWholeObjectStatic, isWholeObjectStatic } from "./dynamic-object-integrity.js";
 import {
   MEMBER_ACCESS_ARM,
   article,
@@ -91,6 +93,7 @@ function objectStatic(
   result: IrValueId,
 ): IrInstr[] {
   const [first, second, third] = args as [IrValueId, IrValueId, IrValueId | undefined];
+  if (isWholeObjectStatic(name)) return dynamicWholeObjectStatic(b, b.program, instr, name, first, result);
   const undefinedValue = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
   const throwing = (message: string, r: IrValueId) =>
     typeErrorThen({ ...b, carrier: CARRIER }, message, undefinedValue(r));

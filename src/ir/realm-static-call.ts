@@ -179,11 +179,10 @@ export type RealmGlobals = Pick<FunctionObjectLoweringHost, "isPristineGlobal" |
  * How deep an argument's object literals hold descriptor fields: a descriptor (`defineProperty`'s third argument) one
  * level, a map of descriptors (`defineProperties`' and `create`'s second) two; any other argument none.
  */
-const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> = {
+const DESCRIPTOR_DEPTH: Readonly<Partial<Record<NativeObjectStatic, readonly number[]>>> = {
   defineProperty: [0, 0, 1],
   defineProperties: [0, 2],
   create: [0, 2],
-  getOwnPropertyDescriptor: [0, 0],
 };
 
 /**
@@ -226,25 +225,26 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
   const name = nativeObjectStaticCall(call, globals.foldsBuiltinMember)?.name;
   const index = call.arguments.indexOf(operand);
   if (index >= 0 && pristineMathCall(call, globals.foldsBuiltinMember)) return true;
-  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name][index] ?? 0);
+  return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name]?.[index] ?? 0);
 }
 
 /**
  * The own keys of its first argument `Object.<name>` names as constants in `keys`, its second: a string literal key,
- * the names of a literal descriptor map; `create`'s first argument is a prototype, whose own keys it names none of.
+ * the names of a literal descriptor map. Any other static names none (`create`'s first argument is a prototype).
  */
 function constantOwnKeys(name: NativeObjectStatic, keys: ts.Expression): readonly string[] {
   switch (name) {
-    case "create":
-      return [];
     case "defineProperties":
       return ts.isObjectLiteralExpression(keys)
         ? keys.properties.flatMap(({ name }) =>
             name !== undefined && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? [name.text] : [],
           )
         : [];
-    default:
+    case "defineProperty":
+    case "getOwnPropertyDescriptor":
       return ts.isStringLiteralLike(keys) ? [keys.text] : [];
+    default:
+      return [];
   }
 }
 

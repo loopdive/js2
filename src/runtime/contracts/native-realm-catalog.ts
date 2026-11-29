@@ -142,21 +142,34 @@ const objectStatics: readonly Method[] = [
 ];
 /**
  * (#7354 O1) The `Object` statics whose call form the Prepared path lowers: the realm's descriptor bodies serve them
- * (`object-static-bodies.ts`). With {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other
- * row is `unavailable`.
+ * (`object-static-bodies.ts`), (#7670) its integrity bodies (`object-integrity-bodies.ts`). With
+ * {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other row is `unavailable`. Positional
+ * (`NATIVE_VALUE_INTRINSICS`): a new static is appended.
  */
 const NATIVE_OBJECT_STATICS = Object.freeze([
   "create",
   "defineProperties",
   "defineProperty",
   "getOwnPropertyDescriptor",
+  "getOwnPropertyNames",
+  "freeze",
+  "getPrototypeOf",
+  "isExtensible",
+  "isFrozen",
+  "isSealed",
+  "keys",
+  "preventExtensions",
+  "seal",
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
+/** (#7580) The `Object` statics a realm holds as function values, each where the program reads it: the native ones. */
+export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
 /**
- * (#7580) The `Object` statics a realm holds as function values, each where the program reads it: the native ones and
- * `getOwnPropertyNames`, whose call is the run-time abort until it is native (#7574 slice 3).
+ * (#7670) The levels of `js.object.set-integrity` / `js.object.test-integrity` (§7.3.15-16; `extensible` is
+ * [[PreventExtensions]] / [[IsExtensible]] alone), and the selectors of `js.object.own-keys`.
  */
-export const HELD_OBJECT_STATICS: readonly string[] = Object.freeze([...NATIVE_OBJECT_STATICS, "getOwnPropertyNames"]);
+export const INTEGRITY_LEVEL = { extensible: 0, sealed: 1, frozen: 2 } as const;
+export const OWN_KEYS = { all: 0, enumerable: 1 } as const;
 /**
  * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
  * Object.prototype, and the Prepared path writes its algorithm where a call reads it (`dynamic-prototype-methods.ts`).

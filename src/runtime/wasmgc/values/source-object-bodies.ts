@@ -4,7 +4,11 @@
  * of the realm kernel's own algorithm, so no object algorithm is written twice.
  */
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  ifArrayBrand,
+  objectFlags,
+} from "./ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   abortWhereFixed,
@@ -143,13 +147,14 @@ type SourceObjectSetOperands = Pick<
  * read-only data property (a function's own `length` or `name`, a property `Object.defineProperty` made read only)
  * or a setter-less accessor answers `false`; (#7354 O2) an accessor's setter is called with the receiver and the
  * value (`buildAccessorCall`, the getter's call too), answering `true`. (#7580) A write about to take effect on a
- * fixed bag aborts (`abortWhereFixed`). A non-extensible receiver is unreachable: no
- * Prepared program can make one yet (`Object.preventExtensions`, slice O3).
+ * fixed bag aborts (`abortWhereFixed`). (#7670) CreateDataProperty on a non-extensible receiver answers `false`.
  */
 export function buildSourceObjectSetDefinition(
   d: SourceObjectSetOperands,
   /** (#7352) Where the realm holds arrays: its array define, which answers the define on an array receiver. */
-  arrayDefine?: FuncHandle,
+  arrayDefine: FuncHandle | undefined,
+  /** (#7670) Whether the program can make an object non-extensible (it calls `js.object.set-integrity`). */
+  nonExtensibleReceivers: boolean,
 ): SourceObjectDefinition {
   const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
   const entryFlag = (flag: number): Instr[] => [
@@ -218,6 +223,14 @@ export function buildSourceObjectSetDefinition(
     { op: "any.convert_extern" },
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
   ];
+  const refuseNewKey: Instr[] = nonExtensibleReceivers
+    ? [
+        ...objectFlags(d.objectTypeIdx, [{ op: "local.get", index: storage }]),
+        { op: "i32.const", value: flags.nonExtensible },
+        { op: "i32.and" },
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      ]
+    : [];
   return {
     locals: [
       { name: "status", type: { kind: "i32" } },
@@ -263,6 +276,7 @@ export function buildSourceObjectSetDefinition(
           { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
         ],
       },
+      ...refuseNewKey,
       ...define(CREATE_DATA_PROPERTY),
     ],
   };

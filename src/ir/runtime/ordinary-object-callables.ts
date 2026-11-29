@@ -107,6 +107,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
+  // (#7670) An object as a whole, for an ordinary or function object: SetIntegrityLevel / TestIntegrityLevel at the
+  // level `selector` (`INTEGRITY_LEVEL`); its own string keys as a new array, all or the enumerable ones (`OWN_KEYS`);
+  // and an ordinary object's [[Prototype]].
+  "js.object.set-integrity": declaration("js.object.set-integrity", [EXTERNAL, I32], []),
+  "js.object.test-integrity": declaration("js.object.test-integrity", [EXTERNAL, I32], [BOOLEAN]),
+  "js.object.own-keys": declaration("js.object.own-keys", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.prototype-of": declaration("js.object.prototype-of", [EXTERNAL], [EXTERNAL]),
 });
 
 /**

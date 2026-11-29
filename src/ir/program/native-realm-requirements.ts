@@ -177,13 +177,17 @@ interface HeldFamily {
 }
 /**
  * (#7561) The contracts whose key may be computed at run time (`hasOwnProperty`, `getOwnPropertyDescriptor`,
- * `defineProperty` take it through ToPropertyKey). Every other key-taking contract has a constant key, or reads only
- * enumerable keys, which no wrapper prototype member is (tests/issue-7561-wrappers.test.ts lists them).
+ * `defineProperty` take it through ToPropertyKey), (#7670) or which read every own key. Every other key-taking contract
+ * has a constant key, or reads only enumerable keys, which no wrapper prototype member is
+ * (tests/issue-7561-wrappers.test.ts lists them).
  */
 export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
   "js.object.own-descriptor",
   "js.object.descriptor-define",
+  "js.object.set-integrity",
+  "js.object.test-integrity",
+  "js.object.own-keys",
 ]);
 /**
  * (#7350 condition 2) A constructor whose prototype object a realm holds member by member: whether a use creates an
@@ -200,15 +204,19 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
+/** (#7352) The contracts that make an array: ArrayCreate, (#7670) the own-key list. */
+const ARRAY_CONTRACTS: ReadonlySet<string> = new Set(["js.object.create-array", "js.object.own-keys"]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
-  creates: (use) => use.feature === "js.object.create-array",
+  creates: (use) => ARRAY_CONTRACTS.has(use.feature),
   always: [],
 };
+/** (#7670) The contract that reaches the root from any object: [[GetPrototypeOf]]. */
+const ROOT_CONTRACTS: ReadonlySet<string> = new Set(["js.object.prototype-of"]);
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
 const OBJECT_PROTOTYPE: PinnedPrototype = {
   name: "Object",
-  creates: (use) => intrinsicOf(use) === "%Object%",
+  creates: (use) => intrinsicOf(use) === "%Object%" || ROOT_CONTRACTS.has(use.feature),
   always: [],
 };
 /**
@@ -266,7 +274,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
-    contracts: new Set(["js.object.create-array"]),
+    contracts: ARRAY_CONTRACTS,
     base: ["%Array%", IS_ARRAY_ID],
     pinned: pinnedMembers([ARRAY_PROTOTYPE]),
     throws: ["%RangeError%"],
@@ -280,7 +288,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map(objectPrototypeMethodId),
       ...HELD_OBJECT_STATICS.map(objectStaticId),
     ],
-    contracts: new Set(),
+    contracts: ROOT_CONTRACTS,
     base: ["%Object%", OBJECT_PROTOTYPE_ID],
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },

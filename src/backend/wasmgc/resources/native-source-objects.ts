@@ -14,7 +14,7 @@
  *     `create-type-error`: the invocation substrate's TypeError constructor; (#7354 O1) `create-null`: the storage's
  *     OrdinaryObjectCreate(null)).
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
- * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
+ * the record helpers (`HELPERS`), reserved once and only for a program that calls such a contract.
  */
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
@@ -49,8 +49,17 @@ import {
   buildOwnDescriptorDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
+import {
+  buildOwnKeysDefinition,
+  buildPrototypeOfDefinition,
+  buildSetIntegrityDefinition,
+  buildTestIntegrityDefinition,
+  type ObjectIntegrityOperands,
+} from "../../../runtime/wasmgc/values/object-integrity-bodies.js";
+import { buildStringIndexKeyDefinition } from "../../../runtime/wasmgc/values/string-index-key-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { abortWhereIdentityOnly } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
   nativeBuiltinFunctionSingletonBinding,
@@ -122,16 +131,14 @@ function wrapperKinds({ values, kernel, wrappers }: NativeSourceObjectDependenci
   };
 }
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
-/** (#7354 O1) ToBoolean and ToPropertyDescriptor: one function each, reserved once for every adapter that reads descriptors. */
-interface RecordHelpers {
-  readonly toBoolean: FuncHandle;
-  readonly toPropertyDescriptor: FuncHandle;
-}
-type Helpers = RecordHelpers | undefined;
+/** The handles of the helpers (`HELPERS`) the program's adapters call. */
+type Helpers = Partial<Record<HelperName, FuncHandle>>;
 type Body = (
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
   helpers: Helpers,
+  /** The contracts the program calls. */
+  served: ReadonlySet<OrdinaryObjectRuntimeFeature>,
 ) => SourceObjectDefinition;
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
@@ -163,10 +170,20 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
-const RECORD_SIGNATURES = {
-  toBoolean: { params: [EXTERNREF], results: [I32] },
-  toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
-} as const;
+/** (#7670) The operands of the integrity bodies: the kernel's extensibility roles beside the statics' walk and define. */
+function integrityOperands(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+): ObjectIntegrityOperands {
+  const { kernel } = dependencies;
+  const d = nativeBuiltinFunctionOperands(tx, kernel);
+  return {
+    ...objectStaticOperands(dependencies, tx),
+    preventExtensions: kernel.functions.preventExtensions.handle,
+    isExtensible: kernel.functions.isExtensible.handle,
+    abortWhereIdentityOnly: (object) => abortWhereIdentityOnly(d, object),
+  };
+}
 /** ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's types. */
 function toBooleanDefinition(
   { values, kernel }: NativeSourceObjectDependencies,
@@ -185,6 +202,40 @@ function toBooleanDefinition(
   };
 }
 /**
+ * A function several adapters call, reserved once and only for a program that calls such an adapter: (#7354 O1)
+ * ToBoolean and ToPropertyDescriptor, which calls it; (#7670) ToString of an array index. In reservation order.
+ */
+const HELPERS = {
+  toBoolean: { signature: { params: [EXTERNREF], results: [I32] }, definition: toBooleanDefinition },
+  toPropertyDescriptor: {
+    signature: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
+    definition: (dependencies, tx, helpers) =>
+      buildToPropertyDescriptorDefinition(objectStaticOperands(dependencies, tx), helpers.toBoolean!),
+  },
+  indexKey: {
+    signature: { params: [I32], results: [EXTERNREF] },
+    definition: ({ kernel }, tx) => {
+      const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+      return buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx);
+    },
+  },
+} as const satisfies Readonly<
+  Record<
+    string,
+    {
+      readonly signature: Signature;
+      readonly definition: (
+        dependencies: NativeSourceObjectDependencies,
+        tx: PhysicalModuleReservations,
+        helpers: Partial<Record<string, FuncHandle>>,
+      ) => SourceObjectDefinition;
+    }
+  >
+>;
+type HelperName = keyof typeof HELPERS;
+const HELPER_NAMES = Object.keys(HELPERS) as HelperName[];
+const DESCRIPTOR_HELPERS = ["toBoolean", "toPropertyDescriptor"] as const;
+/**
  * An adapter (the contract signature it reserves, its body over the realm's packs and the helpers it calls) or a
  * bound realm function.
  */
@@ -192,8 +243,7 @@ type Row =
   | {
       readonly signature: Signature;
       readonly body: Body;
-      /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
-      readonly readsDescriptors?: true;
+      readonly helpers?: readonly HelperName[];
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
     }
@@ -232,8 +282,12 @@ const ROWS = {
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel, arrays }, tx) =>
-      buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel), arrays?.define.handle),
+    body: ({ kernel, arrays }, tx, _helpers, served) =>
+      buildSourceObjectSetDefinition(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        arrays?.define.handle,
+        served.has("js.object.set-integrity"),
+      ),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
@@ -290,17 +344,17 @@ const ROWS = {
   },
   "js.object.descriptor-define": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [] },
-    readsDescriptors: true,
+    helpers: DESCRIPTOR_HELPERS,
     literals: DESCRIPTOR_RECORD_LITERALS,
     body: (dependencies, tx, helpers) =>
-      buildDescriptorDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+      buildDescriptorDefineDefinition(objectStaticOperands(dependencies, tx), helpers.toPropertyDescriptor!),
   },
   "js.object.descriptors-define": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [] },
-    readsDescriptors: true,
+    helpers: DESCRIPTOR_HELPERS,
     literals: DESCRIPTOR_RECORD_LITERALS,
     body: (dependencies, tx, helpers) =>
-      buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+      buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers.toPropertyDescriptor!),
   },
   "js.object.own-descriptor": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
@@ -422,6 +476,32 @@ const ROWS = {
       ),
     }),
   },
+  "js.object.set-integrity": {
+    signature: { params: [EXTERNREF, I32], results: [] },
+    body: (dependencies, tx) => buildSetIntegrityDefinition(integrityOperands(dependencies, tx)),
+  },
+  "js.object.test-integrity": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) => buildTestIntegrityDefinition(integrityOperands(dependencies, tx)),
+  },
+  // Only a realm that holds the Array family serves it (`native-realm-requirements.ts`).
+  "js.object.own-keys": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    helpers: ["indexKey"],
+    body: (dependencies, tx, helpers) =>
+      buildOwnKeysDefinition({
+        ...objectStaticOperands(dependencies, tx),
+        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, dependencies.kernel.requests).strings.layout
+          .anyStrTypeIdx,
+        createArray: dependencies.arrays!.create.handle,
+        indexKey: helpers.indexKey!,
+        defineOwn: dependencies.descriptors.defineData.handle,
+      }),
+  },
+  "js.object.prototype-of": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => buildPrototypeOfDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
+  },
 } as const satisfies Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, Row>>>;
 /** A contract the realm serves. */
 export type NativeSourceObjectFeature = keyof typeof ROWS;
@@ -467,8 +547,8 @@ export interface NativeSourceObjectReservations {
 }
 interface Owner {
   readonly tx: PhysicalModuleReservations;
-  /** The record helpers, when a served adapter reads descriptors. */
-  readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
+  /** The helpers the served adapters call, in `HELPERS` order. */
+  readonly helpers: readonly (readonly [HelperName, FunctionReservation])[];
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -504,14 +584,12 @@ export function reserveNativeSourceObjectResources(
           : tx.reserveFunction(key, key, { params: [...row.signature.params], results: [...row.signature.results] });
       return Object.freeze({ feature, key, token });
     });
-  const reserveHelper = (name: keyof typeof RECORD_SIGNATURES) => {
+  const called = new Set(served.flatMap(({ feature }) => adapterOf(feature)?.helpers ?? []));
+  const helpers = HELPER_NAMES.filter((name) => called.has(name)).map((name) => {
     const key = realmKey + ":source-objects:helper:" + name;
-    const { params, results } = RECORD_SIGNATURES[name];
-    return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
-  };
-  const helpers = served.some(({ feature }) => adapterOf(feature)?.readsDescriptors)
-    ? { toBoolean: reserveHelper("toBoolean"), toPropertyDescriptor: reserveHelper("toPropertyDescriptor") }
-    : undefined;
+    const { params, results } = HELPERS[name].signature;
+    return [name, tx.reserveFunction(key, key, { params: [...params], results: [...results] })] as const;
+  });
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, { tx, helpers, dependencies, identities: Object.freeze({ ...dependencies }), filled: false });
   return pack;
@@ -525,7 +603,7 @@ export function nativeSourceObjectReservationInventory(
   const { helpers } = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...helpers.map(([, token]) => token),
   ];
 }
 
@@ -535,21 +613,13 @@ export function fillNativeSourceObjectResources(
 ): void {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
-  const { helpers } = owner;
-  const handles: Helpers = helpers && {
-    toBoolean: helpers.toBoolean.handle,
-    toPropertyDescriptor: helpers.toPropertyDescriptor.handle,
-  };
-  if (helpers) {
-    tx.fillFunction(helpers.toBoolean, toBooleanDefinition(owner.dependencies, tx));
-    tx.fillFunction(
-      helpers.toPropertyDescriptor,
-      buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
-    );
-  }
+  const handles: Helpers = Object.fromEntries(owner.helpers.map(([name, token]) => [name, token.handle]));
+  for (const [name, token] of owner.helpers)
+    tx.fillFunction(token, HELPERS[name].definition(owner.dependencies, tx, handles));
+  const served = new Set(pack.served.map((row) => row.feature));
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles));
+    if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, served));
   }
   owner.filled = true;
 }
@@ -561,11 +631,7 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
-  const { helpers } = owner;
-  for (const token of [
-    ...pack.served.map((row) => row.token),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
-  ])
+  for (const token of [...pack.served.map((row) => row.token), ...owner.helpers.map(([, token]) => token)])
     tx.assertCompletedReservation(token);
   return pack;
 }
