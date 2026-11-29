@@ -22,19 +22,20 @@ import {
   IR_CLOSURE_BIND,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
-import type { FunctionPrototypeMethod } from "./builtin-prototype-keys.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { functionPrototypeMethodId, type FunctionPrototypeMethod } from "./builtin-prototype-keys.js";
 import {
   bindsFunctions,
   boundFunctionTest,
   builtinMethodChain,
   functionMethodTest,
-  unlessStringObject,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import type { BuiltinCall } from "./dynamic-prototype-methods.js";
+import type { BuiltinRung } from "./dynamic-prototype-methods.js";
+import { unlessStringObject } from "./own-property-guards.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
@@ -42,6 +43,15 @@ export type FunctionMethodBuilders = ObjectStaticBuilders & {
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
 type Arm = (result: IrValueId) => IrInstr[];
+/** The caller's call: a {@link BuiltinCall} with its argument vector and the vector's first elements. */
+export interface CallerCall extends BuiltinCall {
+  readonly vector: IrValueId;
+  readonly values: readonly IrValueId[];
+}
+/** A rung only the caller tests (`BuiltinRung`, over a {@link CallerCall}). */
+export type CallerRung = Pick<BuiltinRung, "name" | "ids"> & {
+  readonly test: (b: FunctionMethodBuilders, call: CallerCall) => BuiltinMethodTest;
+};
 
 /** The most arguments after `thisArg` a `call` passes on; a call with more is the run-time abort. */
 export const CALL_ARGUMENTS = 3;
@@ -117,13 +127,7 @@ function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, re
  * §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, args), the dispatcher's call of `this`
  * with as many of `values` (the vector's first elements) as the vector holds after `thisArg`.
  */
-function call(
-  b: ObjectStaticBuilders,
-  { instr, receiver }: BuiltinCall,
-  values: readonly IrValueId[],
-  vector: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
+function call(b: ObjectStaticBuilders, { instr, receiver, values, vector }: CallerCall, result: IrValueId): IrInstr[] {
   const count = b.fresh();
   const passing = Array.from({ length: CALL_ARGUMENTS + 1 }, (_, passed) => (): BuiltinMethodTest => {
     const [bound, cond] = [b.fresh(), b.fresh()];
@@ -146,7 +150,12 @@ function call(
   });
   return [
     closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
-    ...builtinMethodChain(b, passing, (r) => b.abort(instr, r), CARRIER)(result),
+    ...builtinMethodChain(
+      b,
+      passing,
+      (r) => b.abort(instr, `Function.prototype.call with more than ${CALL_ARGUMENTS} arguments after thisArg`, r),
+      CARRIER,
+    )(result),
   ];
 }
 
@@ -154,7 +163,7 @@ function call(
  * A bound function's [[Call]] (§10.4.1.1): Call of its target with its bound `this` and its bound arguments followed
  * by the call's (`vector`'s). `record` is `[target, boundThis, ...boundArgs]`.
  */
-function boundCall(b: ObjectStaticBuilders, record: IrValueId, vector: IrValueId, result: IrValueId): IrInstr[] {
+function boundCall(b: ObjectStaticBuilders, record: IrValueId, { vector }: CallerCall, result: IrValueId): IrInstr[] {
   const [target, thisArg] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
   const [start, list] = [b.fresh(), b.fresh()];
   return [
@@ -171,12 +180,7 @@ function boundCall(b: ObjectStaticBuilders, record: IrValueId, vector: IrValueId
  * the program passes one), the array-like as `this` and the index as its one argument answers
  * Get(this, ToString(index)).
  */
-function listElementTest(
-  b: ObjectStaticBuilders,
-  { instr, receiver }: BuiltinCall,
-  callee: IrValueId,
-  vector: IrValueId,
-): BuiltinMethodTest {
+function listElementTest(b: ObjectStaticBuilders, { instr, callee, receiver, vector }: CallerCall): BuiltinMethodTest {
   const cond = b.fresh();
   return {
     instrs: [{ kind: "unary", op: "ref.is_null", rand: callee, result: cond, resultType: BOOLEAN }],
@@ -229,7 +233,7 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
       b.branch(
         short,
         (s) => callWith(count, s),
-        (s) => b.abort(instr, s),
+        (s) => b.abort(instr, `Function.prototype.apply with a list of more than ${LIST_LIMIT} elements`, s),
         r,
         CARRIER,
       ),
@@ -256,18 +260,20 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
 /**
  * §20.2.3.2 Function.prototype.bind(thisArg, ...args): BoundFunctionCreate of `this` with the call's arguments, whose
  * own `length` (steps 4–6) and `name` (steps 7–9) the realm seeds as it seeds a source function's
- * (`js.object.init-function`; a bound function has no [[Construct]] of its own here and no `prototype`).
+ * (`js.object.init-function`; a bound function has no [[Construct]] of its own here, no `prototype` and no own
+ * `caller`).
  */
-function bind(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValueId, result: IrValueId): IrInstr[] {
+function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrInstr[] {
+  const { vector } = call;
   const create: Arm = (r) => {
-    const [bound, length, name, nameValue, notConstructor] = Array.from({ length: 5 }, b.fresh);
+    const [bound, length, name, nameValue, no] = Array.from({ length: 5 }, b.fresh);
     return [
       closureCall(IR_CLOSURE_BIND, [call.receiver, vector], bound),
       ...boundLength(b, call, vector, length),
       ...boundName(b, call, name),
       carried(name, nameValue),
-      { kind: "const", value: { kind: "bool", value: false }, result: notConstructor, resultType: BOOLEAN },
-      realmCall("js.object.init-function", [bound, nameValue, length, notConstructor]),
+      { kind: "const", value: { kind: "bool", value: false }, result: no, resultType: BOOLEAN },
+      realmCall("js.object.init-function", [bound, nameValue, length, no, no]),
       carried(bound, r),
     ];
   };
@@ -326,27 +332,39 @@ function boundName(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId
 }
 
 /**
- * The rungs of Function.prototype's methods, in the order the caller tests them: the list loop's element read where
+ * The caller's rungs for Function.prototype's methods, in the order it tests them: the list loop's element read where
  * the source spells `apply`; a bound function's [[Call]] where it spells `bind`; then `call`, `apply` and `bind`, each
- * where it is spelled. `values`: the vector's first elements, which `call` passes on.
+ * where it is spelled (a method call `f.call(…)` reaches the caller through the dispatcher's built-in arm, so no site
+ * tests them).
  */
-export function functionMethodRungs(
-  b: FunctionMethodBuilders,
-  site: BuiltinCall,
-  callee: IrValueId,
-  values: readonly IrValueId[],
-  vector: IrValueId,
-): (() => BuiltinMethodTest)[] {
-  const spelled = (name: FunctionPrototypeMethod) => b.program.objects.prototypeMethodNames.has(name);
-  const method = (name: FunctionPrototypeMethod, algorithm: Arm) =>
-    spelled(name) ? [() => functionMethodTest(b, site.instr, name, callee, algorithm)] : [];
+export function functionMethodRungs(program: LegalizationProgram): CallerRung[] {
+  const spelled = (name: FunctionPrototypeMethod) => program.objects.prototypeMethodNames.has(name);
+  const method = (
+    name: FunctionPrototypeMethod,
+    algorithm: (b: FunctionMethodBuilders, call: CallerCall, result: IrValueId) => IrInstr[],
+  ): CallerRung[] =>
+    spelled(name)
+      ? [
+          {
+            name,
+            ids: [functionPrototypeMethodId(name)],
+            test: (b, site) => functionMethodTest(b, site.instr, name, site.callee, (r) => algorithm(b, site, r)),
+          },
+        ]
+      : [];
   return [
-    ...(spelled("apply") ? [() => listElementTest(b, site, callee, vector)] : []),
-    ...(bindsFunctions(b.program)
-      ? [() => boundFunctionTest(b, callee, (record) => (r) => boundCall(b, record, vector, r))]
+    ...(spelled("apply") ? [{ ids: [], test: listElementTest }] : []),
+    ...(bindsFunctions(program)
+      ? [
+          {
+            ids: [],
+            test: (b: FunctionMethodBuilders, site: CallerCall) =>
+              boundFunctionTest(b, site.callee, (record) => (r) => boundCall(b, record, site, r)),
+          },
+        ]
       : []),
-    ...method("call", (r) => call(b, site, values, vector, r)),
-    ...method("apply", (r) => apply(b, site, r)),
-    ...method("bind", (r) => bind(b, site, vector, r)),
+    ...method("call", call),
+    ...method("apply", apply),
+    ...method("bind", bind),
   ];
 }

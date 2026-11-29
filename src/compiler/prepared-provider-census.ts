@@ -30,7 +30,7 @@ import {
 } from "./prepared-formatter-census.js";
 import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
-import { preparedIrDataMismatch } from "../ir/program/data.js";
+import { canonicalProvider, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
 import { collectNativeStringValueDemands } from "../ir/program/native-string-value-demands.js";
 import {
@@ -52,10 +52,9 @@ import {
 import { RUNTIME_PROVIDERS } from "../ir/runtime/manifest.js";
 import { selectNativeLiteralDemand } from "../backend/wasmgc/program/native-string-values.js";
 import type { NativeStringLiteralSelection } from "../runtime/wasmgc/values/string-literal-bodies.js";
-import {
-  NUMBER_REMAINDER_RUNTIME_PROVIDERS,
-  irNumberRemainderCallableDeclaration,
-} from "../ir/runtime/number-remainder-callables.js";
+import { irCallableBindingKey } from "../ir/core/callable-bindings.js";
+import { f64LeafClosure, f64LeafSymbol } from "../ir/f64-leaf-callables.js";
+import { preparedIrRuntimeCallableBindingId } from "../ir/program-runtime-abi.js";
 import type { ValType } from "../ir/types.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type {
@@ -130,7 +129,7 @@ function samePopulation(left: readonly unknown[], right: readonly unknown[]): bo
 }
 const runtimeCallable = (symbol: string) => ({ kind: "runtime-callable" as const, symbol });
 /**
- * The one join of the support population, for remainders, natives and (#7354 O1) the realm alike: every row's
+ * The one join of the support population, for f64 leaves, natives and (#7354 O1) the realm alike: every row's
  * completed slot carries its signature, and the rows' (slot index, key) pairs, with the realm's completed functions,
  * are exactly the receipts' — no receipt joins nothing, none joins twice, and no row lacks its receipt.
  */
@@ -172,50 +171,35 @@ function sourceObjectCallables(
     return undefined;
   return served.map((row) => runtimeCallable(row.feature));
 }
-/** The provider exactly as its canonical catalogue (ids unique) defines it, free of dependencies and host
- * capabilities. Its implementation is then joined, as data, to a runtime callable of the physical plan. */
-function canonicalProvider(catalogue: readonly RuntimeProviderDefinition[], provider: RuntimeProviderDefinition) {
-  return (
-    preparedIrDataMismatch(
-      catalogue.find((row) => row.id === provider.id),
-      provider,
-    ) === undefined &&
-    !provider.dependencies.length &&
-    !provider.hostCapabilities.length
-  );
-}
-
 const F64 = Object.freeze({ kind: "f64" as const });
-/** Each selected remainder joins its unique completed remainder resource; answers the joined support rows. */
-function remainderRows(
+/**
+ * The selected leaf providers join the completed f64 leaves: each provider is its catalogue row, selects its own
+ * leaf, and depends only on selected leaf providers; the completed leaves are exactly the ones those providers
+ * select, with their callees, each under its leaf's binding. Answers the leaves' support rows, each with the
+ * signature its leaf declares.
+ */
+function f64LeafRows(
   program: PreparedIrProgram,
   emission: EmittedPreparedIrProgram,
   providers: readonly RuntimeProviderDefinition[],
 ): readonly SupportCallableRow[] | undefined {
-  const resources = emittedPhysicalSetupPlan(emission).numberRemainders;
-  if (resources.length !== providers.length) return undefined;
-  const rows = providers.map((provider) => {
-    const joined = resources.filter(
-      (row) => preparedIrDataMismatch(provider.implementation, runtimeCallable(row.symbol)) === undefined,
-    );
-    if (!canonicalProvider(NUMBER_REMAINDER_RUNTIME_PROVIDERS, provider) || joined.length !== 1) return undefined;
-    const resource = joined[0]!;
-    const entry = program.abi.entries.find((row) => row.plan.id === resource.bindingId);
-    if (!entry || entry.contract.kind !== "callable") return undefined;
-    const declaration = irNumberRemainderCallableDeclaration(entry.contract.ref);
-    return declaration?.feature === provider.feature &&
-      entry.plan.structuralReferenceKey === resource.referenceKey &&
-      preparedIrDataMismatch(entry.contract.params, declaration.params) === undefined &&
-      preparedIrDataMismatch(entry.contract.results, declaration.results) === undefined
-      ? {
-          bindingId: resource.bindingId,
-          key: resource.bindingId,
-          params: [F64, F64],
-          results: [F64],
-        }
-      : undefined;
+  const symbols = new Set(providers.map(f64LeafSymbol));
+  const canonical = providers.every((provider) => canonicalProvider(RUNTIME_PROVIDERS, provider));
+  const leaves = f64LeafClosure(symbols);
+  const expected = leaves.map(({ ref }) => [
+    preparedIrRuntimeCallableBindingId(program.inventory, ref),
+    irCallableBindingKey(ref.binding),
+  ]);
+  const resources = emittedPhysicalSetupPlan(emission).f64Leaves.map(({ entry }) => [
+    entry.id,
+    entry.structuralReferenceKey,
+  ]);
+  if (!canonical || symbols.size !== providers.length || preparedIrDataMismatch(expected, resources) !== undefined)
+    return undefined;
+  return leaves.map(({ ref, arity }) => {
+    const bindingId = preparedIrRuntimeCallableBindingId(program.inventory, ref);
+    return { bindingId, key: bindingId, params: Array.from({ length: arity }, () => F64), results: [F64] };
   });
-  return rows.every((row) => row !== undefined) ? rows : undefined;
 }
 
 /** A native-setup declaration, the binding the setup published for it, and the completed slot of its space. */
@@ -469,12 +453,16 @@ function nativeRows(
     slots: { types: indices("type"), globals: indices("global") },
   };
 }
+const inlineBackendProvider = ({ implementation: { kind } }: RuntimeProviderDefinition) =>
+  kind === "backend-op" || kind === "backend-sequence" || kind === "backend-composite";
 /**
  * The runtime census of a numeric presentation. The selected providers and the completed support population join
- * one to one: each remainder its completed resource, each native provider a runtime callable of the native setup
- * (standalone only), and every support receipt exactly one of those rows or a function the native setup plan
- * declares. Answers the native setup's slots when there is one, an empty census when there is none (then every
- * support function is a remainder), and undefined when anything joins nothing.
+ * one to one: the pure f64 leaf providers (`%`, the Math library) their completed leaves, each native provider a
+ * runtime callable of the native setup (standalone only), and every support receipt exactly one of those rows or a
+ * function the native setup plan declares. (#7564) A canonical backend op, sequence or composite (`Math.abs`,
+ * `Math.max`, …) is emitted in place of its intrinsic, so it joins no support row. Answers the native setup's slots
+ * when there is one, an empty census when there is none (then every support function is an f64 leaf), and undefined
+ * when anything joins nothing.
  */
 export function runtimeCensus(
   program: PreparedIrProgram,
@@ -482,10 +470,10 @@ export function runtimeCensus(
   backend: PreparedIrBackendOptions,
   providers: readonly RuntimeProviderDefinition[],
 ): { readonly native?: NativeSetupSlots } | undefined {
-  const isRemainder = (row: RuntimeProviderDefinition) =>
-    NUMBER_REMAINDER_RUNTIME_PROVIDERS.some((canonical) => canonical.id === row.id);
-  const natives = providers.filter((row) => !isRemainder(row));
-  const remainders = remainderRows(program, emission, providers.filter(isRemainder));
+  const isLeaf = (row: RuntimeProviderDefinition) => f64LeafSymbol(row) !== undefined;
+  const inline = providers.filter(inlineBackendProvider);
+  const natives = providers.filter((row) => !isLeaf(row) && !inline.includes(row));
+  const leaves = f64LeafRows(program, emission, providers.filter(isLeaf));
   const plan = emittedPhysicalSetupPlan(emission);
   const setup = plan.nativeStrings;
   const projection = program.runtime.find((row) => row.backend === backend.backend && row.target === backend.target);
@@ -496,8 +484,9 @@ export function runtimeCensus(
     setup && projection && backend.target === "standalone"
       ? nativeRows(projection, program, emission, setup, plan.nativeNumberFormat, natives, realmCallables, backend)
       : undefined;
-  if (!remainders || (!native && natives.length)) return undefined;
-  if (!supportPopulationJoins(emission, [...remainders, ...(native?.rows ?? [])], realm)) return undefined;
+  if (!leaves || !inline.every((row) => canonicalProvider(RUNTIME_PROVIDERS, row)) || (!native && natives.length))
+    return undefined;
+  if (!supportPopulationJoins(emission, [...leaves, ...(native?.rows ?? [])], realm)) return undefined;
   if (!native) return {};
   // (#7354 O1) The realm's types and globals are native setup slots too: its completion check authenticated them.
   const union = (owned: ReadonlySet<number>, borrowed: ReadonlySet<number> | undefined) =>

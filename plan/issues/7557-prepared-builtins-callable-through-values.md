@@ -4,7 +4,7 @@ title: "Prepared path: built-ins callable through values, `Function` as a realm 
 status: done
 sprint: current
 created: 2026-11-27
-updated: 2026-11-28
+updated: 2026-11-29
 completed: 2026-11-28
 priority: high
 horizon: l
@@ -272,6 +272,166 @@ so it carries the caller with the `call` rung.
 - Gates pass on the stack base; the boundaries inventory against the base exits 0; `src/ir/from-ast.ts` 17,388
   lines. With `LOC_GATE_BASE=origin/main` the LOC gate fails only in files this branch does not touch (`src/codegen/*`,
   `src/ir/select.ts`): main moved.
+
+### Onto #7580 (f98768ec49), then main (0317e1c66d) — 2026-11-29
+
+#7580 and #7574 changed logic under this branch and then landed on main, so the branch now sits on main.
+
+**Merge resolutions that change a function.**
+
+- `effects.ts`: both sides kept an abort inside a nested buffer alive. The base's walk (`isSideEffecting`) stays;
+  this branch's `IrEffects.aborts` facet (review r1, F2) is removed, so there is one mechanism.
+- `native-realm.ts` / `native-realm-families.ts`: the base's `familyProperties(row, entryOf, accessors)` seeds
+  Function.prototype with what the realm holds; this branch's `heldMemberProperties` is removed.
+  `js.object.intrinsic` answers Function.prototype only where it is seeded with a function value (an accessor alone,
+  #7489, does not make it a program value).
+- `closure-invocation-callables.ts` (core and runtime): one table holds the base's count protocol kinds (#7562) and
+  this branch's caller kinds.
+- `native-invocation-requirements.ts`: this branch's check against each callable's declaration covers the base's
+  two count-protocol kinds, which it skipped by name.
+- `dynamic-prototype-methods.ts`: the base's `String.prototype.trim` rung, its radix argument and its TypeError for
+  a non-callable callee in a program without functions are rungs and arms of `heldBuiltinRungs` /
+  `dynamicPrototypeMethodCall`. `trim` now also answers a detached call (RequireObjectCoercible first).
+- Every `abort` of this branch names its reason (#7486).
+
+**A function's ToPrimitive.** `toString` is the one the function owns; else, where the program holds the Function
+family (so it can write Function.prototype), the one Function.prototype owns; else the run-time abort (the source
+text). The root's `toString` never answers for a function. `valueOf` is the chain's [[Get]], which is exact: the
+realm's Function.prototype has none of its own. A `toString` written on Function.prototype now answers `String(f)`,
+`"" + f`, `f + 1` for source functions, closures, held built-in methods and the Error constructors; before, it
+aborted wherever the root held its own methods. It does not answer for a constructor the realm models only as an
+identity (`Function`, `Object`, `Array`, `Number`, `String`, `Boolean`): the first step asks whether the function owns
+a `toString`, and the kernel aborts an own-property query of such a row for a key it does not list (#7350 B3bc).
+`String(Function)` and `String(Object)` are the run-time abort (review r3).
+
+**Closed items.**
+
+- The rung names are one table (`BUILTIN_RUNG_NAMES`, `builtin-prototype-keys.ts`): `heldBuiltinRungs` names its
+  rungs from it and the source walk's `VALUE_BUILTIN_NAMES` is its values.
+- `new` tested every held conversion method at every site, also in a program that reads none as a value. That was
+  the +448 B of review r2 (`function F(){this.a=1} var f=new F(); var s=new String("x"); …`): `heldNonConstructors`
+  now lists only what `methodValues` names. The three shapes of r2 are byte-identical to main.
+- `Object.prototype.valueOf` shares the Object constructor's ToObject (`toObjectOf`): the TypeError for `undefined`
+  and `null`, a wrapper for a string, number or Boolean. The source walk holds the three wrapper kinds where the
+  source reads `valueOf` as a value and holds `Object`.
+- A string-literal element read on an externref receiver (`({})["valueOf"]`) is the named read. A computed key
+  still refuses (#7579).
+- The built-in caller reads `Number.prototype.toString`'s radix at run time: `undefined` or 10 is ToString, an
+  integer 2–36 is the radix body for a value no radix's guard refuses, anything else aborts (#7655).
+
+**Measured (head on main).**
+
+- test262, original harness, sloppy and strict, `built-ins/Number/prototype`: `toString/S15.7.4.2_A4_T01`, `T02`,
+  `T04`, `T05` and `valueOf/S15.7.4.4_A2_T01`, `T02`, `T04`, `T05` pass in both modes; both `T03` refuse (`Date`).
+  `built-ins/Object/prototype/valueOf` (20 files): 9 pass on 2310984484, 17 on this head (`A10` and `name.js` need
+  `Math`, `not-a-constructor.js` an arrow function's return type).
+- Probes against node in a fresh realm, each agreement with a failing twin: 114 programs, 68 right, 39 aborted,
+  7 refused, 0 wrong, 0 invalid, 0 compile exceptions.
+- Bytes: seven Prepared programs that call nothing through a value are identical to main. The prelude
+  (`assert.js` + `sta.js` + one assertion) is 90,494 B on main and 92,771 B here. Ordinary pipeline, four programs
+  on two targets: identical to main.
+- `src/ir/from-ast.ts`: 17,058 lines on main, 17,044 here.
+
+### Review r3 (2026-11-29, on ce5c717fe0): cost
+
+0 wrong, 0 invalid, 0 compile exceptions over 149 programs; NOT MET on cost: programs that call nothing through a
+value had grown.
+
+**Findings and causes.**
+
+1. A by-name `.trim()` cost 8,046 B per site (3,036 on main). `trim` chained over the receiver's kinds and wrote
+   the program's ToString once per kind. Now: one ToString; `undefined` / `null` are tested (one test, one TypeError
+   arm) only for a detached `this`, the built-in caller's.
+2. The folded `Object.prototype.toString.call(v)` cost 4.0–4.1 KB. Two causes. The source walk counted the fold's
+   own `call` as a spelled `call`, so the built-in caller was installed and the function kind admitted; the fold's
+   `toString` and `call` name no member the program reads and are no longer counted. And the fold read
+   Function.prototype's `call` in every program; it now reads it only where the program holds the Function family.
+   Without the family no program value is Function.prototype (`Object.getPrototypeOf` of a function, a function's
+   `__proto__` and `constructor`, and every computed-key write refuse at compile time), and without the Object
+   family none is the method, so nothing can replace that `call`. Where the program holds the Object family the
+   fold is unchanged: it reads the method the root holds and that method's `call`.
+3. `g instanceof E` with `g` a closure from a factory, in a program that holds `Object`: +205 B. Not `instanceof`:
+   the closure's `++c` converts a value that may be an object, and that conversion tests Object.prototype.valueOf.
+   Its answer had gained ToObject's TypeError arm for `undefined` and `null` (56 B of code and a 149 B message
+   constant), which ToPrimitive and a method call can never reach. The arm is now written only for a detached
+   `this` (`receiverKinds`); the program is 54 B smaller than on main, whose chain tested the two kinds to abort.
+4. The prelude does call through a value: `assert.js` line 179 is `Array.prototype.map.call(arrayLike, String)`,
+   a `call` the fold does not cover. So it gets the caller. What remains over main (+1,465 B):
+
+   | What | Bytes |
+   |---|---|
+   | `__realm_builtin_caller` (the `call` rung and the held rungs) | 233 |
+   | `__call_fn_method_3`, the dispatcher arity the built-in arm calls the caller through | 478 |
+   | `__builtin_argument`, `__builtin_argument_count`, `__install_builtin_caller`, `call`'s catalog body | 73 |
+   | the built-in arm in `__call_fn_method_0..2` | 108 |
+   | the realm with `call` seeded: `builtins:initialize` +121, `match` +76, `callVector` +37, `getPrototypeOf` +28, `initialName` +30, `setPrototypeOf` +27, `js.object.intrinsic` +27, others +4 | 350 |
+   | module-init (installs the caller) | 13 |
+   | the prelude's own closures (the `valueOf` arms of finding 3) | −384 |
+   | about 90 functions whose function indices grew by one byte | ~90 |
+   | type, function, global and element sections | 69 |
+   | name section | 434 |
+
+   None of it is there without that `call`: the same prelude with line 179's expression replaced by
+   `String(arrayLike)` is 80,845 B on main and here, sha256-identical.
+
+**Bytes** (Prepared, standalone; main = b0d383cdbb, measured by the reviewer; r3 head measured here).
+
+| Program | main | ce5c717fe0 | now |
+|---|---|---|---|
+| `" a ".trim()`, 1 site | 48,588 | 53,114 | 48,588 (identical) |
+| same, 3 sites | 54,660 | 69,207 | 54,660 (identical) |
+| `s.trim()` on a String object, 1 / 3 sites | 49,241 / 55,604 | 53,799 / 70,193 | identical to main |
+| `Object.prototype.toString.call(v)`, 1 / 3 sites | 24,342 / 25,151 | 28,482 / 29,265 | identical to main |
+| same, no source function | 23,784 | 27,784 | 23,784 (identical) |
+| instanceof, closure from a factory, `Object` held | 30,693 | 30,898 | 30,639 |
+| instanceof + closures (b4) | 48,848 | 49,109 | 48,740 |
+| `new F` + Boolean + prototype + trim (b2) | 62,300 | 67,213 | 62,300 (identical) |
+| conversions + trim (b7) | 61,449 | 66,362 | 61,449 (identical) |
+| prelude `assert.js` + `sta.js` | 90,494 | 92,771 | 91,959 |
+| `f.call(o, 2)`, 1 / 3 sites (feature) | 44,511 / 45,876 | 47,253 / 48,639 | 47,253 / 48,639 |
+| `hasOwnProperty.call(o, k)`, 1 / 3 sites (feature) | 49,447 / 52,315 | 54,010 / 57,139 | 53,790 / 56,609 |
+| a built-in under another key, 1 / 6 calls (feature) | 50,483 / 56,743 | 53,808 / 60,543 | 53,588 / 59,613 |
+
+The reviewer's eleven identical programs (b1, b3, b5, m1, m2, m4–m8, m10) are still sha256-identical to main, as are
+b4a, b4c, j1s and j6s. Ordinary pipeline: eight programs on `gc` and `standalone`, sha256-identical to main.
+
+**The overclaim.** "A written `Function.prototype.toString` answers for closures and built-ins" was too wide. It
+answers for source functions, closures, held built-in methods and the Error constructors. `String(Function)`,
+`String(Object)` (and the other identity-only constructors) abort: a different rule, the kernel's own-property
+query of an identity row (#7350 B3bc), not a receiver kind this rule forgot. The text above states the limit.
+
+**Quality.**
+
+- `heldNonConstructors` is derived: a rung carries the catalog ids of its function objects (`BuiltinRung.ids`,
+  from `conversionMethods` for the conversion methods), and the list is the ids of the rungs a value may be, plus
+  `call` where the source reads it as a value. `heldBuiltinRungs(program)` no longer takes a call; a rung's test
+  does. The list is computed once per function, not per `new`.
+- Split by concern: the algorithms (`builtin-method-algorithms.ts`, 157 lines) from the rungs
+  (`dynamic-prototype-methods.ts`, 326 → 186); the folded tag (`dynamic-object-tag-call.ts`) and the own-key
+  guards (`own-property-guards.ts`) from the method tests (`dynamic-builtin-methods.ts`, 395 → 286).
+- `builtin-prototype-keys.ts` stays at 363 lines (300 on main). It is the IR's one reader of the runtime realm
+  catalog and every part of it reads the catalog, so a second module is a second IR→runtime import edge. The split
+  was built (the built-in function ids and names apart from the prototypes' keys, 270 + 114 lines) and the
+  import-cycles ratchet counted it (`twoWayDirEdges[ir->runtime]` 10 → 11); it was taken out again. Reading the
+  catalog through re-exports of the first module would split the lines, not the concern.
+- `src/ir/realm-builtin-caller.ts` stays `unmigrated` with the lane's owner, as every top-level `src/ir` module of
+  this lane is: it imports `builder.ts`, `identity.ts` and `nodes.ts`, which are. Its `destination` was wrong
+  (`ir-core` may not import the `ir-program` helper it names) and is now `frontend-ts`, with the reason.
+
+**Measured.**
+
+- `tests/issue-7557-function-call.test.ts`: 50 of 50. test262 `toString/S15.7.4.2_A4_T01`, `T04` and
+  `valueOf/S15.7.4.4_A2_T02`, `T05`: pass, sloppy and strict.
+- 51 probes against node in a fresh realm around the changed gates, each agreement with a failing twin: 35 right,
+  11 aborted, 5 refused, 0 wrong, 0 invalid, 0 compile exceptions. Right: the fold with `call` read as a value,
+  with `f.call` beside it, with `Function` held, inside a function, beside a built-in called through a value;
+  `trim` by name on a string, a String object and a number, on `null` (TypeError), detached on a string, number,
+  Boolean, object, function, `null`, `undefined` and no receiver; Object.prototype.valueOf on `null` /
+  `undefined` (TypeError) and on primitives; `new` of each held built-in (TypeError). Aborted: the fold with
+  `Function.prototype.call` replaced before the site, after it, inside a function called later, through an alias,
+  deleted, shadowed by an own `call` of the method, and with the root's `toString` replaced; `String(Function)`
+  and `String(Object)`; `.length` of a trimmed string (aborts on main too).
+- `src/ir/from-ast.ts`: 17,044 lines, unchanged.
 
 ## Old branch `claude/7354-a1b` (affccb6fe4): problem, plan, results, review r1
 

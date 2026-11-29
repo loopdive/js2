@@ -13,10 +13,10 @@ import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveAnswer, type ToPrimitiveHint } from "./ordinary-to-primitive.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests } from "./dynamic-builtin-methods.js";
 import {
   ADD_ROLE,
@@ -30,17 +30,24 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 
-export { CARRIER, carried } from "./dynamic-value-types.js";
+export { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
-const STRING: IrType = Object.freeze({ kind: "string" });
+/** The constant Boolean `value` into `result`. */
+export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "bool", value },
+  result,
+  resultType: BOOLEAN,
+});
+
 const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
-const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
+export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
 /**
  * (#7354 Str2-c) The kind each value of `fn` is proven to hold: a box to the dynamic value proves its operand's, (F1)
- * the function-value projection its packed callable's, (F1b) a read of a declaration's home a function, and
- * the legalization records a concatenation's result as a string and (F2) a ToPrimitive's result as a primitive
- * (`learn`). Any other value may hold every admitted kind.
+ * the function-value projection its packed callable's, (F1b) a read of a declaration's home a function, (#7609) a
+ * read of the global object an object, and the legalization records a concatenation's result as a string and (F2) a
+ * ToPrimitive's result as a primitive (`learn`). Any other value may hold every admitted kind.
  */
 export function knownKinds(
   fn: IrFunction,
@@ -58,7 +65,7 @@ export function knownKinds(
             ? carrierKindOf(i.value, types, definitions, i.toType.tag)
             : projected !== undefined
               ? carrierKindOf(projected, types, definitions)
-              : i.kind === "global.get"
+              : i.kind === "global.get" || i.kind === "dyn.global_object"
                 ? carrierKindOf(i.result!, types, definitions)
                 : undefined;
         if (kind && kind !== "dynamic") known.set(i.result!, [kind]);
@@ -70,6 +77,9 @@ export function knownKinds(
 }
 export type KnownKinds = ReturnType<typeof knownKinds>;
 
+/** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
+export type AbortSite = (reason: string) => number | undefined;
+
 /**
  * The instruction builders of one function's legalization: fresh values after the function's own, intrinsic calls,
  * kind tests, and the per-kind chains (`kindChain`) that ToString, `typeof`, `+` and (#7354 O4, O3) member access
@@ -80,6 +90,7 @@ export function chainBuilders(
   allocations: AllocSiteRegistry,
   kinds: KnownKinds,
   admitted: readonly CarrierKind[],
+  abortSite: AbortSite,
 ) {
   let valueCount = fn.valueCount;
   const intrinsic = (instr: IrInstr, id: IntrinsicId, args: readonly IrValueId[], result = instr.result): IrInstr => ({
@@ -153,6 +164,18 @@ export function chainBuilders(
         : intrinsic(instr, test, [value], result),
     ];
   };
+  /**
+   * (#7354 C2) Whether the once-evaluated `value` is one of `of`, into a fresh value: the kind tests of those `value`
+   * may hold, or constant where it may hold all of them or none (`known`).
+   */
+  const holds = (instr: IrInstr, value: IrValueId, of: readonly CarrierKind[]) => {
+    const held = kinds.kindsOf(value);
+    const cond = fresh();
+    const tested = held.filter((kind) => of.includes(kind));
+    const known = tested.length === held.length ? true : tested.length === 0 ? false : undefined;
+    const instrs = known === undefined ? anyKind(instr, tested, value, cond) : [booleanConst(known, cond)];
+    return { instrs, cond, known };
+  };
   const text = (value: string, result: IrValueId): IrInstr => ({
     kind: "string.const",
     value,
@@ -190,13 +213,29 @@ export function chainBuilders(
     alloc: allocations.fresh("string", STRING),
     concatMode: "immutable",
   });
+  const i32 = (value: number, result: IrValueId): IrInstr => ({
+    kind: "const",
+    value: { kind: "i32", value },
+    result,
+    resultType: I32,
+  });
   /**
-   * (#7354 C2) The run-time abort `js.value.unsupported` as a carrier answer into `result`: its text is the answer, as
-   * an intrinsic is pure and an abort whose result nothing used would be dropped as dead code.
+   * (#7354 C2) The run-time abort into `result`, a string. (#7486) Where the build records its sites, the abort names
+   * its site's id (`js.value.unsupported_at`), so a trap there maps to `reason`.
    */
-  const abort = (instr: IrInstr, result: IrValueId): IrInstr[] => {
+  const abortText = (instr: IrInstr, reason: string, result: IrValueId): IrInstr[] => {
+    const site = abortSite(reason);
+    if (site === undefined) return [intrinsic(instr, "js.value.unsupported", [], result)];
+    const id = fresh();
+    return [i32(site, id), intrinsic(instr, "js.value.unsupported_at", [id], result)];
+  };
+  /**
+   * (#7354 C2) The run-time abort as a carrier answer into `result`: its text is the answer, as an intrinsic is pure and
+   * an abort whose result nothing used would be dropped as dead code.
+   */
+  const abort = (instr: IrInstr, reason: string, result: IrValueId): IrInstr[] => {
     const text = fresh();
-    return [intrinsic(instr, "js.value.unsupported", [], text), carried(text, result)];
+    return [...abortText(instr, reason, text), carried(text, result)];
   };
   /** The realm's `feature` on `args` and, last, the constant `selector`, into `result`. */
   const selectorCall = (
@@ -206,12 +245,12 @@ export function chainBuilders(
     result: IrValueId,
   ): IrInstr[] => {
     const value = fresh();
-    return [
-      { kind: "const", value: { kind: "i32", value: selector }, result: value, resultType: I32 },
-      realmCall(feature, [...args, value], result),
-    ];
+    return [i32(selector, value), realmCall(feature, [...args, value], result)];
   };
-  /** (#7354 P1, G1) The realm's built-in function object `id` (`NATIVE_VALUE_INTRINSICS`) into `result`. */
+  /**
+   * (#7354 P1, G1) The realm's value `id` (`NATIVE_VALUE_INTRINSICS`) into `result`: a built-in function object, or
+   * (#7609) the global object.
+   */
   const realmIntrinsic = (id: string, result: IrValueId): IrInstr[] =>
     selectorCall("js.object.intrinsic", [], realmIntrinsicSelector(id), result);
   // A value per admitted kind of the once-evaluated `value`: a chain of tag tests in `KIND_ORDER`, the last kind
@@ -247,9 +286,11 @@ export function chainBuilders(
     disjunction,
     anyKind,
     kindTest,
+    holds,
     text,
     branch,
     concat,
+    abortText,
     abort,
     selectorCall,
     realmIntrinsic,
@@ -258,6 +299,12 @@ export function chainBuilders(
   };
 }
 export type ChainBuilders = ReturnType<typeof chainBuilders>;
+
+/** (#7486) The reasons of the conversions' run-time aborts. */
+const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a program that creates no function value";
+const sourceText = (operation: string) =>
+  `${operation} of a function: its source text, which the closure does not carry`;
+const ARRAY_TO_PRIMITIVE = "ToPrimitive of an array: Array.prototype's toString, which the realm lacks";
 
 /** Which of OrdinaryToPrimitive's two receivers a `to-primitive` kind is. */
 const receiverKind = (kind: CarrierKind): "object" | "function" => (kind === "function" ? "function" : "object");
@@ -269,8 +316,7 @@ const receiverKind = (kind: CarrierKind): "object" | "function" => (kind === "fu
  * finishes in its own way (`ToPrimitiveAnswer`).
  */
 export function conversionBuilders(builders: ChainBuilders, program: LegalizationProgram) {
-  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain } = builders;
-  const unsupported = (instr: IrInstr, r: IrValueId) => intrinsic(instr, "js.value.unsupported", [], r);
+  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain, abortText } = builders;
   const nan = (r: IrValueId): IrInstr => ({
     kind: "const",
     value: { kind: "f64", value: NaN },
@@ -297,8 +343,17 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests({ ...builders, stringOf }, instr, program, name, method, object),
-      ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, r) }),
+        conversionMethodTests({ ...builders, stringOf }, program, name, { instr, method, receiver: object }),
+      ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
+      ...(holdsFamily(program, "object")
+        ? {
+            hasOwn: (object: IrValueId, key: IrValueId, r: IrValueId) =>
+              builders.selectorCall("js.object.has-own", [object, key], 0, r),
+          }
+        : {}),
+      ...(holdsFamily(program, "function")
+        ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
+        : {}),
       ...(holdsFamily(program, "array")
         ? {
             isArray: (object: IrValueId, r: IrValueId) =>
@@ -338,8 +393,8 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       case "to-primitive":
         return toPrimitive(instr, value, "string", result, kind, {
           type: STRING,
-          text: (source, r) => [source === undefined ? unsupported(instr, r) : text(source, r)],
-          unsupported: (r) => [unsupported(instr, r)],
+          text: (source, r) => (source === undefined ? abortText(instr, sourceText("ToString"), r) : [text(source, r)]),
+          unsupported: (r) => abortText(instr, ARRAY_TO_PRIMITIVE, r),
           primitive: (primitive, r) => stringOf(instr, primitive, r, primitives),
         });
     }
@@ -363,8 +418,8 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         type: F64,
         text: (_, s) => [nan(s)],
         unsupported: (s) => {
-          const [string, carrier] = [fresh(), fresh()];
-          return [unsupported(instr, string), carried(string, carrier), ...unbox(carrier, s)];
+          const carrier = fresh();
+          return [...builders.abort(instr, ARRAY_TO_PRIMITIVE, carrier), ...unbox(carrier, s)];
         },
         primitive: unbox,
       });
@@ -384,13 +439,11 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     const answer: ToPrimitiveAnswer = {
       type: CARRIER,
       text: (source, r) => {
+        if (source === undefined) return builders.abort(instr, sourceText("+"), r);
         const string = fresh();
-        return [source === undefined ? unsupported(instr, string) : text(source, string), carried(string, r)];
+        return [text(source, string), carried(string, r)];
       },
-      unsupported: (r) => {
-        const string = fresh();
-        return [unsupported(instr, string), carried(string, r)];
-      },
+      unsupported: (r) => builders.abort(instr, ARRAY_TO_PRIMITIVE, r),
       primitive: (primitive, r) => [carried(primitive, r)],
     };
     const instrs = kindChain(
@@ -410,7 +463,18 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     );
     return { instrs, value: result };
   };
-  return { stringOf, toNumber, primitiveOf };
+  /**
+   * (#7354 L0a) The ToPrimitive of each once-evaluated operand in source order (`+`, the relational operators and
+   * loose equality convert the left operand first): the instructions, then the primitives they answer.
+   */
+  const primitivesOf = (instr: IrInstr, values: readonly IrValueId[]) => {
+    const converted = values.map((value) => primitiveOf(instr, value));
+    return {
+      instrs: converted.flatMap((operand) => operand.instrs),
+      values: converted.map((operand) => operand.value),
+    };
+  };
+  return { stringOf, toNumber, primitivesOf };
 }
 
 /**
@@ -422,7 +486,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
  */
 export function additionBuilder(builders: ChainBuilders, conversions: ReturnType<typeof conversionBuilders>) {
   const { kinds, intrinsic, fresh, kindTest, branch, disjunction } = builders;
-  const { stringOf, primitiveOf } = conversions;
+  const { stringOf, primitivesOf } = conversions;
   const concat = (instr: IrInstr, operands: readonly IrValueId[], r: IrValueId): IrInstr[] => {
     const [left, right, text] = [fresh(), fresh(), fresh()];
     return [
@@ -442,9 +506,7 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
     ];
   };
   return (instr: IrInstr, values: readonly IrValueId[], result: IrValueId): IrInstr[] => {
-    const converted = values.map((value) => primitiveOf(instr, value));
-    const prelude = converted.flatMap((operand) => operand.instrs);
-    const operands = converted.map((operand) => operand.value);
+    const { instrs: prelude, values: operands } = primitivesOf(instr, values);
     const roles = operands.map((value) => kinds.kindsOf(value).map((kind) => ADD_ROLE[kind]));
     if (roles.some((role) => role.every((r) => r === "concat"))) {
       // A concatenation is a known string to the next `+` of a chain (`"a" + v + "b"`). Legalization meets a value's
@@ -452,16 +514,16 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
       kinds.learn(result, ["string"]);
       return [...prelude, ...concat(instr, operands, result)];
     }
-    // The front end makes a `+` dynamic only over an operand of unknown kind (`emitDynamicAdd` in from-ast), which
-    // may hold a string (an object's primitive may too), so at least one operand is tested here.
-    const { instrs, cond } = disjunction(
-      operands.flatMap((value) =>
-        kinds
-          .kindsOf(value)
-          .filter((kind) => ADD_ROLE[kind] === "concat")
-          .map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
-      ),
+    // Only a side that may hold a string is tested. (#7354 L0b) Since the Prepared lane boxes a known primitive (a
+    // `null`, a Boolean) into the `+`, neither side may: then the addition is the sum.
+    const tests = operands.flatMap((value) =>
+      kinds
+        .kindsOf(value)
+        .filter((kind) => ADD_ROLE[kind] === "concat")
+        .map((kind) => (r: IrValueId) => kindTest(instr, kind, value, r, TEST_RESULT)),
     );
+    if (tests.length === 0) return [...prelude, ...sum(instr, operands, result)];
+    const { instrs, cond } = disjunction(tests);
     return [
       ...prelude,
       ...instrs,

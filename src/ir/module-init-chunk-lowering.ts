@@ -17,7 +17,11 @@ import type { ts } from "../ts-api.js";
 import type { AllocSiteRegistry } from "./alloc-registry.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
-import { emitFunctionDeclarationValues, type FunctionDeclarationValue } from "./function-declaration-values.js";
+import {
+  emitFunctionDeclarationValues,
+  type FunctionDeclarationValue,
+  type FunctionValueHost,
+} from "./function-declaration-values.js";
 import { emitRealmBuiltinCaller } from "./realm-builtin-caller.js";
 import {
   allocateLiftedFunctionArtifact,
@@ -50,7 +54,8 @@ export interface ModuleInitChunkHost {
   readonly lifted: IrFunction[];
   readonly liftedUnitProvenance: IrDerivedUnitProvenance[];
   readonly allocRegistry?: AllocSiteRegistry;
-  readonly resolver?: ModuleInitResolver;
+  /** (#7489) With the function values' code strictness (`FunctionValueHost`). */
+  readonly resolver?: NonNullable<FunctionValueHost["resolver"]> & ModuleInitResolver;
 }
 
 /**

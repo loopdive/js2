@@ -39,6 +39,8 @@ export type RuntimeFeature =
   | "js.closure.apply-vector"
   | "js.closure.undefined"
   | "js.closure.receiver"
+  | "js.closure.arguments-length"
+  | "js.closure.publish-argc"
   | "js.closure.install-builtin-caller"
   | "js.closure.argument"
   | "js.closure.argument-count"
@@ -141,9 +143,11 @@ export const DYNAMIC_VALUE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.value.is_number",
   "native.js.value.is_string",
   "native.js.value.strict_eq",
+  "native.js.value.string_compare",
   "native.js.value.to_boolean",
   "native.js.value.undefined",
   "native.js.value.unsupported",
+  "native.js.value.unsupported_at",
 ] as const);
 
 export type DynamicValueRuntimeProviderId = (typeof DYNAMIC_VALUE_RUNTIME_PROVIDER_IDS)[number];
@@ -449,7 +453,13 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-wrapper",
   "js.object.wrapper-data",
   "js.object.is-constructor",
+  "js.object.string-trim",
+  "js.object.delete",
+  "js.object.for-in-keys",
+  "js.object.key-list-length",
+  "js.object.key-list-get",
   "js.object.create-array",
+  "js.object.create-range-error",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
@@ -476,7 +486,13 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-wrapper",
   "native.js.object.wrapper-data",
   "native.js.object.is-constructor",
+  "native.js.object.string-trim",
+  "native.js.object.delete",
+  "native.js.object.for-in-keys",
+  "native.js.object.key-list-length",
+  "native.js.object.key-list-get",
   "native.js.object.create-array",
+  "native.js.object.create-range-error",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

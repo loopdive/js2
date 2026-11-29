@@ -154,14 +154,12 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
     ],
-    // (#7354 M1) This threw out of compile() ("internal capability violation"): the Prepared path has no selector.
-    ["G45: v.a += 1", "function f(v){ v.a += 1; } f({a:1});", "binary operator '+=' is capability-deferred in f"],
+    // (#7471) A delete of a constant key runs (tests/issue-7471-prepared-delete); a computed key refuses, as a read's.
     [
-      "G45: v.a++",
-      "function f(v){ v.a++; } f({a:1});",
-      "ir/from-ast: unsupported expression kind PostfixUnaryExpression in f",
+      "G45: delete of a computed key",
+      "function f(v, k){ return delete v[k]; } f({a:1}, 'a');",
+      gapText("__ir_dyn_delete_sloppy with a computed key"),
     ],
-    ["G45: delete", "function f(v){ return delete v.a; } f({a:1});", "ir/from-ast: delete has no IR lowering in f"],
     ["G45: in", "function f(v){ return 'a' in v; } f({a:1});", gapText("__extern_has")],
     [
       "G45: for-in",
@@ -174,11 +172,6 @@ describe("#7354 M1 — refusals that stay", () => {
       "G45: an Object static that is not native",
       "var o = {}; Object.freeze(o);",
       gapText("Object.freeze is not reachable on this path yet (#7350 B3bc)"),
-    ],
-    [
-      "F41: a switch over a member",
-      "function sw(v){ switch (v.k) { case 1: return 1; } return 0; } sw({k:1});",
-      "ir/from-ast: switch disc must lower to i32/f64 in sw",
     ],
     [
       "F44: a return inside try",

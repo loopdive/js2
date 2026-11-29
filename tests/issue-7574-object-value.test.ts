@@ -24,7 +24,8 @@ const ID = "var id = function (v) { return v; };\n";
 /** `body` as a function's statements whose result is `out`. */
 const inFunction = (body: string) => `function run() {\n${body}\nreturn out;\n}\nvar out = run();`;
 const agrees = (body: string) => agreesWithNode(body + CALLS, true, runnerOptions(), freshRealmOut);
-const aborts = (body: string) => abortsAtRunTime(body + CALLS, runnerOptions(), (source) => freshRealmOut(source));
+const aborts = (body: string) =>
+  abortsAtRunTime(body + CALLS, runnerOptions(), undefined, (source) => freshRealmOut(source));
 const PRELUDE = ["assert.js", "sta.js"].map((name) => readFileSync(`test262/harness/${name}`, "utf8")).join("\n");
 
 /** Programs checked at module level and inside a function. */
@@ -124,14 +125,61 @@ var out = "ok";`;
   );
 });
 
+// Review r2: the root's conversion methods answer only where the receiver's chain reaches them. A function's `toString`
+// is Function.prototype's (its source text, which the realm lacks), nearer than the root's.
+describe("#7574 — ToPrimitive reads the root's methods only through the receiver's chain", () => {
+  it.each([
+    ["a root method", "var out = String(Object.prototype.hasOwnProperty);"],
+    ["a constructor", "var o = new Object();\nvar out = String(Error);"],
+    ["a static held as a value", "var a = Array.isArray, o = new Object();\nvar out = String(a);"],
+    ["a root method, by +", "var h = Object.prototype.hasOwnProperty;\nvar out = h + 1;"],
+    ["a source function", "var o = new Object(), f = function () { return 1; };\nvar out = String(f);"],
+    [
+      "a source function beside a written root toString",
+      ID + 'Object.prototype.toString = function () { return "u"; };\nvar out = "" + id(function () {});',
+    ],
+  ])("aborts ToString of %s", async (_label, body) => aborts(body), SLOW);
+
+  it.each([
+    [
+      "a null-prototype object is a TypeError",
+      ID +
+        `var c = id(Object.create(null)), o = new Object(), t = 0, u = 0;
+try { String(c); } catch (e) { t = 1; }
+try { c + 1; } catch (e) { u = 1; }
+var out = String(t) + String(u);`,
+    ],
+    [
+      "an object without the deleted root toString is a TypeError",
+      ID +
+        "delete Object.prototype.toString;\nvar t = 0;\ntry { String(id({})); } catch (e) { t = 1; }\nvar out = String(t);",
+    ],
+    [
+      "a function's own methods, and its ToNumber",
+      ID +
+        `var o = new Object(), g = id(function () {}), f = id(function () {});
+g.toString = function () { return "G"; };
+f.valueOf = function () { return 5; };
+var out = String(g) + (g + 1) + String(f + 1) + String(+id(function () {}));`,
+    ],
+    [
+      "objects, errors and wrappers",
+      ID +
+        `var o = new Object();
+var out = String(id({})) + (id({ valueOf: function () { return 3; } }) + 1) + String(id(new Error("x")))
+  + (id(new Number(1)) + "") + String(Object.create(new Error("q")));`,
+    ],
+  ])("%s", async (_label, body) => agrees(body), SLOW);
+});
+
 describe("#7574 — what the slice leaves out refuses or aborts", () => {
   it.each([
     [
-      "a static written through a value, then folded",
+      "a static written through a value, then called",
       'var O = Object; O.defineProperty = function () { return 9; };\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
     ],
     [
-      "a static written through a parameter, then folded",
+      "a static written through a parameter, then called",
       'function w(x) { x.defineProperty = function () { return 9; }; }\nw(Object);\nvar out = String(Object.defineProperty({}, "a", { value: 1 }));',
     ],
     ["the root's __proto__ queried as own", 'var out = String(Object.prototype.hasOwnProperty("__proto__"));'],

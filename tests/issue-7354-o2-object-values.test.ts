@@ -18,7 +18,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -118,6 +118,17 @@ const PROGRAMS: readonly {
 ];
 
 describe("#7354 O2 — an ordinary object is a kind of the dynamic value", () => {
+  it("tests a direct literal after its fields run and without primitive conversion", async () => {
+    await agreesWithNode(
+      `var out = "";
+       function boom(flag) { if (flag) throw 11; return 0; }
+       if ({x: (out += "a")}) out += "b";
+       if (!({get x(){ throw 1; }, valueOf: function(){throw 2;}})) out += "wrong";
+       try { if ({x: boom(1)}) out += "wrong"; } catch (e) { if (e === 11) out += "c"; }`,
+      true,
+      runnerOptions(),
+    );
+  });
   for (const { name, setup, check, answers } of PROGRAMS) {
     it(
       name,
@@ -157,6 +168,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       present: false,
       functions: false,
       namesSymbol: false,
+      globalObject: false,
       realmFamilies: new Set(),
       wrappers: new Set(),
     });
@@ -164,6 +176,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       present: true,
       functions: false,
       namesSymbol: false,
+      globalObject: false,
       realmFamilies: new Set(),
       wrappers: new Set(),
     });

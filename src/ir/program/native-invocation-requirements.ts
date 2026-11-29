@@ -64,6 +64,10 @@ export interface NativeInvocationRequirements {
   readonly applyVector: boolean;
   /** (#7354 C2) Some unit reads the installed receiver (`js.closure.receiver`). */
   readonly receiver: boolean;
+  /** (#7562) Some unit reads its own `arguments.length` (`js.closure.arguments-length`). */
+  readonly argumentsLength: boolean;
+  /** (#7562) Some direct call publishes its count to such a unit (`js.closure.publish-argc`). */
+  readonly publishArgc: boolean;
   /**
    * (#7354 O2) The realm may call a source closure stored as an accessor half (`definesAccessors`): through method 0
    * (a getter) and method 1 (a setter), whose arms are the dispatchable source closures. A closure that is not
@@ -366,6 +370,8 @@ function calculate(
     ].sort((a, b) => a - b),
     applyVector: uses.some((use) => use.kind === "apply-vector"),
     receiver: uses.some((use) => use.kind === "receiver"),
+    argumentsLength: uses.some((use) => use.kind === "arguments-length"),
+    publishArgc: uses.some((use) => use.kind === "publish-argc"),
     builtinCaller,
     callerCallables: BUILTIN_CALLER_CALLABLES.filter((kind) => uses.some((use) => use.kind === kind)).map((kind) => ({
       kind,

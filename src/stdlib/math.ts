@@ -1,54 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Self-hosted Math builtins (#3141 — the porffor model, pilot).
- *
- * Each builtin here is ORDINARY TypeScript source written in the
- * IR-claimable subset (annotated f64 params/locals, if/while/return,
- * ternaries, `Math.<abs|sqrt|floor|ceil|trunc>` — the #1371 whitelist —
- * and direct calls to sibling helpers by their funcMap name). The
- * compiler compiles these through its OWN pipeline at compile time
- * (`src/codegen/stdlib-selfhost.ts`: from-ast → IR passes → BackendEmitter)
- * and registers the result exactly where the hand-emitted `Instr[]`
- * versions used to be pushed (`emitInlineMathFunctions`).
- *
- * DIALECT RULES (keep sources inside the claimable subset):
- *   - every param/local/return annotated `: number` (lowered f64);
- *   - no `NaN` / `Infinity` identifiers (not in the IR subset):
- *       * "input is NaN"    → `if (x !== x) return x;` (returns the NaN);
- *       * "produce NaN"     → `0 / 0`;
- *       * "input is ±Inf"   → `Math.abs(x) > 1.7976931348623157e308`
- *         (only ±Infinity exceeds MAX_VALUE; NaN was returned earlier);
- *   - sibling-helper calls (`Math_exp(x)`) resolve by funcMap name at
- *     lowering time — list them in `callees` so the driver seeds
- *     `calleeTypes`; the callee must be registered before this builtin
- *     is emitted (Phase-1 core funcs precede Phase-2 derived ones in
- *     `emitInlineMathFunctions`).
- *
- * NUMERIC EQUIVALENCE: each source mirrors the deleted hand-written
- * `Instr[]` body op-for-op (same operand order, same special-case
- * ladder). Non-NaN IEEE f64 add/sub/mul/div/sqrt results are deterministic
- * and identical between the hand-scheduled and IR-scheduled instruction
- * streams. NaN payloads and signs need an explicit canonicalization whenever
- * a helper promises raw-bit identity. Redundant ±Infinity special cases were
- * dropped ONLY where the shared core (`Math_exp` / `Math_log`) already
- * produces the identical value for the infinite input (noted per function).
+ * Math library functions that still compute by a short series and so differ
+ * from the reference by up to 1e8 ulp (#7566). Each one leaves this file when
+ * its replacement lands in `src/stdlib/math/`; the dialect rules are stated
+ * there (`index.ts`).
  */
-
-export interface StdlibMathBuiltin {
-  /** funcMap registration name — also the function's name in `source`. */
-  readonly name: string;
-  /** Sibling math helpers this builtin calls (all `(f64) -> f64`). */
-  readonly callees: readonly string[];
-  /** Ordinary TS source, IR-claimable subset (see header). */
-  readonly source: string;
-  /**
-   * Number of `(f64) -> f64` positional params (default 1). `2` is used by
-   * `atan2(y, x)` and `pow(base, exp)` — still pure f64, just binary, so they
-   * flow through the generalized #3161 typed path with `paramTypes: [F64, F64]`.
-   * Callees remain unary `(f64) -> f64`.
-   */
-  readonly arity?: 1 | 2;
-}
+import { MATH_EXP, MATH_LOG } from "./math/exp-log.js";
+import type { MathLibraryFunction } from "./math/index.js";
 
 /**
  * Math.cbrt — cube root via Newton's method (8 iterations, seeded with
@@ -71,40 +29,6 @@ export function Math_cbrt(x: number): number {
     i = i - 1;
   }
   return guess;
-}
-`;
-
-/**
- * Math.round — floor/fraction/ceil implements ties toward +Infinity without
- * perturbing large integral f64 values. The explicit zero arm preserves -0
- * for x === -0 and every x in [-0.5, 0). NaN follows the same floor path as
- * the direct emitter so its payload behavior remains identical.
- */
-const ROUND_SOURCE = `
-export function Math_round(x: number): number {
-  let floorValue: number = Math.floor(x);
-  let fraction: number = x - floorValue;
-  let result: number = fraction >= 0.5 ? Math.ceil(x) : floorValue;
-  if (result === 0) {
-    if (x === 0) return x;
-    return x < 0 ? -0 : 0;
-  }
-  return result;
-}
-`;
-
-/**
- * Math.sign — preserve signed zero, canonicalize NaN like the direct emitter,
- * and otherwise return the exact sign unit. Folding or evaluating `0 / 0` may
- * choose either NaN sign, so `Math.abs` forces the positive canonical sign
- * inside the provider. The argument is evaluated once by the ordinary call
- * boundary.
- */
-const SIGN_SOURCE = `
-export function Math_sign(x: number): number {
-  if (x !== x) return Math.abs(0 / 0);
-  if (x === 0) return x;
-  return x < 0 ? -1 : 1;
 }
 `;
 
@@ -227,46 +151,8 @@ export function Math_log1p(x: number): number {
 `;
 
 /**
- * Math.log — natural log via range reduction to `f ∈ [sqrt(0.5), sqrt(2)]`
- * (`x = f · 2^e`) plus the `atanh` series `2t(1 + t²/3 + t²²/5 + …)` with
- * `t = (f-1)/(f+1)`. Mirrors the deleted hand `Instr[]` op-for-op (same
- * special-case ladder order, same Horner grouping, same LN2 constant), so
- * results are bit-identical. `-Infinity` for `x === 0` is produced with
- * `-1 / 0` (the dialect forbids the `Infinity` identifier; `0 / 0` is NaN);
- * the `x === +Infinity` arm is the `x > MAX_VALUE` test (negatives and NaN
- * already returned). The hand version's `if (f > sqrt2) { f *= 0.5; e += 1; }`
- * adjust is now expressed as the natural mid-body statement-if it mirrors:
- * the from-ast overlay bug that mis-scoped the `let` declarations FOLLOWING a
- * non-returning statement-if into its then-branch was root-caused and fixed in
- * #2856 (a lower.ts structurizer soundness bug — a tail-duplicated
- * continuation block leaked the `materialized` local set across the two `if`
- * arms, so the else-path read an unset local). The natural form is
- * bit-identical to the previous ternary workaround (`over`/`ea`/`fa`), verified
- * across a dense magnitude sweep + specials. Registered as an EARLY core
- * (before its hand-emitted callers pow/log10/asinh/acosh/atanh), not in the
- * leaf `SELF_HOSTED_MATH` map. (#3204, #2856)
- */
-const LOG_SOURCE = `
-export function Math_log(x: number): number {
-  if (x < 0) return 0 / 0;
-  if (x === 0) return -1 / 0;
-  if (x !== x) return x;
-  if (x > 1.7976931348623157e308) return x;
-  if (x === 1) return 0;
-  let e: number = 0;
-  let f: number = x;
-  while (f >= 2) { f = f * 0.5; e = e + 1; }
-  while (f < 0.5) { f = f * 2; e = e - 1; }
-  if (f > 1.4142135623730951) { f = f * 0.5; e = e + 1; }
-  let t: number = (f - 1) / (f + 1);
-  let t2: number = t * t;
-  let p: number = ((((((t2 * (1 / 13) + 1 / 11) * t2 + 1 / 9) * t2 + 1 / 7) * t2 + 1 / 5) * t2 + 1 / 3) * t2 + 1) * t * 2;
-  return p + e * 0.6931471805599453;
-}
-`;
-
-/**
- * Math.log2 — identical range-reduction + `atanh` series as `Math.log`, then
+ * Math.log2 — range reduction to `f ∈ [sqrt(0.5), sqrt(2)]` (`x = f · 2^e`)
+ * and the `atanh` series `2t(1 + t²/3 + t⁴/5 + …)`, `t = (f-1)/(f+1)`, then
  * `log2(f) = log(f) · LOG2E` added to the exponent `e`. The hand version's
  * `if (f === 1) return e;` short-circuit is dropped: at `f === 1` the series
  * yields `t = 0 → p = 0 → 0·LOG2E + e = e` exactly, so the result is
@@ -475,76 +361,6 @@ export function Math_atan2(y: number, x: number): number {
 `;
 
 /**
- * Early-core self-hosted builtins (#3204) — registered INLINE by
- * `emitInlineMathFunctions` at the exact emission point their hand-`Instr[]`
- * predecessors occupied (BEFORE the later hand cores that call them by
- * funcMap name: pow/log10 → Math_log; asin/acos/tan → atan/sin/cos). NOT
- * part of `SELF_HOSTED_MATH` (that map's leaves are emitted last).
- * Ordering constraint: `__math_reduce_trig` before sin/cos; sin/cos before
- * tan; atan before asin/acos (callees resolve by funcMap name at lower
- * time — see the phase order in `emitInlineMathFunctions`).
- */
-export const LOG_BUILTIN: StdlibMathBuiltin = { name: "Math_log", callees: [], source: LOG_SOURCE };
-export const LOG2_BUILTIN: StdlibMathBuiltin = { name: "Math_log2", callees: [], source: LOG2_SOURCE };
-export const REDUCE_TRIG_BUILTIN: StdlibMathBuiltin = {
-  name: "__math_reduce_trig",
-  callees: [],
-  source: REDUCE_TRIG_SOURCE,
-};
-export const SIN_BUILTIN: StdlibMathBuiltin = { name: "Math_sin", callees: ["__math_reduce_trig"], source: SIN_SOURCE };
-export const COS_BUILTIN: StdlibMathBuiltin = { name: "Math_cos", callees: ["__math_reduce_trig"], source: COS_SOURCE };
-export const ATAN_BUILTIN: StdlibMathBuiltin = { name: "Math_atan", callees: [], source: ATAN_SOURCE };
-export const TAN_BUILTIN: StdlibMathBuiltin = {
-  name: "Math_tan",
-  callees: ["Math_sin", "Math_cos"],
-  source: TAN_SOURCE,
-};
-export const ASIN_BUILTIN: StdlibMathBuiltin = { name: "Math_asin", callees: ["Math_atan"], source: ASIN_SOURCE };
-export const ACOS_BUILTIN: StdlibMathBuiltin = { name: "Math_acos", callees: ["Math_atan"], source: ACOS_SOURCE };
-export const ATAN2_BUILTIN: StdlibMathBuiltin = {
-  name: "Math_atan2",
-  callees: ["Math_atan"],
-  source: ATAN2_SOURCE,
-  arity: 2,
-};
-
-/**
- * Math.exp — Cody-style reduction `x = n·ln2 + r`, `|r| ≤ ln2/2`, then
- * `exp(r)` by an order-7 Taylor Horner and `2^n` by repeated SQUARING of the
- * non-negative integer `ni = |n|`. #3226 established this needs NO IEEE
- * exponent-field extraction / `reinterpret` — the hand body's `ni & 1` /
- * `ni >>> 1` are just parity + halve of a small non-negative integer, exactly
- * `ni - Math.floor(ni/2)*2` and `Math.floor(ni/2)` in pure f64 (bit-identical
- * for a non-negative integer). ±Infinity / overflow / underflow specials
- * mirror the hand ladder: `x == +Inf` → `x`; `x == -Inf` / `x < -745` → 0;
- * `x > 709.7` → `1 / 0` (= +Inf; the dialect forbids the `Infinity` identifier).
- * LOG2E = 1.4426950408889634, LN2 = 0.6931471805599453.
- */
-const EXP_SOURCE = `
-export function Math_exp(x: number): number {
-  if (x !== x) return x;
-  if (x > 1.7976931348623157e308) return x;
-  if (x < -1.7976931348623157e308) return 0;
-  if (x > 709.7) return 1 / 0;
-  if (x < -745) return 0;
-  let n: number = Math.floor(x * 1.4426950408889634 + 0.5);
-  let r: number = x - n * 0.6931471805599453;
-  let expR: number = ((((((r * (1 / 5040) + 1 / 720) * r + 1 / 120) * r + 1 / 24) * r + 1 / 6) * r + 1 / 2) * r + 1) * r + 1;
-  let ni: number = Math.abs(n);
-  let pow2: number = 1;
-  let base: number = 2;
-  while (ni > 0) {
-    let half: number = Math.floor(ni / 2);
-    if (ni - half * 2 === 1) { pow2 = pow2 * base; }
-    base = base * base;
-    ni = half;
-  }
-  if (n < 0) { pow2 = 1 / pow2; }
-  return expR * pow2;
-}
-`;
-
-/**
  * Math.log10 = `log(x) · LOG10E` with a round-to-nearest-integer correction
  * for exact powers of 10. #3226: the hand body's `f64.nearest` is AVOIDABLE —
  * the correction is gated by `|result - round| < 1e-12`, and within that guard
@@ -570,103 +386,39 @@ export function Math_log10(x: number): number {
 }
 `;
 
-/**
- * Math.pow(b, e) — binary, pure f64 (#3226: NOT a dialect gap). Mirrors the
- * hand `Instr[]` body's special-case ladder op-for-op, then two shared cores:
- *   - integer-exponent fast path (`trunc(e)===e && |e| < 2^31`): exact
- *     exponentiation-by-SQUARING, the f64 encoding of the hand i32 loop
- *     (`powN & 1` → `powN - Math.floor(powN/2)*2 === 1`, `powN >>> 1` →
- *     `Math.floor(powN/2)`) — bit-identical for the non-negative integer counter;
- *   - general path `Math_exp(e * Math_log(|b|/b))` — calls the SAME self-hosted
- *     exp/log, so bit-identical to the hand version (which shares those cores).
- * `i32.and` boolean combines become `&&`; `-0` results use a `-0` literal
- * (survives the IR path) or `b` itself (which is -0 in the neg-zero-base arm);
- * `±Infinity` via `1 / 0` / `-1 / 0`; NaN-out via `0 / 0`. §21.3.2.26 corner
- * `pow(±1, ±Infinity) → NaN` is preserved (checked before the base==1 arm).
- */
-const POW_SOURCE = `
-export function Math_pow(b: number, e: number): number {
-  if (e === 0) return 1;
-  if (b !== b) return b;
-  if (e !== e) return e;
-  if (Math.abs(b) === 1 && Math.abs(e) > 1.7976931348623157e308) return 0 / 0;
-  if (b === 1) return 1;
-  if (e === 1) return b;
-  if (e === -1) return 1 / b;
-  if (e === 0.5) return Math.sqrt(b);
-  if (e === 2) return b * b;
-  if (b === 0) {
-    if (1 / b < 0 && e === Math.trunc(e) && Math.floor(Math.trunc(e) / 2) * 2 !== Math.trunc(e)) {
-      if (e > 0) return b;
-      return 1 / b;
-    }
-    if (e > 0) return 0;
-    return 1 / 0;
-  }
-  if (b > 1.7976931348623157e308) {
-    if (e > 0) return 1 / 0;
-    return 0;
-  }
-  if (b < -1.7976931348623157e308) {
-    if (e === Math.trunc(e) && Math.floor(Math.trunc(e) / 2) * 2 !== Math.trunc(e)) {
-      if (e > 0) return -1 / 0;
-      return -0;
-    }
-    if (e > 0) return 1 / 0;
-    return 0;
-  }
-  if (e === Math.trunc(e) && Math.abs(e) < 2147483648) {
-    let powRes: number = 1;
-    let powBase: number = b;
-    let powN: number = Math.abs(e);
-    while (powN > 0) {
-      let half: number = Math.floor(powN / 2);
-      if (powN - half * 2 === 1) { powRes = powRes * powBase; }
-      powBase = powBase * powBase;
-      powN = half;
-    }
-    if (e < 0) { powRes = 1 / powRes; }
-    return powRes;
-  }
-  if (b < 0) {
-    if (e !== Math.trunc(e)) return 0 / 0;
-    let res: number = Math_exp(e * Math_log(Math.abs(b)));
-    if (Math.floor(Math.trunc(e) / 2) * 2 !== Math.trunc(e)) return -res;
-    return res;
-  }
-  return Math_exp(e * Math_log(b));
-}
-`;
-
-export const EXP_BUILTIN: StdlibMathBuiltin = { name: "Math_exp", callees: [], source: EXP_SOURCE };
-export const LOG10_BUILTIN: StdlibMathBuiltin = { name: "Math_log10", callees: ["Math_log"], source: LOG10_SOURCE };
-export const POW_BUILTIN: StdlibMathBuiltin = {
-  name: "Math_pow",
-  callees: ["Math_exp", "Math_log"],
-  source: POW_SOURCE,
-  arity: 2,
+const REDUCE_TRIG: MathLibraryFunction = {
+  name: "__math_reduce_trig",
+  arity: 1,
+  callees: [],
+  source: REDUCE_TRIG_SOURCE,
 };
+const SIN: MathLibraryFunction = { name: "Math_sin", arity: 1, callees: [REDUCE_TRIG], source: SIN_SOURCE };
+const COS: MathLibraryFunction = { name: "Math_cos", arity: 1, callees: [REDUCE_TRIG], source: COS_SOURCE };
+const ATAN: MathLibraryFunction = { name: "Math_atan", arity: 1, callees: [], source: ATAN_SOURCE };
 
-/**
- * The self-hosted subset of the Math family, keyed by `Math.<method>`
- * name. `exp`/`log10`/`pow` (#3226) and `atan2` (#3233) are self-hosted as
- * EARLY cores above — #3226 established none of them needs new dialect
- * intrinsics (the presumed i32-bit-op / reinterpret / `f64.nearest` gaps are
- * all avoidable in pure f64; see the per-source docs). The ONLY remaining
- * hand-emitted Math core is `random` — a host RNG import, not a dialect gap.
- * `log`/`log2` and the trig cores (reduce_trig, sin/cos/tan, atan/asin/acos)
- * are EARLY cores too.
- */
-export const SELF_HOSTED_MATH: ReadonlyMap<string, StdlibMathBuiltin> = new Map([
-  ["cbrt", { name: "Math_cbrt", callees: [], source: CBRT_SOURCE }],
-  ["round", { name: "Math_round", callees: [], source: ROUND_SOURCE }],
-  ["sign", { name: "Math_sign", callees: [], source: SIGN_SOURCE }],
-  ["sinh", { name: "Math_sinh", callees: ["Math_exp"], source: SINH_SOURCE }],
-  ["cosh", { name: "Math_cosh", callees: ["Math_exp"], source: COSH_SOURCE }],
-  ["tanh", { name: "Math_tanh", callees: ["Math_exp"], source: TANH_SOURCE }],
-  ["asinh", { name: "Math_asinh", callees: ["Math_log"], source: ASINH_SOURCE }],
-  ["acosh", { name: "Math_acosh", callees: ["Math_log"], source: ACOSH_SOURCE }],
-  ["atanh", { name: "Math_atanh", callees: ["Math_log"], source: ATANH_SOURCE }],
-  ["expm1", { name: "Math_expm1", callees: ["Math_exp"], source: EXPM1_SOURCE }],
-  ["log1p", { name: "Math_log1p", callees: ["Math_log"], source: LOG1P_SOURCE }],
-]);
+/** In library order (see `MATH_LIBRARY`): these precede `round` and `sign`. */
+export const LEGACY_CORE_FUNCTIONS: readonly MathLibraryFunction[] = [
+  REDUCE_TRIG,
+  SIN,
+  COS,
+  ATAN,
+  { name: "Math_tan", arity: 1, callees: [SIN, COS], source: TAN_SOURCE },
+  { name: "Math_asin", arity: 1, callees: [ATAN], source: ASIN_SOURCE },
+  { name: "Math_acos", arity: 1, callees: [ATAN], source: ACOS_SOURCE },
+  { name: "Math_atan2", arity: 2, callees: [ATAN], source: ATAN2_SOURCE },
+  { name: "Math_log2", arity: 1, callees: [], source: LOG2_SOURCE },
+  { name: "Math_log10", arity: 1, callees: [MATH_LOG], source: LOG10_SOURCE },
+  { name: "Math_cbrt", arity: 1, callees: [], source: CBRT_SOURCE },
+];
+
+/** In library order: these follow `round` and `sign`. */
+export const LEGACY_DERIVED_FUNCTIONS: readonly MathLibraryFunction[] = [
+  { name: "Math_sinh", arity: 1, callees: [MATH_EXP], source: SINH_SOURCE },
+  { name: "Math_cosh", arity: 1, callees: [MATH_EXP], source: COSH_SOURCE },
+  { name: "Math_tanh", arity: 1, callees: [MATH_EXP], source: TANH_SOURCE },
+  { name: "Math_asinh", arity: 1, callees: [MATH_LOG], source: ASINH_SOURCE },
+  { name: "Math_acosh", arity: 1, callees: [MATH_LOG], source: ACOSH_SOURCE },
+  { name: "Math_atanh", arity: 1, callees: [MATH_LOG], source: ATANH_SOURCE },
+  { name: "Math_expm1", arity: 1, callees: [MATH_EXP], source: EXPM1_SOURCE },
+  { name: "Math_log1p", arity: 1, callees: [MATH_LOG], source: LOG1P_SOURCE },
+];

@@ -19,7 +19,7 @@ const TE =
   "function te(f) { try { f(); return 'none'; } catch (e) { return e instanceof TypeError ? 'TE' : 'other'; } }\n";
 const agrees = (body: string) => agreesWithNode(TE + body + CALLS, true, runnerOptions(), freshRealmOut);
 const aborts = (body: string) =>
-  abortsAtRunTime(body + CALLS, runnerOptions(), (source) => runInNewContext(source, {}));
+  abortsAtRunTime(body + CALLS, runnerOptions(), undefined, (source) => runInNewContext(source, {}));
 
 describe("#7560 — Function.prototype.apply agrees with node", () => {
   it.each([

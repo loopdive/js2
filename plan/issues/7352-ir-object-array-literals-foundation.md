@@ -404,3 +404,46 @@ Pins moved (each a shape this slice changes): `issue-7354-t2` (Array is a value)
 (Array.prototype is obtainable), `issue-7354-m-refusals` and `issue-7354-u-abort-bodies` (a constant number key is a
 key; their rows now use a computed key), `issue-7354-u-prelude` (compareArray.format lowers),
 `issue-3518-ordinary-object-callable-contracts` (has-brand).
+
+### Review r2 (found by the other lane, 2026-11-27)
+
+- **A call of a value that is not callable was skipped where its result was unread.** In a program with no source
+  function, `n.valueOf = 7; n.valueOf();` (inside a `try`) gave no TypeError; node throws it. The reordered fallback of
+  `dynamicPrototypeMethodCall` is right (identity tests, then the run-time abort), but the chain is one value `if` whose
+  arms are pure tests and the abort intrinsic, and DCE drops a value `if` with an unread result unless `effectsOf` of
+  its buffers writes: the abort kept itself only at the top level. The rule now lives in one place,
+  `src/ir/analysis/effects.ts` `isSideEffecting`: a buffer-bearing instruction that runs the run-time abort is kept,
+  as the abort is (`isRunTimeAbort`). The wrappers slice is not affected: without a source function it refuses the
+  call (`… in a program that creates no function value`), with one the dispatcher throws the TypeError.
+- **Negative zero reached an array's `length`** (`new Array(-0)`, `a.length = -0`, a `length` defined as `-0`): the
+  one length check, `requireArrayLength` in `realm-array-bodies.ts`, now leaves ToUint32's answer (+0) in its local.
+  An element keeps `-0`.
+- Rows in `tests/issue-7352-arrays.test.ts`: the four non-callable programs agree with node where a dispatcher exists;
+  without one, the three a built-in test reaches (wrapper `valueOf` / `toString`) end at the run-time abort and the
+  array's `join` refuses (no test answers it, so the no-dispatcher refusal applies); arguments are evaluated before the TypeError; a callable own `valueOf`
+  is called; the three `length` programs and the element control in one agreement.
+
+## Merge with main's member delete (#7471) and abort reasons (#7486), 2026-11-28
+
+Not part of the PR A review, composed in the merge of `claude/7561-wrappers` (which carries main):
+
+- `constantKey` (`dynamic-member-access.ts`) takes main's `MemberSite` and answers the key the access reads, so the
+  canonical-number key now also serves `delete o[0]` (it refused as a computed key on main). The array test file has a
+  delete row (elements by string and by number, `length`) and the refusal of `delete Array.prototype`, which the realm
+  holds only where the program reads it.
+- `isRunTimeAbort` (`analysis/effects.ts`) is main's `RUN_TIME_ABORT_INTRINSICS`, so the r2 rule (an unread call that
+  only aborts is kept) covers the abort with a site id too.
+- The three array `unsupported` answers of ToPrimitive and the call without a dispatcher carry a (#7486) reason.
+- `tests/issue-7352-arrays.test.ts`: `abortsAtRunTime` gained a `reason` parameter before `node`.
+- `tests/issue-7354-m-refusals.test.ts`: the rows "G45: v.a += 1" and "G45: v.a++" are gone. Main's #7375 runs both
+  (they agree with node), its PR did not touch this file, and the file fails on main for these two rows.
+- Second merge (main's #7609 global object and #7350 expando writes, through wrappers): `unreadPrototype` covers
+  `Array` (its `prototype` written or deleted refuses with "Array.prototype is not reachable"); `ownTag`
+  (`dynamic-object-tag.ts`) is this slice's brand chain under main's global-object arm; the wrapper family row of
+  `HELD_FAMILIES` names `%GlobalObject%` beside `familyIntrinsics`; an identity-only object's mark is `markObjectFlag`.
+- `tests/issue-7352-arrays.test.ts`: "Array.isArray written on the global" refused before main's expando writes; it
+  now runs and agrees with node, so the row moved from the refusals to the agreement rows.
+- Third merge (main's #7590 `String.prototype.trim` by identity): `dynamicPrototypeMethodCall` lists main's trim test
+  between the Object.prototype test and the conversion tests; the call without a dispatcher is main's (a TypeError for
+  a value that is not callable, the run-time abort for another built-in), replacing this slice's single abort. The
+  refusal of `delete Array.prototype` asserts only that it refuses.
