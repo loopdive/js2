@@ -271,6 +271,8 @@ function fixture() {
     anyStrTypeIdx: string.typeIndex,
     objectPrototype: tx.physicalIndex(objectPrototype),
     undefinedGlobal: tx.physicalIndex(undefinedGlobal),
+    // The fixture's kernel holds no identity-only object (#7609), so the walk seals nothing.
+    objects: [],
   } as unknown as ForInKeysOperands;
   const get = (index: number): Instr => ({ op: "local.get", index });
   tx.fillGlobal(undefinedGlobal, [

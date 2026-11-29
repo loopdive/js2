@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import { primitiveTrimCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
@@ -49,7 +50,9 @@ import {
   pristineBuiltinGlobal,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
-import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
+import type { LegalizationProgram } from "./program/dynamic-value-kinds.js";
+import type { IrSourceId } from "../shared/contracts/ir-identity.js";
+import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type { ValType } from "../wasm/model/instructions.js";
@@ -326,6 +329,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly resolver: {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
+    readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
     readonly unresolvedNameIsAbsent?: (node: ts.Identifier) => boolean;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
     readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => Signature | undefined;
@@ -402,6 +406,7 @@ export interface RefusalOwners {
  * (`irOwnedScriptVarHome`), the function declarations read as values, the Annex B block functions and the static
  * function values. Every other answer here reads the whole program. (#7487) `literalFunctionSites`: the program has a
  * literal `Function` site, which makes a value of its source's declaration as a declaration read as a value does.
+ * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  */
 export function programDynamicContracts(
   input: {
@@ -411,8 +416,11 @@ export function programDynamicContracts(
   },
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
-  startupSources: readonly ts.SourceFile[] = sourceFiles,
-  { literalFunctionSites = false }: { readonly literalFunctionSites?: boolean } = {},
+  startupSources: readonly ts.SourceFile[],
+  {
+    literalFunctionSites = false,
+    numberFormatOwner,
+  }: { readonly literalFunctionSites?: boolean; readonly numberFormatOwner: IrSourceId },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
@@ -420,10 +428,14 @@ export function programDynamicContracts(
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
   const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, startupSources) : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
+  const globals: RealmGlobals = {
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+  };
   const objects = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
-    pristineBuiltinGlobal(checker, sourceFiles),
+    globals,
   );
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
@@ -439,7 +451,7 @@ export function programDynamicContracts(
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
-    pristineBuiltinGlobal(checker, sourceFiles),
+    globals.isPristineGlobal,
     nativeDynamicLane(policy),
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
@@ -455,6 +467,7 @@ export function programDynamicContracts(
       ? {
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
+          localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
           unresolvedNameIsAbsent: (node) => absentGlobal(checker, node),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
@@ -462,8 +475,8 @@ export function programDynamicContracts(
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
-          isPristineBuiltinGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-          foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+          isPristineBuiltinGlobal: globals.isPristineGlobal,
+          foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
@@ -493,8 +506,14 @@ export function programDynamicContracts(
         functions,
         provenance.carries,
         sourceFiles,
+        globals,
         allocations,
-        objects,
+        {
+          objects,
+          catches: sourceFiles.some(readsCatchPayload),
+          // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
+          numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
+        },
         owners,
         converts,
       ),
@@ -605,6 +624,25 @@ function passedOn(node: ts.Expression): boolean {
 }
 
 /**
+ * (#7354 F2, P1) `value` is an argument of the dispatcher's call, which takes every argument as a carrier whatever the
+ * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
+ * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
+ * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
+ * property of the object the call receives.
+ */
+function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
+  let argument = value;
+  while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
+  const callee = call.expression;
+  return (
+    (carries(callee) && sourceFunctionCallee(checker, call) === undefined) ||
+    ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
+  );
+}
+
+/**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
  * binding that may hold it, or (#7354 W2) the initializer of such a binding, an argument for a parameter whose
  * contract is dynamic, a value returned from a function whose result is. The checker reads the type of the last
@@ -625,12 +663,10 @@ function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: S
       sourceDynamicResult(checker, policy, owner, carries)?.kind === "dynamic"
     );
   }
+  if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
-  // (#7354 F2, P1) A method call on a dynamic receiver is the [[Get]], then the dispatcher's call, which takes every
-  // argument as a carrier whatever the lib types the method (`o.hasOwnProperty(k)`'s `PropertyKey`).
   const access = parent.expression;
-  if ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && carries(access.expression))
-    return true;
+  if (ts.isPropertyAccessExpression(access) && primitiveTrimCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
   const parameter = callee.parameters[parent.arguments.indexOf(value)];
@@ -657,8 +693,9 @@ function legalizeSourceDynamicValues(
   functions: readonly IrFunction[],
   carries: Carries,
   sourceFiles: readonly ts.SourceFile[],
+  globals: RealmGlobals,
   allocations: AllocSiteRegistry,
-  objects: ProgramObjects,
+  program: LegalizationProgram,
   owners: RefusalOwners,
   converts: (call: ts.CallExpression) => boolean,
 ): readonly IrFunction[] {
@@ -677,7 +714,6 @@ function legalizeSourceDynamicValues(
     );
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
-  const catches = sourceFiles.some(readsCatchPayload);
   // A gap is the refusal of the function it was met in.
   const owned = <T>(fn: IrFunction, step: () => T): T => {
     try {
@@ -691,24 +727,11 @@ function legalizeSourceDynamicValues(
     }
   };
   const legalized = retargeted.map((fn) =>
-    owned(fn, () =>
-      legalizeDynamicValues(fn, allocations, { objects, catches }, (reason) => owners.abortSite(fn, reason)),
-    ),
+    owned(fn, () => legalizeDynamicValues(fn, allocations, program, (reason) => owners.abortSite(fn, reason))),
   );
-  if (catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
+  if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index]))
-    refuseImplicitDynamicFlows(
-      checker,
-      policy,
-      roots,
-      carries,
-      owners.aborted,
-      {
-        isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
-        foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
-      },
-      converts,
-    );
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts);
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
 }

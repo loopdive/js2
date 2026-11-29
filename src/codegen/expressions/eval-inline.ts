@@ -761,7 +761,7 @@ interface FoldedEvalLexicalShadow {
 
 interface FoldedEvalLexicalScope {
   shadows: FoldedEvalLexicalShadow[];
-  /** `preHoistedLetConstSlots` keys present before the splice (node-keyed, so
+  /** `blockScopedSlots` keys present before the splice (node-keyed, so
    * the eval body's foreign declarations can only ADD entries). */
   preHoistedKeys: Set<ts.VariableDeclaration> | undefined;
   /** `fctx.locals.length` before the splice — everything past this mark is a
@@ -816,7 +816,7 @@ function enterFoldedEvalLexicalScope(fctx: FunctionContext, lexNames: ReadonlySe
   }
   return {
     shadows,
-    preHoistedKeys: fctx.preHoistedLetConstSlots ? new Set(fctx.preHoistedLetConstSlots.keys()) : new Set(),
+    preHoistedKeys: fctx.blockScopedSlots ? new Set(fctx.blockScopedSlots.keys()) : new Set(),
     localsMark: fctx.locals.length,
     lexNames,
   };
@@ -841,9 +841,9 @@ function restoreFoldedEvalLexicalScope(fctx: FunctionContext, scope: FoldedEvalL
   // by the FOREIGN declaration nodes, so anything absent from the snapshot key
   // set belongs to the discarded eval lexical record.
   const priorKeys = scope.preHoistedKeys;
-  if (priorKeys && fctx.preHoistedLetConstSlots) {
-    for (const key of fctx.preHoistedLetConstSlots.keys()) {
-      if (!priorKeys.has(key)) fctx.preHoistedLetConstSlots.delete(key);
+  if (priorKeys && fctx.blockScopedSlots) {
+    for (const key of fctx.blockScopedSlots.keys()) {
+      if (!priorKeys.has(key)) fctx.blockScopedSlots.delete(key);
     }
   }
 
@@ -1195,7 +1195,7 @@ function compileInlinedEvalStatements(
         boxedCaptures: fctx.boxedCaptures,
         tdzFlagLocals: fctx.tdzFlagLocals,
         boxedTdzFlags: fctx.boxedTdzFlags,
-        preHoistedLetConstSlots: fctx.preHoistedLetConstSlots,
+        blockScopedSlots: fctx.blockScopedSlots,
         annexBCancelled: fctx.annexBCancelled,
         annexBOuterBindings: fctx.annexBOuterBindings,
         annexBRepeatedOuterBindings: fctx.annexBRepeatedOuterBindings,
@@ -1208,7 +1208,7 @@ function compileInlinedEvalStatements(
     fctx.boxedCaptures = undefined;
     fctx.tdzFlagLocals = undefined;
     fctx.boxedTdzFlags = undefined;
-    fctx.preHoistedLetConstSlots = undefined;
+    fctx.blockScopedSlots = undefined;
     fctx.annexBCancelled = undefined;
     fctx.annexBOuterBindings = undefined;
     fctx.annexBRepeatedOuterBindings = undefined;
@@ -1254,7 +1254,7 @@ function compileInlinedEvalStatements(
       fctx.boxedCaptures = savedBindingState.boxedCaptures;
       fctx.tdzFlagLocals = savedBindingState.tdzFlagLocals;
       fctx.boxedTdzFlags = savedBindingState.boxedTdzFlags;
-      fctx.preHoistedLetConstSlots = savedBindingState.preHoistedLetConstSlots;
+      fctx.blockScopedSlots = savedBindingState.blockScopedSlots;
       fctx.annexBCancelled = savedBindingState.annexBCancelled;
       fctx.annexBOuterBindings = savedBindingState.annexBOuterBindings;
       fctx.annexBRepeatedOuterBindings = savedBindingState.annexBRepeatedOuterBindings;

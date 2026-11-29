@@ -10,14 +10,19 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import {
+  HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
+  NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
   NATIVE_REALM_CATALOG,
+  OBJECT_PROTOTYPE_ID,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
+  REALM_BRAND,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
   type NativeErrorConstructor,
+  type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
   type NativeObjectStatic,
   type NativeRealmProperty,
@@ -55,11 +60,27 @@ export function nativeObjectStatic(
  * a built-in function object (`NATIVE_OBJECT_PROTOTYPE_METHODS`).
  */
 export const nativeObjectPrototypeMethod = (name: string): NativeObjectPrototypeMethod | undefined =>
-  nativeLength("Object.prototype", name) === undefined ? undefined : (name as NativeObjectPrototypeMethod);
+  nativeLength("Object.prototype", name) === undefined || objectPrototypeConversion(name) !== undefined
+    ? undefined
+    : (name as NativeObjectPrototypeMethod);
 
-/** (#7354 P1) The catalog id of the native Object.prototype method `name`. */
-export const objectPrototypeMethodId = (name: NativeObjectPrototypeMethod): string =>
+/** (#7580) The catalog id of the `Object` static `name` (`%Object.defineProperty%`). */
+export const objectStaticId = (name: string): string => realmMethodId("Object", name);
+
+/** (#7580) The `Object` statics a realm holds as function values (`identityOnly` of `%Object%`). */
+export { HELD_OBJECT_STATICS };
+
+/** (#7354 P1) The catalog id of the native Object.prototype method `name`, (#7574) a conversion method's too. */
+export const objectPrototypeMethodId = (name: NativeObjectPrototypeMethod | NativeObjectPrototypeConversion): string =>
   realmMethodId("Object.prototype", name);
+
+/** (#7574) `name` when it is an Object.prototype method a realm holds with `Object` (`toString`, `valueOf`, …). */
+export const objectPrototypeConversion = (name: string): NativeObjectPrototypeConversion | undefined =>
+  (NATIVE_OBJECT_PROTOTYPE_CONVERSIONS as readonly string[]).includes(name)
+    ? (name as NativeObjectPrototypeConversion)
+    : undefined;
+
+export { STRING_TRIM_METHOD, realmMethodId } from "../../runtime/contracts/native-realm-catalog.js";
 
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
@@ -71,6 +92,8 @@ export { GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.j
 interface RealmFamilyNames {
   readonly error: NativeErrorConstructor;
   readonly wrapper: NativeWrapperConstructor;
+  readonly array: "Array";
+  readonly object: "Object";
 }
 export type RealmFamily = keyof RealmFamilyNames;
 /**
@@ -92,7 +115,18 @@ const constructors = <F extends RealmFamily>(family: F, names: readonly RealmFam
 const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string, RealmConstructor>([
   ...constructors("error", NATIVE_ERROR_CONSTRUCTORS),
   ...constructors("wrapper", NATIVE_WRAPPER_CONSTRUCTORS),
+  ...constructors("array", ["Array"]),
+  ...constructors("object", ["Object"]),
 ]);
+
+/** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
+export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
+
+/**
+ * (#7352) Whether a realm that holds the family of `path`'s constructor holds the static `path` (`"Array.isArray"`) as
+ * a function value, so its call is the realm's method call (`dynamic-builtin-methods.ts`) and no static fold.
+ */
+export const realmHoldsStatic = (path: string): boolean => NATIVE_VALUE_INTRINSICS.includes(`%${path}%`);
 
 /**
  * (#7350 B3a) `X(v)` of a wrapper constructor with NewTarget undefined (§22.1.1.1, §21.1.1.1, §20.3.1.1): ToString,
@@ -168,8 +202,11 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
   NATIVE_REALM_CATALOG.intrinsics.flatMap(({ aliases }) => aliases.filter((alias) => /^[A-Za-z]+$/.test(alias))),
 );
 
-/** (#7561) The selectors of `js.object.wrapper-data`, for every IR reader. */
-export { WRAPPER_DATA };
+/**
+ * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, and (#7574) the catalog id of the
+ * realm's root, for every IR reader.
+ */
+export { OBJECT_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
 export const WRAPPER_OF_PRIMITIVE = {
@@ -209,9 +246,28 @@ const FUNCTION_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Function.prototype%");
 export const functionOwnKeyGap = (name: string): string | undefined =>
   name === "arguments" ? "a sloppy function's own arguments object" : undefined;
 
+/**
+ * (#7574) The keys the realm's root holds where the program holds the Object family: its properties whose value is a
+ * row a family brings (`constructor`, the conversion methods), seeded with the family (`familyObjects`).
+ */
+export const OBJECT_FAMILY_ROOT_KEYS: ReadonlySet<string> = stringKeys(
+  propertiesOf([OBJECT_PROTOTYPE_ID]).filter((property) => {
+    const value = property.kind === "data" && property.value.kind === "intrinsic" ? property.value.id : undefined;
+    return NATIVE_REALM_CATALOG.intrinsics.some(({ id, heldWith }) => heldWith !== undefined && id === value);
+  }),
+);
+
 /** (#7354 P1) Object.prototype's keys the realm's Object.prototype does not hold. */
 const UNPOPULATED_OBJECT_PROTOTYPE_KEYS = new Set(
   [...OBJECT_PROTOTYPE_KEYS].filter((key) => nativeObjectPrototypeMethod(key) === undefined),
+);
+
+/**
+ * (#7574) Object.prototype's keys the realm's root lacks even where the program holds the Object family (`__proto__`,
+ * the Annex B helpers): an own-property query of the root with one of them is unknown, never absent.
+ */
+export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
+  [...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter((key) => !OBJECT_FAMILY_ROOT_KEYS.has(key)),
 );
 
 /**

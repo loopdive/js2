@@ -11,9 +11,14 @@
  */
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  asOrdinaryObject,
+  markObjectFlag,
+  objectFlags,
+} from "./ordinary-object-descriptor-common.js";
 import { kernelGetInto } from "./kernel-get-body.js";
-import { BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 /**
  * A family property: a string, (#7350 B3a) a number, or a realm entry or object by catalog id; (#7489) or an accessor
@@ -47,6 +52,8 @@ export interface RealmFamilyOperands {
     readonly properties: readonly RealmFamilyProperty[];
     /** (#7350 B3a) The catalog models only the entry's identity (`NativeRealmIntrinsic.identityOnly`). */
     readonly identityOnly?: true;
+    /** (#7580) The entry's own properties never change (`NativeRealmIntrinsic.fixed`). */
+    readonly fixed?: true;
   }[];
   /** The family's ordinary objects, each after the one it links to (`object-prototype`: the realm's). */
   readonly objects: readonly {
@@ -55,22 +62,24 @@ export interface RealmFamilyOperands {
     readonly prototype: string;
     /** (#7561) A wrapper prototype's primitive data (`NativeRealmIntrinsic.primitiveData`). */
     readonly primitiveData?: string | number | boolean;
+    /** (#7352) %Array.prototype%, itself an array. */
+    readonly array?: true;
     readonly properties: readonly RealmFamilyProperty[];
     /** (#7609) The catalog models only the object's identity (the global object). */
     readonly identityOnly?: true;
   }[];
+  /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
+  readonly rootProperties: readonly RealmFamilyProperty[];
   /** (#7561) Where the realm holds a wrapper prototype: the wrapper `id` of `primitiveData` over `prototype`. */
   readonly wrapperAllocation?: (id: string, primitiveData: string | number | boolean, prototype: Instr[]) => Instr[];
 }
 
 const global = (index: number): Instr => ({ op: "global.get", index });
-const asObject = (d: Pick<RealmFamilyOperands, "objectTypeIdx">): Instr[] => [
-  { op: "any.convert_extern" },
-  { op: "ref.cast", typeIdx: d.objectTypeIdx },
-];
+const asObject = (d: Pick<RealmFamilyOperands, "objectTypeIdx">): Instr[] => asOrdinaryObject(d.objectTypeIdx);
 
-/** The externref of the realm's entry or object `id`. */
+/** The externref of the realm's entry or object `id` (`object-prototype`: the realm's root). */
 function intrinsic(d: RealmFamilyOperands, id: string): Instr[] {
+  if (id === "object-prototype") return [global(d.objectPrototype)];
   const object = d.objects.find((row) => row.id === id);
   if (object) return [global(object.global)];
   const entry = d.entries.find((row) => row.id === id);
@@ -101,13 +110,16 @@ const accessorWord = (property: Pick<RealmFamilyProperty, "configurable">): numb
  */
 export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
   return d.objects.flatMap((object): Instr[] => {
-    const prototype =
-      object.prototype === "object-prototype" ? [global(d.objectPrototype)] : intrinsic(d, object.prototype);
+    const prototype = intrinsic(d, object.prototype);
     const created =
       object.primitiveData === undefined
         ? [...prototype, ...asObject(d), { op: "call", funcIdx: d.createWithPrototype } as Instr]
         : d.wrapperAllocation!(object.id, object.primitiveData, prototype);
-    return [...created, { op: "global.set", index: object.global }];
+    return [
+      ...created,
+      { op: "global.set", index: object.global },
+      ...(object.array ? markObjectFlag(d.objectTypeIdx, [global(object.global)], flags.arrayExotic) : []),
+    ];
   });
 }
 
@@ -142,8 +154,9 @@ function define(d: RealmFamilyOperands, target: readonly Instr[], property: Real
 }
 
 /**
- * The members' own properties (on their bags), then the objects'; last, (#7350 B3a) the identity mark on the bag of
- * each identity-only member and (#7609) on each identity-only object, once nothing more is defined on it.
+ * The members' own properties (on their bags), then the objects', then (#7574) the root's; last, once nothing more is
+ * defined on it, (#7350 B3a) the identity mark on the bag of each identity-only member and (#7609) on each
+ * identity-only object, and (#7580) the fixed mark on each fixed member's bag.
  */
 export function realmFamilySeed(d: RealmFamilyOperands): Instr[] {
   const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
@@ -156,29 +169,16 @@ export function realmFamilySeed(d: RealmFamilyOperands): Instr[] {
     ...d.objects.flatMap((object) =>
       object.properties.flatMap((property) => define(d, [global(object.global)], property)),
     ),
-    ...d.entries.flatMap((entry) =>
-      entry.identityOnly ? markIdentityOnly(d, () => [...bag(entry), ...asObject(d)]) : [],
-    ),
+    ...d.rootProperties.flatMap((property) => define(d, [global(d.objectPrototype)], property)),
+    ...d.entries.flatMap((entry) => [
+      ...(entry.identityOnly ? markObjectFlag(d.objectTypeIdx, bag(entry), BUILTIN_IDENTITY_ONLY_FLAG) : []),
+      ...(entry.fixed ? markObjectFlag(d.objectTypeIdx, bag(entry), BUILTIN_FIXED_FLAG) : []),
+    ]),
     ...d.objects.flatMap((object) =>
-      object.identityOnly ? markIdentityOnly(d, () => [global(object.global), ...asObject(d)]) : [],
+      object.identityOnly ? markObjectFlag(d.objectTypeIdx, [global(object.global)], BUILTIN_IDENTITY_ONLY_FLAG) : [],
     ),
   ];
 }
-
-/** `flags |= BUILTIN_IDENTITY_ONLY_FLAG` on the object `object` leaves. */
-function markIdentityOnly(d: Pick<RealmFamilyOperands, "objectTypeIdx">, object: () => Instr[]): Instr[] {
-  return [
-    ...object(),
-    ...object(),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
-    { op: "i32.const", value: BUILTIN_IDENTITY_ONLY_FLAG },
-    { op: "i32.or" },
-    { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
-  ];
-}
-
-/** The [[ErrorData]] bit of an ordinary object's flags; no legacy flag uses it. */
-export const ERROR_DATA_FLAG = 0x800;
 
 export interface ErrorCreateOperands extends RealmFamilyOperands {
   readonly initializer: FuncHandle;
@@ -194,7 +194,6 @@ export interface ErrorCreateOperands extends RealmFamilyOperands {
  */
 export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: LocalDef[]; body: Instr[] } {
   const error = 2;
-  const flagsField = 4;
   return {
     locals: [{ name: "error", type: { kind: "externref" } }],
     body: [
@@ -214,14 +213,7 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
           ],
         },
       ]),
-      { op: "local.get", index: error },
-      ...asObject(d),
-      { op: "local.get", index: error },
-      ...asObject(d),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: flagsField },
-      { op: "i32.const", value: ERROR_DATA_FLAG },
-      { op: "i32.or" },
-      { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: flagsField },
+      ...markObjectFlag(d.objectTypeIdx, [{ op: "local.get", index: error }], flags.errorData),
       { op: "local.get", index: 0 },
       { op: "ref.is_null" },
       {
@@ -242,15 +234,16 @@ export function buildErrorCreateDefinition(d: ErrorCreateOperands): { locals: Lo
   };
 }
 
-/** `js.object.is-error(object) -> i32`: the [[ErrorData]] bit of an ordinary object (the caller tests the kind). */
-export function buildIsErrorDefinition(d: { readonly objectTypeIdx: number }): { locals: LocalDef[]; body: Instr[] } {
+/**
+ * `js.object.has-brand(object, brand) -> i32`: whether the realm brand `brand` (`REALM_BRAND`, its flag bit) is set in
+ * an ordinary object's flags (the caller tests the kind).
+ */
+export function buildHasBrandDefinition(d: { readonly objectTypeIdx: number }): { locals: LocalDef[]; body: Instr[] } {
   return {
     locals: [],
     body: [
-      { op: "local.get", index: 0 },
-      ...asObject(d),
-      { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
-      { op: "i32.const", value: ERROR_DATA_FLAG },
+      ...objectFlags(d.objectTypeIdx, [{ op: "local.get", index: 0 }]),
+      { op: "local.get", index: 1 },
       { op: "i32.and" },
       { op: "i32.const", value: 0 },
       { op: "i32.ne" },

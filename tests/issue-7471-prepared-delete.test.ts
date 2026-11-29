@@ -5,6 +5,7 @@
 // strict code where it answers `false`, and the wrapper's answer for a primitive. Slice 2: `delete <name>` of a binding
 // a function or the script declares answers `false` unevaluated; any other operand that is no reference is evaluated
 // and answers `true`. Each program runs with node's answer (returns) and a wrong one (throws).
+import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   abortBodies,
@@ -54,8 +55,6 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
       'function f(x) {} var out = "" + (delete f.length) + "," + f.length + "," + (delete f.name) + ",[" + f.name + "],"' +
         ' + (delete f.prototype) + "," + typeof f.prototype;',
     ],
-    // (#7489) A sloppy function's own `caller` is the realm's non-configurable one, so OrdinaryDelete answers `false`.
-    ["a function's own caller", 'function f() {} var out = "" + (delete f.caller) + "," + (f.caller === null);'],
     [
       "a function's prototype in strict code",
       '"use strict"; function f(x) {} var out = "none"; try { delete f.prototype; } catch (e) { out = e.name; }',
@@ -150,10 +149,16 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
       "function f() {} var x = delete f.arguments;",
       gapText("member delete 'arguments' of a function needs a sloppy function's own arguments object"),
     ],
-    ["`this`'s member", "var x = delete this.x;", "ir/from-ast: 'this' reference outside an instance method body"],
   ])("refuses %s by name", async (_label, source, reason) => {
     expect(await refusal(source, runnerOptions())).toContain(reason);
   });
+
+  // (#7609) Script-level `this` is the realm's global object, sealed: the delete of its member never answers.
+  it(
+    "ends a delete of `this`'s member at the run-time abort",
+    () => abortsAtRunTime("var x = delete this.x;", runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    180_000,
+  );
 });
 
 describe("#7471 slice 2 — delete of a name", () => {

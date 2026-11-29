@@ -670,10 +670,13 @@
       <a href="./spec-compliance.html" style="color: #6db3ff">Section-by-section spec compliance audit</a>
       — per-§ status (conforming / partial / not implemented) with linked gap issues.
     </p>
-    <label class="filter-toggle" id="conformance-ir-toggle" hidden style="display: none">
-      <input type="checkbox" />
-      <span>IR</span>
-    </label>
+    <!-- Both compiler paths' pass rates for the scope in view, in either view;
+         its buttons pick the path of the report below (#7656). -->
+    <t262-path-comparison
+      id="conformance-path-comparison"
+      results-base="results"
+      style="margin-bottom: 1rem"
+    ></t262-path-comparison>
     <p id="conformance-ir-status" role="status" hidden></p>
     <p id="conformance-ir-provenance" role="status" hidden></p>
     <a id="conformance-overview-link" href="../../#goals" hidden>Conformance overview</a>
@@ -686,6 +689,7 @@
          window.t262ViewState synchronously. -->
     <script src="../components/t262-view-state.js"></script>
     <script type="module" src="../components/t262-conformance-trend.js"></script>
+    <script type="module" src="../components/t262-path-comparison.js"></script>
     <script>
       const REPORT_JSON = "results/test262-report.json";
       const RESULTS_JSONL = "results/test262-results.jsonl";
@@ -713,7 +717,7 @@
       // components/t262-view-state.js.
       const initialViewState = window.t262ViewState?.read?.() ?? { mode: null, edition: null };
       const IR_SELECTED = initialViewState.ir === true;
-      window.t262ViewState.bindIrToggle(document.getElementById("conformance-ir-toggle"));
+      const pathComparison = document.getElementById("conformance-path-comparison");
       const irProvenance = document.getElementById("conformance-ir-provenance");
       const irStatusNode = document.getElementById("conformance-ir-status");
       const overviewLink = document.getElementById("conformance-overview-link");
@@ -1522,6 +1526,17 @@
           // never presented as if it were the plain host one. This matters
           // more now that standalone is the default view.
           donutEl.setAttribute("caption-sub", IR_SELECTED ? `IR ${conformanceCaptionSub()}` : conformanceCaptionSub());
+          // The strict and Annex B filters only apply at the overall scope.
+          const overallScope = scoreState.editionScope === "overall";
+          const strictOnly = overallScope && strictCheckbox.checked;
+          const withoutAnnexB = overallScope && !strictOnly && !scoreState.includeLegacy;
+          pathComparison.setAttribute("scope", scoreState.editionScope);
+          pathComparison.setAttribute(
+            "scope-label",
+            captionMain + (strictOnly ? ", strict mode" : withoutAnnexB ? ", without Annex B" : ""),
+          );
+          pathComparison.toggleAttribute("strict", strictOnly);
+          pathComparison.toggleAttribute("without-annex-b", withoutAnnexB);
         }
 
         // Mirrors the landing page's `conformanceOptions().captionSub`.
@@ -2613,6 +2628,11 @@
                 : hostView;
             // Per render, because the lane switch below re-renders without a reload.
             irStatusNode.hidden = true;
+            // Both compiler paths are measured on the standalone target only, so
+            // the block steps aside for a CHOSEN host lane — not for the host
+            // fallback of a missing legacy standalone report, where the IR row
+            // is still a measurement and the legacy row says it has none.
+            pathComparison.hidden = activeMode === "host" && !!standaloneView;
             window.t262ViewState.applyIrStatus("results", activeMode, irStatusNode);
             if (!IR_SELECTED) {
               irProvenance.hidden = activeMode !== "host";

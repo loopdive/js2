@@ -12,7 +12,8 @@ import {
   BUILTIN_FUNCTION_PROTOTYPE_FIELD,
   BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
 } from "./builtin-function-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, asOrdinaryObject } from "./ordinary-object-descriptor-common.js";
+import { OBJECT_FIELD } from "./object-layouts.js";
 import { realmFamilyAllocation, realmFamilySeed, type RealmFamilyOperands } from "./realm-family-bodies.js";
 
 export interface BuiltinFunctionEntryOperands {
@@ -38,10 +39,12 @@ export interface BuiltinFunctionEntryOperands {
   readonly properties: RealmFamilyOperands["entries"][number]["properties"];
   /** (#7350 B3a) The catalog models only this entry's identity: a miss among its own properties aborts. */
   readonly identityOnly?: true;
+  /** (#7580) The entry's own properties never change: a define, an effective [[Set]] or delete aborts. */
+  readonly fixed?: true;
 }
 export interface BuiltinFunctionBodyOperands extends Pick<
   RealmFamilyOperands,
-  "createWithPrototype" | "text" | "objects" | "wrapperAllocation"
+  "createWithPrototype" | "text" | "objects" | "rootProperties" | "wrapperAllocation"
 > {
   readonly rootTypeIdx: number;
   readonly realmTypeIdx: number;
@@ -267,10 +270,9 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
         { op: "f64.const", value: 32 },
         call(d.defineAttributes),
         ...bag(),
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
-        { op: "i32.const", value: 0x81 },
-        { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+        ...asOrdinaryObject(d.objectTypeIdx),
+        { op: "i32.const", value: flags.nonExtensible | flags.nullPrototype },
+        { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
       );
     return body;
   });

@@ -33,7 +33,8 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { irRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { typeofComparisons } from "./typeof-comparisons.js";
-import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-add-helper.js";
+import { IR_DYN_ADD_FN } from "../../shared/contracts/dynamic-operator-helpers.js";
+import { comparisonBuilders, relationalOfHelper } from "./dynamic-comparisons.js";
 import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
@@ -50,7 +51,9 @@ import { dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-stat
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
-import { dynamicObjectTag } from "./dynamic-object-tag.js";
+import { dynamicObjectConstruction } from "./dynamic-object-constructors.js";
+import { dynamicArrayConstruction } from "./dynamic-array-constructors.js";
+import { dynamicObjectTag } from "./dynamic-builtin-methods.js";
 import { realmConstructorOf, realmIntrinsicOfHelper, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { GLOBAL_OBJECT_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
 import {
@@ -122,6 +125,7 @@ export function legalizeDynamicValues(
   const conversions = conversionBuilders(builders, program);
   const { stringOf, toNumber } = conversions;
   const addition = additionBuilder(builders, conversions);
+  const comparisons = comparisonBuilders(builders, conversions);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const memberAccess = {
     ...builders,
@@ -130,6 +134,7 @@ export function legalizeDynamicValues(
     kindsOf: kinds.kindsOf,
     errors,
     wrappers: program.objects.wrappers,
+    root: holdsFamily(program, "object"),
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -137,11 +142,19 @@ export function legalizeDynamicValues(
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
-  const objectStatics = { ...builders, stringOf, toNumber, errors, program, definitions };
-  const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) =>
-    ctor.family === "error"
-      ? dynamicErrorConstruction(objectStatics, instr, ctor, args)
-      : dynamicWrapperConstruction(objectStatics, instr, ctor, args);
+  const objectStatics = { ...builders, stringOf, toNumber, program, definitions };
+  const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
+    switch (ctor.family) {
+      case "error":
+        return dynamicErrorConstruction(objectStatics, instr, ctor, args);
+      case "wrapper":
+        return dynamicWrapperConstruction(objectStatics, instr, ctor, args);
+      case "array":
+        return dynamicArrayConstruction(objectStatics, instr, args);
+      case "object":
+        return dynamicObjectConstruction(objectStatics, instr, args);
+    }
+  };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
   const typeofs = typeofComparisons(fn);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
@@ -168,10 +181,11 @@ export function legalizeDynamicValues(
       case "number":
         return [intrinsic(instr, "js.number.box", [value])];
       // (#7354 Str) A native string is its own carrier payload: the externref that wraps it; (#7354 O2) an ordinary
-      // object and (Fa) a function value's packed closure are one already.
+      // object and (Fa) a function value's packed closure are one already, and (L0a) so is a carrier the realm answered.
       case "string":
       case "object":
       case "function":
+      case "dynamic":
         return [
           {
             kind: "coerce.to_externref",
@@ -232,7 +246,7 @@ export function legalizeDynamicValues(
         return kindChain(instr, instr.value, instr.result!, (kind, result) => [text(TYPEOF_NAME[kind], result)]);
       // (#7354 M1, B-tag) `Object.prototype.toString.call(v)`, which from-ast intercepts (`dynamic-object-tag.ts`).
       case "dyn.object_tag":
-        return dynamicObjectTag(builders, program, instr);
+        return dynamicObjectTag({ ...builders, stringOf }, program, instr);
       case "string.const":
         return typeofs.consumed.has(instr.result!) ? [] : [instr];
       case "dyn.undefined":
@@ -263,19 +277,23 @@ export function legalizeDynamicValues(
       }
       case "dyn.instanceof":
         return dynamicInstanceOf(functionOperations, instr);
-      case "dyn.eq": {
-        if (instr.loose) return gap("dyn.eq (loose)");
-        return withSense(instr, instr.negate, (result) => [
-          intrinsic(instr, "js.value.strict_eq", [instr.lhs, instr.rhs], result),
-        ]);
-      }
-      // A front-end dynamic helper (`__ir_dyn_lt`, ...) has no runtime declaration; (#7354 Str2-c) `__ir_dyn_add`
-      // is the dynamic `+` and (#7471) `__ir_dyn_delete_{strict,sloppy}` a member delete, expanded here.
+      case "dyn.eq":
+        return withSense(instr, instr.negate, (result) =>
+          instr.loose
+            ? comparisons.looseEquality(instr, [instr.lhs, instr.rhs], result)
+            : [intrinsic(instr, "js.value.strict_eq", [instr.lhs, instr.rhs], result)],
+        );
+      // A front-end dynamic helper has no runtime declaration: (#7354 Str2-c) `__ir_dyn_add` is the dynamic `+` and
+      // (L0a) `__ir_dyn_lt`, ... the relational operators and (#7471)
+      // `__ir_dyn_delete_{strict,sloppy}` a member delete, expanded here.
       // (#7354 Fa) The function-value projection's packed callable is its own carrier payload.
       case "call": {
         if (instr.target.binding.kind === "runtime" && instr.target.binding.symbol === IR_DYN_ADD_FN)
           return addition(instr, instr.args, instr.result!);
         const symbol = instr.target.binding.kind === "runtime" ? instr.target.binding.symbol : undefined;
+        const relational = symbol === undefined ? undefined : relationalOfHelper(symbol);
+        if (relational !== undefined)
+          return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
@@ -285,12 +303,12 @@ export function legalizeDynamicValues(
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return realmConstruction(instr, ctor, instr.args.slice(2));
+        const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions);
+        if (method !== undefined) return method;
         // (#7354 F2) Without a source function no dispatcher exists: a call through a value would be the TypeError, or
         // (G1) a built-in's run-time abort.
         if (dispatched && !program.objects.functions)
           return gap(`${instr.target.name} in a program that creates no function value`);
-        const method = dynamicPrototypeMethodCall(objectStatics, instr, definitions);
-        if (method !== undefined) return method;
         const projected = functionValueOperand(instr);
         if (projected !== undefined) return intoCarrier(instr, projected, carrierKindOf(projected, types, definitions));
         return instr.target.binding.kind === "runtime" &&

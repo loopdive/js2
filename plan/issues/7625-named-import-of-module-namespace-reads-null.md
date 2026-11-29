@@ -1,10 +1,11 @@
 ---
 id: 7625
 title: "A named import of a module namespace (`export * as ns`) reads as null, and namespace objects have no identity"
-status: ready
+status: done
 sprint: Backlog
 created: 2026-11-28
 updated: 2026-11-28
+completed: 2026-11-28
 priority: medium
 horizon: s
 feasibility: medium
@@ -136,3 +137,135 @@ a sibling module. No grant.
   one module's namespace is now built once instead of per import site.
 - **No test262 regression** in the scoped `language/module-code|language/import|language/export` per-test diff on
   standalone. The 8 `export * as` files are reported before and after (verdicts in #7620).
+
+## Results (2026-11-28)
+
+Measured on branch `claude/7625-named-import-namespace`, base origin/main `5e3c790785`, fix commit `0b8d799bb4`,
+node v22.23.5. Base runs swap the three changed files back to `5e3c790785` (file-copy A/B).
+
+### Pin test (`tests/issue-7625-module-namespace-import-binding.test.ts`)
+
+15 rows × gc/standalone × IR on/off = 60 cases. Node's answers were re-checked by running the transpiled sources in
+node.
+
+| lane | red on `5e3c790785` | after |
+| --- | --- | --- |
+| gc, IR on | 12 of 15 (guards `n1`, `n5` and the augmentation row green) | 15/15 |
+| gc, IR off | 11 of 13 non-#7622 rows (guards green) | 13/13, plus 2 expected failures |
+| standalone, IR on | 12 of 15 | 15/15 |
+| standalone, IR off | 11 of 13 | 13/13, plus 2 expected failures |
+
+- The 2 expected failures per IR-off lane are `n4` (`ns.f()`) and the augmentation row (`d.f()`): a namespace
+  function call with the IR path off throws until #7622 lands. They first ran as `it.fails`; after the review they
+  assert the throw (see below).
+- The augmentation row already passed before (IR on).
+
+### Bytes
+
+- **Single-file corpus: identical.** 390 files × gc/standalone = 780 compiles, base vs fix, 0 differences. The
+  #7470 file lists were not available, so the corpus is rebuilt: the first 240 files of the ES5 sample
+  (`es5-sample.txt`) plus all 150 module-goal files (`flags: [module]`, with `import`/`export`, no `_FIXTURE`, not
+  negative) of `language/module-code`, `language/export` and `language/import`.
+- **Multi-file graphs.** The 31 #7470 pin graphs × gc/standalone × IR on/off (124 compiles) are identical. Of the
+  #7625 pin graphs, exactly the expected ones differ:
+  - every named-import row (`a_read`, `a_renamed_*`, `a_export_star_carries`, `a_as_value`, `a_keys`, `n2`, `n3`, and
+    `n4` with IR on): the namespace object is now built instead of `ref.null`;
+  - the three identity rows: one module's namespace is now built once instead of once per route.
+  - Unchanged: the guards `n1` and `n5`, the augmentation row, and `n4` with IR off (still #7622).
+
+### Other checks
+
+- **Scoped test262, standalone, CI lane** (`TEST262_TARGET=standalone`, `TEST262_PATH_FILTER_FILE` over the 731
+  `language/module-code|language/import|language/export` files, workspace runs): 437 pass on base, 439 after, 0
+  pass → non-pass. Fail → pass: `module-code/export-star-as-dflt.js` and `module-code/instn-star-equality.js`.
+  - The 8 `export * as` files of #7620: `export-star-as-dflt.js` fail → pass; the other 7 pass before and after.
+  - Against the CI standalone baseline (27.11.2026 03:47, 437 pass in scope), one baseline pass is non-pass in both
+    local runs (`export-expname-import-string-binding.js`), so this change does not cause it.
+- **Namespace and module tests** (the 26 `namespace`/`5330`/`7470` test files): the same 20 failures on base and
+  fix, all pre-existing (the #7623 "non-exact graph edge" error, missing FYI fixtures, host-lane environment).
+- **Equivalence gate:** exits 0; 4,856 pass, 20 fail, no new regressions (2 baseline failures now pass).
+- **Gates:** loc, func, coercion sites, oracle ratchet (`ctx.checker` −6) and dead exports pass; loc and func also
+  pass with `LOC_GATE_BASE=5e3c790785`; compiler boundaries pass against `HEAD^1` and origin/main.
+  - origin/main advanced to `4aa8ea4c46` during the work. With that tip as `LOC_GATE_BASE`, loc and func report
+    `src/codegen/index.ts` growth that main itself made (#7572). This branch does not touch `index.ts`, main does not
+    touch the changed files, and the merge is clean.
+- **Sizes:** `module-namespace-value.ts` 1,431 → 1,418, `calls.ts` 9,829 → 9,814, `property-access.ts`
+  6,209 → 6,200; `identifiers.ts` unchanged.
+
+### Deviations from the plan
+
+- **The #5330 builtin decline stays on the object path** (`tryEmitCompiledModuleNamespaceObject`, helper
+  `importsNodeBuiltin`) instead of moving into `moduleNamespaceSourceOf`. In `moduleNamespaceSourceOf` it would also
+  stop the member-call and function-value receivers from taking the static path for a builtin specifier that resolves
+  to a source file, which they do today.
+- **`aliasedSymbolAt`** carries the getSymbolAtLocation + getAliasedSymbol lookup that
+  `canonicalRuntimeNamespaceSymbol`, `isRuntimeNamespaceReceiver` and `runtimeNamespaceFunctionValueReceiver` each
+  copied. `moduleNamespaceSourceOf` alone answers only their module half, so this helper is what removes those copies.
+  After the review it lives in `src/shared/aliased-symbol.ts`.
+- The plan's module-augmentation guard was dropped after the review (finding 2 below).
+
+## Review fixes (2026-11-28)
+
+The fresh-context review returned pass-after-fixes. The fixes are in `00b2a83754`, on top of the merge of origin/main
+`4aa8ea4c46` (`d1f796c03c`). Every finding was fixed; none was rebutted.
+
+| # | finding | resolution |
+| --- | --- | --- |
+| 1 | `aliasedSymbolAt` was a third copy of a private `aliasedSymbol` | One exported helper in `src/shared/aliased-symbol.ts` (classified in `compiler-boundaries.json`). `ir-fnctor-admission.ts` and `ir/fnctor-argument-projection.ts` lose their copies. |
+| 2 | The module-augmentation guard in `canonicalRuntimeNamespaceSymbol` guards a case that cannot occur (an augmentation is ambient, so no surface is built) | Guard dropped. The pin row is now `d.f() beside a module augmentation`, a regression guard for the static call. |
+| 3 | The #5330 builtin decline had no reachable test input | Kept, with a reachable row: a `compileProject` directory where `node_modules/events` is a package source file. With the decline the module imports `__node_events`; without it the namespace is synthesized and the import disappears (measured by disabling it: the gc binary changes from `ccef49ac50d2` to `b1d7fa3fdf4f`). `compileMulti` never resolves a bare builtin specifier to a source file (binary identical with and without the decline). The check is one shared `isNodeBuiltinSpecifier`, also used by `hostMemberOf` and `bindingIsNodeBuiltinNamedImport`. |
+| 4 | The `ImportClause` arm had no coverage | Rows for `import d from "./mid"` with `export { ns as default }` and with `export default ns`: a value read and an identity check against `import * as`. Node: 73 and 11. On origin/main all four fail except the `export default ns` read, which already answered 73 through its default-export cell. |
+| 5 | Unflagged behaviour change: an `export = ns` module namespace receiver is now claimed | Stated here and pinned. `import d from "./mid"` with mid `import * as ns from "./dep"; export = ns` now reads `d.g` (73, IR on and off) and calls `d.f()` (73 with IR on; IR off throws until #7622). On origin/main both rows fail in every lane. Node cannot run `export =`; its answer, 73, is for an ES entry importing the CommonJS emit of mid. An `export = N` of a TypeScript `namespace` is unchanged (it resolves to the namespace, not a module source file). |
+| 6 | Four disagreeing "executable namespace declaration" predicates | The two identical ones in `module-namespace-value.ts` are folded into `runtimeNamespaceBlockOf` (byte-neutral). The property-access and calls.ts variants claim different receivers, so folding them is not provably byte-neutral: filed as [#7649](7649-one-executable-namespace-declaration-predicate.md). |
+| 7 | `it.fails` hid any failure | The #7622 cells now assert that the compile succeeds and `main()` throws `WebAssembly.Exception`. |
+| 8 | `importsOwnNamespace` repeated the alias query | It asks `moduleNamespaceSourceOf`. |
+
+### Measured after the fixes (head `00b2a83754`)
+
+- **Pin test:** 21 rows × 4 lanes + the builtin-package row = 85 cases, all green. With the IR path off, 3 rows
+  (`n4`, the augmentation row and the `export = ns` member call) assert the #7622 throw.
+
+| lane | green on origin/main `4aa8ea4c46` | after |
+| --- | --- | --- |
+| gc, IR on | 4 of 21 (`n1`, `n5`, the augmentation row, the `export default ns` read) | 21/21 |
+| gc, IR off | 3 of 18 non-#7622 rows (`n1`, `n5`, the `export default ns` read); the 3 throw pins hold | 18/18 + 3 throw pins |
+| standalone, IR on | 4 of 21 | 21/21 |
+| standalone, IR off | 3 of 18; the 3 throw pins hold | 18/18 + 3 throw pins |
+
+The builtin-package row is green on main too: it pins the existing #5330 decline, which #7625 keeps.
+
+- **Bytes against the previous fix head `d1f796c03c`:** identical on the 390-file single-file corpus × gc/standalone and
+  on every multi-file pin graph (#7470 and #7625 rows) × 4 lanes. This round changes no output, so the scoped test262
+  run was not repeated; its result above stands.
+- **Bytes against origin/main `4aa8ea4c46`:** the single-file corpus and the 31 #7470 graphs are identical. Of the #7625
+  graphs, only the expected rows differ: every named or default import of a namespace, the identity rows, and the
+  `n4` / `export = ns` member calls with IR on. Unchanged: `n1`, `n5`, the augmentation row, the `export default ns`
+  read, and the #7622 cells with IR off.
+- **Equivalence gate:** exit 0; 4,856 pass, 20 fail, no new regressions.
+- **Tests:** the 61 `namespace`/`5330`/`7470`/`fnctor` test files fail the same 45 cases on `d1f796c03c` and on
+  `00b2a83754` (the 20 listed above plus 25 pre-existing `fnctor` failures, e.g. #6944 and #2660).
+- **Gates:** loc, func, coercion sites, oracle ratchet (`ctx.checker` −5 against main), dead exports and import cycles
+  pass; loc and func pass with `LOC_GATE_BASE=4aa8ea4c46`; compiler boundaries pass against `HEAD^1` and origin/main.
+- **Typecheck:** the same 279 errors as before, all from `@types/node` missing in this container; none in a changed
+  line.
+
+## Release review (2026-11-28)
+
+The release review approved PR #7580 at `b391ce84ad` with four findings. This commit adds pins and docs only (no
+src change).
+
+- **Pin comments for #7622.** The IR-off throw pins now say what #7622 covers in full: with the IR path off, a
+  namespace whose module exports a function is not built at all. `Object.keys(ns)` reads 0, and passing `ns` to a
+  function that reads a member throws without any call through it, as `import * as` does on main.
+- **Live-binding row.** `ns.bump(); ns.g` through `export * as ns`: 81 with IR on in both targets (node: 81); with
+  IR off it is a pinned #7622 throw.
+- **The self-cycle gap and the builtin re-export case** are recorded below as follow-ups. Both stay in this issue
+  file: they are gaps in which namespace object a re-export chain reaches, the subject of #7625, and neither relates
+  to #7649's predicate.
+- Pin test: 24 rows × 4 lanes plus the builtin-package row = 97 cases, all green. The two self-cycle rows assert the
+  current wrong answer in every lane.
+
+## Follow-ups (not fixed here)
+
+- A module that re-exports its own namespace: [#7651](./7651-self-cycle-module-namespace-reads-null.md).
+- The #5330 builtin decline checks only the importing specifier: [#7652](./7652-builtin-reexport-chain-synthesizes-namespace.md).

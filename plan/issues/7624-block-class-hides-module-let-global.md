@@ -1,7 +1,7 @@
 ---
 id: 7624
 title: "A block-scoped binding (let/const/class/function) is visible outside its block in the enclosing function"
-status: ready
+status: in-progress
 sprint: Backlog
 created: 2026-11-28
 updated: 2026-11-28
@@ -414,6 +414,10 @@ and is not a body-level binding.
   - Each row compares with node and is red on `ada18e6bb6` where the tables show a wrong answer.
   - Extra rows: a top-level `class g` plus a block `class g` in another function; a sloppy-script block function
     (B.3.3 must still apply there: node's answer is the oracle).
+  - **Scoped out (lead ruling on PR #7607, 2026-11-28):** `bf_sloppy_annexb` (`var g = 2` plus a sloppy block
+    `function g`, node 15, all lanes 5) is the sloppy Annex B.3.3 web-compat binding over an outer `var`. B-2 changes
+    only strict block functions and keeps the sloppy B.3.3 binding as it is, so this row is not B-2's and stays red in
+    `KNOWN_RED` with that reason. `bf_sloppy_annexb_no_outer` is green.
   - The excluded rows (`gen_*`, `ev_*`) are not in the pin.
 - **Code quality.**
   - The design above holds: nested-block slots are keyed only by declaration, and the name enters `localMap` only
@@ -446,3 +450,190 @@ and is not a body-level binding.
   - `tests/issue-1177`, `-2641`, `-5221-*` and `-5356-*`.
   - `tests/issue-5271-es2015-statements-r2`, whose one failure (`#5271 F2 … folded constant`) also fails on the base.
   - The eval suites and `node scripts/equivalence-gate.mjs`.
+
+## Progress — B-1 (2026-11-28, branch `claude/7624-block-scoped-bindings`, base origin/main `330caff2a8`)
+
+B-1 is steps 1–4 for `let`/`const` plus the Annex B extraction. B-2 (block `function`) and B-3 (block `class`) are not
+started. Status stays `in-progress`.
+
+### What changed
+
+- **Records.** `walkStmtForLetConst` takes `nested`. Pass 2 allocates each nested-block declaration's value slot and
+  TDZ flag with the new `allocUnboundLocal` (`context/locals.ts`; `allocLocal` now calls it) and records them only in
+  `fctx.blockScopedSlots` (renamed from `preHoistedLetConstSlots`, type `BlockScopedSlot`). Pass 1 no longer
+  records. The #6994 `reserved` set is gone.
+- **Block entry.** New `compileInBlockScope` (`index.ts`) is the one block-scope sequence: hide the outer names, bind
+  the block's own declarations (`preallocateBlockScopedSlots`), compile, then `discardBlockScopedShadows`. Plain
+  blocks, loop bodies (`compileLoopBodyWithShadows`) and `try`/`catch`/`finally` blocks all use it. Loop bodies and
+  `try`/`catch`/`finally` used `restoreBlockScopedShadows`, which left the block's own names bound after the block,
+  and loop bodies did not bind at entry at all. `saveBlockScopedShadows` (the wrapper) is deleted.
+- `preallocateBlockScopedSlots` binds each declaration with a record through `bindBlockScopedSlot` (renamed from
+  `reinstallPreHoistedLetConstBinding`, `eager-capture-box.ts`), and claims a slot for the rest (`__module_init`).
+  `reinstallPreHoistedCapturedSlots`, its capture scan and the function-child early return are deleted.
+- **Switch.** The CaseBlock hides every case name and calls `preallocateBlockScopedSlots` on the clause statements.
+  The `preHoistedBindingIsLive` filter and the `hoistLetConstWithTdz` re-run are deleted.
+- **Exit.** `blockOwnPreHoistedNames` and the `ownPreHoisted` parameter are deleted.
+- **#2814 Bug-C arm** in `compileVariableStatement` is deleted, with its copy of the capture scan.
+- **Capture pinning** (`nested-declarations.ts`). `findScopedVariableDeclaration` is lifted to module scope, and
+  `pinnedBlockScopedSlot` returns the record of the captured declaration while its block has not bound the name. Both
+  the real capture plan and `preRegisterCapturingSibling` ask it (the sibling reservation would otherwise reserve an
+  empty ABI and the real compile change it: measured as an internal error on `sib_mutual_values`). The `__tdz_<name>`
+  local-name scan is deleted.
+- **Per-iteration cells and flags.** `emitEagerCaptureBoxes` only reserves the cell slot of a nested-block record and
+  marks the record `hoistCaptured`; `bindBlockScopedSlot` mints the cell and resets the TDZ flag at block entry, so
+  each loop iteration gets a fresh binding. The block-slot test is `blockScopedSlotAt` (slot → record).
+- **Extraction.** The Annex B eligibility helpers moved to `src/shared/annexb-block-functions.ts`;
+  `isAnnexBScopeBoundary` is deleted (its uses call `enclosingVarScope` / `isVarScopeBoundary`).
+
+### Deviations from the plan
+
+- **The block-function closure value is not built at block entry yet.** That needs B-2's declaration-keyed
+  `FunctionDeclaration` record. So the rows whose block function is used as a value stay red: `iter_fn_decl` (244),
+  `fnv_no_outer` (44), `fnv_outer_after` (244), `fnv_call_and_value` (4544), `fnv_identity` (1),
+  `sib_mutual_values` (2222). `fnv_call_mut_value` is green (4556): its value shares the per-iteration cell.
+- **Loop bodies and `try`/`catch`/`finally` now share the block-scope sequence.** The plan lists only blocks and
+  switches, but a record is never bound otherwise: `tdz_iter_after_ok` wrote a second `$h` local and read 0.
+- **A loop body's own declarations get a record lazily, only when something can observe them before they run**
+  (`blockScopedSlotOf`): a hoisted function capturing one (claimed at function entry, from capture pinning), or a
+  closure created before the declaration, or a read before it (`earlyObservedDeclarations`, claimed at the body's
+  entry). Only those are bound at entry. Binding every record was a byte-gate finding (c): the hoist's type cascade
+  gives a closure initializer an externref slot where the declaration path gives the closure struct, so
+  `for (…) { const inc = () => i + 1; sum += … inc(); }` grew from 207 to 304 canonical instructions (an
+  equivalence-suite source). The others keep their declaration-time slot, as on the base, and get no dead
+  function-entry slot (review finding 5). Plain blocks and `try`/`catch`/`finally` blocks already claimed at entry on
+  the base and bind every record.
+- **The TDZ flag is reset at entry for an early-observed declaration of a block that runs repeatedly**
+  (`runsRepeatedly`: the block lies in a loop of its function), every iteration being a fresh binding. A block that
+  runs at most once per call needs no reset: its flag starts uninitialized. This replaces the `hoistCaptured` field.
+- **Destructuring declarations in a nested block still bind at function entry** (`ensureLetConstBindingPatternTdzFlags`),
+  as before: `let g = 2; … const o = g; { let [g] = [5]; … }` throws on base and new. No plan row covers it.
+- **The arrow path keeps its own `__tdz_<name>` scan** (`closures/arrow-phases.ts`). The plan removes only the
+  nested-function one. Probes of an outer-captured name beside a block `let` of the same name answer like node.
+
+### Measured (2026-11-28, new = working tree on `f411868d12`, base = origin/main `330caff2a8`)
+
+- **Pins** (`tests/issue-7624-block-scoped-bindings.test.ts`, 49 rows × standalone/gc × IR on/off, node is the oracle).
+  The first commit `f411868d12` marks 104 lanes red (`it.fails`), all measured on `330caff2a8`. B-1 turns 56 of
+  them green, on every lane: `s_let_before`, `s_var_before`, `s_write_before`, `sw_case_let_early` and
+  `sw_case_block_early` (IR off; IR on was already right), `cl_fn_in_block`, `cl_arrow_in_block`, `cm_class_method`,
+  `iter_outer_read`, `fnv_call_mut_value`, `tdz_iter`, `tdz_iter_after_ok`, `m_import_before`, `m_import_switch`,
+  `gap2_read_before_block`. Still red: the six block-function-value rows above (B-2), `bf_*` (B-2), `bc_*` (B-3).
+  No green row turned red.
+- **Byte gate** (a)–(c), `.tmp/byte/{compile,canon,qualify,compare}.mts`: per function, canonicalised (unused locals
+  dropped, locals renumbered by first use, function / global / type indices replaced by names), base vs new, gc and
+  standalone.
+  - `language/block-scope` (145 files): 4 functions differ, all allowed by (b): `f5` (`shadowing/lookup-from-closure.js`)
+    and `fn` (`shadowing/dynamic-lookup-from-closure.js`), gc and standalone. Each has a block function capturing the
+    block's `let z` / `const v`; the difference is the TDZ-flag reset at block entry plus the renumbering.
+  - `language/statements/switch` (111 files): 0 differences.
+  - the 390-file single-file sample (`c8-7625/.tmp/corpus.txt`: the #7470 389-file sample as reused by #7625): 0.
+  - `tests/equivalence/` (every single-file `compile()` source the suite makes: 3,591 distinct sources, 7,182
+    compiles): 2 functions differ, both allowed by (b): `test` of
+    `let x = 100; … { let x = 7; function g() { return x; } r = g(); } return r + x;` (an outer reference and a
+    capture), gc and standalone.
+  - Findings (c): 0. The first run had one (an equivalence source with `const inc = () => i + 1` in a loop body,
+    207 → 304 canonical instructions); it is fixed (the loop-body rule above) and the rerun is clean.
+  - The Temporal polyfill gives no bytes to compare: both trees stop with the same 11 compile errors
+    (`Unsupported new expression for class: DateTimeFormat`, …) and emit no binary, on the ESM and UMD lanes.
+  - Negative-syntax tests fail to compile on both trees and are not compared (204 of 290 block-scope compiles, 138
+    of 222 switch compiles; all carry `negative:`).
+- **Compile time**, the 646 t262 files above × gc/standalone (1,292 compiles, no WAT), runs interleaved:
+  base 943.8 / 845.9 / 912.0 s (mean 900.6), new 875.1 / 833.4 / 907.0 s (mean 871.8). New is 3 % faster, inside the
+  ±6 % spread between runs: neutral.
+- **Equivalence gate** (`node scripts/equivalence-gate.mjs`): "No new equivalence regressions"; 20 failing,
+  4,856 passing, 22 known failures in the baseline, 2 baseline failures now pass (baseline not edited).
+- **Related suites** (89 files: `issue-1177`, `-2641`, `-5221-*`, `-5356-*`, `-5271-es2015-statements-r2`, `-2623-*`,
+  `-2692-*`, `-3038`, `-4456`, `-5303-*`, `-6651-v5-captured-tdz`, `-6651-block-class-var-capture`, every eval and TDZ
+  suite): 1,209 pass, 77 fail on new; the same 77 fail on base (per-test comparison, 0 new and 0 fixed), including
+  the `#5271 F2 … folded constant` failure.
+- **test262, scoped, standalone** (`TEST262_TARGET=standalone TEST262_PATH_FILTER_FILE=…`, `language/block-scope`,
+  `language/statements/switch`, `language/statements/class`, `annexB/language`; 5,468 files, completeness gate
+  COMPLETE): 4,765 pass, the same as the CI standalone baseline `test262-standalone-current.jsonl` fetched
+  2026-11-28 (4,765 pass on those rows). Per-test diff: 0 pass → other, 0 other → pass.
+
+## Review of PR #7607 (head `72c77bd251`, 2026-11-28) and the lead's rulings
+
+| # | finding | disposition |
+| --- | --- | --- |
+| 1 | A body-level function's capture was pinned to a nested block's record: `scopeVariableDeclarations` returns the first pre-order declaration of the whole scope, nested blocks included (m1, m2: node 25, PR 55) | **fixed.** New `visibleVariableDeclaration` (`closures/declaration-write-analysis.ts`) resolves a name through the scopes that enclose the capturer, each asked only for the bindings it introduces itself (`scopeOwnBindings`, cached per scope: lexical declarations of a block, case block, `for` head or `catch`; parameters and `var`s of a function). It replaces `findScopedVariableDeclaration` in the capture plan and in the sibling pre-registration. |
+| 2 | The outer and the inner `g` shared one cell and one TDZ flag (m3: node 2, PR 5; m3b: 23 vs 53) | **fixed**, two causes. (a) `deduplicateLocals` merges same-named `__` locals, so the inner `__tdz_g` / `__boxed_g` merged with the outer ones: a record that shadows an enclosing binding (`BlockScopedSlot.shadows`) now names its flag and cell `__tdz_g#<slot>` / `__boxed_g#<slot>` (`blockScopedLocalName`). (b) A call to the outer capturer inside the block forwarded the cell and flag that the NAME denotes there, the inner ones: `captureNameShadowed` (`eager-capture-box.ts`) detects a capture of this frame's own slot under a shadowing name, and the call site then skips the name-keyed cell branch, the name-keyed boxed value and the name-keyed pre-call TDZ check, and boxes the capture's own raw flag. `saveBlockScopedShadowsForNames` also hides and restores `boxedTdzFlags`, so the inner binding never reads the outer flag box. |
+| 3 | `walkStmtForLetConst` did not recurse into `while`, `do`, `for-in`, `for-of` or labelled bodies (wrong on base too) | **fixed.** Every iteration statement is walked like `for`, and labelled statements recurse. |
+| 4 | `bf_sloppy_annexb` is sloppy B.3.3 over an outer `var` | **scoped out** of B-2 (see the acceptance criteria above); `KNOWN_RED`'s comment says so. |
+| 5 | Loop-body records nobody hoist-captures kept a dead function-entry slot | **fixed.** Loop-body declarations are claimed lazily, on capture (deviation note above). |
+| 6 | Scoped test262, base vs new, per test | done, see "Measured after the review". |
+| 7 | `blockScopedSlotAt` scanned all records | **fixed.** `fctx.blockScopedSlotsBySlot`, written with the declaration map by `recordBlockScopedSlot`, and kept in step by the eval-inline snapshot. |
+
+New pins (66 rows now): m1, m2, m3, m3b (the reviewer's rows), m4–m8 (an immutable outer capture beside a mutable
+inner one, a shadowed call before the inner declaration, a shadowed call in the outer TDZ, block in block, sibling
+blocks beside a parameter; all wrong on the base), and the loop and labelled rows `wh_fn_outer`, `dw_fn_outer`,
+`fin_fn_outer`, `fof_fn_outer`, `lbl_fn_outer`, `wh_fn_no_outer`, `fof_fn_no_outer`, `wh_tdz_iter`. All are green on
+every lane.
+
+Residual risk, not pinned: a hoisted function that fails to hoist and is re-attempted at its textual position inside
+a loop body, before the captured declaration, would claim the record after the body was entered; the declaration
+then allocates its own slot.
+
+### Measured after the review (2026-11-28, working tree on `72c77bd251`, base origin/main `330caff2a8`)
+
+- **Pins:** 66 rows, 264 cells; 48 cells red in `KNOWN_RED` (unchanged: the six value rows, `bf_fn_after`,
+  `bf_fn_early`, `bf_sloppy_annexb`, `bc_class_*`), all others green.
+- **Byte gate** (same corpora and tools as above, new side recompiled): `language/block-scope` 4 differing
+  functions, all allowed by (b) (`f5`, `fn`, as before); `language/statements/switch` 0; the 390-file sample 0;
+  `tests/equivalence` (7,182 compiles) 2, allowed by (b) (as before). Findings (c): 0.
+- **test262, scoped, standalone, base vs new per test** (`language/statements/{for-of,for-await-of,async-function,
+  generators}`, `language/expressions/{generators,async-arrow-function,async-function,async-generator}`,
+  `language/block-scope`; 3,536 files, completeness gate COMPLETE on both): base 3,155 pass, new 3,155 pass; per-test diff 0 pass → other,
+  0 other → pass. (The same as the CI standalone baseline on those rows.)
+- **Equivalence gate:** no new regressions (20 failing, 4,856 passing, 22 known; the same 2 baseline failures pass).
+- **Related suites** (the 89 files above, which include the pin file): 1,297 pass, 77 fail; the same 77 as on the
+  base, 0 new.
+- **Gates:** loc, func, coercion, oracle-ratchet, dead-exports bare; loc and func with `LOC_GATE_BASE=330caff2a8`;
+  compiler-boundaries inventory against `HEAD^1` and `330caff2a8`: all exit 0. Against the current origin/main
+  (`b4c8e56aec`, which moved during the review) loc/func/boundaries report growth only in files this branch does not
+  touch (`src/ir/from-ast.ts`, `declarations.ts`, … and an `activation-demoted` inventory entry): main's post-merge
+  refresh, cleared by merging main, not by this change.
+
+## Delta review of PR #7607 (head `640e66ea86` = `c1e61fd4a2` + a merge of main, 2026-11-28)
+
+**Regression from `c1e61fd4a2`, fixed.** `for (let i = 0; i < 2; i++) { const f = () => h; let h = i + 3; s = s * 10 +
+f(); }`: node 34, `640e66ea86` 0 (with a module `let h = 9`: node 349, PR 999, the arrow read the outer `h`); the
+per-iteration TDZ shape gave 0 for node's 2 (1 for one iteration). The base and `72c77bd251` were right. Cause: the
+loop body's declarations were claimed lazily only for a hoisted-function capture, so when the arrow compiled there
+was no slot or flag for `h`, and `h` resolved outward.
+
+Route (b), the lead's pick: a capture by any closure resolves by declaration through `blockScopedSlotOf`. The record
+cannot be claimed where the arrow compiles: by then the body's entry is emitted, and the binding (and the TDZ reset)
+must exist from the entry. So the body's entry claims the record of every declaration that a closure created before
+it, a hoisted function, or a read before it can observe (`earlyObservedDeclarations` in
+`closures/declaration-write-analysis.ts`, one cached walk per block, scope-aware so a closure's own same-named binding
+does not count), binds it, and resets its TDZ flag when the body runs repeatedly. A closure created after the
+declaration captures the binding where it already exists, so it needs no record. The type cascade is unchanged: the
+`inc` shape above keeps its declaration-time slot (its own name is not observed early).
+
+New pins (73 rows now): the reviewer's four rows, `wh_arrow_tdz_iter` and `fof_arrow_tdz_iter` (node 2; base 0), and
+`loop_read_before_let` (a direct read before a loop body's `let`: node 200, base 18).
+
+Measured on the working tree over `640e66ea86`, base = origin/main `24ce87a317` (the main tip that merge took; byte
+gate base tree `git archive 24ce87a317 src`, test262 base by swapping the 15 changed src files back to it):
+
+- **Pins:** 73 rows, 292 cells, suite green; the same 48 cells in `KNOWN_RED`.
+- **Byte gate:** `language/block-scope` 0 differing functions (the `f5` / `fn` flag resets are gone: those blocks run
+  once per call); `language/statements/switch` 0; the 390-file sample 0; `tests/equivalence` (7,182 compiles) 0.
+  Findings (c): 0.
+- **test262, scoped, standalone, base vs new per test** (the same 3,536 files): base 3,155 pass, new 3,155 pass;
+  0 pass → other, 0 other → pass; completeness gate COMPLETE on both.
+- **Gates:** loc, func, coercion, oracle-ratchet, dead-exports bare; loc and func with `LOC_GATE_BASE=24ce87a317`;
+  compiler-boundaries inventory against `HEAD` and against origin/main: all exit 0. With `LOC_GATE_BASE` at the
+  current origin/main (`2164088d78`, which moved again) loc/func flag only `src/ir/from-ast.ts`,
+  `src/ir/runtime/manifest.ts` and `src/ir/program-physical-plan.ts`, files this branch does not touch.
+
+## Follow-ups found during the review (out of #7624's scope, not fixed)
+
+- **Switch TDZ across fallthrough.** `switch (1) { case 0: let h = 1; case 1: try { r = h; } catch { r = 7; } }`:
+  node 7 (the read is in the TDZ), base and new 1 with IR on, 0 with IR off. The direct read of a CaseBlock binding
+  whose declaration was skipped by the jump does not check its flag. (With a block function reading `h` it is right,
+  7.)
+- **A class or object-literal method that captures a block `const` over a module `let`.**
+  `let g = 2; … { const g = 5; class C { m() { return g; } } r = new C().m(); } return o * 10 + r` and the same with
+  `const c = { m() { return g; } }`: node 25, new 22 (the method reads the module `g`), base throws. Method bodies
+  resolve their captures by name through the class-member capture path, which B-1 does not touch.

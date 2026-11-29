@@ -31,6 +31,7 @@ import type { ObjectRuntimeTypes } from "../object-runtime.js";
 import type { FallbackCounts } from "../fallback-telemetry.js";
 import type { CompileTargetProfile } from "../../target-profile.js";
 import type { IrRuntimeEvalBoundaryPlan } from "../../ir/runtime-eval-boundary-plan.js";
+import type { RuntimeEvalSourceTags } from "../runtime-eval-boundary.js";
 import type { StandaloneCapabilityDemandState } from "./capability-state.js";
 import type * as BodyRouteAudit from "./body-route-audit.js";
 
@@ -699,6 +700,14 @@ export interface HoistedCharRead {
   offLocal: number;
 }
 
+/** (#7624) A nested-block `let`/`const`'s slots, recorded at function entry (`FunctionContext.blockScopedSlots`). */
+export interface BlockScopedSlot {
+  valueSlot: number;
+  flagSlot?: number;
+  /** An enclosing scope of the same function binds the same name: the flag and cell locals get slot-unique names. */
+  shadows?: true;
+}
+
 /** Per-function context. */
 export interface FunctionContext {
   /** Function name */
@@ -1199,22 +1208,12 @@ export interface FunctionContext {
   /** Map from let/const local variable name → local index of its i32 TDZ flag (0 = uninitialized) */
   tdzFlagLocals?: Map<string, number>;
   /**
-   * (#2814) Per-declaration record of the value (and optional TDZ-flag) slot that
-   * `walkStmtForLetConst` pre-allocated for a `let`/`const` at the *function*
-   * level. Keyed by the declaration node so it is unique to that exact binding.
-   *
-   * Used by `compileVariableStatement` to fix the duplicate-local desync (Bug C):
-   * a block-scoped `let` captured by a *hoisted FunctionDeclaration* records its
-   * capture against this pre-hoisted slot, but `saveBlockScopedShadows` then
-   * deletes the slot on block entry and the `let` re-allocates a fresh one — so
-   * the capture reads the stale (never-written) slot → null. When the slot is the
-   * block-let's OWN pre-hoisted slot (the pre-pass only allocates a name absent
-   * from `localMap` ⇒ no genuine outer/param/var shadow), the declaration reuses
-   * it instead of re-allocating, re-aligning value-slot == capture-slot.
-   * Genuine shadows are *skipped* by the pre-pass, so they are never recorded
-   * here and keep re-allocating a fresh slot (correct lexical shadowing).
+   * (#7624) The slots of each `let`/`const` declared in a NESTED block of this function, keyed by declaration and,
+   * in `blockScopedSlotsBySlot`, by value slot (never reused, so that map needs no scope snapshot). No name resolves
+   * to one outside its block: block entry binds the name, block exit drops it, and hoisted functions pin captures here.
    */
-  preHoistedLetConstSlots?: Map<ts.VariableDeclaration, { valueSlot: number; flagSlot?: number }>;
+  blockScopedSlots?: Map<ts.VariableDeclaration, BlockScopedSlot>;
+  blockScopedSlotsBySlot?: Map<number, BlockScopedSlot>;
   /**
    * (#2200 Annex B B.3.3 Phase 1) Block-nested `function F` declarations whose
    * web-compat outer var-binding is *cancelled* by an intervening lexical
@@ -2686,11 +2685,13 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
     /** (#4307) `(externref) -> externref` closure→carrier wrap helper. */
     wrapHelperFuncIdx?: number;
   };
-  /** Runtime-eval global-object push/pull helpers have been reserved/filled. */
+  /** Runtime-eval global-object push/pull helpers have been reserved; they are filled once the bindings are settled. */
   runtimeEvalGlobalSyncReserved?: boolean;
-  runtimeEvalGlobalSyncFilled?: boolean;
-  /** Runtime guard: 1 only while execution is crossing the linked provider. */
+  runtimeEvalGlobalBindingsSettled?: boolean;
+  /** Runtime guard: non-zero only while execution is crossing the linked provider; its value is the source tag. */
   runtimeEvalProviderActiveGlobalIdx?: number;
+  /** (#7644) The tagged sources, decided once from the AST; undefined when no source is tagged. */
+  runtimeEvalSourceTags?: RuntimeEvalSourceTags;
   /** This unit consumes linked runtime eval and therefore needs mutable global
    * function bindings, not immutable direct-call indices. */
   runtimeEvalGlobalFunctionBindings?: boolean;
