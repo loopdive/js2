@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
-// (exp, log, round, sign) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
+// (exp, log, pow, round, sign) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
 // in #7564's call arm. A member still on a legacy formula, another arity and a program-replaced member are refused.
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
@@ -33,6 +33,16 @@ const PROGRAMS: readonly (readonly [string, string])[] = [
   ...INPUTS.map(
     (inputs, index) => [`the members on inputs, part ${index + 1}`, `${ADD}\nvar x;\n${calls(inputs)}`] as const,
   ),
+  [
+    "pow on input pairs",
+    `${ADD}
+var a, b;
+${"2,0.5|10,-2|1.5,2.5|-2,3|-2,0.5|0,0|0/0,0|2,1024|2,-1075|0.1,3|1/0,-1|-1/0,2|-0,-1|1,0/0|-1,1/0|3,40|0.5,1074|7,-0"
+  .split("|")
+  .map((pair) => `a = ${pair.split(",")[0]}; b = ${pair.split(",")[1]}; add(Math.pow(a, b));`)
+  .join("\n")}
+add(Math.pow("3", { valueOf: function () { return 2; } })); add(Math.pow(null, true));`,
+  ],
   [
     "non-number arguments convert",
     `${ADD}
