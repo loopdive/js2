@@ -119,10 +119,8 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
 /**
  * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, the body can
  * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
- * whatever the checker infers for it. A JSDoc `@returns` adds no arm: where the checker reads it, it is the
- * returned value's contextual type, so a value that may be dynamic meets the implicit-flow rule at the `return`
- * (or, under #7354 H, makes the result dynamic, which from-ast refuses against the tag); where the checker does
- * not attach it to the declaration, the result is typed from the body.
+ * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
+ * from the body.
  */
 function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carries): boolean {
   return (
@@ -644,25 +642,15 @@ function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carri
 
 /**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
- * binding that may hold it, or (#7354 W2) the initializer of such a binding, an argument for a parameter whose
- * contract is dynamic, a value returned from a function whose result is. The checker reads the type of the last
- * three from a JSDoc tag, which is a comment (`syntacticAnnotation`); a syntactically annotated binding, parameter
- * or result never holds the dynamic value, so the flow into it stays checked.
+ * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
+ * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
+ * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
+ * function's returned value have no contextual type, since no JSDoc tag is parsed on this lane.
  */
 function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: SourcePolicy, carries: Carries) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
-  if (ts.isVariableDeclaration(parent))
-    return parent.initializer === value && ts.isIdentifier(parent.name) && carries(parent.name);
-  if (ts.isReturnStatement(parent)) {
-    const owner = ts.findAncestor(parent, ts.isFunctionLike);
-    return (
-      owner !== undefined &&
-      ts.isFunctionDeclaration(owner) &&
-      sourceDynamicResult(checker, policy, owner, carries)?.kind === "dynamic"
-    );
-  }
   if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;

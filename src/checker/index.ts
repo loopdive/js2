@@ -453,6 +453,15 @@ export interface AnalyzeOptions {
    * disk to read.
    */
   tsconfig?: string | false;
+  /**
+   * (#7667) Parse the program's sources without their JSDoc. In a JavaScript file the checker reads a tag as a type
+   * annotation (a parameter's, a result's, a binding's, and through them the contextual type of every value that
+   * flows there), which nothing enforces at run time: a caller may pass anything. Without the tag's node the
+   * checker, and every syntactic reader of it, sees the unannotated declaration that runs.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  jsDocIsComment?: boolean;
 }
 
 /**
@@ -1109,6 +1118,16 @@ export interface MultiTypedAST {
   syntacticDiagnostics: readonly ts.Diagnostic[];
 }
 
+/** The options a program source is parsed with: {@link AnalyzeOptions.jsDocIsComment} leaves its JSDoc unparsed. */
+function sourceParseOptions(
+  base: ts.ScriptTarget | ts.CreateSourceFileOptions,
+  analyzeOptions: AnalyzeOptions | undefined,
+): ts.ScriptTarget | ts.CreateSourceFileOptions {
+  if (!analyzeOptions?.jsDocIsComment) return base;
+  const options = typeof base === "object" ? base : { languageVersion: base };
+  return { ...options, jsDocParsingMode: ts.JSDocParsingMode.ParseNone };
+}
+
 /**
  * Parse and type-check multiple TS source files.
  * In-memory CompilerHost — no filesystem needed.
@@ -1153,7 +1172,8 @@ export function analyzeMultiSource(
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {
-        return ts.createSourceFile(name, userContent, languageVersion, true, multiFileScriptKind(name));
+        const parse = sourceParseOptions(languageVersion, analyzeOptions);
+        return ts.createSourceFile(name, userContent, parse, true, multiFileScriptKind(name));
       }
       const libSf = getLibSourceFile(name, languageVersion);
       if (libSf) return libSf;
