@@ -171,16 +171,16 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 - **The pre-push hook is the only check of your code before the merge queue
   (#7558).** A PR runs only `cla-check` and the cheap gate, so pre-push also
   runs the size budgets, the issue-id gates against main and open PRs, and
-  every root test file the push adds or modifies, each alone (~45 s per file on
-  a 4-core box; bounded at 20 min, and running out of time fails the push). It
+  every root test file the push adds or modifies, each alone (45 s to 6 min per
+  file on a 4-core box). The time bound scales with the number of files (#7669:
+  a per-file allowance, at least 20 min; running out of it fails the push), and
+  `CHANGED_ROOT_TESTS_JOBS=<n>` sets how many files run at a time. It
   has no skip flag. It judges the pushed refs: deletes and tags skip it, and it
   refuses a pushed branch that is not HEAD, a dirty tracked tree, a missing
   main ref, or a box without `timeout`/`gtimeout`. A failure it misses costs a queue run and a `hold` park.
-- **A branch stacked on an unmerged branch cannot meet that 20-minute bound**,
-  because the hook also runs the base's test files (#7561's alone take ~15
-  min). Set the hook's own variable to the branch you stacked on:
-  `CHANGED_ROOT_TESTS_BASE=origin/<base-branch> git push …` runs only your
-  slice's files. Run the base's files your change can affect by hand.
+- **`CHANGED_ROOT_TESTS_BASE` is not a way around a slow push.** It moves the
+  base, so every root test file changed before it is not run (the hook says so
+  when it is set). It exists for checkouts whose main ref is not the base.
 - **A test that spawns `git` must strip the `GIT_*` environment.** Changed
   tests now run inside a git hook, where `GIT_DIR` and friends point at the
   real repository: on 2026-11-27 a test's `git init` hit the real git dir
