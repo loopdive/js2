@@ -204,8 +204,73 @@ var out = String(w.valueOf()) + String(o.hasOwnProperty("a")) + w.toString();`,
   });
 });
 
+// On the #7580 base that holds #7574's rule for a function's ToPrimitive, #7350's radix and the literal `Function`.
+describe("#7557 — onto #7580 agrees with node", () => {
+  it.each([
+    [
+      "a toString written on Function.prototype answers every function, where the root holds its own",
+      `Function.prototype.toString = function () { return "X"; }; var R = Object.prototype;
+var f = function () {}; var mk = function () { return function () {}; }; var g = function () {};
+g.toString = function () { return "own"; };
+var out = String(f) + ("" + mk()) + (f + 1) + String(Object.prototype.hasOwnProperty) + String(Function.prototype)
+  + String(g);`,
+    ],
+    [
+      "a toString written on Function.prototype and one on the root",
+      `Function.prototype.toString = function () { return "X"; }; Object.prototype.toString = function () { return "R"; };
+var f = function () {}; var out = String(f) + String({});`,
+    ],
+    [
+      "a toString on Function.prototype that is not callable",
+      `var R = Object.prototype; Function.prototype.toString = 5; var f = function () {};
+var out = te(function () { String(f); });`,
+    ],
+    [
+      "Object.prototype.valueOf boxes a primitive this and throws for undefined and null",
+      `var v = Object.prototype.valueOf; var a = v.call(9), b = v.call("hi"), c = Object.prototype.valueOf.call(false);
+var out = typeof a + typeof b + typeof c + (a.valueOf() === 9) + (b.valueOf() === "hi") + (c.valueOf() === false)
+  + (a instanceof Number) + (b instanceof String) + (c instanceof Boolean) + te(function () { v.call(null); })
+  + te(function () { v.call(undefined); }) + te(function () { v(); });`,
+    ],
+    [
+      "Object.prototype.valueOf read off an object, by name and by a string-literal key",
+      `var v = ({}).valueOf, w = ({})["valueOf"];
+var out = typeof v + (v === Object.prototype.valueOf) + (w === v) + typeof w.call(true) + (v.call(7) + 1);`,
+    ],
+    [
+      "Number.prototype.toString under another name, with a radix",
+      `var n = new Number(255); n.foo = Number.prototype.toString; var m = new Number(-255); m.foo = n.foo;
+var out = n.foo(16) + "|" + n.foo() + "|" + n.foo(2) + "|" + n.foo(36) + "|" + m.foo(16) + "|"
+  + Number.prototype.toString.call(255, 16);`,
+    ],
+    [
+      "a Number object whose valueOf is a wrapper's toString",
+      `var n = new Number(7); n.valueOf = Number.prototype.toString; var b = new Number(7);
+b.valueOf = Boolean.prototype.toString; var out = (n + 1) + te(function () { return b + 1; });`,
+    ],
+    [
+      "String.prototype.trim through a value",
+      `var tr = String.prototype.trim; var s = new String(" a "); s.foo = s.trim;
+var out = "[" + tr.call(" b ") + "]" + te(function () { tr.call(undefined); }) + "[" + s.foo() + "]";`,
+    ],
+    [
+      "a literal Function site beside Function as a value",
+      `var g = Function("return 1"); var h = new Function("return 2");
+var out = String(g()) + h() + typeof Function + (g instanceof Function) + (h.constructor === Function);`,
+    ],
+  ])("%s", (_label, body) => agrees(body), SLOW);
+});
+
 describe("#7557 — what ends at the run-time abort", () => {
   it.each([
+    [
+      "a function's ToString where only the root's toString is written (never the root's answer)",
+      'var P = Function.prototype; Object.prototype.toString = function () { return "R"; }; var f = function () {}; String(f);',
+    ],
+    [
+      "a run-time radix outside 2 to 36",
+      "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
+    ],
     ["more than three arguments after thisArg", "var f = function () { return 1; }; f.call(null, 1, 2, 3, 4);"],
     ["a sloppy callee given undefined as this", "var f = function () { return this; }; f.call(undefined);"],
     ["a sloppy callee given a primitive as this", "var f = function () { return typeof this; }; f.call(5);"],
@@ -234,8 +299,6 @@ Object.prototype.toString.call(v);`,
 
 describe("#7557 — what refuses", () => {
   it.each([
-    ["Function(…)", 'var k = function () {}; k(); var f = Function("return 1");'],
-    ["new Function(…)", 'var k = function () {}; k(); var f = new Function("return 1");'],
     ["a read of apply off a function", "var k = function () {}; k(); var a = k.apply;"],
     ["a read of bind off a function", "var k = function () {}; k(); var b = k.bind;"],
     ["a call of Function.prototype by name", "var k = function () {}; k(); Function.prototype(1);"],
