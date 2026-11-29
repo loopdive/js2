@@ -85,8 +85,8 @@ export function createCodegenContext(
   irPlanningIdentityContext?: IrPlanningIdentityContext,
 ): CodegenContext {
   programAbiSession?.assertModule(mod);
-  // (#7622) The source-callable sidecar always gets the identity context; IR
-  // planning sees it only alongside a Program ABI session.
+  // (#7622) The source-callable sidecar always gets the identity context; IR planning sees it only with a session,
+  // so the IR-only equality guards in ir-fnctor-parameter-planning.ts hold only with a session (IR or the census).
   const planningIdentity = programAbiSession ? irPlanningIdentityContext : undefined;
   const targetProfile = resolveCompileTargetProfile(options);
   // #1524 — strict-mode default policy. WASI builds enforce the dual-mode

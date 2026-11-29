@@ -279,7 +279,7 @@ number of programs that compile on the base and not on the change. It is **0 in 
 | wide test262 sample (490; 320 compile) | 320/320 identical | 320/320 identical | 490 CE on both | 490 CE on both | not run |
 | 55 multi-file graphs | 40 identical, 15 changed | 54/54 identical (1 CE on both) | 55/55 identical | 40 identical, 15 changed | 55/55 identical |
 | 10-program probe (`compile`) | 20/20 identical | 20/20 identical | 20/20 identical | not run | 4 changed, now equal to IR off |
-| IR-off toolchain compiles (eval interpreter, refusal, runtime provider, QuickJS adapter) | pending | | | | |
+| IR-off toolchain compiles (eval interpreter, refusal, runtime provider, QuickJS adapter) | 4/4 identical | | | | |
 
 - **The 15 changed graphs** are exactly the namespace-function graphs listed in the plan, in IR off and IR off +
   `fast`.
@@ -297,8 +297,23 @@ number of programs that compile on the base and not on the change. It is **0 in 
 - **Unit tests** touching the changed seams (`issue-3519*`, `3520*`, `3522*`, `3523*`, `3525*`, `3796`, `4025`,
   `4203`, `6436`, `7622`; 1,778 tests on base): the same 153 failures on base and new, no newly failing and no newly
   passing test. The 40 extra tests on new are the #7622 pin test.
-- **Equivalence gate** (8 shards in sequence, merged): pending.
-- **IR-off compile time**, test262 block-scope + switch, 512 compiles, 5 interleaved runs per side: pending.
+- **Equivalence gate**, measured by the reviewer (RV-PR7623) on the PR head `f9c032d195`: no new regressions, and 2
+  baseline failures now pass. My own sequential run was stopped after shards 1-4 of 8 on new, all exit 0.
+- **IR-off compile time.** The +13 % of the first cut (Program ABI finalization in every IR-off compile) is gone.
+  - Reviewer (RV-PR7623), 3 interleaved runs, IR off: median base 117.7 s, PR 112.0 s. The PR's mean is +1.7 %,
+    and the ranges overlap.
+  - Mine, test262 block-scope + switch, 512 compiles, 5 interleaved runs per side, in seconds:
+    - base 197.3 / 244.4 / 215.4 / 231.1 / 217.5, median 217.5;
+    - new 221.1 / 245.3 / 233.8 / 205.5 / 228.0, median 228.0.
+    - Paired deltas are +12 %, +0.4 %, +8.5 %, -11 %, +4.8 %: mixed sign. Other lanes' unit tests ran outside the
+      heavy lock during these runs.
+  - CPU profile, one run per side (217.2 s base, 212.1 s new): `ProgramAbiSession.publish` is 0 s in both.
+    `createProgramCodegenContext` costs 0.26 s in all, of which `buildIrUnitInventory` 0.08 s and
+    `buildIrPlanningIdentityContext` 0.01 s. `eliminateDeadLayoutAndPlanProgramAbi` grows 0.22 s. The added work is
+    about 0.5 s of 212 s.
+- **Review verdict: APPROVE** (RV-PR7623, on `f9c032d195`). Its bytes are 2,216/2,220 identical across 555 programs ×
+  gc/standalone × IR off/on. The only diffs are 2 namespace-function graphs under IR off, and 0 programs compile only
+  on the base.
 
 ### Open
 
@@ -306,4 +321,3 @@ number of programs that compile on the base and not on the change. It is **0 in 
 - Not measured: S7's 389-file sample (`sample3.txt` is not on this machine), lodash-es, a byte comparison of
   `tests/equivalence/` sources, and the scoped test262 `language/module-code|import|export` diff. The test262 runner
   compiles with IR on by default, and the IR-on lanes are byte-identical.
-- The adversarial review for the PR body has not been run.
