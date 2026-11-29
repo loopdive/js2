@@ -17685,9 +17685,9 @@
       "path": "src/ir/realm-builtin-caller.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
-      "destination": "ir-core",
+      "destination": "frontend-ts",
       "owner": "7354-prepared-path",
-      "nextBoundary": "The realm's built-in caller lifted into module-init (#7557); moves with module-init-chunk-lowering's frontend half."
+      "nextBoundary": "The realm's built-in caller lifted into module-init (#7557): it names the ir-program helper its body is legalized from, so it cannot be ir-core; clean once builder.ts and identity.ts are, moving with module-init-chunk-lowering's frontend half."
     },
     {
       "path": "src/ir/program/dynamic-builtin-call.ts",
@@ -17696,6 +17696,11 @@
     },
     {
       "path": "src/ir/program/builtin-method-algorithms.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/builtin-function-ids.ts",
       "state": "clean",
       "layer": "ir-program"
     },

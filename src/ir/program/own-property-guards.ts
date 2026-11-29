@@ -5,13 +5,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
-  FUNCTION_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_UNHELD_KEYS,
   OBJECT_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_UNHELD_KEYS,
   WRAPPER_DATA,
   isArrayIndexKey,
 } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_ID } from "./builtin-function-ids.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";

@@ -9,7 +9,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
-import { nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
+import { nativeObjectStatic, objectStaticId } from "./builtin-function-ids.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";

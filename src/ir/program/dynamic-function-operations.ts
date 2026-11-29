@@ -28,7 +28,8 @@ import {
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
-import { ERROR_ID, FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { ERROR_ID, FUNCTION_PROTOTYPE_ID } from "./builtin-function-ids.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;

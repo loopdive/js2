@@ -27,15 +27,13 @@ import {
   realmReceiverRead,
   type RealmGlobals,
 } from "./realm-static-call.js";
+import { WRAPPER_OF_PRIMITIVE, realmConstructorId, type RealmFamily } from "./program/builtin-prototype-keys.js";
 import {
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
   STRING_TRIM_METHOD,
-  WRAPPER_OF_PRIMITIVE,
-  realmConstructorId,
-  type RealmFamily,
-} from "./program/builtin-prototype-keys.js";
+} from "./program/builtin-function-ids.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";

@@ -12,14 +12,14 @@ import {
   realmMethodId,
   type NativeRealmIntrinsic,
 } from "../../runtime/contracts/native-realm-catalog.js";
+import { OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import {
   ERROR_TO_STRING_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
-  OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   objectStaticId,
-} from "./builtin-prototype-keys.js";
+} from "./builtin-function-ids.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";

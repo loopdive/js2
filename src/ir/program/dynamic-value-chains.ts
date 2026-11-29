@@ -16,7 +16,8 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
+import { REALM_BRAND } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_ID, realmIntrinsicSelector } from "./builtin-function-ids.js";
 import { conversionMethodTests } from "./dynamic-builtin-methods.js";
 import {
   ADD_ROLE,

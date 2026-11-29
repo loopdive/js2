@@ -25,7 +25,7 @@ import {
   objectPrototypeMethodId,
   objectStaticId,
   wrapperMethodId,
-} from "./builtin-prototype-keys.js";
+} from "./builtin-function-ids.js";
 import { isArray, ownProperty, prototypeOf, trim, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
 import {
   builtinMethodChain,
