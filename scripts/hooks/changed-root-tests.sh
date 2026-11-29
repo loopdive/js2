@@ -200,12 +200,25 @@ awk -v n="$running" 'BEGIN { for (i = 1; i <= n; i++) print i }' > "$state/indic
 
 # Each file is one cold vitest process; its log is kept and printed whole below
 # so parallel runs cannot interleave. $bound_tool puts the pool in its own
-# process group, so an interrupt has to be passed on by hand.
-${bound_tool:+"$bound_tool" "$bound_seconds"} xargs -P "$jobs" -n 1 sh "$repo_root/scripts/hooks/changed-root-tests.sh" --run-one "$state" < "$state/indices" &
+# process group, so an interrupt has to be passed on by hand; `-k 10` kills a
+# runner that ignores TERM, so nothing outlives the bound.
+${bound_tool:+"$bound_tool" -k 10 "$bound_seconds"} xargs -P "$jobs" -n 1 sh "$repo_root/scripts/hooks/changed-root-tests.sh" --run-one "$state" < "$state/indices" &
 pool=$!
 trap 'kill "$pool" 2>/dev/null; exit 130' INT TERM HUP
 wait "$pool"
 pool_status=$?
+
+# A file's outcome: not started (no log), cut off (no exit status recorded —
+# also when the worker died while writing it), failed, or passed.
+outcome_of() {
+  if [ ! -e "$state/$1.log" ]; then echo "not started"; return; fi
+  rc="$(cat "$state/$1.rc" 2>/dev/null)"
+  case "$rc" in
+    '' | *[!0-9]*) echo "cut off" ;;
+    0) echo passed ;;
+    *) echo failed ;;
+  esac
+}
 
 failed=""
 cut_off=""
@@ -213,31 +226,33 @@ not_started=""
 index=0
 while IFS= read -r test_file; do
   index=$((index + 1))
-  if [ ! -e "$state/$index.log" ]; then
-    not_started="$not_started  $test_file
-"
-  elif [ ! -e "$state/$index.rc" ]; then
-    cut_off="$cut_off  $test_file
-"
-  elif [ "$(cat "$state/$index.rc")" -ne 0 ]; then
-    failed="$failed  $test_file
-"
-  fi
+  case "$(outcome_of "$index")" in
+    "not started") not_started="$not_started  $test_file
+" ;;
+    "cut off") cut_off="$cut_off  $test_file
+" ;;
+    failed) failed="$failed  $test_file
+" ;;
+  esac
 done < "$state/list"
 
-# Failing logs first, then the passing ones.
-for wanted in failed passed; do
+# Failing and cut-off logs first, then the passing ones.
+for wanted in failed "cut off" passed; do
   index=0
   while IFS= read -r test_file; do
     index=$((index + 1))
-    if [ ! -e "$state/$index.rc" ]; then continue; fi
-    if [ "$(cat "$state/$index.rc")" -ne 0 ]; then outcome=failed; else outcome=passed; fi
-    if [ "$outcome" = "$wanted" ]; then
-      echo "changed-root-tests: ---- $outcome: $test_file ----"
+    if [ "$(outcome_of "$index")" = "$wanted" ]; then
+      echo "changed-root-tests: ---- $wanted: $test_file ----"
       cat "$state/$index.log"
     fi
   done < "$state/list"
 done
+
+# Every file passed but the pool itself did not exit cleanly: never report success.
+if [ -z "$failed$cut_off$not_started" ] && [ "$pool_status" -ne 0 ]; then
+  echo "changed-root-tests: FAILED: the test pool exited $pool_status although every file reported passed."
+  exit 1
+fi
 
 if [ -z "$failed$cut_off$not_started" ]; then
   echo "changed-root-tests: all $running changed root test file(s) passed."

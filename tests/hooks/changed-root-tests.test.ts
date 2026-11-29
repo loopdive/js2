@@ -206,8 +206,9 @@ exit "\${PNPM_RC:-0}"
       .trim()
       .split("\n")
       .map((l) => l.replace(/^exec vitest run tests\/(\S+)\.test\.ts .*$/, "$1"));
-  // A `timeout` that records the bound it was given, then either runs the
-  // command unbounded or under the real tool with a bound short enough to test.
+  // A `timeout` that records the bound it was given (after its `-k <grace>`
+  // option), then either runs the command unbounded or under the real tool with
+  // a bound short enough to test.
   const withTimeoutStub = (): { path: string; bounds: () => number[] } => {
     const stubBin = mkdtempSync(join(dir, "timeout-"));
     const log = join(stubBin, "bounds");
@@ -216,7 +217,7 @@ exit "\${PNPM_RC:-0}"
     }).trim();
     writeFileSync(
       join(stubBin, "timeout"),
-      `#!/bin/sh\necho "$1" >> "${log}"\nshift\nif [ -n "\${STUB_BOUND:-}" ]; then exec "${real}" "$STUB_BOUND" "$@"; fi\nexec "$@"\n`,
+      `#!/bin/sh\nif [ "$1" = "-k" ]; then grace="$2"; shift 2; fi\necho "$1" >> "${log}"\nshift\nif [ -n "\${STUB_BOUND:-}" ]; then exec "${real}" \${grace:+-k "$grace"} "$STUB_BOUND" "$@"; fi\nexec "$@"\n`,
     );
     chmodSync(join(stubBin, "timeout"), 0o755);
     writeFileSync(log, "");
