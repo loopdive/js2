@@ -290,16 +290,16 @@ do now is to keep the door open: `tierOf` returns three outcomes from S2 on, wit
 | eval and `arguments` (other lane) | Dynamic code and a mapped `arguments` object are unseen write routes. The H2 invariant lists them and each refuses at its own site today | When that lane admits a route, it reports the reachable bindings to `tierOf` as a downgrade reason; it does not choose a representation itself. S4's global-object lookup is the environment record eval needs (open question 5) |
 | #7380 no receipts or pins | Unchanged | Tier tests assert node agreement or "refuses" / "aborts", each with a wrong twin |
 
-## Open questions for the owner
+## Owner decisions (2026-11-29)
 
-1. **Does tier 2 wait until ES5 is at 100 % on this path?** Recommended: **yes**. Only T1 (a measurement) may run
-   earlier.
-2. **A TypeScript annotation meets a dynamic value.** A: the annotation stays a contract; the crossing is checked
-   and a mismatch is a named run-time abort. B: the annotation becomes a guess and the home is downgraded.
-   Recommended: **A**. B makes every typed program slower the moment one `any` reaches it.
-3. **May JSDoc become tier-2 evidence later?** Recommended: **yes, as evidence only**, read outside the checker,
-   after T3. Never tier 1.
-4. **Generic twin bodies (option b)?** Recommended: **no** in the first tier-2 version; revisit with T1's numbers,
-   and then at most one twin per function.
-5. **Who builds the global object as the dynamic environment (S4)?** A: this umbrella. B: the eval lane.
-   Recommended: **A**, because 330 files need it without any `eval`, and eval then reuses it.
+The project lead accepted the recommendations below; they are no longer open.
+
+1. **Tier 2 waits until ES5 is at 100 % on this path.** Only T1 (a measurement) may run earlier.
+2. **A TypeScript annotation meeting a dynamic value** stays a contract: the crossing is checked and a mismatch is a
+   named run-time abort. The home is not downgraded, so one `any` does not slow a typed program.
+3. **JSDoc** is not a contract (#7667). After T3 it may be tier-2 evidence only, read outside the checker. Never
+   tier 1.
+4. **No generic twin bodies** in the first tier-2 version; revisit with T1's numbers, then at most one twin per
+   function.
+5. **The global object as the dynamic environment (S4)** is built under this umbrella, because 330 files need it
+   without any `eval`; the eval lane reuses it.
