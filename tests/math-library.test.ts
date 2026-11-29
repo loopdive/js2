@@ -1,19 +1,34 @@
-// #7566 — the Math library agrees with the running node bit for bit.
+// #7566 — the Math library agrees with the running node.
 //
-// One accuracy test for the library, parameterised by member: a member joins
-// `MEMBERS` in the change that ports it to `src/stdlib/math/`. The expectation
-// is always the running node's `Math.<member>` on a generated input set;
-// nothing is stored. Every member also runs a deliberately wrong twin (the
-// member's result scaled by one ulp), which must be reported as disagreeing,
-// so the comparison is known to be able to fail.
+// One accuracy test, parameterised by subject: a member joins in the change
+// that ports it to `src/stdlib/math/`. The expectation is always the running
+// node on a generated input set; nothing is stored. Every subject also runs a
+// wrong twin (its result scaled by two ulp), which must be reported as
+// disagreeing, so each comparison is known to be able to fail.
+//
+// `pow` (#7665) is compared by two rules, because node's own `pow` changed:
+// V8's algorithm up to node 22, the platform's `pow` afterwards. Where every
+// correct `pow` returns the same double the rule is `Object.is`; elsewhere it
+// is "the same kind of value, at most one ulp from the running node".
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
 
-const MEMBERS = ["exp", "log", "round", "sign"] as const;
-type Member = (typeof MEMBERS)[number];
 type Target = "standalone" | "wasi" | "gc";
-type Unary = (x: number) => number;
+type Fn = (...args: number[]) => number;
+type Args = readonly number[];
+type Pair = readonly [number, number];
+
+interface Subject {
+  readonly label: string;
+  /** Export name; subjects with the same entry share one compiled function. */
+  readonly entry: string;
+  /** The expression under test, over `x` and (for pairs) `y`. */
+  readonly expression: string;
+  readonly node: Fn;
+  readonly inputs: readonly Args[];
+  readonly agrees: (ours: number, node: number) => boolean;
+}
 
 const view = new DataView(new ArrayBuffer(8));
 function fromWords(hi: number, lo: number): number {
@@ -21,14 +36,17 @@ function fromWords(hi: number, lo: number): number {
   view.setUint32(4, lo);
   return view.getFloat64(0);
 }
-function neighbour(x: number, ulps: number): number {
+function bitsOf(x: number): bigint {
   view.setFloat64(0, x);
-  view.setBigUint64(0, view.getBigUint64(0) + BigInt(ulps));
+  return view.getBigInt64(0);
+}
+function neighbour(x: number, ulps: number): number {
+  view.setBigInt64(0, bitsOf(x) + BigInt(ulps));
   return view.getFloat64(0);
 }
 
 /** xorshift32 with a fixed seed: the same inputs on every run and every machine. */
-function unaryInputs(): number[] {
+function seededRandom(): { next: () => number; unit: () => number } {
   let state = 0x7566abcd;
   const next = (): number => {
     state ^= state << 13;
@@ -38,7 +56,11 @@ function unaryInputs(): number[] {
     state >>>= 0;
     return state;
   };
-  const unit = (): number => next() / 4294967296;
+  return { next, unit: () => next() / 4294967296 };
+}
+
+function unaryInputs(): number[] {
+  const { next, unit } = seededRandom();
   // Constants, range-reduction thresholds of the reference algorithms, and the extremes.
   const pivots = [
     0,
@@ -76,50 +98,201 @@ function unaryInputs(): number[] {
   return inputs;
 }
 
-const twinName = (member: Member): string => `${member}_twin`;
+function pairInputs(): Pair[] {
+  const { next, unit } = seededRandom();
+  const signed = (values: readonly number[]): number[] => [...values.flatMap((v) => [v, -v]), NaN];
+  // Every special value of ES5 15.8.2.13, the interval boundaries of the reference's
+  // logarithm (sqrt(3/2), sqrt(3)), and bases one ulp and 2^-20 either side of 1.
+  const bases = signed([
+    0,
+    1,
+    2,
+    10,
+    0.5,
+    1.5,
+    3,
+    Math.E,
+    Math.SQRT2,
+    Math.SQRT1_2,
+    1.224744871391589,
+    1.7320508075688772,
+    neighbour(1, 1),
+    neighbour(1, -1),
+    1 + 2 ** -20,
+    1 - 2 ** -21,
+    1e-320,
+    Number.MIN_VALUE,
+    2.2250738585072014e-308,
+    Number.MAX_VALUE,
+    Infinity,
+  ]);
+  // Odd, even and fractional exponents, and the reference's thresholds: 2^31, 2^53, 2^64, +-1024, -1075.
+  const exponents = signed([
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    17,
+    0.5,
+    1 / 3,
+    1.5,
+    2.5,
+    1e-10,
+    Number.MIN_VALUE,
+    1023,
+    1024,
+    1074,
+    1075,
+    2 ** 31,
+    2 ** 31 + 1,
+    2 ** 32,
+    2 ** 53 - 1,
+    2 ** 53,
+    2 ** 53 + 2,
+    2 ** 64,
+    2 ** 65,
+    1e300,
+    Number.MAX_VALUE,
+    Infinity,
+  ]);
+  const pairs: Pair[] = [];
+  for (const base of bases) for (const exponent of exponents) pairs.push([base, exponent]);
+  for (let base = 2; base <= 20; base++) {
+    for (let exponent = -22; exponent <= 22; exponent++) pairs.push([base, exponent], [-base, exponent]);
+  }
+  for (let i = 0; i < 2000; i++) pairs.push([unit() * 100, (unit() - 0.5) * 60]);
+  for (let i = 0; i < 1000; i++) pairs.push([unit() * 10 ** Math.floor(unit() * 40 - 20), (unit() - 0.5) * 40]);
+  for (let i = 0; i < 500; i++) pairs.push([Math.floor(unit() * 200) - 100, Math.floor(unit() * 40) - 20]);
+  for (let i = 0; i < 500; i++) pairs.push([2 ** Math.floor(unit() * 200 - 100), (unit() - 0.5) * 30]);
+  for (let i = 0; i < 500; i++) {
+    pairs.push([1 + (unit() - 0.5) * 2 ** -Math.floor(unit() * 40), (unit() - 0.5) * 2 ** Math.floor(unit() * 70)]);
+  }
+  for (let i = 0; i < 500; i++) pairs.push([unit() * 4, (unit() - 0.5) * 2200]);
+  for (let i = 0; i < 300; i++) pairs.push([fromWords(next() >>> 12, next()), unit() - 0.5]);
+  for (let i = 0; i < 500; i++) pairs.push([fromWords(next(), next()), fromWords(next(), next())]);
+  return pairs;
+}
 
-async function compileMembers(target: Target, members: readonly Member[]): Promise<Record<string, Unary>> {
-  const source = members
-    .map(
-      (member) => `
-export function ${member}(x: number): number { return Math.${member}(x); }
-export function ${twinName(member)}(x: number): number { return Math.${member}(x) * 1.0000000000000002; }`,
-    )
+/** The exponent r when |x| is a normal 2^r. */
+function binaryExponentOfPowerOfTwo(x: number): number | undefined {
+  view.setFloat64(0, x);
+  const field = (view.getUint32(0) >>> 20) & 0x7ff;
+  const fractionIsZero = (view.getUint32(0) & 0xfffff) === 0 && view.getUint32(4) === 0;
+  return fractionIsZero && field !== 0 && field !== 0x7ff ? field - 1023 : undefined;
+}
+
+// Whether x ** y is fixed by the specification's special-value table or is exactly
+// representable, so that any `pow` with an error below one ulp returns the same double.
+function everyPowAgrees([x, y]: Pair): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x === 0 || y === 0 || Math.abs(x) === 1) return true;
+  if (!Number.isInteger(y)) return x < 0;
+  const binaryExponent = binaryExponentOfPowerOfTwo(x);
+  if (binaryExponent !== undefined) return binaryExponent * y >= -1074 && binaryExponent * y <= 1023;
+  if (!Number.isInteger(x) || y < 0 || y > 1023) return false;
+  const power = BigInt(Math.abs(x)) ** BigInt(y);
+  return power.toString(2).length <= 1024 && BigInt(Number(power)) === power;
+}
+
+function kindOf(value: number): string {
+  if (value === 0 || !Number.isFinite(value)) return Object.is(value, -0) ? "-0" : String(value);
+  return value < 0 ? "negative" : "positive";
+}
+
+function sameKindWithinOneUlp(ours: number, node: number): boolean {
+  if (kindOf(ours) !== kindOf(node)) return false;
+  if (!Number.isFinite(node) || node === 0) return true;
+  const distance = bitsOf(ours) - bitsOf(node);
+  return distance >= -1n && distance <= 1n;
+}
+
+const unary = unaryInputs().map((x): Args => [x]);
+const pairs = pairInputs();
+const determinedPairs = pairs.filter(everyPowAgrees);
+const roundedPairs = pairs.filter((pair) => !everyPowAgrees(pair));
+
+const POW_SPELLINGS: readonly Pick<Subject, "entry" | "expression" | "node">[] = [
+  { entry: "pow", expression: "Math.pow(x, y)", node: Math.pow },
+  { entry: "exponentiation", expression: "x ** y", node: (x, y) => x! ** y! },
+];
+
+const SUBJECTS: readonly Subject[] = [
+  ...(["exp", "log", "round", "sign"] as const).map(
+    (member): Subject => ({
+      label: `Math.${member}`,
+      entry: member,
+      expression: `Math.${member}(x)`,
+      node: Math[member] as Fn,
+      inputs: unary,
+      agrees: Object.is,
+    }),
+  ),
+  ...POW_SPELLINGS.flatMap((spelling): Subject[] => [
+    {
+      ...spelling,
+      label: `${spelling.expression}, results every pow agrees on`,
+      inputs: determinedPairs,
+      agrees: Object.is,
+    },
+    {
+      ...spelling,
+      label: `${spelling.expression}, rounded results`,
+      inputs: roundedPairs,
+      agrees: sameKindWithinOneUlp,
+    },
+  ]),
+];
+
+const twinOf = (entry: string): string => `${entry}_twin`;
+
+async function compileSubjects(target: Target, subjects: readonly Subject[]): Promise<Record<string, Fn>> {
+  const functions = new Map(subjects.map((subject) => [subject.entry, subject]));
+  const source = [...functions.values()]
+    .map(({ entry, expression, inputs }) => {
+      const params = ["x", "y"].slice(0, inputs[0]!.length).map((name) => `${name}: number`);
+      return `
+export function ${entry}(${params}): number { return ${expression}; }
+export function ${twinOf(entry)}(${params}): number { return (${expression}) * 1.0000000000000004; }`;
+    })
     .join("\n");
   const result = await compile(source, { target });
   if (!result.success) throw new Error(`${target} compile failed: ${JSON.stringify(result.errors)}`);
   const imports = buildImports(result.imports, undefined, result.stringPool);
   const { instance } = await WebAssembly.instantiate(result.binary, imports as WebAssembly.Imports);
   imports.setExports?.(instance.exports as Record<string, Function>);
-  return instance.exports as unknown as Record<string, Unary>;
+  return instance.exports as unknown as Record<string, Fn>;
 }
 
-/** The inputs on which `ours` is not the very value node computes, as readable lines. */
-function disagreements(member: Member, ours: Unary, inputs: readonly number[]): string[] {
-  const node = Math[member];
-  return inputs
-    .filter((x) => !Object.is(ours(x), node(x)))
-    .map((x) => `Math.${member}(${Object.is(x, -0) ? "-0" : x}) = ${ours(x)}, node: ${node(x)}`);
+/** The inputs on which `ours` does not agree with node under the subject's rule, as readable lines. */
+function disagreements(subject: Subject, ours: Fn): string[] {
+  const show = (value: number): string => (Object.is(value, -0) ? "-0" : String(value));
+  return subject.inputs
+    .filter((args) => !subject.agrees(ours(...args), subject.node(...args)))
+    .map(
+      (args) =>
+        `${subject.label} at (${args.map(show)}) = ${show(ours(...args))}, node: ${show(subject.node(...args))}`,
+    );
+}
+
+function expectAgreement(subject: Subject, exports: Record<string, Fn>): void {
+  expect(disagreements(subject, exports[subject.entry]!).slice(0, 10)).toEqual([]);
+  expect(disagreements(subject, exports[twinOf(subject.entry)]!)).not.toEqual([]);
 }
 
 describe("#7566 Math library agrees with node", () => {
-  const inputs = unaryInputs();
-
-  for (const member of MEMBERS) {
-    it(`Math.${member} — standalone, in a module that uses no other member`, async () => {
-      const exports = await compileMembers("standalone", [member]);
-      expect(disagreements(member, exports[member]!, inputs).slice(0, 10)).toEqual([]);
-      expect(disagreements(member, exports[twinName(member)]!, inputs)).not.toEqual([]);
+  for (const entry of new Set(SUBJECTS.map((subject) => subject.entry))) {
+    const subjects = SUBJECTS.filter((subject) => subject.entry === entry);
+    it(`${subjects[0]!.expression} — standalone, in a module that uses no other member`, async () => {
+      const exports = await compileSubjects("standalone", subjects);
+      for (const subject of subjects) expectAgreement(subject, exports);
     });
   }
 
   for (const target of ["wasi", "gc"] as const) {
     it(`every ported member — ${target}`, async () => {
-      const exports = await compileMembers(target, MEMBERS);
-      for (const member of MEMBERS) {
-        expect(disagreements(member, exports[member]!, inputs).slice(0, 10)).toEqual([]);
-        expect(disagreements(member, exports[twinName(member)]!, inputs)).not.toEqual([]);
-      }
+      const exports = await compileSubjects(target, SUBJECTS);
+      for (const subject of SUBJECTS) expectAgreement(subject, exports);
     });
   }
 });

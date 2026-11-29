@@ -2,12 +2,19 @@
 /**
  * (#7354 G1) What the kernel seeds for the intrinsic families a realm holds (`heldCatalogRows`): each member's own
  * properties beyond `length` and `name` (strings, (#7350 B3a) numbers, realm references), and the family's ordinary
- * objects (its prototypes), read from the catalog so the kernel writes no row of its own.
+ * objects (its prototypes), read from the catalog so the kernel writes no row of its own. (#7574) The realm's root,
+ * `%Object.prototype%`, is the kernel's `object-prototype` wherever a row links or refers to it.
  */
-import type { NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
-import type { NativeBuiltinObject, NativeBuiltinProperty } from "../resources/native-builtin-function-requests.js";
+import { OBJECT_PROTOTYPE_ID, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
+import type {
+  NativeBuiltinFunctionRequirements,
+  NativeBuiltinProperty,
+} from "../resources/native-builtin-function-requests.js";
 
 const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
+
+/** The kernel's name of the realm object `id`: the root is its `object-prototype`. */
+const kernelId = (id: string): string => (id === OBJECT_PROTOTYPE_ID ? "object-prototype" : id);
 
 /**
  * A held row's own properties beyond `length` and `name`, as the kernel defines them (catalog order). `entryOf` names
@@ -33,28 +40,35 @@ export function familyProperties(
     }
     if (property.value.kind !== "intrinsic") return seeded(property.value, property.writable);
     const id = entryOf(property.value.id);
-    return id === undefined ? [] : seeded({ kind: "intrinsic", id }, property.writable);
+    return id === undefined ? [] : seeded({ kind: "intrinsic", id: kernelId(id) }, property.writable);
   });
 }
 
 /**
- * The held families' ordinary objects, each after the object it links to (catalog order), as the kernel's requirement
- * field: none where the realm holds no family, so such a realm's requirements are what they were.
+ * The held families' ordinary objects, each after the object it links to (catalog order), and (#7574) the root's
+ * properties whose value is a held family member, as the kernel's requirement fields: none where the realm holds no
+ * family, so such a realm's requirements are what they were.
  */
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
-): { readonly objects?: NativeBuiltinObject[] } {
+): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
     .map((row) => ({
       id: row.id,
-      prototype: row.prototype === "%Object.prototype%" ? "object-prototype" : row.prototype!,
+      prototype: kernelId(row.prototype!),
       ...(row.primitiveData === undefined ? {} : { primitiveData: row.primitiveData }),
       ...(row.array ? { array: row.array } : {}),
       // A family's ordinary objects hold no accessor in the catalog.
       properties: familyProperties(row, entryOf, false),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
     }));
-  return objects.length === 0 ? {} : { objects };
+  const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
+  const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;
+  const held = rootRow.properties.filter(
+    (property) => property.kind === "data" && property.value.kind === "intrinsic" && members.has(property.value.id),
+  );
+  const root = familyProperties({ ...rootRow, properties: held }, entryOf, false);
+  return { ...(objects.length === 0 ? {} : { objects }), ...(root.length === 0 ? {} : { root }) };
 }
