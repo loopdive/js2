@@ -1,11 +1,11 @@
 ---
 id: 7666
-title: "Prepared IR path: pure f64 leaf callables; admit the Math library (exp, log, round, sign)"
+title: "Prepared IR path: pure f64 leaf callables; admit the Math library (exp, log, pow, round, sign)"
 status: done
 completed: 2026-11-28
 assignee: ttraenkler/math-prepared
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-29
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -87,7 +87,7 @@ The one resource, as built:
 | list | `src/ir/f64-leaf-callables.ts`: `F64_LEAF_CALLABLES` (two remainder recipes, then `EXACT_MATH_LIBRARY`), `f64LeafSymbol`, `f64LeafClosure` |
 | planner | `src/ir/program-f64-leaves.ts` `planF64Leaves` |
 | reserve, bind | `src/ir/program-consumer.ts` `reserveF64Leaves`, `bindPhysicalAbi` |
-| fill | `src/ir/program-f64-leaves.ts` `fillF64Leaves` → `src/ir/math-runtime-providers.ts` `f64LeafBody` → `src/codegen/math-helpers.ts` `buildMathLibraryBody` → `src/codegen/stdlib-selfhost.ts` `lowerMathLibraryFunction` |
+| fill | `src/ir/program-f64-leaves.ts` `fillF64Leaves` → `src/ir/math-runtime-providers.ts` `f64LeafBody` (the dispatch: a physical builder, a registry `build`, or a source body) → for a source body only, `src/codegen/stdlib-selfhost.ts` `lowerMathLibraryFunction` |
 | census | `src/compiler/prepared-provider-census.ts` `f64LeafRows` |
 
 Gone: `planNumberRemainders`, `PhysicalNumberRemainder` (with `earlyMagnitude`), `reserveNumberRemainders`, the
@@ -106,8 +106,8 @@ Deviations from the plan above, and why:
   types). Granted in the frontmatter; there is no file cycle and the largest SCC is unchanged (708 files). The
   alternative without a grant was to pass the registry through `src/codegen/math-helpers.ts`, which hides the edge.
 - The manifest's hand-kept `dependencies` lists (`src/ir/runtime/manifest.ts`) are **not** derived from the registry
-  here: #7665 edits the same provider rows, and the Prepared path does not need the derivation (the census accepts a
-  leaf provider whose dependencies are selected leaf providers). Still open.
+  here: #7665 edits the same provider rows, and the Prepared path does not need the derivation (a leaf provider has
+  no provider dependencies: what its body calls is the registry's `callees`). Still open.
 
 Admitted (wasmgc standalone): `Math.exp`, `Math.log`, `Math.round`, `Math.sign`. Refused by name
 (`intrinsic math.<m> needs callable provider materialization`): `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`,
@@ -145,3 +145,40 @@ Tests: `tests/issue-7666-math-prepared.test.ts` (8 agreements with wrong twins, 
 
 For whoever lands second of #7665 and this: the `Math.pow` and `**` refusal rows of
 `tests/issue-7564-prepared-math.test.ts` go stale once both are on main.
+
+## After #7665 landed (2026-11-29)
+
+`origin/main` with #7665 (4c0ccf0d72) is merged in, without conflict and with no further Prepared change: `pow` is a
+leaf because it joined the registry.
+
+- Admitted now: `Math.exp`, `Math.log`, `Math.pow`, `Math.round`, `Math.sign`, and `**` / `**=` on number operands.
+  `**` on an operand that is not known to be a number (`var a, b; a ** b`) is refused by name; `Math.pow(a, b)` on
+  the same operands converts and agrees.
+- `tests/issue-7564-prepared-math.test.ts`: the two `pow` / `**` refusal rows are one agreement row
+  (`Math.pow(2, 32) - 1`, `x ** 0.5`, `x **= 2`, seven ES5 15.8.2.13 special-value pairs).
+  `tests/issue-7666-math-prepared.test.ts`: `pow` on 18 pairs and two converting calls. Each with a wrong twin.
+- Line 35 of `test262/harness/propertyHelper.js` (`var nonIndexNumericPropertyName = Math.pow(2, 32) - 1;`) after the
+  `assert.js` + `sta.js` prelude compiles, validates and runs: asserting 4294967295 returns, asserting 4294967296
+  throws.
+
+## Review (2026-11-29)
+
+The adversarial review of e7891528bf found no wrong value, refusal, or byte difference. Its notes, each closed:
+
+| Note | Outcome |
+| --- | --- |
+| `%` reached `codegen/math-helpers.ts::buildMathLibraryBody` for a one-line dispatch | Fixed: `f64LeafBody` dispatches; `buildMathLibraryBody` is gone. Codegen is entered only for a source body (`lowerMathLibraryFunction`). `math-helpers.ts` re-exports that one function because the IR layering gate counts codegen modules per IR file, and `math-runtime-providers.ts` already imports this one. |
+| The remainder symbols and arity were a second hand list, typed as `MathLibraryFunction`; the member binding relied on `math.undefined` not being an intrinsic | Fixed: `F64LeafCallable` is `{ ref, arity, body }` with `body` a library function or a physical builder; the remainder leaves are mapped from `NUMBER_REMAINDER_DECLARATIONS` (`src/ir/runtime/number-remainder-callables.ts`); a helper is told from a member by `mathLibraryMember`. |
+| The planner and the census each re-inlined the canonical-provider check | Fixed: `canonicalProvider` moved to `src/ir/program/data.ts` (beside `preparedIrDataMismatch`, importable by both) and is the one check in `planF64Leaves`, `f64LeafRows` and the census's two older callers. The census's "dependencies are selected leaf providers" clause went with it: no leaf provider has dependencies. |
+| `PhysicalF64Leaf.referenceKey` duplicated `entry.structuralReferenceKey` | Fixed: the field is gone; the entry's key is typed as present. |
+| The forged-plan test's invariant text was renamed rather than removed (#7380) | Fixed for that pin: the four forgeries must throw a `PreparedIrProgramInvariantError`, whatever its text. The stage-2 texts in the same table predate this slice and are left to #7380. |
+| The `ir` ↔ `stdlib` directory grant | Accepted by the review. Follow-up, not this PR: move the registry out of the directory whose other files import IR. |
+
+Not fixed here, recorded: on main, and on this branch alike, a program that redeclares `Math`
+(`var Math; var g = function () { return 1; }; … Math.exp(1)`) throws where node answers; the same holds for
+`Math.abs`, which this slice does not touch.
+
+Behaviour after the review commits, main (4c0ccf0d72) vs head: 4 Prepared programs without Math (2 using `%`) and 4
+ordinary programs × `gc` / `standalone` compile to the same sha256; `%` on 22 pairs (±0, NaN, ±Infinity, huge, tiny,
+negative operands) and `exp` / `log` / `round` / `sign` on 10 inputs each agree with node, −0 told from 0, each with
+a wrong twin that throws.
