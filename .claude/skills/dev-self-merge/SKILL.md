@@ -33,7 +33,7 @@ no-op there and run in full in `merge_group`.
 > poll-loop re-adds caused on 2026-06-20.
 >
 > **Backstops, not the mechanism:** the workflow's ~30-min cron, and the tech
-> lead's per-loop open-PR sweep (CLAUDE.md "Tech lead discipline") — both catch
+> lead's per-loop open-PR sweep (`docs/agent-handbook.md` "Tech lead discipline") — both catch
 > the rare stray the responsive `workflow_run` run misses (e.g. a PR the queue
 > dropped on main-advance). Neither is the primary path.
 >
