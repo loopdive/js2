@@ -4,14 +4,13 @@
  * the root holds as `toString` (`conversionMethodTests`), called through the `call` that method holds.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { FUNCTION_CALL_ID, FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import {
   builtinMethodChain,
   conversionMethodTests,
-  identityTest,
+  functionMethodTest,
   tagAnswer,
   type BuiltinMethodBuilders,
-  type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -21,17 +20,13 @@ import { CARRIER, carried } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
-/** (#7557) Whether `callee` is the realm's `Function.prototype.call` (§20.2.3.3), answering `answer`. */
-export const realmCallTest = (b: ChainBuilders, instr: IrInstr, callee: IrValueId, answer: Arm): BuiltinMethodTest =>
-  identityTest(b, instr, FUNCTION_CALL_ID, callee, answer);
-
 /**
  * (#7557) `answer` where the `call` that `holder` holds is the realm's (§20.2.3.3, read through [[Get]]: an own `call`
  * of a method counts as much as a replaced `Function.prototype.call`); any other is the run-time abort.
  */
 function throughRealmCall(b: ChainBuilders, instr: IrInstr, holder: IrValueId, answer: Arm): Arm {
   const [text, key, callee] = [b.fresh(), b.fresh(), b.fresh()];
-  const realms = () => realmCallTest(b, instr, callee, answer);
+  const realms = () => functionMethodTest(b, instr, "call", callee, answer);
   return (r) => [
     b.text("call", text),
     carried(text, key),

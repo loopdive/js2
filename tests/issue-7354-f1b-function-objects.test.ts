@@ -74,7 +74,7 @@ describe("#7354 F1b — function objects", () => {
   );
 
   it("refuses a read of a Function.prototype key the realm does not hold off a function", async () => {
-    await refusal("function a() {} var c = a.apply;");
+    await refusal("function a() {} var c = a.toString;");
   });
 
   it.each([
