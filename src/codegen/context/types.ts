@@ -1527,6 +1527,7 @@ export interface CodegenContext extends StandaloneCapabilityDemandState, BodyRou
   programAbiExports?: import("../program-abi-export-planning.js").ProgramAbiExportRegistry;
   programAbiTypes?: import("../program-abi-type-planning.js").ProgramAbiTypeRegistry;
   irPlanningIdentityContext?: import("../../ir/planning-identity.js").IrPlanningIdentityContext;
+  readonly irEnabled: boolean; // (#7622) `CodegenOptions.experimentalIR`; IR-era readers ask this, not context presence
   /** Exact prepared class-body routing retained while nested bodies compile in scope. */
   irClassBodyRouting?: import("../class-bodies.js").ClassBodyCompileRouting;
   checker: ts.TypeChecker;
