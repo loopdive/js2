@@ -6,7 +6,8 @@
  */
 import { ts } from "../../ts-api.js";
 import type { WasmModule } from "../../ir/types.js";
-import type { IrPlanningIdentityContext } from "../../ir/planning-identity.js";
+import { buildIrUnitInventory, type BuildIrUnitInventoryOptions } from "../../ir/identity.js";
+import { buildIrPlanningIdentityContext, type IrPlanningIdentityContext } from "../../ir/planning-identity.js";
 import { createTypeOracle } from "../../checker/oracle-backend.js";
 import { UsageInference } from "../../checker/usage-inference.js";
 import { resolveCompileTargetProfile, type CompileTargetProfile } from "../../target-profile.js";
@@ -14,7 +15,7 @@ import { getOrRegisterVecType, registerNativeStringTypes } from "../registry/typ
 import { RUNTIME_RECGROUP_ABI_VERSION, RUNTIME_RECGROUP_TYPE_NAMES } from "../../emit/canonical-recgroup.js";
 import { nativeLiteralRegExpEngineConfig } from "../regexp-standalone.js";
 import { createFallbackCounts } from "../fallback-telemetry.js";
-import type { ProgramAbiSession } from "../program-abi-session.js";
+import { ProgramAbiSession } from "../program-abi-session.js";
 import { createBodyRouteAudit } from "./body-route-audit.js";
 import { ProgramAbiClassCallableRegistry } from "../program-abi-class-callable-planning.js";
 import { ProgramAbiCallableRegistry } from "../program-abi-callable-planning.js";
@@ -57,6 +58,25 @@ function createObjectShapeAssignmentState() {
   };
 }
 
+/**
+ * (#7622) The context for one whole compile. Every compile builds the identity
+ * context, for exact declaration → function lookups. The Program ABI session it
+ * feeds is planned, sealed and published only for IR and for the
+ * `trackIrOutcomes` census that observes it.
+ */
+export function createProgramCodegenContext(
+  mod: WasmModule,
+  checker: ts.TypeChecker,
+  options: CodegenOptions | undefined,
+  sourceFiles: readonly ts.SourceFile[],
+  inventoryOptions: BuildIrUnitInventoryOptions,
+): CodegenContext {
+  const identity = buildIrPlanningIdentityContext(buildIrUnitInventory(sourceFiles, inventoryOptions));
+  const session =
+    options?.experimentalIR || options?.trackIrOutcomes ? new ProgramAbiSession(identity.inventory, mod) : undefined;
+  return createCodegenContext(mod, checker, options, session, identity);
+}
+
 export function createCodegenContext(
   mod: WasmModule,
   checker: ts.TypeChecker,
@@ -65,6 +85,9 @@ export function createCodegenContext(
   irPlanningIdentityContext?: IrPlanningIdentityContext,
 ): CodegenContext {
   programAbiSession?.assertModule(mod);
+  // (#7622) The source-callable sidecar always gets the identity context; IR
+  // planning sees it only alongside a Program ABI session.
+  const planningIdentity = programAbiSession ? irPlanningIdentityContext : undefined;
   const targetProfile = resolveCompileTargetProfile(options);
   // #1524 — strict-mode default policy. WASI builds enforce the dual-mode
   // architectural principle (`CLAUDE.md` → "JS host optional"); pass
@@ -95,7 +118,8 @@ export function createCodegenContext(
     mod,
     targetProfile,
     programAbiSession,
-    irPlanningIdentityContext,
+    irPlanningIdentityContext: planningIdentity,
+    irEnabled: options?.experimentalIR === true,
     checker,
     sourceIsModule: false,
     // (#1930) THE type-query boundary. New codegen code MUST prefer
@@ -135,7 +159,7 @@ export function createCodegenContext(
     irPostClaimErrors: [],
     // #3519 — normal compiles pay no ledger allocation cost.
     irOutcomes: options?.trackIrOutcomes ? [] : undefined,
-    irBodyRouteAuditSession: createBodyRouteAudit(options, irPlanningIdentityContext, targetProfile.target),
+    irBodyRouteAuditSession: createBodyRouteAudit(options, planningIdentity, targetProfile.target),
     lastKnownNode: null,
     externClasses: new Map(),
     pseudoExternClasses: new Map(),
@@ -511,7 +535,7 @@ export function createCodegenContext(
   ctx.programAbiModuleInitCallables = new ProgramAbiModuleInitCallableRegistry(
     ctx,
     programAbiSession,
-    irPlanningIdentityContext,
+    planningIdentity,
   );
   ctx.programAbiSourceCallables = new ProgramAbiSourceCallableRegistry(
     ctx,
@@ -523,14 +547,10 @@ export function createCodegenContext(
     ctx.programAbiCallables = new ProgramAbiCallableRegistry(programAbiSession, ctx);
     ctx.programAbiGlobals = new ProgramAbiGlobalRegistry(programAbiSession, ctx);
     ctx.programAbiExports = new ProgramAbiExportRegistry(programAbiSession, ctx);
-    if (irPlanningIdentityContext) {
-      ctx.programAbiClassCallables = new ProgramAbiClassCallableRegistry(
-        programAbiSession,
-        ctx,
-        irPlanningIdentityContext,
-      );
-      ctx.programAbiFnctors = new ProgramAbiFnctorRegistry(programAbiSession, ctx, irPlanningIdentityContext);
-      ctx.programAbiTypes = new ProgramAbiTypeRegistry(programAbiSession, ctx, irPlanningIdentityContext);
+    if (planningIdentity) {
+      ctx.programAbiClassCallables = new ProgramAbiClassCallableRegistry(programAbiSession, ctx, planningIdentity);
+      ctx.programAbiFnctors = new ProgramAbiFnctorRegistry(programAbiSession, ctx, planningIdentity);
+      ctx.programAbiTypes = new ProgramAbiTypeRegistry(programAbiSession, ctx, planningIdentity);
     }
   }
 

@@ -13,16 +13,26 @@ reasoning_effort: high
 task_type: bugfix
 area: codegen
 goal: core-semantics
-related: [7620, 7558]
+related: [7620, 7558, 7650]
+# 2026-11-28: +1 line each for the one `irEnabled` field and its setter-reader gate; neither splits further.
+loc-budget-allow:
+  - src/codegen/class-bodies.ts
+  - src/codegen/context/types.ts
 ---
 
-# #7622 — the IR identity context gate makes IR-off namespace calls throw
+# #7622 — the IR identity context gate breaks IR-off namespace calls and namespace values
 
 ## Problem
 
-With `experimentalIR: false`, a call through a namespace (`d.bump()` behind `import * as d`, or `N.f()` on a
-TypeScript `namespace`) throws a `WebAssembly.Exception`. Adding `trackIrOutcomes: true`, a diagnostic flag, makes the
-same program return the right answer. Found while planning #7620 (side finding R1, also reported by S7).
+With `experimentalIR: false`, a namespace whose module exports a function is broken:
+
+- A call through it (`d.bump()` behind `import * as d`, or `N.f()` on a TypeScript `namespace`) throws a
+  `WebAssembly.Exception`.
+- The namespace object as a value is broken too, with no call through it: `Object.keys(d)` reads as empty, and
+  passing it on (`rd(d)`) throws. Found by the #7625 release review.
+
+Adding `trackIrOutcomes: true`, a diagnostic flag, makes the same programs return the right answer. Found while
+planning #7620 (side finding R1, also reported by S7).
 
 ### Repro
 
@@ -49,6 +59,14 @@ then `main()`).
 
 Each cell is the same on standalone and on gc.
 
+The namespace object as a value, measured on 2026-11-28 on origin/main `4aa8ea4c46` (probe `nsval.mts`), with
+`dep.ts` = `export function f(): number { return 4; } export const g = 1;`:
+
+| program | node | IR on | IR off | IR off + `trackIrOutcomes: true` |
+| --- | --- | --- | --- | --- |
+| `return Object.keys(d).length;` | 2 | 2 | 0 | 2 |
+| `function rd(ns) { return ns.g + 1; } return rd(d);` | 2 | 2 | throws | 2 |
+
 ### Cause (read from the code, confirmed by the `trackIrOutcomes` column)
 
 - `generateMultiModule` (`src/codegen/index.ts:9767`, condition at 9769-9777) and `generateModule` (`index.ts:5435`)
@@ -62,7 +80,8 @@ Each cell is the same on standalone and on gc.
   - `currentNamespaceFunctionHandle` (`module-namespace-value.ts:756`);
   - `exactImportedTopLevelFunction` (`src/codegen/expressions/identifiers.ts:858`).
 - With IR off, the static member call declines, the namespace object declines, and the receiver compiles to the null
-  fallback, so the call throws. A named import survives because its call takes the name-keyed `funcMap` path.
+  fallback, so the call throws. A namespace object read as a value declines in the same function arm, so
+  `Object.keys(d)` sees no keys and `rd(d)` passes the null fallback on. A named import survives because its call takes the name-keyed `funcMap` path.
 - The lines are at `ada18e6bb6`.
 
 
@@ -183,6 +202,9 @@ Probe: `.tmp/p7620/idhash.mts`.
 
 - **Pin test.** A new `tests/issue-7622-ir-identity-context.test.ts` holds the four rows above, × standalone/gc × {IR on, IR off,
   IR off + `trackIrOutcomes`}, and compares each with node's answer (TS semantics for the `namespace` row).
+  - It also pins the namespace object as a value, with IR off and the other lanes: `Object.keys(d)` (count and
+    order), `rd(d)`, and `rd(d)` after `d.bump()` (the live value). Each is compared with node, run in a child
+    process.
   - It is red on the base: the IR-off rows throw.
   - It is green after the fix.
   - Every row answers the same with and without `trackIrOutcomes`.
@@ -213,130 +235,75 @@ Probe: `.tmp/p7620/idhash.mts`.
 
 ## Resolution
 
-Fixed on `claude/7622-ir-identity-context-ungated`, merged up to origin/main `ea628a7874` (2026-11-28). Pin test:
-`tests/issue-7622-ir-identity-context.test.ts` (4 programs × gc/standalone × IR on, IR off, IR off +
-`trackIrOutcomes`, IR on + `fast`, IR off + `fast`, each checked against node). On the base 12 of 40 rows fail (the
-three namespace rows × gc/standalone × IR off, IR off + `fast`); with the change 40 of 40 pass.
+Fixed on `claude/7622-ir-identity-context-ungated`, merged up to origin/main `330caff2a8` (2026-11-28). The lead
+chose (c) + (a) on 2026-11-28: IR off builds no Program ABI session, and the readers that used "a context or session
+exists" as their IR signal now ask one explicit field.
 
-- `generateModule` and `generateMultiModule` build the identity context and the Program ABI session
-  unconditionally. The two `irPlanningIdentityContext!` assertions went with the gate.
-- **IR-only planning stays gated on `experimentalIR`, not on the context.** Three consumers used "the context
-  exists" as their proxy for "IR is on":
-  - the single-file module-init plan (`buildIrModuleInitPlan` + `reconcileIrModuleInitPlan`), an observer that only
-    IR-first routing consumes;
-  - the two #3522 forward-class finalizers (`finalizeForwardClassFieldLayouts`, `finalizeForwardClassCallableAbis`).
-    Ungated, they changed IR-off bytes: a field naming a later class became `(ref null $Value)` instead of
-    `externref` (`tests/issue-3522-ir-class-compile-once.test.ts`, 4 tests). Their own presence checks are gone.
-  - IR off + `trackIrOutcomes` therefore now emits the same bytes as IR off.
-- `createMultiPreparedProgramOwner` seals the body boundary when `experimentalIR` is off, not on `!overlayEnabled`.
-  - **Why not `overlayEnabled`.** With IR on and `fast`, the overlay is off but `planMultiPreparedProgramEarlyRoutes`
-    still runs, needs the owner `collecting`, and seals the boundary itself. Sealing on `!overlayEnabled` made all 55
-    graphs fail to compile in that lane (`completion-order: owner is body-boundary-sealed, expected collecting`), and
-    6 pin rows with it. So the seal fires only where the overlay is missing for a non-`fast` reason (lead's rule).
-- Tests that pinned the old gate: `issue-3525-multi-prepared-program-census` (IR off without telemetry had no owner)
-  and `issue-3520-context-integration` (IR off without telemetry built no inventory).
+### What changed
 
-### Measured (2026-11-28, base `ea628a7874`, file-copy A/B, node v22.23.5, 4-core container)
+- **`createProgramCodegenContext`** (`context/create-context.ts`) replaces the duplicated build in `generateModule`
+  and `generateMultiModule`.
+  - Every compile builds the inventory and the identity context.
+  - The Program ABI session is built only for IR and for the `trackIrOutcomes` census that observes it
+    (#3525, `multiPreparedProgramAudit`). A plain IR-off compile does not plan, seal or publish a Program ABI.
+- **`createCodegenContext`.**
+  - The source-callable sidecar (`programAbiSourceCallables`) always gets the identity context. It is the
+    declaration → function lookup the namespace readers use (`tryRuntimeNamespaceMemberCall`,
+    `moduleSymbolNamespaceExports`, `currentNamespaceFunctionHandle`, `exactImportedTopLevelFunction`).
+  - `ctx.irPlanningIdentityContext`, the module-init callable registry and the class/fnctor/type registries see the
+    context only alongside a session, as on main.
+  - The registry's "identity context without a session" refusal is gone. The registry already ran without a session
+    in every other method.
+- **`ctx.irEnabled`** (`CodegenOptions.experimentalIR`, set once in `createCodegenContext`). These consumers ask it
+  instead of "a context or session exists":
+  - `resolveClassAccessorParameterType` (`class-bodies.ts`): only IR promotes a setter to the dynamic carrier;
+  - `compileExactAmbientShadowedModuleBinding` (#2176, `expressions/identifiers.ts`);
+  - `declarationOwnsHandle` (#3796, `named-this-call.ts`);
+  - the two #3522 forward-class finalizers in `generateModule`.
+  - Why `experimentalIR` and not `overlayEnabled` (`experimentalIR && !fast`): on main these readers fired in IR on +
+    `fast` too, because the context existed there. `overlayEnabled` would change IR on + `fast` bytes.
+- **#7650** owns the two real answer fixes this keeps out: the #2176 read and the #3796 trampoline. With IR off, main
+  answers both wrongly, and IR off + `trackIrOutcomes` answers them correctly.
+- `multi-prepared-program.ts` and `issue-3525-multi-prepared-program-census.test.ts` are back to main. The owner
+  exists only with a session (IR or the census), as before.
 
-Bytes, sha256 of the binary, base vs new. "only base" is the count of programs that compile on the base and not on
-the change; it is 0 in every corpus, lane and target. gc and standalone give the same counts unless noted.
+### Measured (2026-11-28/29, base = clean worktree at `330caff2a8`, new = this branch, node v22.23.5, 4 cores)
 
-| corpus | IR off | IR on | IR on + `fast` | IR off + `fast` |
-| --- | --- | --- | --- | --- |
-| playground (13) | 13/13 identical | 13/13 identical | identical (gc 13; standalone 12, 1 CE on both) | 13/13 identical |
-| test262 block-scope + switch (256; 84 compile) | 84/84 identical | 84/84 identical | 256 CE on both | 256 CE on both |
-| test262 class/async/generator/arrow/for-of/try sample (490; 320 compile) | 316 identical, 4 changed | 320/320 identical | not run | not run |
-| 55 multi-file graphs | 40 identical, 15 changed | 54/54 identical (1 CE on both) | 55/55 identical | 40 identical, 15 changed |
-| IR-off toolchain compiles (runtime-eval interpreter, refusal provider, runtime provider, QuickJS adapter) | 3 identical, interpreter changed | — | — | — |
+Bytes are sha256 of the binary, base vs new; gc and standalone give the same counts unless noted. "only base" is the
+number of programs that compile on the base and not on the change. It is **0 in every cell**.
 
-- **The 15 changed graphs** are exactly the 15 namespace-function graphs listed in the plan.
-- **The 4 changed class programs** (wider sample: every 40th `language/{statements,expressions}/class` file, every
-  3rd-15th of the other directories, with `assert.js` + `sta.js` + includes):
-  - `statements/class/dstr/meth-static-dflt-ary-ptrn-rest-obj-prop-id.js` and
-    `.../private-gen-meth-dflt-ary-ptrn-rest-obj-prop-id.js`: **throw on the base with IR off, pass with the
-    change** (gc and standalone). The diff is only the order in which function-value wrappers are created. A bisect
-    showed it comes from the Program ABI session itself, not from `ctx.irPlanningIdentityContext` or the source
-    callable registries; the exact reader is not identified.
-  - `expressions/class/accessor-name-static/literal-string-double-quote.js` and
-    `.../private-accessor-name/inst-private-escape-sequence-ZWNJ.js`: pass on both. An unannotated setter
-    parameter becomes the dynamic carrier (`externref`) instead of `(ref null 6)`. Cause:
-    `resolveClassAccessorParameterType` (`class-bodies.ts`) reads `ctx.irPlanningIdentityContext`; hiding that field
-    alone restores the base bytes. The 10-program probe's `a1.ts` (a class with a setter nested in a function) is
-    the same reader.
-- **The runtime-eval interpreter** (`buildRuntimeEvalProviderSource()`, compiled with IR off) changes from
-  `21c32bb86895a312` (7,154,870 bytes) to `bdd4b624beb2babe` (7,155,044). The interpreter-backed unit tests pass
-  with it: `issue-4376`, `issue-1102`, `issue-4197`, `issue-7190`, `issue-2928-refusal-provider`,
-  `es5-standalone-harness-selftests` (96 pass). `issue-4162` (2), `issue-4737` (1) fail, and `issue-4504` times out
-  in `beforeAll`, identically on the base.
-- **Equivalence gate**, `SHARD=1..8/8` run in sequence and merged: base and new both 20 failing / 4,856 passing,
-  the same 20 tests, all in the baseline; no new failure.
-- **Other unit tests:** `issue-3523` passes; `issue-3522-ir-class-compile-once` has 3 failures, the same 3 on the
-  base.
+| corpus | IR off | IR on | IR on + `fast` | IR off + `fast` | IR off + `trackIrOutcomes` |
+| --- | --- | --- | --- | --- | --- |
+| playground (13) | 13/13 identical | 13/13 identical | identical (gc 13; standalone 12, 1 CE on both) | 13/13 identical | 13/13 identical |
+| test262 block-scope + switch (256; 84 compile) | 84/84 identical | 84/84 identical | 256 CE on both | 256 CE on both | 84/84 identical |
+| wide test262 sample (490; 320 compile) | 320/320 identical | 320/320 identical | 490 CE on both | 490 CE on both | not run |
+| 55 multi-file graphs | 40 identical, 15 changed | 54/54 identical (1 CE on both) | 55/55 identical | 40 identical, 15 changed | 55/55 identical |
+| 10-program probe (`compile`) | 20/20 identical | 20/20 identical | 20/20 identical | not run | 4 changed, now equal to IR off |
+| IR-off toolchain compiles (eval interpreter, refusal, runtime provider, QuickJS adapter) | pending | | | | |
 
-Compile time, 3 interleaved runs per side (base, new, base, new, ...), median (range), in seconds:
-
-| corpus | IR off base | IR off new | delta | IR on base | IR on new | delta |
-| --- | --- | --- | --- | --- | --- | --- |
-| test262 block-scope + switch | 142.6 (140.0-145.9) | 155.6 (152.8-178.7) | +9.1 % | 168.4 (157.4-191.1) | 178.9 (164.3-194.2) | +6.3 % |
-| playground | 6.3 (5.7-7.3) | 7.1 (6.8-7.9) | +13 % | 7.3 (6.4-8.1) | 7.2 (7.0-7.9) | -1.4 % |
-| graphs | 14.0 (13.9-14.4) | 13.0 (11.5-14.3) | -6.9 % | 12.5 (12.3-13.8) | 13.0 (11.3-16.0) | +4.1 % |
-
-- The IR-off delta (+9 % on the test262 sample) matches the plan's single-run +9 %. It is the cost of building the
-  inventory, identity context and session for every compile.
-- The IR-on code path is unchanged by construction (the context was already built), so its +6.3 % is noise: the
-  runs overlap, and the paired per-run deltas are -2.4 %, +13.7 %, +1.6 %. A second implementer's jobs shared the
-  4 cores for part of run 3.
-
-### Follow-up: where the IR-off byte changes come from (2026-11-28, base origin/main `4aa8ea4c46`)
-
-The lead chose to keep IR-off gc output byte-identical outside the 15 namespace graphs. Each remaining IR-off
-change was traced to one reader with a temporary env-gated toggle: switching off only that reader on the new
-compiler restores the base sha256 for exactly the programs it owns. A clean base worktree at `4aa8ea4c46` was the
-comparison.
-
-| IR-off change | reader | what it reads | answer on base: IR off / IR off + `trackIrOutcomes` / IR on | answer with the change |
-| --- | --- | --- | --- | --- |
-| 2 class setter tests + probe `a1.ts`: unannotated setter parameter `(ref null 6)` → `externref` | `resolveClassAccessorParameterType` (`class-bodies.ts`), branch `terminal?.containingTerminalOwnerId !== undefined` | `ctx.irPlanningIdentityContext` | pass / pass / pass | pass |
-| 2 `class/dstr` tests: wrapper order | `compileExactAmbientShadowedModuleBinding` (#2176, `expressions/identifiers.ts`) | `ctx.programAbiGlobals?.moduleBinding(declaration)` (Program ABI session) | **throw** / pass / pass | pass |
-| runtime-eval interpreter, +174 bytes | `declarationOwnsHandle` (`named-this-call.ts`, #3796) | `ctx.programAbiSourceCallables.identityContext`, the registry the namespace readers use | **throw** / pass / pass (repro below) | pass |
-
-- **Setter.** CodegenContext has no "IR is on" signal. `experimentalIR` lives only in `CodegenOptions`
-  (`context/types.ts:277`), and `createCodegenContext` copies no IR flag into the context. The selector's result
-  does not exist yet when the reader runs: the reader runs inside `collectDeclarations` (`index.ts:5869`), and
-  `planIrOverlay` runs later (`index.ts:5985`). So the only gate available is a new context field, which the lead
-  must approve first.
-- **Wrapper order is a real fix, not luck.** In the two `dstr` tests, TypeScript resolves the script's
-  `let length = "outer"` to lib's ambient `length`. Without the session, #2176's exact read falls through to
-  `tryEmitAmbientRegistryCollisionRead`, which reads `globalThis.length`. That materializes the native globalThis
-  seed early, which is why the wrapper order moves. Deleting only the
-  `assert.sameValue(length, "outer", …)` line makes base IR off pass. Base IR off + `trackIrOutcomes` passes, so on
-  the base the diagnostic flag changes the answer: the bug class of this issue.
-- **Interpreter.** The one new function is `__named_this_call_finishNodeAt_214`, the receiver trampoline for
-  acorn's `finishNodeAt.call(this, …)`. Repro: `function f() { return this.v; } f.call({ v: 7 }) === 7` throws on
-  base IR off, passes on base IR off + `trackIrOutcomes` and IR on, and passes with the change. It is the same
-  registry lookup as the namespace fix, so no gate can keep it and the namespace fix apart without an IR signal.
-- **Compile time (IR off, test262 block-scope + switch, 512 compiles).**
-  - 5 interleaved runs per side: base 141.7 / 156.2 / 162.0 / 153.3 / 171.8 s, new 148.1 / 172.3 / 177.1 /
-    192.5 / 187.8 s. Median 156.2 → 177.1 s (+13 %); new is slower in all 5 pairs. Not noise.
-  - The identity build is not the cost: inventory 0.1 s, identity context 0.0 s, session and context creation 0.2 s
-    over the 168 compiles that reach `generateModule`.
-  - A CPU profile (one run per side, 144.7 → 166.6 s) puts the growth in Program ABI finalization, which now runs
-    for IR-off compiles. `eliminateDeadLayoutAndPlanProgramAbi` grows +3.1 s; inside it `ProgramAbiSession.publish`
-    takes 3.9 s (`buildSealedAbi` 2.7, `bindAndPublish` 2.3, `materializeTypeContract` 1.9, `sealPlan` 1.6,
-    inclusive). Garbage collection grows +5.3 s. Nothing in an IR-off compile consumes the published ABI except the
-    namespace and receiver lookups, which need the session only to answer `handleForUnit`.
+- **The 15 changed graphs** are exactly the namespace-function graphs listed in the plan, in IR off and IR off +
+  `fast`.
+- IR off + `trackIrOutcomes` already resolved those graphs on main, so its 55/55 is the intended result. On the
+  change it emits the same bytes as IR off in every corpus: playground 26/26, test262 512/512, graphs 110/110 entries.
+- The probe's 4 IR off + `trackIrOutcomes` changes (`a1.ts` setter carrier, `a2.ts` forward-class field, gc and
+  standalone) are main's telemetry-only bytes going away: each new hash equals the IR-off hash.
+- The wide sample's 4 class programs that changed in the first cut (2 `class/dstr`, 2 setter) are identical again.
+- **Pin test** `tests/issue-7622-ir-identity-context.test.ts`: 7 programs × gc/standalone × 5 lanes, each against node
+  run in a child process (vitest's own import gives a namespace object with export-ordered keys). The 7 programs are
+  the 4 above plus three namespace-as-value rows: `Object.keys(d)` (count and order), `rd(d)`, and `rd(d)` after
+  `d.bump()`.
+  - Base: 24/70 fail (the 6 namespace rows × gc/standalone × IR off and IR off + `fast`).
+  - New: 70/70 pass.
+- **Unit tests** touching the changed seams (`issue-3519*`, `3520*`, `3522*`, `3523*`, `3525*`, `3796`, `4025`,
+  `4203`, `6436`, `7622`; 1,778 tests on base): the same 153 failures on base and new, no newly failing and no newly
+  passing test. The 40 extra tests on new are the #7622 pin test.
+- **Equivalence gate** (8 shards in sequence, merged): pending.
+- **IR-off compile time**, test262 block-scope + switch, 512 compiles, 5 interleaved runs per side: pending.
 
 ### Open
 
-- **Blocked on a lead decision: IR-off bytes are not identical outside namespace calls** (see the follow-up
-  above). Gating the setter reader needs an "IR is on" field in `CodegenContext`, which does not exist. Gating the
-  other two readers would keep two known wrong IR-off answers that `trackIrOutcomes` already fixes on the base.
-- Program ABI finalization now runs in IR-off compiles (+13 % on the test262 sample). Not addressed.
-- Other direct `ctx.irPlanningIdentityContext` readers (`async-*-planning.ts`, `prepared-class-body-cutover.ts`,
-  `compiler-support-abi.ts`, `program-abi-fnctor-producer.ts`) were not audited one by one; the 490-file sample is
-  the evidence for them.
+- #7650: the two IR-off answer fixes (#2176 ambient-shadowed `let`, #3796 `.call` receiver).
 - Not measured: S7's 389-file sample (`sample3.txt` is not on this machine), lodash-es, a byte comparison of
-  `tests/equivalence/` sources, and the scoped test262 `language/module-code|import|export` diff. Note: the test262
-  runner compiles with IR on by default, so only its IR-off sub-compiles (the eval interpreter and the QuickJS
-  adapter) can move a verdict.
+  `tests/equivalence/` sources, and the scoped test262 `language/module-code|import|export` diff. The test262 runner
+  compiles with IR on by default, and the IR-on lanes are byte-identical.
 - The adversarial review for the PR body has not been run.

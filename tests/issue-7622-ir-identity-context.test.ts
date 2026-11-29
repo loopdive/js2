@@ -4,7 +4,9 @@
 // `experimentalIR || trackIrOutcomes`. The exact callable lookups behind a namespace member call (`d.bump()` on
 // `import * as d`, `N.f()` on a TS `namespace`) read it, so with IR off they declined, the receiver fell back to
 // null and the call threw; the diagnostic `trackIrOutcomes` flag made the same program answer. The context is now
-// built unconditionally, so every lane answers like node with or without the flag.
+// built unconditionally, so every lane answers like node with or without the flag. The namespace object as a value
+// (`Object.keys(d)`, `rd(d)`) declined the same way: with IR off its keys read as 0 and passing it threw.
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,6 +36,31 @@ const PROGRAMS: readonly [string, Program][] = [
     "TS namespace N.f() + 1 in one file",
     `namespace N { export function f(): number { return 4; } } export function main(): number { return N.f() + 1; }`,
   ],
+  // The namespace object as a value, with no call through it: its keys, and passing it on (live after a write).
+  [
+    "import * as d; Object.keys(d) of a namespace that exports a function",
+    {
+      entry: `import * as d from "./dep";
+        export function main(): number { const keys = Object.keys(d); return keys.length * 10 + (keys[0] === "bump" ? 1 : 0); }`,
+      dep: `export let g = 1; export function bump(): void { g = 2; }`,
+    },
+  ],
+  [
+    "import * as d; rd(d) passes the namespace as a value",
+    {
+      entry: `import * as d from "./dep"; function rd(ns: typeof d): number { return ns.g + 1; }
+        export function main(): number { return rd(d); }`,
+      dep: `export let g = 1; export function bump(): void { g = 2; }`,
+    },
+  ],
+  [
+    "import * as d; rd(d) after d.bump() reads the live value",
+    {
+      entry: `import * as d from "./dep"; function rd(ns: typeof d): number { return ns.g + 1; }
+        export function main(): number { d.bump(); return rd(d); }`,
+      dep: `export let g = 1; export function bump(): void { g = 2; }`,
+    },
+  ],
   [
     "named import f() + 1",
     {
@@ -54,7 +81,7 @@ const LANES = [
 const nodeDir = mkdtempSync(join(tmpdir(), "issue-7622-"));
 afterAll(() => rmSync(nodeDir, { recursive: true, force: true }));
 
-/** Node's answer: the TS sources transpiled to ES modules and imported. */
+/** Node's answer: the TS sources transpiled to ES modules and run by node. */
 async function nodeAnswer(name: string, program: Program): Promise<number> {
   const files = typeof program === "string" ? { entry: program } : program;
   const dir = mkdtempSync(join(nodeDir, `${PROGRAMS.findIndex(([n]) => n === name)}-`));
@@ -64,8 +91,9 @@ async function nodeAnswer(name: string, program: Program): Promise<number> {
     }).outputText;
     writeFileSync(join(dir, `${file}.mjs`), js.replace(/from "\.\/(\w+)"/g, 'from "./$1.mjs"'));
   }
-  const entry = (await import(pathToFileURL(join(dir, "entry.mjs")).href)) as { main: () => number };
-  return entry.main();
+  // A child node, not vitest's import: vite-node's module namespace is a plain object whose keys keep export order.
+  const run = `const m = await import(${JSON.stringify(pathToFileURL(join(dir, "entry.mjs")).href)}); console.log(m.main());`;
+  return Number(execFileSync(process.execPath, ["--input-type=module", "-e", run], { encoding: "utf8" }));
 }
 
 async function wasmAnswer(program: Program, target: "gc" | "standalone", options: object): Promise<number> {

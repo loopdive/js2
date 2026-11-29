@@ -172,7 +172,6 @@ import {
 } from "../ir/module-init-plan.js";
 import type { IrRuntimeEvalBoundaryPlan } from "../ir/runtime-eval-boundary-plan.js";
 import {
-  buildIrUnitInventory,
   type BuildIrUnitInventoryOptions,
   type IrBindingId,
   type IrClassId,
@@ -183,7 +182,6 @@ import {
   type IrUnitId,
 } from "../ir/identity.js";
 import {
-  buildIrPlanningIdentityContext,
   requireIrPlanningSourceId,
   requireIrPlanningOwnerUnitId,
   type IrPlanningIdentityContext,
@@ -223,14 +221,14 @@ import {
   programCallableSelectionOptions,
   removeMultiIrAttemptedCallableUnits,
 } from "./multi-prepared-callable-orchestration.js";
-import { createCodegenContext } from "./context/create-context.js";
+import { createProgramCodegenContext } from "./context/create-context.js";
 import {
   expressionHasWidenedStaticType,
   functionReturnsWidenedValue,
   markIndexedPropertyStale,
 } from "./strict-eq-stale-type.js";
 import { bindingHoldsStandaloneClassProto } from "./class-proto-object.js"; // (#7053)
-import { ProgramAbiSession, type PublishedProgramAbi } from "./program-abi-session.js";
+import type { PublishedProgramAbi } from "./program-abi-session.js";
 import { sourceFunctionHandleForDeclaration } from "./program-abi-source-callable-planning.js";
 import { stripHostBridgeExports } from "./host-bridge-exports.js";
 import { publishStandaloneLinkBoundaryExports } from "./standalone-link-boundary.js"; // (#5383 S2d)
@@ -5436,11 +5434,11 @@ export function generateModule(
   inventoryOptions: BuildIrUnitInventoryOptions = {},
 ): GeneratedModule {
   const mod = createEmptyModule();
-  const irPlanningIdentityContext = buildIrPlanningIdentityContext(
-    buildIrUnitInventory([ast.sourceFile], { ...inventoryOptions, entrySource: ast.sourceFile }),
-  );
-  const programAbiSession = new ProgramAbiSession(irPlanningIdentityContext.inventory, mod);
-  const ctx = createCodegenContext(mod, ast.checker, options, programAbiSession, irPlanningIdentityContext);
+  const ctx = createProgramCodegenContext(mod, ast.checker, options, [ast.sourceFile], {
+    ...inventoryOptions,
+    entrySource: ast.sourceFile,
+  });
+  const { irPlanningIdentityContext } = ctx;
   ctx.callableSourceFiles = [ast.sourceFile];
   importStandaloneLinkErrorCtorCells(ctx); // (#6723 D4) before any defined global
   ctx.irBodyRouteAuditSession?.registerGenerator("single", "generateModule");
@@ -5867,15 +5865,12 @@ export function generateModule(
     }
     prepareIdentityPreservingStructuralParams(ctx, [ast.sourceFile]);
     collectDeclarations(ctx, ast.sourceFile);
-    // #3522 R3: exact fields that reference a later local class are collected
-    // provisionally as externref. Finalize their already-observed storage slot
-    // in place before class-shape planning snapshots the Program ABI layout.
-    // Callable slots with exact references to a later local class must receive
-    // their final struct ABI before prepared IR planning decides which direct
-    // bodies will never run. The direct body compiler retains its idempotent
-    // re-resolution as a temporary hybrid assertion. (#7622) Only prepared IR
-    // needs either, so IR off keeps the provisional externref ABI.
-    if (options?.experimentalIR) {
+    // #3522 R3: exact fields and callable slots that name a later local class
+    // are collected provisionally as externref. Finalize them in place before
+    // class-shape planning snapshots the Program ABI layout and prepared IR
+    // decides which direct bodies never run (the direct body compiler keeps its
+    // idempotent re-resolution as a hybrid assertion). (#7622) IR only.
+    if (ctx.irEnabled) {
       finalizeForwardClassFieldLayouts(ctx, ast.sourceFile);
       finalizeForwardClassCallableAbis(ctx, ast.sourceFile);
     }
@@ -5915,7 +5910,7 @@ export function generateModule(
     // direct front-end's three mutable queues. The plan remains an observer for
     // generic module shapes, while the exact prepared lexical initializer below
     // consumes its gap/order/parity evidence before skipping the direct body.
-    if (options?.experimentalIR) {
+    if (irPlanningIdentityContext) {
       const plan = buildIrModuleInitPlan({
         sourceFile: ast.sourceFile,
         checker: ast.checker,
@@ -5982,7 +5977,7 @@ export function generateModule(
     let irSkipBodyUnitIds: ReadonlySet<IrUnitId> | undefined;
     let irPreserveBodyUnitIds: ReadonlySet<IrUnitId> | undefined;
     if (irFirst) {
-      irPlan = planIrOverlay(ctx, ast, irPlanningIdentityContext, { enableCountedStringAppendProof: true });
+      irPlan = planIrOverlay(ctx, ast, irPlanningIdentityContext!, { enableCountedStringAppendProof: true });
       const routing = planIrFirstBodyRouting(ctx, ast.sourceFile, irPlan, moduleInitPlanning);
       requestedSkipProjection = routing.requestedSkipProjection;
       preparedFreeFunctions = routing.preparedFreeFunctions;
@@ -6117,7 +6112,7 @@ export function generateModule(
       // classShapes → overrideMap → safeSelection → new.target gate).
       const plan =
         irPlan ??
-        planIrOverlay(ctx, ast, irPlanningIdentityContext, {
+        planIrOverlay(ctx, ast, irPlanningIdentityContext!, {
           enableCountedStringAppendProof: true,
           fnctorArgumentProjectionRoute: {
             experimentalIR: true,
@@ -9765,11 +9760,11 @@ function compileMultiPreparedProgramOverlays(
  */
 export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOptions): GeneratedCodegenModule {
   const mod = createEmptyModule();
-  const irPlanningIdentityContext = buildIrPlanningIdentityContext(
-    buildIrUnitInventory(multiAst.sourceFiles, { entrySource: multiAst.entryFile, checker: multiAst.checker }),
-  );
-  const programAbiSession = new ProgramAbiSession(irPlanningIdentityContext.inventory, mod);
-  const ctx = createCodegenContext(mod, multiAst.checker, options, programAbiSession, irPlanningIdentityContext);
+  const ctx = createProgramCodegenContext(mod, multiAst.checker, options, multiAst.sourceFiles, {
+    entrySource: multiAst.entryFile,
+    checker: multiAst.checker,
+  });
+  const { irPlanningIdentityContext } = ctx;
   ctx.callableSourceFiles = multiAst.sourceFiles;
   importStandaloneLinkErrorCtorCells(ctx); // (#6723 D4) before any defined global
   const irAuthority = makeIrPlanningAuthority(multiAst.checker, irPlanningIdentityContext, options?.experimentalIR);
