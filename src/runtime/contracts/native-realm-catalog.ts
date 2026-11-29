@@ -143,15 +143,17 @@ const objectStatics: readonly Method[] = [
 /**
  * (#7354 O1) The `Object` statics whose call form the Prepared path lowers: the realm's descriptor bodies serve them
  * (`object-static-bodies.ts`), (#7670) its integrity bodies (`object-integrity-bodies.ts`). With
- * {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other row is `unavailable`. Positional
- * (`NATIVE_VALUE_INTRINSICS`): a new static is appended.
+ * {@link NATIVE_OBJECT_PROTOTYPE_METHODS}, the lists of what is native; every other row is `unavailable`. In two
+ * lists because `NATIVE_VALUE_INTRINSICS` is positional: the second one's selectors follow the Function family's.
  */
-const NATIVE_OBJECT_STATICS = Object.freeze([
+const DESCRIPTOR_OBJECT_STATICS = [
   "create",
   "defineProperties",
   "defineProperty",
   "getOwnPropertyDescriptor",
   "getOwnPropertyNames",
+] as const;
+const WHOLE_OBJECT_STATICS = [
   "freeze",
   "getPrototypeOf",
   "isExtensible",
@@ -160,7 +162,8 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "keys",
   "preventExtensions",
   "seal",
-] as const);
+] as const;
+const NATIVE_OBJECT_STATICS = Object.freeze([...DESCRIPTOR_OBJECT_STATICS, ...WHOLE_OBJECT_STATICS] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 /** (#7580) The `Object` statics a realm holds as function values, each where the program reads it: the native ones. */
 export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
@@ -527,7 +530,8 @@ const arrayMethods: readonly Method[] = (
  * wrapper constructors, (#7609) the global object, (#7561) the wrappers' prototype objects and those prototypes'
  * methods, (#7352) `Array`, its prototype, `Array.isArray` and Array.prototype's methods, (#7574) `Object`, the realm's
  * root and the root's methods held with `Object`, (#7580) the statics it holds as values, (#7557) `Function`, every
- * function's prototype and Function.prototype's methods held by name. Positional: new rows are appended.
+ * function's prototype and Function.prototype's methods held by name, (#7670) the statics of one object as a whole.
+ * Positional: new rows are appended.
  */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
@@ -548,10 +552,11 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   "%Object%",
   OBJECT_PROTOTYPE_ID,
   ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map((name) => realmMethodId("Object.prototype", name)),
-  ...HELD_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
+  ...DESCRIPTOR_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
   "%Function%",
   functionPrototype,
   ...NATIVE_PROTOTYPE_METHODS["Function.prototype"].map((name) => realmMethodId("Function.prototype", name)),
+  ...WHOLE_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
