@@ -7,10 +7,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
+import type { NativeMathFunction } from "../../runtime/contracts/native-realm-catalog.js";
+import { INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
+import { F64 } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
@@ -23,7 +26,9 @@ type Arm = (result: IrValueId) => IrInstr[];
 /**
  * A call that may be of a built-in: its callee, its `this` and its arguments (`args[i]`, absent where the call passes
  * none; `radix`: the first as Number.prototype.toString reads it). A method call's receiver is never `undefined` or
- * `null` (the [[Get]] that read the callee threw); a `detached` one, the caller's `this`, may be any value.
+ * `null` (the [[Get]] that read the callee threw); a `detached` one, the caller's `this`, may be any value. (#7676)
+ * `vector`: `args` were read off an argument vector, whose count is known only at run time (one past it reads
+ * `undefined`, and it may hold more).
  */
 export interface BuiltinCall {
   readonly instr: Call;
@@ -32,6 +37,7 @@ export interface BuiltinCall {
   readonly args: readonly IrValueId[];
   readonly radix?: RadixArgument;
   readonly detached: boolean;
+  readonly vector?: true;
 }
 
 /** `value`, the realm's Boolean of `test`, boxed into the carrier `result`. */
@@ -153,5 +159,52 @@ export function trim(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValue
       result,
       CARRIER,
     ),
+  ];
+}
+
+/** (#7676) §21.3.2.24-25: the functions that read every argument, each with its answer for none. */
+const VARIADIC_MATH: Partial<Record<NativeMathFunction, number>> = { max: -Infinity, min: Infinity };
+
+/**
+ * (#7676) §21.3.2 `Math.<name>`: ToNumber of each argument the function reads, in order (a missing one is NaN), then
+ * its intrinsic, the one a folded call runs (`realm-static-call.ts`). `max` and `min` fold every converted argument
+ * from the left, starting from their answer for none; off an argument vector they are the run-time abort.
+ */
+export function mathFunction(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: NativeMathFunction,
+  result: IrValueId,
+): IrInstr[] {
+  const { instr } = call;
+  const id = `math.${name}` as const;
+  const none = VARIADIC_MATH[name];
+  if (none !== undefined && call.vector) return b.abort(instr, `Math.${name} called through a value`, result);
+  const f64 = (value: number, r: IrValueId): IrInstr => ({
+    kind: "const",
+    value: { kind: "f64", value },
+    result: r,
+    resultType: F64,
+  });
+  const read =
+    none === undefined
+      ? Array.from(INTRINSIC_DEFINITIONS[id].signature.params, (_, index) => call.args[index])
+      : call.args;
+  const numbers = read.map(() => b.fresh());
+  const applied: IrInstr[] = [];
+  const apply = (operands: readonly IrValueId[]): IrValueId => {
+    const value = b.fresh();
+    applied.push(b.intrinsic(instr, id, operands, value));
+    return value;
+  };
+  const seed = b.fresh();
+  const value = none === undefined ? apply(numbers) : numbers.reduce((folded, n) => apply([folded, n]), seed);
+  return [
+    ...read.flatMap((argument, index) =>
+      argument === undefined ? [f64(NaN, numbers[index]!)] : b.toNumber(instr, argument, numbers[index]!),
+    ),
+    ...(none === undefined ? [] : [f64(none, seed)]),
+    ...applied,
+    b.intrinsic(instr, "js.number.box", [value], result),
   ];
 }

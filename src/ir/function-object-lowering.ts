@@ -20,6 +20,7 @@ import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { realmIntrinsicRead } from "./identifier-read.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { realmIntrinsicHelper } from "./program/dynamic-realm-calls.js";
+import { realmIntrinsicTypeof } from "./program/builtin-prototype-keys.js";
 import { realmHoldsStatic } from "./program/builtin-prototype-keys.js";
 
 /** Source-owned plan values shared by top-level and lifted lowering contexts. */
@@ -468,11 +469,12 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
 }
 
 /**
- * (#7354 G1) A read of the realm's built-in function object `id` (`identifier-read.ts`): one front-end helper, which the
- * dynamic-value legalization writes as `js.object.intrinsic`. The value is a function.
+ * (#7354 G1) A read of the realm's built-in `id` (`identifier-read.ts`): one front-end helper, which the dynamic-value
+ * legalization writes as `js.object.intrinsic`. The value is a function, (#7676) or the Math object.
  */
 export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder): IrValueId {
-  return builder.emitCall(irRuntimeFuncRef(realmIntrinsicHelper(id)), [], irDynamic(JS_TAG_IDS.Function))!;
+  const type = realmIntrinsicTypeof(id) === "function" ? irDynamic(JS_TAG_IDS.Function) : irDynamic();
+  return builder.emitCall(irRuntimeFuncRef(realmIntrinsicHelper(id)), [], type)!;
 }
 
 /**

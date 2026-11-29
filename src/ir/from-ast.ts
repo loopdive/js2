@@ -479,7 +479,7 @@ import {
   irVecNewSizedSymbol,
 } from "./vector-runtime.js";
 import { readEnv } from "../env.js";
-import { absentGlobalTypeof, classifyIdentifierRead, unboundIdentifierDetail } from "./identifier-read.js";
+import { absentGlobalTypeof, classifyIdentifierRead, realmTypeof, unboundIdentifierDetail } from "./identifier-read.js";
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan } from "./direct-call-arity.js";
@@ -13800,12 +13800,8 @@ function boxMixedConditionalArm(
 /** (#7106 S1b) from-ast's half of the `typeof <ambient>` fold proof (see `lowerTypeOf`). */
 function ambientTypeofIdentifierTagFromAst(id: ts.Identifier, cx: LowerCtx): "object" | "function" | undefined {
   if (cx.scope.get(id.text) !== undefined) return undefined;
-  if (classifyIdentifierRead(id, cx).kind === "realm-intrinsic") return "function"; // (#7350 B3a) a constructor
-  const tag = AMBIENT_TYPEOF_TAGS[id.text];
-  if (tag === undefined) return undefined;
-  if (cx.resolver?.isAmbientBinding?.(id) !== true) return undefined;
-  if (cx.resolver?.isDirectModuleBinding?.(id) === true) return undefined;
-  return tag;
+  const ambient = cx.resolver?.isAmbientBinding?.(id) === true && cx.resolver.isDirectModuleBinding?.(id) !== true;
+  return realmTypeof(id, cx) ?? (ambient ? AMBIENT_TYPEOF_TAGS[id.text] : undefined); // (#7350 B3a) the realm's
 }
 
 /** (#7106 S1b) The constant verdict of a `?:` test on `typeof <ambient>`: the selector admitted only the live arm. */

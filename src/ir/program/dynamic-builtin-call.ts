@@ -69,6 +69,7 @@ export function dynamicBuiltinCall(b: ObjectStaticBuilders, instr: Call): IrInst
     args: values.slice(0, BUILTIN_ARGUMENTS),
     radix: { value: values[0]! },
     detached: true,
+    vector: true,
   };
   const tests = [
     ...(calls ? [() => callTest(b, instr, receiver, values, vector)] : []),

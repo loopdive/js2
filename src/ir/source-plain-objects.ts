@@ -28,6 +28,7 @@ import {
   type RealmGlobals,
 } from "./realm-static-call.js";
 import {
+  BUILTIN_RUNG_NAMES,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
@@ -149,6 +150,8 @@ export function programObjects(
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
+  // (#7676) A Math function is a value only of a program that reads the realm's `Math`.
+  if (!realmFamilies.has("math")) BUILTIN_RUNG_NAMES.math.forEach((name) => methodValues.delete(name));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   return {
     present: present || globalObject || realmFamilies.has("error"),

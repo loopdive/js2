@@ -11,7 +11,9 @@
  */
 import {
   HELD_OBJECT_STATICS,
+  MATH_ID,
   NATIVE_ERROR_CONSTRUCTORS,
+  NATIVE_MATH_FUNCTIONS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
@@ -99,11 +101,13 @@ interface RealmFamilyNames {
   readonly array: "Array";
   readonly object: "Object";
   readonly function: "Function";
+  readonly math: "Math";
 }
 export type RealmFamily = keyof RealmFamilyNames;
 /**
- * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
- * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
+ * A constructor the realm serves, (#7676) or the Math object: its global name, catalog id (`%name%`), family, and
+ * selector within the family's list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`,
+ * `NATIVE_WRAPPER_CONSTRUCTORS`).
  */
 interface FamilyConstructor<F extends RealmFamily> {
   readonly name: RealmFamilyNames[F];
@@ -123,6 +127,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("array", ["Array"]),
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
+  ...constructors("math", ["Math"]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
@@ -291,8 +296,17 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   conversions: ["toString", "valueOf"],
   isArray: "isArray",
   statics: HELD_OBJECT_STATICS,
+  math: NATIVE_MATH_FUNCTIONS,
 } as const);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
+
+/** (#7676) `typeof` of the realm's value `id`: a function where its catalog row has a [[Call]]. */
+export const realmIntrinsicTypeof = (id: string): "function" | "object" =>
+  NATIVE_REALM_CATALOG.intrinsics.some((row) => row.id === id && row.callable !== undefined) ? "function" : "object";
+
+/** (#7676) The catalog ids of the Math object and of its function `name` (`%Math.pow%`). */
+export { MATH_ID };
+export const mathFunctionId = (name: string): string => realmMethodId("Math", name);
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */
 export const wrapperMethodId = (wrapper: NativeWrapperConstructor, name: string): string =>

@@ -31,9 +31,10 @@ export function objectStaticOfHelper(symbol: string): NativeObjectStatic | undef
   return symbol.startsWith(HELPER_PREFIX) ? nativeObjectStatic(symbol.slice(HELPER_PREFIX.length))?.name : undefined;
 }
 
-/** The legalization's builders, with its ToString (`stringOf`, ToPropertyKey here). */
+/** The legalization's builders, with its ToString (`stringOf`, ToPropertyKey here) and ToNumber. */
 export type ObjectStaticBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+  readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
@@ -47,12 +48,13 @@ const served = (kind: CarrierKind): boolean =>
 
 /**
  * ToPropertyKey of `value`, the program's ToString, into `text`; (#7561) where the program can hold a wrapper,
- * (#7352) an array prototype or (#7574) the root, a constant string key is that constant, so the realm's use names the one member it
+ * (#7352) an array prototype, (#7574) the root or (#7676) `Math`, a constant string key is that constant, so the realm's use names the one member it
  * reaches (`pinnedMembers`).
  */
 export function toPropertyKey(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, text: IrValueId): IrInstr[] {
   const pins =
-    b.program.objects.wrappers.size > 0 || holdsFamily(b.program, "array") || holdsFamily(b.program, "object");
+    b.program.objects.wrappers.size > 0 ||
+    (["array", "object", "math"] as const).some((family) => holdsFamily(b.program, family));
   const known = pins ? constantArgumentOf(b.definitions, value) : undefined;
   return known === undefined ? b.stringOf(instr, value, text) : [b.text(known, text)];
 }

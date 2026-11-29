@@ -16,6 +16,7 @@ import {
   ERROR_TO_STRING_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
+  MATH_ID,
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   objectStaticId,
@@ -230,24 +231,32 @@ const OBJECT_PROTOTYPE: PinnedPrototype = {
 const pinnedMembers =
   (prototypes: readonly PinnedPrototype[]) =>
   (uses: readonly Use[], named: ReadonlySet<string>): readonly string[] => {
-    const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
-    const every = uses.some((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+    const methods = functionMembers(uses);
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
       if (!uses.some(creates) && !named.has(prototype)) return [];
-      const methods = (id: string, computed: boolean) =>
-        modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!).properties.flatMap((property) => {
-          const key = property.key.value;
-          return property.kind === "data" &&
-            property.value.kind === "intrinsic" &&
-            key !== "constructor" &&
-            (computed || keys.has(key) || always.includes(key))
-            ? [property.value.id]
-            : [];
-        });
-      return [ctor, prototype, ...methods(ctor, false), ...methods(prototype, every)];
+      return [ctor, prototype, ...methods(ctor, false), ...methods(prototype, true, always)];
     });
   };
+/**
+ * The function members of the realm object `id` the uses reach: those a constant key names, those in `always`, and,
+ * where `computed` (a miss of the object answers absent, so every key must be held), all of them where a use's key may
+ * be computed.
+ */
+const functionMembers = (uses: readonly Use[]) => {
+  const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
+  const every = uses.some((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+  return (id: string, computed: boolean, always: readonly string[] = []): readonly string[] =>
+    modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!).properties.flatMap((property) => {
+      const key = property.key.value;
+      return property.kind === "data" &&
+        property.value.kind === "intrinsic" &&
+        key !== "constructor" &&
+        ((computed && every) || keys.has(key) || always.includes(key))
+        ? [property.value.id]
+        : [];
+    });
+};
 /** The `NATIVE_VALUE_INTRINSICS` ids of the constructors `names` and their members (`%String%`, `%String.x%`). */
 const familyIntrinsics = (names: readonly string[]): readonly string[] =>
   NATIVE_VALUE_INTRINSICS.filter((id) => names.some((name) => id === `%${name}%` || id.startsWith(`%${name}.`)));
@@ -292,6 +301,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     contracts: new Set(),
     base: ["%Object%", OBJECT_PROTOTYPE_ID],
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
+  },
+  // (#7676) The Math object, where the IR reads it; its functions as a prototype's methods are pinned.
+  {
+    members: familyIntrinsics(["Math"]),
+    contracts: new Set(),
+    base: [],
+    pinned: (uses, named) => (named.has(MATH_ID) ? functionMembers(uses)(MATH_ID, true) : []),
   },
   // (#7557) The Function family: `Function`, read itself or through `Function.prototype` (the realm's bootstrap
   // function, seeded with its `constructor`). Function.prototype's methods are held by name (`heldPrototypeMethods`).

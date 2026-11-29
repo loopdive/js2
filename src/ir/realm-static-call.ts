@@ -69,11 +69,13 @@ export function objectTagCallReceiver(call: ts.CallExpression): ts.Identifier | 
 }
 
 /**
- * (#7350 B3a, #7574) What `receiver`, the unchanged global of a realm constructor, reads: nothing where it is the
- * receiver of a form the front end folds (`folded`): a constant it holds (`realmConstantRead`), or in callee position,
- * a native `Object` static's call (`nativeObjectStaticCall`) or the object tag (`objectTagCallReceiver`). Any other
- * position (an argument, an operand, `Object.prototype` passed anywhere) is a read of the value; (#7580) where it is
- * the object of a member access, `member` names the key (`Object.defineProperty` read as a value, `X.prototype`).
+ * (#7350 B3a, #7574) What `receiver`, the unchanged global of a realm constructor (#7676) or `Math`, reads: nothing
+ * where it is the receiver of a form the front end folds (`folded`): a constant it holds (`realmConstantRead`), or in
+ * callee position, a native `Object` static's call (`nativeObjectStaticCall`), (#7676) a `Math` function's
+ * (`pristineMathCall`) or the object tag (`objectTagCallReceiver`). Any other position (an argument, an operand,
+ * `Object.prototype` passed anywhere, a call whose member is not proven the built-in's) is a read of the realm's
+ * value; (#7580) where it is the object of a member access, `member` names the key (`Object.defineProperty` read as a
+ * value, `X.prototype`).
  */
 export function realmReceiverRead(
   receiver: ts.Identifier,
@@ -91,7 +93,8 @@ export function realmReceiverRead(
     ts.isCallExpression(call) &&
     call.expression === callee &&
     (callee === access
-      ? nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined
+      ? nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined ||
+        pristineMathCall(call, globals.foldsBuiltinMember)
       : objectTagCallReceiver(call) === receiver);
   return { ...read, folded };
 }

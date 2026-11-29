@@ -7,10 +7,17 @@
  * answers its wrapper's builtinTag, and an object a wrapper's kind by its primitive data (#7561), "Error" for
  * [[ErrorData]] (G1), else "Object"; its `@@toStringTag` is reachable only by naming `Symbol`, which refuses by name.
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
- * know: where the program holds it, an object that is it ends at the run-time abort.
+ * know: where the program holds it, an object that is it ends at the run-time abort. (#7676) The Math object's own
+ * `@@toStringTag` is "Math" (§21.3.1.9).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { GLOBAL_OBJECT_ID, REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
+import {
+  GLOBAL_OBJECT_ID,
+  MATH_ID,
+  REALM_BRAND,
+  WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
+} from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
@@ -40,7 +47,10 @@ export function objectTagOf(
   );
 }
 
-/** An object's tag: the run-time abort for the global object, else its own (`ownTag`). */
+/**
+ * An object's tag: for each realm object the program holds that names its own, that answer where the object is it (the
+ * run-time abort for the global object, (#7676) "Math" for the Math object), else its own (`ownTag`).
+ */
 function objectTag(
   b: ChainBuilders,
   program: LegalizationProgram,
@@ -48,18 +58,29 @@ function objectTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  if (!program.objects.globalObject) return ownTag(b, program, instr, value, result);
-  const [global, isGlobal] = [b.fresh(), b.fresh()];
-  return [
-    ...b.realmIntrinsic(GLOBAL_OBJECT_ID, global),
-    b.intrinsic(instr, "js.value.strict_eq", [value, global], isGlobal),
-    b.branch(
-      isGlobal,
+  type Arm = (r: IrValueId) => IrInstr[];
+  const named: readonly (readonly [id: string, held: boolean, tag: Arm])[] = [
+    [
+      GLOBAL_OBJECT_ID,
+      program.objects.globalObject,
       (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
-      (r) => ownTag(b, program, instr, value, r),
-      result,
-    ),
+    ],
+    [MATH_ID, holdsFamily(program, "math"), (r) => [b.text("[object Math]", r)]],
   ];
+  return named
+    .filter(([, held]) => held)
+    .reduceRight(
+      (otherwise: Arm, [id, , tag]): Arm =>
+        (r) => {
+          const [object, same] = [b.fresh(), b.fresh()];
+          return [
+            ...b.realmIntrinsic(id, object),
+            b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
+            b.branch(same, tag, otherwise, r),
+          ];
+        },
+      (r) => ownTag(b, program, instr, value, r),
+    )(result);
 }
 
 /**

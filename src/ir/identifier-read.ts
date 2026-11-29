@@ -7,7 +7,7 @@
  */
 import ts from "typescript";
 import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
-import { realmConstructorId } from "./program/builtin-prototype-keys.js";
+import { realmConstructorId, realmIntrinsicTypeof } from "./program/builtin-prototype-keys.js";
 import { IrInvariantError } from "./outcomes.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import type { FunctionValueLoweringPlans } from "./function-object-lowering.js";
@@ -22,7 +22,7 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "top-level-function"; readonly plan: TopLevelFunction }
   | { readonly kind: "scope"; readonly binding: Binding }
   | { readonly kind: "module-binding"; readonly binding: ModuleBinding }
-  /** (#7354 G1) A built-in function object the realm holds, by catalog id ({@link realmIntrinsicRead}). */
+  /** (#7354 G1) A built-in function object, (#7676) or `Math`, the realm holds, by catalog id ({@link realmIntrinsicRead}). */
   | { readonly kind: "realm-intrinsic"; readonly id: string }
   /** The global `undefined` as a value: the carrier's undefined (#7106 item 1). */
   | { readonly kind: "global-undefined" }
@@ -85,8 +85,8 @@ export function classifyIdentifierRead<Binding>(
 }
 
 /**
- * (#7354 G1) The catalog id of the built-in function object `expr` reads, on the lane where closures are function
- * objects: a realm constructor (an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`) named by the
+ * (#7354 G1) The catalog id of the built-in `expr` reads, on the lane where closures are function objects: a realm
+ * constructor (an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`) (#7676) or `Math`, named by the
  * unchanged global (`builtin-global-binding.ts`). Its value is the realm's (`js.object.intrinsic`), so a read of a
  * shadowed or written name never reaches here.
  */
@@ -100,6 +100,15 @@ export function realmIntrinsicRead(
     resolver.isPristineBuiltinGlobal?.(expr) === true
     ? id
     : undefined;
+}
+
+/** (#7676) The build-time `typeof` answer for a read of a realm built-in, from the same classification. */
+export function realmTypeof<Binding>(
+  expr: ts.Identifier,
+  cx: IdentifierReadContext<Binding>,
+): "function" | "object" | undefined {
+  const read = classifyIdentifierRead(expr, cx);
+  return read.kind === "realm-intrinsic" ? realmIntrinsicTypeof(read.id) : undefined;
 }
 
 /** The build-time `typeof` answer for an absent global, from the same classification the read uses. */

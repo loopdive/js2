@@ -217,6 +217,46 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  */
 export const REALM_BRAND = { error: 0x800, array: 0x1000 } as const;
 export const STRING_TRIM_METHOD = "trim" as const;
+/**
+ * (#7676) The Math functions the Prepared path answers: each has a pure f64 intrinsic `math.<name>` of its `length`
+ * parameters, which a folded call and a call of the realm's function both run (`dynamic-math-functions.ts`).
+ */
+export const NATIVE_MATH_FUNCTIONS = Object.freeze([
+  "abs",
+  "acos",
+  "acosh",
+  "asin",
+  "asinh",
+  "atan",
+  "atan2",
+  "atanh",
+  "cbrt",
+  "ceil",
+  "clz32",
+  "cos",
+  "cosh",
+  "exp",
+  "expm1",
+  "floor",
+  "fround",
+  "imul",
+  "log",
+  "log10",
+  "log1p",
+  "log2",
+  "max",
+  "min",
+  "pow",
+  "round",
+  "sign",
+  "sin",
+  "sinh",
+  "sqrt",
+  "tan",
+  "tanh",
+  "trunc",
+] as const);
+export type NativeMathFunction = (typeof NATIVE_MATH_FUNCTIONS)[number];
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
@@ -227,6 +267,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
   // (#7352) IsArray is the realm's brand test; Array's other statics and every method are `unavailable`.
   Array: ["isArray"],
+  Math: NATIVE_MATH_FUNCTIONS,
   "String.prototype": ["toString", "valueOf", STRING_TRIM_METHOD],
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -508,13 +549,32 @@ const arrayMethods: readonly Method[] = (
     ["with", 2],
   ] as const
 ).map(([name, length]): Method => [name, length, ["ToObject", "LengthOfArrayLike"]]);
+/** (#7676) §21.3.1: Math's value properties, each {!w, !e, !c}. */
+const MATH_CONSTANTS: readonly (readonly [name: string, value: number])[] = [
+  ["E", Math.E],
+  ["LN10", Math.LN10],
+  ["LN2", Math.LN2],
+  ["LOG10E", Math.LOG10E],
+  ["LOG2E", Math.LOG2E],
+  ["PI", Math.PI],
+  ["SQRT1_2", Math.SQRT1_2],
+  ["SQRT2", Math.SQRT2],
+];
+const MATH_BINARY: ReadonlySet<string> = new Set(["atan2", "hypot", "imul", "max", "min", "pow"]);
+/** (#7676) §21.3.2: Math's functions, by name; `length` 1 but for the binary ones (2) and `random` (0). */
+const mathFunctions: readonly Method[] = [...NATIVE_MATH_FUNCTIONS, "f16round", "hypot", "random", "sumPrecise"]
+  .sort()
+  .map((name): Method => [name, name === "random" ? 0 : MATH_BINARY.has(name) ? 2 : 1, ["ToNumber"]]);
+/** (#7676) The catalog id of the Math object. */
+export const MATH_ID = "%Math%";
 /**
  * (#7354 G1) The values a Prepared realm can hold, in the order the realm's `js.object.intrinsic(selector)` numbers
  * them: the native Object.prototype methods, the Error constructors, `Error.prototype.toString`, (#7350 B3a) the
  * wrapper constructors, (#7609) the global object, (#7561) the wrappers' prototype objects and those prototypes'
  * methods, (#7352) `Array`, its prototype, `Array.isArray` and Array.prototype's methods, (#7574) `Object`, the realm's
  * root and the root's methods held with `Object`, (#7580) the statics it holds as values, (#7557) `Function`, every
- * function's prototype and Function.prototype's methods held by name. Positional: new rows are appended.
+ * function's prototype and Function.prototype's methods held by name, (#7676) `Math` and its functions. Positional:
+ * new rows are appended.
  */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
@@ -539,6 +599,8 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   "%Function%",
   functionPrototype,
   ...NATIVE_PROTOTYPE_METHODS["Function.prototype"].map((name) => realmMethodId("Function.prototype", name)),
+  MATH_ID,
+  ...mathFunctions.map(([name]) => realmMethodId("Math", name)),
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -651,6 +713,30 @@ function arrayRows(): NativeRealmIntrinsic[] {
     ]),
     ...members("Array", arrayStatics),
     ...members("Array.prototype", arrayMethods),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+/**
+ * (#7676) §21.3, in `arrayRows`' shape: the Math object (an ordinary object, [[Prototype]] %Object.prototype%, no
+ * [[Call]]; its value properties, then its functions) and one row per function, each held on its own. Its
+ * `@@toStringTag` ("Math") is no property here: the object tag names the object (`dynamic-object-tag.ts`).
+ */
+function mathRows(): NativeRealmIntrinsic[] {
+  return [
+    {
+      id: MATH_ID,
+      aliases: [MATH_ID, "Math"],
+      prototype: objectPrototype,
+      extensible: true,
+      immutablePrototype: false,
+      constructible: false,
+      normativeOptional: false,
+      legacy: false,
+      properties: [
+        ...MATH_CONSTANTS.map(([name, value]) => data(name, { kind: "number", value }, false, false)),
+        ...methodProperties("Math", mathFunctions),
+      ],
+    },
+    ...members("Math", mathFunctions),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 function freeze<T>(value: T): T {
@@ -775,6 +861,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
     ...arrayRows(),
+    ...mathRows(),
   ];
   return rows.map((row) => ({
     ...row,
@@ -806,7 +893,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
  * ({@link modelledRow}).
  */
 export const NATIVE_REALM_CATALOG = freeze({
-  version: "ecma262-2026:Object+Function+Error+Wrappers+Array:v7" as const,
+  version: "ecma262-2026:Object+Function+Error+Wrappers+Array+Math:v8" as const,
   intrinsics: catalog(),
   bootstrap: [functionPrototype, throwTypeError],
   remaining: [

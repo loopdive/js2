@@ -3,8 +3,8 @@
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
  * the callee's identity with the realm's function object: the Object.prototype methods held by name, the conversion
  * methods of `conversionMethods` (`Error.prototype.toString`, (#7561) a wrapper's `valueOf` / `toString`, (#7574)
- * Object.prototype's), (#7352) `Array.isArray`, (#7580) the `Object` statics the program reads as values and (#7557)
- * `Function.prototype` itself. Each answers the built-in's own algorithm (`builtin-method-algorithms.ts`), because its
+ * Object.prototype's), (#7352) `Array.isArray`, (#7580) the `Object` statics the program reads as values, (#7676)
+ * Math's functions and (#7557) `Function.prototype` itself. Each answers the built-in's own algorithm (`builtin-method-algorithms.ts`), because its
  * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  *
  * (#7557) {@link heldBuiltinRungs} is the one list of those tests over a {@link BuiltinCall}. A method call `o.m(v)`
@@ -21,12 +21,21 @@ import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
+  mathFunctionId,
   nativeObjectStatic,
   objectPrototypeMethodId,
   objectStaticId,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
-import { isArray, ownProperty, prototypeOf, trim, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
+import {
+  isArray,
+  mathFunction,
+  ownProperty,
+  prototypeOf,
+  trim,
+  type BuiltinCall,
+  type Call,
+} from "./builtin-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -86,8 +95,9 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
  * Object.prototype methods whose names the source spells, `trim` where it holds String.prototype, the conversion
- * methods (`conversionMethods`), `Array.isArray` where it holds the Array family, the statics it reads as values, and
- * `Function.prototype` (whose call answers `undefined`) where it holds the Function family.
+ * methods (`conversionMethods`), `Array.isArray` where it holds the Array family, the statics it reads as values,
+ * (#7676) Math's functions where it holds `Math`, and `Function.prototype` (whose call answers `undefined`) where it
+ * holds the Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -130,6 +140,11 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             },
           ];
     }),
+    ...(holdsFamily(program, "math")
+      ? BUILTIN_RUNG_NAMES.math.map((name) =>
+          identityRung(mathFunctionId(name), (b, call, r) => mathFunction(b, call, name, r), { name, thisless: true }),
+        )
+      : []),
     ...(holdsFamily(program, "function")
       ? [
           identityRung(
