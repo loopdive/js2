@@ -73,6 +73,8 @@ export function programObjects(
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   let globalObject = false;
+  let deletes = false;
+  let createsFromPrototype = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
@@ -129,11 +131,14 @@ export function programObjects(
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && HELD_OBJECT_STATICS.includes(read.member)) staticValues.add(read.member);
     }
+    const objectStatic = ts.isCallExpression(node) ? nativeObjectStaticCall(node, () => true)?.name : undefined;
     present ||=
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
-      (ts.isCallExpression(node) && nativeObjectStaticCall(node, () => true) !== undefined);
+      objectStatic !== undefined;
+    deletes ||= ts.isDeleteExpression(node);
+    createsFromPrototype ||= objectStatic === "create";
     functions ||=
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
@@ -162,5 +167,7 @@ export function programObjects(
     realmFamilies,
     wrappers,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
+    deletes,
+    createsFromPrototype,
   };
 }

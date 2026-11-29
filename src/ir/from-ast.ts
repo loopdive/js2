@@ -7374,10 +7374,9 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // an identifier index registers charAt exactly the same way.
   if (recvType.kind === "string" && ts.isIdentifier(expr.expression)) {
     if (stringElementReadLowerable(expr, cx.stringLiteralLens, isProvenInBoundsIr(expr, cx))) {
+      // (#7673) A lane that plans no `charAt` (the Prepared program's) declines the read below, as it declines the call.
       const r = lowerStringMethodCall("charAt", recv, expr.expression, ts.factory.createNodeArray([arg]), cx);
       if (r !== null) return r;
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      throw new Error(`ir/from-ast: internal — charAt delegation produced no value in ${cx.funcName}`);
     }
   }
 
