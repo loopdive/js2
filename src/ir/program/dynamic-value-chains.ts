@@ -343,7 +343,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests({ ...builders, stringOf }, instr, program, name, method, object),
+        conversionMethodTests({ ...builders, stringOf }, program, name, { instr, method, receiver: object }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {

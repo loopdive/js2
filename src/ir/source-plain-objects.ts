@@ -96,11 +96,15 @@ export function programObjects(
       return [WRAPPER_OF_PRIMITIVE.boolean];
     return Object.values(WRAPPER_OF_PRIMITIVE);
   };
-  // (#7557) The `toString` of the object tag the front end folds (`objectTagCallReceiver`) reads no value either.
-  const isFoldedTagMethod = (node: ts.Node): boolean => {
-    const call = node.parent.parent?.parent;
-    const receiver = call !== undefined && ts.isCallExpression(call) ? objectTagCallReceiver(call) : undefined;
-    return receiver !== undefined && receiver.parent.parent === node.parent && globals.isPristineGlobal(receiver);
+  // (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
+  // member the program reads: the fold answers the tag.
+  const isFoldedTagName = (node: ts.Node): boolean => {
+    const access = node.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
+    const site = ts.isCallExpression(access.parent) ? access.parent : access.parent.parent;
+    if (!ts.isCallExpression(site) || (site.expression !== access && site.expression !== access.parent)) return false;
+    const receiver = objectTagCallReceiver(site);
+    return receiver !== undefined && globals.isPristineGlobal(receiver);
   };
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
@@ -135,10 +139,9 @@ export function programObjects(
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
     globalObject ||= isScriptThis(node);
-    if (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
-      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node) && !isFoldedTagMethod(node))
-        methodValues.add(node.text);
+      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
     }
     ts.forEachChild(node, visit);
   };

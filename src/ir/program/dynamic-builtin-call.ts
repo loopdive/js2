@@ -3,8 +3,8 @@
  * (#7557) The body of the realm's built-in caller (`src/ir/realm-builtin-caller.ts`): the dispatcher's built-in arm
  * calls it with a built-in, the call's `this` (any value) and the call's argument vector. The body is one identity
  * ladder: §20.2.3.3 `Function.prototype.call` where the source spells `call`, then every built-in a value of the
- * program may be (`heldBuiltinRungs` that are `heldAsValue`, the same algorithms a method call writes at its site); any
- * other built-in is the run-time abort, as it was before the caller existed.
+ * program may be ({@link valueRungs}, the same algorithms a method call writes at its site); any other built-in is the
+ * run-time abort, as it was before the caller existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
@@ -13,15 +13,33 @@ import {
   IR_CLOSURE_ARGUMENT_COUNT,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
-import { builtinMethodChain, realmCallTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { heldAsValue, heldBuiltinRungs, type BuiltinCall, type Call } from "./dynamic-prototype-methods.js";
+import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
+import { FUNCTION_CALL_ID } from "./builtin-prototype-keys.js";
+import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { realmCallTest } from "./dynamic-object-tag-call.js";
+import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64 } from "./dynamic-value-types.js";
 
 /** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
 const BUILTIN_ARGUMENTS = 3;
 /** The most arguments after `thisArg` a `call` passes on; a call with more is the run-time abort. */
 const CALL_ARGUMENTS = 3;
+
+/** The rungs of the built-ins a value of `program` may be. */
+const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
+  heldBuiltinRungs(program).filter((rung) => heldAsValue(program, rung));
+
+/**
+ * The built-in functions a value of `program` may be that the caller answers: `Function.prototype.call` where the
+ * source reads it as a value, and {@link valueRungs}'. `new` of one is IsConstructor's TypeError (`dynamicConstruct`),
+ * never the caller's [[Call]].
+ */
+export const heldNonConstructors = (program: LegalizationProgram): readonly string[] => [
+  ...(program.objects.methodValues.has("call") ? [FUNCTION_CALL_ID] : []),
+  ...valueRungs(program).flatMap((rung) => rung.ids),
+];
 
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
 export function dynamicBuiltinCall(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
@@ -44,12 +62,17 @@ export function dynamicBuiltinCall(b: ObjectStaticBuilders, instr: Call): IrInst
     };
   });
   const values = reads.map((read) => read.value);
-  const call: BuiltinCall = { instr, receiver, args: values.slice(0, BUILTIN_ARGUMENTS), detached: true };
+  const call: BuiltinCall = {
+    instr,
+    callee,
+    receiver,
+    args: values.slice(0, BUILTIN_ARGUMENTS),
+    radix: { value: values[0]! },
+    detached: true,
+  };
   const tests = [
     ...(calls ? [() => callTest(b, instr, receiver, values, vector)] : []),
-    ...heldBuiltinRungs(b, call, callee, { value: values[0]! })
-      .filter((rung) => heldAsValue(b, rung))
-      .map((rung) => rung.test),
+    ...valueRungs(b.program).map((rung) => () => rung.test(b, call)),
   ];
   return [
     ...reads.flatMap((read) => read.instrs),

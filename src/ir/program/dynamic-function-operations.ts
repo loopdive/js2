@@ -29,7 +29,7 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 import { ERROR_ID, FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { builtinMethodChain, heldNonConstructors, identityTest } from "./dynamic-builtin-methods.js";
+import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 
 type CurrentThis = Extract<IrInstr, { kind: "dyn.current_this" }>;
 type Construct = Extract<IrInstr, { kind: "dyn.construct" }>;
@@ -37,10 +37,15 @@ type InstanceOf = Extract<IrInstr, { kind: "dyn.instanceof" }>;
 type ArgumentsCount = Extract<IrInstr, { kind: "dyn.arguments_length" | "dyn.publish_argc" }>;
 
 /**
- * The one legalization's builders, beside the program it answers for and the admitted kinds whose values are objects
- * (`IS_OBJECT`).
+ * The one legalization's builders, beside the program it answers for, the admitted kinds whose values are objects
+ * (`IS_OBJECT`) and (#7557) the catalog ids of the built-ins a value may be that have no [[Construct]]
+ * (`heldNonConstructors`).
  */
-type Builders = ChainBuilders & { readonly program: LegalizationProgram; readonly objects: readonly CarrierKind[] };
+type Builders = ChainBuilders & {
+  readonly program: LegalizationProgram;
+  readonly objects: readonly CarrierKind[];
+  readonly nonConstructors: readonly string[];
+};
 
 /** A TypeError with `message`, then the arm's unread `answer` into `result`. */
 const throwing = (b: Builders, message: string, answer: (result: IrValueId) => IrInstr) => (result: IrValueId) =>
@@ -122,7 +127,7 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  *
  * IsConstructor is the function-kind test, then (#7354 O2) the function object's own answer
  * (`js.object.is-constructor`, the bit `init-function` sets from `isConstructorFunction`: an accessor has no
- * [[Construct]]), and (#7557) the held built-ins that have none (`heldNonConstructors`).
+ * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
 export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
   const { callee, args } = instr;
@@ -174,7 +179,7 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
     ];
   };
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]].
-  const methods = heldNonConstructors(b.program).map((id) => () => identityTest(b, instr, id, callee, notConstructor));
+  const methods = b.nonConstructors.map((id) => () => identityTest(b, instr, id, callee, notConstructor));
   return [
     ...isFunction.instrs,
     b.branch(

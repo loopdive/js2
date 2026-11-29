@@ -179,7 +179,10 @@ export interface ProgramObjects {
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   readonly staticValues: ReadonlySet<string>;
-  /** (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …). */
+  /**
+   * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
+   * object tag the front end folds (`Object.prototype.toString.call(v)`), which reads no member.
+   */
   readonly prototypeMethodNames: ReadonlySet<string>;
   /**
    * (#7557) The names of the built-ins a value may be (`VALUE_BUILTIN_NAMES`) that the source reads as a value: spelled

@@ -17695,6 +17695,21 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/builtin-method-algorithms.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-object-tag-call.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/own-property-guards.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/dynamic-comparison-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
