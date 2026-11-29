@@ -215,9 +215,9 @@ function f64LeafRows(
   const resources = emittedPhysicalSetupPlan(emission).f64Leaves.map((row) => [row.entry.id, row.referenceKey]);
   if (!canonical || symbols.size !== providers.length || preparedIrDataMismatch(expected, resources) !== undefined)
     return undefined;
-  return leaves.map(({ ref, fn }) => {
+  return leaves.map(({ ref, arity }) => {
     const bindingId = preparedIrRuntimeCallableBindingId(program.inventory, ref);
-    return { bindingId, key: bindingId, params: Array.from({ length: fn.arity }, () => F64), results: [F64] };
+    return { bindingId, key: bindingId, params: Array.from({ length: arity }, () => F64), results: [F64] };
   });
 }
 

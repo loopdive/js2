@@ -13,15 +13,20 @@ import { IrInvariantError } from "./outcomes.js";
  * callee by name. A leaf reaches nothing else, so every other reference is an invariant failure.
  */
 export function f64LeafBody(
-  { fn }: F64LeafCallable,
+  { ref, body }: F64LeafCallable,
   calleeHandle: (name: string) => number,
   internFuncType: IrLowerResolver["internFuncType"],
 ): ReturnType<typeof lowerMathLibraryFunction> {
-  if (!("source" in fn)) return fn.build();
+  if (typeof body === "function") return body();
+  if (!("source" in body)) return body.build();
   const foreign = (what: string) => (): never => {
-    throw new IrInvariantError("selection-preparation-mismatch", "resolve", `f64 leaf ${fn.name} references a ${what}`);
+    throw new IrInvariantError(
+      "selection-preparation-mismatch",
+      "resolve",
+      `f64 leaf ${ref.name} references a ${what}`,
+    );
   };
-  return lowerMathLibraryFunction(fn, {
+  return lowerMathLibraryFunction(body, {
     resolveFunc: (ref) => calleeHandle(ref.name),
     resolveGlobal: foreign("global"),
     resolveType: foreign("type"),

@@ -63,14 +63,14 @@ export function planF64Leaves(
   let order = 0;
   for (const occupied of [...program.abi.entries.map((row) => row.plan), ...supplemental])
     if (occupied.order.sourceOrder === anchor.order) order = Math.max(order, occupied.order.declarationOrder + 1);
-  const leaves = f64LeafClosure(symbols).map(({ ref, fn }): PhysicalF64Leaf => {
+  const leaves = f64LeafClosure(symbols).map(({ ref, arity }): PhysicalF64Leaf => {
     const id = preparedIrRuntimeCallableBindingId(program.inventory, ref);
     const key = irCallableBindingKey(ref.binding);
     const existing = entries.get(id);
     const contract = {
       kind: "callable",
       ref,
-      params: Array.from({ length: fn.arity }, () => F64_IR),
+      params: Array.from({ length: arity }, () => F64_IR),
       results: [F64_IR],
     };
     const entry: ProgramAbiPlanEntry = {
@@ -87,8 +87,8 @@ export function planF64Leaves(
       },
     };
     if (existing && preparedIrDataMismatch(existing, { plan: entry, contract }) !== undefined) throw contradictory();
-    const params = Array.from({ length: fn.arity }, () => F64);
-    return { entry, referenceKey: key, symbol: fn.name, params, results: [F64] };
+    const params = Array.from({ length: arity }, () => F64);
+    return { entry, referenceKey: key, symbol: ref.name, params, results: [F64] };
   });
   const planned = new Set(leaves.map((leaf) => leaf.entry.id));
   for (const { plan, contract } of program.abi.entries)

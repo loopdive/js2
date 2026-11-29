@@ -5,46 +5,49 @@
 // the remainder recipes behind `%`, and the Math library functions that agree with node.
 
 import { irCallableBindingKey, irIntrinsicFuncRef } from "./core/callable-bindings.js";
-import { isIntrinsicId } from "./core/intrinsics.js";
 import type { IrFuncRef } from "./core/value-references.js";
 import type { RuntimeProviderDefinition } from "./runtime/contracts/manifest.js";
+import { NUMBER_REMAINDER_DECLARATIONS } from "./runtime/number-remainder-callables.js";
 import {
   EXACT_MATH_LIBRARY,
   mathLibraryMember,
   withMathCallees,
   type MathLibraryFunction,
 } from "../stdlib/math/index.js";
+import type { WasmFunction } from "../wasm/model/module-records.js";
 import { buildNumberRemainderBody } from "../wasm/physical/number-remainder.js";
 
 export interface F64LeafCallable {
-  /** The binding a body calls it by: the IR's own call target, or the one its intrinsic's provider attaches. */
+  /**
+   * The binding a body calls it by: the IR's own call target, or the one its intrinsic's provider attaches. Its
+   * `name` is the symbol a provider selects the leaf by.
+   */
   readonly ref: IrFuncRef;
-  /** Name, arity, callees and body; the name is the symbol its provider selects it by. */
-  readonly fn: MathLibraryFunction;
+  /** Number of f64 parameters; the result is one f64. */
+  readonly arity: number;
+  /** A library function, or the builder of a physical body that calls nothing. */
+  readonly body: MathLibraryFunction | (() => Pick<WasmFunction, "locals" | "body">);
 }
-
-/** One of the two remainder recipes, under the symbol its `js.number.remainder*` provider and the IR's call name. */
-const remainder = (symbol: string, earlyMagnitude: boolean): F64LeafCallable => ({
-  ref: irIntrinsicFuncRef(symbol),
-  fn: { name: symbol, arity: 2, callees: [], build: () => buildNumberRemainderBody(earlyMagnitude) },
-});
 
 /** A member's provider attaches the member's intrinsic; a helper is only ever called by name. */
 function libraryLeaf(fn: MathLibraryFunction): F64LeafCallable {
-  const intrinsic = `math.${mathLibraryMember(fn)}`;
-  return { ref: irIntrinsicFuncRef(isIntrinsicId(intrinsic) ? intrinsic : fn.name, fn.name), fn };
+  const member = mathLibraryMember(fn);
+  const symbol = member === undefined ? fn.name : `math.${member}`;
+  return { ref: irIntrinsicFuncRef(symbol, fn.name), arity: fn.arity, body: fn };
 }
 
 /** Callees before callers. */
 const F64_LEAF_CALLABLES: readonly F64LeafCallable[] = Object.freeze([
-  remainder("__fmod", false),
-  remainder("__fmod_early_magnitude", true),
+  ...NUMBER_REMAINDER_DECLARATIONS.map(({ ref, params, feature }): F64LeafCallable => {
+    const earlyMagnitude = feature === "js.number.remainder.early-magnitude";
+    return { ref, arity: params.length, body: () => buildNumberRemainderBody(earlyMagnitude) };
+  }),
   ...EXACT_MATH_LIBRARY.map(libraryLeaf),
 ]);
 
 /** The leaf a provider's symbol selects. */
 export function f64LeafCallable(symbol: string): F64LeafCallable | undefined {
-  return F64_LEAF_CALLABLES.find((leaf) => leaf.fn.name === symbol);
+  return F64_LEAF_CALLABLES.find((leaf) => leaf.ref.name === symbol);
 }
 
 /** Whether `ref` is the binding of a leaf. */
@@ -60,6 +63,9 @@ export function f64LeafSymbol({ implementation }: RuntimeProviderDefinition): st
 
 /** The leaves the given provider symbols select, with everything those call, in list order. */
 export function f64LeafClosure(symbols: ReadonlySet<string | undefined>): readonly F64LeafCallable[] {
-  const reached = withMathCallees(F64_LEAF_CALLABLES.flatMap((leaf) => (symbols.has(leaf.fn.name) ? [leaf.fn] : [])));
-  return F64_LEAF_CALLABLES.filter((leaf) => reached.has(leaf.fn));
+  const selected = F64_LEAF_CALLABLES.filter((leaf) => symbols.has(leaf.ref.name));
+  const called: ReadonlySet<unknown> = withMathCallees(
+    selected.flatMap(({ body }) => (typeof body === "function" ? [] : [body])),
+  );
+  return F64_LEAF_CALLABLES.filter((leaf) => selected.includes(leaf) || called.has(leaf.body));
 }
