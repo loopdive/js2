@@ -3,9 +3,10 @@
 // #7564 — `Math.*` calls on the Prepared path. The members the backend emits in place (abs, floor, ceil, sqrt, trunc,
 // fround, max, min, clz32, imul) compile and agree with node, -0 and NaN included; their arguments are evaluated, then
 // converted in order (ToNumber), as node does. `Math.pow` and `**` are the library's pow (#7665), which agrees with
-// node. The members still on a legacy formula (the trigonometric ones, …), Math.random, other arities, the constants
-// and `Math` as a value stay refused: the legacy bodies differ from node's results, and the rest has no Prepared
-// lowering yet. (#7666 admits the library members that agree with node: tests/issue-7666-math-prepared.test.ts.)
+// node. The members still on a legacy formula (the trigonometric ones, …), Math.random and other arities stay refused:
+// the legacy bodies differ from node's results, and the rest has no Prepared lowering yet. (#7666 admits the library
+// members that agree with node: tests/issue-7666-math-prepared.test.ts; #7676 the constants and `Math` as a value:
+// tests/issue-7676-math-realm-object.test.ts.)
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
@@ -93,8 +94,6 @@ describe("#7564 — Math members without a node-exact Prepared lowering refuse",
     ["Math.random", "var r = Math.random();"],
     ["Math.max with three arguments", "var r = Math.max(1, 2, 3);"],
     ["Math.max without arguments", "var r = Math.max();"],
-    ["a constant", "var r = Math.PI;"],
-    ["Math as a value", "var m = Math; var r = m.abs(-1);"],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await refusal(source, runnerOptions());
   });

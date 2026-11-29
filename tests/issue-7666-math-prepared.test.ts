@@ -2,7 +2,8 @@
 //
 // #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
 // (exp, log, pow, round, sign) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
-// in #7564's call arm. A member still on a legacy formula, another arity and a program-replaced member are refused.
+// in #7564's call arm. A member still on a legacy formula, another arity and a member replaced under a computed key are
+// refused. (#7676 answers a member the program replaces: tests/issue-7676-math-realm-object.test.ts.)
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
@@ -102,19 +103,9 @@ describe("#7666 — what the library does not answer exactly is refused", () => 
     ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.atan2(1, 2);"],
     ["Math.exp without an argument", "var r = Math.exp();"],
     ["Math.exp with an extra argument", "var r = Math.exp(1, 2);"],
-    ["a replaced member", "Math.exp = function () { return 7; }; var r = Math.exp(1);"],
-    ["a member replaced through an alias", "var M = Math; M.exp = function () { return 7; }; var r = Math.exp(1);"],
     [
       "a member replaced under a computed key",
       'var k = "exp"; Math[k] = function () { return 7; }; var r = Math.exp(1);',
-    ],
-    [
-      "a member replaced by Object.defineProperty",
-      'Object.defineProperty(Math, "exp", { value: function () { return 7; } }); var r = Math.exp(1);',
-    ],
-    [
-      "a member replaced after its first call",
-      "function later() { Math.log = function () { return 7; }; } var r = Math.log(10); later(); r = r + Math.log(10);",
     ],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await refusal(source, runnerOptions());

@@ -501,7 +501,8 @@ describe("#7350 slice 1 — an expando program agrees with node", () => {
 });
 
 // A writable member of an escaping name never folds: until B3b-1 holds the wrapper rows' members the read refuses by
-// name; `Object`, `eval` and `Math` are no values on this path, so their member writes refuse first.
+// name; `Object` and `eval` are no values on this path, so their member writes refuse first. (#7676) `Math` is the
+// realm's object, whose replaced member is called (tests/issue-7676-math-realm-object.test.ts).
 const NOT_REACHABLE = (key: string) => `${key} is not reachable on this path yet (#7350 B3bc)`;
 const ISNAN = NOT_REACHABLE("Number.isNaN");
 const F = "function () { return 7; }";
@@ -530,7 +531,6 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["Object.keys = f", `Object.keys = ${F}; var out = Object.keys({});`, NOT_REACHABLE("Object.keys")],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
     ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
-    ["Math.abs = f", `Math.abs = ${F}; var out = Math.abs(-1);`, 'identifier "Math" is not in scope'],
   ])("%s refuses by name", async (_label, source, expected) => {
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
