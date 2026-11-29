@@ -79,7 +79,7 @@ const identityRung = (
  * Whether a value of the program may be `rung`'s built-in: the source reads its name as a value
  * (`ProgramObjects.methodValues`), the only read that reaches it other than the call `x.name(…)`.
  */
-export const heldAsValue = (program: LegalizationProgram, rung: BuiltinRung): boolean =>
+export const heldAsValue = (program: LegalizationProgram, rung: Pick<BuiltinRung, "name">): boolean =>
   rung.name === undefined || program.objects.methodValues.has(rung.name);
 
 /** The name `call` calls, when it is `o.m(…)`: the dispatcher's call of a [[Get]] of a constant key on its receiver. */

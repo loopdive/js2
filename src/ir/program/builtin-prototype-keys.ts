@@ -132,9 +132,13 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
 export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
-/** (#7557) The catalog ids of `Function.prototype` and of `Function.prototype.call`; the P1 methods' names. */
+/** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
-export const FUNCTION_CALL_ID = realmMethodId("Function.prototype", "call");
+/** (#7557, #7560) Function.prototype's methods the realm holds by name (`call`, `apply`, `bind`), and one's catalog id. */
+export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.prototype"];
+export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];
+export const functionPrototypeMethodId = (name: FunctionPrototypeMethod): string =>
+  realmMethodId("Function.prototype", name);
 
 /**
  * (#7352) Whether a realm that holds the family of `path`'s constructor holds the static `path` (`"Array.isArray"`) as
@@ -313,7 +317,7 @@ export const wrapperMethodId = (wrapper: NativeWrapperConstructor, name: string)
   realmMethodId(`${wrapper}.prototype`, name);
 
 /** (#7557) Function.prototype's methods the realm holds where a key names one. */
-const FUNCTION_PROTOTYPE_METHOD_KEYS: ReadonlySet<string> = new Set(NATIVE_PROTOTYPE_METHODS["Function.prototype"]);
+const FUNCTION_PROTOTYPE_METHOD_KEYS: ReadonlySet<string> = new Set(FUNCTION_PROTOTYPE_METHODS);
 /** (#7557) Function.prototype's keys the realm holds where the program holds the Function family (`constructor`). */
 const FUNCTION_FAMILY_KEYS = familyKeys(FUNCTION_PROTOTYPE_ID, (id) => realmConstructorById(id)?.family === "function");
 
