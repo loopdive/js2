@@ -13,7 +13,8 @@ import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-ca
 import { nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
-import { identityTest, unlessUnheldOwnKey, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { dynamicWholeObjectStatic, isWholeObjectStatic } from "./dynamic-object-integrity.js";
 import {

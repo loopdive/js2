@@ -12,7 +12,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { INTEGRITY_LEVEL, OWN_KEYS, functionOwnKeyGap, type RealmFamily } from "./builtin-prototype-keys.js";
-import { unlessUnheldOwnKey } from "./dynamic-builtin-methods.js";
+import { unlessUnheldOwnKey } from "./own-property-guards.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { booleanConst, type ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";

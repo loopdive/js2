@@ -17,7 +17,11 @@ const FIXED = {
   // (#7562) The count protocol: the entry read (`arguments.length`) and a direct call's publication.
   "arguments-length": { params: [], results: [scalar("f64")] },
   "publish-argc": { params: [scalar("i32")], results: [] },
-} as const;
+  // (#7557) The realm's built-in caller: its installation, and its reads of the argument vector.
+  "install-builtin-caller": { params: [EXTERNAL], results: [] },
+  argument: { params: [EXTERNAL, scalar("f64")], results: [EXTERNAL] },
+  "argument-count": { params: [EXTERNAL], results: [scalar("f64")] },
+} as const satisfies Record<string, { readonly params: readonly IrType[]; readonly results: readonly IrType[] }>;
 
 /**
  * Semantic signatures only. A matching spelling is not physical permission:

@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7350 B3e) §21.1.3.6 Number.prototype.toString(radix), after thisNumberValue: `js.object.wrapper-data` has answered
- * it, so a receiver that is no Number has thrown its TypeError before the radix is read. The radix is read at compile
- * time. A constant's ToIntegerOrInfinity (`undefined` is 10) outside 2–36 is the RangeError; 10 is ToString; any other
- * is the native formatter's radix body behind a guard. Any other radix is the run-time abort (a shared helper that
- * converts it is #7655).
+ * it, so a receiver that is no Number has thrown its TypeError before the radix is read. A constant radix is read at
+ * compile time: its ToIntegerOrInfinity (`undefined` is 10) outside 2–36 is the RangeError; 10 is ToString; any other
+ * is the native formatter's radix body behind a guard. (#7557) A radix known only at run time (the built-in caller's
+ * argument) is `undefined` or 10 (ToString), or an integer 2–36 for an `x` no radix's guard refuses; any other is the
+ * run-time abort (a shared helper that converts it is #7655).
  *
  * The guard: the radix body prints a fraction's digits up to a 100-digit cap and traps on an integer above 2^53 − 1
  * (#7653). In a power-of-2 radix 2^b a fraction's expansion is exact, and fits the cap where |x| ≥ 2^(52 − 100·b),
@@ -23,11 +24,11 @@ import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js
 type Arm = (result: IrValueId) => IrInstr[];
 
 /** A call's radix argument: the ToNumber of a constant (`undefined` read as 10), or a value known only at run time. */
-export type RadixArgument = number | "non-constant";
+export type RadixArgument = number | { readonly value: IrValueId };
 
 const MAX_SAFE_INTEGER = 2 ** 53 - 1;
 const RANGE_MESSAGE = "toString() radix argument must be between 2 and 36";
-const NON_CONSTANT = "Number.prototype.toString with a non-constant radix";
+const NON_CONSTANT = "Number.prototype.toString with a run-time radix that is no integer from 2 to 36";
 const BEYOND_SAFE = "Number.prototype.toString(radix) of an integer beyond 2^53 - 1 (#7653)";
 const UNPRINTABLE = "Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)";
 
@@ -55,7 +56,7 @@ function constantNumber(
 export function radixArgument(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrValueId): RadixArgument {
   const constant = constantOperandOf(definitions, value);
   if (constant?.kind === "dyn.undefined") return 10;
-  return constantNumber(definitions, constant) ?? "non-constant";
+  return constantNumber(definitions, constant) ?? { value };
 }
 
 /** The smallest magnitude whose fraction the radix body prints exactly in `radix`, where `radix` is a power of 2. */
@@ -75,7 +76,7 @@ export function numberToStringRadix(
   radix: RadixArgument,
   decimal: Arm,
 ): Arm {
-  if (radix === "non-constant") return (r) => b.abort(instr, NON_CONSTANT, r);
+  if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, program, x, radix.value, decimal, r);
   const radixMV = Math.trunc(radix);
   if (!(radixMV >= 2 && radixMV <= 36))
     return (r) =>
@@ -90,11 +91,76 @@ export function numberToStringRadix(
   return (r) => guardedRadixBody(b, instr, x, radixMV, body, r);
 }
 
+/** The answer for `x` and the carrier value `radix`, by the kind `radix` holds. */
+function runTimeRadix(
+  b: ChainBuilders,
+  instr: IrInstr,
+  program: LegalizationProgram,
+  x: IrValueId,
+  radix: IrValueId,
+  decimal: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const number = (r: IrValueId): IrInstr[] => {
+    const body = program.numberFormatRadix ?? gap("Number.prototype.toString(radix) outside a source program");
+    const [value, ten, isTen, low, high, floor, atLeast, atMost, whole, ranged, integer] = Array.from(
+      { length: 11 },
+      b.fresh,
+    );
+    const f64 = (n: number, r: IrValueId): IrInstr => ({
+      kind: "const",
+      value: { kind: "f64", value: n },
+      result: r,
+      resultType: F64,
+    });
+    const test = (op: "f64.eq" | "f64.le" | "i32.and", lhs: IrValueId, rhs: IrValueId, r: IrValueId): IrInstr => ({
+      kind: "binary",
+      op,
+      lhs,
+      rhs,
+      result: r,
+      resultType: BOOLEAN,
+    });
+    const other = (s: IrValueId): IrInstr[] => [
+      f64(2, low),
+      f64(36, high),
+      { kind: "unary", op: "f64.floor", rand: value, result: floor, resultType: F64 },
+      test("f64.le", low, value, atLeast),
+      test("f64.le", value, high, atMost),
+      test("f64.eq", value, floor, whole),
+      test("i32.and", atLeast, atMost, ranged),
+      test("i32.and", ranged, whole, integer),
+      b.branch(
+        integer,
+        (t) => guardedRadixBody(b, instr, x, { value }, body, t),
+        (t) => b.abort(instr, NON_CONSTANT, t),
+        s,
+        CARRIER,
+      ),
+    ];
+    return [
+      b.intrinsic(instr, "js.number.unbox", [radix], value),
+      f64(10, ten),
+      test("f64.eq", value, ten, isTen),
+      b.branch(isTen, decimal, other, r, CARRIER),
+    ];
+  };
+  return b.kindChain(
+    instr,
+    radix,
+    result,
+    (kind, r) => (kind === "undefined" ? decimal(r) : kind === "number" ? number(r) : b.abort(instr, NON_CONSTANT, r)),
+    b.kinds.kindsOf(radix),
+    CARRIER,
+  );
+}
+
+/** `radix`: a constant, or an f64 value that holds an integer from 2 to 36, for which no fraction is printed. */
 function guardedRadixBody(
   b: ChainBuilders,
   instr: IrInstr,
   x: IrValueId,
-  radix: number,
+  radix: number | { readonly value: IrValueId },
   body: IrFuncRef,
   result: IrValueId,
 ): IrInstr[] {
@@ -119,13 +185,17 @@ function guardedRadixBody(
   );
   // A fraction: `x − floor(x)` is positive for a finite non-integer, NaN for NaN and ±Infinity.
   const fraction = binary("f64.gt", binary("f64.sub", number, unary("f64.floor", number)), constant(0));
-  const floor = exactFractionFloor(radix);
+  const floor = typeof radix === "number" ? exactFractionFloor(radix) : undefined;
   const unprintable =
     floor === undefined ? fraction : binary("i32.and", fraction, binary("f64.lt", magnitude, constant(floor)));
   const formatted = (r: IrValueId): IrInstr[] => {
-    const [radixValue, text] = [b.fresh(), b.fresh()];
+    const [radixValue, text] = [typeof radix === "number" ? b.fresh() : radix.value, b.fresh()];
+    const held: IrInstr[] =
+      typeof radix === "number"
+        ? [{ kind: "const", value: { kind: "f64", value: radix }, result: radixValue, resultType: F64 }]
+        : [];
     return [
-      { kind: "const", value: { kind: "f64", value: radix }, result: radixValue, resultType: F64 },
+      ...held,
       { kind: "call", target: body, args: [number, radixValue], result: text, resultType: STRING },
       carried(text, r),
     ];
