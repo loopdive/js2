@@ -353,10 +353,22 @@ import {
 } from "../capability-registry.js";
 import { isDomCapabilityImportName, isDomInteractionImportName } from "../dom-capability-contract.js";
 import { reportError, reportErrorNoNode } from "./context/errors.js";
-import { allocLocal, getLocalType } from "./context/locals.js";
+import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
 import { hostFreeEnvironment } from "./context/types.js";
-import { reinstallPreHoistedLetConstBinding } from "./statements/eager-capture-box.js";
+import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";
+import {
+  earlyObservedDeclarations,
+  runsRepeatedly,
+  visibleVariableDeclaration,
+} from "./closures/declaration-write-analysis.js";
+import { blockScopeStatements } from "../shared/annexb-block-functions.js";
+import {
+  collectBlockScopedNames,
+  discardBlockScopedShadows,
+  saveBlockScopedShadowsForNames,
+} from "./statements/shared.js";
 import type {
+  BlockScopedSlot,
   ClosureInfo,
   CodegenContext,
   CodegenOptions,
@@ -13427,123 +13439,108 @@ export function hoistLetConstWithTdz(
   //
   // The function body's OWN declarations are the ones that genuinely live for
   // the whole function, so they claim their slots first; a nested block's
-  // same-named binding then finds the name occupied and gets a fresh local from
-  // `saveBlockScopedShadows` at block entry, which is what block scoping means.
-  // Pass 2 is the original walk verbatim — it re-visits the top-level
-  // declarations, but they are already in `localMap` and skip.
+  // same-named binding has its own slot, which is what block scoping means.
+  //
+  // (#7624) Pass 2 gives every nested-block declaration its own slot, recorded
+  // only in `blockScopedSlots`: its name is bound at its block's entry, never at
+  // function level, so a read or write of the name outside the block still
+  // reaches the outer binding.
+  fctx.blockScopedSlots ??= new Map();
   for (const stmt of stmts) {
-    if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt);
-  }
-  // (#6994) A nested block's `let f` must not claim the function-level slot of
-  // a same-named function/class DECLARATION of this body: that binding is not
-  // in `localMap` yet (hoistFunctionDeclarations runs later), so the claim would
-  // hand the declaration the block's slot and type. The block gets its own slot
-  // at block entry (`preallocateBlockScopedSlots`) like any genuine shadow.
-  const reserved = new Set<string>();
-  for (const stmt of stmts) {
-    if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) reserved.add(stmt.name.text);
+    if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, false);
   }
   for (const stmt of stmts) {
-    walkStmtForLetConst(ctx, fctx, stmt, reserved);
+    if (!ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, true);
   }
 }
 
+/** The node whose scope a statement's lexical declarations belong to: its block, or a case clause's case block. */
+function lexicalScopeOf(stmt: ts.Statement): ts.Node {
+  return ts.isCaseClause(stmt.parent) || ts.isDefaultClause(stmt.parent) ? stmt.parent.parent : stmt.parent;
+}
+
 /**
- * (#5271 step 2.3) Pre-allocate the value slot (and TDZ flag) of a BLOCK's own
- * direct `let`/`const`/`using` declarations at block ENTRY.
- *
- * `hoistLetConstWithTdz` only ever ran for a whole function body, so a block's
- * lexical binding got its local at the DECLARATION, not at block entry. A
- * closure built earlier in the same block — `{ p = function(){ return x; };
- * let x = 'inside'; }` — therefore found no slot named `x` and fell through to
- * whatever the spelling resolved to outside the block: the enclosing local, or
- * a same-spelled module global (`__mod_x`). Both are the wrong binding
- * (§13.2.14: the block's declarative environment is created before ANY of its
- * statements run), and the module-global case is cluster A of #5271.
- *
- * Pass the block's DIRECT statements only. `walkStmtForLetConst` claims a slot
- * per name and skips names already in `localMap`, so this must run AFTER
- * `saveBlockScopedShadowsForNames` has hidden the outer entries; it then also
- * records `preHoistedLetConstSlots`, which is what makes the later
- * `compileVariableStatement` reuse this slot instead of allocating a second one.
+ * (#7624) The `blockScopedSlots` record of `decl`. A loop body's own
+ * declaration is claimed here, on first demand, so only the ones a hoisted
+ * function captures get a function-entry slot. `undefined` when this frame ran
+ * no function-entry hoist (`__module_init`), or `decl` is no nested-block
+ * `let`/`const` of it.
+ */
+export function blockScopedSlotOf(
+  ctx: CodegenContext,
+  fctx: FunctionContext,
+  decl: ts.VariableDeclaration,
+): BlockScopedSlot | undefined {
+  const records = fctx.blockScopedSlots;
+  if (records === undefined || records.has(decl)) return records?.get(decl);
+  const stmt = decl.parent.parent;
+  const loop = ts.isVariableStatement(stmt) && ts.isBlock(stmt.parent) ? stmt.parent.parent : undefined;
+  if (loop && ts.isIterationStatement(loop, false) && loop.statement === stmt.parent) {
+    walkStmtForLetConst(ctx, fctx, stmt, true);
+  }
+  return records.get(decl);
+}
+
+/**
+ * (#5271 step 2.3) Bind a block's own `let`/`const`/`using` names at ENTRY
+ * (§13.2.14), so `{ p = function(){ return x; }; let x; }` captures the block's
+ * `x`. (#7624) A declaration with a `blockScopedSlots` record binds it; one
+ * without (`__module_init`) claims a slot here. Run AFTER
+ * `saveBlockScopedShadowsForNames` has hidden the outer entries.
  */
 export function preallocateBlockScopedSlots(
   ctx: CodegenContext,
   fctx: FunctionContext,
-  stmts: readonly ts.Statement[],
+  scope: ts.Block | ts.CaseBlock,
 ): void {
-  // (#5271 step 5) In a FUNCTION, a block that also hoists a function declaration
-  // as a DIRECT child only re-installs the function-entry pre-hoist slots (and
-  // TDZ flags) that hoisted function already pinned: fresh block slots would hand
-  // it a ref cell minted only at the DECLARATION (a null deref instead of the
-  // §13.3.1 ReferenceError). (#6651 V5) `__module_init` has no function-entry
-  // pre-hoist, so its blocks allocate here as usual — otherwise a script-scope
-  // block function captures nothing and reads its own `undefined` local. A TDZ
-  // flag box teed at a non-dominating call is null-guarded (`emitLocalTdzInit`).
-  if (fctx.name !== "__module_init" && stmts.some((stmt) => ts.isFunctionDeclaration(stmt))) {
-    for (const stmt of stmts) {
-      if (ts.isVariableStatement(stmt)) reinstallPreHoistedCapturedSlots(ctx, fctx, stmt);
-    }
-    return;
-  }
-  for (const stmt of stmts) {
-    if (!ts.isVariableStatement(stmt)) continue;
-    reinstallPreHoistedCapturedSlots(ctx, fctx, stmt);
-    walkStmtForLetConst(ctx, fctx, stmt);
+  bindBlockScopedRecords(ctx, fctx, scope);
+  for (const stmt of blockScopeStatements(scope)) {
+    if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, false);
   }
 }
 
 /**
- * (#5271 F1) Put back the slot the FUNCTION-ENTRY pre-hoist already claimed for
- * a block's own `let`/`const`, when a plain nested `function` captures it.
- *
- * `hoistFunctionDeclarations` runs at function entry and recurses into nested
- * `if`/`try`/block statements, PINNING each capture to `fctx.localMap.get(name)`
- * as it stands then — the slot `hoistLetConstWithTdz` claimed. Block entry then
- * hides that entry (`saveBlockScopedShadowsForNames`), and without this the
- * block-entry pre-allocation minted a SECOND slot and overwrote the
- * `preHoistedLetConstSlots` record, so the declaration wrote slot B while the
- * hoisted function kept reading slot A (null / 0 / a trap). On the base tree
- * `compileVariableStatement`'s #2814 Bug-C path realigned the declaration to A;
- * it is guarded by `!fctx.localMap.has(name)`, so the extra slot silenced it.
- *
- * The admission test is deliberately the SAME one that Bug-C path uses — a
- * capture by a plain (non-async, non-generator) nested function, and a
- * pre-hoist record for THIS declaration. A declaration the function-entry hoist
- * skipped (because an outer same-named binding had already claimed the name)
- * has no record and still gets its own block-fresh slot, which is what makes
- * `{ p = function(){ return x; }; let x; }` capture the block binding.
+ * Bind the `blockScopedSlots` records of `scope`'s own declarations. One that
+ * can be observed before it runs (`earlyObservedDeclarations`) gets its record
+ * here if it has none yet (a loop body's), and, when the scope runs repeatedly,
+ * its TDZ flag is reset: each entry is a fresh binding.
  */
-function reinstallPreHoistedCapturedSlots(
+function bindBlockScopedRecords(ctx: CodegenContext, fctx: FunctionContext, scope: ts.Block | ts.CaseBlock): void {
+  const early = earlyObservedDeclarations(scope);
+  const repeated = early.size > 0 && runsRepeatedly(scope);
+  for (const stmt of blockScopeStatements(scope)) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    for (const decl of stmt.declarationList.declarations) {
+      const record = early.has(decl) ? blockScopedSlotOf(ctx, fctx, decl) : fctx.blockScopedSlots?.get(decl);
+      if (record === undefined || !ts.isIdentifier(decl.name)) continue;
+      bindBlockScopedSlot(fctx, decl.name.text, record, repeated && early.has(decl));
+    }
+  }
+}
+
+/**
+ * (#7624) Compile `body` inside `block`'s lexical scope: hide the outer bindings
+ * of its names, bind its own declarations at entry, and drop them at exit, so
+ * nothing the block declares stays visible after it.
+ *
+ * A loop body's own declarations have a record only when something can observe
+ * them before they run (`blockScopedSlotOf`); the others keep the slot, and so
+ * the type, that their declaration allocates: the hoist's type cascade gives a
+ * closure initializer an externref slot, which a loop body must not pay for.
+ */
+export function compileInBlockScope(
   ctx: CodegenContext,
   fctx: FunctionContext,
-  stmt: ts.VariableStatement,
+  block: ts.Block,
+  loopBody: boolean,
+  body: () => void,
 ): void {
-  const records = fctx.preHoistedLetConstSlots;
-  if (records === undefined || records.size === 0) return;
-  const TDZ_FLAGS = ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing;
-  if (!(stmt.declarationList.flags & TDZ_FLAGS)) return;
-  for (const decl of stmt.declarationList.declarations) {
-    if (!ts.isIdentifier(decl.name)) continue;
-    const record = records.get(decl);
-    if (record === undefined || record.valueSlot < fctx.params.length) continue;
-    const name = decl.name.text;
-    if (fctx.localMap.has(name)) continue;
-    let capturedByPlainFn = false;
-    let cpsCaptured = false;
-    for (const [capturerName, caps] of ctx.nestedFuncCaptures) {
-      if (!caps.some((c) => c.name === name)) continue;
-      if ((ctx.asyncFunctions?.has(capturerName) ?? false) || (ctx.generatorFunctions?.has(capturerName) ?? false)) {
-        cpsCaptured = true;
-        break;
-      }
-      capturedByPlainFn = true;
-    }
-    if (!capturedByPlainFn || cpsCaptured) continue;
-    // (#5356) The cell when the slot was capture-boxed at function top, else
-    // the raw slot — the declaration must write whichever the callee reads.
-    reinstallPreHoistedLetConstBinding(fctx, name, record);
-  }
+  const names = collectBlockScopedNames(block);
+  const saved = saveBlockScopedShadowsForNames(fctx, names);
+  if (loopBody) bindBlockScopedRecords(ctx, fctx, block);
+  else preallocateBlockScopedSlots(ctx, fctx, block);
+  body();
+  discardBlockScopedShadows(fctx, names, saved);
 }
 
 /**
@@ -13804,12 +13801,8 @@ function inferLetConstInitializerWasmType(
   return { kind: "ref_null", typeIdx: receiverType.typeIdx };
 }
 
-function walkStmtForLetConst(
-  ctx: CodegenContext,
-  fctx: FunctionContext,
-  stmt: ts.Statement,
-  reserved?: ReadonlySet<string>,
-): void {
+/** `nested`: `stmt` sits in a nested block, so its declarations get unbound slots recorded in `blockScopedSlots`. */
+function walkStmtForLetConst(ctx: CodegenContext, fctx: FunctionContext, stmt: ts.Statement, nested: boolean): void {
   if (ts.isVariableStatement(stmt)) {
     const list = stmt.declarationList;
     // Hoist `let`/`const`/`using` (not var — var is already hoisted).
@@ -13843,7 +13836,7 @@ function walkStmtForLetConst(
       }
       if (ts.isIdentifier(decl.name)) {
         const name = decl.name.text;
-        if (fctx.localMap.has(name) || reserved?.has(name)) continue;
+        if (nested ? fctx.blockScopedSlots?.has(decl) : fctx.localMap.has(name)) continue;
         // #2641: do NOT skip names that collide with a module global. A
         // function-body let/const that shadows a same-named module variable
         // MUST get its own Wasm local (proper lexical shadowing). Previously
@@ -14016,22 +14009,18 @@ function walkStmtForLetConst(
         if (wasmType.kind === "externref") {
           wasmType = resolveFnctorTypedBindingType(ctx, decl) ?? wasmType;
         }
-        const valueSlot = allocLocal(fctx, name, wasmType);
-        // (#2814) Record the pre-hoisted slot for THIS declaration so
-        // compileVariableStatement can reuse it when saveBlockScopedShadows later
-        // deletes the block-let's own slot (the duplicate-local desync — Bug C).
-        // Recorded only here, i.e. only for names the pre-pass actually allocated
-        // (absent from localMap ⇒ no outer/param/var shadow). Genuine shadows are
-        // skipped above (the `localMap.has(name)` continue) and never recorded.
-        if (!fctx.preHoistedLetConstSlots) fctx.preHoistedLetConstSlots = new Map();
-        const preHoistRecord: { valueSlot: number; flagSlot?: number } = { valueSlot };
-        fctx.preHoistedLetConstSlots.set(decl, preHoistRecord);
-        // Only add TDZ flag if static analysis can't prove all accesses are safe
-        if (needsTdzFlag(ctx, decl)) {
-          if (!fctx.tdzFlagLocals) fctx.tdzFlagLocals = new Map();
-          const flagIdx = allocLocal(fctx, `__tdz_${name}`, { kind: "i32" });
-          fctx.tdzFlagLocals.set(name, flagIdx);
-          preHoistRecord.flagSlot = flagIdx;
+        const alloc = nested ? allocUnboundLocal : allocLocal;
+        const valueSlot = alloc(fctx, name, wasmType);
+        if (nested) {
+          const record: BlockScopedSlot = { valueSlot };
+          if (fctx.localMap.has(name) || visibleVariableDeclaration(lexicalScopeOf(stmt), name)) record.shadows = true;
+          // Only add TDZ flag if static analysis can't prove all accesses are safe
+          if (needsTdzFlag(ctx, decl)) {
+            record.flagSlot = alloc(fctx, blockScopedLocalName("__tdz_", name, record), { kind: "i32" });
+          }
+          recordBlockScopedSlot(fctx, decl, record);
+        } else if (needsTdzFlag(ctx, decl)) {
+          (fctx.tdzFlagLocals ??= new Map()).set(name, alloc(fctx, `__tdz_${name}`, { kind: "i32" }));
         }
       }
       if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
@@ -14048,36 +14037,45 @@ function walkStmtForLetConst(
   }
   // Recurse into block-like structures (but NOT into nested functions)
   if (ts.isBlock(stmt)) {
-    for (const s of stmt.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+    for (const s of stmt.statements) walkStmtForLetConst(ctx, fctx, s, true);
     return;
   }
   if (ts.isIfStatement(stmt)) {
-    walkStmtForLetConst(ctx, fctx, stmt.thenStatement, reserved);
-    if (stmt.elseStatement) walkStmtForLetConst(ctx, fctx, stmt.elseStatement, reserved);
+    walkStmtForLetConst(ctx, fctx, stmt.thenStatement, true);
+    if (stmt.elseStatement) walkStmtForLetConst(ctx, fctx, stmt.elseStatement, true);
     return;
   }
-  if (ts.isForStatement(stmt)) {
+  if (ts.isIterationStatement(stmt, false)) {
     // Do NOT pre-allocate for-loop let/const initializer variables here.
     // compileForStatement handles their allocation with correct types (e.g. i32
     // for integer loop counters). Pre-allocating here would create duplicate
     // locals: one f64 from the pre-pass, one i32 from codegen — see #954.
-    // The loop body may still declare let/const variables, so recurse into it.
-    walkStmtForLetConst(ctx, fctx, stmt.statement, reserved);
+    // (#7624) The body's own declarations are claimed lazily, only when a
+    // hoisted function captures one (`blockScopedSlotOf`); its nested blocks
+    // are walked as usual.
+    const body = stmt.statement;
+    for (const s of ts.isBlock(body) ? body.statements : [body]) {
+      if (!ts.isVariableStatement(s)) walkStmtForLetConst(ctx, fctx, s, true);
+    }
+    return;
+  }
+  if (ts.isLabeledStatement(stmt)) {
+    walkStmtForLetConst(ctx, fctx, stmt.statement, true);
     return;
   }
   if (ts.isTryStatement(stmt)) {
-    for (const s of stmt.tryBlock.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+    for (const s of stmt.tryBlock.statements) walkStmtForLetConst(ctx, fctx, s, true);
     if (stmt.catchClause) {
-      for (const s of stmt.catchClause.block.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+      for (const s of stmt.catchClause.block.statements) walkStmtForLetConst(ctx, fctx, s, true);
     }
     if (stmt.finallyBlock) {
-      for (const s of stmt.finallyBlock.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+      for (const s of stmt.finallyBlock.statements) walkStmtForLetConst(ctx, fctx, s, true);
     }
     return;
   }
   if (ts.isSwitchStatement(stmt)) {
     for (const clause of stmt.caseBlock.clauses) {
-      for (const s of clause.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+      for (const s of clause.statements) walkStmtForLetConst(ctx, fctx, s, true);
     }
   }
 }
