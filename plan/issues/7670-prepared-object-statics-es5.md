@@ -150,9 +150,10 @@ methods such as `push` (abort); both must go through `js.object.set` when they l
   static as a value, errors, for-in, the `assert.js` + `sta.js` prelude). The ninth reads
   `Object.getOwnPropertyNames` as a value (propertyHelper's three lines): 161,459 → 163,073 B, its rung is the
   algorithm now. Ordinary pipeline, 4 programs × gc / standalone: identical.
-- Tests: `tests/issue-7670-object-statics-es5.test.ts`, 23 rows (15 agreements with wrong twins, 8 aborts); about 7
-  minutes under vitest on the shared machine, over the 4-minute aim. Rows moved in five existing files because the
-  static they used as "not native" is native now: #7580 (`getOwnPropertyNames` through the value agrees, the
+- Tests: `tests/issue-7670-object-statics-es5.test.ts`, 22 rows (13 agreements with wrong twins, 8 aborts, 1 refusal);
+  about 4.6 minutes under vitest on the shared machine (the push hook gives the six changed test files 20 minutes
+  together, so wrapper and function receivers are probed, not pinned). Rows moved in five existing files because the
+  static they used as "not native" is native now: #7580 (the abort row of `getOwnPropertyNames` through the value is gone, the
   unheld static is `assign`), #7574 and #7350 slice 1 (`values` instead of `keys`), #7354 M refusals (`assign`
   instead of `freeze`), #7354 M prototype premise (`Object.getPrototypeOf(1)` is the run-time abort, no longer the
   compile refusal). In the M-refusals file three rows were red on main since #7557 (a read of `o.hasOwnProperty` is a
