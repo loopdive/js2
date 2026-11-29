@@ -169,7 +169,8 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
 /**
  * (#7354 P1, #7557) The prototype methods a realm holds by name, by the prototype that holds them: where a key of the
- * program names one, the realm holds that prototype's all (`native-realm-requirements.ts`). Object.prototype's P1
+ * program names one, the realm holds that prototype's all, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
+ * `native-realm-requirements.ts`). Object.prototype's P1
  * methods and Function.prototype's `call`, (#7560) `apply` and `bind`.
  */
 export const NATIVE_PROTOTYPE_METHODS = Object.freeze({

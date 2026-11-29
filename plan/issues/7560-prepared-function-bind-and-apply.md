@@ -4,7 +4,7 @@ title: "Prepared path: `Function.prototype.bind` and `apply`"
 status: done
 sprint: current
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-29
 completed: 2026-11-28
 priority: high
 horizon: l
@@ -131,7 +131,8 @@ still the caller's whole body: it reads the vector's first elements and tests `f
 - `bind`: the bound `this` and arguments with fewer and more call arguments (`f.bind({ v: 7 }, 1)(2, 3)`); `typeof`,
   `length` (max(0, target's − bound), from the target's own `length`, also 5.7, "3", NaN, ±Infinity), `name`
   ("bound f", "bound " for a non-string), identity (`f.bind() !== f.bind()`), `instanceof Function`, no own
-  `prototype`; chains (`b1.bind(…)`); targets: source functions, declarations, closures, held statics
+  `prototype`; chains (`b1.bind(…)`); targets: source functions, declarations, closures (one whose
+  captured variable is mutated aborts when called, as its `c.call(…)` does on the base), held statics
   (`Object.defineProperty.bind(null)`), held methods, `call` itself (`Function.prototype.call.bind(m)(recv, a)`),
   `apply`, a realm constructor through an alias (its bound call aborts); a strict target sees the bound `this` as
   given; a bound function as a
@@ -161,7 +162,7 @@ still the caller's whole body: it reads the vector's first elements and tests `f
 | `(function () {}).bind()`, `f.bind` on a local typed as a closure; `Function.bind(null)` | refuses (front-end limits of the base) |
 | `new f.bind()` by name | run-time abort, as `new f.call()` on the base (`new` of `bind` / `apply` through an alias throws the TypeError) |
 | a program that names `Symbol` in a function and spells `apply` | refuses (the length's ToPrimitive, `ordinaryToPrimitive`'s rule; no ES5 harness file names `Symbol`) |
-| `bound.caller`, `bound.arguments` | run-time abort |
+| `bound.arguments` | run-time abort (`bound.caller` is the TypeError since the merge onto #7557, below) |
 
 **Cost.** A program that spells neither `bind` nor `apply` is byte-identical to the base: eight Prepared programs
 (a function and `new Number`, `valueOf`, `new Object`, `new Error`, closures, `f.call(o, 2)`, a held
@@ -217,3 +218,102 @@ reads `toString`.
 **Not done here.** `call` with more than three arguments (the price is in the plan change); [[Construct]] and
 [[HasInstance]] of a bound function; a member access on a closure-typed local (`(function () {}).bind()`), the
 front end's limit #7557 names.
+
+## Review r1 (2026-11-28, on 1fc9901119 against 2310984484): MET
+
+Fresh-context adversarial review. About 142 programs compared with node in a fresh realm: 110 agreements, each with a
+failing wrong twin; 9 refusals; 23 run-time aborts, all documented or present on the base; 0 wrong values, 0 invalid
+modules, 0 compile exceptions. Seven Prepared programs without `bind` / `apply`, including the `assert.js` + `sta.js`
+prelude, and eight ordinary-pipeline binaries were byte-identical to the base; `apply` grows 233 B per extra site,
+`bind` 159 B. Both test files pass alone; the two #3518 catalog files fail identically on the base. Typecheck,
+dead-exports, ir-layering, import-cycles, budgets and boundaries pass. Seven non-blocking notes, none requiring a
+change before merge; what became of each is in the next section.
+
+## Onto #7557 fe07febe12 (2026-11-29)
+
+#7557 was rebuilt on main with logic changes (one rung table, derived `heldNonConstructors`, named abort reasons, the
+tag fold's `call` not counted, three modules split out). This branch is merged onto it (merge 086dd4b1c0).
+
+**Conflicts and their resolution.**
+
+| file | resolution |
+| --- | --- |
+| `dynamic-builtin-call.ts` (`dynamicBuiltinCall`, `heldNonConstructors`) | #7557's structure. Its `callTest` special case and its `methodValues.has("call") ? [FUNCTION_CALL_ID]` are gone: `call`, `apply`, `bind`, a bound function and the list element are rungs (`functionMethodRungs(program)`, `dynamic-function-methods.ts`) of the same shape as `heldBuiltinRungs`' (`name`, `ids`, `test`), tested first in the one ladder. `heldNonConstructors` is the ids of those the source reads as values (`heldAsValue`, so behind `methodValues`) plus `valueRungs`': no second id list. |
+| `dynamic-builtin-methods.ts` | #7557's file (the tag fold, the own-key guards and the old `heldNonConstructors` left it), plus `functionMethodTest`, `boundFunctionTest`, `bindsFunctions`. `realmCallTest` and `FUNCTION_CALL_ID` are removed: the tag fold (`dynamic-object-tag-call.ts`) tests `call` through `functionMethodTest`. `unlessStringObject` is exported from #7557's `own-property-guards.ts`; this branch's copy is gone. |
+| `dynamic-function-operations.ts` (`dynamicConstruct`, `dynamicInstanceOf`) | #7557's `b.nonConstructors` and `b.holds`, with the bound-function test before them; both aborts name their reason. |
+| `closure-invocation-callables.ts` (core, runtime) | #7557's `FIXED_KINDS` / `FIXED` tables with this branch's five kinds added; `builtinCallerCallableSignature` reads `FIXED`. |
+| `compiler-boundaries.json` | both sides' rows. |
+| `tests/issue-7557-function-call.test.ts` | #7557's file without its abort row for propertyHelper's line 31 and its two refusal rows for a read of `apply` / `bind` (agreements in this issue's files). |
+
+Not conflicts, but changed by the merge: every abort of this branch names its reason (`call` with more than three
+arguments keeps #7557's text); a rung reads the callee from its call (`BuiltinCall.callee`); the caller's call carries
+`radix`. `js.object.init-function` gained a fifth operand on main (#7489, whether the function owns `caller`): a bound
+function passes `false`, so `bound.caller` is now Function.prototype's accessor's TypeError, as in node (it aborted).
+The two test files pass `abortsAtRunTime`'s reason parameter (`undefined`).
+
+**Bytes** (Prepared, runner options, standalone; #7557 = fe07febe12; sha256 compared).
+
+| program | #7557 | here |
+| --- | --- | --- |
+| `" a ".trim()` by name | 48,645 | identical |
+| `Object.prototype.toString.call(v)` (the tag fold) | 24,585 | identical |
+| `new F` and three wrappers | 37,401 | identical |
+| `g instanceof E`, `g` a closure from a factory, `Object` held | 29,609 | identical |
+| `f.call(o, 2)` | 46,105 | identical |
+| `Object.prototype.hasOwnProperty.call(o, "x")` | 52,729 | identical |
+| `o.h = Object.prototype.hasOwnProperty; o.h("x")` | 52,514 | 52,457 (−57) |
+| `assert.js` + `sta.js` + one assertion | 91,959 | identical |
+| the prelude + propertyHelper's lines 27 and 35 | 95,851 | identical |
+
+The one difference is a function less: #7557 reserves `__builtin_argument` and `__builtin_argument_count` together
+where either is called; here each caller callable is reserved where a unit calls it, and that program (no `call`
+spelled) never reads the count. The harness prelude spells neither `bind` nor `apply` and does not grow. Ordinary
+pipeline: four programs (one using `bind`, `apply` and `call`) on `gc` and `standalone`, eight binaries, identical.
+No fold answers `apply` or `bind` by name on this path: the only fold is the object tag's `call`, whose names the
+source walk skips whatever follows; `Object.prototype.toString.apply(v)` is a real `apply` (50,161 B).
+A one-site `f.apply(o, list)` is 48,130 B, `f.bind(o)(2)` 47,427 B.
+
+**propertyHelper.js, lines 27–35** (after `assert.js` + `sta.js`, each line alone with an assertion on what it binds;
+a failing assertion ends the program).
+
+| line | #7557 | here |
+| --- | --- | --- |
+| 27 `Array.isArray`, 28 `Object.defineProperty`, 29 `getOwnPropertyDescriptor`, 30 `getOwnPropertyNames` | run | run |
+| 31 `__join`, 32 `__push` | abort at `bind` | the binding runs; a call of it aborts (`Array.prototype.join` / `push` have no body) |
+| 33 `__hasOwnProperty`, 34 `__propertyIsEnumerable` | abort at `bind` | run and answer |
+| 35 `Math.pow(2, 32) - 1` | runs alone | runs alone |
+| 27–34 together | abort at `bind` | run |
+
+The next stop is line 35 at compile time, on both: `identifier "Math" is not in scope` once the program reads a
+static of `Object` as a value (line 28 with line 35 is enough; lines 27 or 33 with 35 run). So the whole file still
+refuses, for a reason outside this issue.
+
+**The review's notes.**
+
+| note | outcome |
+| --- | --- |
+| 1 the #7557 test's pointer to a file that does not exist | fixed |
+| 2 the catalog's doc said "that prototype's all" | doc fixed. `SINGLY_HELD_PROTOTYPE_METHODS` stays: carrying the policy in `NATIVE_PROTOTYPE_METHODS` changes the table's shape for every reader and for the #3518 files that pin it |
+| 3 `BOUND_FUNCTION_CALLABLES` beside the callable table | left: the alternative is a flag on every row of `FIXED` for two rows |
+| 4 the null callee as the list loop's element read | left: a separate entry is a second installed closure in every `apply`-spelling program |
+| 5 two gating shapes on one ladder | fixed by the merge: `functionMethodRungs` returns named rungs and the consumer filters |
+| 6 `call`'s count-picked chain beside the vector loop | left (the cost rule); a follow-up issue is the lead's to allocate |
+| 7 closures as targets without the mutated-capture abort | fixed in "What works" |
+
+**Measured on this head.**
+
+- Probes against node in a fresh realm around what the merge touched (bind with and without bound arguments, extra
+  call arguments, `new` / `instanceof` of a bound function, `apply` with an array-like, `null`, `undefined`, a
+  primitive, a function, a realm array, `call.bind(method)` on receivers of each kind for four methods, `bind` /
+  `apply` / `call` replaced before and after the site, each read as a value under another name, `new` of each, the
+  radix through `apply` and `bind`, a bound function's own keys and `caller`): 38 programs, 32 right with failing
+  twins, 5 aborted (`new` and `instanceof` of a bound function, `__hasOwnProperty(null, k)` inside a function,
+  `new f.bind()` by name, ToString of a bound function), 1 refused (an array literal as the list), 0 wrong, 0 invalid,
+  0 compile exceptions.
+- `tests/issue-7560-bind.test.ts` 23, `tests/issue-7560-apply.test.ts` 16, `tests/issue-7557-function-call.test.ts` 47
+  (its 50 less the three rows above): all pass.
+- Typecheck, LOC, function, coercion, oracle, dead-exports, import-cycles and ir-layering gates pass; the boundaries
+  inventory against main exits 0. With `LOC_GATE_BASE` at main's tip the LOC and function gates fail only in
+  `src/codegen/statements/*`, `src/codegen/statements.ts`, `src/codegen/context/types.ts` and `src/codegen/index.ts`,
+  which this branch does not touch.
+- `src/ir/from-ast.ts`: 17,044 lines, as on #7557.
