@@ -108,7 +108,9 @@ function listBindsLexically(stmts: readonly ts.Statement[], name: string): boole
  * CaseBlock, whose LexicallyDeclaredNames span all its clauses (a `let F` in a sibling clause binds `F` for the whole
  * CaseBlock). `undefined` for any other node.
  */
-function blockScopeStatements(node: ts.Node): readonly ts.Statement[] | undefined {
+export function blockScopeStatements(node: ts.Block | ts.CaseBlock): readonly ts.Statement[];
+export function blockScopeStatements(node: ts.Node): readonly ts.Statement[] | undefined;
+export function blockScopeStatements(node: ts.Node): readonly ts.Statement[] | undefined {
   if (ts.isBlock(node)) return node.statements;
   if (ts.isCaseBlock(node)) return node.clauses.flatMap((clause) => clause.statements);
   return undefined;
@@ -346,9 +348,8 @@ export function annexBHoistCancels(fnDecl: ts.FunctionDeclaration): ts.Block | n
  * binds the name, B.3.3.1 step 3.f still requires that *evaluating* the
  * block-nested `function F` perform `fenvRec.SetMutableBinding(F, fobj, false)`
  * on that existing binding. The compiler modelled only the "create a new
- * web-compat binding" half (`annexBBlockNestedEligible` in
- * `statements/nested-declarations.ts`, which bails outright when the name
- * already has a local) — so `var f = 123` in the same scope never saw the
+ * web-compat binding" half (`annexBBlockNestedEligible` below, which bails
+ * outright when the name already has a local) — so `var f = 123` in the same scope never saw the
  * function object, and every `annexB/language/*-existing-var-update` test read
  * the var's own value instead.
  *
@@ -674,4 +675,181 @@ function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): bool
  */
 export function annexBWritesScriptBinding(sourceFile: ts.SourceFile, name: string): boolean {
   return annexBBlockFunctions(sourceFile).some((entry) => entry.writesVar && entry.declaration.name.text === name);
+}
+
+/**
+ * (#2552) Is the block-fn name `name` OBSERVED at function scope OUTSIDE its
+ * declaring `block`? — i.e. is there a value reference to `name` somewhere in the
+ * enclosing Annex-B scope (the nearest function/global boundary containing
+ * `block`) that is NOT lexically inside `block` and NOT the declaration's own
+ * name?
+ *
+ * This is the #2552 narrowing. Phase 2 (PR #1769) pre-allocated the outer
+ * var-binding (an externref TDZ local + an i32 flag) for EVERY structurally
+ * eligible block-nested function. That perturbed local-index layout for the
+ * dominant test262 harness shape — a function that merely *contains* a
+ * block-nested helper (Array-method and dstr test files wrap assertions + fns
+ * in blocks) — and the full gate flagged -1180 (`wasm_compile`/`null_deref` in
+ * `Array/prototype` + dstr buckets). The outer binding is only OBSERVABLE via a
+ * reference to `name` outside the block; when there is none, the pre-Phase-2
+ * codegen (no alloc, no flag, no `annexBOuterBindings` entry) is fully correct
+ * and must stay byte-identical. Restricting allocation to the observed case
+ * keeps the hot path untouched while still implementing the case-B lifecycle
+ * where it is actually visible.
+ */
+function annexBNameObservedOutsideRange(name: string, declaringRange: ts.Node): boolean {
+  // Find the enclosing Annex-B scope (function body / source file) holding `block`.
+  const scope = enclosingVarScope(declaringRange);
+  if (!scope) return false;
+  // For a function-like boundary, scan its body; for SourceFile/ModuleBlock, the
+  // node itself is the statement container.
+  const scanRoot: ts.Node =
+    !ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && "body" in scope
+      ? ((scope as ts.FunctionLikeDeclarationBase).body ?? scope)
+      : scope;
+
+  let observed = false;
+  const visit = (node: ts.Node): void => {
+    if (observed) return;
+    // Do not descend into the declaring block itself — references there are the
+    // function's own scope, not the outer binding.
+    if (node === declaringRange) return;
+    // Do not cross into a NESTED function scope (it has its own bindings; a
+    // same-named decl there shadows and is handled on its own pass). The
+    // `scanRoot` boundary itself is allowed (we started inside it).
+    if (node !== scanRoot && isVarScopeBoundary(node)) return;
+    if (ts.isIdentifier(node) && node.text === name && isAnnexBValueReference(node)) {
+      observed = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(scanRoot, visit);
+  return observed;
+}
+
+/**
+ * (#2552) True when identifier `id` is a value *reference* that could observe the
+ * Annex B outer binding — excludes property names (`obj.F`, `{F: …}`),
+ * declaration names (the binding sites), and labels. A bare `F`, `typeof F`,
+ * `F()`, `F` as an argument, etc. count.
+ */
+export function isAnnexBValueReference(id: ts.Identifier): boolean {
+  const parent = id.parent;
+  if (!parent) return false;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === id) return false;
+  if (ts.isQualifiedName(parent) && parent.right === id) return false;
+  if ((ts.isPropertyAssignment(parent) || ts.isPropertySignature(parent)) && parent.name === id) return false;
+  if (ts.isBindingElement(parent) && parent.propertyName === id) return false;
+  if (
+    (ts.isVariableDeclaration(parent) ||
+      ts.isParameter(parent) ||
+      ts.isFunctionDeclaration(parent) ||
+      ts.isBindingElement(parent)) &&
+    (parent as { name?: ts.Node }).name === id
+  ) {
+    return false;
+  }
+  if (
+    (ts.isLabeledStatement(parent) || ts.isBreakStatement(parent) || ts.isContinueStatement(parent)) &&
+    parent.label === id
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * (#2552) Does the enclosing Annex-B scope (the nearest function body / global
+ * holding `block`) already declare a function-scoped `var name` or direct
+ * `function name`? Per Annex B B.3.3 step 2 ("If instantiatedVarNames does not
+ * contain F"), a block-nested `function F` creates NO fresh outer binding when
+ * either already exists — the declaration uses that instantiated binding.
+ * `var` declarations hoist function-wide, so a `var F` ANYWHERE in the
+ * enclosing scope (including nested blocks) counts, but NOT one inside a nested
+ * function scope. A direct function declaration is likewise part of the
+ * enclosing scope's instantiated names. Excluding these cases keeps the
+ * existing binding as the single home for `F`; allocating a separate externref
+ * outer binding on top of it either desyncs its type or masks its eagerly
+ * initialized function value with `undefined`.
+ */
+export function annexBSameNameDirectFunctionInScope(
+  name: string,
+  declaringRange: ts.Node,
+): ts.FunctionDeclaration | undefined {
+  const scope = enclosingVarScope(declaringRange);
+  if (!scope) return undefined;
+  const scanRoot: ts.Node =
+    !ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && "body" in scope
+      ? ((scope as ts.FunctionLikeDeclarationBase).body ?? scope)
+      : scope;
+  if (!ts.isSourceFile(scanRoot) && !ts.isModuleBlock(scanRoot) && !ts.isBlock(scanRoot)) return undefined;
+  return scanRoot.statements.find(
+    (statement): statement is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(statement) && statement.name?.text === name && !!statement.body,
+  );
+}
+
+function annexBSameNameVarOrFunctionInScope(name: string, declaringRange: ts.Node): boolean {
+  // No canonical Annex B declaring range may mask an already-instantiated
+  // direct function while its nested declaration is recursively hoisted.
+  if (annexBSameNameDirectFunctionInScope(name, declaringRange)) {
+    return true;
+  }
+  const scope = enclosingVarScope(declaringRange);
+  if (!scope) return false;
+  const scanRoot: ts.Node =
+    !ts.isSourceFile(scope) && !ts.isModuleBlock(scope) && "body" in scope
+      ? ((scope as ts.FunctionLikeDeclarationBase).body ?? scope)
+      : scope;
+  let found = false;
+  const visit = (node: ts.Node): void => {
+    if (found) return;
+    // Do not descend into a nested function scope (its `var name` is a different
+    // binding). The scanRoot boundary itself is allowed (we started inside it).
+    if (node !== scanRoot && isVarScopeBoundary(node)) return;
+    if (ts.isVariableStatement(node) && (node.declarationList.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0) {
+      for (const d of node.declarationList.declarations) {
+        if (ts.isIdentifier(d.name) && d.name.text === name) {
+          found = true;
+          return;
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(scanRoot, visit);
+  return found;
+}
+
+/**
+ * (#2200 Phase 2) Is `fnDecl` a block-nested function that IS eligible for the
+ * Annex B web-compat outer var-binding (block-nested AND not cancelled)? Returns
+ * the declaring `Block` (for the pre-allocation / decl-site init), else `null`
+ * (direct function-body decl, or cancelled — Phase 1 handles the latter).
+ *
+ * (#2552) ADDITIONALLY narrowed: the outer binding is only allocated when the
+ * name is OBSERVED outside the declaring block (see
+ * `annexBNameObservedOutsideBlock`). A block-fn whose name is never referenced
+ * at function scope outside its block needs no outer binding, so it stays
+ * byte-identical to pre-Phase-2 codegen — this is what avoids the -1180 hot-path
+ * regression. The name must ALSO not be reassigned inside its block (see
+ * `annexBNameReassignedInBlock`) — the mutable-binding split is beyond the
+ * single-slot flag-gated machinery and reverts to the (passing) pre-Phase-2 path.
+ */
+export function annexBBlockNestedEligible(fnDecl: ts.FunctionDeclaration): ts.Node | null {
+  const name = fnDecl.name?.text;
+  if (!name || !fnDecl.body) return null;
+  const declaringRange = annexBDeclaringRange(fnDecl);
+  if (declaringRange === null) return null;
+  if (annexBHoistCancels(fnDecl) !== null) return null; // cancelled → Phase 1, no outer binding
+  const scope = enclosingVarScope(fnDecl);
+  if (scope && hasInterveningLexicalBinder(fnDecl.parent, name, scope)) return null;
+  if (!annexBNameObservedOutsideRange(name, declaringRange)) return null; // (#2552) not observed → no binding
+  // The block function's own lexical binding may be reassigned by its body;
+  // that does not mutate the Annex-B outer var binding. Keep the declaration
+  // on the TDZ/closure path so the outer value remains callable after the
+  // block's function activation changes its self binding.
+  if (annexBSameNameVarOrFunctionInScope(name, declaringRange)) return null; // (#2552) existing F → use it
+  return declaringRange;
 }
