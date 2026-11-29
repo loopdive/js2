@@ -179,7 +179,8 @@ export function mathFunction(
   const { instr } = call;
   const id = `math.${name}` as const;
   const none = VARIADIC_MATH[name];
-  if (none !== undefined && call.vector) return b.abort(instr, `Math.${name} called through a value`, result);
+  if (none !== undefined && call.vector !== undefined)
+    return b.abort(instr, `Math.${name} called through a value`, result);
   const f64 = (value: number, r: IrValueId): IrInstr => ({
     kind: "const",
     value: { kind: "f64", value },

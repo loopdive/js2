@@ -22,7 +22,7 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "top-level-function"; readonly plan: TopLevelFunction }
   | { readonly kind: "scope"; readonly binding: Binding }
   | { readonly kind: "module-binding"; readonly binding: ModuleBinding }
-  /** (#7354 G1) A built-in function object, (#7676) or `Math`, the realm holds, by catalog id ({@link realmIntrinsicRead}). */
+  /** (#7354 G1) A built-in function object, (#7676) or `Math`, by catalog id ({@link realmIntrinsicRead}). */
   | { readonly kind: "realm-intrinsic"; readonly id: string }
   /** The global `undefined` as a value: the carrier's undefined (#7106 item 1). */
   | { readonly kind: "global-undefined" }

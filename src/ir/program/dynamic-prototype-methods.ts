@@ -4,13 +4,14 @@
  * the callee's identity with the realm's function object: the Object.prototype methods held by name, the conversion
  * methods of `conversionMethods` (`Error.prototype.toString`, (#7561) a wrapper's `valueOf` / `toString`, (#7574)
  * Object.prototype's), (#7352) `Array.isArray`, (#7580) the `Object` statics the program reads as values, (#7676)
- * Math's functions and (#7557) `Function.prototype` itself. Each answers the built-in's own algorithm (`builtin-method-algorithms.ts`), because its
- * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
+ * Math's functions and (#7557) `Function.prototype` itself. Each answers the built-in's own algorithm
+ * (`builtin-method-algorithms.ts`), because its steps (ToPropertyKey, ToString) can call the program's code, which
+ * only the program can run (`stringOf`).
  *
  * (#7557) {@link heldBuiltinRungs} is the one list of those tests over a {@link BuiltinCall}. A method call `o.m(v)`
  * tests the rungs named `m` at its site, as it did before a built-in could be called through a value: the callee it
- * read under `m` is the pristine member in every program that holds no built-in as a value. A call through a value
- * can be a built-in only where the source reads that built-in's name as a value ({@link heldAsValue}): a detached call
+ * read under `m` is the pristine member in every program that holds no built-in as a value. A call through a value can
+ * be a built-in only where the source reads that built-in's name as a value ({@link heldAsValue}): a detached call
  * (`var d = Object.defineProperty; d(o, k, v)`) tests the rungs that read no `this` at its site, and any other callee
  * is the dispatcher's built-in arm, which calls the realm's built-in caller, the one body that tests every such rung
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.

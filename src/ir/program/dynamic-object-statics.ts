@@ -47,9 +47,9 @@ const served = (kind: CarrierKind): boolean =>
   MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
 
 /**
- * ToPropertyKey of `value`, the program's ToString, into `text`; (#7561) where the program can hold a wrapper,
- * (#7352) an array prototype, (#7574) the root or (#7676) `Math`, a constant string key is that constant, so the realm's use names the one member it
- * reaches (`pinnedMembers`).
+ * ToPropertyKey of `value`, the program's ToString, into `text`; (#7561) where the program can hold a wrapper, (#7352)
+ * an array prototype, (#7574) the root or (#7676) `Math`, a constant string key is that constant, so the realm's use
+ * names the one member it reaches (`pinnedMembers`).
  */
 export function toPropertyKey(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, text: IrValueId): IrInstr[] {
   const pins =
