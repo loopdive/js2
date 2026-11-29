@@ -50,7 +50,7 @@ import {
   pristineBuiltinGlobal,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
-import type { LegalizationProgram } from "./program/dynamic-value-kinds.js";
+import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
 import type { IrSourceId } from "../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
@@ -351,6 +351,11 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7354 C2) {@link ProgramDynamicContracts.codeStrictness} of a function expression. */
     readonly closureCodeStrictness?: CodeStrictness;
     /**
+     * (#7557) Where closures are function objects and a call through a value may reach a built-in
+     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller.
+     */
+    readonly realmBuiltinCaller?: () => boolean;
+    /**
      * (#7471) The helper a `delete` of a member calls: its enclosing code's strictness, the rule a dynamic PutValue's
      * failure follows (unknown code is strict, as there).
      */
@@ -432,11 +437,14 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
-  const objects = programObjects(
+  const source = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
     globals,
   );
+  // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
+  const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
+  const objects = builtinCaller ? { ...source, functions: true } : source;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
@@ -478,6 +486,7 @@ export function programDynamicContracts(
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
+          realmBuiltinCaller: () => builtinCaller,
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
           dynamicForInPlan: () => FOR_IN_PLAN,

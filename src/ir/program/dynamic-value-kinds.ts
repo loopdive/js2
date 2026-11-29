@@ -179,7 +179,27 @@ export interface ProgramObjects {
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   readonly staticValues: ReadonlySet<string>;
+  /**
+   * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
+   * object tag the front end folds (`Object.prototype.toString.call(v)`), which reads no member.
+   */
+  readonly prototypeMethodNames: ReadonlySet<string>;
+  /**
+   * (#7557) The names of the built-ins a value may be (`VALUE_BUILTIN_NAMES`) that the source reads as a value: spelled
+   * anywhere but as the `m` of a call `x.m(…)`, which answers at its own site (`dynamicPrototypeMethodCall`), or of a
+   * definition (`{ m: v }`, `x.m = v`). No other read reaches such a built-in, so only these can be called through a
+   * value.
+   */
+  readonly methodValues: ReadonlySet<string>;
 }
+
+/**
+ * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
+ * (`dynamic-builtin-call.ts`), so the caller exists: the source spells `call` (every `f.call(…)` reaches the realm's
+ * `call` through the dispatcher), reads a built-in's name as a value, or names `Function`, whose prototype is callable.
+ */
+export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
+  objects.prototypeMethodNames.has("call") || objects.methodValues.size > 0 || objects.realmFamilies.has("function");
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
@@ -204,6 +224,8 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
   staticValues: new Set<string>(),
+  prototypeMethodNames: new Set<string>(),
+  methodValues: new Set<string>(),
 });
 
 /**

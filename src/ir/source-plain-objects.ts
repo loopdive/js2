@@ -21,9 +21,16 @@
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
-import { nativeObjectStaticCall, realmReceiverRead, type RealmGlobals } from "./realm-static-call.js";
+import {
+  nativeObjectStaticCall,
+  objectTagCallReceiver,
+  realmReceiverRead,
+  type RealmGlobals,
+} from "./realm-static-call.js";
 import {
   HELD_OBJECT_STATICS,
+  PROTOTYPE_METHOD_NAMES,
+  VALUE_BUILTIN_NAMES,
   STRING_TRIM_METHOD,
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
@@ -33,6 +40,21 @@ import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isScriptThis } from "./this-binding.js";
+
+/**
+ * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
+ * `{ m: v }` or of `x.m = v`.
+ */
+const isCalledOrDefinedMember = (node: ts.Node): boolean => {
+  const access = node.parent;
+  if (ts.isPropertyAssignment(access) || ts.isMethodDeclaration(access)) return access.name === node;
+  if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
+  const site = access.parent;
+  return (
+    (ts.isCallExpression(site) && site.expression === access) ||
+    (ts.isBinaryExpression(site) && site.left === access && site.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+  );
+};
 
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
@@ -48,6 +70,8 @@ export function programObjects(
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
   let namesSymbol = false;
+  const prototypeMethodNames = new Set<string>();
+  const methodValues = new Set<string>();
   let globalObject = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
@@ -71,6 +95,16 @@ export function programObjects(
     if (argument.kind === ts.SyntaxKind.TrueKeyword || argument.kind === ts.SyntaxKind.FalseKeyword)
       return [WRAPPER_OF_PRIMITIVE.boolean];
     return Object.values(WRAPPER_OF_PRIMITIVE);
+  };
+  // (#7557) The `toString` and the `call` of the object tag the front end folds (`objectTagCallReceiver`) name no
+  // member the program reads: the fold answers the tag.
+  const isFoldedTagName = (node: ts.Node): boolean => {
+    const access = node.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.name !== node) return false;
+    const site = ts.isCallExpression(access.parent) ? access.parent : access.parent.parent;
+    if (!ts.isCallExpression(site) || (site.expression !== access && site.expression !== access.parent)) return false;
+    const receiver = objectTagCallReceiver(site);
+    return receiver !== undefined && globals.isPristineGlobal(receiver);
   };
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
@@ -105,14 +139,23 @@ export function programObjects(
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
     globalObject ||= isScriptThis(node);
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
+      if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
+      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
+    }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
+  if (methodValues.has("valueOf") && realmFamilies.has("object"))
+    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,
+    prototypeMethodNames,
+    methodValues,
     globalObject,
     realmFamilies,
     wrappers,
