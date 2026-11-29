@@ -21,6 +21,7 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REALM_BRAND,
+  STRING_TRIM_METHOD,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
@@ -83,7 +84,7 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
-export { STRING_TRIM_METHOD, realmMethodId } from "../../runtime/contracts/native-realm-catalog.js";
+export { STRING_TRIM_METHOD, realmMethodId };
 
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
@@ -279,16 +280,18 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
 );
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
 /**
- * (#7557) The member names of the built-in functions a call through a value may answer (`heldBuiltinRungs`): the
- * prototype methods held by name, the conversion methods, `Array.isArray` and the `Object` statics.
+ * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
+ * `heldBuiltinRungs` that names its rungs from it: the source walk's `methodValues` reads the same table
+ * ({@link VALUE_BUILTIN_NAMES}), so a rung and the walk cannot differ.
  */
-export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
-  ...PROTOTYPE_METHOD_NAMES,
-  "toString",
-  "valueOf",
-  "isArray",
-  ...HELD_OBJECT_STATICS,
-]);
+export const BUILTIN_RUNG_NAMES = Object.freeze({
+  methods: NATIVE_OBJECT_PROTOTYPE_METHODS,
+  trim: STRING_TRIM_METHOD,
+  conversions: ["toString", "valueOf"],
+  isArray: "isArray",
+  statics: HELD_OBJECT_STATICS,
+} as const);
+export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */
 export const wrapperMethodId = (wrapper: NativeWrapperConstructor, name: string): string =>

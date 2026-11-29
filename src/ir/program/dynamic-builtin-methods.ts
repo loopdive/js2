@@ -30,7 +30,14 @@ import {
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-import { IS_OBJECT, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  IS_OBJECT,
+  MEMBER_ACCESS_ARM,
+  holdsFamily,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
+import { toObjectOf } from "./dynamic-object-constructors.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 
@@ -145,9 +152,9 @@ const tagAnswer =
   };
 
 /**
- * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of an
- * object is itself; a primitive `this` reaches it only through a wrapper prototype written to hold it, the run-time
- * abort) called on `receiver` through `method`.
+ * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of
+ * `receiver`, the Object constructor's own (`toObjectOf`): its TypeError for `undefined` and `null`, a primitive's
+ * wrapper where the realm holds its prototype, else the run-time abort) called on `receiver` through `method`.
  */
 function objectPrototypeMethodTest(
   b: BuiltinMethodBuilders,
@@ -165,10 +172,18 @@ function objectPrototypeMethodTest(
             instr,
             receiver,
             r,
-            (kind, s) =>
-              IS_OBJECT[kind]
-                ? [carried(receiver, s)]
-                : b.abort(instr, "Object.prototype.valueOf of a primitive: needs its wrapper object", s),
+            (kind, s) => {
+              if (MEMBER_ACCESS_ARM[kind] === "type-error")
+                return typeErrorThen(
+                  { ...b, carrier: CARRIER },
+                  "Cannot convert undefined or null to object",
+                  b.intrinsic(instr, "js.value.undefined", [], s),
+                );
+              const object = toObjectOf(b, receiver, kind, s);
+              return object && (object.wrapper === undefined || program.objects.wrappers.has(object.wrapper))
+                ? object.instrs
+                : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
+            },
             b.kinds.kindsOf(receiver),
             CARRIER,
           );

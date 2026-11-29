@@ -16,7 +16,7 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
 import { conversionMethodTests } from "./dynamic-builtin-methods.js";
 import {
   ADD_ROLE,
@@ -350,6 +350,9 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
             hasOwn: (object: IrValueId, key: IrValueId, r: IrValueId) =>
               builders.selectorCall("js.object.has-own", [object, key], 0, r),
           }
+        : {}),
+      ...(holdsFamily(program, "function")
+        ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
         : {}),
       ...(holdsFamily(program, "array")
         ? {

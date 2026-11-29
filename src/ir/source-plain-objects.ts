@@ -96,7 +96,7 @@ export function programObjects(
       return [WRAPPER_OF_PRIMITIVE.boolean];
     return Object.values(WRAPPER_OF_PRIMITIVE);
   };
-  // (#7574) The `toString` of the object tag the front end folds (`objectTagCallReceiver`) reads no value either.
+  // (#7557) The `toString` of the object tag the front end folds (`objectTagCallReceiver`) reads no value either.
   const isFoldedTagMethod = (node: ts.Node): boolean => {
     const call = node.parent.parent?.parent;
     const receiver = call !== undefined && ts.isCallExpression(call) ? objectTagCallReceiver(call) : undefined;
@@ -143,6 +143,9 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
+  if (methodValues.has("valueOf") && realmFamilies.has("object"))
+    Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   return {
     present: present || globalObject || realmFamilies.has("error"),

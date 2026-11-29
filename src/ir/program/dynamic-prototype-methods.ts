@@ -20,10 +20,9 @@ import { closureMethodArity } from "../core/closure-invocation-callables.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
-  NATIVE_OBJECT_PROTOTYPE_METHODS,
+  BUILTIN_RUNG_NAMES,
   REALM_BRAND,
   realmMethodId,
-  STRING_TRIM_METHOD,
   nativeObjectStatic,
   objectPrototypeMethodId,
 } from "./builtin-prototype-keys.js";
@@ -228,30 +227,31 @@ export function heldBuiltinRungs(
       test,
     }));
   return [
-    ...NATIVE_OBJECT_PROTOTYPE_METHODS.filter((name) => objects.prototypeMethodNames.has(name)).map((name) => ({
-      name,
-      test: () =>
-        identityTest(b, instr, objectPrototypeMethodId(name), callee, (r) =>
-          name === "isPrototypeOf" ? prototypeOf(b, call, r) : ownProperty(b, call, name, r),
-        ),
-    })),
+    ...BUILTIN_RUNG_NAMES.methods
+      .filter((name) => objects.prototypeMethodNames.has(name))
+      .map((name) => ({
+        name,
+        test: () =>
+          identityTest(b, instr, objectPrototypeMethodId(name), callee, (r) =>
+            name === "isPrototypeOf" ? prototypeOf(b, call, r) : ownProperty(b, call, name, r),
+          ),
+      })),
     ...(objects.wrappers.has("String")
       ? [
           {
-            name: STRING_TRIM_METHOD,
+            name: BUILTIN_RUNG_NAMES.trim,
             test: () =>
-              identityTest(b, instr, realmMethodId("String.prototype", STRING_TRIM_METHOD), callee, (r) =>
+              identityTest(b, instr, realmMethodId("String.prototype", BUILTIN_RUNG_NAMES.trim), callee, (r) =>
                 trim(b, call, r),
               ),
           },
         ]
       : []),
-    ...conversion("toString"),
-    ...conversion("valueOf"),
+    ...BUILTIN_RUNG_NAMES.conversions.flatMap(conversion),
     ...(holdsFamily(b.program, "array")
       ? [
           {
-            name: "isArray",
+            name: BUILTIN_RUNG_NAMES.isArray,
             thisless: true,
             test: () => identityTest(b, instr, IS_ARRAY_ID, callee, (r) => isArray(b, call, r)),
           },

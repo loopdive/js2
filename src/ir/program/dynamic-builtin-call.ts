@@ -47,7 +47,7 @@ export function dynamicBuiltinCall(b: ObjectStaticBuilders, instr: Call): IrInst
   const call: BuiltinCall = { instr, receiver, args: values.slice(0, BUILTIN_ARGUMENTS), detached: true };
   const tests = [
     ...(calls ? [() => callTest(b, instr, receiver, values, vector)] : []),
-    ...heldBuiltinRungs(b, call, callee, "non-constant")
+    ...heldBuiltinRungs(b, call, callee, { value: values[0]! })
       .filter((rung) => heldAsValue(b, rung))
       .map((rung) => rung.test),
   ];

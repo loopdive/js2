@@ -14,9 +14,30 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { WRAPPER_OF_PRIMITIVE, realmConstructorId } from "./builtin-prototype-keys.js";
+import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
+
+/**
+ * ToObject (§7.1.18) of `value` held as `kind`, into `result`: an object is itself, a string, number or Boolean its
+ * wrapper (`wrapper`: the kind's constructor); `undefined` for a kind ToObject has no object for here.
+ */
+export function toObjectOf(
+  b: Pick<RealmConstructionBuilders, "selectorCall">,
+  value: IrValueId,
+  kind: CarrierKind,
+  result: IrValueId,
+): { readonly wrapper?: NativeWrapperConstructor; readonly instrs: IrInstr[] } | undefined {
+  if (IS_OBJECT[kind]) return { instrs: [carried(value, result)] };
+  const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
+  return wrapper === undefined
+    ? undefined
+    : {
+        wrapper,
+        instrs: b.selectorCall("js.object.create-wrapper", [value], realmConstructorId(wrapper)!.selector, result),
+      };
+}
 
 /** `Object(…args)` or `new Object(…args)`, into the instruction's result. */
 export function dynamicObjectConstruction(
@@ -27,12 +48,6 @@ export function dynamicObjectConstruction(
   const value = args[0];
   const empty = (r: IrValueId): IrInstr[] => [realmCall("js.object.create-default", [], r)];
   if (value === undefined) return empty(instr.result!);
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (IS_OBJECT[kind]) return [carried(value, r)];
-    const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-    return wrapper === undefined
-      ? empty(r)
-      : b.selectorCall("js.object.create-wrapper", [value], realmConstructorId(wrapper)!.selector, r);
-  };
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => toObjectOf(b, value, kind, r)?.instrs ?? empty(r);
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }
