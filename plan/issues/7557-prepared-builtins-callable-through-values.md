@@ -4,7 +4,7 @@ title: "Prepared path: built-ins callable through values, `Function` as a realm 
 status: done
 sprint: current
 created: 2026-11-27
-updated: 2026-11-28
+updated: 2026-11-29
 completed: 2026-11-28
 priority: high
 horizon: l
@@ -272,6 +272,62 @@ so it carries the caller with the `call` rung.
 - Gates pass on the stack base; the boundaries inventory against the base exits 0; `src/ir/from-ast.ts` 17,388
   lines. With `LOC_GATE_BASE=origin/main` the LOC gate fails only in files this branch does not touch (`src/codegen/*`,
   `src/ir/select.ts`): main moved.
+
+### Onto #7580 (f98768ec49), then main (0317e1c66d) — 2026-11-29
+
+#7580 and #7574 changed logic under this branch and then landed on main, so the branch now sits on main.
+
+**Merge resolutions that change a function.**
+
+- `effects.ts`: both sides kept an abort inside a nested buffer alive. The base's walk (`isSideEffecting`) stays;
+  this branch's `IrEffects.aborts` facet (review r1, F2) is removed, so there is one mechanism.
+- `native-realm.ts` / `native-realm-families.ts`: the base's `familyProperties(row, entryOf, accessors)` seeds
+  Function.prototype with what the realm holds; this branch's `heldMemberProperties` is removed.
+  `js.object.intrinsic` answers Function.prototype only where it is seeded with a function value (an accessor alone,
+  #7489, does not make it a program value).
+- `closure-invocation-callables.ts` (core and runtime): one table holds the base's count protocol kinds (#7562) and
+  this branch's caller kinds.
+- `native-invocation-requirements.ts`: this branch's check against each callable's declaration covers the base's
+  two count-protocol kinds, which it skipped by name.
+- `dynamic-prototype-methods.ts`: the base's `String.prototype.trim` rung, its radix argument and its TypeError for
+  a non-callable callee in a program without functions are rungs and arms of `heldBuiltinRungs` /
+  `dynamicPrototypeMethodCall`. `trim` now also answers a detached call (RequireObjectCoercible first).
+- Every `abort` of this branch names its reason (#7486).
+
+**A function's ToPrimitive.** `toString` is the one the function owns; else, where the program holds the Function
+family (so it can write Function.prototype), the one Function.prototype owns; else the run-time abort (the source
+text). The root's `toString` never answers for a function. `valueOf` is the chain's [[Get]], which is exact: the
+realm's Function.prototype has none of its own. A `toString` written on Function.prototype now answers `String(f)`,
+`"" + f`, `f + 1` for source functions, closures and held built-ins; before, it aborted wherever the root held its
+own methods.
+
+**Closed items.**
+
+- The rung names are one table (`BUILTIN_RUNG_NAMES`, `builtin-prototype-keys.ts`): `heldBuiltinRungs` names its
+  rungs from it and the source walk's `VALUE_BUILTIN_NAMES` is its values.
+- `new` tested every held conversion method at every site, also in a program that reads none as a value. That was
+  the +448 B of review r2 (`function F(){this.a=1} var f=new F(); var s=new String("x"); …`): `heldNonConstructors`
+  now lists only what `methodValues` names. The three shapes of r2 are byte-identical to main.
+- `Object.prototype.valueOf` shares the Object constructor's ToObject (`toObjectOf`): the TypeError for `undefined`
+  and `null`, a wrapper for a string, number or Boolean. The source walk holds the three wrapper kinds where the
+  source reads `valueOf` as a value and holds `Object`.
+- A string-literal element read on an externref receiver (`({})["valueOf"]`) is the named read. A computed key
+  still refuses (#7579).
+- The built-in caller reads `Number.prototype.toString`'s radix at run time: `undefined` or 10 is ToString, an
+  integer 2–36 is the radix body for a value no radix's guard refuses, anything else aborts (#7655).
+
+**Measured (head on main).**
+
+- test262, original harness, sloppy and strict, `built-ins/Number/prototype`: `toString/S15.7.4.2_A4_T01`, `T02`,
+  `T04`, `T05` and `valueOf/S15.7.4.4_A2_T01`, `T02`, `T04`, `T05` pass in both modes; both `T03` refuse (`Date`).
+  `built-ins/Object/prototype/valueOf` (20 files): 9 pass on 2310984484, 17 on this head (`A10` and `name.js` need
+  `Math`, `not-a-constructor.js` an arrow function's return type).
+- Probes against node in a fresh realm, each agreement with a failing twin: 114 programs, 68 right, 39 aborted,
+  7 refused, 0 wrong, 0 invalid, 0 compile exceptions.
+- Bytes: seven Prepared programs that call nothing through a value are identical to main. The prelude
+  (`assert.js` + `sta.js` + one assertion) is 90,494 B on main and 92,771 B here. Ordinary pipeline, four programs
+  on two targets: identical to main.
+- `src/ir/from-ast.ts`: 17,058 lines on main, 17,044 here.
 
 ## Old branch `claude/7354-a1b` (affccb6fe4): problem, plan, results, review r1
 
