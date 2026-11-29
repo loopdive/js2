@@ -9,10 +9,22 @@
 //     diff would let their changed tests merge unrun;
 //   * every way of failing to compute the selection exits non-zero.
 //
+// #7669 — the selector also owns the time bound (it grows with the number of
+// files) and runs the files CHANGED_ROOT_TESTS_JOBS at a time.
+//
 // Driven against a throwaway git repo with a stub `pnpm` on PATH.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { execFileSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -31,7 +43,8 @@ function childEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     "CHANGED_ROOT_TESTS_BASE",
   ])
     delete env[k];
-  return { ...env, ...extra };
+  // One file at a time unless a row asks otherwise: the default depends on the box.
+  return { ...env, CHANGED_ROOT_TESTS_JOBS: "1", ...extra };
 }
 
 function git(cwd: string, ...args: string[]): string {
@@ -50,17 +63,13 @@ function commitFile(repo: string, path: string, message: string): void {
 }
 
 function select(repo: string, args: string[], extra: Record<string, string> = {}) {
-  try {
-    const out = execFileSync("/bin/sh", ["scripts/hooks/changed-root-tests.sh", ...args], {
-      cwd: repo,
-      encoding: "utf8",
-      env: childEnv(extra),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return { status: 0, stdout: out, stderr: "" };
-  } catch (e: any) {
-    return { status: e.status ?? -1, stdout: `${e.stdout ?? ""}`, stderr: `${e.stderr ?? ""}` };
-  }
+  const r = spawnSync("/bin/sh", ["scripts/hooks/changed-root-tests.sh", ...args], {
+    cwd: repo,
+    encoding: "utf8",
+    env: childEnv(extra),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return { status: r.status ?? -1, stdout: r.stdout, stderr: r.stderr };
 }
 
 describe("#7558 changed-root-tests selector", () => {
@@ -76,7 +85,19 @@ describe("#7558 changed-root-tests selector", () => {
     calls = join(dir, "pnpm-calls");
     mkdirSync(join(repo, "scripts", "hooks"), { recursive: true });
     mkdirSync(bin);
-    writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "$*" >> "${calls}"\nexit "\${PNPM_RC:-0}"\n`);
+    // The stub runner: a `red` file fails, a `slow` one sleeps, each says so.
+    writeFileSync(
+      join(bin, "pnpm"),
+      `#!/bin/sh
+echo "$*" >> "${calls}"
+echo "stub log of $4"
+case "$4" in
+  *red*) exit 1 ;;
+  *slow*) sleep "\${SLOW_SECONDS:-0}"; echo "end $4" >> "${calls}" ;;
+esac
+exit "\${PNPM_RC:-0}"
+`,
+    );
     chmodSync(join(bin, "pnpm"), 0o755);
 
     git(repo, "init", "-q", "-b", "main");
@@ -103,6 +124,9 @@ describe("#7558 changed-root-tests selector", () => {
   it("a first-parent base would miss the earlier PR (why the default is the merge-base)", () => {
     const r = select(repo, ["--list"], { CHANGED_ROOT_TESTS_BASE: "HEAD~3" });
     expect(r.stdout.trim().split("\n")).toEqual(["tests/issue-2.test.ts"]);
+    // (#7669) An overridden base hides files, so it is announced.
+    expect(r.stderr).toMatch(/base is HEAD~3; root test files changed before it are NOT run/);
+    expect(select(repo, ["--list"]).stderr).toBe("");
   });
 
   it("fails closed when the main ref cannot be resolved", () => {
@@ -166,5 +190,140 @@ describe("#7558 changed-root-tests selector", () => {
     const r = select(repo, ["--list"], { CHANGED_ROOT_TESTS_BASE: "HEAD" });
     expect(r.status).toBe(0);
     expect(r.stdout).toBe("");
+  });
+  // ── #7669: the bound and the pool ────────────────────────────────────────
+  const onBranch = (name: string, files: string[], body: () => void) => {
+    git(repo, "checkout", "-q", "-b", name, "main");
+    try {
+      for (const f of files) commitFile(repo, `tests/${f}.test.ts`, f);
+      body();
+    } finally {
+      git(repo, "checkout", "-q", "queue");
+    }
+  };
+  const ran = () =>
+    readFileSync(calls, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => l.replace(/^exec vitest run tests\/(\S+)\.test\.ts .*$/, "$1"));
+  // A `timeout` that records the bound it was given, then either runs the
+  // command unbounded or under the real tool with a bound short enough to test.
+  const withTimeoutStub = (): { path: string; bounds: () => number[] } => {
+    const stubBin = mkdtempSync(join(dir, "timeout-"));
+    const log = join(stubBin, "bounds");
+    const real = execFileSync("/bin/sh", ["-c", "command -v timeout || command -v gtimeout"], {
+      encoding: "utf8",
+    }).trim();
+    writeFileSync(
+      join(stubBin, "timeout"),
+      `#!/bin/sh\necho "$1" >> "${log}"\nshift\nif [ -n "\${STUB_BOUND:-}" ]; then exec "${real}" "$STUB_BOUND" "$@"; fi\nexec "$@"\n`,
+    );
+    chmodSync(join(stubBin, "timeout"), 0o755);
+    writeFileSync(log, "");
+    return {
+      path: `${stubBin}:${bin}:${process.env.PATH}`,
+      bounds: () => readFileSync(log, "utf8").trim().split("\n").map(Number),
+    };
+  };
+
+  it("(#7669) the bound grows with the number of files and never drops below 20 minutes", () => {
+    const stub = withTimeoutStub();
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `f${i}`);
+    for (const n of [1, 4, 8])
+      onBranch(`bound-${n}`, names(n), () => expect(select(repo, [], { PATH: stub.path }).status).toBe(0));
+    const [one, four, eight] = stub.bounds();
+    expect(one).toBeGreaterThanOrEqual(1200);
+    expect(four).toBeGreaterThan(one);
+    expect(eight).toBe(2 * four);
+  });
+
+  it("(#7669) a failing file blocks, prints its log first and names what was not reached", () => {
+    onBranch("one-red", ["a-ok", "b-red", "c-ok"], () => {
+      writeFileSync(calls, "");
+      const r = select(repo, [], { PATH: `${bin}:${process.env.PATH}` });
+      expect(r.status).toBe(1);
+      expect(ran()).toEqual(["a-ok", "b-red"]);
+      expect(r.stdout).toMatch(/FAILED \(1 file\(s\)\):\n {2}tests\/b-red\.test\.ts\n/);
+      expect(r.stdout).toMatch(/NOT RUN \(not reached\) \(1 file\(s\)\):\n {2}tests\/c-ok\.test\.ts\n/);
+      const failedLog = r.stdout.indexOf("---- failed: tests/b-red.test.ts ----\nstub log of tests/b-red.test.ts");
+      const passedLog = r.stdout.indexOf("---- passed: tests/a-ok.test.ts ----\nstub log of tests/a-ok.test.ts");
+      expect(failedLog).toBeGreaterThan(-1);
+      expect(passedLog).toBeGreaterThan(failedLog);
+    });
+  });
+
+  it("(#7669) two at a time: a failure lets the running file finish and starts no new one", () => {
+    onBranch("pool", ["a-slow", "b-red", "c-ok", "d-ok"], () => {
+      writeFileSync(calls, "");
+      const r = select(repo, [], {
+        PATH: `${bin}:${process.env.PATH}`,
+        CHANGED_ROOT_TESTS_JOBS: "2",
+        SLOW_SECONDS: "3",
+      });
+      expect(r.status).toBe(1);
+      // b-red started while a-slow was still running, and a-slow ran to its end.
+      expect(ran()).toEqual(["a-slow", "b-red", "end tests/a-slow.test.ts"]);
+      expect(r.stdout).toMatch(
+        /NOT RUN \(not reached\) \(2 file\(s\)\):\n {2}tests\/c-ok\.test\.ts\n {2}tests\/d-ok\.test\.ts\n/,
+      );
+      expect(r.stdout).toContain("---- passed: tests/a-slow.test.ts ----");
+    });
+  });
+
+  it("(#7669) running out of time fails, kills the running file and says what to do", () => {
+    const stub = withTimeoutStub();
+    onBranch("too-slow", ["a-ok", "b-slow", "c-ok"], () => {
+      writeFileSync(calls, "");
+      const r = select(repo, [], { PATH: stub.path, STUB_BOUND: "2", SLOW_SECONDS: "4" });
+      expect(r.status).toBe(1);
+      expect(ran()).toEqual(["a-ok", "b-slow"]);
+      expect(r.stdout).toContain(`TIMED OUT after ${stub.bounds()[0]} s (3 file(s) x `);
+      expect(r.stdout).toMatch(/CUT OFF while running \(1 file\(s\)\):\n {2}tests\/b-slow\.test\.ts\n/);
+      expect(r.stdout).toMatch(/NOT RUN \(not reached\) \(1 file\(s\)\):\n {2}tests\/c-ok\.test\.ts\n/);
+      expect(r.stdout).toContain("raise CHANGED_ROOT_TESTS_JOBS (now 1)");
+      expect(r.stdout + r.stderr).not.toMatch(/no-verify|CHANGED_ROOT_TESTS_BASE/);
+      // Killed, not left running: b-slow never reaches its end.
+      execFileSync("sleep", ["3"]);
+      expect(ran()).toEqual(["a-ok", "b-slow"]);
+    });
+  });
+
+  it("(#7669) refuses to run unbounded without `timeout`; --run-list leaves the bound to its caller", () => {
+    // A PATH with what the script needs and no bounding tool.
+    const bare = mkdtempSync(join(dir, "bare-"));
+    for (const tool of [
+      "git",
+      "sh",
+      "sed",
+      "grep",
+      "tr",
+      "wc",
+      "cat",
+      "awk",
+      "mktemp",
+      "rm",
+      "getconf",
+      "xargs",
+      "date",
+    ])
+      symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim(), join(bare, tool));
+    const path = `${bin}:${bare}`;
+    writeFileSync(calls, "");
+    const r = select(repo, [], { PATH: path });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("no `timeout` or `gtimeout` on PATH");
+    expect(readFileSync(calls, "utf8")).toBe("");
+    const list = join(dir, "unbounded.txt");
+    writeFileSync(list, "tests/issue-1.test.ts\n");
+    expect(select(repo, ["--run-list", list], { PATH: path }).status).toBe(0);
+    expect(ran()).toEqual(["issue-1"]);
+  });
+
+  it("(#7669) rejects a job count that is not a positive integer", () => {
+    writeFileSync(calls, "");
+    const r = select(repo, [], { PATH: `${bin}:${process.env.PATH}`, CHANGED_ROOT_TESTS_JOBS: "0" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("CHANGED_ROOT_TESTS_JOBS must be a positive integer");
+    expect(readFileSync(calls, "utf8")).toBe("");
   });
 });

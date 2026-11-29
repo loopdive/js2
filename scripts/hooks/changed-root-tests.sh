@@ -12,6 +12,11 @@
 #   --list             print the selection (one path per line), run nothing
 #   --run-list <file>  run the selection a `--list` call wrote, without
 #                      recomputing it (CI selects once, then runs that list)
+#                      and without a time bound: the caller's job owns that
+#
+# Without --run-list the run is bounded by a time that grows with the number of
+# files, and running out of it is a failure. CHANGED_ROOT_TESTS_JOBS files run
+# at a time (default: 2 on a box with >= 4 cores and >= 12 GB, else 1).
 
 set -u
 
@@ -39,6 +44,41 @@ resolve_main_ref() {
     printf 'origin/main'
   fi
 }
+# One pool worker: `--run-one <state dir> <line number in its list>`. Starts
+# nothing once another worker has failed.
+if [ "${1:-}" = "--run-one" ]; then
+  state="$2"
+  index="$3"
+  if [ -e "$state/failed" ]; then exit 0; fi
+  test_file="$(sed -n "${index}p" "$state/list")"
+  started="$(date +%s)"
+  if [ "$test_file" = "tests/issue-6915-linear-owned-ascii-append-copy-kernel.test.ts" ]; then
+    node scripts/hooks/run-linear-append-provenance.mjs
+  else
+    # --dangerouslyIgnoreUnhandledErrors: a test file whose tests hold the
+    # worker's event loop in long synchronous compiles (30-40s standalone
+    # compileMulti calls back-to-back) starves birpc's fixed 60s timer, so
+    # vitest reports a spurious "[vitest-worker]: Timeout calling onTaskUpdate"
+    # unhandled error and exits 1 with every test green. Test FAILURES still
+    # gate — only the unhandled-error channel is ignored, and only in this
+    # change-scoped runner.
+    pnpm exec vitest run "$test_file" \
+      --pool=forks \
+      --poolOptions.forks.singleFork=true \
+      --dangerouslyIgnoreUnhandledErrors \
+      --no-file-parallelism
+  fi > "$state/$index.log" 2>&1 < /dev/null
+  test_status=$?
+  verdict=ok
+  if [ "$test_status" -ne 0 ]; then
+    : > "$state/failed"
+    verdict=FAILED
+  fi
+  echo "$test_status" > "$state/$index.rc"
+  echo "changed-root-tests: $verdict ($(($(date +%s) - started)) s): $test_file"
+  exit 0
+fi
+
 if [ "${1:-}" = "--run-list" ]; then
   if [ ! -r "${2:-}" ]; then
     echo "changed-root-tests: --run-list needs a readable selection file." >&2
@@ -47,6 +87,9 @@ if [ "${1:-}" = "--run-list" ]; then
   changed="$(cat "$2")"
 else
   base_ref="${CHANGED_ROOT_TESTS_BASE:-$(resolve_main_ref)}"
+  if [ -n "${CHANGED_ROOT_TESTS_BASE:-}" ]; then
+    echo "changed-root-tests: CHANGED_ROOT_TESTS_BASE is set — the base is $base_ref; root test files changed before it are NOT run." >&2
+  fi
   base="$(git merge-base "$base_ref" HEAD 2>/dev/null || true)"
   if [ -z "$base" ]; then
     echo "changed-root-tests: cannot resolve a merge base with $base_ref." >&2
@@ -91,53 +134,123 @@ if [ "$count" -gt "$max" ]; then
   printf '%s\n' "$changed" | sed -n "$((max + 1)),\$p" | sed 's/^/  /'
 fi
 
-echo "changed-root-tests: running $(printf '%s\n' "$to_run" | wc -l | tr -d ' ') changed root test file(s):"
-printf '%s\n' "$to_run"
-
 # (#3505 follow-up) vitest.config.ts pins each fork worker's old-space via an
 # explicit execArgv (default 512MB — which also overrides any NODE_OPTIONS),
 # and that OOMs on test files that link the standalone runtime-eval provider
 # in-process (issue-3496: "Ineffective mark-compacts near heap limit" killed
 # the quality gate twice). Raise it through the config's own env knob unless
 # the caller already chose a value. 4GB fits both the 7GB CI runners and dev
-# boxes; single-fork keeps only one worker alive.
+# boxes; each file's single fork is the only worker of its vitest process.
 VITEST_FORK_MAX_OLD_SPACE_SIZE="${VITEST_FORK_MAX_OLD_SPACE_SIZE:-4096}"
 export VITEST_FORK_MAX_OLD_SPACE_SIZE
 
-# --dangerouslyIgnoreUnhandledErrors: a test file whose tests hold the worker's
-# event loop in long synchronous compiles (30-40s standalone compileMulti calls
-# back-to-back) starves birpc's fixed 60s timer, so vitest reports a spurious
-# "[vitest-worker]: Timeout calling onTaskUpdate" unhandled error and exits 1
-# with every test green. Test FAILURES still gate — only the unhandled-error
-# channel is ignored, and only in this change-scoped runner.
-#
-# Stops at the first failing file; every changed file after it — the rest of
-# the first $max and anything beyond them — is listed as not run.
-#
-# One path per line, read with `IFS= read -r` so a name with spaces stays one
-# path; each runner gets /dev/null as stdin so it cannot eat the list.
+default_jobs() {
+  _cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+  _ram_mb="$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)"
+  if [ -z "$_ram_mb" ]; then
+    _ram_mb="$(($(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576))"
+  fi
+  if [ "$_cores" -ge 4 ] && [ "$_ram_mb" -ge 12000 ]; then echo 2; else echo 1; fi
+}
+jobs="${CHANGED_ROOT_TESTS_JOBS:-$(default_jobs)}"
+case "$jobs" in
+  '' | 0 | *[!0-9]*)
+    echo "changed-root-tests: CHANGED_ROOT_TESTS_JOBS must be a positive integer, got '$jobs'." >&2
+    exit 1
+    ;;
+esac
+
+running="$(printf '%s\n' "$to_run" | wc -l | tr -d ' ')"
+
+per_file_seconds=600
+floor_seconds=1200
+bound_seconds=$((running * per_file_seconds))
+if [ "$bound_seconds" -lt "$floor_seconds" ]; then bound_seconds="$floor_seconds"; fi
+
+# The bound has to kill a whole tree (pnpm, vitest, its fork), which is what
+# `timeout` does with its own process group. Without one the run is refused
+# rather than left unbounded.
+bound_tool=""
+if [ "${1:-}" != "--run-list" ]; then
+  for tool in timeout gtimeout; do
+    if command -v "$tool" > /dev/null 2>&1; then
+      bound_tool="$tool"
+      break
+    fi
+  done
+  if [ -z "$bound_tool" ]; then
+    echo "changed-root-tests: no \`timeout\` or \`gtimeout\` on PATH to bound the changed root tests." >&2
+    echo "Install GNU coreutils (macOS: brew install coreutils) and run again." >&2
+    exit 1
+  fi
+fi
+
+echo "changed-root-tests: running $running changed root test file(s), $jobs at a time${bound_tool:+, within $bound_seconds s}:"
+printf '%s\n' "$to_run"
+
+state="$(mktemp -d)" || exit 1
+trap 'rm -rf "$state"' EXIT
+printf '%s\n' "$to_run" > "$state/list"
+awk -v n="$running" 'BEGIN { for (i = 1; i <= n; i++) print i }' > "$state/indices"
+
+# Each file is one cold vitest process; its log is kept and printed whole below
+# so parallel runs cannot interleave. $bound_tool puts the pool in its own
+# process group, so an interrupt has to be passed on by hand.
+${bound_tool:+"$bound_tool" "$bound_seconds"} xargs -P "$jobs" -n 1 sh "$repo_root/scripts/hooks/changed-root-tests.sh" --run-one "$state" < "$state/indices" &
+pool=$!
+trap 'kill "$pool" 2>/dev/null; exit 130' INT TERM HUP
+wait "$pool"
+pool_status=$?
+
+failed=""
+cut_off=""
+not_started=""
 index=0
 while IFS= read -r test_file; do
   index=$((index + 1))
-  if [ "$test_file" = "tests/issue-6915-linear-owned-ascii-append-copy-kernel.test.ts" ]; then
-    node scripts/hooks/run-linear-append-provenance.mjs < /dev/null
-    test_status=$?
-  else
-    pnpm exec vitest run "$test_file" \
-    --pool=forks \
-    --poolOptions.forks.singleFork=true \
-    --dangerouslyIgnoreUnhandledErrors \
-    --no-file-parallelism < /dev/null
-    test_status=$?
+  if [ ! -e "$state/$index.log" ]; then
+    not_started="$not_started  $test_file
+"
+  elif [ ! -e "$state/$index.rc" ]; then
+    cut_off="$cut_off  $test_file
+"
+  elif [ "$(cat "$state/$index.rc")" -ne 0 ]; then
+    failed="$failed  $test_file
+"
   fi
-  if [ "$test_status" -ne 0 ]; then
-    echo "changed-root-tests: FAILED: $test_file — stopping at the first failure."
-    if [ "$index" -lt "$count" ]; then
-      echo "changed-root-tests: NOT RUN ($((count - index)) changed root test file(s) not reached):"
-      printf '%s\n' "$changed" | sed -n "$((index + 1)),\$p" | sed 's/^/  /'
+done < "$state/list"
+
+# Failing logs first, then the passing ones.
+for wanted in failed passed; do
+  index=0
+  while IFS= read -r test_file; do
+    index=$((index + 1))
+    if [ ! -e "$state/$index.rc" ]; then continue; fi
+    if [ "$(cat "$state/$index.rc")" -ne 0 ]; then outcome=failed; else outcome=passed; fi
+    if [ "$outcome" = "$wanted" ]; then
+      echo "changed-root-tests: ---- $outcome: $test_file ----"
+      cat "$state/$index.log"
     fi
-    exit 1
+  done < "$state/list"
+done
+
+if [ -z "$failed$cut_off$not_started" ]; then
+  echo "changed-root-tests: all $running changed root test file(s) passed."
+  exit 0
+fi
+
+list_files() {
+  if [ -n "$2" ]; then
+    echo "changed-root-tests: $1 ($(printf '%s' "$2" | wc -l | tr -d ' ') file(s)):"
+    printf '%s' "$2"
   fi
-done <<EOF_RUN
-$to_run
-EOF_RUN
+}
+if [ "$pool_status" -eq 124 ]; then
+  echo "changed-root-tests: TIMED OUT after $bound_seconds s ($running file(s) x $per_file_seconds s, at least $floor_seconds s), $jobs at a time."
+  echo "A timeout is a failure, not a skip: the merge queue runs the same files."
+  echo "Run again on a quieter machine, or raise CHANGED_ROOT_TESTS_JOBS (now $jobs) if it has idle cores and memory."
+fi
+list_files "FAILED" "$failed"
+list_files "CUT OFF while running" "$cut_off"
+list_files "NOT RUN (not reached)" "$not_started"
+exit 1
