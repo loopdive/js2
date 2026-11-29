@@ -94,7 +94,10 @@ export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
 /** (#7609) The catalog id of the global object. */
 export { GLOBAL_OBJECT_ID } from "../../runtime/contracts/native-realm-catalog.js";
 
-/** (#7350 B3a) The realm's constructor families and their names: (#7354 G1) the Error constructors, the wrappers. */
+/**
+ * (#7350 B3a) The families of the realm's values a global names, and the names: (#7354 G1) the Error constructors, the
+ * wrappers, (#7676) the Math object.
+ */
 interface RealmFamilyNames {
   readonly error: NativeErrorConstructor;
   readonly wrapper: NativeWrapperConstructor;
@@ -104,22 +107,26 @@ interface RealmFamilyNames {
   readonly math: "Math";
 }
 export type RealmFamily = keyof RealmFamilyNames;
-/**
- * A constructor the realm serves, (#7676) or the Math object: its global name, catalog id (`%name%`), family, and
- * selector within the family's list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`,
- * `NATIVE_WRAPPER_CONSTRUCTORS`).
- */
-interface FamilyConstructor<F extends RealmFamily> {
+/** A realm value a global names: the global name, its catalog id (`%name%`) and its family. */
+interface FamilyGlobal<F extends RealmFamily> {
   readonly name: RealmFamilyNames[F];
   readonly id: string;
   readonly family: F;
+}
+/** The families whose values are constructors: every one but (#7676) the Math object's. */
+type ConstructorFamily = Exclude<RealmFamily, "math">;
+/**
+ * A constructor the realm serves, with its selector within the family's list (`NATIVE_ERROR_CONSTRUCTORS` for
+ * `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
+ */
+interface FamilyConstructor<F extends ConstructorFamily> extends FamilyGlobal<F> {
   readonly selector: number;
 }
 /** (#7350 B3b-0) {@link FamilyConstructor} as a union by family, so a test of `family` narrows `name`. */
-export type RealmConstructor<F extends RealmFamily = RealmFamily> = F extends RealmFamily
+export type RealmConstructor<F extends ConstructorFamily = ConstructorFamily> = F extends ConstructorFamily
   ? FamilyConstructor<F>
   : never;
-const constructors = <F extends RealmFamily>(family: F, names: readonly RealmFamilyNames[F][]) =>
+const constructors = <F extends ConstructorFamily>(family: F, names: readonly RealmFamilyNames[F][]) =>
   names.map((name, selector): [string, FamilyConstructor<F>] => [name, { name, id: `%${name}%`, family, selector }]);
 const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string, RealmConstructor>([
   ...constructors("error", NATIVE_ERROR_CONSTRUCTORS),
@@ -127,7 +134,6 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("array", ["Array"]),
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
-  ...constructors("math", ["Math"]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
@@ -166,6 +172,12 @@ export const WRAPPER_CONVERSIONS = {
  * global names are the realm's constructors (`realmConstructorOf` derives the IR value's answer from it).
  */
 export const realmConstructorId = (name: string): RealmConstructor | undefined => REALM_CONSTRUCTORS.get(name);
+/**
+ * (#7676) The realm value the global `name` names, if it names one: a constructor, or an object that is none
+ * (`NAME_ONLY_REALM_OBJECTS`), which has neither a [[Call]] nor a [[Construct]].
+ */
+export const realmGlobal = (name: string): RealmConstructor | NameOnlyRealmObject | undefined =>
+  realmConstructorId(name) ?? NAME_ONLY_REALM_OBJECTS.get(name);
 
 const REALM_CONSTRUCTORS_BY_ID: ReadonlyMap<string, RealmConstructor> = new Map(
   [...REALM_CONSTRUCTORS.values()].map((ctor) => [ctor.id, ctor]),
@@ -202,8 +214,8 @@ export function identityOnlyKeyRefusal(ctor: RealmConstructor, key: string): str
  * it, so a read of it off the pristine global is that number.
  */
 export function nativeConstantStatic(name: string, key: string): number | undefined {
-  const ctor = realmConstructorId(name);
-  const row = NATIVE_REALM_CATALOG.intrinsics.find(({ id }) => id === ctor?.id);
+  const global = realmGlobal(name);
+  const row = NATIVE_REALM_CATALOG.intrinsics.find(({ id }) => id === global?.id);
   const property = (row && modelledRow(row))?.properties.find(
     (own) => own.key.kind === "string" && own.key.value === key,
   );
@@ -308,14 +320,17 @@ export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BU
 export const realmIntrinsicTypeof = (id: string): "function" | "object" =>
   NATIVE_REALM_CATALOG.intrinsics.some((row) => row.id === id && row.callable !== undefined) ? "function" : "object";
 
+/** (#7676) A realm object that is no constructor, with its `own` string keys. */
+interface NameOnlyRealmObject extends FamilyGlobal<"math"> {
+  readonly own: ReadonlySet<string>;
+}
 /**
- * (#7676) The realm objects only their global name reaches, by that name, each with its own string keys: an object
- * that is no constructor (no `prototype.constructor`, no instance's `constructor` leads to it) and no value's
- * [[Prototype]]. The global object, the one other holder of the name, answers no query on this path
- * (`GLOBAL_OBJECT_ID`, identity-only).
+ * (#7676) The realm objects only their global name reaches, by that name: an object that is no constructor (no
+ * `prototype.constructor`, no instance's `constructor` leads to it) and no value's [[Prototype]]. The global object,
+ * the one other holder of the name, answers no query on this path (`GLOBAL_OBJECT_ID`, identity-only).
  */
-export const NAME_ONLY_REALM_OBJECTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["Math", realmStringKeys(MATH_ID)],
+export const NAME_ONLY_REALM_OBJECTS: ReadonlyMap<string, NameOnlyRealmObject> = new Map([
+  ["Math", { name: "Math", id: MATH_ID, family: "math", own: realmStringKeys(MATH_ID) }],
 ]);
 
 /** (#7676) The catalog ids of the Math object and of its function `name` (`%Math.pow%`). */

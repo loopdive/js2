@@ -100,6 +100,7 @@ describe("#7676 — what the realm's Math does not answer is refused or aborts",
       'var k = "exp"; Math[k] = function () { return 7; }; var r = Math.exp(1);',
     ],
     ["a script var named Math", "var Math; var r = Math.abs(1);"],
+    ["a call of Math in a program that creates no function value", "try { Math(); } catch (e) {}"],
     ["Math off globalThis", "globalThis.Math.pow = function () { return 7; }; var r = Math.pow(2, 3);"],
   ])("refuses %s", { timeout: SLOW }, async (_name, source) => {
     await refusal(source, runnerOptions());

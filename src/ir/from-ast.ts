@@ -13797,11 +13797,11 @@ function boxMixedConditionalArm(
   return boxed;
 }
 
-/** (#7106 S1b) from-ast's half of the `typeof <ambient>` fold proof (see `lowerTypeOf`). */
+/** (#7106 S1b) from-ast's half of the `typeof <ambient>` fold proof (`lowerTypeOf`); (#7350 B3a) a realm value's first. */
 function ambientTypeofIdentifierTagFromAst(id: ts.Identifier, cx: LowerCtx): "object" | "function" | undefined {
   if (cx.scope.get(id.text) !== undefined) return undefined;
   const ambient = cx.resolver?.isAmbientBinding?.(id) === true && cx.resolver.isDirectModuleBinding?.(id) !== true;
-  return realmTypeof(id, cx) ?? (ambient ? AMBIENT_TYPEOF_TAGS[id.text] : undefined); // (#7350 B3a) the realm's
+  return realmTypeof(id, cx) ?? (ambient ? AMBIENT_TYPEOF_TAGS[id.text] : undefined);
 }
 
 /** (#7106 S1b) The constant verdict of a `?:` test on `typeof <ambient>`: the selector admitted only the live arm. */

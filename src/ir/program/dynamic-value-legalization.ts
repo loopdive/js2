@@ -58,7 +58,6 @@ import {
   REALM_BUILTIN_CALL_HELPER,
   realmConstructorOf,
   realmIntrinsicOfHelper,
-  typeErrorThen,
   type RealmConstruction,
 } from "./dynamic-realm-calls.js";
 import { dynamicBuiltinCall, heldNonConstructors } from "./dynamic-builtin-call.js";
@@ -169,13 +168,6 @@ export function legalizeDynamicValues(
       // (#7557) CreateDynamicFunction parses source text: the eval lane's.
       case "function":
         return gap("Function(…) (dynamic code)");
-      // (#7676) The Math object has neither a [[Call]] nor a [[Construct]].
-      case "math":
-        return typeErrorThen(
-          { ...builders, carrier: CARRIER },
-          `Math is not a ${instr.kind === "dyn.construct" ? "constructor" : "function"}`,
-          intrinsic(instr, "js.value.undefined", []),
-        );
     }
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";

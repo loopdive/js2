@@ -34,7 +34,7 @@ import {
   VALUE_BUILTIN_NAMES,
   STRING_TRIM_METHOD,
   WRAPPER_OF_PRIMITIVE,
-  realmConstructorId,
+  realmGlobal,
   type RealmFamily,
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
@@ -78,11 +78,11 @@ export function programObjects(
   let createsFromPrototype = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
-  // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
+  // (#7354 G1) The realm constructor (#7676) or `Math` `node` reads as the unchanged global (`identifier-read.ts`, the same way,
   // through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a label or a binding of the
   // same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`), which reaches no object.
   const constructorRead = (node: ts.Identifier) => {
-    const ctor = realmConstructorId(node.text);
+    const ctor = realmGlobal(node.text);
     if (ctor === undefined || isNonReferenceName(node) || !globals.isPristineGlobal(node)) return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
     return folded ? undefined : { ctor, member };

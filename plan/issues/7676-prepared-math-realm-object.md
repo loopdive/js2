@@ -175,3 +175,27 @@ Open, for a next slice:
 1. A call the fold arm refuses for its arity could fold `max` / `min` over every argument, as the rung does.
 2. `max` / `min` off an argument vector.
 3. The size of the realm object where it is held (a cheaper built-in function object in the kernel).
+
+## Review r1 (2026-11-29)
+
+Findings of the first review and what changed. No behaviour change but the one named under 3.
+
+1. **A citation of a file that does not exist.** `native-realm-catalog.ts` cited `dynamic-math-functions.ts` for the
+   algorithm of `NATIVE_MATH_FUNCTIONS`; it is `builtin-method-algorithms.ts` (`mathFunction`). Fixed.
+2. **A fragment comment in `from-ast.ts`** ("// (#7350 B3a) the realm's"). Removed; the function's doc line says it.
+   `from-ast.ts` keeps its 17,040 lines.
+3. **`Math` sat in the constructor table** (`REALM_CONSTRUCTORS` / `FamilyConstructor`, "a constructor … or the Math
+   object"), with a `case "math"` in the construct switch that wrote its TypeError. Now:
+   - `REALM_CONSTRUCTORS` holds constructors only (`ConstructorFamily` = every family but `math`), so
+     `realmConstructorOf` never answers `Math` and the construct switch has no `math` arm.
+   - `Math` is a row of `NAME_ONLY_REALM_OBJECTS`, the table of realm objects that are no constructor, which now
+     carries the row's id and family beside its own keys (one table, not two). `realmGlobal(name)` reads both tables
+     for the three readers that ask "which realm value does this global name": the identifier read, the source walk
+     (`programObjects`) and `nativeConstantStatic` (`Math.PI`).
+   - `new Math` and `Math()` are the generic construct and call of a value that is an object: a TypeError by
+     construction (`new Math()`, `new M()`, `Math()` in the agreement rows).
+   - **One behaviour change:** `Math()` in a program that creates no function value is refused at compile time
+     (`js.closure.call:0 in a program that creates no function value`), where the removed arm wrote the TypeError.
+     That is the path's existing answer for any call through a value in such a program (#7354 F2); a row of the test
+     file states it. `new Math()` in the same program is still the TypeError.
+4. **`void Math` / `(0, Math)` rows**: waiting for #7678 on main (not merged when this was written).

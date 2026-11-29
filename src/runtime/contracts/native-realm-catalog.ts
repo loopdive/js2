@@ -225,7 +225,7 @@ export const REALM_BRAND = { error: 0x800, array: 0x1000 } as const;
 export const STRING_TRIM_METHOD = "trim" as const;
 /**
  * (#7676) The Math functions the Prepared path answers: each has a pure f64 intrinsic `math.<name>` of its `length`
- * parameters, which a folded call and a call of the realm's function both run (`dynamic-math-functions.ts`).
+ * parameters, which a folded call and a call of the realm's function both run (`builtin-method-algorithms.ts`).
  */
 export const NATIVE_MATH_FUNCTIONS = Object.freeze([
   "abs",

@@ -199,7 +199,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (ts.isIdentifier(node)) {
       const binding = declaredBinding(node);
       if (binding) bind(node.text, binding);
-      const own = NAME_ONLY_REALM_OBJECTS.get(node.text);
+      const own = NAME_ONLY_REALM_OBJECTS.get(node.text)?.own;
       if (!isNonReferenceName(node)) {
         if (!keepsValue(node)) escaped.add(node.text);
         else if (own !== undefined && !readsOwnMember(node, own)) handed.add(node.text);
