@@ -5853,6 +5853,8 @@ function lowerTemplateExpression(expr: ts.TemplateExpression, cx: LowerCtx): IrV
  */
 function templateSubstitutionToString(value: IrValueId, source: ts.Expression, cx: LowerCtx): IrValueId {
   const type = cx.builder.typeOf(value);
+  // A `void x` substitution is the f64 sentinel of `undefined`: its ToString is not a number's.
+  if (irOperandFamily(type, source) === "undefined") return cx.builder.emitStringConst("undefined");
   const family = carrierStringFamily(type);
   if (family === "number") {
     if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== source)
@@ -6667,7 +6669,8 @@ function lowerOrdinaryObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerC
     }
     let value: IrValueId;
     if (ts.isMethodDeclaration(property)) value = lowerClosureExpression(property, cx);
-    else if (ts.isPropertyAssignment(property)) value = lowerExpr(property.initializer, cx, IR_F64);
+    else if (ts.isPropertyAssignment(property))
+      value = lowerExpr(property.initializer, cx, isValueVoid(property.initializer) ? irDynamic() : IR_F64);
     else if (ts.isShorthandPropertyAssignment(property)) value = lowerExpr(property.name, cx, IR_F64);
     else demoteToLegacy("body-shape-rejected", "unsupported ordinary descriptor member");
     const type = cx.builder.typeOf(value);
@@ -13857,11 +13860,6 @@ function lowerCarrierConditional(expr: ts.ConditionalExpression, cx: LowerCtx): 
     expr,
     cx,
     (arm, armCx) => {
-      const peeled = peelParensExpr(arm);
-      if (ts.isVoidExpression(peeled)) {
-        lowerDiscardedExpression(peeled.expression, armCx);
-        return armCx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-      }
       const value = lowerExpr(arm, armCx, irDynamic());
       const type = cx.builder.typeOf(value);
       if (type.kind === "dynamic") return value;
@@ -13877,17 +13875,18 @@ function lowerCarrierConditional(expr: ts.ConditionalExpression, cx: LowerCtx): 
 
 /**
  * (#7354 L0b) On the Prepared lane, a conditional whose arms are primitives of different kinds (`c ? n : undefined`,
- * `c ? "s" : null`) joins on the carrier.
+ * `c ? "s" : null`) joins on the carrier; so do two `undefined` arms, whose `void` sentinel would join as a number.
  */
 function laneMixedConditional(expr: ts.ConditionalExpression, cx: LowerCtx): boolean {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return false;
   const typed = (arm: ts.Expression): OperandFamily | null => {
-    if (isUnshadowedGlobalExpression(arm, "undefined", cx)) return "undefined";
+    if (isUnshadowedGlobalExpression(arm, "undefined", cx) || isValueVoid(arm)) return "undefined";
     const family = checkerOperandFamily(arm, cx);
     return isSupportedPrimitiveFamily(family) ? family : null;
   };
   const [whenTrue, whenFalse] = [expr.whenTrue, expr.whenFalse].map((arm) => conditionalJoinArmFamily(arm, typed));
-  return whenTrue !== null && whenFalse !== null && conditionalJoinFamily(whenTrue, whenFalse) === "unknown";
+  const joined = whenTrue !== null && whenFalse !== null && conditionalJoinFamily(whenTrue, whenFalse);
+  return joined === "unknown" || joined === "undefined";
 }
 
 /**
@@ -14952,7 +14951,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     isIrBitwiseOperatorToken(op) &&
     isI32PureExprIR(expr.left, cx.i32PureNames, cx.provenCharReads) &&
     isI32PureExprIR(expr.right, cx.i32PureNames, cx.provenCharReads);
-  const [lhs, rhs] = lowerBinaryOperands(expr, op, i32PureBitwiseOperands, additive.proofs, nullCompare, cx);
+  const [lhs, rhs] = lowerBinaryOperands(expr, op, i32PureBitwiseOperands, additive, nullCompare, cx);
   const lt = typeOfValue(lhs, cx);
   const rt = typeOfValue(rhs, cx);
 
@@ -14980,9 +14979,8 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   }
   const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
   const host = functionObjectLoweringHost(cx);
-  if (additive.carrier)
-    return emitDynamicAdd(carrierOperand(lhs, expr.left, host)!, carrierOperand(rhs, expr.right, host)!, cx);
   if (
+    additive.carrier ||
     ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) ||
     comparisonTakesCarrier(op, lt, rt, host)
   ) {
@@ -15180,7 +15178,7 @@ function lowerBinaryOperands(
   expr: ts.BinaryExpression,
   op: ts.SyntaxKind,
   i32Pure: boolean,
-  additiveProofs: readonly [AdditiveProof, AdditiveProof] | undefined,
+  additive: AdditivePlan,
   declinedNullCompare: DeclinedNullCompare | null,
   cx: LowerCtx,
 ): readonly [IrValueId, IrValueId] {
@@ -15192,7 +15190,8 @@ function lowerBinaryOperands(
     }
     const source = skipOuterExpressions(operand);
     // Keep the object on the carrier until both operands have been evaluated. ToNumber can call user code.
-    if (isToNumericOperator(op) && isNumericObjectOperand(source, cx)) {
+    // The carrier's `+` observes the value: a `void x` is `undefined` there, where the f64 hint lowers its ToNumber.
+    if ((isToNumericOperator(op) && isNumericObjectOperand(source, cx)) || (additive.carrier && isValueVoid(source))) {
       const value = lowerExpr(operand, cx, irDynamic());
       return functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "conversion operand");
     }
@@ -15206,8 +15205,8 @@ function lowerBinaryOperands(
       return lowerCarrierOperand(operand, "ordinary object operand", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
-  const lhs = lower(expr.left, additiveProofs?.[1]);
-  const rhs = lower(expr.right, additiveProofs?.[0]);
+  const lhs = lower(expr.left, additive.proofs?.[1]);
+  const rhs = lower(expr.right, additive.proofs?.[0]);
   const leftWrapper = primitiveWrapperConstruction(expr.left, cx) !== undefined;
   const rightWrapper = primitiveWrapperConstruction(expr.right, cx) !== undefined;
   if (!leftWrapper && !rightWrapper)
@@ -15886,10 +15885,7 @@ function isValueVoid(operand: ts.Expression): boolean {
 
 /** The dynamic `+` (`IR_DYN_ADD_FN`) over two carrier operands: the binary `+` and both `+=` arms. */
 function emitDynamicAdd(left: IrValueId, right: IrValueId, cx: LowerCtx): IrValueId {
-  const added = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ADD_FN), [left, right], irDynamic());
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (added === null) throw new Error(`ir/from-ast: dynamic '+' produced no result in ${cx.funcName}`);
-  return added;
+  return cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ADD_FN), [left, right], irDynamic())!;
 }
 
 /**
@@ -15928,11 +15924,11 @@ function isPreparedObjectLiteral(expr: ts.Expression, cx: LowerCtx): boolean {
  * compound assignment into a dynamic slot and one into a dynamic member share it. Every conversion below follows the
  * operands' own lowering, the order of ApplyStringOrNumericBinaryOperator: GetValue(lref), the RHS, then the left's
  * conversion and the right's.
- * - `+` (#2949 S5.2) puts a concrete operand on the carrier ({@link carrierOperand}) and applies the dynamic `+`, which
- *   takes both ToPrimitives first.
+ * - `+` (#2949 S5.2; #7354 L0b, the lane's carrier plan) puts each concrete operand on the carrier and applies the
+ *   dynamic `+`, which takes both ToPrimitives first. An operand with no carrier refuses by name.
  * - (#2949 S5.5) A ToNumeric operator (`- * / %`, the bitwise operators) ToNumbers each dynamic operand in turn, then
  *   applies the number arithmetic. Exact for every run-time value but a BigInt, which `dyn.to_number` throws for.
- * `null` = another operator, or an operand the step cannot carry (an unboxable `+` operand, a non-f64 numeric one).
+ * `null` = another operator, or a ToNumeric operand the step cannot read (a non-f64 concrete one).
  */
 function lowerDynamicBinaryValues(
   op: ts.SyntaxKind,
@@ -15945,9 +15941,9 @@ function lowerDynamicBinaryValues(
   const lt = cx.builder.typeOf(lhs);
   const rt = cx.builder.typeOf(rhs);
   if (op === ts.SyntaxKind.PlusToken) {
-    const host = functionObjectLoweringHost(cx);
-    const [dynL, dynR] = [carrierOperand(lhs, left, host), carrierOperand(rhs, right, host)];
-    return dynL === null || dynR === null ? null : emitDynamicAdd(dynL, dynR, cx);
+    const carried = (value: IrValueId, operand: ts.Expression) =>
+      functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "conversion operand");
+    return emitDynamicAdd(carried(lhs, left), carried(rhs, right), cx);
   }
   if (!isToNumericOperator(op)) return null;
   const lf = relOperandToF64(lhs, lt, cx.builder);
