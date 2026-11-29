@@ -1,7 +1,7 @@
 // #7558 — section (6) of .husky/pre-push judges the refs being PUSHED (the
 // stdin ref list), not whatever happens to be checked out: deletes and tags
 // skip it, a pushed branch that is not HEAD or a dirty tree is refused, a
-// missing main ref fails closed, and the changed root tests run under a bound.
+// missing main ref fails closed, and a failing changed-root-test run blocks.
 //
 // Runs the real hook in a throwaway repo. A stub `pnpm` on PATH answers every
 // earlier gate with success and records its calls; the repo has no
@@ -89,7 +89,7 @@ describe("#7558 pre-push section (6) reads the pushed refs", () => {
 
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("runs the bounded changed-root tests for a push of HEAD", () => {
+  it("runs the changed-root tests for a push of HEAD", () => {
     writeFileSync(calls, "");
     const r = push([`refs/heads/work ${head} refs/heads/work ${NULL_OID}`]);
     expect(r.output).toContain("Pre-push: changed root test files OK.");

@@ -1,7 +1,8 @@
 ---
 id: 7669
 title: "Pre-push: the time bound for changed root tests scales with the number of files"
-status: in-progress
+status: done
+completed: 2026-11-29
 created: 2026-11-29
 updated: 2026-11-29
 assignee: ttraenkler/hook-bound
@@ -69,3 +70,83 @@ computed in one place, no override variable for the bound, POSIX `sh`.
 - A timeout exits non-zero, names the bound and the files cut off / not
   reached, and never suggests `--no-verify` or the base override.
 - The merge queue's `--run-list` call behaves as before.
+
+## Result
+
+### Measurement (2026-11-29, this 4-core / 16 GB box, two other agents working)
+
+The 8 root test files `claude/7557-function-call` (fe07febe12) changes against
+main, each alone, as the selector runs them (one vitest process, single fork,
+2 GB old space). The 1-minute load was under 3 at each start and rose to 3–5
+during some runs, so these are times under moderate load, not on a quiet box.
+
+| File | Alone | Two at a time |
+| --- | ---: | ---: |
+| `issue-7352-arrays` | 164 s | 182 s |
+| `issue-7354-f1-function-kind` | 39 s | 40 s |
+| `issue-7354-f1b-function-objects` | 40 s | 49 s |
+| `issue-7354-m-prototype-premise` | 32 s | 45 s |
+| `issue-7354-p1-method-values` | 132 s | 139 s |
+| `issue-7354-t2-typeof-standard-globals` | 30 s | 34 s |
+| `issue-7557-function-call` | 351 s | 404 s |
+| `issue-7580-object-statics` | 292 s | 288 s |
+| **Wall time** | **1080 s** | **692 s** |
+
+- One at a time the 8 files need 18 of the old 20 minutes: the fixed bound had
+  two minutes of slack for them, and none for 13 files.
+- Two at a time saves 36 % of the wall time; a file runs up to 15 % slower
+  (one small file 40 %, 13 s).
+- No single command may run longer than 9 minutes on this box, so the
+  two-at-a-time run was done as two lists (5 files: 404 s, 3 files: 288 s) and
+  the one-at-a-time wall time is the sum of the single runs. One uninterrupted
+  run of all 8 was not made.
+- Memory: the process tree of the two heaviest files running together
+  (`issue-7557` + `issue-7580`) peaked at 4.5 GB resident (sampled every 2 s,
+  2 GB old space each). The hook's default old space is 4 GB per file, so the
+  ceiling for two jobs is about 9 GB; that is why two jobs need >= 12 GB. A
+  single file's peak was not sampled the same way.
+
+### What shipped
+
+- **Allowance: 540 s per file**, at least 1200 s in total. 540 = the slowest
+  known file (351 s) plus half. 8 files get 72 minutes, 13 get 117, the cap of
+  20 gets 3 hours. It is a ceiling against a hang, sized so that a branch whose
+  every file is as slow as the slowest still passes.
+- **Two files at a time by default** on a box with >= 4 cores and >= 12 GB,
+  else one; `CHANGED_ROOT_TESTS_JOBS` overrides. It shipped because the pool is
+  the only run path (one file at a time is the same code with `-P 1`), so it
+  costs no second mechanism.
+- **The bound lives in `scripts/hooks/changed-root-tests.sh` only.** The hook
+  runs the selector and blocks when it fails. Pre-commit's
+  `pnpm run test:changed-root` is now bounded too, and so needs
+  `timeout`/`gtimeout` when a root test file changed (pre-push already did).
+- **CI** calls `--run-list`, which is not bounded and needs no `timeout`. What
+  changes there: on a runner with >= 4 cores and >= 12 GB the shard's files run
+  two at a time, and their logs are printed after the pool instead of live.
+- `CHANGED_ROOT_TESTS_BASE` is announced on stderr when set. CLAUDE.md no
+  longer recommends it for stacked branches.
+
+### Tests
+
+`tests/hooks/changed-root-tests.test.ts` (stub `pnpm`, stub `timeout` that
+records the bound): the bound grows with the file count and keeps the floor; a
+failing file blocks, its log comes first, the unreached are listed; two at a
+time, a failure lets the running file finish and starts no new one; a timeout
+exits 1, kills the running file, names bound / cut off / not reached and does
+not mention `--no-verify` or the base override; an interrupt stops the running
+file; no `timeout` refuses, `--run-list` runs without it; a bad job count is
+refused. `tests/hooks/pre-push-pushed-refs.test.ts`: a failing selector blocks
+the push.
+
+Each new row was seen failing against a broken script (constant bound, no
+stop-after-failure check, no interrupt forwarding).
+
+The plain bounded path was also run for real: two changed files on the 7557
+checkout through `pnpm run -s test:changed-root`, both passed, bound 1200 s.
+
+### Not done
+
+- No run on macOS (BSD `xargs -P`, `gtimeout`, `sysctl hw.memsize` are used as
+  documented, untested here).
+- The timeout path was tested with a stub runner only, not with a real vitest
+  process tree.

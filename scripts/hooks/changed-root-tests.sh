@@ -162,7 +162,12 @@ esac
 
 running="$(printf '%s\n' "$to_run" | wc -l | tr -d ' ')"
 
-per_file_seconds=600
+# The bound is a ceiling against a hang, not an estimate, so it is sized by the
+# slowest file known: tests/issue-7557-function-call.test.ts took 351 s alone
+# on a 4-core box at load ~3 (2026-11-29, #7669), and 9 minutes leaves it half
+# again as much. It does not shrink with the job count: two at a time, the
+# long files ran up to 15 % slower.
+per_file_seconds=540
 floor_seconds=1200
 bound_seconds=$((running * per_file_seconds))
 if [ "$bound_seconds" -lt "$floor_seconds" ]; then bound_seconds="$floor_seconds"; fi

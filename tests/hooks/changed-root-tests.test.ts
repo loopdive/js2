@@ -14,7 +14,7 @@
 //
 // Driven against a throwaway git repo with a stub `pnpm` on PATH.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -262,7 +262,8 @@ exit "\${PNPM_RC:-0}"
       });
       expect(r.status).toBe(1);
       // b-red started while a-slow was still running, and a-slow ran to its end.
-      expect(ran()).toEqual(["a-slow", "b-red", "end tests/a-slow.test.ts"]);
+      expect(ran().slice(0, 2).sort()).toEqual(["a-slow", "b-red"]);
+      expect(ran().slice(2)).toEqual(["end tests/a-slow.test.ts"]);
       expect(r.stdout).toMatch(
         /NOT RUN \(not reached\) \(2 file\(s\)\):\n {2}tests\/c-ok\.test\.ts\n {2}tests\/d-ok\.test\.ts\n/,
       );
@@ -286,6 +287,27 @@ exit "\${PNPM_RC:-0}"
       execFileSync("sleep", ["3"]);
       expect(ran()).toEqual(["a-ok", "b-slow"]);
     });
+  });
+
+  it("(#7669) an interrupt stops the running file instead of leaving it behind", async () => {
+    git(repo, "checkout", "-q", "-b", "interrupted", "main");
+    try {
+      commitFile(repo, "tests/a-slow.test.ts", "a-slow");
+      writeFileSync(calls, "");
+      const child = spawn("/bin/sh", ["scripts/hooks/changed-root-tests.sh"], {
+        cwd: repo,
+        env: childEnv({ PATH: `${bin}:${process.env.PATH}`, SLOW_SECONDS: "3" }),
+        stdio: "ignore",
+      });
+      const exited = new Promise<number | null>((done) => child.on("exit", done));
+      await new Promise((r) => setTimeout(r, 1000));
+      child.kill("SIGTERM");
+      expect(await exited).toBe(130);
+      await new Promise((r) => setTimeout(r, 3000));
+      expect(ran()).toEqual(["a-slow"]);
+    } finally {
+      git(repo, "checkout", "-q", "queue");
+    }
   });
 
   it("(#7669) refuses to run unbounded without `timeout`; --run-list leaves the bound to its caller", () => {
