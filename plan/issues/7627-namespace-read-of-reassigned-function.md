@@ -4,7 +4,7 @@ title: "A call of a reassigned function reaches the original body: through a nam
 status: ready
 sprint: Backlog
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-29
 priority: medium
 horizon: s
 feasibility: medium
@@ -272,3 +272,7 @@ never inlinable, whatever the call site does.
 - **No test262 regression.** Scoped per-test diff over `language/module-code|language/import|language/export` and
   `language/statements/function`, on standalone, in the CI lane (`pnpm run test:262` with `TEST262_PATH_FILTER_FILE`):
   no pass → fail.
+
+## Handover (2026-11-29, lane C8, budget stop)
+
+No code was written. Rows A–D and shape Y are planned against #7530's approved API, which has landed. Status is `ready`, `blocked_by` is cleared, and nothing is claimed. A2-Y was explicitly not started, per the 2026-11-28 budget stop.

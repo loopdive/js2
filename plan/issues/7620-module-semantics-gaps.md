@@ -4,7 +4,7 @@ title: "Module semantics gaps (parent): `export * as ns`, block-scoped shadowing
 status: ready
 sprint: Backlog
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-29
 priority: medium
 horizon: m
 feasibility: medium
@@ -129,3 +129,19 @@ The probes are in `.tmp/p7620/` in the c8-7620 worktree. Every row answers ident
   `language/module-code|language/import|language/export|language/block-scope|language/statements/switch` has no pass
   → fail against the baseline column above, on standalone. The completed ES5 edition stays at its floor.
 - `tests/issue-7470-same-named-module-bindings.test.ts` stays green after every child.
+
+## Handover (2026-11-29, lane C8, budget stop)
+
+| Child | State |
+|---|---|
+| #7625 (A) | done: PR #7580, merged 2026-11-28 |
+| #7624 (B) | B-1 done (PR #7607). B-2 and B-3 not started; see the #7624 handover |
+| #7622 | done: PR #7623 (head `5d5e72e852`). Follow-ups are in the #7622 handover |
+| #7627 (A2) | `ready`, not started. Rows A–D and shape Y are planned against #7530's API, which has landed. Its liveness module now lives under `src/codegen/module-bindings/` |
+| #7626 (C) | `ready`, not started. Its module-import-graph path is updated |
+
+Nothing in this lane is claimed or in flight. The next lane should start with #7627 or B-2, whichever its goal ranks
+first. Run `node scripts/pre-dispatch-gate.mjs <id>` first.
+
+Lesson for the next lane: add `node scripts/check-import-cycles.mjs` to the pre-push gate list. The merge queue ejected
+PR #7623 on it (codegen→ir two-way edges 305 → 307), and none of the gates CLAUDE.md lists catches it.
