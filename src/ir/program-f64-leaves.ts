@@ -8,7 +8,7 @@ import type { IrType } from "./core/types.js";
 import { f64LeafCallable, f64LeafClosure, f64LeafSymbol, isF64LeafRef } from "./f64-leaf-callables.js";
 import { f64LeafBody } from "./math-runtime-providers.js";
 import type { ProgramAbiPlanEntry } from "./program/abi.js";
-import { preparedIrDataMismatch } from "./program/data.js";
+import { canonicalProvider, preparedIrDataMismatch } from "./program/data.js";
 import { preparedIrCallableSignature } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor, preparedIrRuntimeCallableBindingId } from "./program-runtime-abi.js";
 import {
@@ -52,12 +52,8 @@ export function planF64Leaves(
 ): readonly PhysicalF64Leaf[] {
   const selecting = projection.prepared.manifest.providers.filter((provider) => f64LeafSymbol(provider) !== undefined);
   const symbols = new Set(selecting.map(f64LeafSymbol));
-  const canonical = (provider: (typeof selecting)[number]) =>
-    preparedIrDataMismatch(
-      provider,
-      RUNTIME_PROVIDERS.find((row) => row.id === provider.id),
-    ) === undefined;
-  if (symbols.size !== selecting.length || !selecting.every(canonical)) throw contradictory();
+  const canonical = selecting.every((provider) => canonicalProvider(RUNTIME_PROVIDERS, provider));
+  if (symbols.size !== selecting.length || !canonical) throw contradictory();
   const anchor = preparedIrRuntimeAbiAnchor(program.inventory);
   const entries = new Map(program.abi.entries.map((row) => [row.plan.id, row]));
   let order = 0;

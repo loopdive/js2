@@ -30,7 +30,7 @@ import {
 } from "./prepared-formatter-census.js";
 import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
-import { preparedIrDataMismatch } from "../ir/program/data.js";
+import { canonicalProvider, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
 import { collectNativeStringValueDemands } from "../ir/program/native-string-value-demands.js";
 import {
@@ -171,19 +171,6 @@ function sourceObjectCallables(
     return undefined;
   return served.map((row) => runtimeCallable(row.feature));
 }
-/** The provider exactly as its canonical catalogue (ids unique) defines it, free of dependencies and host
- * capabilities. Its implementation is then joined, as data, to a runtime callable of the physical plan. */
-function canonicalProvider(catalogue: readonly RuntimeProviderDefinition[], provider: RuntimeProviderDefinition) {
-  return (
-    preparedIrDataMismatch(
-      catalogue.find((row) => row.id === provider.id),
-      provider,
-    ) === undefined &&
-    !provider.dependencies.length &&
-    !provider.hostCapabilities.length
-  );
-}
-
 const F64 = Object.freeze({ kind: "f64" as const });
 /**
  * The selected leaf providers join the completed f64 leaves: each provider is its catalogue row, selects its own
@@ -197,16 +184,7 @@ function f64LeafRows(
   providers: readonly RuntimeProviderDefinition[],
 ): readonly SupportCallableRow[] | undefined {
   const symbols = new Set(providers.map(f64LeafSymbol));
-  const features = new Set<string>(providers.map((provider) => provider.feature));
-  const canonical = providers.every(
-    (provider) =>
-      preparedIrDataMismatch(
-        RUNTIME_PROVIDERS.find((row) => row.id === provider.id),
-        provider,
-      ) === undefined &&
-      !provider.hostCapabilities.length &&
-      provider.dependencies.every((feature) => features.has(feature)),
-  );
+  const canonical = providers.every((provider) => canonicalProvider(RUNTIME_PROVIDERS, provider));
   const leaves = f64LeafClosure(symbols);
   const expected = leaves.map(({ ref }) => [
     preparedIrRuntimeCallableBindingId(program.inventory, ref),
