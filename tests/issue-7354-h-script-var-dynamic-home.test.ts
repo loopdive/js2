@@ -204,7 +204,7 @@ describe("#7354 H — the dynamic home of a script var", () => {
     ["holding an array literal", "var arr = [1]; var r = arr;", "resolver cannot register vec for array literal"],
     // (#7354 Fa) A function expression is stored now (tests/issue-7354-fa-function-values.test.ts).
     // (#7354 F1b) A function declaration read as a value is stored now (tests/issue-7354-f1b-declaration-values.test.ts).
-    ["holding a built-in member (slice B)", "var g = Math.max;", 'identifier "Math" is not in scope'],
+    // (#7676) A Math function is the realm's function value now (tests/issue-7676-math-realm-object.test.ts).
     // An exported var is a host boundary (slice G), not a script var.
     ["exported", "export var x; x = 1;", "top-level global storage needs a numeric source classification"],
   ] as const)("refuses a script var %s", async (name, program, message) => {

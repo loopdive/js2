@@ -26,7 +26,7 @@ import {
   type MemberWrite,
   type NameBinding,
 } from "./realm-member-writes.js";
-import { REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
+import { NAME_ONLY_REALM_OBJECTS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -148,20 +148,34 @@ function keepsValue(reference: ts.Identifier): boolean {
 }
 
 /**
+ * (#7676) `reference`, which keeps its value ({@link keepsValue}), hands the value to nothing: it is a `typeof` operand,
+ * or the object of a read of one of the object's `own` keys. Any other kept use can run code with the object as
+ * `this` or operand: a member the object inherits (a method or getter a program put on `Object.prototype`), a call,
+ * `instanceof`.
+ */
+function readsOwnMember(reference: ts.Identifier, own: ReadonlySet<string>): boolean {
+  const parent = outermostParenthesized(reference).parent;
+  return ts.isTypeOfExpression(parent) || (ts.isPropertyAccessExpression(parent) && own.has(parent.name.text));
+}
+
+/**
  * One walk over `sourceFiles`: `bindings`, every binding and assignment of a name, by text ({@link declaredBinding},
  * the implicit `arguments` of every function that is no arrow function, assignments, `++` / `--`, `delete` and for-in /
  * for-of targets); (#7350) `escaped`, every name some reference of which lets its value escape ({@link keepsValue});
  * `writes`, the stores and definitions they make (`memberWrites`); `createCallees`, the `Object` of every
- * `Object.create(…)` call.
+ * `Object.create(…)` call; (#7676) `handed`, every name-only realm object (`NAME_ONLY_REALM_OBJECTS`) some kept
+ * reference of which is no read of an own member ({@link readsOwnMember}).
  */
 function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   readonly bindings: ReadonlyMap<string, readonly NameBinding[]>;
   readonly escaped: ReadonlySet<string>;
+  readonly handed: ReadonlySet<string>;
   readonly writes: readonly MemberWrite[];
   readonly createCallees: readonly ts.Identifier[];
 } {
   const bindings = new Map<string, NameBinding[]>();
   const escaped = new Set<string>();
+  const handed = new Set<string>();
   const writes: MemberWrite[] = [];
   const createCallees: ts.Identifier[] = [];
   const bind = (name: string, binding: NameBinding): void => {
@@ -185,7 +199,11 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (ts.isIdentifier(node)) {
       const binding = declaredBinding(node);
       if (binding) bind(node.text, binding);
-      if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
+      const own = NAME_ONLY_REALM_OBJECTS.get(node.text);
+      if (!isNonReferenceName(node)) {
+        if (!keepsValue(node)) escaped.add(node.text);
+        else if (own !== undefined && !readsOwnMember(node, own)) handed.add(node.text);
+      }
     }
     memberWrites(node, (write) => writes.push(write));
     const createCallee = ts.isCallExpression(node) ? objectCreateCallee(node) : undefined;
@@ -206,7 +224,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return { bindings, escaped, writes, createCallees };
+  return { bindings, escaped, handed, writes, createCallees };
 }
 
 interface BuiltinGlobalFacts {
@@ -225,11 +243,13 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const known = programFacts.get(sourceFiles);
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
-  const { bindings, escaped, writes, createCallees } = bindingFacts(sourceFiles);
+  const { bindings, escaped, handed, writes, createCallees } = bindingFacts(sourceFiles);
   const pristine = (identifier: ts.Identifier) => !bindings.has(identifier.text) && libOnly(identifier);
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const writtenKeys = realmWrittenKeys(writes, bindings, createIsBuiltin);
+  // (#7676) No write reaches a name-only object whose value the program never obtains, whatever key it stores.
+  const unreached = (name: string) => NAME_ONLY_REALM_OBJECTS.has(name) && !handed.has(name);
   const facts: BuiltinGlobalFacts = {
     pristine,
     foldsBuiltinMember: (identifier) => {
@@ -237,7 +257,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
       return (
         ts.isPropertyAccessExpression(member) &&
         member.expression === identifier &&
-        writtenKeys?.has(member.name.text) === false &&
+        (writtenKeys?.has(member.name.text) === false || unreached(identifier.text)) &&
         !escaped.has(identifier.text) &&
         pristine(identifier)
       );
@@ -275,6 +295,10 @@ export function pristineBuiltinGlobal(
  * `X` inherits, a re-export), and a fold of a writable member (an `Object` static's call form, `Number.isNaN`, a `Math`
  * method, …) reads the built-in, except by the routes below. A non-writable, non-configurable constant
  * (`Number.MAX_VALUE`) folds wherever the name is pristine: a write of it fails.
+ * (#7676) The count is by key because a write can reach `X` without spelling it. A name-only realm object
+ * (`NAME_ONLY_REALM_OBJECTS`: `Math`) has no such route, so where no reference lets its value escape and every kept one
+ * reads an own member ({@link readsOwnMember}), no write of any key reaches it and its members fold, whatever the
+ * program writes elsewhere (a held `Object.defineProperty`, a computed key).
  * Not yet seen: code the runtime-eval provider or the `Function` constructor runs (#7503); a literal eval site's text
  * (#7363) is a program source and is seen. Not counted: built-ins that write an object's index keys, `length` or
  * `lastIndex` (`Array.prototype.push.call(X, v)`, an array method's species result): no folded member is one, and a

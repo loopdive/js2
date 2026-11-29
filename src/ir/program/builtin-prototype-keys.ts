@@ -308,6 +308,16 @@ export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BU
 export const realmIntrinsicTypeof = (id: string): "function" | "object" =>
   NATIVE_REALM_CATALOG.intrinsics.some((row) => row.id === id && row.callable !== undefined) ? "function" : "object";
 
+/**
+ * (#7676) The realm objects only their global name reaches, by that name, each with its own string keys: an object
+ * that is no constructor (no `prototype.constructor`, no instance's `constructor` leads to it) and no value's
+ * [[Prototype]]. The global object, the one other holder of the name, answers no query on this path
+ * (`GLOBAL_OBJECT_ID`, identity-only).
+ */
+export const NAME_ONLY_REALM_OBJECTS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["Math", realmStringKeys(MATH_ID)],
+]);
+
 /** (#7676) The catalog ids of the Math object and of its function `name` (`%Math.pow%`). */
 export { MATH_ID };
 export const mathFunctionId = (name: string): string => realmMethodId("Math", name);

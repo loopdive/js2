@@ -8,17 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { abortBodies, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
-const UNPROVIDED = [
-  "parseInt",
-  "parseFloat",
-  "isNaN",
-  "Math",
-  "RegExp",
-  "Date",
-  "JSON",
-  "encodeURIComponent",
-  "globalThis",
-];
+const UNPROVIDED = ["parseInt", "parseFloat", "isNaN", "RegExp", "Date", "JSON", "encodeURIComponent", "globalThis"];
 
 describe("#7354 T — typeof of a standard global", () => {
   it.each(UNPROVIDED)("refuses typeof %s by name at top level", async (name) => {
@@ -28,8 +18,8 @@ describe("#7354 T — typeof of a standard global", () => {
   });
 
   it("aborts a function that takes typeof of an unprovided standard global", async () => {
-    expect(await abortBodies('function f() { return typeof Math === "undefined"; }\nvar out = f();')).toEqual([
-      'f: ir/from-ast: identifier "Math" is not in scope in f',
+    expect(await abortBodies('function f() { return typeof JSON === "undefined"; }\nvar out = f();')).toEqual([
+      'f: ir/from-ast: identifier "JSON" is not in scope in f',
     ]);
   });
 
