@@ -36,8 +36,17 @@ export interface NativeRealmIntrinsic {
    * aborts it (`BUILTIN_IDENTITY_ONLY_FLAG`).
    */
   readonly identityOnly?: readonly string[];
+  /**
+   * (#7580) The own properties (statics) whose call the Prepared path answers without reading them
+   * (`src/ir/realm-static-call.ts`), which holds only while each is the realm's. Where a realm holds one, the kernel
+   * aborts a define on the row, and a [[Set]] or a delete that would take effect (`BUILTIN_FIXED_FLAG`); where it
+   * holds none, a write of one misses the identity row, which aborts already.
+   */
+  readonly fixed?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
   readonly primitiveData?: string | number | boolean;
+  /** (#7352) An Array exotic object: %Array.prototype% is itself an array (§23.1.3). */
+  readonly array?: true;
   readonly aliases: readonly string[];
   readonly prototype: string | null;
   readonly extensible: boolean;
@@ -144,6 +153,11 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 /**
+ * (#7580) The `Object` statics a realm holds as function values, each where the program reads it: the native ones and
+ * `getOwnPropertyNames`, whose call is the run-time abort until it is native (#7574 slice 3).
+ */
+export const HELD_OBJECT_STATICS: readonly string[] = Object.freeze([...NATIVE_OBJECT_STATICS, "getOwnPropertyNames"]);
+/**
  * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
  * Object.prototype, and the Prepared path writes its algorithm where a call reads it (`dynamic-prototype-methods.ts`).
  */
@@ -153,6 +167,14 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
   "propertyIsEnumerable",
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
+/**
+ * (#7574) The Object.prototype methods a realm holds with `Object` (§20.1.3.5-7), each as its own row; the Prepared
+ * path answers a call of one by identity (`dynamic-builtin-methods.ts`).
+ */
+export const NATIVE_OBJECT_PROTOTYPE_CONVERSIONS = Object.freeze(["toLocaleString", "toString", "valueOf"] as const);
+export type NativeObjectPrototypeConversion = (typeof NATIVE_OBJECT_PROTOTYPE_CONVERSIONS)[number];
+/** (#7574) The catalog id of the root every ordinary object's chain ends at. */
+export const OBJECT_PROTOTYPE_ID = objectPrototype;
 /** (#7354 G1) The Error constructors (§20.5.1, §20.5.6.1): `Error` first, then the six NativeErrors. */
 export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
   "Error",
@@ -164,6 +186,11 @@ export const NATIVE_ERROR_CONSTRUCTORS = Object.freeze([
   "URIError",
 ] as const);
 export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
+/**
+ * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
+ * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
+ */
+export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12 } as const);
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -173,13 +200,22 @@ export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[numb
  * held wrapper prototype's `valueOf` / `toString` (`null` for any other method).
  */
 export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
+/**
+ * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
+ * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
+ */
+export const REALM_BRAND = { error: 0x800, array: 0x1000 } as const;
+export const STRING_TRIM_METHOD = "trim" as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
-  "Object.prototype": NATIVE_OBJECT_PROTOTYPE_METHODS,
+  "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
   // (#7561) thisXValue and its ToString (`dynamic-builtin-methods.ts`).
   ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
+  // (#7352) IsArray is the realm's brand test; Array's other statics and every method are `unavailable`.
+  Array: ["isArray"],
+  "String.prototype": ["toString", "valueOf", STRING_TRIM_METHOD],
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -363,7 +399,7 @@ const WRAPPER_MEMBERS: Readonly<
       ["toString", 0, ["ThisStringValue"]],
       ["toUpperCase", 0, ["RequireObjectCoercible", "ToString", "StringToCodePoints"]],
       ["toWellFormed", 0, ["RequireObjectCoercible", "ToString", "CodePointAt"]],
-      ["trim", 0, ["TrimString"]],
+      [STRING_TRIM_METHOD, 0, ["TrimString"]],
       ["trimEnd", 0, ["TrimString"]],
       ["trimStart", 0, ["TrimString"]],
       ["valueOf", 0, ["ThisStringValue"]],
@@ -411,11 +447,62 @@ const WRAPPER_MEMBERS: Readonly<
     legacy: [],
   },
 };
+/** (#7352) §23.1.2: Array's statics; only `isArray` (IsArray, the realm's brand test) is native. */
+const arrayStatics: readonly Method[] = [
+  ["from", 1, ["IteratorToList", "CreateDataPropertyOrThrow"]],
+  ["isArray", 1, ["IsArray"]],
+  ["of", 0, ["CreateDataPropertyOrThrow"]],
+];
+/** (#7352) §23.1.3: Array.prototype's methods (`@@iterator` and `@@unscopables` aside), each `unavailable`. */
+const arrayMethods: readonly Method[] = (
+  [
+    ["at", 1],
+    ["concat", 1],
+    ["copyWithin", 2],
+    ["entries", 0],
+    ["every", 1],
+    ["fill", 1],
+    ["filter", 1],
+    ["find", 1],
+    ["findIndex", 1],
+    ["findLast", 1],
+    ["findLastIndex", 1],
+    ["flat", 0],
+    ["flatMap", 1],
+    ["forEach", 1],
+    ["includes", 1],
+    ["indexOf", 1],
+    ["join", 1],
+    ["keys", 0],
+    ["lastIndexOf", 1],
+    ["map", 1],
+    ["pop", 0],
+    ["push", 1],
+    ["reduce", 1],
+    ["reduceRight", 1],
+    ["reverse", 0],
+    ["shift", 0],
+    ["slice", 2],
+    ["some", 1],
+    ["sort", 1],
+    ["splice", 2],
+    ["toLocaleString", 0],
+    ["toReversed", 0],
+    ["toSorted", 1],
+    ["toSpliced", 2],
+    ["toString", 0],
+    ["unshift", 1],
+    ["values", 0],
+    ["with", 2],
+  ] as const
+).map(([name, length]): Method => [name, length, ["ToObject", "LengthOfArrayLike"]]);
 /**
  * (#7354 G1) The values a Prepared realm can hold, in the order the realm's `js.object.intrinsic(selector)` numbers
  * them: the native Object.prototype methods, the Error constructors, `Error.prototype.toString`, (#7350 B3a) the
  * wrapper constructors, (#7609) the global object, (#7561) the wrappers' prototype objects and those prototypes'
- * methods. Positional: new rows are appended.
+ * methods, (#7352) `Array`, its prototype, `Array.isArray` and Array.prototype's methods, (#7574) `Object`, the realm's
+ * root and the root's methods held with `Object`, (#7580) the statics it holds as values. Positional: new rows are
+ * appended.
  */
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
@@ -429,6 +516,14 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
       realmMethodId(`${name}.prototype`, method),
     ),
   ),
+  "%Array%",
+  "%Array.prototype%",
+  realmMethodId("Array", "isArray"),
+  ...arrayMethods.map(([method]) => realmMethodId("Array.prototype", method)),
+  "%Object%",
+  OBJECT_PROTOTYPE_ID,
+  ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map((name) => realmMethodId("Object.prototype", name)),
+  ...HELD_OBJECT_STATICS.map((name) => realmMethodId("Object", name)),
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -478,32 +573,69 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
   const identity = ["length", "name", ...modelled.map((property) => property.key.value), "prototype"];
   return [
     { ...ctor, aliases: [id, name], identityOnly: identity },
-    {
-      id: prototype,
-      aliases: [prototype],
-      prototype: objectPrototype,
-      extensible: true,
-      immutablePrototype: false,
-      constructible: false,
-      normativeOptional: false,
-      legacy: false,
-      primitiveData: WRAPPER_PRIMITIVE_DATA[name],
-      properties: [
-        // (#7561) §22.1.3: String.prototype is a String exotic object, so it owns StringCreate's `length` (0).
-        ...(name === "String" ? [data("length", { kind: "number", value: 0 }, false, false)] : []),
-        reference("constructor", id),
-        ...methodProperties(`${name}.prototype`, methods),
-        ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
-        ...(name === "String"
-          ? STRING_TRIM_ALIASES.map(([alias, target]) =>
-              legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
-            )
-          : []),
-      ],
-    },
+    familyPrototype(name, { primitiveData: WRAPPER_PRIMITIVE_DATA[name] }, [
+      // (#7561) §22.1.3: String.prototype is a String exotic object, so it owns StringCreate's `length` (0).
+      ...(name === "String" ? [data("length", { kind: "number", value: 0 }, false, false)] : []),
+      reference("constructor", id),
+      ...methodProperties(`${name}.prototype`, methods),
+      ...methodProperties(`${name}.prototype`, legacy).map(legacyProperty),
+      ...(name === "String"
+        ? STRING_TRIM_ALIASES.map(([alias, target]) =>
+            legacyProperty(reference(alias, realmMethodId("String.prototype", target))),
+          )
+        : []),
+    ]),
     ...members(name, statics),
     ...members(`${name}.prototype`, methods),
     ...members(`${name}.prototype`, legacy, true),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+/** The constructor `name`'s prototype object (`%name.prototype%`, [[Prototype]] %Object.prototype%). */
+function familyPrototype(
+  name: string,
+  exotic: Pick<NativeRealmIntrinsic, "primitiveData" | "array">,
+  properties: readonly NativeRealmProperty[],
+): NativeRealmIntrinsic {
+  const id = `%${name}.prototype%`;
+  return {
+    id,
+    aliases: [id],
+    prototype: objectPrototype,
+    extensible: true,
+    immutablePrototype: false,
+    constructible: false,
+    normativeOptional: false,
+    legacy: false,
+    ...exotic,
+    properties,
+  };
+}
+/**
+ * (#7352) §23.1.1-3, in `wrapperRows`' shape: the Array constructor (length 1, identity-only: `length`, `name`,
+ * `isArray` and `prototype`), %Array.prototype% (itself an array: its own `length` 0, writable and not configurable,
+ * then `constructor` and the methods) and one row per static and method, each held on its own.
+ */
+function arrayRows(): NativeRealmIntrinsic[] {
+  const id = "%Array%";
+  const ctor = callable(
+    id,
+    "Array",
+    1,
+    "Array",
+    ["ArrayCreate", "GetPrototypeFromConstructor", "CreateDataPropertyOrThrow"],
+    [...methodProperties("Array", arrayStatics), reference("prototype", "%Array.prototype%", false, false)],
+    true,
+    "native",
+  );
+  return [
+    { ...ctor, aliases: [id, "Array"], identityOnly: ["length", "name", "isArray", "prototype"] },
+    familyPrototype("Array", { array: true }, [
+      data("length", { kind: "number", value: 0 }, true, false),
+      reference("constructor", id),
+      ...methodProperties("Array.prototype", arrayMethods),
+    ]),
+    ...members("Array", arrayStatics),
+    ...members("Array.prototype", arrayMethods),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 function freeze<T>(value: T): T {
@@ -556,19 +688,27 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       "function-prototype",
     ),
     callable(throwTypeError, "", 0, "ThrowTypeError", ["TypeError"], [], false, "throw-type-error"),
-    callable(
-      "%Object%",
-      "Object",
-      1,
-      "Object",
-      ["OrdinaryCreateFromConstructor", "ToObject"],
-      [
-        ...methodProperties("Object", objectStatics.slice(0, 20)),
-        reference("prototype", objectPrototype, false, false),
-        ...methodProperties("Object", objectStatics.slice(20)),
-      ],
-      true,
-    ),
+    // (#7574) Held with itself, identity-only: a realm holds its `prototype` and (#7580) the statics it holds as
+    // values, none of which a program can change (`fixed`).
+    {
+      ...callable(
+        "%Object%",
+        "Object",
+        1,
+        "Object",
+        ["OrdinaryCreateFromConstructor", "ToObject"],
+        [
+          ...methodProperties("Object", objectStatics.slice(0, 20)),
+          reference("prototype", objectPrototype, false, false),
+          ...methodProperties("Object", objectStatics.slice(20)),
+        ],
+        true,
+        "native",
+      ),
+      identityOnly: ["length", "name", "prototype", ...HELD_OBJECT_STATICS],
+      fixed: HELD_OBJECT_STATICS,
+      heldWith: "%Object%",
+    },
     callable(
       "%Function%",
       "Function",
@@ -579,7 +719,11 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       true,
     ),
     ...members("Object", objectStatics),
-    ...members("Object.prototype", objectMethods),
+    ...members("Object.prototype", objectMethods).map((row) =>
+      (NATIVE_OBJECT_PROTOTYPE_CONVERSIONS as readonly string[]).includes(row.callable!.initialName)
+        ? { ...row, heldWith: row.id }
+        : row,
+    ),
     callable(
       "%get Object.prototype.__proto__%",
       "get __proto__",
@@ -610,6 +754,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...NATIVE_ERROR_CONSTRUCTORS.flatMap(errorRows),
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
+    ...arrayRows(),
   ];
   return rows.map((row) => ({
     ...row,
@@ -637,10 +782,11 @@ function catalog(): readonly NativeRealmIntrinsic[] {
 }
 /**
  * Complete retained Object/Function population, including Normative Optional legacy members; (#7354 G1) the Error
- * family; (#7350 B3b-0) the wrapper families, whose constructors stay identity-only ({@link modelledRow}).
+ * family; (#7350 B3b-0) the wrapper families and (#7352) the Array family, whose constructors stay identity-only
+ * ({@link modelledRow}).
  */
 export const NATIVE_REALM_CATALOG = freeze({
-  version: "ecma262-2026:Object+Function+Error+Wrappers:v5" as const,
+  version: "ecma262-2026:Object+Function+Error+Wrappers+Array:v7" as const,
   intrinsics: catalog(),
   bootstrap: [functionPrototype, throwTypeError],
   remaining: [

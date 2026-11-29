@@ -11,11 +11,21 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { ERROR_TO_STRING_ID, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE, isArrayIndexKey } from "./builtin-prototype-keys.js";
+import {
+  ERROR_TO_STRING_ID,
+  OBJECT_PROTOTYPE_ID,
+  OBJECT_PROTOTYPE_UNHELD_KEYS,
+  WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
+  isArrayIndexKey,
+  objectPrototypeMethodId,
+} from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { IS_OBJECT, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { objectTagOf } from "./dynamic-object-tag.js";
+import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
 
 /** A built-in method a call may reach: whether the method read is it (`instrs` into `cond`), and its answer. */
 export interface BuiltinMethodTest {
@@ -50,17 +60,18 @@ export function identityTest(
 
 /**
  * The wrappers' method `name` called on `receiver` through `method`, read under that name (read under another name it
- * is no such call: the dispatcher's built-in arm aborts). `radix`: the call passes an argument, which
- * Number.prototype.toString reads as a radix the realm does not format (the run-time abort; String's and Boolean's
- * `toString` ignore it).
+ * is no such call: the dispatcher's built-in arm aborts). `radix`: the call's argument, which (#7350 B3e)
+ * Number.prototype.toString reads as its radix (`number-to-string-radix.ts`; String's and Boolean's `toString` ignore
+ * it).
  */
 function wrapperMethodTest(
   b: BuiltinMethodBuilders,
   instr: IrInstr,
+  program: LegalizationProgram,
   name: "valueOf" | "toString",
   method: IrValueId,
   receiver: IrValueId,
-  radix: boolean,
+  radix: RadixArgument | undefined,
 ): BuiltinMethodTest {
   const [value, absent, cond, primitive] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   b.kinds.learn(primitive, PRIMITIVES);
@@ -71,16 +82,17 @@ function wrapperMethodTest(
   const answer: Arm = (r) =>
     name === "valueOf"
       ? [carried(primitive, r)]
-      : radix
-        ? b.kindChain(
+      : radix === undefined
+        ? text(r)
+        : b.kindChain(
             instr,
             primitive,
             r,
-            (kind, s) => (kind === "number" ? b.abort(instr, "Number.prototype.toString with a radix", s) : text(s)),
+            (kind, s) =>
+              kind === "number" ? numberToStringRadix(b, instr, program, primitive, radix, text)(s) : text(s),
             PRIMITIVES,
             CARRIER,
-          )
-        : text(r);
+          );
   return {
     instrs: [
       ...b.selectorCall("js.object.wrapper-data", [receiver, method], WRAPPER_DATA[name], value),
@@ -118,9 +130,44 @@ function errorToString(b: ChainBuilders, instr: IrInstr, receiver: IrValueId, wr
 }
 
 /**
+ * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of an
+ * object is itself; a primitive `this` reaches it only through a wrapper prototype written to hold it, the run-time
+ * abort) called on `receiver` through `method`.
+ */
+function objectPrototypeMethodTest(
+  b: BuiltinMethodBuilders,
+  instr: IrInstr,
+  program: LegalizationProgram,
+  name: "valueOf" | "toString",
+  method: IrValueId,
+  receiver: IrValueId,
+): BuiltinMethodTest {
+  const answer: Arm =
+    name === "toString"
+      ? (r) => {
+          const tag = b.fresh();
+          return [...objectTagOf(b, program, instr, receiver, tag), carried(tag, r)];
+        }
+      : (r) =>
+          b.kindChain(
+            instr,
+            receiver,
+            r,
+            (kind, s) =>
+              IS_OBJECT[kind]
+                ? [carried(receiver, s)]
+                : b.abort(instr, "Object.prototype.valueOf of a primitive: needs its wrapper object", s),
+            b.kinds.kindsOf(receiver),
+            CARRIER,
+          );
+  return identityTest(b, instr, objectPrototypeMethodId(name), method, answer);
+}
+
+/**
  * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
  * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
- * may be a wrapper. The one list OrdinaryToPrimitive and P1's call share.
+ * may be a wrapper, (#7574) Object.prototype's where the program can obtain the root. The one list OrdinaryToPrimitive,
+ * P1's call and the object tag share.
  */
 export function conversionMethodTests(
   b: BuiltinMethodBuilders,
@@ -129,7 +176,7 @@ export function conversionMethodTests(
   name: string,
   method: IrValueId,
   receiver: IrValueId,
-  radix = false,
+  radix?: RadixArgument,
 ): (() => BuiltinMethodTest)[] {
   const wrappers = program.objects.wrappers.size > 0;
   return [
@@ -137,20 +184,73 @@ export function conversionMethodTests(
       ? [() => identityTest(b, instr, ERROR_TO_STRING_ID, method, errorToString(b, instr, receiver, wrappers))]
       : []),
     ...((name === "valueOf" || name === "toString") && wrappers
-      ? [() => wrapperMethodTest(b, instr, name, method, receiver, radix)]
+      ? [() => wrapperMethodTest(b, instr, program, name, method, receiver, radix)]
+      : []),
+    ...((name === "valueOf" || name === "toString") && holdsFamily(program, "object")
+      ? [() => objectPrototypeMethodTest(b, instr, program, name, method, receiver)]
       : []),
   ];
 }
 
-/** (#7486) The reason of `unlessStringObject`'s run-time abort. */
+/**
+ * `Object.prototype.toString.call(v)` (`dyn.object_tag`) into its result: the tag of `v`; (#7574) where the program can
+ * obtain the root it can write its `toString`, so the call is of the method the root holds, answered by the table
+ * above, and any other method is the run-time abort.
+ */
+export function dynamicObjectTag(
+  b: BuiltinMethodBuilders,
+  program: LegalizationProgram,
+  instr: Extract<IrInstr, { kind: "dyn.object_tag" }>,
+): IrInstr[] {
+  if (!holdsFamily(program, "object")) return objectTagOf(b, program, instr, instr.value, instr.result!);
+  const [root, text, key, method, tag] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const tests = conversionMethodTests(b, instr, program, "toString", method, instr.value);
+  // Every method of the table answers a string.
+  b.kinds.learn(tag, ["string"]);
+  return [
+    ...b.realmIntrinsic(OBJECT_PROTOTYPE_ID, root),
+    b.text("toString", text),
+    carried(text, key),
+    realmCall("js.object.get", [root, key, root], method),
+    ...builtinMethodChain(
+      b,
+      tests,
+      (r) => b.abort(instr, "Object.prototype.toString replaced by a method the realm cannot call", r),
+      CARRIER,
+    )(tag),
+    ...b.stringOf(instr, tag, instr.result!),
+  ];
+}
+
+/** (#7486) The reasons of the two run-time aborts below. */
+const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
 const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
 
 /**
- * (#7561) #7350 B3b-1's interim abort: a String object's index properties are virtual and the realm lacks them (B3c),
- * so an own-property query of `object` with a key that may be an array index (`key`, when it is a constant) is the
- * run-time abort where `object` is a String object; `then` otherwise, and wherever no String object can exist.
+ * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a
+ * property it lacks is the run-time abort; `then` otherwise: (#7574) where `object` is the root and `key` may be one
+ * the root lacks (`OBJECT_PROTOTYPE_UNHELD_KEYS`), and where `object` is a String object ({@link unlessStringObject}).
  */
-export function unlessStringObject(
+export function unlessUnheldOwnKey(
+  b: ChainBuilders,
+  instr: IrInstr,
+  program: LegalizationProgram,
+  object: IrValueId,
+  key: string | undefined,
+  then: Arm,
+): Arm {
+  const string = unlessStringObject(b, instr, program, object, key, then);
+  if (!holdsFamily(program, "object") || (key !== undefined && !OBJECT_PROTOTYPE_UNHELD_KEYS.has(key))) return string;
+  const root = () => identityTest(b, instr, OBJECT_PROTOTYPE_ID, object, (r) => b.abort(instr, ROOT_OWN, r));
+  return builtinMethodChain(b, [root], string, CARRIER);
+}
+
+/**
+ * (#7561) #7350 B3b-1's interim abort: a String object's index properties are virtual and the realm lacks them (B3c),
+ * so an own-property query of `object` with a key that may be an array index is the run-time abort where `object` is a
+ * String object; `then` otherwise, and wherever no String object can exist.
+ */
+function unlessStringObject(
   b: ChainBuilders,
   instr: IrInstr,
   program: LegalizationProgram,

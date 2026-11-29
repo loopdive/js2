@@ -8,7 +8,6 @@ import {
   abortsAtRunTime,
   agreesWithNode,
   preparedOptions,
-  refusal,
   runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
@@ -37,6 +36,14 @@ const LOG = "var log = '';";
 
 describe("#7354 O2 — the getter's receiver", () => {
   it.each([
+    [
+      "a getter's property name overlaps a mutated local without capturing it",
+      "function f(n){ var x = n; x += 1; var o = {get x(){ delete this.x; return 2; }}; return o.x + x; } var out = String(f(1));",
+    ],
+    [
+      "a getter uses a lexical value and reads a property named after a different outer binding",
+      "function f(){ var x = function(){ return 7; }; var offset = 1; var o = {x: 2, get other(){ return this.x + offset; }}; return o.other + x(); } var out = String(f());",
+    ],
     [
       "an inherited getter's `this` is the original object, three links deep too",
       "var a = {}; Object.defineProperty(a, 'x', {get: function(){ return this.tag; }}); var b = Object.create(a);" +
@@ -344,26 +351,19 @@ describe("#7354 O2 — `new` on an accessor function", () => {
   ])("%s", async (_, body) => agrees(body), SLOW);
 });
 
-describe("#7354 O2 — what stays an abort or a refusal", () => {
-  // (#7350 RV-PR7549) The original shape of the three ToPropertyDescriptor rows above: a `logged(d, k, v)` helper that
-  // defines a computed key on a parameter may write any key on any object, so no `Object` static folds beside it.
-  // Pinned so the lost yield stays visible.
+describe("#7354 O2 — a helper that defines a computed key beside the Object statics", () => {
+  // (#7350 RV-PR7549, #7580) The original shape of the three ToPropertyDescriptor rows above: a `logged(d, k, v)` helper
+  // that defines a computed key on a parameter may write any key on any object, so no `Object` static folds beside it;
+  // each call reads the static `Object` holds instead.
   const LOGGED =
     "var log = ''; function logged(d, k, v){ Object.defineProperty(d, k, {enumerable: true, get: function(){ log = log + k + ','; return v; }}); }";
-  it(
-    "the logged() helper, enumerable … then get, set: refuses",
-    async () =>
-      expect(
-        await refusal(
-          `${LOGGED} var d = {}; logged(d, 'writable', true); logged(d, 'value', 1); logged(d, 'configurable', true);` +
-            " logged(d, 'enumerable', true); var e = {}; logged(e, 'set', undefined); logged(e, 'get', function(){ return 2; });" +
-            " var o = {}; Object.defineProperty(o, 'p', d); Object.defineProperty(o, 'q', e); var out = log + String(o.p) + String(o.q);",
-          runnerOptions(),
-        ),
-      ).toMatch(/identifier "Object" is not in scope/),
-    SLOW,
-  );
   it.each([
+    [
+      "enumerable … then get, set",
+      `${LOGGED} var d = {}; logged(d, 'writable', true); logged(d, 'value', 1); logged(d, 'configurable', true);` +
+        " logged(d, 'enumerable', true); var e = {}; logged(e, 'set', undefined); logged(e, 'get', function(){ return 2; });" +
+        " var o = {}; Object.defineProperty(o, 'p', d); Object.defineProperty(o, 'q', e); var out = log + String(o.p) + String(o.q);",
+    ],
     [
       "a get that is no function",
       `${T} ${LOGGED} var d = {}; logged(d, 'set', undefined); logged(d, 'get', 5); logged(d, 'configurable', true); var o = {};` +
@@ -375,7 +375,10 @@ describe("#7354 O2 — what stays an abort or a refusal", () => {
         " logged(e, 'value', 1); var o = {}; var out = t(function(){ Object.defineProperty(o, 'p', d); }) + t(function(){" +
         " Object.defineProperty(o, 'q', e); }) + log + String(o.hasOwnProperty('p'));",
     ],
-  ])("the logged() helper, %s: the run-time abort", async (_, body) => abortsAtRunTime(body, runnerOptions()), SLOW);
+  ])("the logged() helper, %s", async (_, body) => agrees(body), SLOW);
+});
+
+describe("#7354 O2 — what stays an abort or a refusal", () => {
   it(
     "a typed closure (not dispatchable) as a descriptor's getter: its call is the abort, not a catchable TypeError",
     async () => {

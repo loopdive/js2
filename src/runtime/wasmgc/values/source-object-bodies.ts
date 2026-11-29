@@ -4,9 +4,14 @@
  * of the realm kernel's own algorithm, so no object algorithm is written twice.
  */
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { buildAccessorCall, findInStorage, type AccessorCallOperands } from "./builtin-function-property-bodies.js";
+import {
+  abortWhereFixed,
+  buildAccessorCall,
+  findInStorage,
+  type AccessorCallOperands,
+} from "./builtin-function-property-bodies.js";
 import { kernelGetInto } from "./kernel-get-body.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 
@@ -137,10 +142,15 @@ type SourceObjectSetOperands = Pick<
  * properties live in its bag, the storage both finds and defines use; (#7354 O1) an ordinary object's is itself. A
  * read-only data property (a function's own `length` or `name`, a property `Object.defineProperty` made read only)
  * or a setter-less accessor answers `false`; (#7354 O2) an accessor's setter is called with the receiver and the
- * value (`buildAccessorCall`, the getter's call too), answering `true`. A non-extensible receiver is unreachable: no
+ * value (`buildAccessorCall`, the getter's call too), answering `true`. (#7580) A write about to take effect on a
+ * fixed bag aborts (`abortWhereFixed`). A non-extensible receiver is unreachable: no
  * Prepared program can make one yet (`Object.preventExtensions`, slice O3).
  */
-export function buildSourceObjectSetDefinition(d: SourceObjectSetOperands): SourceObjectDefinition {
+export function buildSourceObjectSetDefinition(
+  d: SourceObjectSetOperands,
+  /** (#7352) Where the realm holds arrays: its array define, which answers the define on an array receiver. */
+  arrayDefine?: FuncHandle,
+): SourceObjectDefinition {
   const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
   const entryFlag = (flag: number): Instr[] => [
     { op: "local.get", index: entry },
@@ -174,14 +184,39 @@ export function buildSourceObjectSetDefinition(d: SourceObjectSetOperands): Sour
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
   ];
-  // The define on the receiver's storage with descriptor word `word`, answering true.
-  const define = (word: number): Instr[] => [
+  // The define on the receiver's storage with descriptor word `word`, answering true; (#7354 A1) an array's answers
+  // whether ArrayDefineOwnProperty accepted it (a new index past a read-only `length` is rejected, not thrown).
+  const ordinaryDefine = (word: number): Instr[] => [
     { op: "local.get", index: storage },
     { op: "local.get", index: 1 },
     { op: "local.get", index: 2 },
     { op: "f64.const", value: word },
     { op: "call", funcIdx: d.defineData },
     { op: "i32.const", value: 1 },
+  ];
+  const define = (word: number): Instr[] =>
+    arrayDefine === undefined
+      ? ordinaryDefine(word)
+      : ifArrayBrand(
+          d.objectTypeIdx,
+          [{ op: "local.get", index: storage }],
+          { kind: "val", type: { kind: "i32" } },
+          [
+            { op: "local.get", index: storage },
+            { op: "local.get", index: 1 },
+            { op: "local.get", index: 2 },
+            { op: "ref.null.extern" },
+            { op: "ref.null.extern" },
+            { op: "f64.const", value: word },
+            { op: "i32.const", value: 0 },
+            { op: "call", funcIdx: arrayDefine },
+          ],
+          ordinaryDefine(word),
+        );
+  const storageObject: Instr[] = [
+    { op: "local.get", index: storage },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: d.objectTypeIdx },
   ];
   return {
     locals: [
@@ -208,7 +243,7 @@ export function buildSourceObjectSetDefinition(d: SourceObjectSetOperands): Sour
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [...requireWritable, ...define(flags.hasValue), { op: "return" }],
+        then: [...requireWritable, ...abortWhereFixed(d, storageObject), ...define(flags.hasValue), { op: "return" }],
       },
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },

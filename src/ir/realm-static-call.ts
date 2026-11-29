@@ -6,8 +6,9 @@
  * is evaluated and dropped, a missing one is `undefined`; the call is one front-end helper, which the dynamic-value
  * legalization expands (`program/dynamic-object-statics.ts`).
  *
- * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned);
- * `Object` is no value on this path (a read refuses), so no program can replace `Object.defineProperty` itself.
+ * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned).
+ * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
+ * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`).
  */
@@ -45,6 +46,54 @@ export function nativeObjectStaticCall(
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
   if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
   return foldsBuiltinMember(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
+}
+
+/**
+ * (#7574) The `Object` identifier of `Object.prototype.toString.call(v)` (one argument, no spread): the call from-ast
+ * lowers as the object tag (`dyn.object_tag`), which reads no value of `Object`.
+ */
+export function objectTagCallReceiver(call: ts.CallExpression): ts.Identifier | undefined {
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "call") return undefined;
+  const method = callee.expression;
+  if (!ts.isPropertyAccessExpression(method) || method.name.text !== "toString") return undefined;
+  const prototype = method.expression;
+  if (!ts.isPropertyAccessExpression(prototype) || prototype.name.text !== "prototype") return undefined;
+  const receiver = prototype.expression;
+  return ts.isIdentifier(receiver) &&
+    receiver.text === "Object" &&
+    call.arguments.length === 1 &&
+    !ts.isSpreadElement(call.arguments[0]!)
+    ? receiver
+    : undefined;
+}
+
+/**
+ * (#7350 B3a, #7574) What `receiver`, the unchanged global of a realm constructor, reads: nothing where it is the
+ * receiver of a form the front end folds (`folded`): a constant it holds (`realmConstantRead`), or in callee position,
+ * a native `Object` static's call (`nativeObjectStaticCall`) or the object tag (`objectTagCallReceiver`). Any other
+ * position (an argument, an operand, `Object.prototype` passed anywhere) is a read of the value; (#7580) where it is
+ * the object of a member access, `member` names the key (`Object.defineProperty` read as a value, `X.prototype`).
+ */
+export function realmReceiverRead(
+  receiver: ts.Identifier,
+  globals: RealmGlobals,
+): { readonly folded: boolean; readonly member?: string } {
+  const access = receiver.parent;
+  if (!ts.isPropertyAccessExpression(access) || access.expression !== receiver) return { folded: false };
+  const read = { folded: true, member: access.name.text };
+  if (realmConstantRead(access, globals.isPristineGlobal) !== undefined) return read;
+  // The member chain `receiver` heads, and the call it is the callee of.
+  let callee: ts.Expression = access;
+  while (ts.isPropertyAccessExpression(callee.parent) && callee.parent.expression === callee) callee = callee.parent;
+  const call = callee.parent;
+  const folded =
+    ts.isCallExpression(call) &&
+    call.expression === callee &&
+    (callee === access
+      ? nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined
+      : objectTagCallReceiver(call) === receiver);
+  return { ...read, folded };
 }
 
 /**
