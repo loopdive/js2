@@ -55,7 +55,7 @@ No other string use reaches a plain `throw`: `s == null`, `s.foo`, `s.charAt` as
 
 **Probes against node (fresh realm, each agreement with a wrong twin), 42 programs.** Main's sources: 7 of the first 22 throw out of `compile()`. This branch: 5 right, 34 aborted, 3 refused by a TypeScript diagnostic, 0 wrong, 0 thrown.
 
-**test262 files that include `decimalToHexString.js`.** 82 files name it (the measurement's "2" was its ES5 sample). A sample of 17 (every 5th, plus `test/harness/decimalToHexString.js`): main's sources throw out of `compile()` for all 17; this branch 0 throw — 16 refuse for another reason (`decodeURI` / `decodeURIComponent` / `encodeURIComponent` have no call plan, an array literal has no vec), 1 aborts at run time.
+**test262 files that include `decimalToHexString.js`.** 82 files of `test262/test` name it; which 2 the ES5 measurement counted was not established. A sample of 17 (every 5th, plus `test/harness/decimalToHexString.js`): main's sources throw out of `compile()` for all 17; this branch 0 throw — 16 refuse for another reason (`decodeURI` / `decodeURIComponent` / `encodeURIComponent` have no call plan, an array literal has no vec), 1 aborts at run time.
 
 **Bytes.** 9 Prepared programs that compile (the `assert.js` + `sta.js` prelude twice among them) and 6 ordinary programs × gc / standalone, two of them the proven string element read itself (`hex[n & 0xf]`, a counted loop's `s[i]`): sha256 identical to main's sources.
 
