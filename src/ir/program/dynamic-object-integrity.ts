@@ -11,12 +11,18 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
-import { INTEGRITY_LEVEL, OWN_KEYS, functionOwnKeyGap, type RealmFamily } from "./builtin-prototype-keys.js";
+import {
+  INTEGRITY_LEVEL,
+  OWN_KEYS,
+  REALM_BRAND,
+  functionOwnKeyGap,
+  type RealmFamily,
+} from "./builtin-prototype-keys.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { booleanConst, type ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 interface WholeObjectStatic {
@@ -69,6 +75,32 @@ export const objectStaticFamily = (name: string): RealmFamily | undefined =>
 const readsEveryOwnKey = ({ contract, selector }: WholeObjectStatic): boolean =>
   contract === "js.object.own-keys" ||
   (contract !== "js.object.prototype-of" && selector !== INTEGRITY_LEVEL.extensible);
+
+/** Whether the answer depends on the own properties that are not enumerable: every name, a level's test. */
+const countsHiddenKeys = ({ contract, selector }: WholeObjectStatic): boolean =>
+  contract === "js.object.test-integrity"
+    ? selector !== INTEGRITY_LEVEL.extensible
+    : contract === "js.object.own-keys" && selector === OWN_KEYS.all;
+
+/**
+ * `then`, but the run-time abort where the object `value` is an error: V8 gives every error an own `stack` the
+ * specification does not, so the realm's answer and node's differ (`V8_ERROR_KEYS` refuses its read alike).
+ */
+function unlessError(b: ChainBuilders, instr: IrInstr, name: string, value: IrValueId, then: Arm): Arm {
+  return (r) => {
+    const error = b.fresh();
+    return [
+      ...b.selectorCall("js.object.has-brand", [value], REALM_BRAND.error, error),
+      b.branch(
+        error,
+        (s) => b.abort(instr, `Object.${name} of an error: V8's own stack property`, s),
+        then,
+        r,
+        CARRIER,
+      ),
+    ];
+  };
+}
 
 /**
  * `Object.<name>(value)` into `result`. An ordinary or function object is the realm's; where the answer reads every
@@ -138,10 +170,12 @@ export function dynamicWholeObjectStatic(
   };
   const [object, other] = answers[contract];
   const held = readsEveryOwnKey(row) ? unlessUnheldOwnKey(b, instr, program, value, undefined, object) : object;
+  const ordinary =
+    holdsFamily(program, "error") && countsHiddenKeys(row) ? unlessError(b, instr, name, value, held) : held;
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
     switch (MEMBER_ACCESS_ARM[kind]) {
       case "object":
-        return held(r);
+        return ordinary(r);
       case "function":
         return row.functionGap === undefined
           ? held(r)

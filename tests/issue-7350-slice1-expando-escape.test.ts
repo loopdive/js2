@@ -527,7 +527,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["Boolean.k = v", "Boolean.k = 1; var out = Boolean(0);", NOT_REACHABLE("Boolean.k")],
     ["defineProperty(Boolean, …)", 'Object.defineProperty(Boolean, "k", {value: 1});', NOT_REACHABLE("Boolean.k")],
     ["Boolean.prototype = v", "Boolean.prototype = 1;", NOT_REACHABLE("Boolean.prototype")],
-    ["Object.keys = f", `Object.keys = ${F}; var out = Object.keys({});`, NOT_REACHABLE("Object.keys")],
+    ["Object.values = f", `Object.values = ${F}; var out = Object.values({});`, NOT_REACHABLE("Object.values")],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
     ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],
     ["Math.abs = f", `Math.abs = ${F}; var out = Math.abs(-1);`, 'identifier "Math" is not in scope'],

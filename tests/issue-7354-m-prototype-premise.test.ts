@@ -34,11 +34,6 @@ const notInScope = (name: string) => `ir/from-ast: identifier "${name}" is not i
 // (tests/issue-7557-function-call.test.ts). Every other built-in prototype is not.
 describe("#7354 M1 — no Prepared program obtains a built-in prototype", () => {
   it.each([
-    [
-      "Object.getPrototypeOf",
-      "function f(){ return Object.getPrototypeOf(1); } f();",
-      "dynamic operation Object.getPrototypeOf is not reachable on this path yet (#7350 B3bc) has no Prepared intrinsic",
-    ],
     ["Reflect.getPrototypeOf", "function f(){ return Reflect.getPrototypeOf({}); } f();", notInScope("Reflect")],
     ["globalThis", "function f(){ return globalThis; } f();", notInScope("globalThis")],
     [
@@ -62,6 +57,8 @@ describe("#7354 M1 — no Prepared program obtains a built-in prototype", () => 
 
   // `undefined` and `null` answer these reads (the TypeError), so the kinds that would reach a prototype abort.
   it.each([
+    // (#7670) `Object.getPrototypeOf` answers an object its own [[Prototype]]; a primitive's wrapper prototype aborts.
+    ["Object.getPrototypeOf of a primitive", "function f(){ return Object.getPrototypeOf(1); } f();"],
     ["a dynamic value's __proto__", "function f(v){ return v.__proto__; } f(1);"],
     ["a dynamic value's constructor", "function f(v){ return v.constructor; } f(1);"],
     // (#7354 P1) The routes a populated Object.prototype method opens: it is a built-in function object, and every key

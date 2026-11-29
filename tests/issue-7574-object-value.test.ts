@@ -206,8 +206,11 @@ var out = Object.prototype.toString.call(id({}));`,
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
   it.each([
-    ["a static the identity row lacks, called", "var out = String(Object.keys({ a: 1 }).length);"],
-    ["a static written on the global", "Object.keys = function () { return 1; };\nvar out = String(Object.keys({}));"],
+    ["a static the identity row lacks, called", "var out = String(Object.values({ a: 1 }).length);"],
+    [
+      "a static written on the global",
+      "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
+    ],
     ["a computed key off Object", 'var O = Object, k = "ke" + "ys";\nvar out = typeof O[k];'],
   ])(
     "refuses %s",

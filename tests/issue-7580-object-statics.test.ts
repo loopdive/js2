@@ -179,10 +179,6 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
       "written through an alias, then read and called",
       "var O = Object, f = function () { return 1; }; O.create = f;\nvar out = String(Object.create === f) + String(Object.create());",
     ],
-    [
-      "getOwnPropertyNames called through the value",
-      "var n = Object.getOwnPropertyNames;\nvar out = String(n({ a: 1 }).length);",
-    ],
     // (#7350) An expando statement on `Object` leaves it pristine: the write itself runs, and aborts.
     [
       "a static written with a literal key on the global",
@@ -200,7 +196,7 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
 
   it.each([
     ["a computed key off Object", 'var k = "define" + "Property";\nvar out = typeof Object[k];'],
-    ["a static the realm does not hold, read as a value", "var f = Object.keys;\nvar out = typeof f;"],
+    ["a static the realm does not hold, read as a value", "var f = Object.assign;\nvar out = typeof f;"],
   ])(
     "refuses %s",
     async (_label, body) => {

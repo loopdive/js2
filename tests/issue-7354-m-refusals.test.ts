@@ -170,8 +170,8 @@ describe("#7354 M1 — refusals that stay", () => {
     // not mark native stays refused: (#7574) `Object` is a value, whose identity row lacks the static.
     [
       "G45: an Object static that is not native",
-      "var o = {}; Object.freeze(o);",
-      gapText("Object.freeze is not reachable on this path yet (#7350 B3bc)"),
+      "var o = {}; Object.assign(o, o);",
+      gapText("Object.assign is not reachable on this path yet (#7350 B3bc)"),
     ],
     [
       "F44: a return inside try",
