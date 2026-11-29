@@ -2,7 +2,7 @@
 
 import type { CodegenContext } from "../codegen/context/types.js";
 import { definedFuncAt } from "../codegen/func-space.js";
-import { buildMathLibraryBody, emitInlineMathFunctions } from "../codegen/math-helpers.js";
+import { emitInlineMathFunctions, lowerMathLibraryFunction } from "../codegen/math-helpers.js";
 import type { F64LeafCallable } from "./f64-leaf-callables.js";
 import type { PreparedIrRuntimeManifest } from "./intrinsic-support.js";
 import type { IrLowerResolver } from "./lower.js";
@@ -16,11 +16,12 @@ export function f64LeafBody(
   { fn }: F64LeafCallable,
   calleeHandle: (name: string) => number,
   internFuncType: IrLowerResolver["internFuncType"],
-): ReturnType<typeof buildMathLibraryBody> {
+): ReturnType<typeof lowerMathLibraryFunction> {
+  if (!("source" in fn)) return fn.build();
   const foreign = (what: string) => (): never => {
     throw new IrInvariantError("selection-preparation-mismatch", "resolve", `f64 leaf ${fn.name} references a ${what}`);
   };
-  return buildMathLibraryBody(fn, {
+  return lowerMathLibraryFunction(fn, {
     resolveFunc: (ref) => calleeHandle(ref.name),
     resolveGlobal: foreign("global"),
     resolveType: foreign("type"),
