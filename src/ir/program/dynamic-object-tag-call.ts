@@ -4,8 +4,7 @@
  * the root holds as `toString` (`conversionMethodTests`), called through the `call` that method holds.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
-import { FUNCTION_CALL_ID, FUNCTION_PROTOTYPE_ID } from "./builtin-function-ids.js";
+import { FUNCTION_CALL_ID, FUNCTION_PROTOTYPE_ID, OBJECT_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import {
   builtinMethodChain,
   conversionMethodTests,

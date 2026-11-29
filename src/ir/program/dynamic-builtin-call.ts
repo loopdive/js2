@@ -14,7 +14,7 @@ import {
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
 import type { BuiltinCall, Call } from "./builtin-method-algorithms.js";
-import { FUNCTION_CALL_ID } from "./builtin-function-ids.js";
+import { FUNCTION_CALL_ID } from "./builtin-prototype-keys.js";
 import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { realmCallTest } from "./dynamic-object-tag-call.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";

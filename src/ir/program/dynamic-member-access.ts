@@ -21,11 +21,12 @@ import {
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   functionOwnKeyGap,
   isArrayIndexKey,
+  nativeObjectPrototypeMethod,
   OBJECT_FAMILY_ROOT_KEYS,
   OBJECT_PROTOTYPE_ID,
+  objectPrototypeMethodId,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
-import { nativeObjectPrototypeMethod, objectPrototypeMethodId } from "./builtin-function-ids.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";

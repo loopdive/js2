@@ -12,8 +12,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
-import { ERROR_TO_STRING_ID, objectPrototypeMethodId, wrapperMethodId } from "./builtin-function-ids.js";
+import {
+  ERROR_TO_STRING_ID,
+  WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
+  objectPrototypeMethodId,
+  wrapperMethodId,
+} from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";

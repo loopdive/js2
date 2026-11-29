@@ -29,10 +29,10 @@ import { objectStaticHelper } from "./program/dynamic-object-statics.js";
 import {
   identityOnlyKeyRefusal,
   nativeConstantStatic,
+  nativeObjectStatic,
   realmConstructorId,
   WRAPPER_CONVERSIONS,
 } from "./program/builtin-prototype-keys.js";
-import { nativeObjectStatic } from "./program/builtin-function-ids.js";
 
 /**
  * The catalog's native `Object` static `call` names, with its `length`, when the receiver is the unchanged global

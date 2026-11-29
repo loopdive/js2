@@ -17700,11 +17700,6 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/builtin-function-ids.ts",
-      "state": "clean",
-      "layer": "ir-program"
-    },
-    {
       "path": "src/ir/program/dynamic-object-tag-call.ts",
       "state": "clean",
       "layer": "ir-program"
