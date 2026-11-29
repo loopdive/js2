@@ -13286,6 +13286,22 @@
       "nextBoundary": "Explicit identity-preserving compatibility exports for the canonical WasmGC lowering owner; retain existing callers until the complete IR path is tested and equivalent."
     },
     {
+      "path": "src/ir/f64-leaf-callables.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "7666",
+      "nextBoundary": "The pure f64 leaf callable list (#7666): the remainder recipes and the Math library registry's exact functions. Reads src/stdlib/math and wasm/physical, so it moves with the physical setup planner once the registry has a layer."
+    },
+    {
+      "path": "src/ir/program-f64-leaves.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "7666",
+      "nextBoundary": "Plan and fill of the pure f64 leaf resource (#7666); moves with program-physical-plan.ts and program-consumer.ts into the backend/wasmgc program boundary."
+    },
+    {
       "path": "src/ir/math-runtime-providers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
