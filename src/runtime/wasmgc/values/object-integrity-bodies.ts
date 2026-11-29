@@ -82,7 +82,8 @@ export function buildSetIntegrityDefinition(d: ObjectIntegrityOperands): SourceO
 
 /**
  * `js.object.test-integrity(object, level) -> i32`: false for an extensible object; else true for `extensible`, and
- * for `sealed` / `frozen` unless an own property is configurable or, for `frozen`, a writable data property.
+ * for `sealed` / `frozen` unless an own property is configurable or, for `frozen`, a writable data property. An
+ * identity-only object's unknown properties could only make a level fail, so only its `true` is the abort.
  */
 export function buildTestIntegrityDefinition(d: ObjectIntegrityOperands): SourceObjectDefinition {
   const answer = (value: number): Instr[] => [n(value), { op: "return" }];
@@ -90,7 +91,6 @@ export function buildTestIntegrityDefinition(d: ObjectIntegrityOperands): Source
   return {
     locals: WALK_LOCALS,
     body: [
-      ...d.abortWhereIdentityOnly([get(0)]),
       get(0),
       call(d.isExtensible),
       when(answer(0)),
@@ -103,6 +103,7 @@ export function buildTestIntegrityDefinition(d: ObjectIntegrityOperands): Source
         ...bit(flags.writable),
         when([...frozenDataProperty(), when(answer(0))]),
       ]),
+      ...d.abortWhereIdentityOnly([get(0)]),
       n(1),
     ],
   };

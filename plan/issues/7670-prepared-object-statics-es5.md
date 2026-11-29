@@ -1,7 +1,8 @@
 ---
 id: 7670
 title: "Prepared path: the remaining ES5 `Object` statics (extensibility, seal/freeze, `keys`, `getPrototypeOf`)"
-status: in-progress
+status: done
+completed: 2026-11-29
 sprint: current
 created: 2026-11-29
 updated: 2026-11-29
@@ -81,3 +82,83 @@ current files encode this. This slice implements node's rule.
 - Code quality: one row per static in one table and one arm over it; the three mutators and three predicates share
   one walk; one non-extensible test, in OrdinarySet; no new file over 300 lines, no new function over 80;
   `src/ir/from-ast.ts` does not grow.
+
+## Result (2026-11-29, branch `claude/7670-object-statics-es5`, base main `fd3d350646` with #7557 merged in)
+
+**Built** as planned. Where it differs from the plan:
+
+- **#7557 landed first.** The statics are rungs of its identity caller without a line of their own: a rung is made
+  for every native static in `staticValues`, and `BUILTIN_RUNG_NAMES.statics` is `HELD_OBJECT_STATICS`. Added one
+  guard there: a static that hands out an array or the root has a rung only where the program admits that family.
+- **Selectors.** `NATIVE_VALUE_INTRINSICS` is positional and #7557 appended the Function family after the statics,
+  so the eight new statics are a second list whose selectors follow it (caught by the byte comparison: the prelude
+  kept its size and changed six bytes).
+- **Errors.** V8 gives every error an own `stack` the realm lacks, so `getOwnPropertyNames`, `isSealed` and
+  `isFrozen` of an error abort (`keys` and the three mutators do not depend on it and answer).
+- **Identity-only constructors** (`Array`, `Boolean`, …): their unknown statics can only make a level fail, so
+  `isSealed` / `isFrozen` answer `false` and abort only where the known properties would answer `true`.
+
+**Where the state lives.** `nonExtensible` in the object's flags word (a function's bag); a level is the attributes
+of each own property, set through the kernel's data define and read through `eachOwnKey`. No second object model, no
+object-level sealed/frozen bit.
+
+**The write check.** One test, `refuseNewKey` in `buildSourceObjectSetDefinition` (OrdinarySet's CreateDataProperty),
+emitted only where the program calls `js.object.set-integrity`. Named write, compound assignment, `++` / `--`, a
+constructor's `this.x =`, an array's `length` write and a write through a prototype chain all are `js.object.set`;
+`delete` is the kernel's DeleteOwn and the defines are ValidateAndApplyPropertyDescriptor, which already read the
+attributes. Not reachable on main at all, so not checked here: a computed-key write (`o[k] = v` refuses) and array
+methods such as `push` (abort); both must go through `js.object.set` when they land.
+
+**ES5 or node.** node's rule (ES2015+), as test262's current files encode it (`isFrozen/15.2.3.12-1-3.js`,
+`isSealed/15.2.3.11-1.js`, `isExtensible/15.2.3.13-1-3.js`, `freeze/15.2.3.9-1-3.js`,
+`preventExtensions/15.2.3.10-1-3.js`, `keys/15.2.3.14-1-1.js`).
+
+**Proof** (local node 22; other agents on the machine):
+
+- Probes vs node in a fresh realm, each agreement with a wrong twin: 86 programs: right 63, refused 2, aborted 21,
+  wrong 0, invalid 0, exceptions 0. Two wrong values were found on the way and fixed: `keys` returned no enumerable
+  key (a bitwise AND of a test and a flag), and `getOwnPropertyNames` of an error lacked `stack`. Three of the aborts
+  are main's (`o.a--` as a value, a `var Object` shadow, a mixed-kind ternary).
+- test262, Prepared path, pass / fail / compile error, ES5-named files (`seal`: the first 30 files, it has no
+  ES5-named ones). Base: 0 pass in every directory.
+
+  | directory | files | base | head |
+  | --- | ---: | --- | --- |
+  | preventExtensions | 34 | 0 / 0 / 34 | 13 / 1 / 20 |
+  | isExtensible | 36 | 0 / 0 / 36 | 23 / 6 / 7 |
+  | isSealed | 30 | 0 / 0 / 30 | 21 / 3 / 6 |
+  | freeze | 44 | 0 / 0 / 44 | 17 / 3 / 24 |
+  | isFrozen | 56 | 0 / 0 / 56 | 42 / 5 / 9 |
+  | keys | 49 | 0 / 2 / 47 | 23 / 0 / 26 |
+  | getPrototypeOf | 37 | 0 / 2 / 35 | 11 / 18 / 8 |
+  | seal (30) | 30 | 0 / 0 / 30 | 9 / 3 / 18 |
+  | total | 316 | 0 | 159 |
+
+  Every head "fail" is a run-time abort, none a thrown assertion. Four passing files with the last assertion flipped
+  all fail. What the rest stop at: `Math` not in scope 58 (the harness), array literals 17, a computed-key read 9,
+  `RegExp` / `Date` / `JSON` 25; aborts: `getPrototypeOf` of a function or a primitive 18, the global object 8,
+  String objects and `arguments` 6, an error's `isSealed` 3.
+- Bytes, Prepared path, base vs head, 9 programs: 8 identical (objects, defineProperty, arrays, `var O = Object`, a
+  static as a value, errors, for-in, the `assert.js` + `sta.js` prelude). The ninth reads
+  `Object.getOwnPropertyNames` as a value (propertyHelper's three lines): 161,459 → 163,007 B, its rung is the
+  algorithm now. Ordinary pipeline, 4 programs × gc / standalone: identical.
+- Tests: `tests/issue-7670-object-statics-es5.test.ts`, 23 rows (15 agreements with wrong twins, 8 aborts); about 7
+  minutes under vitest on the shared machine, over the 4-minute aim. Rows moved in five existing files because the
+  static they used as "not native" is native now: #7580 (`getOwnPropertyNames` through the value agrees, the
+  unheld static is `assign`), #7574 and #7350 slice 1 (`values` instead of `keys`), #7354 M refusals (`assign`
+  instead of `freeze`), #7354 M prototype premise (`Object.getPrototypeOf(1)` is the run-time abort, no longer the
+  compile refusal).
+- `src/ir/from-ast.ts` 17,044 → 17,044. New files 188 and 174 lines. Gates (LOC, function, coercion, oracle, dead
+  exports, import cycles, IR layering; LOC and function also against `origin/main`), typecheck and the
+  compiler-boundaries inventory pass.
+
+**Refused or aborting, by design or left for a later slice**
+
+- `getPrototypeOf` of a function (needs the Function family brought by the static, as `keys` brings Array) and of a
+  primitive (its wrapper's prototype).
+- Every static on the global object, on `Object.prototype`, `Function.prototype`, a non-empty String object;
+  `keys` / `getOwnPropertyNames` of a string primitive; `getOwnPropertyNames` of a function (V8's own `arguments`).
+- A program that calls `keys`, an integrity level beyond extensibility, or `getOwnPropertyNames` holds every method
+  of each prototype it can obtain, so that a walk over a built-in prototype is complete. Seen in the test file: the
+  one program that also made a Number wrapper took 101 s where its neighbours took 13–28 s (not a clean measurement).
+- A replaced static: the statement form and every alias route abort, a computed key refuses (#7580's `fixed`).
