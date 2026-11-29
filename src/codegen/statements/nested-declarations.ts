@@ -2610,10 +2610,9 @@ function emitEagerCaptureBoxes(ctx: CodegenContext, fctx: FunctionContext, funcN
   if (!caps) return;
   for (const cap of caps) {
     // (#7624) A nested-block binding is keyed by its slot, not its name: its
-    // cell is only reserved here, and is minted (and its TDZ flag reset) at its
-    // block's entry, once per evaluation of the block (`bindBlockScopedSlot`).
+    // cell is only reserved here, and is minted at its block's entry, once per
+    // evaluation of the block (`bindBlockScopedSlot`).
     const blockScoped = blockScopedSlotAt(fctx, cap.outerLocalIdx);
-    if (blockScoped) blockScoped.hoistCaptured = true;
     // Match the call-site predicate exactly: only mutable value captures with a
     // resolved value type are boxed. Immutable captures pass by value.
     if (!cap.mutable || !cap.valType) continue;

@@ -139,11 +139,16 @@ export function pushOwnTdzFlagBox(
 /**
  * (#7624) Bind a nested-block `let`/`const` to its `blockScopedSlots` record at
  * its block's entry. Each evaluation of the block (each loop iteration) is a
- * fresh binding, so for a binding a hoisted function captures, this mints a
- * fresh cell (when captured mutably; `boxedCaptures` then routes the
- * declaration's writes through it) and resets the TDZ flag.
+ * fresh binding: a binding a hoisted function captures mutably gets a fresh
+ * cell here (`boxedCaptures` then routes the declaration's writes through it),
+ * and `resetFlag` puts the TDZ flag back to uninitialized.
  */
-export function bindBlockScopedSlot(fctx: FunctionContext, name: string, record: BlockScopedSlot): void {
+export function bindBlockScopedSlot(
+  fctx: FunctionContext,
+  name: string,
+  record: BlockScopedSlot,
+  resetFlag: boolean,
+): void {
   const box = eagerCaptureBoxOf(fctx, record.valueSlot);
   if (box !== undefined) {
     fctx.body.push(
@@ -158,7 +163,7 @@ export function bindBlockScopedSlot(fctx: FunctionContext, name: string, record:
   }
   if (record.flagSlot === undefined) return;
   (fctx.tdzFlagLocals ??= new Map()).set(name, record.flagSlot);
-  if (record.hoistCaptured) {
+  if (resetFlag) {
     fctx.body.push({ op: "i32.const", value: 0 }, { op: "local.set", index: record.flagSlot });
   }
 }

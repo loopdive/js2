@@ -212,6 +212,30 @@ const ROWS: Record<string, Row> = {
     files: `export function main(): number { let c = 0; let i = 0; while (i++ < 2) { try { k(); } catch (e) { c++; } let h = i; function k(): number { return h; } } return c; }`,
   },
 
+  // Delta review of PR #7607 (640e66ea86): a loop body's binding exists from the body's entry when a closure created
+  // before it, or a read before it, observes it (wrong on 640e66ea86; the while / for-of / read rows on the base too).
+  arrow_before_let_loop: {
+    files: `export function main(): number { let s = 0; for (let i = 0; i < 2; i++) { const f = (): number => h; let h = i + 3; s = s * 10 + f(); } return s; }`,
+  },
+  arrow_before_let_loop_outer: {
+    files: `let h = 9; export function main(): number { let s = 0; for (let i = 0; i < 2; i++) { const f = (): number => h; let h = i + 3; s = s * 10 + f(); } return s * 10 + h; }`,
+  },
+  arrow_tdz_iter: {
+    files: `export function main(): number { let c = 0; for (let i = 0; i < 2; i++) { const f = (): number => h; try { f(); } catch (e) { c++; } let h = i; } return c; }`,
+  },
+  arrow_tdz_once: {
+    files: `export function main(): number { let c = 0; for (let i = 0; i < 1; i++) { const f = (): number => h; try { f(); } catch (e) { c++; } let h = i; } return c; }`,
+  },
+  wh_arrow_tdz_iter: {
+    files: `export function main(): number { let c = 0; let i = 0; while (i++ < 2) { const f = (): number => h; try { f(); } catch (e) { c++; } let h = i; } return c; }`,
+  },
+  fof_arrow_tdz_iter: {
+    files: `export function main(): number { let c = 0; for (const v of [1, 2]) { const f = (): number => h; try { f(); } catch (e) { c++; } let h = v; } return c; }`,
+  },
+  loop_read_before_let: {
+    files: `let h = 9; export function main(): number { let c = 0; for (let i = 0; i < 2; i++) { try { c += h; } catch (e) { c += 100; } let h = i; } return c; }`,
+  },
+
   // B2: block `function`.
   bf_fn_after: {
     files: `let g = 2; export function main(): number { let r = 0; { function g(): number { return 5; } r = g(); } return g * 10 + r; }`,

@@ -2,6 +2,7 @@
 
 import { ts } from "../../ts-api.js";
 import { collectWrittenIdentifiers } from "../closures.js";
+import { isAnnexBValueReference } from "../../shared/annexb-block-functions.js";
 
 /** Names a statement writes or initializes after offset `after`. */
 function collectStatementWrites(statement: ts.Statement, after: number, written: Set<string>): void {
@@ -145,4 +146,48 @@ export function visibleVariableDeclaration(from: ts.Node, name: string): ts.Vari
     if (ts.isFunctionLike(scope) || ts.isSourceFile(scope)) return undefined;
   }
   return undefined;
+}
+
+const earlyObservedCache = new WeakMap<ts.Block | ts.CaseBlock, ReadonlySet<ts.VariableDeclaration>>();
+
+/**
+ * (#7624) The `let`/`const` declarations of `scope` itself that can be observed before their declaration runs: a
+ * reference precedes it, or a closure refers to it that is a hoisted function declaration or is created before the
+ * declaration. Their binding must exist from the scope's entry and, when the scope runs repeatedly, start each entry
+ * in its TDZ. A closure created after its declaration captures the binding where it already exists.
+ */
+export function earlyObservedDeclarations(scope: ts.Block | ts.CaseBlock): ReadonlySet<ts.VariableDeclaration> {
+  const cached = earlyObservedCache.get(scope);
+  if (cached !== undefined) return cached;
+  const own = scopeOwnBindings(scope);
+  const observed = new Set<ts.VariableDeclaration>();
+  // `closure`: the outermost closure the node is in, which is where (and so when) it observes the binding.
+  const visit = (node: ts.Node, closure: ts.Node | undefined): void => {
+    const decl = ts.isIdentifier(node) ? own.get(node.text) : undefined;
+    if (decl && ts.isIdentifier(node) && isAnnexBValueReference(node)) {
+      const from = closure ?? node;
+      const early = ts.isFunctionDeclaration(from) || from.getEnd() <= decl.getStart();
+      if (early && !shadowedBelow(node, scope, node.text)) observed.add(decl);
+    }
+    const inner = closure ?? (ts.isFunctionLike(node) ? node : undefined);
+    ts.forEachChild(node, (child) => visit(child, inner));
+  };
+  ts.forEachChild(scope, (child) => visit(child, undefined));
+  earlyObservedCache.set(scope, observed);
+  return observed;
+}
+
+/** Whether a scope between `node` and `scope` (closures included) binds `name` itself. */
+function shadowedBelow(node: ts.Node, scope: ts.Node, name: string): boolean {
+  for (let n = node.parent; n !== undefined && n !== scope; n = n.parent)
+    if (scopeOwnBindings(n).has(name)) return true;
+  return false;
+}
+
+/** (#7624) Whether `node` can run more than once per call of its function: it lies in a loop of that function. */
+export function runsRepeatedly(node: ts.Node): boolean {
+  for (let n = node.parent; n !== undefined && !ts.isFunctionLike(n) && !ts.isSourceFile(n); n = n.parent) {
+    if (ts.isIterationStatement(n, false)) return true;
+  }
+  return false;
 }

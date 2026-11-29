@@ -704,8 +704,6 @@ export interface HoistedCharRead {
 export interface BlockScopedSlot {
   valueSlot: number;
   flagSlot?: number;
-  /** A hoisted nested function captures it, so each entry of its block resets the TDZ flag. */
-  hoistCaptured?: true;
   /** An enclosing scope of the same function binds the same name: the flag and cell locals get slot-unique names. */
   shadows?: true;
 }

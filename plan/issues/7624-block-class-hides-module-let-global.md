@@ -493,14 +493,18 @@ started. Status stays `in-progress`.
   `sib_mutual_values` (2222). `fnv_call_mut_value` is green (4556): its value shares the per-iteration cell.
 - **Loop bodies and `try`/`catch`/`finally` now share the block-scope sequence.** The plan lists only blocks and
   switches, but a record is never bound otherwise: `tdz_iter_after_ok` wrote a second `$h` local and read 0.
-- **A loop body's own declarations get a record lazily, only when a hoisted function captures one**
-  (`blockScopedSlotOf`, called from capture pinning), and only those are bound at entry. Binding every record was a
-  byte-gate finding (c): the hoist's type cascade gives a closure initializer an externref slot where the
-  declaration path gives the closure struct, so `for (…) { const inc = () => i + 1; sum += … inc(); }` grew from 207
-  to 304 canonical instructions (an equivalence-suite source). The base never bound a loop body's declarations at
-  entry, so the others keep their declaration-time slot, and no longer get a dead function-entry slot (review
-  finding 5). Plain blocks and `try`/`catch`/`finally` blocks already claimed at entry on the base and bind every
-  record.
+- **A loop body's own declarations get a record lazily, only when something can observe them before they run**
+  (`blockScopedSlotOf`): a hoisted function capturing one (claimed at function entry, from capture pinning), or a
+  closure created before the declaration, or a read before it (`earlyObservedDeclarations`, claimed at the body's
+  entry). Only those are bound at entry. Binding every record was a byte-gate finding (c): the hoist's type cascade
+  gives a closure initializer an externref slot where the declaration path gives the closure struct, so
+  `for (…) { const inc = () => i + 1; sum += … inc(); }` grew from 207 to 304 canonical instructions (an
+  equivalence-suite source). The others keep their declaration-time slot, as on the base, and get no dead
+  function-entry slot (review finding 5). Plain blocks and `try`/`catch`/`finally` blocks already claimed at entry on
+  the base and bind every record.
+- **The TDZ flag is reset at entry for an early-observed declaration of a block that runs repeatedly**
+  (`runsRepeatedly`: the block lies in a loop of its function), every iteration being a fresh binding. A block that
+  runs at most once per call needs no reset: its flag starts uninitialized. This replaces the `hoistCaptured` field.
 - **Destructuring declarations in a nested block still bind at function entry** (`ensureLetConstBindingPatternTdzFlags`),
   as before: `let g = 2; … const o = g; { let [g] = [5]; … }` throws on base and new. No plan row covers it.
 - **The arrow path keeps its own `__tdz_<name>` scan** (`closures/arrow-phases.ts`). The plan removes only the
@@ -588,6 +592,40 @@ then allocates its own slot.
   (`b4c8e56aec`, which moved during the review) loc/func/boundaries report growth only in files this branch does not
   touch (`src/ir/from-ast.ts`, `declarations.ts`, … and an `activation-demoted` inventory entry): main's post-merge
   refresh, cleared by merging main, not by this change.
+
+## Delta review of PR #7607 (head `640e66ea86` = `c1e61fd4a2` + a merge of main, 2026-11-28)
+
+**Regression from `c1e61fd4a2`, fixed.** `for (let i = 0; i < 2; i++) { const f = () => h; let h = i + 3; s = s * 10 +
+f(); }`: node 34, `640e66ea86` 0 (with a module `let h = 9`: node 349, PR 999, the arrow read the outer `h`); the
+per-iteration TDZ shape gave 0 for node's 2 (1 for one iteration). The base and `72c77bd251` were right. Cause: the
+loop body's declarations were claimed lazily only for a hoisted-function capture, so when the arrow compiled there
+was no slot or flag for `h`, and `h` resolved outward.
+
+Route (b), the lead's pick: a capture by any closure resolves by declaration through `blockScopedSlotOf`. The record
+cannot be claimed where the arrow compiles: by then the body's entry is emitted, and the binding (and the TDZ reset)
+must exist from the entry. So the body's entry claims the record of every declaration that a closure created before
+it, a hoisted function, or a read before it can observe (`earlyObservedDeclarations` in
+`closures/declaration-write-analysis.ts`, one cached walk per block, scope-aware so a closure's own same-named binding
+does not count), binds it, and resets its TDZ flag when the body runs repeatedly. A closure created after the
+declaration captures the binding where it already exists, so it needs no record. The type cascade is unchanged: the
+`inc` shape above keeps its declaration-time slot (its own name is not observed early).
+
+New pins (73 rows now): the reviewer's four rows, `wh_arrow_tdz_iter` and `fof_arrow_tdz_iter` (node 2; base 0), and
+`loop_read_before_let` (a direct read before a loop body's `let`: node 200, base 18).
+
+Measured on the working tree over `640e66ea86`, base = origin/main `24ce87a317` (the main tip that merge took; byte
+gate base tree `git archive 24ce87a317 src`, test262 base by swapping the 15 changed src files back to it):
+
+- **Pins:** 73 rows, 292 cells, suite green; the same 48 cells in `KNOWN_RED`.
+- **Byte gate:** `language/block-scope` 0 differing functions (the `f5` / `fn` flag resets are gone: those blocks run
+  once per call); `language/statements/switch` 0; the 390-file sample 0; `tests/equivalence` (7,182 compiles) 0.
+  Findings (c): 0.
+- **test262, scoped, standalone, base vs new per test** (the same 3,536 files): base 3,155 pass, new 3,155 pass;
+  0 pass → other, 0 other → pass; completeness gate COMPLETE on both.
+- **Gates:** loc, func, coercion, oracle-ratchet, dead-exports bare; loc and func with `LOC_GATE_BASE=24ce87a317`;
+  compiler-boundaries inventory against `HEAD` and against origin/main: all exit 0. With `LOC_GATE_BASE` at the
+  current origin/main (`2164088d78`, which moved again) loc/func flag only `src/ir/from-ast.ts`,
+  `src/ir/runtime/manifest.ts` and `src/ir/program-physical-plan.ts`, files this branch does not touch.
 
 ## Follow-ups found during the review (out of #7624's scope, not fixed)
 

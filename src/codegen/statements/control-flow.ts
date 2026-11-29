@@ -1542,11 +1542,7 @@ export function compileSwitchStatement(ctx: CodegenContext, fctx: FunctionContex
   // capture the correct binding.
   const caseScopeNames = collectSwitchCaseBlockScopedNames(stmt.caseBlock);
   const caseScopeSaved = saveBlockScopedShadowsForNames(fctx, caseScopeNames);
-  preallocateBlockScopedSlots(
-    ctx,
-    fctx,
-    stmt.caseBlock.clauses.flatMap((clause) => clause.statements),
-  );
+  preallocateBlockScopedSlots(ctx, fctx, stmt.caseBlock);
 
   // Use a "target" local to track which clause index to start executing from.
   // Sentinel value = number of clauses means "no match yet".

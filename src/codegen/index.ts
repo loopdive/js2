@@ -356,7 +356,12 @@ import { reportError, reportErrorNoNode } from "./context/errors.js";
 import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
 import { hostFreeEnvironment } from "./context/types.js";
 import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";
-import { visibleVariableDeclaration } from "./closures/declaration-write-analysis.js";
+import {
+  earlyObservedDeclarations,
+  runsRepeatedly,
+  visibleVariableDeclaration,
+} from "./closures/declaration-write-analysis.js";
+import { blockScopeStatements } from "../shared/annexb-block-functions.js";
 import {
   collectBlockScopedNames,
   discardBlockScopedShadows,
@@ -13477,36 +13482,38 @@ export function blockScopedSlotOf(
 }
 
 /**
- * (#5271 step 2.3) Bind a BLOCK's own direct `let`/`const`/`using` names at block
- * ENTRY, before its first statement runs (§13.2.14), so a closure built earlier
- * in the same block — `{ p = function(){ return x; }; let x = 'inside'; }` —
- * captures the block's binding, not the enclosing one or a same-spelled module
- * global.
- *
- * (#7624) A declaration with a `blockScopedSlots` record binds that slot (and
- * mints its capture cell, once per evaluation of the block). One without a
- * record — `__module_init`, or a function body whose hoist did not reach it —
- * claims a slot here. Run AFTER `saveBlockScopedShadowsForNames` has hidden the
- * outer entries.
+ * (#5271 step 2.3) Bind a block's own `let`/`const`/`using` names at ENTRY
+ * (§13.2.14), so `{ p = function(){ return x; }; let x; }` captures the block's
+ * `x`. (#7624) A declaration with a `blockScopedSlots` record binds it; one
+ * without (`__module_init`) claims a slot here. Run AFTER
+ * `saveBlockScopedShadowsForNames` has hidden the outer entries.
  */
 export function preallocateBlockScopedSlots(
   ctx: CodegenContext,
   fctx: FunctionContext,
-  stmts: readonly ts.Statement[],
+  scope: ts.Block | ts.CaseBlock,
 ): void {
-  bindBlockScopedRecords(fctx, stmts);
-  for (const stmt of stmts) {
+  bindBlockScopedRecords(ctx, fctx, scope);
+  for (const stmt of blockScopeStatements(scope)) {
     if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, false);
   }
 }
 
-/** Bind the `blockScopedSlots` records of `stmts`' own declarations. */
-function bindBlockScopedRecords(fctx: FunctionContext, stmts: readonly ts.Statement[]): void {
-  for (const stmt of stmts) {
+/**
+ * Bind the `blockScopedSlots` records of `scope`'s own declarations. One that
+ * can be observed before it runs (`earlyObservedDeclarations`) gets its record
+ * here if it has none yet (a loop body's), and, when the scope runs repeatedly,
+ * its TDZ flag is reset: each entry is a fresh binding.
+ */
+function bindBlockScopedRecords(ctx: CodegenContext, fctx: FunctionContext, scope: ts.Block | ts.CaseBlock): void {
+  const early = earlyObservedDeclarations(scope);
+  const repeated = early.size > 0 && runsRepeatedly(scope);
+  for (const stmt of blockScopeStatements(scope)) {
     if (!ts.isVariableStatement(stmt)) continue;
     for (const decl of stmt.declarationList.declarations) {
-      const record = fctx.blockScopedSlots?.get(decl);
-      if (record !== undefined && ts.isIdentifier(decl.name)) bindBlockScopedSlot(fctx, decl.name.text, record);
+      const record = early.has(decl) ? blockScopedSlotOf(ctx, fctx, decl) : fctx.blockScopedSlots?.get(decl);
+      if (record === undefined || !ts.isIdentifier(decl.name)) continue;
+      bindBlockScopedSlot(fctx, decl.name.text, record, repeated && early.has(decl));
     }
   }
 }
@@ -13516,11 +13523,10 @@ function bindBlockScopedRecords(fctx: FunctionContext, stmts: readonly ts.Statem
  * of its names, bind its own declarations at entry, and drop them at exit, so
  * nothing the block declares stays visible after it.
  *
- * A loop body's own declarations have a record only when a hoisted function
- * captures them (`blockScopedSlotOf`), and only those are bound at entry: each
- * iteration needs their fresh cell and TDZ flag. The others keep the slot, and
- * so the type, that their declaration allocates: the hoist's type cascade gives
- * a closure initializer an externref slot, which a loop body must not pay for.
+ * A loop body's own declarations have a record only when something can observe
+ * them before they run (`blockScopedSlotOf`); the others keep the slot, and so
+ * the type, that their declaration allocates: the hoist's type cascade gives a
+ * closure initializer an externref slot, which a loop body must not pay for.
  */
 export function compileInBlockScope(
   ctx: CodegenContext,
@@ -13531,8 +13537,8 @@ export function compileInBlockScope(
 ): void {
   const names = collectBlockScopedNames(block);
   const saved = saveBlockScopedShadowsForNames(fctx, names);
-  if (loopBody) bindBlockScopedRecords(fctx, block.statements);
-  else preallocateBlockScopedSlots(ctx, fctx, block.statements);
+  if (loopBody) bindBlockScopedRecords(ctx, fctx, block);
+  else preallocateBlockScopedSlots(ctx, fctx, block);
   body();
   discardBlockScopedShadows(fctx, names, saved);
 }

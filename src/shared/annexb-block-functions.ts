@@ -108,7 +108,9 @@ function listBindsLexically(stmts: readonly ts.Statement[], name: string): boole
  * CaseBlock, whose LexicallyDeclaredNames span all its clauses (a `let F` in a sibling clause binds `F` for the whole
  * CaseBlock). `undefined` for any other node.
  */
-function blockScopeStatements(node: ts.Node): readonly ts.Statement[] | undefined {
+export function blockScopeStatements(node: ts.Block | ts.CaseBlock): readonly ts.Statement[];
+export function blockScopeStatements(node: ts.Node): readonly ts.Statement[] | undefined;
+export function blockScopeStatements(node: ts.Node): readonly ts.Statement[] | undefined {
   if (ts.isBlock(node)) return node.statements;
   if (ts.isCaseBlock(node)) return node.clauses.flatMap((clause) => clause.statements);
   return undefined;
@@ -732,7 +734,7 @@ function annexBNameObservedOutsideRange(name: string, declaringRange: ts.Node): 
  * declaration names (the binding sites), and labels. A bare `F`, `typeof F`,
  * `F()`, `F` as an argument, etc. count.
  */
-function isAnnexBValueReference(id: ts.Identifier): boolean {
+export function isAnnexBValueReference(id: ts.Identifier): boolean {
   const parent = id.parent;
   if (!parent) return false;
   if (ts.isPropertyAccessExpression(parent) && parent.name === id) return false;
