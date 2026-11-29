@@ -2,10 +2,10 @@
 id: 7579
 title: "Prepared path: array literals and computed member keys (array PR B)"
 status: done
-completed: 2026-11-27
+completed: 2026-11-29
 sprint: current
 created: 2026-11-27
-updated: 2026-11-27
+updated: 2026-11-29
 priority: high
 horizon: l
 feasibility: hard
@@ -14,7 +14,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 depends_on: [7352]
-related: [7352, 7561, 7574, 7354]
+related: [7352, 7561, 7574, 7354, 7557, 7668]
 ---
 
 # #7579 — Prepared path: array literals and computed member keys
@@ -229,3 +229,82 @@ Composed in the merge of `claude/7352-arrays-a`, not part of this slice's review
   main lowers `v == v`.
 - Fourth merge (main with #7663, tests only): in `tests/issue-7354-f0-dead-top-level-bindings.test.ts` main's removal of
   the two `-` rows and this slice's spread row for `+` of an array both stand.
+
+## Onto main 2026-11-29
+
+Head merged with main `ca1d5a7f93` (#7557, #7574, #7580, #7665/#7666, #7667, #7669, then #7560 bind / apply).
+
+**Conflicts** (all textual; no rule was changed on both sides):
+
+- `from-ast.ts` `lowerElementAccess`: main's arm (#7557: a string-literal key on a raw externref receiver boxes the
+  receiver and is the named read) with this slice's key (`lowerDynamicStoreOperand`: the key as the dynamic value, not
+  an f64). Main's `dynamicIndexedRead` stays the script-var vec's only.
+- `dynamic-member-access.ts` `MemberAccessBuilders`: both field sets (`stringOf` / `toNumber` / `kinds` beside main's
+  `root` / `functionPrototype`). `computedAccess` reads no built-in table: a computed key never names a built-in by
+  id, so #7557's dispatcher (`dynamicBuiltinCall`, `BUILTIN_RUNG_NAMES`) is not on its path, and no id list was added.
+- `dynamic-value-legalization.ts`: imports (main's `dynamic-object-tag-call.ts`, `REALM_BUILTIN_CALL_HELPER`) and the
+  dispatch order (main's built-in caller, then the realm intrinsic, then the array literal).
+- `dynamic-value-kinds.ts` (second merge, #7560): one import line, both kept.
+- `scripts/compiler-boundaries.json`: both rows. `ordinary-to-primitive.ts`: main's comment.
+
+**Coverage targets of the other lane, folded** (rows in `tests/issue-7579-array-literals.test.ts`):
+
+- A nullish receiver's TypeError names the key. It did not: the computed access answered the bare "Cannot read
+  properties of null", where V8 says "… (reading '1.5')" (8 of the first probes were wrong on `e.message`). Now a
+  primitive key (string, number, boolean, `undefined`, `null`) is named by its ToString, read and write
+  (`computedAccess.nullish`; `Access.nullishMessage` became the arm `Access.nullish`, shaped like its siblings;
+  `typeErrorOf` in `dynamic-realm-calls.ts` raises a TypeError whose message is a run-time string, through the one
+  `realmErrorOf`). An object or function key is the run-time abort: V8 renders it its own way (`#<Object>` for a
+  plain object, nothing for an array or an object with its own `toString`, a function's source text), and converts
+  none.
+- An accessor on the prototype chain gets the original receiver (getter and setter; a name and a number key; on a
+  source prototype and on `Array.prototype`): right as built, row added.
+- Negative, fractional, signed-zero, NaN, infinite keys and `Math.pow(2, 32) - 1`: right as built, row added.
+- **Gap, kept as a run-time abort (never a wrong value): a string or String-object receiver.** `"abc"[k]` and
+  `new String("abc")[k]` abort, in range and past the length (`computedAccess.primitive`; where a String object may
+  exist every computed access on an object aborts, `stringObjectIndexReason`). The constant key refuses the same way
+  (`stringOwnKey`: "its own length and index properties"). The realm has no call that yields a one-unit string, and a
+  String object's index properties are virtual (#7350 B3c): building them is a new intrinsic and runtime body, its own
+  issue (agreed with the coordinator, 2026-11-29). `built-ins/String/15.5.5.5.2-*`: 8 of 14 pass as on main, the 6
+  others are that abort (4 were compile refusals on main).
+- `Object.getOwnPropertyNames([1]).join()` compiles on main now (#7580) and aborts at `join`: its row moved from
+  "refuses" to "aborts".
+
+**Three-tier plan, slice S1 (#7668 "tier-3 arrays")**: agreement. This slice's array is the tier-3 array S1 names:
+the realm's array object (ArrayCreate, then CreateDataProperty per present element), every element a dynamic value,
+a hole an absent property (it reads through `Array.prototype`), `length` the realm's exotic one (grows on an index
+write, truncates on a write, honours a read-only `length`, 2**32-1 is a plain property). No guard, no typed vec.
+S1's acceptance on the directories below: no pass lost; the array refusal texts ("array literal with elision", "cannot
+register vec", "empty array escapes", "mixed-type array literal", "computed key") 25 rows → 0. Not in S1 and still an
+abort here, for the slices that own them: a computed write of a new non-numeric name (`UNPINNED_KEY`),
+`length = new Number(6)`, method bodies and iteration (S3, S6), string receivers (above).
+
+**Probes** (72 programs vs node in a fresh realm, on the final head): 41 right, each with a failing wrong twin; 23
+aborted; 8 refused; wrong 0, invalid 0, exceptions 0, traps 0. They are the coverage targets (32), a sample of the
+adversarial probes above (34) and 6 on the new message arm.
+
+**Bytes** (sha256, main `ca1d5a7f93` vs head):
+
+| program | main | head |
+| --- | --- | --- |
+| 8 Prepared programs with no literal and no computed key (numbers, object members, closure call, try / catch, `Object` statics, wrappers, `Array(1, 2)`, a nullish constant-key TypeError) | — | identical |
+| `assert.js` + `sta.js` + one assertion | 91,959 B | 94,090 B: `assert.compareArray` reads `b[i]`, `a[i]`, which lower now |
+| ordinary pipeline, 4 programs × gc / standalone | — | identical |
+
+**test262, Prepared path** (own runner, `assert.js` + `sta.js` + includes; base main `1445eaf091`, and on `ca1d5a7f93`
+the 85 files the head does not pass re-run on main: none passes there):
+
+| directory | files | main pass / fail / ce | head pass / fail / ce |
+| --- | ---: | --- | --- |
+| `language/expressions/array` | 52 | 0 / 6 / 46 | 11 / 6 / 35 |
+| `built-ins/Array` (top level) | 50 | 15 / 1 / 34 | 34 / 5 / 11 |
+| `built-ins/Array/length` | 30 | 9 / 3 / 18 | 18 / 3 / 9 |
+| `built-ins/Array/isArray` | 29 | 17 / 1 / 11 | 19 / 1 / 9 |
+| `built-ins/String/15.5.5.5.2-*` | 14 | 8 / 2 / 4 | 8 / 6 / 0 |
+| total | 175 | 49 / 13 / 113 | 90 / 21 / 64 |
+
+No pass lost, 41 gained; every head failure is the run-time abort. The last assertion flipped in three newly passing
+files (`S11.1.4_A2`, `property-cast-nan-infinity`, `length/S15.4.5.1_A1.2_T1`): all three fail (the first by the
+thrown Test262Error, the two others at the abort inside `assert.sameValue`'s message).
+
+`src/ir/from-ast.ts`: main 17,044 → head 17,043 lines.
