@@ -49,6 +49,20 @@ var out = a[i] + "|" + a.length + "|" + a[3] + String(a[5]) + "|" + b[0] + b[1] 
 
 const MODULE: readonly (readonly [string, string])[] = [
   [
+    "computed object keys coerce once each for reads, writes and deletes",
+    `var calls = 0;
+var objectKey = { toString: function () { calls++; return "answer"; } };
+function edit(object, key) {
+  var before = object[key];
+  object[key] = 80;
+  var after = object[key];
+  if (!delete object[key] || after !== 80) throw 1;
+  return before;
+}
+var out = edit({ answer: 4 }, objectKey) + ":" + calls + ":" +
+  edit({ answer: 5 }, "answer") + ":" + edit({ "2": 6 }, 2);`,
+  ],
+  [
     "element order, a throwing element, a new array per evaluation, an array by isArray, tag, instanceof",
     `var log = { s: "" }; var f = function (x) { log.s = log.s + x; return x; };
 var a = [f("a"), f("b"), , f("c")], b = 1;
