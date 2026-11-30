@@ -7770,7 +7770,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // generic bound or dynamic call. The uncurried predicates take
   // `dyn.own_property`; the stored statics make the object-runtime call an
   // `Object` static's row makes (`emitObjectRuntimeCall`, #7338).
-  const alias = certifiedAliasCall(expr, (name) => cx.scope.has(name));
+  const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
+  const alias = lane ? undefined : certifiedAliasCall(expr, (name) => cx.scope.has(name));
   if (alias !== undefined && cx.resolver?.stringIsExternref?.() !== true) {
     const carriers = expr.arguments.map((argument) => lowerCarrierOperand(argument, alias.method, cx));
     if (alias.form === "uncurried") return cx.builder.emitDynOwnProperty(carriers[0]!, carriers[1]!, alias.method);
@@ -7786,7 +7787,6 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const bindingLogicalType = binding && heldType(binding);
   // (#7287) …or a script `var` in its dynamic home (`print`); (#7354 F1b) a declaration's value home keeps its call;
   // (F2) on the Prepared lane in any position and also from module-init, whose scope binds the home.
-  const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
   const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
   const dynamicModuleCallee =
     (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
