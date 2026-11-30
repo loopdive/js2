@@ -251,3 +251,16 @@ provenance, the resolver and `legalizeSourceDynamicValues` (three spellings of t
 Probes on the merged head (fresh realm, wrong twins): 15 programs with a static as a value beside a conversion
 (`defineProperty` of a function's `toString`, `create(null)`, `create` of a function, `getPrototypeOf` /
 `setPrototypeOf` of a function): right 5, refused 7, aborted 3, wrong 0.
+
+## Prepared aliases inside source functions
+
+Use the Prepared function-value dispatch when source functions call a saved
+Object static. The old propertyHelper alias templates still serve callers of
+the original pipeline. The module and function calls in the prelude-backed
+regression now agree with Node, including the deliberately wrong answer.
+The unchanged Date.UTC length case exhausted the default 512 MiB compiler
+worker heap in the Math and alias integration, so it remains outside passing
+coverage.
+A separate 1 GiB diagnostic worker still timed out. CI retains its original
+worker and timeout settings. All four existing cross-target alias controls
+passed.

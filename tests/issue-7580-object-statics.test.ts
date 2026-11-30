@@ -123,6 +123,8 @@ var __getOwnPropertyNames = Object.getOwnPropertyNames;
 var o = {};
 __defineProperty(o, "a", { value: 1, configurable: true });
 assert.sameValue(__getOwnPropertyDescriptor(o, "a").configurable, true);
+function readDescriptor(object) { return __getOwnPropertyDescriptor(object, "a"); }
+assert.sameValue(readDescriptor(o).value, 1);
 assert.sameValue(typeof __getOwnPropertyNames, "function");
 var out = "ok";`;
       await agreesWithNode(`${PRELUDE}\n${body}`, true, runnerOptions(), freshRealmOut);
