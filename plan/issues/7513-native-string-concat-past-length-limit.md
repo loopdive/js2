@@ -1,11 +1,10 @@
 ---
 id: 7513
 title: "Native strings past 2^31 code units: `+` / concat / templates / `+=` / join give a negative length, replaceAll traps"
-status: done
+status: in-progress
 sprint: current
 created: 2026-11-26
 updated: 2026-11-30
-completed: 2026-11-30
 priority: medium
 horizon: m
 task_type: bug
@@ -180,4 +179,21 @@ by 2^30. The sum is therefore at most 2^31 + 6 < 2^32, exact under an unsigned r
 **Not audited here.** Kernels whose output can be longer than their input by a per-character factor, but which
 #7513's plan did not list: the `toUpperCase` / `toLowerCase` expansions and URI encoding. They have no guard. I have
 not checked whether any of them can produce a wrong length near the limit; a follow-up should audit them.
+
+## Suspended Work (2026-11-30)
+
+Suspended by the lead's decision under the owner's budget stop: the branch is kept and no PR is opened yet.
+
+- **Branch / head:** `issue-7513-string-length-past-2-31`, implementation `ebd20fa3` (Resolution above, `b8b8a751`).
+  The branch merges `origin/main` as of 2026-11-30, including #7460.
+- **Measured** (base `origin/main` 2262eae9): the pin test, the byte and import/tag sample and all source gates, as
+  listed in the Resolution.
+- **Still open before a PR:**
+  1. The related-suite A/B (string-named tests, about 252 files, branch vs main). It was started and then stopped.
+  2. The equivalence gate (`node scripts/equivalence-gate.mjs`).
+  3. **The owner's OK for the gc byte change.** Every string-concat program grows: +52 B on a minimal module,
+     median +64 B gc / +68 B standalone on the 100-file sample.
+  4. A fresh `git merge origin/main` and a re-run of the gates; then a PR with `hold` and a review.
+- **Resume:** check out the branch in `.claude/worktrees/issue-7513-string-length-past-2-31/`, merge `origin/main`,
+  then do items 1–4.
 
