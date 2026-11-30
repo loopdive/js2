@@ -226,8 +226,7 @@ function demandTuple(demands: NativeStringValueDemands, index: number) {
   return tuple(owner, i.value, i.alloc, i.storage, i.materializer);
 }
 /**
- * Exact tuple equality. The primitive fields (compared as the deep comparison does, with Object.is) decide most pairs
- * without a deep comparison; planning compares all pairs and every emit scans the plan.
+ * Confirm the full tuple within a bucket. Allocation identity and explicit references still use exact equality.
  */
 function sameDemandTuple(demands: NativeStringValueDemands, index: number, other: ReturnType<typeof tuple>): boolean {
   const own = demandTuple(demands, index);
@@ -276,11 +275,8 @@ export function planNativeStringValuePhysical(
 ): NativeStringValuePlanningOutcome {
   if (options.representation !== "native-string" || typeof options.utf8Storage !== "boolean")
     fail("invalid representation options");
-  same(
-    demands,
-    collectNativeStringValueDemands(demands.program, demands.projection),
-    "stale or mismatched demand census",
-  );
+  const canonicalDemands = collectNativeStringValueDemands(demands.program, demands.projection);
+  same(demands, canonicalDemands, "stale or mismatched demand census");
   const realmLiterals =
     realmRequirements === undefined ? undefined : planNativeRealmLiterals(realmRequirements, options.utf8Storage);
   if (
@@ -333,6 +329,7 @@ export function planNativeStringValuePhysical(
     demands.occurrences.some((row, index) => executable(index) && row.instruction.kind === "string.eq");
   const literals: { value: string; encoding?: IrStringEncoding }[] = [];
   const uses: { demandIndex: number; cacheKey: string }[] = [];
+  const literalIndex = new Map<IrUnitId, Map<string, number[]>>();
   const references: { reference: IrGlobalRef | IrFuncRef; key: string }[] = [];
   for (const [index, demand] of demands.literals.entries()) {
     if (!executable(demand.occurrence)) continue;
@@ -361,14 +358,20 @@ export function planNativeStringValuePhysical(
         return located(demands, demand.occurrence, "existing literal reference has contradictory selections");
       references.push({ reference: ref, key: selection.key });
     }
+    const literal = demandTuple(demands, index);
+    let ownerLiterals = literalIndex.get(literal.ownerUnitId);
+    if (!ownerLiterals) literalIndex.set(literal.ownerUnitId, (ownerLiterals = new Map()));
+    let matches = ownerLiterals.get(literal.value);
+    if (!matches) ownerLiterals.set(literal.value, (matches = []));
     if (
-      uses.some(
-        (row) =>
-          sameDemandTuple(demands, row.demandIndex, demandTuple(demands, index)) && row.cacheKey !== selection.key,
-      )
+      matches.some((offset) => {
+        const use = uses[offset]!;
+        return sameDemandTuple(demands, use.demandIndex, literal) && use.cacheKey !== selection.key;
+      })
     )
       return located(demands, demand.occurrence, "ambiguous literal emitter tuple");
     literals.push({ value: i.value, encoding });
+    matches.push(uses.length);
     uses.push({ demandIndex: index, cacheKey: selection.key });
   }
   if (!numeric && !realmLiterals && !uses.length && !outputRequirements.binaryConcat) return { kind: "none" };
@@ -418,7 +421,13 @@ export function planNativeStringValuePhysical(
     declarations: recipes.flatMap((recipe) => recipe.declarations),
     reservationSteps: recipes.flatMap((recipe) => recipe.reservationSteps),
   }) as NativeStringValuePhysicalPlan;
-  issuedPlans.set(plan, { demands, invocationRequirements, realmLiterals });
+  // Only the canonical census returned by identity has immutable owners and literal spellings.
+  issuedPlans.set(plan, {
+    demands,
+    invocationRequirements,
+    realmLiterals,
+    literalIndex: demands === canonicalDemands ? literalIndex : undefined,
+  });
   return {
     kind: "planned",
     ...(invocationRequirements ? { invocationRequirements } : {}),
@@ -435,6 +444,7 @@ const issuedPlans = new WeakMap<
   NativeStringValuePhysicalPlan,
   {
     readonly demands: NativeStringValueDemands;
+    readonly literalIndex: ReadonlyMap<IrUnitId, ReadonlyMap<string, readonly number[]>> | undefined;
     readonly invocationRequirements?: NativeInvocationRequirements;
     readonly realmLiterals?: NativeRealmLiteralPlan;
   }
@@ -762,10 +772,16 @@ export function emitPreparedNativeStringLiteral(
 ): readonly Instr[] {
   const owner = completedOwner(tx, pack);
   const requested = tuple(ownerUnitId, value, alloc, storage, materializer);
-  const index = owner.input.plan.literalUses.findIndex((row) =>
-    sameDemandTuple(owner.input.demands, row.demandIndex, requested),
-  );
-  if (index < 0) fail("literal tuple is outside the closed projection plan");
+  const { demands, plan } = owner.input;
+  const literalIndex = issuedPlans.get(plan)?.literalIndex;
+  const matches = (row: (typeof plan.literalUses)[number]) => sameDemandTuple(demands, row.demandIndex, requested);
+  const index = literalIndex
+    ? literalIndex
+        .get(ownerUnitId)
+        ?.get(value)
+        ?.find((offset) => matches(plan.literalUses[offset]!))
+    : plan.literalUses.findIndex(matches);
+  if (index === undefined || index < 0) fail("literal tuple is outside the closed projection plan");
   const binding = nativeStringLiteralReservationInventory(tx, pack.strings).requests[index]!.binding;
   return binding.kind === "global"
     ? [{ op: "global.get", index: tx.physicalIndex(binding.global) }]

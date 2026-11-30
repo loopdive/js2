@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
+import { asAllocSiteId } from "../src/ir/core/nodes.js";
+import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { emitBinary } from "../src/emit/binary.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { indexPhysicalTypes } from "../src/wasm/physical/type-layout.js";
@@ -142,6 +144,13 @@ describe("real producer joins, not program-consumer acceptance", () => {
     expect(emitPreparedNativeStringLiteral(s.tx, s.pack, ...literalArgs(s))[0]!.op).toBe("call");
     const args = literalArgs(s);
     expect(() => emitPreparedNativeStringLiteral(s.tx, s.pack, args[0], "not planned")).toThrow(/closed projection/);
+    const [owner, value, allocation, storage] = args;
+    expect(() =>
+      emitPreparedNativeStringLiteral(s.tx, s.pack, owner, value, asAllocSiteId((allocation ?? 0) + 1)),
+    ).toThrow(/closed projection/);
+    expect(() =>
+      emitPreparedNativeStringLiteral(s.tx, s.pack, owner, value, allocation, storage, irIntrinsicFuncRef("foreign")),
+    ).toThrow(/closed projection/);
     const internal = rows.find((row) => row.space === "global")!;
     if (internal.space !== "global") throw new Error("expected global");
     internal.reservation.object.init = [];
