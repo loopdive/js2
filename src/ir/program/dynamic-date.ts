@@ -10,7 +10,7 @@ import { CARRIER } from "./dynamic-value-types.js";
 
 /** Date construction with one already evaluated argument. Copy Date slots without invoking user methods. */
 export function dynamicDateConstruction(
-  b: ObjectStaticBuilders & { toNumber(instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] },
+  b: ObjectStaticBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
 ): IrInstr[] {

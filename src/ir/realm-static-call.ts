@@ -91,7 +91,8 @@ export function realmReceiverRead(
     ts.isCallExpression(call) &&
     call.expression === callee &&
     (callee === access
-      ? nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined
+      ? nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined ||
+        realmMathPlan(call, globals.foldsBuiltinMember) !== undefined
       : objectTagCallReceiver(call) === receiver);
   return { ...read, folded };
 }

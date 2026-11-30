@@ -1086,6 +1086,7 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   /** (#7354 F1b) Closures are function values with properties (`function-object-lowering.ts`). */
   createsFunctionObjects?(): boolean;
+  holdsMathObject?(): boolean;
   isPristineBuiltinGlobal?(identifier: ts.Identifier): boolean; // (#7354 O1) `builtin-global-binding.ts`
   foldsBuiltinMember?(identifier: ts.Identifier): boolean; // (#7350) `builtin-global-binding.ts`, `X.k` folds
   /** (#7354 C2) A function expression's code strictness, and the strictness it binds its own `this` with, if any. */
@@ -9565,8 +9566,6 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       `ir/from-ast: JSON.stringify of ${describeIrType(rawType)} operand is deferred (${cx.funcName})`,
     );
   }
-  // Exact-arity Math builtins become semantic intrinsics before receiver lowering (the ambient `Math` has no IR
-  // value binding); the selector proof is rechecked so divergence fails with a clear error.
   if (receiverIdentifier?.text === "Math" && isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)) {
     const plan = IR_MATH_METHOD_TABLE[methodName];
     const host = functionObjectLoweringHost(cx);
@@ -9584,9 +9583,9 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       const position = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
       return cx.builder.emitIntrinsic(plan.intrinsic, args, { line: position.line + 1, column: position.character });
     }
-    demoteToLegacy("method-call-unsupported", `ir/from-ast: Math.${methodName} not in IR whitelist (${cx.funcName})`);
+    if (!host.createsFunctionObjects() || methodName !== "pow")
+      demoteToLegacy("method-call-unsupported", `ir/from-ast: Math.${methodName} not in IR whitelist (${cx.funcName})`);
   }
-  // (#7106) `Number.isNaN(x)`, `Object.is(a, b)`, `Array.isArray(x)`: typed by operand family, like Math above.
   const ambient = (receiver: ts.Identifier) => isAmbientReceiver(receiver, receiverIsDirectModuleBinding, cx);
   const staticPredicate = staticPredicatePlan(expr, ambient, functionObjects.realmStatics(cx.resolver));
   if (staticPredicate !== undefined) return lowerStaticPredicateCall(expr, staticPredicate, staticPredicateHost(cx));
@@ -13711,7 +13710,8 @@ function boxMixedConditionalArm(
 /** (#7106 S1b) from-ast's half of the `typeof <ambient>` fold proof (see `lowerTypeOf`). */
 function ambientTypeofIdentifierTagFromAst(id: ts.Identifier, cx: LowerCtx): "object" | "function" | undefined {
   if (cx.scope.get(id.text) !== undefined) return undefined;
-  if (classifyIdentifierRead(id, cx).kind === "realm-intrinsic") return "function"; // (#7350 B3a) a constructor
+  const read = classifyIdentifierRead(id, cx);
+  if (read.kind === "realm-intrinsic") return functionObjects.realmIntrinsicTypeof(read.id);
   const tag = AMBIENT_TYPEOF_TAGS[id.text];
   if (tag === undefined) return undefined;
   if (cx.resolver?.isAmbientBinding?.(id) !== true) return undefined;

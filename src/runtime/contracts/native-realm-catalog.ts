@@ -266,6 +266,9 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
+
+export const MATH_ID = "%Math%";
+export const MATH_POW_ID = realmMethodId("Math", "pow");
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
     callable(
@@ -555,6 +558,8 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   DATE_ID,
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
+  MATH_ID,
+  MATH_POW_ID,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -880,6 +885,23 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     globalObjectRow,
     ...arrayRows(),
     ...dateRows(),
+    {
+      id: MATH_ID,
+      heldWith: MATH_ID,
+      aliases: [MATH_ID, "Math"],
+      prototype: objectPrototype,
+      extensible: true,
+      immutablePrototype: false,
+      constructible: false,
+      normativeOptional: false,
+      legacy: false,
+      identityOnly: ["pow"],
+      properties: [reference("pow", MATH_POW_ID)],
+    },
+    {
+      ...callable(MATH_POW_ID, "pow", 2, "Math.pow", ["ToNumber", "Number::exponentiate"], [], false, "native"),
+      heldWith: MATH_POW_ID,
+    },
   ];
   return rows.map((row) => ({
     ...row,

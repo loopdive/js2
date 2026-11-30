@@ -7,6 +7,7 @@
  */
 import ts from "typescript";
 import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
+import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
 import { IrInvariantError } from "./outcomes.js";
 import type { IrFromAstResolver } from "./from-ast.js";
@@ -92,9 +93,11 @@ export function classifyIdentifierRead<Binding>(
  */
 export function realmIntrinsicRead(
   expr: ts.Identifier,
-  resolver: Pick<IrFromAstResolver, "createsFunctionObjects" | "isPristineBuiltinGlobal"> | undefined,
+  resolver:
+    | Pick<IrFromAstResolver, "createsFunctionObjects" | "isPristineBuiltinGlobal" | "holdsMathObject">
+    | undefined,
 ): string | undefined {
-  const id = realmConstructorId(expr.text)?.id;
+  const id = expr.text === "Math" && resolver?.holdsMathObject?.() ? MATH_ID : realmConstructorId(expr.text)?.id;
   return id !== undefined &&
     resolver?.createsFunctionObjects?.() === true &&
     resolver.isPristineBuiltinGlobal?.(expr) === true

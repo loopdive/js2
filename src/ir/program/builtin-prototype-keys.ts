@@ -103,22 +103,21 @@ interface RealmFamilyNames {
   readonly object: "Object";
   readonly function: "Function";
 }
-export type RealmFamily = keyof RealmFamilyNames;
+export type RealmFamily = keyof RealmFamilyNames | "math";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
  */
-interface FamilyConstructor<F extends RealmFamily> {
+interface FamilyConstructor<F extends keyof RealmFamilyNames> {
   readonly name: RealmFamilyNames[F];
   readonly id: string;
   readonly family: F;
   readonly selector: number;
 }
 /** (#7350 B3b-0) {@link FamilyConstructor} as a union by family, so a test of `family` narrows `name`. */
-export type RealmConstructor<F extends RealmFamily = RealmFamily> = F extends RealmFamily
-  ? FamilyConstructor<F>
-  : never;
-const constructors = <F extends RealmFamily>(family: F, names: readonly RealmFamilyNames[F][]) =>
+export type RealmConstructor<F extends keyof RealmFamilyNames = keyof RealmFamilyNames> =
+  F extends keyof RealmFamilyNames ? FamilyConstructor<F> : never;
+const constructors = <F extends keyof RealmFamilyNames>(family: F, names: readonly RealmFamilyNames[F][]) =>
   names.map((name, selector): [string, FamilyConstructor<F>] => [name, { name, id: `%${name}%`, family, selector }]);
 const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string, RealmConstructor>([
   ...constructors("error", NATIVE_ERROR_CONSTRUCTORS),
@@ -293,6 +292,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   trim: STRING_TRIM_METHOD,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
+  math: "pow",
   isArray: "isArray",
   statics: HELD_OBJECT_STATICS,
 } as const);
