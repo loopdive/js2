@@ -21,9 +21,9 @@ import { OBJECT_PROTOTYPE_ID, realmIntrinsicSelector } from "./program/builtin-p
 import { demoteToLegacy } from "./outcomes.js";
 
 /** Per-invocation storage for a written index independent of its parameter (strict or originally omitted). */
-interface WrittenPosition {
+interface MutablePosition {
   readonly value: number;
-  readonly written: number;
+  readonly state: number;
 }
 export interface ArgumentsFrame {
   count?: IrValueId;
@@ -31,7 +31,7 @@ export interface ArgumentsFrame {
     owner: ts.FunctionDeclaration;
     incoming: readonly IrValueId[];
     strict: boolean;
-    slots: ReadonlyMap<number, WrittenPosition>;
+    slots: ReadonlyMap<number, MutablePosition>;
   };
 }
 
@@ -42,15 +42,15 @@ export function functionArgumentsFrame(
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
   if (!ts.isFunctionDeclaration(fn)) return undefined;
-  const { use, writes } = argumentsUsePlan(fn);
+  const { use, writes, deletes } = argumentsUsePlan(fn);
   if (use === "formal-index" && options.unselected && options.functionCodeStrict !== undefined) {
-    const slots = new Map<number, WrittenPosition>();
-    for (const i of writes) {
+    const slots = new Map<number, MutablePosition>();
+    for (const i of new Set([...writes, ...deletes])) {
       const storage = options.resolver?.resolveDynamic?.();
-      if (!storage) demoteToLegacy("param-shape-rejected", "indexed arguments write needs dynamic local storage");
+      if (!storage) demoteToLegacy("param-shape-rejected", "indexed arguments mutation needs dynamic local storage");
       slots.set(i, {
         value: builder.declareSlot(`arguments[${i}]`, storage),
-        written: builder.declareSlot(`arguments[${i}] written`, { kind: "i32" }),
+        state: builder.declareSlot(`arguments[${i}] state`, { kind: "i32" }),
       });
     }
     return { indexed: { owner: fn, incoming, strict: options.functionCodeStrict, slots } };
@@ -86,48 +86,36 @@ export function refuseArgumentsObjectUse(fn: ts.SignatureDeclaration, unselected
     demoteToLegacy("body-shape-rejected", `ir/from-ast: arguments object beyond arguments.length (${funcName})`);
 }
 
-/** An omitted position can acquire an own property by assignment. Inherited properties still need the arguments receiver. */
-function accessArgument(
-  builder: IrFunctionBuilder,
-  count: IrValueId,
-  index: number,
-  supplied: () => IrValueId,
-  absent: () => IrValueId,
-  slot: WrittenPosition | undefined,
-): IrValueId {
-  const offset = builder.emitConst({ kind: "f64", value: index }, irVal({ kind: "f64" }));
-  const present = builder.emitBinary("f64.gt", count, offset, irBool());
+// Wasm locals start at zero, so an untouched position needs no initialization.
+const initial = 0;
+const stored = 1;
+const deleted = 2;
+
+function positionState(builder: IrFunctionBuilder, state: number): IrValueId {
+  return builder.emitConst({ kind: "i32", value: state }, irVal({ kind: "i32" }));
+}
+
+function checkedMissingArgument(builder: IrFunctionBuilder, index: number, absent: () => IrValueId): IrValueId {
+  const selector = builder.emitConst(
+    { kind: "i32", value: realmIntrinsicSelector(OBJECT_PROTOTYPE_ID) },
+    irVal({ kind: "i32" }),
+  );
+  const proto = builder.emitCall(irIntrinsicFuncRef("js.object.intrinsic"), [selector], irVal({ kind: "externref" }))!;
+  const key = builder.emitCoerceToExternref(builder.emitBox(builder.emitStringConst(String(index)), irDynamic()));
+  const inherited = builder.emitCall(irIntrinsicFuncRef("js.object.has"), [proto, key], irBool())!;
   return builder.emitIfElseValue(
-    present,
-    supplied,
-    () => {
-      const selector = builder.emitConst(
-        { kind: "i32", value: realmIntrinsicSelector(OBJECT_PROTOTYPE_ID) },
-        irVal({ kind: "i32" }),
-      );
-      const proto = builder.emitCall(
-        irIntrinsicFuncRef("js.object.intrinsic"),
-        [selector],
-        irVal({ kind: "externref" }),
-      )!;
-      const key = builder.emitCoerceToExternref(builder.emitBox(builder.emitStringConst(String(index)), irDynamic()));
-      const inherited = builder.emitCall(irIntrinsicFuncRef("js.object.has"), [proto, key], irBool())!;
-      return builder.emitIfElseValue(
-        slot
-          ? builder.emitBinary(
-              "i32.and",
-              inherited,
-              builder.emitUnary("i32.eqz", builder.emitSlotRead(slot.written), irBool()),
-              irBool(),
-            )
-          : inherited,
-        () => builder.emitBox(builder.emitIntrinsic("js.value.unsupported", []), irDynamic()),
-        absent,
-        irDynamic(),
-      );
-    },
+    inherited,
+    () => builder.emitBox(builder.emitIntrinsic("js.value.unsupported", []), irDynamic()),
+    absent,
     irDynamic(),
   );
+}
+
+/** A literal position whose receiver belongs to this invocation's indexed plan. */
+export function plannedFormalArgumentIndex(expr: ts.ElementAccessExpression, frame: ArgumentsFrame | undefined) {
+  const owner = frame?.indexed?.owner;
+  if (!owner || !ts.isIdentifier(expr.expression) || argumentsObjectOwner(expr.expression) !== owner) return undefined;
+  return formalArgumentIndex(expr, owner);
 }
 
 /** Strict arguments preserve the incoming value. Sloppy simple parameters share their current binding. */
@@ -140,51 +128,65 @@ export function formalArgumentAccess(
     readonly funcName: string;
   },
   parameter: (id: ts.Identifier, value?: IrValueId) => IrValueId,
-  evaluateRhs?: () => IrValueId,
+  operation?: "delete" | (() => IrValueId),
 ): IrValueId | undefined {
   const { argumentsFrame: frame, builder, checker, funcName } = scope;
-  if (evaluateRhs === undefined) {
+  if (operation === undefined) {
     const length = argumentsLengthRead(expr, frame?.count, funcName);
     if (length !== undefined) return length;
   }
   const args = frame?.indexed;
-  if (!args || !ts.isIdentifier(expr.expression) || expr.expression.text !== "arguments") return undefined;
-  const index = formalArgumentIndex(expr, args.owner);
-  if (index === undefined || argumentsObjectOwner(expr.expression) !== args.owner) return undefined;
+  if (!args) return undefined;
+  const index = plannedFormalArgumentIndex(expr, frame);
+  if (index === undefined) return undefined;
+  const slot = args.slots.get(index);
+  if (operation !== undefined && !slot)
+    demoteToLegacy("body-shape-rejected", "indexed mutation without a writable arguments position");
+  if (operation === "delete") {
+    builder.emitSlotWrite(slot!.state, positionState(builder, deleted));
+    return builder.emitConst({ kind: "i32", value: 1 }, irBool());
+  }
+
   const entry = args.incoming[index]!;
   if (frame.count === undefined || builder.typeOf(entry).kind !== "dynamic")
     demoteToLegacy("body-shape-rejected", "indexed argument requires a dynamic parameter and its entry count");
-  const slot = args.slots.get(index);
-  const rhs = evaluateRhs?.();
-  if (rhs !== undefined && !slot)
-    demoteToLegacy("body-shape-rejected", "indexed store without a writable arguments position");
-  const detached = (initial: () => IrValueId) => {
-    if (!slot) return initial();
-    if (rhs !== undefined) {
-      builder.emitSlotWrite(slot.value, rhs);
-      builder.emitSlotWrite(slot.written, builder.emitConst({ kind: "i32", value: 1 }, irBool()));
-      return rhs;
-    }
+  const rhs = operation?.();
+  const detached = (read: () => IrValueId) => {
+    if (rhs === undefined) return read();
+    builder.emitSlotWrite(slot!.value, rhs);
+    builder.emitSlotWrite(slot!.state, positionState(builder, stored));
+    return rhs;
+  };
+  const missing = () => checkedMissingArgument(builder, index, () => detached(() => builder.emitDynUndefined()));
+  const fromEntry = () => {
+    const offset = builder.emitConst({ kind: "f64", value: index }, irVal({ kind: "f64" }));
+    const supplied = builder.emitBinary("f64.gt", frame.count!, offset, irBool());
     return builder.emitIfElseValue(
-      builder.emitSlotRead(slot.written),
-      () => builder.emitSlotReadAs(slot.value, irDynamic()),
-      initial,
+      supplied,
+      () => {
+        if (args.strict) return detached(() => entry);
+        const name = args.owner.parameters[index]!.name as ts.Identifier;
+        const symbol = checker?.getSymbolAtLocation(name);
+        if (!symbol || checker?.resolveName(name.text, expr, ts.SymbolFlags.Value, false) !== symbol)
+          demoteToLegacy("body-shape-rejected", "mapped arguments index needs the original parameter binding");
+        return parameter(name, rhs);
+      },
+      missing,
       irDynamic(),
     );
   };
-  return accessArgument(
-    builder,
-    frame.count,
-    index,
-    () => {
-      if (args.strict) return detached(() => entry);
-      const name = args.owner.parameters[index]!.name as ts.Identifier;
-      const symbol = checker?.getSymbolAtLocation(name);
-      if (!symbol || checker?.resolveName(name.text, expr, ts.SymbolFlags.Value, false) !== symbol)
-        demoteToLegacy("body-shape-rejected", "mapped arguments index needs the original parameter binding");
-      return parameter(name, rhs);
-    },
-    () => detached(() => builder.emitDynUndefined()),
-    slot,
+  if (!slot) return fromEntry();
+  const state = builder.emitSlotRead(slot.state);
+  return builder.emitIfElseValue(
+    builder.emitBinary("i32.eq", state, positionState(builder, initial), irBool()),
+    fromEntry,
+    () =>
+      builder.emitIfElseValue(
+        builder.emitBinary("i32.eq", state, positionState(builder, deleted), irBool()),
+        missing,
+        () => detached(() => builder.emitSlotReadAs(slot.value, irDynamic())),
+        irDynamic(),
+      ),
+    irDynamic(),
   );
 }
