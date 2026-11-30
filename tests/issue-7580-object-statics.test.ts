@@ -200,13 +200,16 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     ["a static held as a value concatenated", 'var c = Object.create;\nvar out = "" + c;'],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
-  it.each([
-    ["a computed key off Object", 'var k = "define" + "Property";\nvar out = typeof Object[k];'],
-    ["a static the realm does not hold, read as a value", "var f = Object.keys;\nvar out = typeof f;"],
-  ])(
-    "refuses %s",
-    async (_label, body) => {
-      expect(await refusal(body + CALLS, runnerOptions())).not.toBe("");
+  it(
+    "aborts a computed key off Object",
+    async () => aborts('var k = "define" + "Property";\nvar out = typeof Object[k];'),
+    SLOW,
+  );
+
+  it(
+    "refuses a static the realm does not hold, read as a value",
+    async () => {
+      expect(await refusal("var f = Object.keys;\nvar out = typeof f;" + CALLS, runnerOptions())).not.toBe("");
     },
     SLOW,
   );
