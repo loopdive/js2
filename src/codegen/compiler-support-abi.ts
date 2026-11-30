@@ -65,22 +65,7 @@ import { irSupportFuncRef } from "../ir/callable-bindings.js";
 import type { IrUnitId } from "../ir/identity.js";
 import { ProgramAbiInvariantError } from "../ir/program-abi.js";
 import type { WasmFunction } from "../ir/types.js";
-import {
-  ACOS_BUILTIN,
-  ASIN_BUILTIN,
-  ATAN2_BUILTIN,
-  ATAN_BUILTIN,
-  COS_BUILTIN,
-  EXP_BUILTIN,
-  LOG10_BUILTIN,
-  LOG2_BUILTIN,
-  LOG_BUILTIN,
-  POW_BUILTIN,
-  REDUCE_TRIG_BUILTIN,
-  SELF_HOSTED_MATH,
-  SIN_BUILTIN,
-  TAN_BUILTIN,
-} from "../stdlib/math.js";
+import { MATH_LIBRARY } from "../stdlib/math/index.js";
 import type { CodegenContext } from "./context/types.js";
 import {
   planProgramAbiEntrySourceSupportCallable,
@@ -113,33 +98,17 @@ export type AsyncFrameMachineryPart = keyof typeof ASYNC_FRAME_MACHINERY_PART;
  * Every function name `emitInlineMathFunctions` can produce, as one closed,
  * canonically sorted constant.
  *
- * Derived from the stdlib builtin definitions rather than hand-listed, so a new
- * self-hosted Math core cannot silently fall off the table. Because the table is
- * a compile-time constant, an entry's ordinal does not depend on which helpers
+ * Derived from the Math library rather than hand-listed, so a new library
+ * function cannot silently fall off the table. Because the table is a
+ * compile-time constant, an entry's ordinal does not depend on which helpers
  * a given module happens to emit — neither elision nor unrelated growth can move
  * one.
  */
 export const STDLIB_MATH_ABI_NAMES: readonly string[] = Object.freeze(
-  [
-    ...new Set([
-      // Hand-emitted (a WASI/host RNG import, not a self-hosted body).
-      "Math_random",
-      ACOS_BUILTIN.name,
-      ASIN_BUILTIN.name,
-      ATAN2_BUILTIN.name,
-      ATAN_BUILTIN.name,
-      COS_BUILTIN.name,
-      EXP_BUILTIN.name,
-      LOG10_BUILTIN.name,
-      LOG2_BUILTIN.name,
-      LOG_BUILTIN.name,
-      POW_BUILTIN.name,
-      REDUCE_TRIG_BUILTIN.name,
-      SIN_BUILTIN.name,
-      TAN_BUILTIN.name,
-      ...[...SELF_HOSTED_MATH.values()].map((builtin) => builtin.name),
-    ]),
-  ].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0)),
+  // `Math_random` is hand-emitted (module state or a WASI import), so it is not a library function.
+  ["Math_random", ...MATH_LIBRARY.map((fn) => fn.name)].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  ),
 );
 
 /** Ordinal of one stdlib Math helper, or `undefined` when it is off the table. */

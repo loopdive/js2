@@ -270,6 +270,9 @@ import {
   buildRuntimeEvalValueUnwrap,
   ensureRuntimeEvalCallResultUnwrapHelper,
   ensureRuntimeEvalProviderActiveGlobal,
+  RUNTIME_EVAL_PULL_GLOBALS,
+  RUNTIME_EVAL_PUSH_GLOBALS,
+  runtimeEvalCallbackTagSet,
   RUNTIME_EVAL_AOT_CALLABLE_BRAND_A,
   RUNTIME_EVAL_AOT_CALLABLE_BRAND_B,
   RUNTIME_EVAL_INTERP_CALLBACK_BRAND_A,
@@ -335,6 +338,7 @@ import type {
   ToPrimitiveMethodLiterals,
   ToPrimitiveSymbolBindings,
 } from "../runtime/wasmgc/values/to-primitive-method-bodies.js";
+import { requireHelper } from "./helpers/required-helper.js";
 import { collectTupleArrayCarrierTypeIdxs } from "./array/tuple-array-carrier.js"; // (#7020)
 
 const restOnlyApplyServices = {
@@ -6942,8 +6946,8 @@ export function fillApplyClosure(ctx: CodegenContext): void {
   const runtimeInterpTypeIdx = ctx.runtimeEvalInterpretedCallbackTypeIdx;
   const runtimeInterpApplyIdx = ctx.funcMap.get("__runtime_apply_interpreted");
   const truthyIdx = ctx.funcMap.get("__is_truthy");
-  const runtimeEvalPushGlobalsIdx = ctx.funcMap.get("__runtime_eval_push_globals");
-  const runtimeEvalPullGlobalsIdx = ctx.funcMap.get("__runtime_eval_pull_globals");
+  const runtimeEvalPushGlobalsIdx = ctx.funcMap.get(RUNTIME_EVAL_PUSH_GLOBALS);
+  const runtimeEvalPullGlobalsIdx = ctx.funcMap.get(RUNTIME_EVAL_PULL_GLOBALS);
   if (
     runtimeInterpTypeIdx !== undefined &&
     runtimeInterpApplyIdx !== undefined &&
@@ -7007,8 +7011,7 @@ export function fillApplyClosure(ctx: CodegenContext): void {
             then: [
               { op: "global.get", index: runtimeEvalActiveGlobalIdx },
               { op: "local.set", index: activeBeforeLocal },
-              { op: "i32.const", value: 1 },
-              { op: "global.set", index: runtimeEvalActiveGlobalIdx },
+              ...runtimeEvalCallbackTagSet(ctx, activeBeforeLocal),
               ...(runtimeEvalPushGlobalsIdx === undefined
                 ? []
                 : [{ op: "call", funcIdx: runtimeEvalPushGlobalsIdx } satisfies Instr]),
@@ -7450,40 +7453,38 @@ export function fillExternIsArray(ctx: CodegenContext): void {
     const F_REVOKED = 4;
     const revokedMsg = "Cannot perform operation on a proxy that has been revoked";
     addStringConstantGlobal(ctx, revokedMsg);
-    const typeErrorCtorIdx = ctx.funcMap.get("__new_TypeError");
-    if (typeErrorCtorIdx !== undefined) {
-      const exnTagIdx = ensureExnTag(ctx);
-      for (let depth = 0; depth < 4; depth += 1) {
-        body.push(
-          { op: "local.get", index: anyLocal },
-          { op: "ref.test", typeIdx: proxyTypeIdx },
-          {
-            op: "if",
-            blockType: { kind: "empty" },
-            then: [
-              { op: "local.get", index: anyLocal },
-              { op: "ref.cast", typeIdx: proxyTypeIdx },
-              { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: F_REVOKED },
-              {
-                op: "if",
-                blockType: { kind: "empty" },
-                // FRESH Instr array per use — a SHARED one is double-remapped
-                // by the finalize dead-code walk (object-runtime-proxy.ts says
-                // so at `throwRevoked`).
-                then: [
-                  ...stringConstantExternrefInstrs(ctx, revokedMsg),
-                  { op: "call", funcIdx: typeErrorCtorIdx },
-                  { op: "throw", tagIdx: exnTagIdx },
-                ],
-              },
-              { op: "local.get", index: anyLocal },
-              { op: "ref.cast", typeIdx: proxyTypeIdx },
-              { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: F_PTARGET },
-              { op: "local.set", index: anyLocal },
-            ],
-          },
-        );
-      }
+    const typeErrorCtorIdx = requireHelper(ctx, "__new_TypeError");
+    const exnTagIdx = ensureExnTag(ctx);
+    for (let depth = 0; depth < 4; depth += 1) {
+      body.push(
+        { op: "local.get", index: anyLocal },
+        { op: "ref.test", typeIdx: proxyTypeIdx },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            { op: "local.get", index: anyLocal },
+            { op: "ref.cast", typeIdx: proxyTypeIdx },
+            { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: F_REVOKED },
+            {
+              op: "if",
+              blockType: { kind: "empty" },
+              // FRESH Instr array per use — a SHARED one is double-remapped
+              // by the finalize dead-code walk (object-runtime-proxy.ts says
+              // so at `throwRevoked`).
+              then: [
+                ...stringConstantExternrefInstrs(ctx, revokedMsg),
+                { op: "call", funcIdx: typeErrorCtorIdx },
+                { op: "throw", tagIdx: exnTagIdx },
+              ],
+            },
+            { op: "local.get", index: anyLocal },
+            { op: "ref.cast", typeIdx: proxyTypeIdx },
+            { op: "struct.get", typeIdx: proxyTypeIdx, fieldIdx: F_PTARGET },
+            { op: "local.set", index: anyLocal },
+          ],
+        },
+      );
     }
   }
 

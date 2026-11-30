@@ -163,7 +163,7 @@ describe("#3526 typed IR runtime manifest foundation", () => {
     const dependencies = Object.fromEntries(
       first.providers.map((provider) => [provider.feature, provider.dependencies]),
     );
-    expect(dependencies["math.pow"]).toEqual(["math.exp", "math.log"]);
+    expect(dependencies["math.pow"]).toEqual([]);
     expect(dependencies["math.acos"]).toEqual(["math.atan"]);
     expect(dependencies["math.asin"]).toEqual(["math.atan"]);
     expect(dependencies["math.atan2"]).toEqual(["math.atan"]);

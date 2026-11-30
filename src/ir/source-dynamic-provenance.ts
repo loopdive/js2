@@ -21,9 +21,12 @@ import { ts } from "../ts-api.js";
 import { isModuleInitVarList, isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
+import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
+import { isHoistedVar } from "./function-hoisting.js";
 import type { IrModuleBindingDeclaration, IrScriptVarHome } from "./module-bindings.js";
+import { realmConstantRead } from "./realm-static-call.js";
 
 type Carries = (expression: ts.Expression) => boolean;
 
@@ -32,16 +35,20 @@ export interface SourceDynamicProvenance {
   readonly scriptVarHome: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
+  /** (#7354 L0b) The resolver's `localNeedsDynamicCarrier`: {@link rewrittenStringLocal} on the lane. */
+  readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
 }
 
 /**
- * The provenance of a program's `sourceFiles`. Without a `dynamicCarrier` on the lane no script `var` gets the
- * dynamic home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
+ * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is the program's
+ * `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no script `var` gets the dynamic
+ * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
   checker: ts.TypeChecker,
-  sourceFiles: readonly ts.SourceFile[],
+  startupSources: readonly ts.SourceFile[],
+  pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean,
@@ -59,11 +66,15 @@ export function sourceDynamicProvenance(
   };
   // Every store after the declaration. Fail-closed: without a write list (`with`, direct `eval`) anything may be
   // stored, and only a ToNumeric update (`++`, `-=`) is known to store a number.
+  // (#7372 2a-3) An Annex B block function of the name stores a function object.
   const storesCarry = (declaration: ts.VariableDeclaration): boolean =>
-    scriptVarWrites(checker, declaration)?.some((write) =>
+    (ts.isIdentifier(declaration.name) &&
+      annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text)) ||
+    (scriptVarWrites(checker, declaration)?.some((write) =>
       write.kind === "value" ? carries(write.expr, declaration) : write.kind !== "numeric",
-    ) ?? true;
-  const classify = irOwnedScriptVarHome(checker, sourceFiles, dynamicCarrier ? storesCarry : undefined);
+    ) ??
+      true);
+  const classify = irOwnedScriptVarHome(checker, startupSources, dynamicCarrier ? storesCarry : undefined);
   const scriptVarHome = (declaration: IrModuleBindingDeclaration) =>
     once(homes, declaration, "dynamic", () => classify(declaration));
   // from-ast is the authority on a local: it types the local from the value it is created with (or its syntactic
@@ -77,8 +88,12 @@ export function sourceDynamicProvenance(
       true,
       () =>
         syntacticAnnotation(declaration) === undefined &&
-        (declaration.initializer === undefined || carries(declaration.initializer, declaration)),
+        (declaration.initializer === undefined ||
+          carries(declaration.initializer, declaration) ||
+          localNeedsDynamicCarrier(declaration)),
     );
+  const localNeedsDynamicCarrier = (declaration: ts.VariableDeclaration): boolean =>
+    dynamicCarrier && (rewrittenStringLocal(checker, declaration) || isHoistedVar(declaration, checker));
 
   const bindingCarries = (node: ts.Identifier, self: ts.VariableDeclaration | undefined): boolean => {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
@@ -94,7 +109,7 @@ export function sourceDynamicProvenance(
     // program can have the dynamic home (a lexical, ES-module or ambient global is typed by its declaration, and
     // the resolver refuses a dynamic store into it). (#7372) So is a script `var` nested in top-level code. Any
     // other variable is a local.
-    if (isTopLevelStatementDeclaration(declaration) || isModuleInitVarList(declaration.parent))
+    if (isTopLevelStatementDeclaration(declaration) || isModuleInitVarList(declaration.parent, "with-for-in-heads"))
       return scriptVarHome(declaration) === "dynamic";
     return localCarries(declaration);
   };
@@ -111,6 +126,8 @@ export function sourceDynamicProvenance(
     if (ts.isCallExpression(node)) return callCarries(node);
     if (ts.isConditionalExpression(node)) return carries(node.whenTrue, self) || carries(node.whenFalse, self);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, self);
+    // (#7350 B3a) A constant a realm constructor holds (`Number.MAX_VALUE`) is folded to its number.
+    if (ts.isPropertyAccessExpression(node) && realmConstantRead(node, pristine) !== undefined) return false;
     switch (node.kind) {
       // Number, Boolean and (#7354 Str) string literals, and the prefix operators whose result is a number or a
       // Boolean whatever the operand (`-v`, `!v`, `++v`). Every other kind (members, calls of anything but a source
@@ -146,12 +163,30 @@ export function sourceDynamicProvenance(
         return false;
     }
   };
-  return { scriptVarHome, carries: (expression) => carries(expression) };
+  return { scriptVarHome, carries: (expression) => carries(expression), localNeedsDynamicCarrier };
+}
+
+/**
+ * (#7354 L0b) An unannotated function-level local created with a string and stored into again. The lane has no
+ * string slot (its string representation is the program's own type), so such a local lives in the carrier.
+ */
+function rewrittenStringLocal(checker: ts.TypeChecker, declaration: ts.VariableDeclaration): boolean {
+  const { name, initializer } = declaration;
+  return (
+    ts.isIdentifier(name) &&
+    initializer !== undefined &&
+    syntacticAnnotation(declaration) === undefined &&
+    !isTopLevelStatementDeclaration(declaration) &&
+    !isModuleInitVarList(declaration.parent, "with-for-in-heads") &&
+    (checker.getTypeAtLocation(initializer).flags & ts.TypeFlags.StringLike) !== 0 &&
+    preparedBindingRewritten(checker, name)
+  );
 }
 
 /**
  * The source function declaration with a body that `call` calls directly, if any. (#7354 H2) A call of a rewritten
- * declaration reads its binding, which may hold any value.
+ * declaration reads its binding, which may hold any value; (L0c) so does a call of a declaration inside a function,
+ * whose binding is the carrier's cell.
  */
 export function sourceFunctionCallee(
   checker: ts.TypeChecker,
@@ -160,6 +195,7 @@ export function sourceFunctionCallee(
   const callee = checker.getSymbolAtLocation(call.expression)?.valueDeclaration;
   return callee !== undefined &&
     ts.isFunctionDeclaration(callee) &&
+    ts.isSourceFile(callee.parent) &&
     callee.body !== undefined &&
     !preparedBindingRewritten(checker, callee.name!)
     ? callee
