@@ -8121,3 +8121,16 @@ dead-exports, import-cycles, compiler-boundaries inventory: exit 0; from-ast net
 - Follow-ups to file: (1) the realm `$Object` flags field index (`OBJECT_FLAGS_FIELD = 4`) has a third copy in
   `mixed-object-access` bodies — one named constant for the layout; (2) `dynamicClosureSignature` is asked twice for
   an accessor (from-ast's signature choice and `isFunctionObject`) — one answer per closure literal.
+
+## Index object-access occurrences by function
+
+Build one ordered occurrence index for the native object-access pass. Use it
+for the definitions and operation pairing while retaining separate semantic and
+execution views. Index accessor definitions by owner before pairing getters,
+keeping the existing occurrence order and prototype-chain cycle checks.
+
+Alternating runs on a 250-function Prepared program measured 12.50–12.77 s
+of CPU before and 10.32–10.48 s after. Each run produced byte-identical Wasm
+and executed the same result checks. The 512 MiB worker still exhausts its
+heap on the original Date.UTC length file in the local integration with the
+Math and saved-alias corrections.
