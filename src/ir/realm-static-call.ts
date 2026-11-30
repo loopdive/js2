@@ -6,8 +6,9 @@
  * is evaluated and dropped, a missing one is `undefined`; the call is one front-end helper, which the dynamic-value
  * legalization expands (`program/dynamic-object-statics.ts`).
  *
- * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned);
- * `Object` is no value on this path (a read refuses), so no program can replace `Object.defineProperty` itself.
+ * The receiver must be the unchanged global `Object` (`builtin-global-binding.ts`: lib-declared only, never assigned).
+ * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
+ * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
  * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`).
  */
@@ -35,16 +36,64 @@ import {
 
 /**
  * The catalog's native `Object` static `call` names, with its `length`, when the receiver is the unchanged global
- * `Object` (`isPristineGlobal`, `builtin-global-binding.ts`).
+ * `Object` whose writable members fold (`foldsBuiltinMember`, the member rule of `builtin-global-binding.ts`).
  */
 export function nativeObjectStaticCall(
   call: ts.CallExpression,
-  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+  foldsBuiltinMember: (identifier: ts.Identifier) => boolean,
 ): ReturnType<typeof nativeObjectStatic> {
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return undefined;
   if (callee.expression.text !== "Object" || callee.questionDotToken || call.questionDotToken) return undefined;
-  return isPristineGlobal(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
+  return foldsBuiltinMember(callee.expression) ? nativeObjectStatic(callee.name.text) : undefined;
+}
+
+/**
+ * (#7574) The `Object` identifier of `Object.prototype.toString.call(v)` (one argument, no spread): the call from-ast
+ * lowers as the object tag (`dyn.object_tag`), which reads no value of `Object`.
+ */
+export function objectTagCallReceiver(call: ts.CallExpression): ts.Identifier | undefined {
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== "call") return undefined;
+  const method = callee.expression;
+  if (!ts.isPropertyAccessExpression(method) || method.name.text !== "toString") return undefined;
+  const prototype = method.expression;
+  if (!ts.isPropertyAccessExpression(prototype) || prototype.name.text !== "prototype") return undefined;
+  const receiver = prototype.expression;
+  return ts.isIdentifier(receiver) &&
+    receiver.text === "Object" &&
+    call.arguments.length === 1 &&
+    !ts.isSpreadElement(call.arguments[0]!)
+    ? receiver
+    : undefined;
+}
+
+/**
+ * (#7350 B3a, #7574) What `receiver`, the unchanged global of a realm constructor, reads: nothing where it is the
+ * receiver of a form the front end folds (`folded`): a constant it holds (`realmConstantRead`), or in callee position,
+ * a native `Object` static's call (`nativeObjectStaticCall`) or the object tag (`objectTagCallReceiver`). Any other
+ * position (an argument, an operand, `Object.prototype` passed anywhere) is a read of the value; (#7580) where it is
+ * the object of a member access, `member` names the key (`Object.defineProperty` read as a value, `X.prototype`).
+ */
+export function realmReceiverRead(
+  receiver: ts.Identifier,
+  globals: RealmGlobals,
+): { readonly folded: boolean; readonly member?: string } {
+  const access = receiver.parent;
+  if (!ts.isPropertyAccessExpression(access) || access.expression !== receiver) return { folded: false };
+  const read = { folded: true, member: access.name.text };
+  if (realmConstantRead(access, globals.isPristineGlobal) !== undefined) return read;
+  // The member chain `receiver` heads, and the call it is the callee of.
+  let callee: ts.Expression = access;
+  while (ts.isPropertyAccessExpression(callee.parent) && callee.parent.expression === callee) callee = callee.parent;
+  const call = callee.parent;
+  const folded =
+    ts.isCallExpression(call) &&
+    call.expression === callee &&
+    (callee === access
+      ? nativeObjectStaticCall(call, globals.foldsBuiltinMember) !== undefined
+      : objectTagCallReceiver(call) === receiver);
+  return { ...read, folded };
 }
 
 /**
@@ -123,6 +172,9 @@ export function realmToNumber(value: IrValueId, operand: ts.Expression, host: Fu
   return b.emitDynToNumber(dynamicStoreOperand(value, operand, host, "conversion operand"));
 }
 
+/** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */
+export type RealmGlobals = Pick<FunctionObjectLoweringHost, "isPristineGlobal" | "foldsBuiltinMember">;
+
 /**
  * How deep an argument's object literals hold descriptor fields: a descriptor (`defineProperty`'s third argument) one
  * level, a map of descriptors (`defineProperties`' and `create`'s second) two; any other argument none.
@@ -135,13 +187,13 @@ const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> 
 };
 
 /** (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber). */
-function realmMathPlan(call: ts.CallExpression, isPristineGlobal: (identifier: ts.Identifier) => boolean) {
+function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
   const callee = call.expression;
   if (
     !ts.isPropertyAccessExpression(callee) ||
     !ts.isIdentifier(callee.expression) ||
     callee.expression.text !== "Math" ||
-    !isPristineGlobal(callee.expression) ||
+    !foldsBuiltinMember(callee.expression) ||
     call.questionDotToken ||
     callee.questionDotToken ||
     call.arguments.some(ts.isSpreadElement) ||
@@ -156,7 +208,7 @@ function realmMathPlan(call: ts.CallExpression, isPristineGlobal: (identifier: t
 
 /** Evaluate all arguments before ToNumber, including arguments after a NaN. */
 export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | undefined {
-  const plan = realmMathPlan(call, host.isPristineGlobal);
+  const plan = realmMathPlan(call, host.foldsBuiltinMember);
   if (!plan) return undefined;
   const args = call.arguments
     .map((arg) => host.lowerExpression(arg))
@@ -180,10 +232,7 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
  * argument of a pristine `Math` method call, which converts it.
  */
-export function realmBuiltinOperand(
-  node: ts.Expression,
-  isPristineGlobal: (identifier: ts.Identifier) => boolean,
-): boolean {
+export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
   let operand: ts.Expression = node;
   let depth = 0;
   for (; ts.isPropertyAssignment(operand.parent); depth++) operand = operand.parent.parent;
@@ -193,13 +242,13 @@ export function realmBuiltinOperand(
     call.arguments?.includes(operand) === true &&
     ts.isIdentifier(call.expression) &&
     realmConstructorId(call.expression.text)?.family === "error" &&
-    isPristineGlobal(call.expression)
+    globals.isPristineGlobal(call.expression)
   )
     return true;
   if (!ts.isCallExpression(call)) return false;
-  const name = nativeObjectStaticCall(call, isPristineGlobal)?.name;
+  const name = nativeObjectStaticCall(call, globals.foldsBuiltinMember)?.name;
   const index = call.arguments.indexOf(operand);
-  if (index >= 0 && realmMathPlan(call, isPristineGlobal)) return true;
+  if (index >= 0 && realmMathPlan(call, globals.foldsBuiltinMember)) return true;
   return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name][index] ?? 0);
 }
 
@@ -246,7 +295,7 @@ function identityOnlyTargetRefusal(
 /** The lowered call, or `null` when `call` is not such a static here. */
 export function tryLowerRealmStaticCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | null {
   if (!createsFunctionObjects(host)) return null;
-  const native = nativeObjectStaticCall(call, host.isPristineGlobal);
+  const native = nativeObjectStaticCall(call, host.foldsBuiltinMember);
   if (!native) return null;
   const { name, length } = native;
   const refused = call.arguments.some(ts.isSpreadElement)

@@ -5,13 +5,23 @@
  * padded with `undefined` to the catalog's length; this module writes the specification's steps that precede the
  * realm's descriptor bodies (`object-static-bodies.ts`): each argument's kind test (a TypeError for a primitive) and
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
+ * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
-import { nativeObjectStatic } from "./builtin-prototype-keys.js";
+import { nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
+import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
+import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { constantArgumentOf } from "./dynamic-member-access.js";
+import {
+  MEMBER_ACCESS_ARM,
+  article,
+  holdsFamily,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 
 const HELPER_PREFIX = "__ir_object_static:";
 /** The front end's helper symbol for `Object.<name>`. */
@@ -24,8 +34,9 @@ export function objectStaticOfHelper(symbol: string): NativeObjectStatic | undef
 /** The legalization's builders, with its ToString (`stringOf`, ToPropertyKey here). */
 export type ObjectStaticBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
-  /** (#7354 G1) A value may be an error (`holdsFamily`). */
-  readonly errors: boolean;
+  /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
+  readonly program: LegalizationProgram;
+  readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
 type Arm = (result: IrValueId) => IrInstr[];
@@ -34,9 +45,53 @@ type Arm = (result: IrValueId) => IrInstr[];
 const served = (kind: CarrierKind): boolean =>
   MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
 
-/** The legalized `Object.<name>(…args)` into the call's result. */
-export function dynamicObjectStatic(b: ObjectStaticBuilders, instr: Call, name: NativeObjectStatic): IrInstr[] {
-  const [first, second, third] = instr.args as [IrValueId, IrValueId, IrValueId | undefined];
+/**
+ * ToPropertyKey of `value`, the program's ToString, into `text`; (#7561) where the program can hold a wrapper,
+ * (#7352) an array prototype or (#7574) the root, a constant string key is that constant, so the realm's use names the one member it
+ * reaches (`pinnedMembers`).
+ */
+export function toPropertyKey(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, text: IrValueId): IrInstr[] {
+  const pins =
+    b.program.objects.wrappers.size > 0 || holdsFamily(b.program, "array") || holdsFamily(b.program, "object");
+  const known = pins ? constantArgumentOf(b.definitions, value) : undefined;
+  return known === undefined ? b.stringOf(instr, value, text) : [b.text(known, text)];
+}
+
+/**
+ * The legalized `Object.<name>(…args)` into the call's result: the static's algorithm, without a read of the static
+ * ((#7580) the kernel lets no program change one: `NativeRealmIntrinsic.fixed`).
+ */
+export const dynamicObjectStatic = (b: ObjectStaticBuilders, instr: Call, name: NativeObjectStatic): IrInstr[] =>
+  objectStatic(b, instr, name, instr.args, instr.result!);
+
+/**
+ * (#7580) Whether `callee` is the realm's `Object.<name>`, answering its algorithm over `args` (`this` is not
+ * read), each argument the call lacks `undefined`: the identity row of a call through a value.
+ */
+export function objectStaticTest(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  name: NativeObjectStatic,
+  callee: IrValueId,
+  args: readonly IrValueId[],
+): BuiltinMethodTest {
+  const missing = Array.from({ length: Math.max(0, nativeObjectStatic(name)!.length - args.length) }, () => b.fresh());
+  missing.forEach((value) => b.kinds.learn(value, ["undefined"]));
+  return identityTest(b, instr, objectStaticId(name), callee, (r) => [
+    ...missing.map((value) => b.intrinsic(instr, "js.value.undefined", [], value)),
+    ...objectStatic(b, instr, name, [...args, ...missing], r),
+  ]);
+}
+
+/** The algorithm of `Object.<name>(…args)` into `result` (`args` as long as the static's `length`). */
+function objectStatic(
+  b: ObjectStaticBuilders,
+  instr: Call,
+  name: NativeObjectStatic,
+  args: readonly IrValueId[],
+  result: IrValueId,
+): IrInstr[] {
+  const [first, second, third] = args as [IrValueId, IrValueId, IrValueId | undefined];
   const undefinedValue = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
   const throwing = (message: string, r: IrValueId) =>
     typeErrorThen({ ...b, carrier: CARRIER }, message, undefinedValue(r));
@@ -56,9 +111,12 @@ export function dynamicObjectStatic(b: ObjectStaticBuilders, instr: Call, name: 
   /** ToPropertyKey of `value`, then `then` with the key's carrier. */
   const withKey = (value: IrValueId, then: (key: IrValueId) => IrInstr[]): IrInstr[] => {
     const [text, key] = [b.fresh(), b.fresh()];
-    return [...b.stringOf(instr, value, text), carried(text, key), ...then(key)];
+    return [...toPropertyKey(b, instr, value, text), carried(text, key), ...then(key)];
   };
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
+  /** (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`). */
+  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
+    unlessUnheldOwnKey(b, instr, b.program, object, key && constantArgumentOf(b.definitions, key), then);
   const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
@@ -69,7 +127,10 @@ export function dynamicObjectStatic(b: ObjectStaticBuilders, instr: Call, name: 
   const defineAll = (object: IrValueId, properties: IrValueId, r: IrValueId, undefinedMap: "TypeError" | "none") =>
     byKind(
       properties,
-      (s) => [realmCall("js.object.descriptors-define", [object, properties]), carried(object, s)],
+      unlessUnheld(properties, undefined, (s) => [
+        realmCall("js.object.descriptors-define", [object, properties]),
+        carried(object, s),
+      ]),
       (kind, s) =>
         undefinedMap === "none" && kind === "undefined"
           ? [carried(object, s)]
@@ -81,25 +142,33 @@ export function dynamicObjectStatic(b: ObjectStaticBuilders, instr: Call, name: 
       r,
     );
   const onObject = (object: Arm) =>
-    byKind(first, object, (_kind, r) => throwing(`Object.${name} called on non-object`, r), instr.result!);
+    byKind(first, object, (_kind, r) => throwing(`Object.${name} called on non-object`, r), result);
   switch (name) {
     case "defineProperty":
       return onObject((r) =>
-        withKey(second, (key) => [realmCall("js.object.descriptor-define", [first, key, third!]), carried(first, r)]),
+        withKey(second, (key) =>
+          unlessUnheld(first, second, (s) => [
+            realmCall("js.object.descriptor-define", [first, key, third!]),
+            carried(first, s),
+          ])(r),
+        ),
       );
     case "defineProperties":
-      return onObject((r) => defineAll(first, second, r, "TypeError"));
+      return onObject(unlessUnheld(first, undefined, (r) => defineAll(first, second, r, "TypeError")));
     case "getOwnPropertyDescriptor":
       return byKind(
         first,
-        (r) => withKey(second, (key) => [realmCall("js.object.own-descriptor", [first, key], r)]),
+        (r) =>
+          withKey(second, (key) =>
+            unlessUnheld(first, second, (s) => [realmCall("js.object.own-descriptor", [first, key], s)])(r),
+          ),
         (kind, r) =>
           nullish(kind)
             ? throwing("Cannot convert undefined or null to object", r)
             : withKey(second, () =>
                 kind === "string" ? b.abort(instr, ownPropertiesOfString, r) : [undefinedValue(r)],
               ),
-        instr.result!,
+        result,
       );
     case "create":
       // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the
@@ -107,7 +176,7 @@ export function dynamicObjectStatic(b: ObjectStaticBuilders, instr: Call, name: 
       return b.kindChain(
         instr,
         first,
-        instr.result!,
+        result,
         (kind, r) => {
           const object = b.fresh();
           const create =

@@ -1,7 +1,7 @@
 // #7558 — section (6) of .husky/pre-push judges the refs being PUSHED (the
 // stdin ref list), not whatever happens to be checked out: deletes and tags
 // skip it, a pushed branch that is not HEAD or a dirty tree is refused, a
-// missing main ref fails closed, and the changed root tests run under a bound.
+// missing main ref fails closed, and a failing changed-root-test run blocks.
 //
 // Runs the real hook in a throwaway repo. A stub `pnpm` on PATH answers every
 // earlier gate with success and records its calls; the repo has no
@@ -37,13 +37,13 @@ describe("#7558 pre-push section (6) reads the pushed refs", () => {
   let head: string;
   let other: string;
 
-  const push = (refs: string[]) => {
+  const push = (refs: string[], extra: Record<string, string> = {}) => {
     try {
       const out = execFileSync("/bin/sh", [".husky/pre-push", "origin", "https://github.com/loopdive/js2"], {
         cwd: repo,
         input: refs.join("\n") + "\n",
         encoding: "utf8",
-        env: childEnv({ PATH: path }),
+        env: childEnv({ PATH: path, ...extra }),
         stdio: ["pipe", "pipe", "pipe"],
       });
       return { status: 0, output: out };
@@ -61,7 +61,10 @@ describe("#7558 pre-push section (6) reads the pushed refs", () => {
     mkdirSync(join(repo, ".husky"), { recursive: true });
     mkdirSync(join(repo, "scripts", "hooks"), { recursive: true });
     mkdirSync(bin);
-    writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "$*" >> "${calls}"\nexit 0\n`);
+    writeFileSync(
+      join(bin, "pnpm"),
+      `#!/bin/sh\necho "$*" >> "${calls}"\ncase "$*" in *test:changed-root*) exit "\${ROOTS_RC:-0}" ;; esac\nexit 0\n`,
+    );
     chmodSync(join(bin, "pnpm"), 0o755);
     path = `${bin}:${process.env.PATH}`;
 
@@ -86,12 +89,19 @@ describe("#7558 pre-push section (6) reads the pushed refs", () => {
 
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("runs the bounded changed-root tests for a push of HEAD", () => {
+  it("runs the changed-root tests for a push of HEAD", () => {
     writeFileSync(calls, "");
     const r = push([`refs/heads/work ${head} refs/heads/work ${NULL_OID}`]);
     expect(r.output).toContain("Pre-push: changed root test files OK.");
     expect(r.status).toBe(0);
     expect(ranRootTests()).toBe(true);
+  });
+
+  it("(#7669) blocks the push when the changed-root tests fail or run out of time", () => {
+    const r = push([`refs/heads/work ${head} refs/heads/work ${NULL_OID}`], { ROOTS_RC: "1" });
+    expect(r.status).toBe(1);
+    expect(r.output).toContain("PRE-PUSH BLOCKED: the changed root test files did not all pass in time");
+    expect(r.output).not.toContain("Pre-push: changed root test files OK.");
   });
 
   // `git push origin HEAD:x` passes the local ref as `HEAD`, `<sha>:refs/heads/x`

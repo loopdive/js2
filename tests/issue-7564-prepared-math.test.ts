@@ -2,9 +2,10 @@
 //
 // #7564 — `Math.*` calls on the Prepared path. The members the backend emits in place (abs, floor, ceil, sqrt, trunc,
 // fround, max, min, clz32, imul) compile and agree with node, -0 and NaN included; their arguments are evaluated, then
-// converted in order (ToNumber), as node does. The self-hosted members (pow, `**`, exp, log, the trigonometric ones,
-// round, …), Math.random, other arities, the constants and `Math` as a value stay refused: the self-hosted bodies differ
-// from node's results, and the rest has no Prepared lowering yet.
+// converted in order (ToNumber), as node does. `Math.pow` and `**` are the library's pow (#7665), which agrees with
+// node. The members still on a legacy formula (the trigonometric ones, …), Math.random, other arities, the constants
+// and `Math` as a value stay refused: the legacy bodies differ from node's results, and the rest has no Prepared
+// lowering yet. (#7666 admits the library members that agree with node: tests/issue-7666-math-prepared.test.ts.)
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
@@ -81,6 +82,15 @@ var bad = { valueOf: function () { throw 7; } };
 var seen = { valueOf: function () { out = out + "s"; return 1; } };
 try { Math.max(bad, seen); } catch (e) { out = out + "caught" + e; }`,
   ],
+  [
+    "Math.pow and ** (ES5 15.8.2.13 special values included)",
+    `${ADD}
+var x = 2;
+add(Math.pow(2, 10)); add(x ** 10); add(Math.pow(2, 32) - 1);
+x = 9; add(x ** 0.5); x = 2; add(x ** 0.5); x **= 2; add(x); x **= -0.5; add(x);
+add(Math.pow(2, 0 / 0)); add(Math.pow(0 / 0, 0)); add(Math.pow(-1 / 0, 3)); add(Math.pow(-0, -3)); add(Math.pow(-0, 3));
+add(Math.pow(1, 1 / 0)); add(Math.pow(-8, 1 / 3));`,
+  ],
 ];
 
 describe("#7564 — Math calls on the Prepared path agree with node", () => {
@@ -90,10 +100,8 @@ describe("#7564 — Math calls on the Prepared path agree with node", () => {
 
 describe("#7564 — Math members without a node-exact Prepared lowering refuse", () => {
   it.each([
-    ["Math.pow (self-hosted, differs from node)", "var r = Math.pow(2, 10);"],
-    ["** (the same math.pow intrinsic)", "var a = 2; var r = a ** 10;"],
-    ["Math.exp", "var r = Math.exp(1);"],
-    ["Math.round", "var r = Math.round(1.5);"],
+    ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
+    ["Math.atan2 (a legacy formula)", "var r = Math.atan2(1, 2);"],
     ["Math.random", "var r = Math.random();"],
     ["a constant", "var r = Math.PI;"],
     ["Math as a value", "var m = Math; var r = m.abs(-1);"],

@@ -2,6 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
+import { STRING_TRIM_METHOD } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "./ast-lowering-plans.js";
@@ -19,6 +20,7 @@ import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { realmIntrinsicRead } from "./identifier-read.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { realmIntrinsicHelper } from "./program/dynamic-realm-calls.js";
+import { realmHoldsStatic } from "./program/builtin-prototype-keys.js";
 
 /** Source-owned plan values shared by top-level and lifted lowering contexts. */
 export interface FunctionValueLoweringPlans {
@@ -52,6 +54,8 @@ export interface FunctionObjectLoweringHost {
   readonly createsFunctionObjects: () => boolean;
   /** (#7354 O1) The identifier reads the unchanged global built-in of its name (`builtin-global-binding.ts`). */
   readonly isPristineGlobal: (identifier: ts.Identifier) => boolean;
+  /** (#7350) The member rule (`foldsBuiltinMember`): a fold of `X.k`, the identifier being `X`, reads the built-in. */
+  readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
   readonly requireOwner: (ownerUnitId: IrUnitId) => void;
   readonly lowerExpression: (source: ts.Expression) => IrValueId;
   readonly boxConcrete: (value: IrValueId, type: IrType, source: ts.Expression) => IrValueId | null;
@@ -135,6 +139,19 @@ function isConstructorFunction(fn: ts.FunctionLikeDeclaration): boolean {
   );
 }
 
+/** SetFunctionName's name of a source function; a computed key the compiler cannot evaluate refuses by name. */
+function ownFunctionName(fn: Parameters<typeof emitFunctionObjectInit>[2]): string {
+  const key =
+    ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
+  if (key === undefined)
+    throw new IrUnsupportedError(
+      "type-resolution-unsupported",
+      "build",
+      "the name of a function under a computed key needs the key's value",
+    );
+  return (ts.isGetAccessor(fn) ? "get " : ts.isSetAccessor(fn) ? "set " : "") + key;
+}
+
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
@@ -150,25 +167,20 @@ function isConstructorFunction(fn: ts.FunctionLikeDeclaration): boolean {
  * Function.prototype's %ThrowTypeError% accessor. The strictness is the program's (`closureCodeStrictness`); where
  * it has no answer for such a function the function refuses by name, since a guess would answer a sloppy function's
  * `caller` with the accessor's TypeError.
+ *
+ * (#7487) `name`, when given, is the name SetFunctionName gives instead of the function's own: a dynamic function's
+ * is `"anonymous"`.
  */
 export function emitFunctionObjectInit(
   builder: IrFunctionBuilder,
   closure: IrValueId,
   fn: ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction | ts.MethodDeclaration | ts.AccessorDeclaration,
   resolver: Pick<IrFromAstResolver, "closureCodeStrictness"> | undefined,
+  name: string = ownFunctionName(fn),
 ): void {
   const type = builder.typeOf(closure);
   // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
-  const key =
-    ts.isMethodDeclaration(fn) || ts.isAccessor(fn) ? propertyKeyFunctionName(fn.name) : functionInstanceName(fn);
-  if (key === undefined)
-    throw new IrUnsupportedError(
-      "type-resolution-unsupported",
-      "build",
-      "the name of a function under a computed key needs the key's value",
-    );
-  const name = (ts.isGetAccessor(fn) ? "get " : ts.isSetAccessor(fn) ? "set " : "") + key;
   const isConstructor = isConstructorFunction(fn);
   const ownsCaller = isConstructor && !functionCodeStrict(fn, resolver);
   builder.emitCall(
@@ -189,9 +201,46 @@ export function emitFunctionObjectInit(
  * with native strings (`source-dynamic-contracts.ts`). There every closure literal that can become a value is created
  * as a function object (`emitFunctionObjectInit`) and may be stored as a member.
  */
-export function createsFunctionObjects(resolver: { createsFunctionObjects?(): boolean } | undefined): boolean {
+export function createsFunctionObjects(resolver: LaneResolver): boolean {
   return resolver?.createsFunctionObjects?.() === true;
 }
+
+/** The resolver (or host) answer both predicates read. */
+export type LaneResolver = { createsFunctionObjects?(): boolean } | undefined;
+
+/**
+ * (#7354 L0a, L0b) Whether the program is lowered on the Prepared dynamic-value lane, where the front end puts what it
+ * cannot type into the carrier and its legalization implements JavaScript's conversions. That lane is exactly where
+ * closures are function objects (one resolver answer, above); this name is for the sites that ask about the lane.
+ */
+export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
+  return createsFunctionObjects(resolver);
+}
+
+/** A primitive method call that reads the mutable String.prototype.trim through the realm. */
+export function primitiveTrimCall(access: ts.PropertyAccessExpression, checker: ts.TypeChecker | undefined): boolean {
+  if (access.name.text !== STRING_TRIM_METHOD || !checker) return false;
+  const flags = checker.getTypeAtLocation(access.expression).flags;
+  return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
+}
+
+/** The dynamic call protocol evaluates the receiver, reads its current property, then evaluates the arguments. */
+export function usesCarrierMethodCall(
+  access: ts.PropertyAccessExpression,
+  cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
+  dynamicReceiver = false,
+): boolean {
+  return createsFunctionObjects(cx.resolver) && (dynamicReceiver || primitiveTrimCall(access, cx.checker));
+}
+
+/**
+ * (#7352) Whether the realm holds the static `path` (`"Array.isArray"`) as a function value: only where closures are
+ * function objects, the lane whose program has a realm (`staticPredicatePlan`'s `realmHolds`).
+ */
+export const realmStatics =
+  (resolver: { createsFunctionObjects?(): boolean } | undefined) =>
+  (path: string): boolean =>
+    createsFunctionObjects(resolver) && realmHoldsStatic(path);
 
 /**
  * (#7354 O2) Whether the closure literal `fn` is created as a function object: where closures are, every one except an

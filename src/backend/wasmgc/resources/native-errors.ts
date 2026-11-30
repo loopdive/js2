@@ -13,12 +13,14 @@ import {
   type NativeStringLiteralReservations,
 } from "./native-string-literals.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
-import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_ERROR_CONSTRUCTORS, NATIVE_ERROR_TAGS } from "../../../runtime/contracts/native-realm-catalog.js";
 
 export interface NativeErrorDependencies {
   readonly strings: NativeStringLiteralReservations;
-  /** Supplied from the existing tag authority; no second builtin catalog. */
+  /** Supplied from the tag authority (`NATIVE_ERROR_TAGS`); no second builtin catalog. */
   readonly typeErrorTag: number;
+  /** (#7350 B3e) The same, for the RangeError, exactly where the requirements name it. */
+  readonly rangeErrorTag?: number;
   /**
    * (#7354 G1) Where the realm holds the Error family, its error creation `(message, selector)`: every realm TypeError
    * is then an ordinary object of %TypeError.prototype%, the one representation a program that can read an error has.
@@ -29,9 +31,18 @@ export interface NativeErrorDependencies {
 export interface NativeErrorReservations {
   readonly type: TypeReservation;
   readonly newTypeError: FunctionReservation;
+  readonly newRangeError?: FunctionReservation;
 }
 export interface NativeErrorRequirements {
   readonly key: string;
+  /** (#7350 B3e) The program raises a RangeError (`js.object.create-range-error`): only then is it reserved. */
+  readonly rangeError?: true;
+}
+type ErrorName = keyof typeof NATIVE_ERROR_TAGS;
+/** One error the pack builds: its name and its constructor's reservation. */
+interface BuiltError {
+  readonly name: ErrorName;
+  readonly token: FunctionReservation;
 }
 const owners = new WeakMap<
   NativeErrorReservations,
@@ -41,6 +52,7 @@ const owners = new WeakMap<
     key: string;
     sourceDependencies: NativeErrorDependencies;
     dependencies: NativeErrorDependencies;
+    errors: readonly BuiltError[];
     filled: boolean;
   }
 >();
@@ -51,23 +63,41 @@ export function reserveNativeErrorResources(
   dependencies: NativeErrorDependencies,
 ): NativeErrorReservations {
   if (!requirements.key || tx.state !== "reserving") throw new Error("native errors: invalid reservation phase/key");
-  // ABI invariant, not a replacement catalog. The parent supplies the canonical value.
-  if (dependencies.typeErrorTag !== -11) throw new Error("native errors: incorrect TypeError tag");
-  requireNativeStringLiteral(tx, dependencies.strings, "TypeError");
-  tx.assertReservationKeysAvailable([`${requirements.key}:type`, `${requirements.key}:new-TypeError`]);
+  const tags = { TypeError: dependencies.typeErrorTag, RangeError: dependencies.rangeErrorTag };
+  const names: readonly ErrorName[] = requirements.rangeError ? ["TypeError", "RangeError"] : ["TypeError"];
+  for (const name of names) {
+    // ABI invariant, not a replacement catalog. The parent supplies the canonical value.
+    if (tags[name] !== NATIVE_ERROR_TAGS[name]) throw new Error(`native errors: incorrect ${name} tag`);
+    requireNativeStringLiteral(tx, dependencies.strings, name);
+  }
+  tx.assertReservationKeysAvailable([
+    `${requirements.key}:type`,
+    ...names.map((name) => `${requirements.key}:new-${name}`),
+  ]);
   const type = tx.reserveType(`${requirements.key}:type`, createErrorStructType());
   tx.internFunctionType([{ kind: "externref" }], [{ kind: "externref" }], "__new_TypeError_type");
-  const newTypeError = tx.reserveFunction(`${requirements.key}:new-TypeError`, "__new_TypeError", {
-    params: [{ kind: "externref" }],
-    results: [{ kind: "externref" }],
+  const reserveNew = (name: ErrorName): BuiltError => ({
+    name,
+    token: tx.reserveFunction(`${requirements.key}:new-${name}`, `__new_${name}`, {
+      params: [{ kind: "externref" }],
+      results: [{ kind: "externref" }],
+    }),
   });
-  const pack = Object.freeze({ type, newTypeError });
+  const typeError = reserveNew("TypeError");
+  const rangeError = requirements.rangeError ? reserveNew("RangeError") : undefined;
+  const errors = rangeError ? [typeError, rangeError] : [typeError];
+  const pack = Object.freeze({
+    type,
+    newTypeError: typeError.token,
+    ...(rangeError && { newRangeError: rangeError.token }),
+  });
   owners.set(pack, {
     tx,
     requirements,
     key: requirements.key,
     sourceDependencies: dependencies,
     dependencies: Object.freeze({ ...dependencies }),
+    errors: Object.freeze(errors),
     filled: false,
   });
   return pack;
@@ -88,15 +118,16 @@ export function requireNativeErrorReservations(
     owner.sourceDependencies !== expectedDependencies ||
     owner.dependencies.strings !== expectedDependencies.strings ||
     owner.dependencies.typeErrorTag !== expectedDependencies.typeErrorTag ||
+    owner.dependencies.rangeErrorTag !== expectedDependencies.rangeErrorTag ||
     owner.dependencies.create !== expectedDependencies.create
   )
     throw new Error("native errors: substituted or stale producer inputs");
-  requireNativeStringLiteral(tx, expectedDependencies.strings, "TypeError");
+  for (const error of owner.errors) requireNativeStringLiteral(tx, expectedDependencies.strings, error.name);
   if (tx.state === "reserving") tx.assertTypeReservation(pack.type);
   else {
     if (tx.physicalIndex(pack.type) !== pack.type.typeIndex)
       throw new Error("native errors: stale error layout coordinate");
-    tx.physicalIndex(pack.newTypeError);
+    for (const error of owner.errors) tx.physicalIndex(error.token);
   }
   if (preparedIrDataMismatch(pack.type.object, createErrorStructType()) !== undefined)
     throw new Error("native errors: altered error layout");
@@ -110,8 +141,9 @@ export function requireCompletedNativeErrors(
   expectedDependencies: NativeErrorDependencies,
 ): NativeErrorReservations {
   requireNativeErrorReservations(tx, pack, expectedRequirements, expectedDependencies);
-  if (!owners.get(pack)!.filled) throw new Error("native errors: incomplete producer; missing canonical fill");
-  tx.assertCompletedReservation(pack.newTypeError);
+  const owner = owners.get(pack)!;
+  if (!owner.filled) throw new Error("native errors: incomplete producer; missing canonical fill");
+  for (const error of owner.errors) tx.assertCompletedReservation(error.token);
   requireCompletedNativeStringLiterals(tx, expectedDependencies.strings);
   return pack;
 }
@@ -122,24 +154,26 @@ export function fillNativeErrorResources(tx: PhysicalModuleReservations, pack: N
   requireNativeErrorReservations(tx, pack, owner.requirements, owner.sourceDependencies);
   if (owner.filled) throw new Error("native errors: duplicate fill");
   tx.physicalIndex(pack.type);
-  const name = requireNativeStringLiteral(tx, owner.dependencies.strings, "TypeError");
   const { create } = owner.dependencies;
-  tx.fillFunction(pack.newTypeError, {
-    locals: [],
-    body: create
-      ? [
-          { op: "local.get", index: 0 },
-          { op: "i32.const", value: NATIVE_ERROR_CONSTRUCTORS.indexOf("TypeError") },
-          { op: "call", funcIdx: create.handle },
-        ]
-      : buildErrorConstructorBody(
-          pack.type.typeIndex,
-          owner.dependencies.typeErrorTag,
-          1,
-          name.kind === "global"
-            ? { kind: "global", index: tx.physicalIndex(name.global), representation: "gc" }
-            : { kind: "callable", handle: name.function.handle, representation: "gc" },
-        ),
-  });
+  for (const error of owner.errors) {
+    const name = requireNativeStringLiteral(tx, owner.dependencies.strings, error.name);
+    tx.fillFunction(error.token, {
+      locals: [],
+      body: create
+        ? [
+            { op: "local.get", index: 0 },
+            { op: "i32.const", value: NATIVE_ERROR_CONSTRUCTORS.indexOf(error.name) },
+            { op: "call", funcIdx: create.handle },
+          ]
+        : buildErrorConstructorBody(
+            pack.type.typeIndex,
+            NATIVE_ERROR_TAGS[error.name],
+            1,
+            name.kind === "global"
+              ? { kind: "global", index: tx.physicalIndex(name.global), representation: "gc" }
+              : { kind: "callable", handle: name.function.handle, representation: "gc" },
+          ),
+    });
+  }
   owner.filled = true;
 }

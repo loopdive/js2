@@ -25,7 +25,7 @@ import {
 import { emitBinary } from "../src/emit/binary.js";
 import { compile } from "../src/index.js";
 import { irSupportFuncRef } from "../src/ir/callable-bindings.js";
-import { SELF_HOSTED_MATH } from "../src/stdlib/math.js";
+import { MATH_LIBRARY } from "../src/stdlib/math/index.js";
 
 // Register the expression/statement delegates used by generateModule.
 import "../src/codegen/expressions.js";
@@ -90,7 +90,7 @@ function bindingOrdinal(id: string): number {
 }
 
 describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
-  it("leaves no compiler-support callable on the positional fallback across the five host entries", () => {
+  it("leaves no C35 family function on the positional fallback across the five host entries", () => {
     // Deliberately NOT an absolute-count census. Every C30–C33 slice pinned its
     // own five-entry denominators and every one of those numbers has since
     // drifted, so those suites now report that the playground corpus changed
@@ -99,14 +99,22 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
     // denominators live in the issue file, where a stale number is a stale note
     // rather than a red gate.
     let definedFunctions = 0;
-    let genericRows = 0;
     const familyRows = new Map<string, number>();
 
     for (const entry of SINGLE_HOST_ENTRIES) {
       const result = compileEntry(entry);
       definedFunctions += result.module.functions.length;
       const entries = abiEntries(result);
-      genericRows += callableRowsForRole(entries, RETAINED_MODULE_FUNCTION_ROLE).length;
+      // The fallback is not empty: every module carries the native core, whose
+      // helpers have no role yet. What C35 owns is that none of ITS families is
+      // among them.
+      for (const row of callableRowsForRole(entries, RETAINED_MODULE_FUNCTION_ROLE)) {
+        for (const [role, shape] of Object.entries(FAMILY_NAME_SHAPE)) {
+          expect(shape(row.displayName ?? ""), `${row.displayName} of ${role} fell to the positional fallback`).toBe(
+            false,
+          );
+        }
+      }
       for (const [role, shape] of Object.entries(FAMILY_NAME_SHAPE)) {
         const rows = callableRowsForRole(entries, role);
         familyRows.set(role, (familyRows.get(role) ?? 0) + rows.length);
@@ -125,9 +133,6 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
     for (const role of Object.keys(FAMILY_NAME_SHAPE)) {
       expect(familyRows.get(role) ?? 0, `${role} has no rows`).toBeGreaterThan(0);
     }
-    // The positional `retained-module-function` fallback is now EMPTY on this
-    // corpus — the C30–C35 sequence's terminal state.
-    expect(genericRows).toBe(0);
   });
 
   it("reserves four distinct callable role ordinals", () => {
@@ -218,8 +223,8 @@ describe("#3520 C35 compiler-support callable Program ABI ownership", () => {
   });
 
   it("keys stdlib Math helpers by a closed constant table, not by what a module emits", () => {
-    // Closed: every self-hosted builtin the emitter can produce is on it.
-    for (const builtin of SELF_HOSTED_MATH.values()) {
+    // Closed: every library function the emitter can produce is on it.
+    for (const builtin of MATH_LIBRARY) {
       expect(STDLIB_MATH_ABI_NAMES, builtin.name).toContain(builtin.name);
     }
     for (const name of ["Math_random", "Math_atan", "Math_atan2", "Math_pow", "__math_reduce_trig"]) {
