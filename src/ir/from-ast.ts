@@ -214,8 +214,8 @@ import { emitNumberRemainder } from "./remainder-fast-path.js";
 import { lowerModuleInitStatements, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { someReturnedValue } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
-import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
-import { annexBApplies, blockFunctionScope, hoistedBodyNames, sharesCell } from "./function-hoisting.js";
+import { enclosingFunctionBody } from "./function-declaration-values.js";
+import * as hoisting from "./function-hoisting.js";
 import * as annexB from "./annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -2327,20 +2327,14 @@ function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): v
  * wins. Answers the declarations, whose statements need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const declarations = body.statements.filter(
-    (s): s is ts.FunctionDeclaration =>
-      isFunctionLocalDeclaration(s) && cx.resolver?.dynamicClosureSignature?.(s) !== undefined,
-  );
-  const parameters = new Set(
-    (body.parent as ts.FunctionLikeDeclaration).parameters.flatMap((p) => [...collectPatternBindingNames(p.name)]),
-  );
+  const { declarations, parameters } = hoisting.functionEntry(body, cx.resolver);
   if (declarations.some((d) => parameters.has(d.name!.text)))
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: function declaration shares a parameter's name in ${cx.funcName}`,
     );
   const names = new Map([
-    ...hoistedBodyNames(body, cx.checker!),
+    ...hoisting.hoistedBodyNames(body, cx.checker!),
     ...declarations.map((d) => [d.name!.text, "cell"] as const),
   ]);
   for (const [name, storage] of names) {
@@ -2349,9 +2343,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
   for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
-    if (sharesCell(parameter, cx.checker!)) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
+    if (hoisting.sharesCell(parameter, cx.checker!)) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
   assignFunctionValues(declarations, cx);
-  return new Set(declarations);
+  return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
 }
 
 /**
@@ -2373,10 +2367,10 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
       demoteToLegacy("body-shape-rejected", `ir/from-ast: block function ${name} is not hoisted in ${cx.funcName}`);
     const outer = cx.scope.get(name);
     // A sloppy block may repeat a function (B.3.3.4): the name is bound once.
-    const scope = blockFunctionScope(declaration);
+    const scope = hoisting.blockFunctionScope(declaration);
     if (outer?.kind === "local" && outer.blockFunction?.scope === scope) continue;
     let varBinding: HoistedVarBinding | undefined;
-    if (annexBApplies(declaration)) {
+    if (hoisting.annexBApplies(declaration)) {
       if ((outer?.kind !== "local" && outer?.kind !== "slot") || outer.bodyVar !== body)
         demoteToLegacy("body-shape-rejected", `ir/from-ast: the var binding of block function ${name} is shadowed`);
       varBinding = outer;
@@ -2413,7 +2407,7 @@ function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], c
  */
 function lowerBlockFunctionEvaluation(declaration: ts.FunctionDeclaration, cx: LowerCtx): void {
   const binding = cx.scope.get(declaration.name!.text);
-  if (binding?.kind !== "local" || binding.blockFunction?.scope !== blockFunctionScope(declaration))
+  if (binding?.kind !== "local" || binding.blockFunction?.scope !== hoisting.blockFunctionScope(declaration))
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: unsupported body statement FunctionDeclaration in ${cx.funcName}`,
@@ -4258,7 +4252,7 @@ function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
   // (#7354 L0c) A `let` a closure shares gets its cell where it is bound: per iteration in a loop body.
   if (stmt.declarationList.flags & ts.NodeFlags.Let && functionObjects.onPreparedDynamicLane(cx.resolver))
     for (const d of stmt.declarationList.declarations)
-      if (sharesCell(d, cx.checker!)) bindCapturedLocal((d.name as ts.Identifier).text, cx);
+      if (hoisting.sharesCell(d, cx.checker!)) bindCapturedLocal((d.name as ts.Identifier).text, cx);
 }
 
 // ---------------------------------------------------------------------------
@@ -7228,6 +7222,8 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
       `ir/from-ast: optional element access (a?.[i]) not in IR scope (${cx.funcName})`,
     );
   }
+  const length = argumentsLengthRead(expr, cx.argumentsLength?.value, cx.funcName);
+  if (length !== undefined) return length;
   const arg = expr.argumentExpression;
   const isStringLitKey = ts.isStringLiteral(arg) || arg.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral;
   // Lower the receiver first so we can dispatch by its IrType.

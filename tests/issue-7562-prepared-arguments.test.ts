@@ -35,6 +35,27 @@ describe("#7562 — arguments.length", () => {
         " return '' + q(1); } return ''; } var g = p; var out = g(1, 2);",
     ],
     [
+      "a `var arguments` without initializer",
+      "function f(a) { var arguments; return arguments.length; } var g = f; var out = String(g(1, 2));",
+    ],
+    [
+      "a `var arguments` read before it",
+      "function f() { return arguments.length; var arguments; } var g = f; var out = String(g(1, 2));",
+    ],
+    [
+      "a function expression's `var arguments`",
+      "var g = function (a) { var arguments; return arguments.length; }; var out = String(g(1, 2));",
+    ],
+    [
+      "literal bracket length through direct and indirect calls",
+      "function f(a) { return arguments['length']; } var g = f; var out = '' + f(1, 2, 3) + g();",
+    ],
+    [
+      "an unused arguments initializer still runs before a nested reader",
+      "var seen = 0; function f() { var arguments = ++seen; return (function () { return arguments.length; })(3, 4); }" +
+        " var out = String(f()) + ',' + seen;",
+    ],
+    [
       "direct calls with fewer and equal arguments, strict and sloppy",
       "function f(a, b) { return arguments.length; } function s(a, b) { 'use strict'; return arguments.length; }" +
         " var keep = f; var out = '' + f() + f(1) + f(1, 2) + s(1) + s(1, 2);",
@@ -81,12 +102,6 @@ describe("#7562 — arguments.length", () => {
     ["an arrow's inherited arguments", "function f(a) { return (() => arguments.length)(); } var g = f; g(1, 2);"],
     ["typeof arguments", "function f(a) { return typeof arguments; } var g = f; g(1);"],
     ["an indexed read", "function f(a, b) { return arguments[0]; } var g = f; g(1, 2);"],
-    // A `var arguments` starts as the arguments object (§10.2.11 step 27), which is not a block-local `undefined`.
-    [
-      "a `var arguments` without initializer",
-      "function f(a) { var arguments; return arguments.length; } var g = f; g(1);",
-    ],
-    ["a `var arguments` read before it", "function f() { return arguments.length; var arguments; } var g = f; g(1);"],
     [
       "a `var arguments` then assigned",
       "function f(a) { var arguments; arguments = 5; return arguments; } var g = f; g();",
@@ -98,10 +113,6 @@ describe("#7562 — arguments.length", () => {
     [
       "a for-head `var arguments`",
       "function f(a) { for (var arguments in { x: 1 }) {} return arguments; } var g = f; g(1);",
-    ],
-    [
-      "a function expression's `var arguments`",
-      "var g = function (a) { var arguments; return arguments.length; }; g(1, 2);",
     ],
     // A non-arrow function's own `arguments` hides every outer binding of that name.
     [
@@ -145,6 +156,9 @@ describe("#7562 — arguments.length", () => {
   };
 
   it.each([
+    ["a binding default", "function f(o) { var { n = arguments.length } = o; return n; }", "length"],
+    ["a bracket length assignment", "function f() { arguments['length'] = 1; }", "other"],
+    ["an evaluated key", "function f(k) { return arguments[k]; }", "other"],
     ["an array literal", "function f() { return [arguments.length]; }", "length"],
     ["an object literal", "function f() { return { n: arguments.length }; }", "length"],
     ["an array literal on an assignment's right", "function f() { var x; x = [arguments.length]; }", "length"],
