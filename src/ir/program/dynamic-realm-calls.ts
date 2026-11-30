@@ -8,8 +8,13 @@ import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
-import { realmConstructorById, type RealmConstructor } from "./builtin-prototype-keys.js";
+import {
+  realmConstructorById,
+  SLOPPY_FUNCTION_OWN_CALLER_KEY,
+  type RealmConstructor,
+} from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
+import { carried } from "./dynamic-value-types.js";
 
 /** The call of the realm's `feature` on `args`, its result (if the contract has one) into `result`. */
 export function realmCall(
@@ -54,6 +59,17 @@ export function realmConstructorOf(
   return id === undefined ? undefined : realmConstructorById(id);
 }
 
+/**
+ * (#7579) The front end's helper symbol for an array literal: its operands are the literal's length (an f64), then each
+ * present element's index key (a string) and value, in source order. The legalization writes it as the realm's array.
+ */
+export const ARRAY_LITERAL_HELPER = "__ir_array_literal";
+/** Whether `instr` is the front end's array literal call. */
+export const isArrayLiteralCall = (instr: IrInstr | undefined): boolean =>
+  instr?.kind === "call" &&
+  instr.target.binding.kind === "runtime" &&
+  instr.target.binding.symbol === ARRAY_LITERAL_HELPER;
+
 /** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
 export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
 /** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
@@ -79,19 +95,29 @@ export interface RealmErrorBuilders {
 type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error";
 
 /**
- * The error `contract` builds, with `message`, as statements that do not complete: the one place the legalization
- * raises one. It is the realm's error, thrown under the program's one exception tag: a source `catch` catches it, and
- * (#7354 M2) a catch that reads it reads the error kind of the dynamic value (`dynamic-value-kinds.ts`).
+ * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
+ * place the legalization raises one. It is the realm's error, thrown under the program's one exception tag: a source
+ * `catch` catches it, and (#7354 M2) a catch that reads it reads the error kind of the dynamic value
+ * (`dynamic-value-kinds.ts`).
  */
-function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
-  const [text, carried, error] = [b.fresh(), b.fresh(), b.fresh()];
+function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text: IrValueId): IrInstr[] {
+  const [carried, error] = [b.fresh(), b.fresh()];
   return [
-    b.text(message, text),
     { kind: "coerce.to_externref", value: text, result: carried, resultType: b.carrier },
     realmCall(contract, [carried], error),
     { kind: "throw", value: error, result: null, resultType: null },
   ];
 }
+
+/** {@link realmErrorOf} with the constant `message`. */
+function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
+  const text = b.fresh();
+  return [b.text(message, text), ...realmErrorOf(b, contract, text)];
+}
+
+/** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
+export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
+  realmErrorOf(b, "js.object.create-type-error", text);
 
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
 export function realmErrorThen(
@@ -110,3 +136,22 @@ export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
   realmErrorThen(b, "js.object.create-type-error", message, answer);
+
+/** A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. */
+export function accessFunctionArguments(
+  b: RealmErrorBuilders & Pick<ChainBuilders, "branch" | "selectorCall">,
+  recv: IrValueId,
+  name: string,
+  result: IrValueId,
+  ordinary: (result: IrValueId) => IrInstr[],
+  abort: (reason: string, result: IrValueId) => IrInstr[],
+): IrInstr[] {
+  if (name !== "arguments") return ordinary(result);
+  const [text, key, owns] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    b.text(SLOPPY_FUNCTION_OWN_CALLER_KEY, text),
+    carried(text, key),
+    ...b.selectorCall("js.object.has-own", [recv, key], 0, owns),
+    b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, b.carrier),
+  ];
+}

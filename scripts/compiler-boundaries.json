@@ -17710,6 +17710,14 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/prepared-array-literal.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7579",
+      "nextBoundary": "Source lowering of an array literal on the Prepared path through the function-object host; moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/program/dynamic-object-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -17721,6 +17729,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/realm-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/date-time-clip.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
