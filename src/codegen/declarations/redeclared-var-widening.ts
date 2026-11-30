@@ -62,7 +62,7 @@
  * hoisted `undefined`, which every slot already has to represent).
  */
 import { HETEROGENEOUS_PRIMITIVE_SLOT_TAGS } from "../../ir/heterogeneous-module-bindings.js";
-import { TsCheckerOracle, type JsTag, type TypeOracle } from "../../checker/oracle.js";
+import { checkerOracleOf, type JsTag, type TypeOracle } from "../../checker/oracle.js";
 import { ts } from "../../ts-api.js";
 import type { ValType } from "../../ir/types.js";
 import type { CodegenContext } from "../context/types.js";
@@ -70,17 +70,11 @@ import type { CodegenContext } from "../context/types.js";
 type RedeclarationOracle = Pick<TypeOracle, "staticJsTypeOf">;
 type RedeclarationQuerySource = ts.TypeChecker | RedeclarationOracle;
 
-const checkerOracles = new WeakMap<ts.TypeChecker, RedeclarationOracle>();
 const analysisCache = new WeakMap<object, WeakMap<ts.SourceFile, ReadonlySet<string>>>();
 
 function queryOracle(source: RedeclarationQuerySource): RedeclarationOracle {
   if ("staticJsTypeOf" in source) return source;
-  let oracle = checkerOracles.get(source);
-  if (!oracle) {
-    oracle = new TsCheckerOracle(source);
-    checkerOracles.set(source, oracle);
-  }
-  return oracle;
+  return checkerOracleOf(source);
 }
 
 /** True when `node` is hoisted to module scope — i.e. no function-like ancestor. */
