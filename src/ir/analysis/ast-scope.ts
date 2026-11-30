@@ -359,6 +359,11 @@ export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObj
   return use;
 }
 
+/** A Prepared function expression that consumes its caller's actual argument count at entry. */
+export function readsOwnArgumentsLength(fn: ts.SignatureDeclaration): boolean {
+  return ts.isFunctionExpression(fn) && ownArgumentsObjectUse(fn) === "length";
+}
+
 /** Whether `identifier` names a binding: a reference or a declared name, not a property name or a label. */
 function namesBinding(identifier: ts.Identifier): boolean {
   const parent = identifier.parent;

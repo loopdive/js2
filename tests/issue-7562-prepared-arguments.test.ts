@@ -22,6 +22,19 @@ describe("#7562 — arguments.length", () => {
         " + g(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20);",
     ],
     [
+      "a nested function expression's own arguments",
+      "function f(a) { return (function () { return arguments.length; })(1, 2, 3); } var g = f; var out = String(f(1));",
+    ],
+    [
+      "a function expression inside a function with a parameter `arguments`",
+      "function p(arguments) { var q = function (b) { return arguments.length; }; return '' + q(1); } var g = p; var out = g(5, 6);",
+    ],
+    [
+      "a function expression inside a block with `let arguments`",
+      "function p(a) { if (a) { let arguments = 'abcde'; var q = function (b) { return arguments.length; };" +
+        " return '' + q(1); } return ''; } var g = p; var out = g(1, 2);",
+    ],
+    [
       "direct calls with fewer and equal arguments, strict and sloppy",
       "function f(a, b) { return arguments.length; } function s(a, b) { 'use strict'; return arguments.length; }" +
         " var keep = f; var out = '' + f() + f(1) + f(1, 2) + s(1) + s(1, 2);",
@@ -65,10 +78,6 @@ describe("#7562 — arguments.length", () => {
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
   it.each([
-    [
-      "a nested function expression's own arguments",
-      "function f(a) { return (function () { return arguments.length; })(1, 2, 3); } var g = f; f(1);",
-    ],
     ["an arrow's inherited arguments", "function f(a) { return (() => arguments.length)(); } var g = f; g(1, 2);"],
     ["typeof arguments", "function f(a) { return typeof arguments; } var g = f; g(1);"],
     ["an indexed read", "function f(a, b) { return arguments[0]; } var g = f; g(1, 2);"],
@@ -95,15 +104,6 @@ describe("#7562 — arguments.length", () => {
       "var g = function (a) { var arguments; return arguments.length; }; g(1, 2);",
     ],
     // A non-arrow function's own `arguments` hides every outer binding of that name.
-    [
-      "a function expression inside a function with a parameter `arguments`",
-      "function p(arguments) { var q = function (b) { return arguments.length; }; return '' + q(1); } var g = p; g(5, 6);",
-    ],
-    [
-      "a function expression inside a block with `let arguments`",
-      "function p(a) { if (a) { let arguments = 'abcde'; var q = function (b) { return arguments.length; };" +
-        " return '' + q(1); } return ''; } var g = p; g(1, 2);",
-    ],
     [
       "a nested function declaration, called as a method",
       "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
