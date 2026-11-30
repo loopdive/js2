@@ -1,0 +1,57 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { Instr } from "../../../wasm/model/instructions.js";
+
+const TIME_CLIP_LIMIT = 8.64e15;
+export const INVALID_DATE_TIME = -(1n << 63n);
+
+const get = (index: number): Instr => ({ op: "local.get", index });
+
+export function dateTimeIsInvalid(time: number, firstRead: Instr = get(time)): Instr[] {
+  return [
+    firstRead,
+    get(time),
+    { op: "f64.ne" },
+    get(time),
+    { op: "f64.abs" },
+    { op: "f64.const", value: TIME_CLIP_LIMIT },
+    { op: "f64.gt" },
+    { op: "i32.or" },
+  ];
+}
+
+const truncatedDateTime = (time: number): Instr[] => [get(time), { op: "i64.trunc_sat_f64_s" }];
+const invalidDateTime = (): Instr => ({ op: "i64.const", value: INVALID_DATE_TIME });
+
+/** Consume an f64 and leave the clipped signed millisecond slot value. */
+export function dateTimeClip(time: number): Instr[] {
+  return [
+    ...dateTimeIsInvalid(time, { op: "local.tee", index: time }),
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i64" } },
+      then: [invalidDateTime()],
+      else: truncatedDateTime(time),
+    },
+  ];
+}
+
+/** Store TimeClip's result and leave its observable Number value. */
+export function storeDateTimeClip(dateTypeIdx: number, receiver: number, time: number, clipped: number): Instr[] {
+  const store: Instr = { op: "struct.set", typeIdx: dateTypeIdx, fieldIdx: 0 };
+  return [
+    ...dateTimeIsInvalid(time),
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "f64" } },
+      then: [get(receiver), invalidDateTime(), store, { op: "f64.const", value: NaN }],
+      else: [
+        get(receiver),
+        ...truncatedDateTime(time),
+        { op: "local.tee", index: clipped },
+        store,
+        get(clipped),
+        { op: "f64.convert_i64_s" },
+      ],
+    },
+  ];
+}

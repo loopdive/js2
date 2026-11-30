@@ -43,6 +43,7 @@
  * only under `--target standalone`/`wasi`. The direct-call kernel and the JS
  * host lane are byte-identical.
  */
+import { dateTimeIsInvalid, INVALID_DATE_TIME, storeDateTimeClip } from "../runtime/wasmgc/values/date-time-clip.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { popBody, pushBody } from "./context/bodies.js";
 import { allocTempLocal, releaseTempLocal } from "./context/locals.js";
@@ -60,7 +61,6 @@ import { emitReceiverBrandCheck } from "./receiver-brand.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { ensureLateImport, flushLateImportShifts } from "./shared.js";
 
-const SENTINEL = -9223372036854775808n; // Invalid-Date [[DateValue]] sentinel (i64 min).
 const MS_PER_DAY = 86400000n;
 const MS_PER_HOUR = 3600000n;
 const MS_PER_MINUTE = 60000n;
@@ -165,16 +165,7 @@ function emitSetterPrologue(
 function emitAnyInvalid(fctx: FunctionContext, vals: number[], presents: number[]): void {
   for (let i = 0; i < vals.length; i++) {
     const val = vals[i]!;
-    const inv: Instr[] = [
-      { op: "local.get", index: val },
-      { op: "local.get", index: val },
-      { op: "f64.ne" },
-      { op: "local.get", index: val },
-      { op: "f64.abs" },
-      { op: "f64.const", value: 8.64e15 },
-      { op: "f64.gt" },
-      { op: "i32.or" },
-    ];
+    const inv = dateTimeIsInvalid(val);
     if (i === 0) {
       fctx.body.push(...inv);
     } else {
@@ -223,7 +214,7 @@ function emitTimeClipStore(fctx: FunctionContext, dateTypeIdx: number, dateRef: 
     blockType: { kind: "val", type: { kind: "f64" } },
     then: [
       { op: "local.get", index: dateRef },
-      i64c(SENTINEL),
+      i64c(INVALID_DATE_TIME),
       { op: "struct.set", typeIdx: dateTypeIdx, fieldIdx: 0 },
       { op: "f64.const", value: NaN },
     ],
@@ -247,14 +238,14 @@ function emitTimeClipStore(fctx: FunctionContext, dateTypeIdx: number, dateRef: 
 function invalidArmInstrs(dateTypeIdx: number, dateRef: number, curTs: number): Instr[] {
   return [
     { op: "local.get", index: curTs },
-    i64c(SENTINEL),
+    i64c(INVALID_DATE_TIME),
     { op: "i64.ne" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
         { op: "local.get", index: dateRef },
-        i64c(SENTINEL),
+        i64c(INVALID_DATE_TIME),
         { op: "struct.set", typeIdx: dateTypeIdx, fieldIdx: 0 },
       ],
     },
@@ -299,7 +290,7 @@ export function emitDateReflectiveSetterBody(
     fctx.body.push({ op: "struct.get", typeIdx: dateTypeIdx, fieldIdx: 0 });
     const ts = allocTempLocal(fctx, { kind: "i64" });
     fctx.body.push({ op: "local.tee", index: ts });
-    fctx.body.push(i64c(SENTINEL));
+    fctx.body.push(i64c(INVALID_DATE_TIME));
     fctx.body.push({ op: "i64.eq" });
     const savedRange = pushBody(fctx);
     emitThrowRangeError(ctx, fctx, "Invalid time value");
@@ -322,32 +313,14 @@ export function emitDateReflectiveSetterBody(
   if (isSetTime) {
     // §21.4.4.27: v = TimeClip(ToNumber(time)); [[DateValue]] = v; return v —
     // no receiver-invalid early return (only the brand check gates).
-    emitAnyInvalid(fctx, vals, presents); // arity 1 → just the NaN/range test
-    const savedThen = pushBody(fctx);
-    fctx.body.push({ op: "local.get", index: dateRef });
-    fctx.body.push(i64c(SENTINEL));
-    fctx.body.push({ op: "struct.set", typeIdx: dateTypeIdx, fieldIdx: 0 });
-    fctx.body.push({ op: "f64.const", value: NaN });
-    const thenInstrs = fctx.body;
-    popBody(fctx, savedThen);
-    const savedElse = pushBody(fctx);
-    const newTs = allocTempLocal(fctx, { kind: "i64" });
-    fctx.body.push({ op: "local.get", index: dateRef });
-    fctx.body.push({ op: "local.get", index: vals[0]! });
-    fctx.body.push({ op: "i64.trunc_sat_f64_s" });
-    fctx.body.push({ op: "local.tee", index: newTs });
-    fctx.body.push({ op: "struct.set", typeIdx: dateTypeIdx, fieldIdx: 0 });
-    fctx.body.push({ op: "local.get", index: newTs });
-    fctx.body.push({ op: "f64.convert_i64_s" });
-    releaseTempLocal(fctx, newTs);
-    const elseInstrs = fctx.body;
-    popBody(fctx, savedElse);
-    fctx.body.push({ op: "if", blockType: { kind: "val", type: { kind: "f64" } }, then: thenInstrs, else: elseInstrs });
+    const clipped = allocTempLocal(fctx, { kind: "i64" });
+    fctx.body.push(...storeDateTimeClip(dateTypeIdx, dateRef, vals[0]!, clipped));
+    releaseTempLocal(fctx, clipped);
   } else if (isTime) {
     // isInvalid = anyInvalid | (curTs == sentinel)
     emitAnyInvalid(fctx, vals, presents);
     fctx.body.push({ op: "local.get", index: curTs });
-    fctx.body.push(i64c(SENTINEL));
+    fctx.body.push(i64c(INVALID_DATE_TIME));
     fctx.body.push({ op: "i64.eq" });
     fctx.body.push({ op: "i32.or" });
 
@@ -421,7 +394,7 @@ export function emitDateReflectiveSetterBody(
     emitAnyInvalid(fctx, vals, presents);
     if (!isSetFullYear) {
       fctx.body.push({ op: "local.get", index: curTs });
-      fctx.body.push(i64c(SENTINEL));
+      fctx.body.push(i64c(INVALID_DATE_TIME));
       fctx.body.push({ op: "i64.eq" });
       fctx.body.push({ op: "i32.or" });
     }
@@ -429,7 +402,7 @@ export function emitDateReflectiveSetterBody(
     const savedThen = pushBody(fctx);
     if (isSetFullYear) {
       fctx.body.push({ op: "local.get", index: dateRef });
-      fctx.body.push(i64c(SENTINEL));
+      fctx.body.push(i64c(INVALID_DATE_TIME));
       fctx.body.push({ op: "struct.set", typeIdx: dateTypeIdx, fieldIdx: 0 });
       fctx.body.push({ op: "f64.const", value: NaN });
     } else {
@@ -443,7 +416,7 @@ export function emitDateReflectiveSetterBody(
     const effTs = allocTempLocal(fctx, { kind: "i64" });
     if (isSetFullYear) {
       fctx.body.push({ op: "local.get", index: curTs });
-      fctx.body.push(i64c(SENTINEL));
+      fctx.body.push(i64c(INVALID_DATE_TIME));
       fctx.body.push({ op: "i64.eq" });
       fctx.body.push({
         op: "if",

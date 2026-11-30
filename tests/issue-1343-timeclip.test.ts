@@ -115,6 +115,15 @@ describe("issue #1343 Slice 4 — TimeClip on Date construction", () => {
     expect(exports.test!()).toBe("1970-01-01T00:00:00.000Z");
   });
 
+  it("normalizes negative zero in both construction and setTime", async () => {
+    const exports = await compileToWasm(`
+      export function constructed(): number { return new Date(-0.25).getTime(); }
+      export function updated(): number { return new Date(1).setTime(-0.25); }
+    `);
+    expect(exports.constructed!()).toBe(0);
+    expect(exports.updated!()).toBe(0);
+  });
+
   it("boundary value 8.64e15 itself is valid", async () => {
     const source = `
       export function test(): string {
