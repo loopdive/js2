@@ -1,10 +1,11 @@
 ---
 id: 7513
 title: "Native strings past 2^31 code units: `+` / concat / templates / `+=` / join give a negative length, replaceAll traps"
-status: in-progress
+status: done
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-11-30
+completed: 2026-11-30
 priority: medium
 horizon: m
 task_type: bug
@@ -129,3 +130,54 @@ also the code-unit count (`native-strings-core.ts`, `__str_utf8_to_flat`), so on
   - one limit (`NATIVE_STRING_MAX_LENGTH`) and one guard builder shared by both emitters;
   - one guard call per kernel length computation;
   - no per-call-site copies.
+
+## Resolution (2026-11-30)
+
+Implemented as the v3 plan (PRV-7513 APPROVE on d6540152). Base for every measurement: `origin/main` 2262eae9.
+
+**The guard.** `__str_check_length(len: i32) -> i32` returns `len`, or traps (a bare `unreachable`) when `len` is
+greater than `NATIVE_STRING_MAX_LENGTH` under an unsigned compare (`i32.gt_u`). Its body is built once, by
+`buildStringLengthGuardDefinition` (`src/runtime/wasmgc/values/string-concat-bodies.ts`). The legacy prelude
+(`native-strings-basics.ts`) and the Prepared pack (`native-string-output.ts`, a new `check-length` function
+reservation) both use it. The concat body builders take it as the required resource `checkLengthIdx`.
+
+**Why no add wraps before its guard.** Every string that exists is at most 2^30 code units, because every builder is
+guarded. Each guarded step adds at most one such length (or a small constant) to a sum the guard has already bounded
+by 2^30. The sum is therefore at most 2^31 + 6 < 2^32, exact under an unsigned read.
+
+| kernel | where the guard runs | why |
+| --- | --- | --- |
+| `__str_concat` (`+`, `concat`, templates, `+=` outside a builder loop, `join` via `emitStringJoinFold`) | after `lenA + lenB` | one add of two lengths ≤ 2^30 |
+| batched `concat_many` | after **each** add of the running total | four 2^30 lengths would otherwise wrap to 0 |
+| `__str_concat_owned` (IR owned-append) | after `lhsLen + rhsLen` | one add |
+| `__str_buf_next_cap` (legacy #1210 and IR builders, normalize) | on the requested `needed`; capacity doubles unsigned and is clamped to the limit | the old signed doubling never ended at 2^30; a capacity never exceeds the limit, so a non-growing append stays below it |
+| `__str_replace` | after `sLen − searchLen + rLen` | `sLen − searchLen` ∈ [0, 2^30], one add |
+| `__str_replaceAll`, `__str_getSubstitution`, regexp replace (`regexp-replace-protocol.ts`) | in `__str_concat`, per append | they build their result by concatenation; no counting pass, so no second guard |
+| `JSON.stringify` string quoting (`json-bodies.ts`, `L_OUTLEN`) | after each `outLen + width(c)` | width ≤ 6 added to a guarded length |
+
+**Measured.**
+
+- `tests/issue-7513-native-string-length-limit-trap.test.ts`: **28/32 fail on main, 32/32 pass**. The 4 rows that
+  pass on main are the "exactly the limit is built" rows, which must stay unchanged.
+  - Rows: six builders one code unit past the limit (`+`, `concat`, template, `+=`, `join`, four operands) × default
+    and legacy × gc and standalone, plus a `--utf8-storage` row per target.
+  - Unit rows for the guard: `0`, the limit and `-1` (a wrapped sum).
+  - Unit rows for `__str_buf_next_cap`: just under the limit returns the limit and does not trap; `needed` = limit + 1
+    traps.
+- Bytes: 100 test262 files plus the minimal `a + b` module, × gc and standalone × default and legacy (84 compiled
+  modules per mode). **0 tag changes, 0 import changes.**
+
+  | | gc | standalone |
+  | --- | --- | --- |
+  | 100-file sample, median growth | +64 B | +68 B |
+  | 100-file sample, range | +47 to +430 B | +48 to +430 B |
+  | minimal `a + b` module | 13,054 → 13,106 B | 11,974 → 12,026 B |
+
+- `NATIVE_STRING_MAX_LENGTH` moved to `src/shared/contracts/native-string-limits.ts`; `ir/core/string-runtime.ts`
+  re-exports it. Without the move, the two new readers would each add a value edge into `ir/`
+  (`twoWayDirEdges[codegen->ir]` 305 → 306, `[backend->ir]` 117 → 118). The import-cycles ratchet is now at baseline.
+
+**Not audited here.** Kernels whose output can be longer than their input by a per-character factor, but which
+#7513's plan did not list: the `toUpperCase` / `toLowerCase` expansions and URI encoding. They have no guard. I have
+not checked whether any of them can produce a wrong length near the limit; a follow-up should audit them.
+
