@@ -4,6 +4,7 @@
  * formal is `undefined`; §13.3.8.1: every argument is evaluated, an extra one is visible only through `arguments`).
  */
 import { ts } from "../ts-api.js";
+import { demoteToLegacy } from "./outcomes.js";
 import type { IrDirectCallLoweringPlan } from "./ast-lowering-plans.js";
 import type { IrUnitId } from "./identity.js";
 import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
@@ -19,7 +20,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
  * - (#7562) Exact arity, unselected (Prepared): the call publishes too, as a dispatched caller's count is still
  *   installed.
  * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the extra arguments are evaluated and dropped, so
- *   a length-only reader gets the actual count. Other arguments-object uses require the extra values.
+ *   a reader of length or declared parameter positions needs the actual count. Other uses can observe the extra values.
  */
 export function directCallArityPlan(
   expr: ts.CallExpression,
@@ -48,4 +49,31 @@ export function directCallArityPlan(
   }
   const use = ownArgumentsObjectUse(declaration);
   return over && use === "other" ? null : { publishArgc: use !== "none" };
+}
+
+/** Expand dense literal spread arguments before applying the caller's arity check. */
+export function expandStaticSpreadArgs(args: readonly ts.Expression[], funcName: string): ts.Expression[] {
+  const out: ts.Expression[] = [];
+  for (const a of args) {
+    if (ts.isSpreadElement(a)) {
+      if (!ts.isArrayLiteralExpression(a.expression)) {
+        demoteToLegacy(
+          "call-resolution-unsupported",
+          `ir/from-ast: dynamic-length spread args not in slice 8a (${ts.SyntaxKind[a.expression.kind]} in ${funcName})`,
+        );
+      }
+      for (const e of a.expression.elements) {
+        if (ts.isSpreadElement(e) || ts.isOmittedExpression(e)) {
+          demoteToLegacy(
+            "call-resolution-unsupported",
+            `ir/from-ast: nested spread / sparse element inside spread arg not in slice 8a (${funcName})`,
+          );
+        }
+        out.push(e);
+      }
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
 }

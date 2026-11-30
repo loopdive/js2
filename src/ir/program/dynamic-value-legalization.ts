@@ -53,10 +53,11 @@ import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
 import { dynamicObjectConstruction } from "./dynamic-object-constructors.js";
-import { dynamicArrayConstruction } from "./dynamic-array-constructors.js";
+import { dynamicArrayConstruction, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
   REALM_BUILTIN_CALL_HELPER,
+  isArrayLiteralCall,
   realmConstructorOf,
   realmIntrinsicOfHelper,
   type RealmConstruction,
@@ -147,6 +148,8 @@ export function legalizeDynamicValues(
     kindsOf: kinds.kindsOf,
     errors,
     wrappers: program.objects.wrappers,
+    stringOf,
+    toNumber,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
   };
@@ -325,6 +328,7 @@ export function legalizeDynamicValues(
         if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
         if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
+        if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
         const ctor = dispatched ? realmConstructorOf(instr.args[1]!, definitions) : undefined;
         if (ctor !== undefined) return realmConstruction(instr, ctor, instr.args.slice(2));

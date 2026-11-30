@@ -501,7 +501,7 @@ export function varDeclaratorWrittenNames(node: ts.Node): ts.Identifier[] {
  * literal patterns, spreads, shorthand and keyed property assignments — and
  * then asks whether the thing it arrived at sits in a write position.
  */
-export function occurrenceIsWriteTarget(id: ts.Node): boolean {
+export function occurrenceIsWriteTarget(id: ts.Node, bindingElementsAreWrites = true): boolean {
   let current: ts.Node = id;
   let parent: ts.Node | undefined = current.parent;
   while (parent !== undefined) {
@@ -528,8 +528,9 @@ export function occurrenceIsWriteTarget(id: ts.Node): boolean {
       continue;
     }
     // A binding element (`var {X = d} = o`) is a declaration site, handled by
-    // the binding count; treat the whole shape as a write to stay conservative.
-    if (ts.isBindingElement(parent)) return true;
+    // the binding count. Binding scans conservatively include the whole shape;
+    // a member access inside its default initializer is only a read.
+    if (ts.isBindingElement(parent)) return bindingElementsAreWrites;
     break;
   }
   if (parent === undefined) return false;

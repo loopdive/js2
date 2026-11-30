@@ -5,17 +5,54 @@
  * the dynamic value at entry, and the provenance counts every `var` of such a name as the dynamic value, so both ask
  * here.
  */
-import { ts } from "../ts-api.js";
+import { ts, forEachChild } from "../ts-api.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
-import { collectPatternBindingNames } from "./analysis/ast-scope.js";
-import { enclosingFunctionBody } from "./function-declaration-values.js";
+import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
+import type { AstToIrOptions, IrFromAstResolver } from "./from-ast.js";
+import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 
 /**
  * Where a hoisted name lives: a cell when a function inside the body names it (a capture needs the cell), else a slot
  * of the function.
  */
 export type HoistedStorage = "cell" | "slot";
+
+/** Parameter bindings and admitted function declarations established at the body's entry. */
+export function functionEntry(
+  body: ts.Block,
+  resolver: Pick<IrFromAstResolver, "dynamicClosureSignature"> | undefined,
+) {
+  const declarations = body.statements.filter(
+    (statement): statement is ts.FunctionDeclaration =>
+      isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
+  );
+  const parameters = new Set<string>();
+  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
+    for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
+  return { declarations, parameters };
+}
+
+/** Statements whose bindings and values have already been established at entry. */
+export function alreadyHoistedStatements(
+  body: ts.Block,
+  declarations: readonly ts.FunctionDeclaration[],
+  names: ReadonlyMap<string, HoistedStorage>,
+  parameters: ReadonlySet<string>,
+): ReadonlySet<ts.Statement> {
+  const hoisted = new Set<ts.Statement>(declarations);
+  for (const statement of body.statements) {
+    if (
+      ts.isVariableStatement(statement) &&
+      isVarDeclarationList(statement.declarationList) &&
+      statement.declarationList.declarations.every(
+        (d) => !d.initializer && ts.isIdentifier(d.name) && (names.has(d.name.text) || parameters.has(d.name.text)),
+      )
+    )
+      hoisted.add(statement);
+  }
+  return hoisted;
+}
 
 /** A binding of a function that a function inside it may share: a `var`, a `let` statement's or a parameter. */
 export type CapturedBinding = ts.VariableDeclaration | ts.ParameterDeclaration;
@@ -229,4 +266,63 @@ function binds(list: ts.VariableDeclarationList, name: string): boolean {
 
 function bindsName(binding: ts.BindingName, name: string): boolean {
   return [...collectPatternBindingNames(binding)].includes(name);
+}
+
+/** Parameter writes through a mapped arguments index share the parameter's existing cell when captured. */
+export function functionMutations(
+  fn: ts.FunctionLikeDeclaration,
+  options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "checker">,
+) {
+  const mutatedLets = collectMutatedLetNames(fn.body && ts.isBlock(fn.body) ? fn.body : undefined);
+  const mapped = new Set<string>();
+  if (options.unselected && options.functionCodeStrict === false && ts.isFunctionDeclaration(fn)) {
+    const { use, writes } = argumentsUsePlan(fn);
+    if (use === "formal-index") {
+      for (const index of writes) mapped.add((fn.parameters[index]!.name as ts.Identifier).text);
+    }
+  }
+  return {
+    mutatedLets,
+    mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
+      if (!mapped.has(name)) return mutatedLets.has(name);
+      return !options.checker || !sharesCell(parameter, options.checker);
+    },
+  };
+}
+
+/** Locals and parameters explicitly assigned within this body, excluding nested functions. */
+export function collectMutatedLetNames(body: ts.Block | undefined): Set<string> {
+  const writes = new Set<string>();
+  if (!body) return writes;
+  const visit = (node: ts.Node): void => {
+    // Skip nested function bodies — their writes belong to their own
+    // scope. The outer `mutatedLets` only governs outer-scope `let`s.
+    if (
+      node !== body &&
+      (ts.isFunctionDeclaration(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isArrowFunction(node) ||
+        ts.isMethodDeclaration(node))
+    ) {
+      return;
+    }
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.kind;
+      if (
+        op === ts.SyntaxKind.EqualsToken ||
+        (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken)
+      ) {
+        if (ts.isIdentifier(node.left)) writes.add(node.left.text);
+      }
+    }
+    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+      const op = node.operator;
+      if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) {
+        if (ts.isIdentifier(node.operand)) writes.add(node.operand.text);
+      }
+    }
+    forEachChild(node, visit);
+  };
+  forEachChild(body, visit);
+  return writes;
 }

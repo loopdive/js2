@@ -10,7 +10,7 @@
 // where no kind the receiver may hold can answer it; beside a kind that answers, a kind the realm cannot answer for (a
 // write to the realm's error, a read of a key only a built-in prototype holds) is the run-time abort.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OBJECT_PROTOTYPE_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
+import { nativeObjectPrototypeMethod, OBJECT_PROTOTYPE_KEYS } from "../src/ir/program/builtin-prototype-keys.js";
 import { abortsAtRunTime, agreesWithNode, gapText, refusal, throwsAsNode } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -71,9 +71,21 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. The accessor
   // `__proto__` is the only key no object can answer, so it still refuses at compile time.
   const DATA_KEYS = [...OBJECT_PROTOTYPE_KEYS].filter((key) => key !== "__proto__");
-  it.each(DATA_KEYS)(
+  // (#7354 P1) A method the realm's Object.prototype holds is found there, as in node.
+  const isHeld = (key: string) => nativeObjectPrototypeMethod(key) !== undefined;
+  it.each(DATA_KEYS.filter((key) => !isHeld(key)))(
     "ends a read of Object.prototype's %s off an object at the run-time abort",
     (key) => abortsAtRunTime(`function g(){ var o = {a:1}; return o.${key}; } g();`),
+    180_000,
+  );
+  it(
+    "reads the methods the realm's Object.prototype holds off an object",
+    () =>
+      agreesWithNode(
+        `function g(){ var o = {a:1}; return ${DATA_KEYS.filter(isHeld)
+          .map((key) => `typeof o.${key}`)
+          .join(" + ")}; } var out = g();`,
+      ),
     180_000,
   );
   it(
@@ -126,22 +138,8 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
 
 describe("#7354 M1 — refusals that stay", () => {
   it.each([
-    // C5: from-ast lowers a computed key as ToNumber, wrong for a string key; no arm may legalize it silently.
-    [
-      "C5: a computed read",
-      "function f(o, k){ return o[k]; } f({a:1}, 'a');",
-      gapText("dyn.member_get with a computed key"),
-    ],
-    [
-      "C5: a computed write",
-      "function f(o, k){ o[k] = 1; } f({a:1}, 'a');",
-      gapText("dyn.member_set with a computed key"),
-    ],
-    [
-      "C5: a computed number key",
-      "function f(v, i){ return v[i]; } f('abc', 0);",
-      gapText("dyn.member_get with a computed key"),
-    ],
+    // C5 (a computed key) left this table: #7579 lowers the key as the dynamic value and legalizes it
+    // (tests/issue-7579-array-literals.test.ts).
     [
       "E38: Object.prototype.toString of an object in a program that names Symbol",
       "function f(v){ return Object.prototype.toString.call(v); } var s = typeof Symbol; f({});",

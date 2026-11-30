@@ -121,6 +121,26 @@ var out = (function () { "use strict"; return ${caught("s.arguments")} + ${caugh
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 });
 
+describe("computed access to a function's arguments", () => {
+  it(
+    "routes a strict read and write through the realm's restricted accessor",
+    () =>
+      agreesWithNode(
+        `function f() { "use strict"; }
+var k = "arguments"; var out = ${caught("f[k]")} + ${caught("f[k] = 1")};`,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it.each(["f[k]", "f[k] = 1"])(
+    "aborts for a sloppy function's %s",
+    (access) => abortsAtRunTime(`function f() {} var k = "arguments"; ${access};`, runnerOptions()),
+    SLOW,
+  );
+});
+
 describe("#7489 A — refusals that stay", () => {
   it.each([
     ["a generator", "function* g() {} var c = g.caller;"],

@@ -22,6 +22,63 @@ describe("#7562 — arguments.length", () => {
         " + g(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20);",
     ],
     [
+      "a nested function expression's own arguments",
+      "function f(a) { return (function () { return arguments.length; })(1, 2, 3); } var g = f; var out = String(f(1));",
+    ],
+    [
+      "a function expression inside a function with a parameter `arguments`",
+      "function p(arguments) { var q = function (b) { return arguments.length; }; return '' + q(1); } var g = p; var out = g(5, 6);",
+    ],
+    [
+      "a function expression inside a block with `let arguments`",
+      "function p(a) { if (a) { let arguments = 'abcde'; var q = function (b) { return arguments.length; };" +
+        " return '' + q(1); } return ''; } var g = p; var out = g(1, 2);",
+    ],
+    [
+      "a `var arguments` without initializer",
+      "function f(a) { var arguments; return arguments.length; } var g = f; var out = String(g(1, 2));",
+    ],
+    [
+      "a `var arguments` read before it",
+      "function f() { return arguments.length; var arguments; } var g = f; var out = String(g(1, 2));",
+    ],
+    [
+      "a function expression's `var arguments`",
+      "var g = function (a) { var arguments; return arguments.length; }; var out = String(g(1, 2));",
+    ],
+    [
+      "mapped and strict indexed reads after reassignment, including missing and explicit undefined",
+      "function f(a) { a = 9; return arguments[0]; } function strictRead(a) { 'use strict'; a = 9; return arguments['0']; }" +
+        " var g = f, h = strictRead; var out = '' + f(2, 3) + ':' + g() + ':' + g(undefined) + ':' + h(2) + ':' + h();",
+    ],
+    [
+      "indexed stores share supplied sloppy parameters and keep omitted or strict positions independent",
+      "var calls = 0; function next() { return ++calls; }" +
+        " function f(a) { var n = (arguments[0] = next()); var before = a; a = 7; return '' + n + ':' + before + ':' + arguments[0] + ':' + arguments.length; }" +
+        " function s(a) { 'use strict'; arguments[0] = next(); a = 8; return '' + a + ':' + arguments[0]; }" +
+        " var g = f, h = s; var out = f() + '/' + g(undefined) + '/' + h(4) + '/' + s() + '/' + calls;",
+    ],
+    [
+      "each strict invocation keeps its indexed writes across a recursive call",
+      "function f(a) { 'use strict'; var before = arguments[0]; arguments[0] = 6;" +
+        " if (a === 4) { arguments[0] = 5; var inner = f(8); return before + ':' + inner + ':' + arguments[0]; }" +
+        " return '' + before + ':' + arguments[0]; } var g = f; var out = g(4) + '/' + f();",
+    ],
+    [
+      "a closure observes the mapped parameter after an indexed store",
+      "function f(a) { function read() { return a; } var before = read(); arguments[0] = 9;" +
+        " return '' + before + ':' + read(); } var g = f; var out = f(3) + '/' + g();",
+    ],
+    [
+      "literal bracket length through direct and indirect calls",
+      "function f(a) { return arguments['length']; } var g = f; var out = '' + f(1, 2, 3) + g();",
+    ],
+    [
+      "an unused arguments initializer still runs before a nested reader",
+      "var seen = 0; function f() { var arguments = ++seen; return (function () { return arguments.length; })(3, 4); }" +
+        " var out = String(f()) + ',' + seen;",
+    ],
+    [
       "direct calls with fewer and equal arguments, strict and sloppy",
       "function f(a, b) { return arguments.length; } function s(a, b) { 'use strict'; return arguments.length; }" +
         " var keep = f; var out = '' + f() + f(1) + f(1, 2) + s(1) + s(1, 2);",
@@ -65,19 +122,13 @@ describe("#7562 — arguments.length", () => {
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
   it.each([
-    [
-      "a nested function expression's own arguments",
-      "function f(a) { return (function () { return arguments.length; })(1, 2, 3); } var g = f; f(1);",
-    ],
     ["an arrow's inherited arguments", "function f(a) { return (() => arguments.length)(); } var g = f; g(1, 2);"],
     ["typeof arguments", "function f(a) { return typeof arguments; } var g = f; g(1);"],
-    ["an indexed read", "function f(a, b) { return arguments[0]; } var g = f; g(1, 2);"],
-    // A `var arguments` starts as the arguments object (§10.2.11 step 27), which is not a block-local `undefined`.
     [
-      "a `var arguments` without initializer",
-      "function f(a) { var arguments; return arguments.length; } var g = f; g(1);",
+      "an absent index with an inherited property",
+      "function f(a) { return arguments[0]; } var g = f; Object.prototype[0] = 42;" +
+        " try { g(); } finally { delete Object.prototype[0]; }",
     ],
-    ["a `var arguments` read before it", "function f() { return arguments.length; var arguments; } var g = f; g(1);"],
     [
       "a `var arguments` then assigned",
       "function f(a) { var arguments; arguments = 5; return arguments; } var g = f; g();",
@@ -90,20 +141,7 @@ describe("#7562 — arguments.length", () => {
       "a for-head `var arguments`",
       "function f(a) { for (var arguments in { x: 1 }) {} return arguments; } var g = f; g(1);",
     ],
-    [
-      "a function expression's `var arguments`",
-      "var g = function (a) { var arguments; return arguments.length; }; g(1, 2);",
-    ],
     // A non-arrow function's own `arguments` hides every outer binding of that name.
-    [
-      "a function expression inside a function with a parameter `arguments`",
-      "function p(arguments) { var q = function (b) { return arguments.length; }; return '' + q(1); } var g = p; g(5, 6);",
-    ],
-    [
-      "a function expression inside a block with `let arguments`",
-      "function p(a) { if (a) { let arguments = 'abcde'; var q = function (b) { return arguments.length; };" +
-        " return '' + q(1); } return ''; } var g = p; g(1, 2);",
-    ],
     [
       "a nested function declaration, called as a method",
       "function p(arguments) { function q(b) { return arguments.length; } var o = { m: q }; return '' + o.m(1); }" +
@@ -145,6 +183,14 @@ describe("#7562 — arguments.length", () => {
   };
 
   it.each([
+    ["a read of a declared position", "function f(a) { return arguments.length + arguments[0]; }", "formal-index"],
+    ["a read of an extra position", "function f(a) { return arguments[1]; }", "other"],
+    ["an indexed call that observes the receiver", "function f(a) { return (arguments[0])(); }", "other"],
+    ["a duplicate parameter", "function f(a, a) { return arguments[0]; }", "other"],
+    ["an arrow reading an outer position", "function f(a) { return (() => arguments[0])(); }", "other"],
+    ["a binding default", "function f(o) { var { n = arguments.length } = o; return n; }", "length"],
+    ["a bracket length assignment", "function f() { arguments['length'] = 1; }", "other"],
+    ["an evaluated key", "function f(k) { return arguments[k]; }", "other"],
     ["an array literal", "function f() { return [arguments.length]; }", "length"],
     ["an object literal", "function f() { return { n: arguments.length }; }", "length"],
     ["an array literal on an assignment's right", "function f() { var x; x = [arguments.length]; }", "length"],
