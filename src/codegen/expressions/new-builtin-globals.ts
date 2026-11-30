@@ -29,6 +29,7 @@ import {
   emitTaViewConstructWindowed,
   nativeBufferBuiltinOf,
 } from "../dataview-native.js";
+import { dateTimeClip } from "../../runtime/wasmgc/values/date-time-clip.js";
 import { emitNativeDateParse } from "../date-parse-native.js";
 import { compileOpenProxyOperandLiteral } from "../object-model/proxy-own-keys-surfaces.js";
 import { ensureAnyToStringHelper, ensureNativeStringBoundaryBridge } from "../native-strings.js";
@@ -1365,17 +1366,6 @@ export function tryCompileBuiltinGlobalNew(
     }
 
     if (args.length === 1) {
-      // new Date(ms) — millisecond timestamp.
-      //
-      // (#1344) Detect NaN input and store a sentinel i64 so subsequent getter
-      // calls (getDay, getHours, getTime, …) can return NaN per spec
-      // (`new Date(NaN).getTime() → NaN`). Without this, `i64.trunc_sat_f64_s`
-      // saturates NaN to 0 and the Date silently behaves like the epoch.
-      //
-      // (#1343) TimeClip per §21.4.1.31: if !isFinite(ms) or abs(ms) > 8.64e15,
-      // return NaN. Both NaN and out-of-range get the sentinel. ±Infinity is
-      // out-of-range (abs > 8.64e15), so the single magnitude check covers it.
-      //
       // (#2164) new Date(str) — §21.4.2.1: a String value is parsed as if by
       // Date.parse. Route a statically-string-typed arg through the pure-Wasm
       // __date_parse helper (yields an f64 ms, NaN on failure), then fall
@@ -1398,22 +1388,7 @@ export function tryCompileBuiltinGlobalNew(
         }
       }
       const msLocal = allocTempLocal(fctx, { kind: "f64" });
-      fctx.body.push({ op: "local.tee", index: msLocal });
-      // isInvalid = (ms != ms) || (abs(ms) > 8.64e15)
-      // ms != ms is true iff ms is NaN (covers NaN)
-      fctx.body.push({ op: "local.get", index: msLocal });
-      fctx.body.push({ op: "f64.ne" });
-      fctx.body.push({ op: "local.get", index: msLocal });
-      fctx.body.push({ op: "f64.abs" });
-      fctx.body.push({ op: "f64.const", value: 8.64e15 });
-      fctx.body.push({ op: "f64.gt" });
-      fctx.body.push({ op: "i32.or" });
-      fctx.body.push({
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i64" } },
-        then: [{ op: "i64.const", value: -9223372036854775808n }],
-        else: [{ op: "local.get", index: msLocal }, { op: "i64.trunc_sat_f64_s" }],
-      });
+      fctx.body.push(...dateTimeClip(msLocal));
       releaseTempLocal(fctx, msLocal);
       fctx.body.push({ op: "struct.new", typeIdx: dateTypeIdx });
       return { kind: "ref", typeIdx: dateTypeIdx };
