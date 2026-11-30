@@ -276,3 +276,14 @@ What landed, and where it departs from the plan:
   (JS environment + wasi) 2,226 identical binaries, 0 differ; a `delete` corpus (every test262 file whose AST holds
   a `DeleteExpression`, 1,091 files, on the JS environment, standalone and wasi, the script's `regexp` corpus shape)
   2,587 identical binaries, 0 differ, 0 crash or order-dependent rows.
+
+## Computed keys follow-up
+
+The Array integration supplies a shared computed property-key path. Extend it
+to ordinary deletion, retain the runtime guard for an unpinned string key,
+and keep the Boolean result through a short-circuit assignment. The two
+original ES5 delete cases `S8.12.7_A2_T1.js` and `S8.12.7_A3.js` both pass
+at runtime in standalone IR/WasmGC with their strict and sloppy variants.
+Both stop at compilation on the Array parent. The focused checks cover key
+evaluation, strict failure, short-circuit assignment and the unpinned-key
+guard.

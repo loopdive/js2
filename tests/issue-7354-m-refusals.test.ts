@@ -152,12 +152,6 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
     ],
-    // (#7471) A delete of a constant key runs (tests/issue-7471-prepared-delete); a computed key refuses, as a read's.
-    [
-      "G45: delete of a computed key",
-      "function f(v, k){ return delete v[k]; } f({a:1}, 'a');",
-      gapText("__ir_dyn_delete_sloppy with a computed key"),
-    ],
     ["G45: in", "function f(v){ return 'a' in v; } f({a:1});", gapText("__extern_has")],
     [
       "G45: for-in",

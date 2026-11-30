@@ -138,6 +138,7 @@ export function sourceDynamicProvenance(
       case ts.SyntaxKind.TrueKeyword:
       case ts.SyntaxKind.FalseKeyword:
       case ts.SyntaxKind.PrefixUnaryExpression:
+      case ts.SyntaxKind.DeleteExpression:
         return false;
       default:
         return true;
