@@ -139,3 +139,13 @@ does not grow.
   - every listed spelling-only IR site goes through the rule;
   - no inline checker query at `from-ast.ts:2717`;
   - no oracle-ratchet growth.
+
+## Follow-ups from the release review (RV-PR7509, 2026-11-30)
+
+- `isUnshadowedGlobalExpression` (`from-ast.ts`) branches by name. Only `undefined` asks the oracle; `NaN` and
+  `Infinity` keep the weaker module-binding check, so a shadowing `var NaN` that the resolver does not track still
+  reads as the global there. A binding-resolution answer for the other two global constants is its own change.
+- Done in this PR rather than deferred: the three remaining per-checker `TsCheckerOracle` caches and `from-ast.ts`'s
+  four uncached `new TsCheckerOracle` sites now use `checkerOracleOf`, byte-neutral. The `ambient-intrinsics.ts` doc
+  line now names `undefinedReadOf` as the precise form.
+
