@@ -36,9 +36,11 @@ export function indexNativeValueDefinitions(
   view: NativeStringValueView,
   ambiguous: () => never,
   representation: NativeValueRepresentation = "execution",
+  occurrences: Iterable<number> = demands.occurrences.keys(),
 ) {
   const definitions = new Map<IrValueId, NativeValueOccurrence>();
-  for (const [occurrence, row] of demands.occurrences.entries()) {
+  for (const occurrence of occurrences) {
+    const row = demands.occurrences[occurrence]!;
     const region = demands.buffers[row.bufferIndex]!;
     if (
       region.ownerUnitId !== unit ||
