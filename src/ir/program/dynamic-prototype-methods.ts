@@ -32,6 +32,7 @@ import {
 import {
   isArray,
   indexOf,
+  charCodeAt,
   mathPow,
   ownProperty,
   prototypeOf,
@@ -96,7 +97,7 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf };
+const STRING_ALGORITHMS = { trim, indexOf, charCodeAt };
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
