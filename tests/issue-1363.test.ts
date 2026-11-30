@@ -14,6 +14,7 @@
  * them to module scope (preserving the in-place assignment for
  * initialisation order).
  */
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { compileToWasm } from "./equivalence/helpers.ts";
 import { runTest262File } from "./test262-runner.ts";
@@ -110,7 +111,7 @@ export function test(): number {
   ];
   for (const t of FIXED_TEST262) {
     it(`test262: ${t} no longer traps`, async () => {
-      const result = await runTest262File(`/workspace/${t.startsWith("test/") ? "test262/" + t : t}`, "language");
+      const result = await runTest262File(fileURLToPath(new URL(`../test262/${t}`, import.meta.url)), "language");
       expect(result.status).toBe("pass");
     });
   }
