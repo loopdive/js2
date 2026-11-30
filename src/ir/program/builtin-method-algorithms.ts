@@ -31,6 +31,7 @@ export interface BuiltinCall {
   readonly receiver: IrValueId;
   readonly args: readonly IrValueId[];
   readonly radix?: RadixArgument;
+  readonly argumentVector?: IrValueId;
   readonly detached: boolean;
 }
 

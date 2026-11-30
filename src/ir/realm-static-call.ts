@@ -24,6 +24,7 @@ import { IrUnsupportedError } from "./outcomes.js";
 import { IR_MATH_METHOD_TABLE } from "./select.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
+import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
 import {
@@ -250,6 +251,16 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
   const name = nativeObjectStaticCall(call, globals.foldsBuiltinMember)?.name;
   const index = call.arguments.indexOf(operand);
   if (index >= 0 && realmMathPlan(call, globals.foldsBuiltinMember)) return true;
+  if (
+    index >= 0 &&
+    depth === 0 &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    call.expression.name.text === DATE_UTC_METHOD &&
+    ts.isIdentifier(call.expression.expression) &&
+    call.expression.expression.text === "Date" &&
+    globals.isPristineGlobal(call.expression.expression)
+  )
+    return true;
   return name !== undefined && index >= 0 && depth <= (DESCRIPTOR_DEPTH[name][index] ?? 0);
 }
 

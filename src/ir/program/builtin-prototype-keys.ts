@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
+import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
@@ -293,6 +294,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   trim: STRING_TRIM_METHOD,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
+  dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   statics: HELD_OBJECT_STATICS,
 } as const);

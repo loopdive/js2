@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -237,6 +238,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   // (#7352) IsArray is the realm's brand test; Array's other statics and every method are `unavailable`.
   Array: ["isArray"],
   "String.prototype": ["toString", "valueOf", STRING_TRIM_METHOD],
+  Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -555,6 +557,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   DATE_ID,
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
+  DATE_UTC_ID,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -726,7 +729,7 @@ function dateRows(): NativeRealmIntrinsic[] {
   const statics: readonly Method[] = [
     ["now", 0, ["CurrentTime"]],
     ["parse", 1, ["ToString", "ParseDateTime"]],
-    ["UTC", 7, ["ToNumber", "MakeDay", "MakeTime", "TimeClip"]],
+    [DATE_UTC_METHOD, DATE_UTC_DEFAULTS.length, ["ToNumber", "MakeDay", "MakeTime", "TimeClip"]],
   ];
   const legacy: readonly Method[] = [
     ["getYear", 0, ["ThisTimeValue"]],
@@ -747,7 +750,7 @@ function dateRows(): NativeRealmIntrinsic[] {
       ),
       aliases: [DATE_ID, "Date"],
       knownStringShape: true as const,
-      identityOnly: ["length", "name", "prototype"],
+      identityOnly: ["length", "name", "prototype", DATE_UTC_METHOD],
     },
     {
       ...familyPrototype("Date", {}, [
