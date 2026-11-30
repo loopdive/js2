@@ -8,23 +8,17 @@
  * Direct codegen consumes the same verdict when allocating the compatibility
  * module global, so an IR demotion cannot reintroduce the narrow-slot bug.
  */
-import { TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
+import { checkerOracleOf, type TypeOracle } from "../checker/oracle.js";
 import { ts } from "../ts-api.js";
 
 type UpdateRetypeOracle = Pick<TypeOracle, "declarationsOf" | "typeFactOf">;
 type UpdateRetypeQuerySource = ts.TypeChecker | UpdateRetypeOracle;
 
-const checkerOracles = new WeakMap<ts.TypeChecker, UpdateRetypeOracle>();
 const cache = new WeakMap<object, WeakMap<ts.SourceFile, ReadonlySet<ts.VariableDeclaration>>>();
 
 function queryOracle(source: UpdateRetypeQuerySource): UpdateRetypeOracle {
   if ("declarationsOf" in source && "typeFactOf" in source) return source;
-  let oracle = checkerOracles.get(source);
-  if (!oracle) {
-    oracle = new TsCheckerOracle(source);
-    checkerOracles.set(source, oracle);
-  }
-  return oracle;
+  return checkerOracleOf(source);
 }
 
 function unwrap(expression: ts.Expression): ts.Expression {

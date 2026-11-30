@@ -164,12 +164,6 @@ export class InHouseOracle implements TypeOracle {
   }
 
   /**
-   * A name is unresolvable only when the binder found NO binding for it AND it
-   * is not a curated global. Answering `true` is the semantically load-bearing
-   * direction (§13.5.1.2 `delete`, sloppy implicit globals), so the curated
-   * global set is consulted first and errs toward "resolvable".
-   */
-  /**
    * The binder proves only a shadowing binding. A script's top-level declaration is global (a script `var undefined`
    * changes nothing), and an unbound name may sit in a `with` body, so neither is ever `ambient`.
    */
@@ -181,6 +175,12 @@ export class InHouseOracle implements TypeOracle {
     return scriptGlobal ? "unknown" : "shadowed";
   }
 
+  /**
+   * A name is unresolvable only when the binder found NO binding for it AND it
+   * is not a curated global. Answering `true` is the semantically load-bearing
+   * direction (§13.5.1.2 `delete`, sloppy implicit globals), so the curated
+   * global set is consulted first and errs toward "resolvable".
+   */
   isUnresolvableIdentifier(id: ts.Identifier): boolean {
     if (!isBindingReferencePosition(id)) return false;
     if (this.bindingOf(id)) return false;

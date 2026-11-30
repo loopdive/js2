@@ -233,11 +233,6 @@ export const BUILTIN_NAMES = new Set([
   "BigUint64Array",
 ]);
 
-/**
- * The checker-backed oracle (today's lane). A future `LspOracle` (TS7,
- * #1029) implements the same interface over
- * `src/checker/language-service.ts` without `createProgram`.
- */
 const checkerOracles = new WeakMap<ts.TypeChecker, TsCheckerOracle>();
 
 /** The one checker-backed oracle per checker, for a caller that holds a checker and no compile oracle. */
@@ -250,6 +245,11 @@ export function checkerOracleOf(checker: ts.TypeChecker): TsCheckerOracle {
   return oracle;
 }
 
+/**
+ * The checker-backed oracle (today's lane). A future `LspOracle` (TS7,
+ * #1029) implements the same interface over
+ * `src/checker/language-service.ts` without `createProgram`.
+ */
 export class TsCheckerOracle implements TypeOracle {
   private readonly factCache = new WeakMap<ts.Node, TypeFact>();
   private readonly keyCache = new WeakMap<object, OracleTypeKey>();
