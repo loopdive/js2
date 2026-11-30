@@ -23,7 +23,7 @@ export interface NativeSourceClosureCallable {
   readonly source: IrFunction;
   readonly slot: FunctionReservation;
   readonly shape: NativeSourceClosureTypes["shapes"][number];
-  readonly signature: NativeSourceClosureTypes["closures"]["signatures"][number]["binding"];
+  readonly signature: NonNullable<NativeSourceClosureTypes["closures"]>["signatures"][number]["binding"];
   readonly publicLength: number;
 }
 export interface NativeSourceClosureCallables {
@@ -61,7 +61,7 @@ function resolveSourceEntries(
       if (!shape || shape.id !== unit.shapeId || slot.object.typeIdx !== shape.lowering.funcTypeIdx)
         fail(`unit ${unit.unitId} has a substituted capture shape or lifted signature`);
       const description = types.requirements.shapes.find((row) => row.id === shape.id)!;
-      const signature = types.closures.signatures.find((row) => row.id === description.signatureId)?.binding;
+      const signature = types.closures?.signatures.find((row) => row.id === description.signatureId)?.binding;
       if (!signature || signature.liftedFuncTypeIndex !== slot.object.typeIdx)
         fail(`unit ${unit.unitId} has no exact issued signature binding`);
       const parameters = source.closureSubtype.parameters;
