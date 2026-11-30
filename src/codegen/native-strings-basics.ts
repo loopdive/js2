@@ -20,7 +20,11 @@
 import type { Instr } from "../ir/types.js";
 import { buildStringEqualityBody } from "../runtime/wasmgc/values/string-equality-body.js";
 import { buildStringCompareDefinition } from "../runtime/wasmgc/values/string-compare-body.js";
-import { buildStringConcatDefinition } from "../runtime/wasmgc/values/string-concat-bodies.js";
+import { NATIVE_STRING_MAX_LENGTH } from "../shared/contracts/native-string-limits.js";
+import {
+  buildStringConcatDefinition,
+  buildStringLengthGuardDefinition,
+} from "../runtime/wasmgc/values/string-concat-bodies.js";
 import { addFuncType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { lazyStrFlattenEnabled, relocatedFlattenPreamble } from "./lazy-str-flatten.js";
@@ -33,6 +37,20 @@ import type { NativeStrShared } from "./native-strings-shared.js";
 export function emitStrConcatHelpers(shared: NativeStrShared): void {
   const { ctx, strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx, strRef } = shared;
 
+  // --- $__str_check_length(len: i32) -> i32 --- (#7513) the length guard every builder below calls
+  {
+    const guard = buildStringLengthGuardDefinition(NATIVE_STRING_MAX_LENGTH);
+    const funcIdx = mintDefinedFunc(ctx);
+    ctx.nativeStrHelpers.set("__str_check_length", funcIdx);
+    pushDefinedFunc(ctx, funcIdx, {
+      name: "__str_check_length",
+      typeIdx: addFuncType(ctx, [{ kind: "i32" }], [{ kind: "i32" }]),
+      locals: guard.locals,
+      body: guard.body,
+      exported: false,
+    });
+  }
+
   // --- $__str_concat(a: ref $AnyString, b: ref $AnyString) -> ref $AnyString ---
   // For short strings (combined length < 64), copies into a flat string.
   // For longer strings, creates a ConsString node in O(1).
@@ -44,7 +62,11 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
 
     const definition = buildStringConcatDefinition(
       { strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx },
-      { flattenIdx, emptyIdentity: process.env.JS2WASM_STR_CONCAT_EMPTY_IDENTITY !== "0" },
+      {
+        flattenIdx,
+        checkLengthIdx: ctx.nativeStrHelpers.get("__str_check_length")!,
+        emptyIdentity: process.env.JS2WASM_STR_CONCAT_EMPTY_IDENTITY !== "0",
+      },
     );
     pushDefinedFunc(ctx, funcIdx, {
       name: "__str_concat",
@@ -59,8 +81,9 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
   // Returns a capacity at least as large as `needed`, doubling `curCap` until
   // the requirement is met. Used by the #1210 string-builder rewrite to size
   // the growable i16 buffer with O(log N) reallocations instead of O(N) per
-  // `s += <expr>`. If `needed` exceeds INT32 doubling, returns `needed`
-  // directly (caller traps on out-of-memory at the array.new_default site).
+  // `s += <expr>`. (#7513) `needed` is the requested string length: it passes
+  // the length guard. The capacity only follows it, clamped to the limit, so
+  // the unsigned doubling ends (a signed doubling past 2^30 never did).
   {
     const typeIdx = addFuncType(ctx, [{ kind: "i32" }, { kind: "i32" }], [{ kind: "i32" }]);
     const funcIdx = mintDefinedFunc(ctx);
@@ -69,10 +92,13 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
     // params: curCap(0), needed(1)
     // Strategy: ensure at least 16 bytes, then double until >= needed.
     const body: Instr[] = [
+      { op: "local.get", index: 1 },
+      { op: "call", funcIdx: ctx.nativeStrHelpers.get("__str_check_length")! },
+      { op: "local.set", index: 1 },
       // if curCap < 16 then curCap = 16 (ensures starting size)
       { op: "local.get", index: 0 },
       { op: "i32.const", value: 16 },
-      { op: "i32.lt_s" },
+      { op: "i32.lt_u" },
       {
         op: "if",
         blockType: { kind: "empty" },
@@ -81,8 +107,7 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
           { op: "local.set", index: 0 },
         ],
       },
-      // while (curCap < needed) curCap = curCap * 2
-      // block { loop { if (curCap >= needed) br outer; curCap *= 2; br inner } }
+      // while (curCap < needed) curCap = min(curCap * 2, limit)
       {
         op: "block",
         blockType: { kind: "empty" },
@@ -94,12 +119,17 @@ export function emitStrConcatHelpers(shared: NativeStrShared): void {
               // if curCap >= needed: br outer (depth 1)
               { op: "local.get", index: 0 },
               { op: "local.get", index: 1 },
-              { op: "i32.ge_s" },
+              { op: "i32.ge_u" },
               { op: "br_if", depth: 1 },
-              // curCap *= 2
+              // curCap = curCap >= limit / 2 ? limit : curCap * 2
               { op: "local.get", index: 0 },
               { op: "i32.const", value: 1 },
               { op: "i32.shl" },
+              { op: "i32.const", value: NATIVE_STRING_MAX_LENGTH },
+              { op: "local.get", index: 0 },
+              { op: "i32.const", value: NATIVE_STRING_MAX_LENGTH / 2 },
+              { op: "i32.lt_u" },
+              { op: "select" },
               { op: "local.set", index: 0 },
               // restart loop
               { op: "br", depth: 0 },
@@ -193,10 +223,11 @@ function emitStrConcatOwnedHelper(shared: NativeStrShared): void {
       { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
       { op: "local.set", index: 5 },
 
-      // newLen = lhsLen + rhsLen
+      // newLen = lhsLen + rhsLen, guarded (#7513)
       { op: "local.get", index: 4 },
       { op: "local.get", index: 5 },
       { op: "i32.add" },
+      { op: "call", funcIdx: ctx.nativeStrHelpers.get("__str_check_length")! },
       { op: "local.set", index: 6 },
 
       // lhsOff = flatLhs.off

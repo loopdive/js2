@@ -12,17 +12,40 @@ export interface StringConcatLayout {
 
 export interface StringConcatResources {
   readonly flattenIdx: FuncHandle;
+  /** (#7513) `__str_check_length`, from {@link buildStringLengthGuardDefinition}. */
+  readonly checkLengthIdx: FuncHandle;
   readonly emptyIdentity: boolean;
 }
 
 export interface StringBatchedConcatResources {
   readonly flattenIdx: FuncHandle;
   readonly concatIdx: FuncHandle;
+  /** (#7513) `__str_check_length`, from {@link buildStringLengthGuardDefinition}. */
+  readonly checkLengthIdx: FuncHandle;
   /** One independently produced literal sequence per original null guard. */
   readonly undefinedLiterals: readonly (readonly Instr[])[];
 }
 
 const FLAT_CONCAT_LIMIT = 64;
+
+/**
+ * (#7513) Body of the length guard `__str_check_length(len: i32) -> i32`: returns `len`, or traps (the abort, a bare
+ * `unreachable`, as in `src/ir/abort-bodies.ts`) when `len` exceeds `maxLength`. The compare is unsigned, so a sum of
+ * two lengths that wrapped past 2^31 counts as too long. Every kernel that computes a result length passes it through
+ * the guard once per add: each length is at most `maxLength` (2^30), so one add stays below 2^32.
+ */
+export function buildStringLengthGuardDefinition(maxLength: number): { locals: LocalDef[]; body: Instr[] } {
+  return {
+    locals: [],
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "i32.const", value: maxLength },
+      { op: "i32.gt_u" },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+      { op: "local.get", index: 0 },
+    ],
+  };
+}
 
 /** Complete binary concat body; registration and the environment switch stay with the caller. */
 export function buildStringConcatDefinition(
@@ -30,7 +53,7 @@ export function buildStringConcatDefinition(
   resources: StringConcatResources,
 ): { locals: LocalDef[]; body: Instr[] } {
   const { strTypeIdx, strDataTypeIdx, anyStrTypeIdx, consStrTypeIdx } = layout;
-  const { flattenIdx, emptyIdentity } = resources;
+  const { flattenIdx, emptyIdentity, checkLengthIdx } = resources;
   const strRef: ValType = { kind: "ref", typeIdx: anyStrTypeIdx };
   // params: a(0), b(1)
   // locals: lenA(2), lenB(3), newLen(4), newArr(5), flatA(6), flatB(7)
@@ -69,10 +92,11 @@ export function buildStringConcatDefinition(
           },
         ]),
 
-    // newLen = lenA + lenB
+    // newLen = lenA + lenB, guarded before the rope or the flat copy records it
     { op: "local.get", index: 2 },
     { op: "local.get", index: 3 },
     { op: "i32.add" },
+    { op: "call", funcIdx: checkLengthIdx },
     { op: "local.set", index: 4 }, // newLen
 
     // if newLen >= 64, create ConsString (O(1) rope node)
@@ -204,7 +228,12 @@ export function buildStringBatchedConcatDefinition(
   }
   body.push({ op: "i32.const", value: 0 });
   for (let index = 0; index < arity; index++) {
-    body.push({ op: "local.get", index }, { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 }, { op: "i32.add" });
+    body.push(
+      { op: "local.get", index },
+      { op: "struct.get", typeIdx: anyStrTypeIdx, fieldIdx: 0 },
+      { op: "i32.add" },
+      { op: "call", funcIdx: resources.checkLengthIdx },
+    );
   }
   body.push(
     { op: "local.tee", index: totalLenLocal },

@@ -36,9 +36,11 @@ import {
   requireCompletedNativeStringFlatten,
   type NativeStringFlattenReservations,
 } from "./native-string-flatten.js";
+import { NATIVE_STRING_MAX_LENGTH } from "../../../shared/contracts/native-string-limits.js";
 import {
   buildStringConcatDefinition,
   buildStringBatchedConcatDefinition,
+  buildStringLengthGuardDefinition,
 } from "../../../runtime/wasmgc/values/string-concat-bodies.js";
 import {
   buildStdoutAppendDefinition,
@@ -96,7 +98,13 @@ export function declareNativeStringOutputResources(
     signature: NativeDeclaredSignature,
     signatureName?: string,
   ) => add({ key: `${key}:${suffix}`, role: ["output", ...role], space: "function", name, signature }, signatureName);
-  if (selected.binaryConcat) fn("concat", ["concat"], "__str_concat", { params: [ref, ref], results: [ref] });
+  if (selected.binaryConcat) {
+    fn("concat", ["concat"], "__str_concat", { params: [ref, ref], results: [ref] });
+    fn("check-length", ["check-length"], "__str_check_length", {
+      params: [{ kind: "i32" }],
+      results: [{ kind: "i32" }],
+    });
+  }
   for (const arity of selected.batchArities)
     fn(`batch:${arity}`, ["batch", String(arity)], `__str_concat_${arity}`, {
       params: Array.from({ length: arity }, () => ({ ...ref })),
@@ -152,6 +160,8 @@ export interface NativeStringOutputDependencies {
 }
 export interface NativeStringOutputReservations {
   readonly concat: FunctionReservation;
+  /** (#7513) The length guard the concat bodies call. */
+  readonly checkLength: FunctionReservation;
   readonly batches: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly stdout?: {
     readonly accumulator: GlobalReservation;
@@ -255,6 +265,7 @@ export function reserveNativeStringOutputResources(
   const global = (role: string) => requireNativeDeclaredReservation(records, `${plan.key}:${role}`, "global");
   const pack = Object.freeze({
     concat: fn("concat"),
+    checkLength: fn("check-length"),
     batches: Object.freeze(plan.batchArities.map((arity) => Object.freeze({ arity, function: fn(`batch:${arity}`) }))),
     ...(plan.stdout
       ? {
@@ -325,10 +336,12 @@ export function fillNativeStringOutputResources(
     tx.fillGlobal(pack.stdout.accumulator, [{ op: "ref.null", typeIdx: l.anyStrTypeIdx }]);
     tx.fillGlobal(pack.stdout.flat, [{ op: "ref.null", typeIdx: l.nativeStrTypeIdx }]);
   }
+  tx.fillOwnedFunction(pack.checkLength, buildStringLengthGuardDefinition(NATIVE_STRING_MAX_LENGTH));
   tx.fillOwnedFunction(
     pack.concat,
     buildStringConcatDefinition(layout, {
       flattenIdx: flatten.flatten.handle,
+      checkLengthIdx: pack.checkLength.handle,
       emptyIdentity: owner.plan.options.emptyIdentity,
     }),
   );
@@ -338,6 +351,7 @@ export function fillNativeStringOutputResources(
       buildStringBatchedConcatDefinition(layout, batch.arity, {
         flattenIdx: flatten.flatten.handle,
         concatIdx: pack.concat.handle,
+        checkLengthIdx: pack.checkLength.handle,
         undefinedLiterals: Array.from({ length: batch.arity }, literal),
       }),
     );

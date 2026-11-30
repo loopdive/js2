@@ -27,12 +27,9 @@ export const IR_STRING_REPEAT_FN = "__ir_string_repeat";
 export const IR_STRING_REPEAT_COUNTED_NATIVE_FN = "__ir_string_repeat_counted_native";
 /** Largest exact counted-repeat proof accepted by the native i32 kernel. */
 export const IR_COUNTED_STRING_REPEAT_I32_MAX = 0x7fff_ffff;
-/**
- * (#7442) The native string carrier's length limit, in UTF-16 code units: the largest result whose rope-doubling
- * intermediates (repeat, pad fill) stay below 2^31. A builder asked for more throws RangeError, as an engine does past
- * its own limit.
- */
-export const NATIVE_STRING_MAX_LENGTH = 0x40000000;
+import { NATIVE_STRING_MAX_LENGTH } from "../../shared/contracts/native-string-limits.js";
+
+export { NATIVE_STRING_MAX_LENGTH };
 
 export function irCountedStringRepeatFitsNativeKernel(tripCount: number, fragmentCodeUnits: number): boolean {
   return (

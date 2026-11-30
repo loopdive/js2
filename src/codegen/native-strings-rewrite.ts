@@ -382,12 +382,13 @@ export function emitStrReplaceFirstHelper(shared: NativeStrShared): void {
           { op: "local.get", index: 2 },
           { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
           { op: "local.set", index: RLEN },
-          // newLen = sLen - searchLen + rLen
+          // newLen = sLen - searchLen + rLen, guarded (#7513): sLen - searchLen is in [0, 2^30], so one add
           { op: "local.get", index: SLEN },
           { op: "local.get", index: 4 },
           { op: "i32.sub" },
           { op: "local.get", index: RLEN },
           { op: "i32.add" },
+          { op: "call", funcIdx: ctx.nativeStrHelpers.get("__str_check_length")! },
           { op: "local.set", index: NEWLEN },
           { op: "local.get", index: NEWLEN },
           { op: "i32.const", value: 64 },

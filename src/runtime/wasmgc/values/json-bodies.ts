@@ -32,6 +32,8 @@ export interface JsonBodyBindings {
   readonly nativeStrDataTypeIdx: number;
   /** `__str_flatten`. */
   readonly flattenHandle: number;
+  /** (#7513) `__str_check_length`: the quoted length passes it after each add. */
+  readonly checkLengthHandle: number;
 }
 
 /** Locals in the run-length form the encoder groups; the body carries no local names. */
@@ -399,7 +401,8 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
   const getC = readCodeUnit(strDataTypeIdx);
   const { putConst, widthExpr, fillCharDispatch } = qQuoteBuilders(strDataTypeIdx);
 
-  // Pass 1: outLen = 2 + Σ width(c)
+  // Pass 1: outLen = 2 + Σ width(c), guarded after each add (#7513): a width is at most 6, added to a guarded
+  // length of at most 2^30, so no add wraps before its guard.
   const sizingLoop: Instr[] = [
     { op: "i32.const", value: 2 },
     { op: "local.set", index: L_OUTLEN },
@@ -413,6 +416,7 @@ export function buildJsonQuoteStringDefinition(b: JsonBodyBindings): JsonBodyDef
         { op: "local.get", index: L_OUTLEN },
         ...widthExpr,
         { op: "i32.add" },
+        { op: "call", funcIdx: b.checkLengthHandle },
         { op: "local.set", index: L_OUTLEN },
       ],
     }),

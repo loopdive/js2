@@ -29,6 +29,7 @@ export function emitJsonQuoteString(ctx: CodegenContext): number {
     nativeStrTypeIdx: ctx.nativeStrTypeIdx,
     nativeStrDataTypeIdx: ctx.nativeStrDataTypeIdx,
     flattenHandle: ctx.nativeStrHelpers.get("__str_flatten")!,
+    checkLengthHandle: ctx.nativeStrHelpers.get("__str_check_length")!,
   });
   const typeIdx = addFuncType(ctx, [{ kind: "externref" }], [nativeStringType(ctx)]);
   const funcIdx = mintDefinedFunc(ctx);

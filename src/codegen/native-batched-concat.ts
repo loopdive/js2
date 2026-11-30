@@ -76,6 +76,7 @@ export function ensureNativeBatchedConcat(ctx: CodegenContext, arity: number): n
   const definition = buildStringBatchedConcatDefinition({ strTypeIdx, strDataTypeIdx, anyStrTypeIdx }, arity, {
     flattenIdx,
     concatIdx,
+    checkLengthIdx: ctx.nativeStrHelpers.get("__str_check_length")!,
     undefinedLiterals,
   });
   pushDefinedFunc(ctx, funcIdx, {
