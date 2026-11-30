@@ -7,17 +7,24 @@
  * dispatcher, `js.closure.call:0`) and its result answers if it is a primitive, and a non-callable one is skipped
  * (step 2.b). A method the object does not hold is the realm's: Object.prototype's `valueOf` answers the object (not a
  * primitive, so it is skipped too: the realm's Get answers `undefined` for it, which is skipped the same way) and its
- * `toString` "[object Object]"; (F1b) a function's absent `toString` is Function.prototype.toString, the source text the
- * closure does not carry, which the caller answers (`ToPrimitiveAnswer.text`). In a program that creates no function
- * value no method can be callable, so only `toString` is consulted. `@@toPrimitive` (§7.1.1 step 2) is reachable only
+ * `toString` "[object Object]", (#7671) but in a program that can leave an object without the `toString` that constant
+ * stands for (`ToPrimitiveBuilders.rootToString`); (F1b) a function's absent `toString` is Function.prototype.toString,
+ * the source text the closure does not carry, which the caller answers (`ToPrimitiveAnswer.text`). (#7574) Where the
+ * realm's root holds its own conversion methods, the chain's Get is an object's whole answer (a method its chain lacks
+ * is absent: a null-prototype chain, a deleted method), and a function's `toString` is the one it owns, else (#7557)
+ * the one the program wrote on Function.prototype (`ToPrimitiveBuilders.functionPrototype`), else
+ * Function.prototype's own, never the root's behind it (`ToPrimitiveBuilders.hasOwn`). In a program that creates no
+ * function value no method can be callable, so only `toString` is consulted. `@@toPrimitive` (§7.1.1 step 2) is reachable only
  * by naming `Symbol`, and such a program refuses by name. (#7354 G1) An error's `toString` is the realm's
- * Error.prototype.toString, which the dispatcher cannot call: recognised by identity and answered here.
+ * Error.prototype.toString, which the dispatcher cannot call: recognised by identity and answered here; (#7561) so are
+ * a wrapper's `valueOf` and `toString` (`dynamic-builtin-methods.ts`).
  */
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { realmCall, typeError, type TypeErrorBuilders } from "./dynamic-realm-calls.js";
+import { realmCall, typeError, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
+import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 
 /** ToPrimitive's hint: `string` for ToString, `number` for ToNumber and (as `default`) for `+`. */
 export type ToPrimitiveHint = "string" | "number";
@@ -30,12 +37,14 @@ export interface ToPrimitiveAnswer {
    * text. Also the never-produced value of the TypeError arm (`""`).
    */
   readonly text: (value: string | undefined, result: IrValueId) => IrInstr[];
+  /** (#7354 A1) The run-time abort, as the answer it never produces: the abort's text is the answer's operand. */
+  readonly unsupported: (result: IrValueId) => IrInstr[];
   /** The answer from the primitive a source method returned, a carrier value of a primitive kind. */
   readonly primitive: (value: IrValueId, result: IrValueId) => IrInstr[];
 }
 
 /** The builders OrdinaryToPrimitive is written with. */
-export interface ToPrimitiveBuilders extends TypeErrorBuilders {
+export interface ToPrimitiveBuilders extends RealmErrorBuilders {
   readonly branch: (
     cond: IrValueId,
     then: (result: IrValueId) => IrInstr[],
@@ -48,18 +57,33 @@ export interface ToPrimitiveBuilders extends TypeErrorBuilders {
   /** Whether the carrier `value` holds a primitive (none of the program's object kinds), into `result`. */
   readonly isPrimitive: (value: IrValueId, result: IrValueId) => IrInstr[];
   /**
-   * (#7354 G1) Where a value may be an error: whether `method` is the realm's Error.prototype.toString, into `result`,
-   * and its answer for `object` (`js.object.error-to-string`): a built-in the dispatcher cannot call, written here.
+   * (#7354 G1, #7561) The realm's conversion methods a method read under `name` may be (`conversionMethodTests`):
+   * built-ins the dispatcher cannot call, each tested on the method read and answered here.
    */
-  readonly errorToString?: {
-    readonly is: (method: IrValueId, result: IrValueId) => IrInstr[];
-    readonly answer: (object: IrValueId, result: IrValueId) => IrInstr[];
-  };
+  readonly builtins: (name: string, method: IrValueId, object: IrValueId) => readonly (() => BuiltinMethodTest)[];
   /**
    * (#7354 G1) Where the program creates no source function, every callable method is a built-in, which the
    * dispatcher could only abort for: the run-time abort itself, as a carrier answer.
    */
   readonly builtinOnly?: (result: IrValueId) => IrInstr[];
+  /**
+   * (#7574) Where the realm's root holds its conversion methods (the program holds the Object family): whether `object`
+   * owns `key` (HasOwnProperty), into the i32 `result`.
+   */
+  readonly hasOwn?: (object: IrValueId, key: IrValueId, result: IrValueId) => IrInstr[];
+  /**
+   * (#7557) Where the program holds the Function family, and so can write Function.prototype: the realm's
+   * Function.prototype, into `result`.
+   */
+  readonly functionPrototype?: (result: IrValueId) => IrInstr[];
+  /**
+   * (#7671) Where the root holds no `toString` and the program can leave an object's realm chain without the one
+   * "[object Object]" stands for (`ProgramObjects.deletes`, `createsFromPrototype`): Object.prototype.toString of
+   * `object`, a carrier string into `result`, or the run-time abort where its chain may not end at the root.
+   */
+  readonly rootToString?: (object: IrValueId, result: IrValueId) => IrInstr[];
+  /** (#7354 A1) Where the program holds arrays: whether `object` is one (its brand), into the i32 `result`. */
+  readonly isArray?: (object: IrValueId, result: IrValueId) => IrInstr[];
 }
 
 /**
@@ -79,6 +103,12 @@ export function ordinaryToPrimitive(
   // Without a callable kind `valueOf` is skipped whether held or not, so it is not consulted at all: the answers are
   // the same, and a program without function values keeps the bytes it had before F1.
   const names = !b.isCallable ? ["toString"] : hint === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];
+  // An object's `toString` where its realm chain holds none: the root's own, which the realm lacks.
+  const rootToString = (r: IrValueId): IrInstr[] => {
+    if (!b.rootToString) return answer.text("[object Object]", r);
+    const tag = b.fresh();
+    return [...b.rootToString(object, tag), ...answer.primitive(tag, r)];
+  };
   // The method `names[index]` and the ones after it, into `r`.
   const step = (index: number, r: IrValueId): IrInstr[] => {
     const name = names[index];
@@ -86,18 +116,35 @@ export function ordinaryToPrimitive(
     if (name === undefined) return [...typeError(b, "Cannot convert object to primitive value"), ...answer.text("", r)];
     const [text, key] = [b.fresh(), b.fresh()];
     const next = (s: IrValueId) => step(index + 1, s);
-    const method = (s: IrValueId) => callIfCallable(b, object, key, answer, next, s);
+    const method = (s: IrValueId) => callIfCallable(b, name, object, key, answer, next, s);
     const named: IrInstr[] = [
       b.text(name, text),
       { kind: "coerce.to_externref", value: text, result: key, resultType: b.carrier },
     ];
-    if (name !== "toString") return [...named, ...method(r)];
-    // Only an absent `toString` has an answer of its own; an absent `valueOf` is skipped like any non-callable one.
-    const held = b.fresh();
-    const absent = (s: IrValueId) => answer.text(kind === "object" ? "[object Object]" : undefined, s);
-    return [...named, realmCall("js.object.has", [object, key], held), b.branch(held, method, absent, r, answer.type)];
+    // Only a `toString` the realm lacks has an answer of its own; an absent method is skipped like any non-callable
+    // one. A root that holds its `toString` leaves an object's chain none to lack.
+    if (name !== "toString" || (b.hasOwn && kind === "object")) return [...named, ...method(r)];
+    const absent = kind === "object" ? rootToString : (s: IrValueId) => answer.text(undefined, s);
+    const where = (holds: (held: IrValueId) => IrInstr[], otherwise: (s: IrValueId) => IrInstr[]) => {
+      const held = b.fresh();
+      return (s: IrValueId): IrInstr[] => [...holds(held), b.branch(held, method, otherwise, s, answer.type)];
+    };
+    const { hasOwn, functionPrototype } = b;
+    if (!hasOwn) return [...named, ...where((held) => [realmCall("js.object.has", [object, key], held)], absent)(r)];
+    // The realm lacks Function.prototype's `toString`, so a chain read would find the root's behind it: a function's is
+    // the one it owns, else the one the program wrote on Function.prototype.
+    const prototype = b.fresh();
+    const written = functionPrototype
+      ? (s: IrValueId) => [...functionPrototype(prototype), ...where((held) => hasOwn(prototype, key, held), absent)(s)]
+      : absent;
+    return [...named, ...where((held) => hasOwn(object, key, held), written)(r)];
   };
-  return step(0, result);
+  // (#7354 A1) An array's `toString` is Array.prototype's (`join`), which the realm does not hold yet: whatever
+  // its chain holds (a program may write Object.prototype's `toString` / `valueOf`), an array aborts before any read.
+  const isArray = kind === "object" ? b.isArray : undefined;
+  if (!isArray) return step(0, result);
+  const array = b.fresh();
+  return [...isArray(object, array), b.branch(array, answer.unsupported, (r) => step(0, r), result, answer.type)];
 }
 
 /**
@@ -106,6 +153,7 @@ export function ordinaryToPrimitive(
  */
 function callIfCallable(
   b: ToPrimitiveBuilders,
+  name: string,
   object: IrValueId,
   key: IrValueId,
   answer: ToPrimitiveAnswer,
@@ -126,12 +174,7 @@ function callIfCallable(
             resultType: b.carrier,
           },
         ];
-  const builtin = b.errorToString;
-  const call = (r: IrValueId): IrInstr[] => {
-    if (!builtin) return dispatch(r);
-    const same = b.fresh();
-    return [...builtin.is(method, same), b.branch(same, (s) => builtin.answer(object, s), dispatch, r, b.carrier)];
-  };
+  const call = builtinMethodChain(b, b.builtins(name, method, object), dispatch, b.carrier);
   const skip = (r: IrValueId): IrInstr[] => [
     { kind: "coerce.to_externref", value: object, result: r, resultType: b.carrier },
   ];

@@ -47,6 +47,7 @@ import {
   isSynchronousTopLevelAwaitRecovery,
 } from "./module-init-collection.js";
 import { ensureAnyHelpers, ensureWrapperTypes } from "./any-helpers.js";
+import { lastFunctionImplementations, registersTopLevelFunction } from "./ast-modifiers.js";
 import { isHoistedTopLevelVarName } from "./top-level-hoisted-var-names.js"; // (#4491 T3) pre-declaration writes
 import { isAssignmentOverTopLevelFunctionName } from "./top-level-assigned-function-names.js"; // (#4491 T12)
 import { moduleVarDirectPreInitValueIsObserved } from "./declarations/hoisted-var-preinit-read.js";
@@ -76,6 +77,7 @@ import { heritagePrototypeGetTarget } from "./classes/class-heritage-runtime-get
 import { routeTopLevelClassBodies } from "./prepared-class-body-cutover.js";
 import { collectBindingPatternNames, collectReferencedIdentifiers, functionBodyReferencesThis } from "./closures.js";
 import { nativeTypeFromTypeNode, nativeTypeOfDeclaration } from "./native-type-annotations.js";
+import { parameterMayBeOmitted } from "../shared/omittable-param.js";
 import { widenMixedUndefinedReturn } from "./mixed-return-widening.js"; // (#4641) `T | undefined` return slots
 import { concatCallYieldsDynamicCarrier } from "./array-concat-carrier.js"; // (#4655) concat result-slot carrier
 import { filterResultNeedsDynamicCarrier } from "./array-filter-spec-access.js";
@@ -93,6 +95,7 @@ import {
 } from "./declarations/host-carrier-object-literal.js"; // (#6650) return boundary: BOTH host-path reasons
 import { needsImplicitArgumentsObject } from "./helpers/body-uses-arguments.js";
 import { readsAmbientThisGlobal } from "../shared/body-references-own-this.js";
+import { restrictedGlobalLexicalName } from "../shared/script-lexical-names.js";
 import { mappedFormalNeedsExternref } from "./mapped-arguments-formal-widening.js";
 import { genericCallbackResultDeclaration } from "./generic-callback-result.js";
 import { genericStructFactorySourceResultAbi } from "./generic-struct-factory.js";
@@ -189,12 +192,11 @@ import {
 } from "./declarations/module-init-closure-prelift.js";
 import { dispatchModuleInitChunks, emitModuleInitChunk } from "./module-init-chunks.js";
 import { moduleInitChunksRequired, planModuleInitChunks } from "../shared/module-init-chunk-plan.js";
-import { emitModuleInitPrologue } from "./declarations/module-init-prologue.js"; // (#7106) GDI prologue
-import { moduleF64UndefinedSeedGlobals } from "./declarations/module-var-undefined-seed.js"; // (#7366)
+import { emitModuleInitPrologue, moduleInitPrologueForcesInit } from "./declarations/module-init-prologue.js"; // (#7106) GDI prologue
+import { undefinedCapableSlotType } from "./value-tags.js"; // (#7464)
 import { inferStandaloneRegExpMatchGlobalType } from "./regexp-standalone.js";
 import { mintUntypedRegExpReceiverMembers } from "./regexp-untyped-receiver.js";
 import {
-  isHoistedScriptVar,
   prepareModuleTdzGlobals,
   prepareSelfImportingModuleTdzGlobals,
   registerModuleGlobal,
@@ -202,6 +204,13 @@ import {
   registerModuleTdzGlobal,
   scriptVarRedeclaresAmbientGlobal, // (#6651 V10b)
 } from "./module-global-registration.js";
+import { absoluteGlobalIdx } from "./module-bindings/global-space.js";
+import {
+  moduleNameState,
+  type ModuleNameState,
+  setModuleNameState,
+  withSourceBindings,
+} from "./module-bindings/source-binding-projection.js";
 import { variableSlotHoldsReconstructedFnctorInstance } from "./fnctor-instance-object-slot.js";
 import { callTargetIsRedeclaredFunction } from "./duplicate-function-declaration.js"; // (#4653)
 import { numericReturnsFlagEnabled } from "../derivation-flags.js";
@@ -1111,29 +1120,6 @@ export function functionReturnsThroughWithScope(
 }
 
 /**
- * JavaScript's optional-parameter spellings (`x?: T`, `@param {T=} x`, and
- * `@param {T} [x]`) all admit a call that supplies no value. A native scalar
- * slot cannot represent that value: the generic missing-argument pad for an
- * `f64`/`i32`/`i64` is zero, while JavaScript observes `undefined`. This is
- * especially important for JSDoc declarations imported across a module
- * boundary, where local call-site inference cannot see the caller.
- *
- * Initializers are deliberately excluded. Their existing parameter-default
- * sentinel path evaluates the initializer in the callee, so widening those
- * parameters would change a proven numeric default ABI for no semantic gain.
- */
-export function parameterMayBeOmitted(param: ts.ParameterDeclaration): boolean {
-  const jsdocType = ts.getJSDocType(param);
-  const jsdocTags = ts.getJSDocParameterTags(param);
-  return (
-    param.initializer === undefined &&
-    (param.questionToken !== undefined ||
-      (jsdocType !== undefined && ts.isJSDocOptionalType(jsdocType)) ||
-      jsdocTags.some((tag) => tag.isBracketed === true))
-  );
-}
-
-/**
  * (#3268) Lower a single non-rest function parameter to its Wasm ValType.
  * Consolidates the four byte-identical per-parameter lowering blocks
  * (registerBodyless + collectDeclarations, generator and normal arms):
@@ -1682,11 +1668,6 @@ function runtimeModuleGlobals(ctx: CodegenContext, block: ts.ModuleBlock): Map<s
   return globals;
 }
 
-function exactRuntimeModuleGlobalIndex(ctx: CodegenContext, global: GlobalDef): number | undefined {
-  const position = ctx.mod.globals.indexOf(global);
-  return position < 0 ? undefined : ctx.numImportGlobals + position;
-}
-
 /**
  * Runtime namespace bodies are ordinary emitted JavaScript, unlike ambient
  * declarations and string-literal external modules. Keep their direct
@@ -1715,12 +1696,7 @@ function runtimeModuleDeclarationGroups(sourceFile: ts.SourceFile): readonly Run
     }
     if (!ts.isModuleBlock(body)) return;
 
-    const lastImplementation = new Map<string, ts.FunctionDeclaration>();
-    for (const statement of body.statements) {
-      if (ts.isFunctionDeclaration(statement) && statement.name && statement.body && !hasDeclareModifier(statement)) {
-        lastImplementation.set(statement.name.text, statement);
-      }
-    }
+    const lastImplementation = lastFunctionImplementations(body.statements);
     const group: RuntimeModuleDeclarationGroup = {
       block: body,
       functions: [...lastImplementation.values()],
@@ -1761,30 +1737,13 @@ function withDirectRuntimeModuleBindings<T>(
   entries: readonly RuntimeModuleFunctionEntry[],
   action: () => T,
 ): T {
-  const savedGlobals = new Map<
-    string,
-    {
-      readonly hadValue: boolean;
-      readonly value?: GlobalDef;
-      readonly hadTdz: boolean;
-      readonly tdz?: GlobalDef;
-    }
-  >();
+  const savedGlobals = new Map<string, ModuleNameState>();
   for (const [name, entry] of runtimeModuleGlobals(ctx, group.block)) {
-    const value = exactRuntimeModuleGlobalIndex(ctx, entry.value);
-    if (value === undefined) continue;
-    const savedValueIdx = ctx.moduleGlobals.get(name);
-    const savedTdzIdx = ctx.tdzGlobals.get(name);
-    savedGlobals.set(name, {
-      hadValue: ctx.moduleGlobals.has(name),
-      value: savedValueIdx === undefined ? undefined : ctx.mod.globals[localGlobalIdx(ctx, savedValueIdx)],
-      hadTdz: ctx.tdzGlobals.has(name),
-      tdz: savedTdzIdx === undefined ? undefined : ctx.mod.globals[localGlobalIdx(ctx, savedTdzIdx)],
-    });
-    ctx.moduleGlobals.set(name, value);
-    const tdz = entry.tdz ? exactRuntimeModuleGlobalIndex(ctx, entry.tdz) : undefined;
-    if (tdz !== undefined) ctx.tdzGlobals.set(name, tdz);
-    else ctx.tdzGlobals.delete(name);
+    if (absoluteGlobalIdx(ctx, entry.value) === undefined) continue;
+    const saved = moduleNameState(ctx, name);
+    savedGlobals.set(name, saved);
+    // A namespace member never changes whether the name reads as a live function (#7530).
+    setModuleNameState(ctx, name, { ...entry, liveFunction: saved.liveFunction });
   }
   try {
     return withRuntimeModuleCallableBindings(
@@ -1793,14 +1752,7 @@ function withDirectRuntimeModuleBindings<T>(
       action,
     );
   } finally {
-    for (const [name, prior] of savedGlobals) {
-      const value = prior.value ? exactRuntimeModuleGlobalIndex(ctx, prior.value) : undefined;
-      if (prior.hadValue && value !== undefined) ctx.moduleGlobals.set(name, value);
-      else ctx.moduleGlobals.delete(name);
-      const tdz = prior.tdz ? exactRuntimeModuleGlobalIndex(ctx, prior.tdz) : undefined;
-      if (prior.hadTdz && tdz !== undefined) ctx.tdzGlobals.set(name, tdz);
-      else ctx.tdzGlobals.delete(name);
-    }
+    for (const [name, state] of savedGlobals) setModuleNameState(ctx, name, state);
   }
 }
 
@@ -2082,26 +2034,6 @@ function isExactTopLevelClassAccessorWrite(ctx: CodegenContext, target: ts.Expre
     ctx.funcMap.has(`${className}_set_${key}`) &&
     !bindingHasUnsafeReference(ctx, declaration, root, classDeclaration, className)
   );
-}
-
-/**
- * (#5271 step 8) 16.1.7 GlobalDeclarationInstantiation step 5.c-d: a SCRIPT's
- * top-level lexical name that collides with a RESTRICTED GLOBAL - an own,
- * non-configurable property of the global object - is a SyntaxError thrown at
- * instantiation time. `undefined`, `NaN` and `Infinity` are the three the spec
- * mandates.
- *
- * Records the first collision; the throw is emitted as the first instruction of
- * `__module_init`. A MODULE has its own environment record and no such
- * collision, so a source with an import/export indicator is skipped.
- */
-function noteRestrictedGlobalLexicalName(ctx: CodegenContext, sourceFile: ts.SourceFile, name: string): void {
-  if (ctx.restrictedGlobalLexicalName !== undefined) return;
-  if (name !== "undefined" && name !== "NaN" && name !== "Infinity") return;
-  if ((sourceFile as ts.SourceFile & { externalModuleIndicator?: ts.Node }).externalModuleIndicator !== undefined) {
-    return;
-  }
-  ctx.restrictedGlobalLexicalName = name;
 }
 
 /**
@@ -2603,21 +2535,12 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
   // against the survivor's signature (transient garbage). The same map also
   // identifies TypeScript overload sets: their bodyless signatures are
   // type-only, while the one body-bearing declaration is the runtime callable.
-  const lastTopLevelFnWithBody = new Map<string, ts.FunctionDeclaration>();
-  for (const stmt of sourceFile.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name && stmt.body && !hasDeclareModifier(stmt)) {
-      lastTopLevelFnWithBody.set(stmt.name.text, stmt);
-    }
-  }
+  const lastTopLevelFnWithBody = lastFunctionImplementations(sourceFile.statements);
 
   // Third: collect function declarations (uses resolveWasmType for real type indices)
   for (const stmt of sourceFile.statements) {
     if (ts.isFunctionDeclaration(stmt) && (stmt.name || hasExportModifier(stmt))) {
-      // Skip ambient stubs: `declare function`, and `.d.ts` implicit-declare (#1282).
-      if (hasDeclareModifier(stmt) || stmt.getSourceFile().isDeclarationFile) continue;
-      // (#3419/#4267) Keep the canonical body; erase its shadowed bodies and type-only overload signatures.
-      const implementation = stmt.name ? lastTopLevelFnWithBody.get(stmt.name.text) : undefined;
-      if (implementation && (stmt.body ? implementation !== stmt : true)) continue;
+      if (!registersTopLevelFunction(stmt, lastTopLevelFnWithBody)) continue;
 
       // Anonymous `export default function() {}` gets the synthetic name "default"
       const name = stmt.name ? stmt.name.text : "default";
@@ -3450,7 +3373,7 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
       // declaration-vs-declaration half of #4204's assignment rule.
       redeclarationWidenedModuleGlobalType(ctx, sourceFile, decl) ??
       inferStandaloneRegExpMatchGlobalType(ctx, decl) ??
-      resolveWasmType(ctx, varType)
+      undefinedCapableSlotType(ctx, decl.name, resolveWasmType(ctx, varType))
     );
   }
 
@@ -3534,7 +3457,7 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
     for (const decl of list.declarations) {
       if (ts.isIdentifier(decl.name)) {
         const wasmType = moduleGlobalWasmType(decl, moduleVarDeclType(decl));
-        registerModuleGlobal(ctx, decl.name.text, wasmType, isHoistedScriptVar(decl) ? decl : undefined);
+        registerModuleGlobal(ctx, decl.name.text, wasmType, decl);
       } else if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
         registerBindingNames(decl.name);
       }
@@ -3772,6 +3695,8 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
   for (const stmt of sourceFile.statements) walkModuleStmtForVars(stmt);
   for (const group of runtimeModuleGroups) registerRuntimeModuleVarHoists(group);
 
+  // (#5271, #7519) The first Script whose top-level lexical binds a restricted global makes `__module_init` throw.
+  ctx.restrictedGlobalLexicalName ??= restrictedGlobalLexicalName(sourceFile)?.text;
   // Single pass preserves source order, which matters for statements that depend on
   // side effects from earlier statements (e.g. `(Ctor as any).prototype = proto` must
   // run before `new Ctor()` captures the prototype, and `obj.prop = v` must run between
@@ -3836,10 +3761,7 @@ export function collectDeclarations(ctx: CodegenContext, sourceFile: ts.SourceFi
           // to the standalone-regexp / inferred type. See moduleGlobalWasmType.
           const wasmType = moduleGlobalWasmType(decl, varType);
           registerModuleGlobal(ctx, decl.name.text, wasmType, decl);
-          if (isLetOrConst) {
-            ctx.tdzLetConstNames.add(decl.name.text);
-            noteRestrictedGlobalLexicalName(ctx, sourceFile, decl.name.text);
-          }
+          if (isLetOrConst) ctx.tdzLetConstNames.add(decl.name.text);
         } else if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
           registerBindingNames(decl.name, isLetOrConst);
         }
@@ -5512,12 +5434,7 @@ export function compileDeclarations(
   // Compile module-level init statements BEFORE function bodies so that
   // closureMap is populated for module-level arrow function variables.
   // This allows function bodies (e.g. test()) to reference module-level closures.
-  // (#2931) A reassigned-function live-binding global must be seeded with its
-  // closure in __module_init even when the program has no other init statements,
-  // so a read before the reassignment still yields the function; likewise an f64 `undefined` seed (#7366).
-  const hasPrologueSeeds =
-    (ctx.liveFuncBindingGlobals?.size ?? 0) > 0 || moduleF64UndefinedSeedGlobals(ctx, sourceFile).size > 0;
-  const hasModuleInits = ctx.moduleInitStatements.length > 0 || hasPrologueSeeds;
+  const hasModuleInits = ctx.moduleInitStatements.length > 0 || moduleInitPrologueForcesInit(ctx, sourceFile);
   const hasStaticInits = ctx.staticInitExprs.length > 0;
   const hasAsyncGraphInit =
     ctx.deferTopLevelInit === true && !ctx.wasi && moduleInitHasTopLevelAwait(ctx.moduleInitStatements);
@@ -5668,21 +5585,19 @@ export function compileDeclarations(
     );
   }
 
-  /** Compile one complete top-level entry without changing its source order. */
+  /**
+   * Compile one complete top-level entry without changing its source order. One `__module_init` holds every
+   * module's statements, so each compiles under its own module's bindings (#7470).
+   */
   function compileOrderedModuleInitEntry(fctx: FunctionContext, initEntry: OrderedModuleInitEntry): void {
-    if (initEntry.kind === "static") {
-      emitModuleStaticInitialization(ctx, fctx, initEntry.entry);
-      return;
-    }
-
-    const group = runtimeModuleGroupForStatement(initEntry.statement);
-    if (group) {
+    withSourceBindings(ctx, initEntry.node.getSourceFile(), () => {
+      if (initEntry.kind === "static") return emitModuleStaticInitialization(ctx, fctx, initEntry.entry);
+      const group = runtimeModuleGroupForStatement(initEntry.statement);
+      if (!group) return compileStatement(ctx, fctx, initEntry.statement);
       withRuntimeModuleBindings(ctx, group, exactRuntimeModuleFunctionEntries(ctx, group), () => {
         compileStatement(ctx, fctx, initEntry.statement);
       });
-    } else {
-      compileStatement(ctx, fctx, initEntry.statement);
-    }
+    });
   }
 
   /**

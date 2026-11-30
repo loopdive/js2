@@ -7,7 +7,7 @@ import type { Instr, ValType } from "../../ir/types.js";
 import { popBody, pushBody } from "../context/bodies.js";
 import { allocLocal, getLocalType } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
-import { addUnionImports, preallocateBlockScopedSlots } from "../index.js";
+import { addUnionImports, compileInBlockScope } from "../index.js";
 import { addStringConstantGlobal, ensureExnTag } from "../registry/imports.js";
 import { coerceType, compileExpression, compileStatement } from "../shared.js";
 import { walkChildren, walkInstructions } from "../walk-instructions.js";
@@ -18,7 +18,7 @@ import {
 } from "./destructuring.js";
 import { emitExternrefDestructureGuard } from "../destructuring-params.js";
 import { collectPatternBindingNames } from "../../ir/analysis/ast-scope.js";
-import { adjustRethrowDepth, restoreBlockScopedShadows, saveBlockScopedShadows } from "./shared.js";
+import { adjustRethrowDepth } from "./shared.js";
 import { beginFinallyCompletionSnapshot, endFinallyCompletionSnapshot } from "./eval-completion-value.js";
 import { buildStandardTryTable } from "../../ir/try-table.js";
 import { createFinallyRanGuard } from "./finally-ran-guard.js"; // (#6651 U4)
@@ -386,14 +386,10 @@ export function compileTryStatement(ctx: CodegenContext, fctx: FunctionContext, 
     const savedForFinally = pushBody(fctx);
     // (#4515) §14.15.3 step 5 — see eval-completion-value.ts.
     const completionSnapshot = beginFinallyCompletionSnapshot(fctx);
-    // Save/restore block-scoped shadows for let/const in the finally block (#817).
-    const savedFinallyScope = saveBlockScopedShadows(fctx, stmt.finallyBlock);
-    // (#5271 step 2.3) block-entry lexical slots — see statements.ts.
-    preallocateBlockScopedSlots(ctx, fctx, stmt.finallyBlock.statements);
-    for (const s of stmt.finallyBlock.statements) {
-      compileStatement(ctx, fctx, s);
-    }
-    restoreBlockScopedShadows(fctx, savedFinallyScope);
+    const finallyBlock = stmt.finallyBlock;
+    compileInBlockScope(ctx, fctx, finallyBlock, false, () => {
+      for (const s of finallyBlock.statements) compileStatement(ctx, fctx, s);
+    });
     endFinallyCompletionSnapshot(fctx, completionSnapshot);
     finallyInstrs = fctx.body;
     popBody(fctx, savedForFinally);
@@ -460,21 +456,16 @@ export function compileTryStatement(ctx: CodegenContext, fctx: FunctionContext, 
     });
   }
 
-  // Save/restore block-scoped shadows for let/const in the try block (#817).
-  const savedTryScope = saveBlockScopedShadows(fctx, stmt.tryBlock);
-  // (#5271 step 2.3) block-entry lexical slots — see statements.ts.
-  preallocateBlockScopedSlots(ctx, fctx, stmt.tryBlock.statements);
   // While compiling the try body, record that a catch handler encloses it so
   // `return f()` is NOT rewritten to `return_call` — return_call replaces the
   // caller frame and a throw from the callee would skip this catch (#1972).
   // The catch body itself is compiled after the decrement: its returns only
   // answer to OUTER handlers, which keep their own counts.
-  if (stmt.catchClause) fctx.tryCatchDepth = (fctx.tryCatchDepth ?? 0) + 1;
-  for (const s of stmt.tryBlock.statements) {
-    compileStatement(ctx, fctx, s);
-  }
-  if (stmt.catchClause) fctx.tryCatchDepth!--;
-  restoreBlockScopedShadows(fctx, savedTryScope);
+  compileInBlockScope(ctx, fctx, stmt.tryBlock, false, () => {
+    if (stmt.catchClause) fctx.tryCatchDepth = (fctx.tryCatchDepth ?? 0) + 1;
+    for (const s of stmt.tryBlock.statements) compileStatement(ctx, fctx, s);
+    if (stmt.catchClause) fctx.tryCatchDepth!--;
+  });
 
   // Pop finallyStack before inlining the normal-path finally (avoid double-inline)
   if (finallyInstrs) {
@@ -608,14 +599,10 @@ export function compileTryStatement(ctx: CodegenContext, fctx: FunctionContext, 
         compileExternrefCatchDestructure(ctx, fctx, stmt.catchClause.variableDeclaration.name, exnLocalIdx);
       }
 
-      // Save/restore block-scoped shadows for let/const in the catch block (#817).
-      const savedCatchScope = saveBlockScopedShadows(fctx, stmt.catchClause.block);
-      // (#5271 step 2.3) block-entry lexical slots — see statements.ts.
-      preallocateBlockScopedSlots(ctx, fctx, stmt.catchClause.block.statements);
-      for (const s of stmt.catchClause.block.statements) {
-        compileStatement(ctx, fctx, s);
-      }
-      restoreBlockScopedShadows(fctx, savedCatchScope);
+      const catchBlock = stmt.catchClause.block;
+      compileInBlockScope(ctx, fctx, catchBlock, false, () => {
+        for (const s of catchBlock.statements) compileStatement(ctx, fctx, s);
+      });
       if (finallyInstrs) {
         // Pop the finallyStack entry we pushed for the catch body
         fctx.finallyStack!.pop();

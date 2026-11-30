@@ -27,9 +27,11 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import { primitiveTrimCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
+import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { ownRefusal } from "./abort-bodies.js";
 import type { IrUnitId } from "./identity.js";
@@ -41,9 +43,16 @@ import {
 import { legalizeDynamicAllocations } from "./program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
-import { realmBuiltinOperand } from "./realm-static-call.js";
-import { pristineBuiltinGlobal, scriptVarOfRealmGlobal } from "./builtin-global-binding.js";
-import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
+import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
+import {
+  foldsBuiltinMember,
+  GLOBAL_ALIASES,
+  pristineBuiltinGlobal,
+  scriptVarOfRealmGlobal,
+} from "./builtin-global-binding.js";
+import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
+import type { IrSourceId } from "../shared/contracts/ir-identity.js";
+import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type { ValType } from "../wasm/model/instructions.js";
@@ -58,10 +67,18 @@ import { syntacticAnnotation } from "./select-expression-structure.js";
 import { isUndeclaredInFile } from "../shared/ambient-intrinsics.js";
 import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
+import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
+import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
+import { scriptBlockFunctions } from "./annexb-block-function-values.js";
 import type { CodeStrictness } from "./from-ast.js";
-import { readsAmbientThisGlobal } from "../shared/body-references-own-this.js";
+import {
+  isReceiverBindingFunction,
+  ownThisEscapes,
+  readsAmbientThisGlobal,
+} from "../shared/body-references-own-this.js";
+import { isScriptThis } from "./this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
@@ -70,6 +87,16 @@ type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringCo
 type DynamicLane = "host-async" | "native" | undefined;
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+/**
+ * (#7377) The realm's for-in contracts: the key snapshot (EnumerateObjectProperties), its list, and HasProperty for
+ * per-visit liveness.
+ */
+const FOR_IN_PLAN = Object.freeze({
+  keys: irIntrinsicFuncRef("js.object.for-in-keys"),
+  len: irIntrinsicFuncRef("js.object.key-list-length"),
+  get: irIntrinsicFuncRef("js.object.key-list-get"),
+  has: irIntrinsicFuncRef("js.object.has"),
+});
 
 /** Canonical any identity excludes TypeScript's separate error-any recovery type. */
 export function checkerAny(checker: ts.TypeChecker, node: ts.Node): IrType | undefined {
@@ -92,10 +119,8 @@ function annotatedAny(checker: ts.TypeChecker, annotation: ts.TypeNode | undefin
 /**
  * A value an unannotated body returns that the checker cannot vouch for: the checker says `any`, the body can
  * also run off its end, which returns `undefined`, or (#7354 H) a returned value may be the dynamic value
- * whatever the checker infers for it. A JSDoc `@returns` adds no arm: where the checker reads it, it is the
- * returned value's contextual type, so a value that may be dynamic meets the implicit-flow rule at the `return`
- * (or, under #7354 H, makes the result dynamic, which from-ast refuses against the tag); where the checker does
- * not attach it to the declaration, the result is typed from the body.
+ * whatever the checker infers for it. (#7667) A JSDoc `@returns` is not parsed on this lane, so the result is typed
+ * from the body.
  */
 function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carries): boolean {
   return (
@@ -131,8 +156,8 @@ function dynamicLane(policy: SourcePolicy, declaration: ts.FunctionDeclaration |
 
 /**
  * The dynamic (or host Promise) contract of a parameter, if its lane admits one; natively also an unannotated one.
- * (#7354 W2) Only a syntactic annotation types a parameter natively (`syntacticAnnotation`): under a JSDoc `@param`
- * it holds the dynamic value whatever the checker reads from the tag. Provenance asks it of a parameter read.
+ * (#7354 W2) Only a syntactic annotation types a parameter natively (`syntacticAnnotation`); a JSDoc `@param` is a
+ * comment (#7667). Provenance asks it of a parameter read.
  */
 function sourceDynamicParameter(
   checker: ts.TypeChecker,
@@ -219,7 +244,7 @@ function sourceDynamicClosureSignature(
   const descriptorLiteral = ts.isAccessor(expression) || ownedByDescriptorLiteral(expression);
   if (
     !nativeDynamicLane(policy) ||
-    !(ts.isFunctionExpression(expression) || ts.isAccessor(expression)) ||
+    !(ts.isFunctionExpression(expression) || ts.isFunctionDeclaration(expression) || ts.isAccessor(expression)) ||
     (descriptorLiteral &&
       dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
     expression.type !== undefined ||
@@ -240,21 +265,21 @@ function sourceDynamicClosureSignature(
 
 /**
  * (#7354 Fa) A script `var` that holds its function-expression initializer from its declaration on: a top-level
- * statement's declarator of the program's only source, whose binding nothing else writes
- * (`preparedBindingRewritten`, which sees every write on this path). from-ast keeps the closure on the binding's
- * module-init scope entry when it lowers the store, so only module-init code after the declaration, outside every
- * function, sees it: there the slot holds exactly that closure, and a call through the name is the closure's direct
- * call.
+ * statement's declarator of the program's only startup source (`programDynamicContracts`), whose binding nothing
+ * else writes (`preparedBindingRewritten`, which sees every write on this path). from-ast keeps the closure on the
+ * binding's module-init scope entry when it lowers the store, so only module-init code after the declaration, outside
+ * every function, sees it: there the slot holds exactly that closure, and a call through the name is the closure's
+ * direct call.
  */
 function staticFunctionValue(
   checker: ts.TypeChecker,
   policy: SourcePolicy,
-  sourceFiles: readonly ts.SourceFile[],
+  startupSources: readonly ts.SourceFile[],
   declaration: ts.VariableDeclaration,
 ): boolean {
   const { name, initializer } = declaration;
   if (
-    sourceFiles.length !== 1 ||
+    startupSources.length !== 1 ||
     !initializer ||
     !ts.isFunctionExpression(initializer) ||
     !sourceDynamicClosureSignature(policy, initializer) ||
@@ -274,6 +299,8 @@ export function nativeDynamicLane(policy: SourcePolicy): boolean {
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   /** (#7354 F1b) The top-level function declarations read as values (`function-declaration-values.ts`). */
   readonly functionDeclarationValues: readonly ts.FunctionDeclaration[];
+  /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
+  readonly blockFunctions: readonly AnnexBBlockFunction[];
   /** The dynamic (or host Promise) contract of a parameter of `declaration`, if any. */
   readonly parameter: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => IrType | undefined;
   /** The dynamic result contract of `declaration`, or natively its Boolean carrier, if any. */
@@ -300,6 +327,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   readonly resolver: {
     readonly resolveDynamic?: () => ValType;
     readonly dynamicCarrierIsExternref?: () => boolean;
+    readonly localNeedsDynamicCarrier?: (declaration: ts.VariableDeclaration) => boolean;
     readonly unresolvedNameIsAbsent?: (node: ts.Identifier) => boolean;
     /** (#7354 Fa) The all-dynamic signature of an unannotated function expression, if the lane admits one. */
     readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => Signature | undefined;
@@ -309,14 +337,40 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
+    /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
+    readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
      * (#7354 C2) Some function expression binds its own `this` (`closureCodeStrictness`): a direct call of a closure
      * installs no receiver, so then every call of a closure value is the dispatcher's, which installs one.
      */
     readonly closuresBindReceivers?: () => boolean;
+    /** (#7354 O7) A dynamic value's named member takes a compound write (from-ast `lowerDynamicMemberCompound`). */
+    readonly dynamicCompoundMemberWrites?: () => boolean;
     /** (#7354 C2) {@link ProgramDynamicContracts.codeStrictness} of a function expression. */
     readonly closureCodeStrictness?: CodeStrictness;
+    /**
+     * (#7557) Where closures are function objects and a call through a value may reach a built-in
+     * (`callsBuiltinsThroughValues`), module-init installs the realm's built-in caller.
+     */
+    readonly realmBuiltinCaller?: () => boolean;
+    /**
+     * (#7471) The helper a `delete` of a member calls: its enclosing code's strictness, the rule a dynamic PutValue's
+     * failure follows (unknown code is strict, as there).
+     */
+    readonly dynamicDeleteSymbol?: (site: ts.DeleteExpression) => string;
+    /** (#7471) A function-local object reaches a delete as the raw externref, which is the carrier's value. */
+    readonly dynamicDeleteBoxesExternref?: () => boolean;
+    /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
+    readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN;
+    /** (#7609) A `this` of script code reads the realm's global object (`isScriptThis`). */
+    readonly globalObjectThis?: (expr: ts.Expression) => boolean;
   };
+  /**
+   * (#7363 A4) Some sloppy function binds ambient `this`, which a plain call makes the global object, and lets it
+   * escape (`ownThisEscapes`): a global-object value may then write any global, which `pristineBuiltinGlobal` does not
+   * see. Admission asks it (`refuseUnadmittedLiteralEvalSites`); no lowering does.
+   */
+  readonly ambientThisMayBeGlobal: boolean;
   /**
    * (#7260) The strictness of a function's or a script's code (`functionCodeStrict`), and (#7354 C2) where the code is
    * a function on the native lane whose closures are function objects and that reads its own `this`, the strictness
@@ -325,8 +379,9 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
    */
   readonly codeStrictness: CodeStrictness;
   /**
-   * {@link legalizeSourceDynamicValues} for the functions lowered from `roots`. `converts` names a call that converts
-   * its arguments itself (#7354 T: an admitted `isNaN(v)`), so an argument has no implicit flow into its parameter.
+   * {@link legalizeSourceDynamicValues} for the functions lowered from `roots`. `converts` names an admitted conversion
+   * call (#7354 T `isNaN(v)`, #7350 B3a `Number(v)`, `String(v)`, `Boolean(v)`): it converts its arguments itself, so an
+   * argument has no implicit flow into its parameter, and its value is the conversion's primitive, never dynamic.
    */
   readonly legalize: (
     roots: ts.FunctionDeclaration | readonly ts.Statement[],
@@ -342,31 +397,52 @@ export interface RefusalOwners {
   readonly declarationOf: (unit: IrUnitId) => ts.Node | undefined;
   /** The function's body is the abort: its statements were never lowered, so no rule reads them. */
   readonly aborted: (fn: ts.FunctionLikeDeclaration) => boolean;
+  /** (#7486) The program-wide id of a run-time abort site in `fn` with `reason`, where the build records them. */
+  readonly abortSite: (fn: IrFunction, reason: string) => number | undefined;
 }
 
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
- * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code.
+ * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
+ * `startupSources` are the sources startup runs, every one but the literal dynamic-code sources (#7487). The answers
+ * that need the program's only script to run first are asked over them: the script-var homes
+ * (`irOwnedScriptVarHome`), the function declarations read as values, the Annex B block functions and the static
+ * function values. Every other answer here reads the whole program. (#7487) `literalFunctionSites`: the program has a
+ * literal `Function` site, which makes a value of its source's declaration as a declaration read as a value does.
+ * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  */
 export function programDynamicContracts(
   input: {
     readonly checker: ts.TypeChecker;
     readonly policy: SourcePolicy;
-    readonly codeStrictness?: (node: ts.FunctionLikeDeclaration | ts.SourceFile) => boolean;
+    readonly codeStrictness?: (node: ts.Node) => boolean;
   },
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
+  startupSources: readonly ts.SourceFile[],
+  {
+    literalFunctionSites = false,
+    numberFormatOwner,
+  }: { readonly literalFunctionSites?: boolean; readonly numberFormatOwner: IrSourceId },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   // (#7354 F1b) A function object's `name` is a native string.
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
-  const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, sourceFiles) : [];
-  const objects = programObjects(
+  const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, startupSources) : [];
+  const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
+  const globals: RealmGlobals = {
+    isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
+    foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
+  };
+  const source = programObjects(
     sourceFiles,
-    functionDeclarationValues.length > 0,
-    pristineBuiltinGlobal(checker, sourceFiles),
+    functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
+    globals,
   );
+  // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
+  const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
+  const objects = builtinCaller ? { ...source, functions: true } : source;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
@@ -377,13 +453,11 @@ export function programDynamicContracts(
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const bindsReceiver = (node: ts.Node): boolean =>
-    (ts.isFunctionExpression(node) && codeStrictness(node).ambientThisStrict !== undefined) ||
-    ts.forEachChild(node, bindsReceiver) === true;
-  const closuresBindReceivers = functionObjects && sourceFiles.some(bindsReceiver);
+  const receivers = receiverBindings(sourceFiles, codeStrictness);
   const provenance = sourceDynamicProvenance(
     checker,
-    sourceFiles,
+    startupSources,
+    globals.isPristineGlobal,
     nativeDynamicLane(policy),
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
@@ -391,20 +465,30 @@ export function programDynamicContracts(
   return {
     ...provenance,
     functionDeclarationValues,
+    blockFunctions,
     codeStrictness,
+    ambientThisMayBeGlobal: receivers.ambientThisMayBeGlobal,
     parameter: (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter),
     resolver: nativeDynamicLane(policy)
       ? {
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
+          localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
           unresolvedNameIsAbsent: (node) => absentGlobal(checker, node),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
-            !closuresBindReceivers && staticFunctionValue(checker, policy, sourceFiles, declaration),
-          closuresBindReceivers: () => closuresBindReceivers,
+            !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
+          closuresBindReceivers: () => receivers.closuresBindReceivers,
+          dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
-          isPristineBuiltinGlobal: pristineBuiltinGlobal(checker, sourceFiles),
+          isPristineBuiltinGlobal: globals.isPristineGlobal,
+          foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
+          realmBuiltinCaller: () => builtinCaller,
+          dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
+          dynamicDeleteBoxesExternref: () => true,
+          dynamicForInPlan: () => FOR_IN_PLAN,
+          globalObjectThis: isScriptThis,
         }
       : {},
     result: (declaration) =>
@@ -429,12 +513,44 @@ export function programDynamicContracts(
         functions,
         provenance.carries,
         sourceFiles,
+        globals,
         allocations,
-        objects,
+        {
+          objects,
+          catches: sourceFiles.some(readsCatchPayload),
+          // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
+          numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
+        },
         owners,
         converts,
       ),
   };
+}
+
+/**
+ * One pass over every non-arrow function-like. (#7354 C2) `closuresBindReceivers`: some function expression binds its
+ * own `this` from the dispatcher's receiver (`ambientThisStrict`, defined only where functions are values). (#7363
+ * A4) `ambientThisMayBeGlobal`: some function that is not known strict reads its ambient `this` and lets it escape.
+ * That one is judged from the code's own strictness, whether or not functions are values: a sloppy plain call gives
+ * the global object too, and only the run-time trap in sloppy `dyn.current_this` stops it today (#7503).
+ */
+function receiverBindings(
+  sourceFiles: readonly ts.SourceFile[],
+  codeStrictness: CodeStrictness,
+): { readonly closuresBindReceivers: boolean; readonly ambientThisMayBeGlobal: boolean } {
+  let closuresBindReceivers = false;
+  let ambientThisMayBeGlobal = false;
+  const visit = (node: ts.Node): void => {
+    if (isReceiverBindingFunction(node)) {
+      const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
+      closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
+      ambientThisMayBeGlobal ||=
+        functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
+    }
+    ts.forEachChild(node, visit);
+  };
+  sourceFiles.forEach(visit);
+  return { closuresBindReceivers, ambientThisMayBeGlobal };
 }
 
 /**
@@ -471,14 +587,15 @@ function refuseImplicitDynamicFlows(
   roots: readonly ts.Node[],
   carries: Carries,
   aborted: RefusalOwners["aborted"],
-  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+  globals: RealmGlobals,
   converts: (call: ts.CallExpression) => boolean,
 ): void {
   const any = checker.getAnyType();
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const converted = ts.isCallExpression(node.parent) && node.parent.expression !== node && converts(node.parent);
-    const exempt = (e: ts.Expression) => passedOn(e) || converted || realmBuiltinOperand(e, isPristineGlobal);
+    const exempt = (e: ts.Expression) =>
+      passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node);
       if (contextual !== undefined && contextual !== any && !landsInCarrier(node, checker, policy, carries))
@@ -514,32 +631,39 @@ function passedOn(node: ts.Expression): boolean {
 }
 
 /**
+ * (#7354 F2, P1) `value` is an argument of the dispatcher's call, which takes every argument as a carrier whatever the
+ * lib types it: a method call on a dynamic receiver (`o.hasOwnProperty(k)`'s `PropertyKey`) or (#7580) a call through
+ * a dynamic value (`var d = Object.defineProperty; d(o, k, { value: v })`), which a direct call of a source function is
+ * not (its parameters keep their contracts); so is a field (name or value) of an object literal passed to one, a
+ * property of the object the call receives.
+ */
+function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
+  let argument = value;
+  while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+  const call = argument.parent;
+  if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
+  const callee = call.expression;
+  return (
+    (carries(callee) && sourceFunctionCallee(checker, call) === undefined) ||
+    ((ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) && carries(callee.expression))
+  );
+}
+
+/**
  * `value` lands where the dynamic value is held, whatever the checker types that place: stored by a plain `=` into a
- * binding that may hold it, or (#7354 W2) the initializer of such a binding, an argument for a parameter whose
- * contract is dynamic, a value returned from a function whose result is. The checker reads the type of the last
- * three from a JSDoc tag, which is a comment (`syntacticAnnotation`); a syntactically annotated binding, parameter
- * or result never holds the dynamic value, so the flow into it stays checked.
+ * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
+ * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
+ * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
+ * function's returned value have no contextual type, since no JSDoc tag is parsed on this lane.
  */
 function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: SourcePolicy, carries: Carries) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
-  if (ts.isVariableDeclaration(parent))
-    return parent.initializer === value && ts.isIdentifier(parent.name) && carries(parent.name);
-  if (ts.isReturnStatement(parent)) {
-    const owner = ts.findAncestor(parent, ts.isFunctionLike);
-    return (
-      owner !== undefined &&
-      ts.isFunctionDeclaration(owner) &&
-      sourceDynamicResult(checker, policy, owner, carries)?.kind === "dynamic"
-    );
-  }
+  if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
-  // (#7354 F2, P1) A method call on a dynamic receiver is the [[Get]], then the dispatcher's call, which takes every
-  // argument as a carrier whatever the lib types the method (`o.hasOwnProperty(k)`'s `PropertyKey`).
   const access = parent.expression;
-  if ((ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) && carries(access.expression))
-    return true;
+  if (ts.isPropertyAccessExpression(access) && primitiveTrimCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
   const parameter = callee.parameters[parent.arguments.indexOf(value)];
@@ -566,8 +690,9 @@ function legalizeSourceDynamicValues(
   functions: readonly IrFunction[],
   carries: Carries,
   sourceFiles: readonly ts.SourceFile[],
+  globals: RealmGlobals,
   allocations: AllocSiteRegistry,
-  objects: ProgramObjects,
+  program: LegalizationProgram,
   owners: RefusalOwners,
   converts: (call: ts.CallExpression) => boolean,
 ): readonly IrFunction[] {
@@ -586,7 +711,6 @@ function legalizeSourceDynamicValues(
     );
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
-  const catches = sourceFiles.some(readsCatchPayload);
   // A gap is the refusal of the function it was met in.
   const owned = <T>(fn: IrFunction, step: () => T): T => {
     try {
@@ -600,19 +724,11 @@ function legalizeSourceDynamicValues(
     }
   };
   const legalized = retargeted.map((fn) =>
-    owned(fn, () => legalizeDynamicValues(fn, allocations, { objects, catches })),
+    owned(fn, () => legalizeDynamicValues(fn, allocations, program, (reason) => owners.abortSite(fn, reason))),
   );
-  if (catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
+  if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index]))
-    refuseImplicitDynamicFlows(
-      checker,
-      policy,
-      roots,
-      carries,
-      owners.aborted,
-      pristineBuiltinGlobal(checker, sourceFiles),
-      converts,
-    );
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts);
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
 }

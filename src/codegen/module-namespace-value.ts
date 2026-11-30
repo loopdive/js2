@@ -5,14 +5,19 @@ import type { GlobalDef, ValType, WasmFunction } from "../ir/types.js";
 import { ts } from "../ts-api.js";
 import { emitCachedFuncClosureAccess, ensureFuncClosureSingleton } from "./closures.js";
 import { emitLazyClassObjectGet } from "./expressions/extern.js";
+import { isNodeBuiltinSpecifier } from "./expressions/node-builtin-named-import.js";
 import { popBody, pushBody } from "./context/bodies.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
-import { isNodeBuiltin, normalizeNodeBuiltin } from "../import-resolver.js";
+import { normalizeNodeBuiltin } from "../import-resolver.js";
+import { aliasedSymbolAt } from "../shared/aliased-symbol.js";
 import { ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { stringConstantExternrefInstrs } from "./native-strings.js";
 import { ensureObjectRuntime } from "./object-runtime.js";
+import { absoluteGlobalIdx } from "./module-bindings/global-space.js";
+import { type ModuleBinding, moduleBindingOf } from "./module-bindings/module-binding-table.js";
+import { moduleBindingState } from "./module-bindings/source-binding-projection.js";
 import { addStringConstantGlobal } from "./registry/imports.js";
 import { addFuncType } from "./registry/types.js";
 import { withRuntimeModuleCallableBindings } from "./runtime-module-callable-metadata.js";
@@ -46,7 +51,7 @@ interface NamespaceFunctionExport {
 interface NamespaceGlobalExport {
   readonly kind: "global";
   readonly key: string;
-  readonly globalName: string;
+  readonly binding: ModuleBinding;
 }
 
 /**
@@ -83,7 +88,7 @@ interface NamespaceHostMemberExport {
 interface NamespaceLiveExport {
   readonly kind: "live";
   readonly key: string;
-  readonly globalName: string;
+  readonly binding: ModuleBinding;
 }
 
 /**
@@ -172,7 +177,7 @@ function hostMemberOf(
   specifier: ts.Expression | undefined,
   binding: ts.ImportSpecifier | ts.ExportSpecifier,
 ): { moduleName: string; propertyName: string } | undefined {
-  if (specifier === undefined || !ts.isStringLiteral(specifier) || !isNodeBuiltin(specifier.text)) return undefined;
+  if (!isNodeBuiltinSpecifier(specifier)) return undefined;
   return {
     moduleName: normalizeNodeBuiltin(specifier.text),
     propertyName: (binding.propertyName ?? binding.name).text,
@@ -227,15 +232,17 @@ function nodeBuiltinReexport(symbol: ts.Symbol): { moduleName: string; propertyN
   return undefined;
 }
 
-/** The module-global cell of a simple or destructured top-level binding. */
+/**
+ * The module binding of a simple or destructured top-level declaration — the exporting module's own, which the
+ * importer's bare names may not show (#7470).
+ */
 function topLevelVariableBinding(
   ctx: CodegenContext,
   node: ts.Declaration,
-): { name: string; list: ts.VariableDeclarationList } | undefined {
+): { binding: ModuleBinding; list: ts.VariableDeclarationList } | undefined {
   if (!(ts.isVariableDeclaration(node) || ts.isBindingElement(node)) || !ts.isIdentifier(node.name)) {
     return undefined;
   }
-  const name = node.name.text;
   let owner: ts.Node = node;
   // Nested object/array patterns still belong to one VariableDeclaration.
   // Do not admit parameters, catch bindings, or function-local variables.
@@ -247,27 +254,28 @@ function topLevelVariableBinding(
   if (!ts.isVariableDeclarationList(list)) return undefined;
   const statement = list.parent;
   if (!ts.isVariableStatement(statement) || statement.parent !== statement.getSourceFile()) return undefined;
-  return ctx.moduleGlobals.has(name) ? { name, list } : undefined;
+  const binding = moduleBindingOf(ctx, node);
+  return binding ? { binding, list } : undefined;
 }
 
 /** `const` module exports, including destructured bindings. */
-function immutableTopLevelConstName(ctx: CodegenContext, node: ts.Declaration): string | undefined {
-  const binding = topLevelVariableBinding(ctx, node);
-  return binding !== undefined && (binding.list.flags & ts.NodeFlags.Const) !== 0 ? binding.name : undefined;
+function immutableTopLevelConstBinding(ctx: CodegenContext, node: ts.Declaration): ModuleBinding | undefined {
+  const found = topLevelVariableBinding(ctx, node);
+  return found !== undefined && (found.list.flags & ts.NodeFlags.Const) !== 0 ? found.binding : undefined;
 }
 
 /**
  * (#6651 N1) `export var x` / `export let x` at the top level of the exporting
  * module, when the binding lives in a module global this compilation can read.
  *
- * Deliberately the same shape as {@link immutableTopLevelConstName} minus the
+ * Deliberately the same shape as {@link immutableTopLevelConstBinding} minus the
  * `const` requirement: the difference between the two is not whether the
  * namespace can carry the binding, but whether the slot may hold a SNAPSHOT
  * (const) or must hold a live getter (var/let).
  */
-function mutableTopLevelBindingName(ctx: CodegenContext, node: ts.Declaration): string | undefined {
-  const binding = topLevelVariableBinding(ctx, node);
-  return binding !== undefined && (binding.list.flags & ts.NodeFlags.Const) === 0 ? binding.name : undefined;
+function mutableTopLevelBinding(ctx: CodegenContext, node: ts.Declaration): ModuleBinding | undefined {
+  const found = topLevelVariableBinding(ctx, node);
+  return found !== undefined && (found.list.flags & ts.NodeFlags.Const) === 0 ? found.binding : undefined;
 }
 
 /**
@@ -307,17 +315,6 @@ function cacheMap(ctx: CodegenContext): WeakMap<object, NamespaceObjectCache> {
 }
 
 /**
- * (#5330) The module specifier a namespace import names, or `undefined` when it
- * is not a plain string literal.
- */
-function namespaceImportSpecifier(declaration: ts.NamespaceImport): string | undefined {
-  const importDeclaration = declaration.parent.parent;
-  if (!ts.isImportDeclaration(importDeclaration)) return undefined;
-  const specifier = importDeclaration.moduleSpecifier;
-  return ts.isStringLiteral(specifier) ? specifier.text : undefined;
-}
-
-/**
  * The source file a symbol names when it IS an ES module (as opposed to a
  * TypeScript `namespace` block, which also carries the Module flags but has no
  * module namespace object of its own).
@@ -326,40 +323,23 @@ function moduleSourceFile(symbol: ts.Symbol): ts.SourceFile | undefined {
   return symbol.declarations?.find((node): node is ts.SourceFile => ts.isSourceFile(node));
 }
 
-function namespaceFunctionExports(
-  ctx: CodegenContext,
-  declaration: ts.NamespaceImport,
-): readonly NamespaceExport[] | undefined {
-  // (#5330) `import * as path from 'path'` — a namespace import OF a Node
-  // builtin is served by the host module thunk (`__node_<mod>`), never by a
-  // synthesized object. This optimizer asks the CHECKER for the module's
-  // exports, and with no `@types/node` in the program a BARE builtin specifier
-  // resolves to nothing at all: `getExportsOfModule` answers `[]`, which is an
-  // empty-but-truthy list, so the namespace was materialized as
-  // `__new_plain_object()` with no properties. `path.join` was then genuinely
-  // undefined ("join is not a function"), `path.sep` undefined, and
-  // `String(path)` `[object Object]` — while the module still imported
-  // `__node_path` for nothing. The `node:`-prefixed spelling escaped only by
-  // accident: the injected ambient `declare module "node:path"` gives it ONE
-  // export whose sole declaration lives in a `.d.ts`, which trips the
-  // mutable-value decline below and falls through to the host binding.
-  // Decline for the whole family, up front, for the actual reason.
-  //
-  // This does NOT affect a user module that RE-EXPORTS builtin members
-  // (`export { join } from 'node:path'`): that namespace belongs to the user
-  // module, and its entries keep the `host-member` lowering below.
-  const specifier = namespaceImportSpecifier(declaration);
-  if (specifier !== undefined && isNodeBuiltin(specifier)) return undefined;
-  let moduleSymbol = ctx.checker.getSymbolAtLocation(declaration.name);
-  if (!moduleSymbol) return undefined;
-  if ((moduleSymbol.flags & ts.SymbolFlags.Alias) !== 0) {
-    try {
-      moduleSymbol = ctx.checker.getAliasedSymbol(moduleSymbol);
-    } catch {
-      return undefined;
-    }
+/**
+ * The ES module whose namespace `identifier` imports: `import * as ns`, or a
+ * named or default import of a re-exported namespace (`export * as ns`,
+ * `import * as ns; export { ns }`, `export default ns`, `export = ns`). The
+ * checker's alias chain already resolves renames and `export *` hops to the
+ * module itself.
+ */
+export function moduleNamespaceSourceOf(ctx: CodegenContext, identifier: ts.Identifier): ts.SourceFile | undefined {
+  const declaration = ctx.oracle.valueDeclarationOf(identifier);
+  if (
+    declaration === undefined ||
+    !(ts.isNamespaceImport(declaration) || ts.isImportSpecifier(declaration) || ts.isImportClause(declaration))
+  ) {
+    return undefined;
   }
-  return moduleSymbolNamespaceExports(ctx, moduleSymbol, new Set());
+  const target = ctx.oracle.aliasedValueDeclarationOf(identifier);
+  return target !== undefined && ts.isSourceFile(target) ? target : undefined;
 }
 
 /**
@@ -430,19 +410,19 @@ function moduleSymbolNamespaceExports(
       // exporting module's global is a correct namespace property. Without this
       // arm a single `export const` in the module declined the WHOLE namespace
       // object, and `ns.CONSTANT` trapped even though `ns.fn()` worked.
-      const constName = immutableTopLevelConstName(ctx, declarationNode);
+      const constBinding = immutableTopLevelConstBinding(ctx, declarationNode);
       // (#6651 V6) …unless the const still has a TDZ flag: a self-importing
       // module can read `ns.X` before the initializer runs, which must throw
       // (§10.4.6.8 step 12), so the slot needs the live, TDZ-checked getter.
-      if (constName !== undefined && ctx.tdzGlobals.has(constName)) {
-        exports.push({ kind: "live", key: exportedSymbol.getName(), globalName: constName });
+      if (constBinding !== undefined && moduleBindingState(ctx, constBinding).tdz) {
+        exports.push({ kind: "live", key: exportedSymbol.getName(), binding: constBinding });
         continue;
       }
-      if (constName !== undefined) {
+      if (constBinding !== undefined) {
         exports.push({
           kind: "global",
           key: exportedSymbol.getName(),
-          globalName: constName,
+          binding: constBinding,
         });
         continue;
       }
@@ -460,12 +440,12 @@ function moduleSymbolNamespaceExports(
       }
       // (#6651 N1) …and a mutable top-level `var`/`let` gets a LIVE getter
       // rather than declining the whole object.
-      const liveName = mutableTopLevelBindingName(ctx, declarationNode);
-      if (liveName !== undefined) {
+      const liveBinding = mutableTopLevelBinding(ctx, declarationNode);
+      if (liveBinding !== undefined) {
         exports.push({
           kind: "live",
           key: exportedSymbol.getName(),
-          globalName: liveName,
+          binding: liveBinding,
         });
         continue;
       }
@@ -556,23 +536,19 @@ function runtimeSurfaceCache(ctx: CodegenContext): WeakMap<ts.Symbol, RuntimeNam
   return cache;
 }
 
+/** The executable block of a TypeScript `namespace N { … }` outside a declaration file. */
+function runtimeNamespaceBlockOf(declaration: ts.Declaration): ts.ModuleBlock | undefined {
+  return ts.isModuleDeclaration(declaration) &&
+    declaration.body !== undefined &&
+    ts.isModuleBlock(declaration.body) &&
+    !declaration.getSourceFile().isDeclarationFile
+    ? declaration.body
+    : undefined;
+}
+
 function canonicalRuntimeNamespaceSymbol(ctx: CodegenContext, identifier: ts.Identifier): ts.Symbol | undefined {
-  let symbol = ctx.checker.getSymbolAtLocation(identifier);
-  if (!symbol) return undefined;
-  if ((symbol.flags & ts.SymbolFlags.Alias) !== 0) {
-    try {
-      symbol = ctx.checker.getAliasedSymbol(symbol);
-    } catch {
-      return undefined;
-    }
-  }
-  return symbol.declarations?.some(
-    (declaration) =>
-      ts.isModuleDeclaration(declaration) &&
-      declaration.body !== undefined &&
-      ts.isModuleBlock(declaration.body) &&
-      !declaration.getSourceFile().isDeclarationFile,
-  )
+  const symbol = aliasedSymbolAt(ctx.checker, identifier);
+  return symbol?.declarations?.some((declaration) => runtimeNamespaceBlockOf(declaration) !== undefined)
     ? symbol
     : undefined;
 }
@@ -675,14 +651,8 @@ function runtimeNamespaceFunctionSurface(
 
   const moduleBlocks = new Set<ts.ModuleBlock>();
   for (const declaration of symbol.declarations ?? []) {
-    if (
-      ts.isModuleDeclaration(declaration) &&
-      declaration.body !== undefined &&
-      ts.isModuleBlock(declaration.body) &&
-      !declaration.getSourceFile().isDeclarationFile
-    ) {
-      moduleBlocks.add(declaration.body);
-    }
+    const block = runtimeNamespaceBlockOf(declaration);
+    if (block !== undefined) moduleBlocks.add(block);
   }
 
   const mutableKeys = new Set<string>();
@@ -725,10 +695,10 @@ function runtimeNamespaceFunctionSurface(
   return surface;
 }
 
-/** A baked `global.get` over a NAMED module global, re-resolved after the flush. */
+/** A baked `global.get` over a module global, re-resolved after the flush. */
 interface NamedGlobalRead {
   readonly instr: { op: "global.get"; index: number };
-  readonly name: string;
+  readonly global: GlobalDef;
 }
 
 /**
@@ -740,16 +710,11 @@ interface NamedGlobalRead {
  */
 function rebaseNamespaceGlobalReads(ctx: CodegenContext, globalReads: readonly NamedGlobalRead[]): boolean {
   for (const read of globalReads) {
-    const current = ctx.moduleGlobals.get(read.name);
+    const current = absoluteGlobalIdx(ctx, read.global);
     if (current === undefined) return false;
     read.instr.index = current;
   }
   return true;
-}
-
-function absoluteGlobalIndex(ctx: CodegenContext, global: GlobalDef): number | undefined {
-  const localIndex = ctx.mod.globals.indexOf(global);
-  return localIndex < 0 ? undefined : ctx.numImportGlobals + localIndex;
 }
 
 function currentNamespaceFunctionHandle(ctx: CodegenContext, entry: NamespaceFunctionExport): number | undefined {
@@ -804,10 +769,7 @@ function ensureLiveBindingGetters(
       value = entry.global;
       flag = entry.initialized;
     } else {
-      const globalIdx = ctx.moduleGlobals.get(entry.globalName);
-      value = globalIdx === undefined ? undefined : ctx.mod.globals[globalIdx - ctx.numImportGlobals];
-      const flagIdx = ctx.tdzGlobals.get(entry.globalName);
-      flag = flagIdx === undefined ? undefined : ctx.mod.globals[flagIdx - ctx.numImportGlobals];
+      ({ value, tdz: flag } = moduleBindingState(ctx, entry.binding));
     }
     if (value === undefined) return undefined;
     const name = `__module_namespace_live_${ctx.mod.functions.length}`;
@@ -826,7 +788,7 @@ function ensureLiveBindingGetters(
     };
     ctx.liveBodies.add(fctx.body);
     if (flag !== undefined) {
-      const flagIdx = absoluteGlobalIndex(ctx, flag);
+      const flagIdx = absoluteGlobalIdx(ctx, flag);
       if (flagIdx === undefined) {
         ctx.liveBodies.delete(fctx.body);
         return undefined;
@@ -834,7 +796,7 @@ function ensureLiveBindingGetters(
       emitTdzCheckAtGlobal(ctx, fctx, flagIdx, entry.key, true);
     }
     // Resolved AFTER the check: building the throw can shift the global space.
-    const valueIdx = absoluteGlobalIndex(ctx, value);
+    const valueIdx = absoluteGlobalIdx(ctx, value);
     if (valueIdx === undefined) {
       ctx.liveBodies.delete(fctx.body);
       return undefined;
@@ -980,7 +942,7 @@ function ensureNamespaceObjectGetter(
     init: [{ op: "ref.null.extern" }],
   };
   ctx.mod.globals.push(cacheGlobal);
-  const cacheGlobalIdx = absoluteGlobalIndex(ctx, cacheGlobal);
+  const cacheGlobalIdx = absoluteGlobalIdx(ctx, cacheGlobal);
   if (cacheGlobalIdx === undefined) return undefined;
   return buildNamespaceObjectGetterBody(ctx, {
     cacheKey,
@@ -1132,7 +1094,7 @@ function buildNamespaceObjectGetterBody(ctx: CodegenContext, plan: NamespaceObje
     boxSymbolIdx: finalBoxSymbolIdx,
     definePropertyValueIdx: finalDefinePropertyValueIdx,
   } = plan.helpers;
-  const cacheGlobalIdx = absoluteGlobalIndex(ctx, cacheGlobal);
+  const cacheGlobalIdx = absoluteGlobalIdx(ctx, cacheGlobal);
   if (cacheGlobalIdx === undefined) return undefined;
 
   const getterName = `__get_module_namespace_${ctx.mod.functions.length}`;
@@ -1247,15 +1209,15 @@ function buildNamespaceObjectGetterBody(ctx: CodegenContext, plan: NamespaceObje
       getterFctx.body.push({ op: "call", funcIdx: classIdx });
       valueType = { kind: "externref" };
     } else if (entry.kind === "global") {
-      const globalIdx = ctx.moduleGlobals.get(entry.globalName);
-      const global = globalIdx === undefined ? undefined : ctx.mod.globals[globalIdx - ctx.numImportGlobals];
-      if (global === undefined) {
+      const global = entry.binding.value;
+      const globalIdx = absoluteGlobalIdx(ctx, global);
+      if (globalIdx === undefined) {
         popBody(getterFctx, savedBody);
         return undefined;
       }
-      const instr = { op: "global.get" as const, index: globalIdx! };
+      const instr = { op: "global.get" as const, index: globalIdx };
       getterFctx.body.push(instr);
-      globalReads.push({ instr, name: entry.globalName });
+      globalReads.push({ instr, global });
       valueType = global.type;
     } else if (entry.kind === "host-member") {
       // `__extern_get(__node_<mod>(), "<member>")` — the host module object's
@@ -1298,7 +1260,7 @@ function buildNamespaceObjectGetterBody(ctx: CodegenContext, plan: NamespaceObje
     popBody(getterFctx, savedBody);
     return undefined;
   }
-  const finalCacheGlobalIdx = absoluteGlobalIndex(ctx, cacheGlobal);
+  const finalCacheGlobalIdx = absoluteGlobalIdx(ctx, cacheGlobal);
   if (finalCacheGlobalIdx === undefined) {
     popBody(getterFctx, savedBody);
     return undefined;
@@ -1354,19 +1316,21 @@ function emitNamespaceObject(
 }
 
 /**
- * Materialize a stable enumerable namespace object when every runtime export is
- * an immutable function compiled into this module. Mixed/mutable namespaces
- * decline until live-binding getter cells are available.
+ * The namespace object a module-namespace import binding reads. It is the
+ * module's one object, shared with every other route to that module.
  */
 export function tryEmitCompiledModuleNamespaceObject(
   ctx: CodegenContext,
   fctx: FunctionContext,
   identifier: ts.Identifier,
 ): ValType | undefined {
-  const declaration = ctx.oracle.valueDeclarationOf(identifier);
-  if (declaration === undefined || !ts.isNamespaceImport(declaration)) return undefined;
-  const exports = namespaceFunctionExports(ctx, declaration);
-  return exports ? emitNamespaceObject(ctx, fctx, declaration, exports, true) : undefined;
+  const sourceFile = moduleNamespaceSourceOf(ctx, identifier);
+  if (sourceFile === undefined) return undefined;
+  // (#5330) A Node builtin's namespace is the host module object
+  // (`__node_<mod>`), even when its specifier resolves to a package source file.
+  const importDeclaration = ts.findAncestor(ctx.oracle.valueDeclarationOf(identifier), ts.isImportDeclaration);
+  if (isNodeBuiltinSpecifier(importDeclaration?.moduleSpecifier)) return undefined;
+  return tryEmitModuleNamespaceObjectForSource(ctx, fctx, sourceFile);
 }
 
 /**
