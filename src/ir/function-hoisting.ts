@@ -5,11 +5,11 @@
  * the dynamic value at entry, and the provenance counts every `var` of such a name as the dynamic value, so both ask
  * here.
  */
-import { ts } from "../ts-api.js";
+import { ts, forEachChild } from "../ts-api.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
-import { collectPatternBindingNames } from "./analysis/ast-scope.js";
-import type { IrFromAstResolver } from "./from-ast.js";
+import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
+import type { AstToIrOptions, IrFromAstResolver } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 
 /**
@@ -266,4 +266,63 @@ function binds(list: ts.VariableDeclarationList, name: string): boolean {
 
 function bindsName(binding: ts.BindingName, name: string): boolean {
   return [...collectPatternBindingNames(binding)].includes(name);
+}
+
+/** Parameter writes through a mapped arguments index share the parameter's existing cell when captured. */
+export function functionMutations(
+  fn: ts.FunctionLikeDeclaration,
+  options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "checker">,
+) {
+  const mutatedLets = collectMutatedLetNames(fn.body && ts.isBlock(fn.body) ? fn.body : undefined);
+  const mapped = new Set<string>();
+  if (options.unselected && options.functionCodeStrict === false && ts.isFunctionDeclaration(fn)) {
+    const { use, writes } = argumentsUsePlan(fn);
+    if (use === "formal-index") {
+      for (const index of writes) mapped.add((fn.parameters[index]!.name as ts.Identifier).text);
+    }
+  }
+  return {
+    mutatedLets,
+    mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
+      if (!mapped.has(name)) return mutatedLets.has(name);
+      return !options.checker || !sharesCell(parameter, options.checker);
+    },
+  };
+}
+
+/** Locals and parameters explicitly assigned within this body, excluding nested functions. */
+export function collectMutatedLetNames(body: ts.Block | undefined): Set<string> {
+  const writes = new Set<string>();
+  if (!body) return writes;
+  const visit = (node: ts.Node): void => {
+    // Skip nested function bodies — their writes belong to their own
+    // scope. The outer `mutatedLets` only governs outer-scope `let`s.
+    if (
+      node !== body &&
+      (ts.isFunctionDeclaration(node) ||
+        ts.isFunctionExpression(node) ||
+        ts.isArrowFunction(node) ||
+        ts.isMethodDeclaration(node))
+    ) {
+      return;
+    }
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.kind;
+      if (
+        op === ts.SyntaxKind.EqualsToken ||
+        (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken)
+      ) {
+        if (ts.isIdentifier(node.left)) writes.add(node.left.text);
+      }
+    }
+    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+      const op = node.operator;
+      if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) {
+        if (ts.isIdentifier(node.operand)) writes.add(node.operand.text);
+      }
+    }
+    forEachChild(node, visit);
+  };
+  forEachChild(body, visit);
+  return writes;
 }
