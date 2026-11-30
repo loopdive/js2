@@ -2,7 +2,7 @@
 //
 // #7352 (array PR A) — `Array` as a realm value on the Prepared path: `Array` and `Array.prototype` as values,
 // `Array(…)` / `new Array(…)`, `Array.isArray` called and held, `length`, constant index keys, the "Array" tag,
-// `instanceof Array`, `constructor`. What PR A leaves out (iteration, every Array.prototype method body, ToPrimitive of
+// `instanceof Array`, `constructor`. What PR A leaves out (for-of, every Array.prototype method body, ToPrimitive of
 // an array) refuses or aborts; literals and computed keys are #7579's (tests/issue-7579-array-literals.test.ts).
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
@@ -89,6 +89,11 @@ describe("#7352 — Array as a realm value agrees with node", () => {
   it.each(VALUES)("%s (at module level)", async (_label, body) => agrees(body), SLOW);
   it.each(VALUES.slice(0, 4))("%s (inside a function)", async (_label, body) => agrees(inFunction(body)), SLOW);
   it(
+    "enumerates array keys in for-in order",
+    () => agrees('var f = function (a) { var s = ""; for (var p in a) s += p; return s; }; var out = f(Array(1, 2));'),
+    SLOW,
+  );
+  it(
     "an array's length is never negative zero; an element keeps it",
     () =>
       agrees(`var a = Array(1, 2, 3), b = Array(1), c = Array(1); a.length = -0;
@@ -152,10 +157,6 @@ describe("#7352 — what PR A leaves out refuses or aborts", () => {
     [
       "for-of over an array",
       "var f = function (a) { var s = 0; for (var v of a) s += v; return s; }; var out = String(f(Array(1, 2)));",
-    ],
-    [
-      "for-in over an array",
-      'var f = function (a) { var s = ""; for (var p in a) s += p; return s; }; var out = f(Array(1, 2));',
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
