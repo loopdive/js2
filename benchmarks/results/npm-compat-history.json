@@ -55850,6 +55850,52 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-11-30T06:18:13.392Z",
+      "sourceRevision": "fd6048cce4379f5f3363a82a13c67c0f1604821d",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.32633837340954613,
+            "dynamic": 0.012133213933856064
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0004301286635474536
+          },
+          "standalone": {}
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-11-30T06:44:22.477Z",
+      "sourceRevision": "26bd0a34adeb972177629b8d1545a657349c3b2b",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5198311085657844,
+            "dynamic": 0.01444662072566906
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0006897604614627354
+          },
+          "standalone": {}
+        }
+      }
     }
   ]
 }

@@ -8,6 +8,7 @@ import type { Instr, ValType, WasmFunction } from "../../ir/types.js";
 import { popBody, pushBody } from "../context/bodies.js";
 import { resolveArrayInfo } from "../array-methods.js";
 import { definedFuncHandleOf, mintDefinedFunc, pushDefinedFunc } from "../func-space.js"; // (#1916 S3b) stable-regime minting
+import { INVALID_DATE_TIME, storeDateTimeClip } from "../../runtime/wasmgc/values/date-time-clip.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { buildSpreadArgList } from "../spread-arg-list.js"; // (#5361)
 import { type CodegenContext, type FunctionContext, hostFreeEnvironment } from "../context/types.js";
@@ -1960,60 +1961,14 @@ function compileDateMethodCall(
       compileExpression(ctx, fctx, callExpr.arguments[0]!, { kind: "f64" });
       fctx.body.push({ op: "local.set", index: tempArg });
 
-      // isInvalid = (arg != arg)  // NaN
-      //          OR (f64.abs(arg) > 8.64e15)  // TimeClip out-of-range / ±Inf
-      fctx.body.push({ op: "local.get", index: tempArg });
-      fctx.body.push({ op: "local.get", index: tempArg });
-      fctx.body.push({ op: "f64.ne" });
-      fctx.body.push({ op: "local.get", index: tempArg });
-      fctx.body.push({ op: "f64.abs" });
-      fctx.body.push({ op: "f64.const", value: 8.64e15 });
-      fctx.body.push({ op: "f64.gt" });
-      fctx.body.push({ op: "i32.or" });
-
-      // then: write sentinel, push NaN
-      const savedThen = pushBody(fctx);
-      fctx.body.push({ op: "local.get", index: tempRef });
-      fctx.body.push({ op: "i64.const", value: -9223372036854775808n });
-      fctx.body.push({
-        op: "struct.set",
-        typeIdx: dateTypeIdx,
-        fieldIdx: 0,
-      });
-      fctx.body.push({ op: "f64.const", value: NaN });
-      const thenInstrs = fctx.body;
-      popBody(fctx, savedThen);
-
-      // else: trunc to i64, write, return as f64
-      const savedElse = pushBody(fctx);
-      fctx.body.push({ op: "local.get", index: tempRef });
-      fctx.body.push({ op: "local.get", index: tempArg });
-      fctx.body.push({ op: "i64.trunc_sat_f64_s" });
-      const tempNewTs = allocTempLocal(fctx, { kind: "i64" });
-      fctx.body.push({ op: "local.tee", index: tempNewTs });
-      fctx.body.push({
-        op: "struct.set",
-        typeIdx: dateTypeIdx,
-        fieldIdx: 0,
-      });
-      fctx.body.push({ op: "local.get", index: tempNewTs });
-      fctx.body.push({ op: "f64.convert_i64_s" });
-      releaseTempLocal(fctx, tempNewTs);
-      const elseInstrs = fctx.body;
-      popBody(fctx, savedElse);
-
-      fctx.body.push({
-        op: "if",
-        blockType: { kind: "val", type: { kind: "f64" } },
-        then: thenInstrs,
-        else: elseInstrs,
-      });
-
+      const clipped = allocTempLocal(fctx, { kind: "i64" });
+      fctx.body.push(...storeDateTimeClip(dateTypeIdx, tempRef, tempArg, clipped));
+      releaseTempLocal(fctx, clipped);
       releaseTempLocal(fctx, tempArg);
     } else {
       // setTime() with no arg → NaN (Invalid Date)
       fctx.body.push({ op: "local.get", index: tempRef });
-      fctx.body.push({ op: "i64.const", value: -9223372036854775808n });
+      fctx.body.push({ op: "i64.const", value: INVALID_DATE_TIME });
       fctx.body.push({
         op: "struct.set",
         typeIdx: dateTypeIdx,
