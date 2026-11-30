@@ -6893,10 +6893,11 @@ function emitElementWrite(
 function lowerIndexedArgument(
   access: ts.ElementAccessExpression,
   cx: LowerCtx,
-  rhs?: ts.Expression,
+  operation?: ts.Expression | "delete",
 ): IrValueId | undefined {
   const boxed = (e: ts.Expression) =>
     functionObjects.concreteIntoDynamic(lowerExpr(e, cx, irDynamic()), e, functionObjectLoweringHost(cx));
+  const rhs = operation === "delete" ? undefined : operation;
   return argumentObject.formalArgumentAccess(
     access,
     cx,
@@ -6906,7 +6907,7 @@ function lowerIndexedArgument(
       if (!binding) demoteToLegacy("body-shape-rejected", "mapped index lost its parameter storage");
       return storeIdentifierWrite(name, { kind: "scope", binding }, { source: rhs, lower: () => value }, cx);
     },
-    rhs && (() => boxed(rhs)),
+    operation === "delete" ? operation : rhs && (() => boxed(rhs)),
   );
 }
 
@@ -8034,21 +8035,20 @@ function lowerClosureCall(
  */
 function lowerDynamicDelete(expr: ts.DeleteExpression, cx: LowerCtx): IrValueId | null {
   const operand = skipOuterExpressions(expr.expression);
-  let receiverExpr: ts.Expression;
   let keyExpr: ts.Expression | undefined;
   let keyName: string | undefined;
   if (ts.isPropertyAccessExpression(operand) && ts.isIdentifier(operand.name) && !operand.questionDotToken) {
-    receiverExpr = operand.expression;
     keyName = operand.name.text;
   } else if (ts.isElementAccessExpression(operand) && !operand.questionDotToken) {
-    receiverExpr = operand.expression;
+    const indexed = lowerIndexedArgument(operand, cx, "delete");
+    if (indexed !== undefined) return indexed;
     keyExpr = operand.argumentExpression;
   } else {
     return null;
   }
   const symbol = cx.resolver?.dynamicDeleteSymbol?.(expr);
   if (symbol === undefined) return null;
-  const lowered = lowerExpr(receiverExpr, cx, irDynamic());
+  const lowered = lowerExpr(operand.expression, cx, irDynamic());
   const receiver =
     cx.resolver?.dynamicDeleteBoxesExternref?.() === true && isRawExternrefReceiver(cx.builder.typeOf(lowered), cx)
       ? cx.builder.emitBox(lowered, irDynamic())
@@ -15568,14 +15568,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
   const other = leftU ? expr.right : expr.left;
-  // A typed array index has a non-undefined TypeScript element type even when
-  // the runtime index is out of bounds. Until the IR carries first-class
-  // `undefined` through a numeric-vector read, only a proven in-bounds access
-  // may participate in the never-undefined fold below. Unproven reads stay on
-  // the direct SAFE path instead of folding `a[i] === undefined` to false.
-  // (#7292) A script-var vec's read is the carrier: the tag test below; (#7579) so is a dynamic receiver's.
+  // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof.
   if (
     ts.isElementAccessExpression(other) &&
+    argumentObject.plannedFormalArgumentIndex(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
     !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))

@@ -70,6 +70,13 @@ describe("#7562 — arguments.length", () => {
         " return '' + before + ':' + read(); } var g = f; var out = f(3) + '/' + g();",
     ],
     [
+      "indexed deletion detaches the parameter mapping before recreating the property",
+      "function f(a) { var ok = delete (arguments[0]); var gone = typeof arguments[0];" +
+        " arguments[0] = 9; var old = a; a = 8; return '' + ok + ':' + gone + ':' + old + ':' + arguments[0] + ':' + arguments.length; }" +
+        " function s(a) { 'use strict'; delete arguments[0]; return '' + a + ':' + typeof arguments[0]; }" +
+        " var g = f; var out = f(3) + '/' + g() + '/' + s(4);",
+    ],
+    [
       "literal bracket length through direct and indirect calls",
       "function f(a) { return arguments['length']; } var g = f; var out = '' + f(1, 2, 3) + g();",
     ],
