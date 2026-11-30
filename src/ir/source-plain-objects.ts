@@ -151,6 +151,7 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
       objectStatic !== undefined;
+    if (objectStatic === "getOwnPropertyNames") realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     functions ||=
@@ -177,6 +178,7 @@ export function programObjects(
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
+  if (escapes || staticValues.has("getOwnPropertyNames")) realmFamilies.add("array");
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,

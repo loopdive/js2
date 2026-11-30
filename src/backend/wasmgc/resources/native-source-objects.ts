@@ -86,7 +86,7 @@ import {
   buildErrorToStringDefinition,
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
-import type { NativeRealmArrays } from "./native-realm-arrays.js";
+import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
@@ -469,6 +469,10 @@ const ROWS = {
     signature: { params: [EXTERNREF, F64, F64], results: [] },
     body: ({ kernel }, tx) =>
       buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+  },
+  "js.object.own-names": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays),
   },
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
