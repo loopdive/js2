@@ -131,6 +131,9 @@ import {
   realmToNumber,
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
+import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
+import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
+
 import { TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
 import {
   IR_DYN_ADD_FN,
@@ -1063,8 +1066,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   preparedOrdinaryPropertyRead?(
     expression: ts.PropertyAccessExpression,
   ): { readonly key: string; readonly resultType: IrType } | undefined;
-  /** (#7354 O1) The literal is an ordinary object on the Prepared path. */
-  preparedOrdinaryObjectLiteral?(literal: ts.ObjectLiteralExpression): boolean;
+  /** (#7354 O1, #7579) The literal is the realm's on the Prepared path: an ordinary object, or an array. */
+  preparedRealmLiteral?(literal: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression): boolean;
   /**
    * #3787 checker identity for the global String constructor. JavaScript
    * inputs compiled without lib declarations may leave the identifier
@@ -4567,7 +4570,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     annotated = irVec(irVal(elementValType), true);
   }
   let inferredEmptyArrayHint: IrType | undefined;
-  if (annotated === undefined && ts.isArrayLiteralExpression(d.initializer) && d.initializer.elements.length === 0) {
+  const emptyLiteral = ts.isArrayLiteralExpression(d.initializer) && d.initializer.elements.length === 0;
+  if (annotated === undefined && emptyLiteral && !cx.resolver?.preparedRealmLiteral?.(d.initializer)) {
     const inference = cx.emptyArrayInference.resultForLiteral(d.initializer);
     if (inference?.kind === "rejected") {
       demoteToLegacy("body-shape-rejected", emptyArrayInferenceDiagnostic(inference, cx.funcName));
@@ -5287,16 +5291,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (ts.isElementAccessExpression(expr)) {
     return lowerElementAccess(expr, cx, hint);
   }
-  // Slice 12 (#1169o) — `ArrayLiteralExpression` is selector-accepted
-  // for shape but the IR doesn't yet emit `vec.new_fixed`. Throw clean
-  // fallback so the enclosing function reverts to legacy. The selector
-  // accepts the shape primarily so functions whose only "non-Phase-1"
-  // construct is an array-literal callee argument (e.g. `f([1,2,3])`)
-  // don't drop their callee from the IR claim set via the call-graph
-  // closure.
-  if (ts.isArrayLiteralExpression(expr)) {
-    return lowerArrayLiteral(expr, cx, hint);
-  }
+  if (ts.isArrayLiteralExpression(expr)) return lowerArrayLiteral(expr, cx, hint);
   if (expr.kind === ts.SyntaxKind.ThisKeyword) return lowerThis(expr, cx);
   if (ts.isIdentifier(expr)) {
     const read = classifyIdentifierRead(expr, cx);
@@ -5550,6 +5545,8 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
       countedPush?.capacity,
     );
   }
+  if (cx.resolver?.preparedRealmLiteral?.(expr) === true)
+    return lowerPreparedArrayLiteral(expr, functionObjectLoweringHost(cx));
   // Elision stays out of scope. Spread is adopted (#4487) only for operands
   // whose element count is provable at compile time — see
   // `planArrayLiteralSpread`; a `null` plan means at least one operand needs a
@@ -6533,7 +6530,7 @@ function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint
   if (openCarrierHome !== undefined) return emitOpenCarrierObject(cx.builder, openCarrierHome);
   // (#7354 O1) The Prepared backend has no closed object struct: a literal it owns is an ordinary object.
   if (
-    cx.resolver?.preparedOrdinaryObjectLiteral?.(expr) === true ||
+    cx.resolver?.preparedRealmLiteral?.(expr) === true ||
     expr.properties.some((property) => ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property))
   ) {
     return lowerOrdinaryObjectLiteral(expr, cx);
@@ -6682,7 +6679,7 @@ function lowerOrdinaryObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerC
     else if (type.kind === "val" && type.val.kind !== "externref" && type.val.kind !== "ref_extern")
       demoteToLegacy("body-shape-rejected", "ordinary descriptor value has no exact boxing contract");
     value = cx.builder.emitCoerceToExternref(value);
-    const flags = cx.builder.emitConst({ kind: "f64", value: 191 }, IR_F64);
+    const flags = cx.builder.emitConst({ kind: "f64", value: FULL_DATA_DESCRIPTOR }, IR_F64);
     cx.builder.emitCall(irIntrinsicFuncRef("js.object.define-data"), [object, key, value, flags], null);
   }
   return object;
@@ -6838,16 +6835,16 @@ function boxVecToDynamic(recv: IrValueId, cx: LowerCtx): IrValueId {
 
 /**
  * The `dyn.member_get` / `dyn.member_set` operands of a named member write (`recv.name = v`, and on the Prepared lane
- * `recv.name op= v`) whose receiver is a dynamic value, or `undefined`: the receiver, the name boxed as a string key,
- * and whether a failed `[[Set]]` is ignored (sloppy) rather than a TypeError.
+ * `recv.name op= v`, (#7579) `recv[key] op= v`) whose receiver is a dynamic value, or `undefined`: the receiver, the
+ * key (a name boxed as a string), and whether a failed `[[Set]]` is ignored (sloppy) rather than a TypeError.
  * - (#7106 S3c) a dynamic receiver in a function whose code strictness the lowering knows (an ambient-`this`
  *   subject): PutValue's strict/sloppy failure rule preserved;
  * - (#7354 O3) a raw externref receiver (a Prepared function-local object), boxed onto the carrier as the read's;
  * - (#7292) a script-var vec's expando (`a.index = 2`): the boxed vec, through legacy's sloppy `__extern_set`. The
  *   native strict store keeps no expando for a vec, and `vecUseSupported` keeps the array private.
  */
-function dynamicNamedMember(
-  lhs: ts.PropertyAccessExpression,
+function dynamicMember(
+  lhs: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   recv: IrValueId,
   cx: LowerCtx,
 ): { readonly target: IrValueId; readonly key: IrValueId; readonly sloppy: boolean } | undefined {
@@ -6855,9 +6852,13 @@ function dynamicNamedMember(
   const moduleVec = recvType.kind === "vec" && isScriptVarVec(lhs.expression, cx);
   const externReceiver = isRawExternrefReceiver(recvType, cx);
   const dynamic = (recvType.kind === "dynamic" || externReceiver) && cx.functionCodeStrict !== undefined;
-  if ((!dynamic && !moduleVec) || !ts.isIdentifier(lhs.name)) return undefined;
+  const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
+  if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
   const target = moduleVec ? boxVecToDynamic(recv, cx) : externReceiver ? cx.builder.emitBox(recv, irDynamic()) : recv;
-  const key = cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String));
+  // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
+  const key = ts.isPropertyAccessExpression(lhs)
+    ? cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String))
+    : lowerDynamicStoreOperand(lhs.argumentExpression, cx);
   return { target, key, sloppy: moduleVec || !cx.functionCodeStrict };
 }
 
@@ -7135,6 +7136,8 @@ function lowerElementCompound(
   }
   // (1) Receiver — ONCE.
   const recv = lowerExpr(lhs.expression, cx, IR_F64);
+  if (cx.resolver?.dynamicCompoundMemberWrites?.() === true && lowerDynamicMemberCompound(lhs, token, rhs, recv, cx))
+    return;
   const recvType = cx.builder.typeOf(recv);
   const recvVal = asVal(recvType);
   const scalarVecReceiver =
@@ -7381,21 +7384,12 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
     }
   }
 
-  // #3053 U1 / #2949 S5.4 — indexed read `recv[key]` on a boxed-any (dynamic)
-  // receiver: route through the unified reader primitive
-  // `__dyn_member_get(recv, key)` (#3053 U0). A string-literal key boxes as a
-  // tag-5 string carrier; any other key is lowered concrete and boxed
-  // (`boxConcreteToDynamic` — a numeric index boxes tag-3, and the helper's own
-  // `__any_to_extern(key)` converts it to the decimal property key). `null` box
-  // (an ambiguous key kind) demotes cleanly to the throw below.
-  //
-  // MECHANISM ONLY (see the twin arm in `lowerPropertyAccess`): the selector's
-  // move-only scan rejects a dyn receiver in an element read until S5.P (U2),
-  // so this arm is unreached in a claimed function today — byte-inert.
+  // #3053 U1 / #2949 S5.4 — indexed read `recv[key]` on a dynamic receiver: the unified reader (#3053 U0), a
+  // string-literal key as `.k`'s, (#7579) any other key the dynamic value its access converts (as a write's key).
   // (#7557) A string-literal key on a raw externref receiver is the named read `recv.key` (`lowerPropertyAccess`).
   if (recvType.kind === "dynamic" || (isStringLitKey && isRawExternrefReceiver(recvType, cx))) {
     const carrier = recvType.kind === "dynamic" ? recv : cx.builder.emitBox(recv, irDynamic());
-    if (!isStringLitKey) return dynamicIndexedRead(carrier, arg, cx);
+    if (!isStringLitKey) return cx.builder.emitDynMemberGet(carrier, lowerDynamicStoreOperand(arg, cx));
     return dynamicNamedPropertyRead(carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
   }
 
@@ -10478,7 +10472,7 @@ function lowerPropertyAssignment(expr: ts.BinaryExpression, cx: LowerCtx, receiv
     );
   }
 
-  const member = ts.isPropertyAccessExpression(lhs) ? dynamicNamedMember(lhs, recv, cx) : undefined;
+  const member = ts.isPropertyAccessExpression(lhs) ? dynamicMember(lhs, recv, cx) : undefined;
   if (member) {
     const result = lowerExpr(expr.right, cx, irDynamic());
     const value = boxDynamicStoreOperand(result, expr.right, cx);
@@ -10700,19 +10694,19 @@ function lowerPropertyCompound(
 
 /**
  * (#7354 O7) `recv.name op= v` / `recv.name++` on a dynamic value: one `[[Get]]`, the RHS, the step, one `[[Set]]`
- * with the plain write's target and failure rule ({@link dynamicNamedMember}). A getter or setter runs through the
+ * with the plain write's target and failure rule ({@link dynamicMember}). A getter or setter runs through the
  * realm in both. Returns `false` when the receiver is no such member.
  * - `++` / `--` is ToNumeric(old) ± 1 ({@link dynamicIncrement}), never `+= 1`: `"1"` becomes 2, not "11".
  * - Every other operator is {@link dynamicCompoundStep}, whose conversions follow the RHS.
  */
 function lowerDynamicMemberCompound(
-  lhs: ts.PropertyAccessExpression,
+  lhs: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   token: ts.SyntaxKind,
   rhs: ts.Expression | null,
   recv: IrValueId,
   cx: LowerCtx,
 ): boolean {
-  const member = dynamicNamedMember(lhs, recv, cx);
+  const member = dynamicMember(lhs, recv, cx);
   if (member === undefined) return false;
   refuseBigIntDynamicOperand(cx, lhs, ...(rhs === null ? [] : [rhs]));
   const old = cx.builder.emitDynMemberGet(member.target, member.key);
@@ -15624,8 +15618,13 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   // `undefined` through a numeric-vector read, only a proven in-bounds access
   // may participate in the never-undefined fold below. Unproven reads stay on
   // the direct SAFE path instead of folding `a[i] === undefined` to false.
-  // (#7292) A script-var vec's read is the carrier: the tag test below.
-  if (ts.isElementAccessExpression(other) && !isProvenInBoundsIr(other, cx) && !isScriptVarVec(other.expression, cx)) {
+  // (#7292) A script-var vec's read is the carrier: the tag test below; (#7579) so is a dynamic receiver's.
+  if (
+    ts.isElementAccessExpression(other) &&
+    !isProvenInBoundsIr(other, cx) &&
+    !isScriptVarVec(other.expression, cx) &&
+    !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))
+  ) {
     throw new IrUnsupportedError(
       "nullish-value-unsupported",
       "build",
@@ -15884,7 +15883,7 @@ function boxConcreteToDynamic(v: IrValueId, t: IrType, operand: ts.Expression, c
 
 function isPreparedObjectLiteral(expr: ts.Expression, cx: LowerCtx): boolean {
   const literal = peelParensExpr(expr);
-  return ts.isObjectLiteralExpression(literal) && cx.resolver?.preparedOrdinaryObjectLiteral?.(literal) === true;
+  return ts.isObjectLiteralExpression(literal) && cx.resolver?.preparedRealmLiteral?.(literal) === true;
 }
 
 /**
