@@ -118,6 +118,8 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    // (#7579) An array literal makes an array, as `Array(…)` does.
+    if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
     const access = node.parent;
     if (

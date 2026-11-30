@@ -241,7 +241,7 @@ import {
   sourceRunsDynamicCode,
   sourceWritesMemberNamed,
 } from "../shared/intrinsic-prototype-writes.js";
-import { argumentsObjectOwner, collectBindingPatternNames, ownArgumentsObjectUse } from "./analysis/ast-scope.js";
+import { collectBindingPatternNames, ownArgumentsObjectUse, readsArgumentsEntryLength } from "./analysis/ast-scope.js";
 import {
   conditionalJoinArmFamily,
   conditionalJoinFamily,
@@ -3009,12 +3009,11 @@ let currentClaimTypeMap: TypeMap | undefined;
  * inherits the object; a nested `function` has its own), when that is its only use of the object, on a lane with the
  * argc-protocol wrapper. Every other `arguments` use stays rejected.
  */
-function phase1ArgumentsLengthRead(expr: ts.PropertyAccessExpression): boolean {
-  if (currentArgumentsSubject === null || !ts.isIdentifier(expr.expression)) return false;
-  if (expr.name.text !== "length" || expr.expression.text !== "arguments") return false;
-  if (argumentsObjectOwner(expr.expression) !== currentArgumentsSubject) return false;
-  if (ownArgumentsObjectUse(currentArgumentsSubject) !== "length") return false;
-  return currentSelectionOptions?.supportsBackendCapability?.("native-arguments-length") === true;
+function phase1ArgumentsLengthRead(expr: ts.Expression): boolean {
+  return (
+    readsArgumentsEntryLength(expr, currentArgumentsSubject) &&
+    currentSelectionOptions?.supportsBackendCapability?.("native-arguments-length") === true
+  );
 }
 
 /** Resolve whether param `argIdx` of local function `calleeName` is dynamic
@@ -13468,10 +13467,9 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
   // Slice 4 (#1169d): same shape covers `<recv>.<fieldName>` on a
   // class instance (recv is Phase-1; lowerer dispatches by the recv's
   // resolved IrType).
+  if (phase1ArgumentsLengthRead(expr)) return true;
   if (ts.isPropertyAccessExpression(expr)) {
     if (admittedBuiltinProtoMember(expr, selectorBuiltinProtoMemberLane()) !== undefined) return true; // (#7294)
-    // (#7106 S1e) `arguments.length` — the invocation's actual argument count.
-    if (phase1ArgumentsLengthRead(expr)) return true;
     // (#7106 module-init lever A) `Number.MAX_VALUE`, `Math.PI`, … — a constant.
     if (ts.isIdentifier(expr.expression) && !scope.has(expr.expression.text) && ambientNamespaceConstantRead(expr)) {
       return true;

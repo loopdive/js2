@@ -129,7 +129,8 @@ const KEPT = [
     "function boom(v) { if (v) throw 7; return 0; } var a = { m: function () { return new.target; } }, b = boom(1);",
     CLOSURE,
   ],
-  ["its `+` converts an array", `var x = +[]; var r = 1;`, "empty array literal needs a vec-typed hint"],
+  // (#7579) An array literal is the realm's array; one with a spread element still refuses.
+  ["its `+` converts an array", `var x = +[...[]]; var r = 1;`, "array literal with a spread element"],
   [
     "its `+` converts an arrow function",
     "var x = +(() => 1); var r = 1;",
@@ -162,7 +163,7 @@ const KEPT_THROW = "var x = -({ valueOf: function () { throw 1; } });";
 // Global-object reflection the pass cannot see; the Prepared path refuses each, or never answers.
 const REFLECTS = [
   ["a computed global key", `${DEAD} var k = "p" + "q"; var v = globalThis[k];`, 'identifier "globalThis"'],
-  ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`, 'identifier "Object"'],
+  ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`, 'identifier "globalThis"'],
 ] as const;
 // (#7609) Script-level `this` is the realm's sealed global object: enumerating it ends at the run-time abort.
 const REFLECT_ABORT = `${DEAD} var c = 0; for (var k in this) { c = c + 1; }`;

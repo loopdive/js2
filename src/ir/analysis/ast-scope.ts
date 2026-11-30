@@ -32,6 +32,8 @@
  * move the shared vocabulary below the IR rather than routing a new edge
  * through the bridge.
  */
+import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
+import { occurrenceIsWriteTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
 import { addFunctionOwnLocals, registerOwnLocalsCollector } from "./binding-info.js";
 
@@ -334,29 +336,99 @@ function declaredFunctionNames(scope: ts.Node, names: Set<string>): void {
   });
 }
 
-/** How a function uses its own arguments object: not at all, only by reading `arguments.length`, or otherwise. */
-type ArgumentsObjectUse = "none" | "length" | "other";
+/** The observations the entry must preserve. A formal-index reader may also observe length. */
+type ArgumentsObjectUse = "none" | "length" | "formal-index" | "other";
 
-const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsObjectUse>();
+interface ArgumentsUsePlan {
+  use: ArgumentsObjectUse;
+  writes: ReadonlySet<number>;
+}
+const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
+export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {
+  return argumentsUsePlan(fn).use;
+}
 
 /**
- * (#7562) How `fn` (its parameters and body, nested arrows included) uses its own arguments object. Anything but a
- * read of `arguments.length` is "other": the object as a value, an index, a write, a `var arguments`, a name inside
- * `with` (the object there may bind it).
+ * (#7562) Classify uses of the implicit arguments object in the parameters, body and nested arrows. A length
+ * read can use the entry count only if no initializer or write may replace the binding or change its length.
  */
-export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {
+export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan {
   const cached = argumentsObjectUses.get(fn);
   if (cached !== undefined) return cached;
   let use: ArgumentsObjectUse = "none";
+  let initializesArguments = false;
+  const writes = new Set<number>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === "arguments") {
-      if (namesBinding(node) && argumentsObjectOwner(node) === fn)
-        use = use !== "other" && readsLength(node) && !withinWith(node, fn) ? "length" : "other";
+      if (!namesBinding(node) || argumentsObjectOwner(node) !== fn) return;
+      const decl = node.parent;
+      if (ts.isVariableDeclaration(decl) && decl.name === node && ts.isVariableStatement(decl.parent.parent)) {
+        // A plain var redeclaration keeps the entry value. An initializer replaces it without reading it.
+        initializesArguments ||= decl.initializer !== undefined;
+      } else if (use !== "other") {
+        const access = node.parent;
+        const index = formalArgumentIndex(access, fn);
+        const assignment = access.parent;
+        if (withinWith(node, fn)) use = "other";
+        else if (
+          index !== undefined &&
+          ts.isBinaryExpression(assignment) &&
+          assignment.left === access &&
+          assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        ) {
+          writes.add(index);
+          use = "formal-index";
+        } else if (occurrenceIsWriteTarget(access, false)) use = "other";
+        else if (argumentsLengthReceiver(access) === node) use = use === "none" ? "length" : use;
+        else if (index !== undefined) use = "formal-index";
+        else use = "other";
+      }
     } else if (!isFunctionScopeBoundary(node) || ts.isArrowFunction(node)) forEachChild(node, visit);
   };
   forEachChild(fn, visit);
-  argumentsObjectUses.set(fn, use);
-  return use;
+  if (initializesArguments && use !== "none") use = "other";
+  const plan = { use, writes };
+  argumentsObjectUses.set(fn, plan);
+  return plan;
+}
+
+/** Literal index covered by a declaration's simple parameter list. */
+export function formalArgumentIndex(access: ts.Node, fn: ts.SignatureDeclaration): number | undefined {
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !ts.isElementAccessExpression(access) ||
+    access.questionDotToken ||
+    !ts.isIdentifier(access.expression) ||
+    access.expression.text !== "arguments"
+  )
+    return undefined;
+  const target = outermostParenthesized(access);
+  const user = target.parent;
+  if (
+    (ts.isCallExpression(user) && user.expression === target) ||
+    (ts.isTaggedTemplateExpression(user) && user.tag === target)
+  )
+    return undefined;
+  for (let parent = access.parent; parent !== fn; parent = parent.parent)
+    if (isFunctionScopeBoundary(parent) || ts.isSourceFile(parent)) return undefined;
+  const key = access.argumentExpression;
+  if (!ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return undefined;
+  const index = Number(key.text);
+  if (
+    !Number.isInteger(index) ||
+    index < 0 ||
+    index >= fn.parameters.length ||
+    (ts.isStringLiteralLike(key) && String(index) !== key.text)
+  )
+    return undefined;
+  if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken)) return undefined;
+  const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
+  return new Set(names).size === names.length ? index : undefined;
+}
+
+/** A Prepared function expression that consumes its caller's actual argument count at entry. */
+export function readsOwnArgumentsLength(fn: ts.SignatureDeclaration): boolean {
+  return ts.isFunctionExpression(fn) && ownArgumentsObjectUse(fn) === "length";
 }
 
 /** Whether `identifier` names a binding: a reference or a declared name, not a property name or a label. */
@@ -368,41 +440,22 @@ function namesBinding(identifier: ts.Identifier): boolean {
   return named.name !== identifier && named.label !== identifier && named.propertyName !== identifier;
 }
 
-/** Whether `reference` is the object of an `arguments.length` read, not of a write. */
-function readsLength(reference: ts.Identifier): boolean {
-  const access = reference.parent;
-  return ts.isPropertyAccessExpression(access) && access.name.text === "length" && !isWriteTarget(access);
+/** Receiver of a literal length lookup on the name `arguments`. Binding resolution is separate. */
+export function argumentsLengthReceiver(access: ts.Node): ts.Identifier | undefined {
+  if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return undefined;
+  const receiver = access.expression;
+  if (!ts.isIdentifier(receiver) || receiver.text !== "arguments") return undefined;
+  if (ts.isPropertyAccessExpression(access)) return access.name.text === "length" ? receiver : undefined;
+  const key = access.argumentExpression;
+  return ts.isStringLiteralLike(key) && key.text === "length" ? receiver : undefined;
 }
 
-/**
- * Whether `expression` is written: the target of an assignment, update, `delete` or for-in/of head, itself or
- * inside the array or object literal that such a target destructures.
- */
-function isWriteTarget(expression: ts.Expression): boolean {
-  let target: ts.Node = expression;
-  while (isTargetContainer(target.parent)) target = target.parent;
-  const user = target.parent;
-  if (ts.isBinaryExpression(user))
-    return (
-      user.left === target &&
-      user.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      user.operatorToken.kind <= ts.SyntaxKind.LastAssignment
-    );
-  if (ts.isPrefixUnaryExpression(user) || ts.isPostfixUnaryExpression(user))
-    return user.operator === ts.SyntaxKind.PlusPlusToken || user.operator === ts.SyntaxKind.MinusMinusToken;
-  if (ts.isForInStatement(user) || ts.isForOfStatement(user)) return user.initializer === target;
-  return ts.isDeleteExpression(user);
-}
-
-/** A node that passes a target through to its own parent: parentheses, or a literal that may be a destructuring. */
-function isTargetContainer(node: ts.Node): boolean {
+/** A literal length read that selection can supply from this function's entry count. */
+export function readsArgumentsEntryLength(access: ts.Expression, owner: ts.SignatureDeclaration | null): boolean {
+  if (owner === null || (ts.isElementAccessExpression(access) && access.questionDotToken)) return false;
+  const receiver = argumentsLengthReceiver(access);
   return (
-    ts.isParenthesizedExpression(node) ||
-    ts.isArrayLiteralExpression(node) ||
-    ts.isObjectLiteralExpression(node) ||
-    ts.isPropertyAssignment(node) ||
-    ts.isSpreadElement(node) ||
-    ts.isSpreadAssignment(node)
+    receiver !== undefined && argumentsObjectOwner(receiver) === owner && ownArgumentsObjectUse(owner) === "length"
   );
 }
 
