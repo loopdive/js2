@@ -387,7 +387,7 @@ const growVerdicts = new WeakMap<object, WeakMap<ts.VariableDeclaration, GroupVe
 const scopeIdentifiers = new WeakMap<ts.Node, Map<string, ts.Identifier[]>>();
 
 /** Every identifier in `scope`, by name; one walk per scope. */
-function identifiersNamed(scope: ts.Node, name: string): readonly ts.Identifier[] {
+export function identifiersNamed(scope: ts.Node, name: string): readonly ts.Identifier[] {
   let byName = scopeIdentifiers.get(scope);
   if (!byName) {
     const index = new Map<string, ts.Identifier[]>();
