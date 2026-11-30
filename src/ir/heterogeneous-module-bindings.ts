@@ -14,7 +14,7 @@
  * usable by both checker and in-house oracle lanes without importing codegen
  * into IR.
  */
-import { identifierWriteTag, TsCheckerOracle, type JsTag, type TypeOracle } from "../checker/oracle.js";
+import { identifierWriteTag, checkerOracleOf, type JsTag, type TypeOracle } from "../checker/oracle.js";
 import { ts } from "../ts-api.js";
 import { identifierWritesOf, type IdentifierWrite } from "../shared/binding-writes.js";
 
@@ -24,17 +24,11 @@ type HeterogeneousBindingOracle = Pick<
 >;
 type HeterogeneousBindingQuerySource = ts.TypeChecker | HeterogeneousBindingOracle;
 
-const checkerOracles = new WeakMap<ts.TypeChecker, HeterogeneousBindingOracle>();
 const analysisCache = new WeakMap<object, WeakMap<ts.SourceFile, ReadonlySet<string>>>();
 
 function queryOracle(source: HeterogeneousBindingQuerySource): HeterogeneousBindingOracle {
   if ("staticJsTypeOf" in source && "propertyFactOf" in source && "variableDeclarationOf" in source) return source;
-  let oracle = checkerOracles.get(source);
-  if (!oracle) {
-    oracle = new TsCheckerOracle(source);
-    checkerOracles.set(source, oracle);
-  }
-  return oracle;
+  return checkerOracleOf(source);
 }
 
 /** Primitive initializers whose specialized Wasm slots cannot hold another JS tag. */

@@ -361,6 +361,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       ...(holdsFamily(program, "function")
         ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
         : {}),
+      ...(holdsFamily(program, "date")
+        ? {
+            isDate: (object: IrValueId, r: IrValueId) =>
+              builders.selectorCall("js.object.has-brand", [object], REALM_BRAND.date, r),
+          }
+        : {}),
       ...(holdsFamily(program, "array")
         ? {
             isArray: (object: IrValueId, r: IrValueId) =>

@@ -32,6 +32,23 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
         ' var out = "" + (delete o.p) + "," + o.p + "," + (delete o.z) + "," + (delete o.q) + "," + o.q + "," + proto.q;',
     ],
     [
+      "a computed key evaluated once through OrdinaryDelete",
+      'var n = 0; var o = {"1": 3, "2": 4}; function key() { n++; return 1; }' +
+        ' var out = "" + (delete o[key()]) + "," + n + "," + o["1"] + "," + o["2"];',
+    ],
+    [
+      "a delete result in a Boolean short-circuit assignment",
+      "function f(o, k) { var deleted = false; deleted = deleted || delete o[k]; return deleted; }" +
+        ' var o = {p: 1}; var out = "" + f(o, "p") + "," + o.p;',
+    ],
+    [
+      "computed non-configurable keys in strict and sloppy code",
+      'var o = {}; Object.defineProperty(o, "p", {value: 1}); var k = "p";' +
+        ' function strictDelete(key) { "use strict"; return delete o[key]; }' +
+        ' var out = "" + (delete o[k]); try { strictDelete(k); } catch (e) { out += "," + (e instanceof TypeError); }' +
+        ' out += "," + o.p;',
+    ],
+    [
       "a non-configurable property in sloppy code",
       'var o = {}; Object.defineProperty(o, "p", {value: 1}); var out = "" + (delete o.p) + "," + o.p;',
     ],
@@ -132,6 +149,11 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
       "function f() {} var o = {}; if (o) o = f; var x = delete o.arguments;",
       "member delete 'arguments' of a function needs a sloppy function's own arguments object",
     ],
+    [
+      "an unpinned computed string key",
+      'var o = {}; var k = "a"; var x = delete o[k];',
+      "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
+    ],
   ])(
     "ends %s at the run-time abort (#7486: its reason)",
     (_label, source, reason) => abortsAtRunTime(source, runnerOptions(), reason),
@@ -139,11 +161,6 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
   );
 
   it.each([
-    [
-      "a computed key",
-      'var o = {}; var k = "a"; var x = delete o[k];',
-      gapText("__ir_dyn_delete_sloppy with a computed key"),
-    ],
     [
       "a function's own arguments",
       "function f() {} var x = delete f.arguments;",

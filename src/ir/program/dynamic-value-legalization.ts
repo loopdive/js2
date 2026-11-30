@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { dynamicDateConstruction } from "./dynamic-date.js";
 
 /**
  * (#7354 D1) Dynamic-value legalization for the Prepared standalone WasmGC source program.
@@ -170,6 +171,8 @@ export function legalizeDynamicValues(
         return dynamicErrorConstruction(objectStatics, instr, ctor, args);
       case "wrapper":
         return dynamicWrapperConstruction(objectStatics, instr, ctor, args);
+      case "date":
+        return dynamicDateConstruction(objectStatics, instr, args);
       case "array":
         return dynamicArrayConstruction(objectStatics, instr, args);
       case "object":

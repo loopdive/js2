@@ -16,6 +16,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compileToWasm } from "./equivalence/helpers.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 describe("issue #1343 Slice 4 — TimeClip on Date construction", () => {
   it("toISOString throws RangeError when 1-arg ms exceeds +8.64e15", async () => {
@@ -137,4 +138,29 @@ describe("issue #1343 Slice 4 — TimeClip on Date construction", () => {
     const out = exports.test!() as string;
     expect(out).toMatch(/^\+275760-09-13T00:00:00\.000Z$/);
   });
+});
+
+describe("Prepared Date time values", () => {
+  it("keeps the Date slot private and reads it without coercing a copied Date", async () => {
+    await agreesWithNode(
+      `
+      var d = new Date(42.75);
+      var get = Date.prototype.getTime;
+      var hasOwn = Object.prototype.hasOwnProperty;
+      var ownTag = Object.prototype.toString.call(d);
+      var value = d.valueOf();
+      Object.defineProperty(d, "x", { value: true });
+      d.valueOf = function () { throw 1; };
+      var copy = new Date(d);
+      var bad = new Date(Infinity).getTime();
+      var wrong = false;
+      try { get.call({}); } catch (error) { wrong = error instanceof TypeError; }
+      var out = ownTag + ":" + value + ":" + get.call(copy) + ":" + (copy instanceof Date)
+        + ":" + Object.prototype.isPrototypeOf.call(Date.prototype, copy) + ":" + (copy !== d)
+        + ":" + hasOwn.call(d, "x") + ":" + hasOwn.call(d, "[[DateValue]]") + ":" + (bad !== bad) + ":" + wrong;
+    `,
+      false,
+      runnerOptions(),
+    );
+  }, 240_000);
 });

@@ -21,17 +21,26 @@ export interface OrdinaryObjectGrowResources {
   readonly accessorFlag: number;
 }
 
-/** Canonical storage construction; the compatibility caller keeps the default prototype encoding. */
-export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateResources): Instr[] {
-  const { objectTypeIdx, propMapTypeIdx, initialCapacity: INITIAL_CAP } = resources;
+export const NATIVE_OBJECT_INITIAL_CAPACITY = 8;
+
+/** Initialize the storage fields shared by ordinary objects and their native subtypes. */
+export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialCapacity: number, flags = 0): Instr[] {
   return [
-    { op: "ref.null", typeIdx: objectTypeIdx }, // proto
-    { op: "i32.const", value: INITIAL_CAP }, // props: array.new_default count
+    { op: "i32.const", value: initialCapacity },
     { op: "array.new_default", typeIdx: propMapTypeIdx },
     { op: "i32.const", value: 0 }, // count
     { op: "i32.const", value: 0 }, // tombstones
-    { op: "i32.const", value: 0 }, // flags
-    { op: "i32.const", value: 0 }, // nextSeq (#1837)
+    { op: "i32.const", value: flags }, // flags
+    { op: "i32.const", value: 0 }, // nextSeq
+  ];
+}
+
+/** Canonical storage construction; the compatibility caller keeps the default prototype encoding. */
+export function buildOrdinaryObjectCreateBody(resources: OrdinaryObjectCreateResources): Instr[] {
+  const { objectTypeIdx, propMapTypeIdx, initialCapacity } = resources;
+  return [
+    { op: "ref.null", typeIdx: objectTypeIdx },
+    ...ordinaryObjectStorageFields(propMapTypeIdx, initialCapacity),
     { op: "struct.new", typeIdx: objectTypeIdx },
     { op: "extern.convert_any" },
   ];

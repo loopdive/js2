@@ -282,7 +282,7 @@ const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
 export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, result: IrValueId): IrInstr[] {
   const site = memberSite(member);
   const constant = constantKey(b, site);
-  if (constant === undefined) return memberAccess(b, site, computedAccess(b, member), result);
+  if (constant === undefined) return memberAccess(b, site, computedAccess(b, site), result);
   return [...constant.prelude, ...constantRead(b, { ...member, key: constant.key }, constant.name, result)];
 }
 
@@ -293,6 +293,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   const ctor = realmConstructorOf(instr.recv, b.definitions);
   const heldFamilyPrototype =
     ctor?.family === "array" ||
+    ctor?.family === "date" ||
     ctor?.family === "object" ||
     ctor?.family === "function" ||
     (ctor?.family === "wrapper" && b.wrappers.has(ctor.name));
@@ -383,7 +384,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
 export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): IrInstr[] {
   const site = memberSite(member);
   const constant = constantKey(b, site);
-  if (constant === undefined) return memberAccess(b, site, computedAccess(b, member), b.fresh());
+  if (constant === undefined) return memberAccess(b, site, computedAccess(b, site), b.fresh());
   unreadPrototype(b, member.recv, constant.name);
   return [...constant.prelude, ...constantWrite(b, { ...member, key: constant.key }, constant.name)];
 }
@@ -471,20 +472,14 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
  */
 export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict: boolean): IrInstr[] {
   const [recv, operand] = instr.args as [IrValueId, IrValueId];
-  const { name, prelude, key } =
-    constantKey(b, { instr, recv, key: operand, label: instr.target.name }) ??
-    gap(`${instr.target.name} with a computed key`);
-  const site: MemberSite = { instr, recv, key, label: instr.target.name };
+  const rawSite = { instr, recv, key: operand, label: instr.target.name };
+  const constant = constantKey(b, rawSite);
+  if (constant === undefined) return memberAccess(b, rawSite, computedAccess(b, rawSite, strict), instr.result!);
+  const { name, prelude, key } = constant;
+  const site = { ...rawSite, key };
   unreadPrototype(b, recv, name);
-  const ordinaryDelete = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError): IrInstr[] => {
-    if (!strict) return [realmCall("js.object.delete", [recv, key], r)];
-    const deleted = b.fresh();
-    const refused = (s: IrValueId) => throwTypeError(`Cannot delete property '${name}' of ${kind}`, s);
-    return [
-      realmCall("js.object.delete", [recv, key], deleted),
-      b.branch(deleted, (s) => [booleanConst(true, s)], refused, r, BOOLEAN),
-    ];
-  };
+  const remove = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError) =>
+    ordinaryMemberDelete(b, site, strict, `Cannot delete property '${name}' of ${kind}`, r, throwTypeError);
   const access: Access = {
     operation: `member delete '${name}'`,
     resultType: BOOLEAN,
@@ -497,15 +492,37 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     object: (r, abort, throwTypeError) =>
       stringObjectIndex(b, name)
         ? abort(stringObjectIndexReason(access.operation), r)
-        : ordinaryDelete("object", r, throwTypeError),
-    function: (r, throwTypeError) => ordinaryDelete("function", r, throwTypeError),
+        : remove("object", r, throwTypeError),
+    function: (r, throwTypeError) => remove("function", r, throwTypeError),
     primitive: (_kind, r) => [booleanConst(true, r)],
   };
   return [...prelude, ...memberAccess(b, site, access, instr.result!)];
 }
 
+function ordinaryMemberDelete(
+  b: MemberAccessBuilders,
+  { recv, key }: MemberSite,
+  strict: boolean,
+  message: string,
+  result: IrValueId,
+  throwTypeError: ThrowTypeError,
+): IrInstr[] {
+  if (!strict) return [realmCall("js.object.delete", [recv, key], result)];
+  const deleted = b.fresh();
+  return [
+    realmCall("js.object.delete", [recv, key], deleted),
+    b.branch(
+      deleted,
+      (r) => [booleanConst(true, r)],
+      (r) => throwTypeError(message, r),
+      result,
+      BOOLEAN,
+    ),
+  ];
+}
+
 /**
- * (#7579) A read or write whose key is computed, over the key's kinds: a string is the key; any other value is the
+ * (#7579) A read, write or delete whose key is computed, over the key's kinds: a string is the key; any other value is the
  * program's ToString of it (ToPropertyKey: `"1"`, `"true"`, `"null"`, an object's ToPrimitive, which runs at the
  * access, so after a write's value and once per access of a compound, as V8 does; an array's aborts). A primitive
  * receiver is the run-time abort, and so is an object where the program can make a String object, whose index keys
@@ -517,14 +534,18 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
  * string (ToString(ToNumber(key)) is key), which no built-in member is named, and which a read answers as absent and
  * a write creates. A key the chain holds is answered exactly, and a primitive's string is never a member's name.
  */
-function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): Access {
+function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?: boolean): Access {
+  const { instr, recv } = site;
+  const deleting = strictDelete !== undefined;
+  const resultType = deleting ? BOOLEAN : b.carrier;
   const write = instr.kind === "dyn.member_set" ? instr : undefined;
-  const unread = (r: IrValueId): IrInstr => b.intrinsic(instr, "js.value.undefined", [], r);
+  const unread = (r: IrValueId): IrInstr =>
+    deleting ? booleanConst(false, r) : b.intrinsic(instr, "js.value.undefined", [], r);
   /** The key as the one `kind` an arm of its chain holds, so a conversion of it there is that kind's alone. */
   const keyAs = (kind: CarrierKind): readonly [IrInstr, IrValueId] => {
     const key = b.fresh();
     b.kinds.learn(key, [kind]);
-    return [carried(instr.key, key), key];
+    return [carried(site.key, key), key];
   };
   const keyed = (
     receiver: "object" | "function",
@@ -532,15 +553,32 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
     throwTypeError: ThrowTypeError,
     abort: Abort,
   ): IrInstr[] => {
-    const access = (key: IrValueId, s: IrValueId): IrInstr[] =>
-      write === undefined
-        ? [realmCall("js.object.get", [instr.recv, key, instr.recv], s)]
+    const access = (key: IrValueId, s: IrValueId): IrInstr[] => {
+      if (deleting)
+        return ordinaryMemberDelete(
+          b,
+          { ...site, key },
+          strictDelete,
+          `Cannot delete property of ${receiver}`,
+          s,
+          throwTypeError,
+        );
+      return write === undefined
+        ? [realmCall("js.object.get", [recv, key, recv], s)]
         : putValue(b, write, key, `Cannot assign to read only property of ${receiver}`, s, throwTypeError);
+    };
     /** A string key: answered where the chain holds it, else where it is canonical numeric, else the abort. */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
       const found = b.fresh();
       const absent = (t: IrValueId) =>
-        canonicalNumeric(b, instr, key, (u) => (write === undefined ? [unread(u)] : access(key, u)), t);
+        canonicalNumeric(
+          b,
+          instr,
+          key,
+          (u) => (deleting || write !== undefined ? access(key, u) : [unread(u)]),
+          t,
+          resultType,
+        );
       const readOrWrite = (t: IrValueId) => {
         if (receiver !== "function") return access(key, t);
         const [text, argumentsKey, same] = [b.fresh(), b.fresh(), b.fresh()];
@@ -551,14 +589,17 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
           b.intrinsic(instr, "js.value.strict_eq", [key, argumentsKey], same),
           b.branch(
             same,
-            (u) => accessFunctionArguments(b, instr.recv, "arguments", u, ordinary, abort),
+            (u) =>
+              deleting
+                ? abort("member delete 'arguments' of a function needs its own arguments object", u)
+                : accessFunctionArguments(b, recv, "arguments", u, ordinary, abort),
             ordinary,
             t,
-            b.carrier,
+            resultType,
           ),
         ];
       };
-      return [realmCall("js.object.has", [instr.recv, key], found), b.branch(found, readOrWrite, absent, s, b.carrier)];
+      return [realmCall("js.object.has", [recv, key], found), b.branch(found, readOrWrite, absent, s, resultType)];
     };
     const byKind = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
       const [narrowed, key] = keyAs(kind);
@@ -569,16 +610,17 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
       const objectKey = MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
       return [...conversion, ...(objectKey ? named(converted, s) : access(converted, s))];
     };
-    return b.kindChain(instr, instr.key, r, byKind, b.kindsOf(instr.key), b.carrier);
+    return b.kindChain(instr, site.key, r, byKind, b.kindsOf(site.key), resultType);
   };
-  const operation = `member ${write === undefined ? "read" : "write"} with a computed key`;
+  const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
   return {
     operation,
-    resultType: b.carrier,
+    resultType,
     missing: () => undefined,
     // V8's message names the key: a primitive's string. An object's or a function's is V8's own rendering of it
     // (`#<Object>`, a source text, or nothing), which the realm lacks.
-    nullish: (receiver, r) => {
+    nullish: (receiver, r, throwTypeError) => {
+      if (deleting) return throwTypeError("Cannot convert undefined or null to object", r);
       const [verb, naming] = write === undefined ? ["read", "reading"] : ["set", "setting"];
       const byKey = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
         const arm = MEMBER_ACCESS_ARM[kind];
@@ -597,7 +639,7 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
           unread(s),
         ];
       };
-      return b.kindChain(instr, instr.key, r, byKey, b.kindsOf(instr.key), b.carrier);
+      return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
     unread,
     object: (r, abort, throwTypeError) =>
@@ -605,7 +647,10 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
         ? abort(stringObjectIndexReason(operation), r)
         : keyed("object", r, throwTypeError, abort),
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
-    primitive: (kind, r) => b.abort(instr, `${operation} of ${article(kind)}`, r),
+    primitive: (kind, r, _throw) =>
+      deleting
+        ? [...b.abort(instr, `${operation} of ${article(kind)}`, b.fresh()), unread(r)]
+        : b.abort(instr, `${operation} of ${article(kind)}`, r),
   };
 }
 
@@ -620,6 +665,7 @@ function canonicalNumeric(
   key: IrValueId,
   then: (result: IrValueId) => IrInstr[],
   result: IrValueId,
+  resultType: IrType,
 ): IrInstr[] {
   const [number, boxed, text, round, same] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   b.kinds.learn(boxed, ["number"]);
@@ -629,6 +675,15 @@ function canonicalNumeric(
     ...b.stringOf(instr, boxed, text),
     carried(text, round),
     b.intrinsic(instr, "js.value.strict_eq", [round, key], same),
-    b.branch(same, then, (s) => b.abort(instr, UNPINNED_KEY, s), result, b.carrier),
+    b.branch(
+      same,
+      then,
+      (s) =>
+        resultType === BOOLEAN
+          ? [...b.abort(instr, UNPINNED_KEY, b.fresh()), booleanConst(false, s)]
+          : b.abort(instr, UNPINNED_KEY, s),
+      result,
+      resultType,
+    ),
   ];
 }

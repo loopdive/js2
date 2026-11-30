@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
+  DATE_ID,
+  DATE_PROTOTYPE_ID,
+  DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
@@ -285,6 +288,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: ["%Array%", IS_ARRAY_ID],
     pinned: pinnedMembers([ARRAY_PROTOTYPE]),
     throws: ["%RangeError%"],
+  },
+  {
+    members: familyIntrinsics(["Date"]),
+    contracts: new Set(["js.object.create-date", "js.object.date-time"]),
+    base: [DATE_ID, DATE_PROTOTYPE_ID],
+    pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.

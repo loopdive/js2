@@ -90,7 +90,6 @@ import {
   isToNumericOperator,
   wrapperComparisonIsIdentity,
   isUndefinedCompareOperand,
-  isGlobalUndefinedIdentifier,
   nullComparedOperand,
   planNullishEquality,
   nullComparisonFolds,
@@ -134,7 +133,7 @@ import {
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 
-import { TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
+import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
 import {
   IR_DYN_ADD_FN,
   IR_DYN_METHOD_CALL_0_FN,
@@ -483,7 +482,12 @@ import {
   irVecNewSizedSymbol,
 } from "./vector-runtime.js";
 import { readEnv } from "../env.js";
-import { absentGlobalTypeof, classifyIdentifierRead, unboundIdentifierDetail } from "./identifier-read.js";
+import {
+  absentGlobalTypeof,
+  classifyIdentifierRead,
+  isGlobalUndefinedRead,
+  unboundIdentifierDetail,
+} from "./identifier-read.js";
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
@@ -2059,7 +2063,7 @@ export function lowerFunctionAstToIr(
     fn,
     mutatedLets,
     isGenerator,
-    options.oracle ?? (options.checker ? new TsCheckerOracle(options.checker) : undefined),
+    options.oracle ?? (options.checker ? checkerOracleOf(options.checker) : undefined),
   );
   const cx: LowerCtx = {
     ...sourceScope,
@@ -2760,17 +2764,9 @@ function lowerDiscardedExpression(expr: ts.Expression, cx: LowerCtx): void {
       return;
     }
   }
-  // A checker-proven global undefined read has neither a value consumer nor
-  // effects here. Keep shadowed and unchecked identifiers on the normal path.
-  if (ts.isIdentifier(expr) && expr.text === "undefined" && !cx.scope.has(expr.text) && cx.checker) {
-    const ambient = cx.checker.resolveName("undefined", undefined, ts.SymbolFlags.Value, false);
-    if (
-      ambient &&
-      cx.checker.getSymbolAtLocation(expr) === ambient &&
-      (cx.checker.getTypeAtLocation(expr).flags & ts.TypeFlags.Undefined) !== 0
-    )
-      return;
-  }
+  // A proven global undefined read has neither a value consumer nor effects
+  // here. Keep shadowed and unproven identifiers on the normal path.
+  if (ts.isIdentifier(expr) && isGlobalUndefinedRead(expr, cx)) return;
   void lowerExpr(expr, cx, irVal({ kind: "externref" }));
 }
 
@@ -7979,12 +7975,9 @@ function irTypeAssignable(actual: IrType, expected: IrType): boolean {
 function isUnshadowedGlobalExpression(expr: ts.Expression, name: string, cx: LowerCtx): boolean {
   let candidate = expr;
   while (ts.isParenthesizedExpression(candidate)) candidate = candidate.expression;
-  return (
-    ts.isIdentifier(candidate) &&
-    candidate.text === name &&
-    !cx.scope.has(name) &&
-    cx.resolver?.resolveModuleBinding?.(candidate) === undefined
-  );
+  if (!ts.isIdentifier(candidate) || candidate.text !== name) return false;
+  if (name === "undefined") return isGlobalUndefinedRead(candidate, cx);
+  return !cx.scope.has(name) && cx.resolver?.resolveModuleBinding?.(candidate) === undefined;
 }
 
 function lowerClosureCall(
@@ -10219,9 +10212,7 @@ function lowerStringMethodArgument(
   receiverExpr: ts.Expression,
   cx: LowerCtx,
 ): LoweredStringMethodArgument {
-  const literal = staticStringMethodArgument(arg, (identifier) =>
-    isGlobalUndefinedIdentifier(identifier, cx.scope, (id) => cx.resolver?.isDirectModuleBinding?.(id) === true),
-  );
+  const literal = staticStringMethodArgument(arg, (identifier) => isGlobalUndefinedRead(identifier, cx));
   const textual = parameter.role === "search" || parameter.role === "fill";
   if (literal === "undefined" && (!textual || parameter.omitted !== undefined)) {
     return { value: omittedStringMethodArgument(parameter.omitted ?? "zero", recv, receiverExpr, cx) };
@@ -15236,7 +15227,7 @@ function emitNumberBinary(
       const rangeContext = cx.oracle
         ? { oracle: cx.oracle }
         : cx.checker
-          ? { oracle: new TsCheckerOracle(cx.checker) }
+          ? { oracle: checkerOracleOf(cx.checker) }
           : undefined;
       return emitNumberRemainder(
         cx.builder,
@@ -15689,7 +15680,7 @@ function tryFoldNullCompare(
   // Phase 1 has no first-class undefined value to materialize here, so record
   // the precise representation gap rather than recursing into the identifier
   // arm and surfacing an "identifier not in scope" invariant.
-  if (ts.isIdentifier(other) && other.text === "undefined" && !cx.scope.has("undefined")) {
+  if (ts.isIdentifier(other) && isGlobalUndefinedRead(other, cx)) {
     // (#7354 L0b) The Prepared lane has both values in the carrier: the comparison is the carrier's.
     if (functionObjects.onPreparedDynamicLane(cx.resolver)) return null;
     throw new IrUnsupportedError(
@@ -16497,7 +16488,7 @@ function liftNestedFunction(
     ownedStringAppendSymbols: fn.body ? collectOwnedStringAppendSymbols(fn.body, cx.checker) : new Set<ts.Symbol>(),
     emptyArrayInference: inferEmptyArrayElementTypes(
       fn,
-      cx.oracle ?? (cx.checker ? new TsCheckerOracle(cx.checker) : undefined),
+      cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
     ),
     // Slice 7a (#1169f) — nested function decls are NEVER generators
     // in slice 7a (the selector rejects `function*` nesting via
@@ -16699,7 +16690,7 @@ function liftClosureBody(
       : new Set<ts.Symbol>(),
     emptyArrayInference: inferEmptyArrayElementTypes(
       expr,
-      cx.oracle ?? (cx.checker ? new TsCheckerOracle(cx.checker) : undefined),
+      cx.oracle ?? (cx.checker ? checkerOracleOf(cx.checker) : undefined),
     ),
     // Slice 7a (#1169f) — closures are never generator/async in 7a
     // (the selector rejects them in `isPhase1ClosureLiteral`).
