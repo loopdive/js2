@@ -6,6 +6,13 @@ This file holds the rules. Detail, rationale and incident history are in
 [docs/agent-handbook.md](docs/agent-handbook.md) (same section names), CI detail
 in [docs/ci-policy.md](docs/ci-policy.md), agent commit rules in `AGENTS.md`.
 
+## Coordination across sessions
+
+Read the latest comments in [coordination PR #7526](https://github.com/loopdive/js2/pull/7526)
+at session start. Sync there after each task and before restructuring a shared
+module, changing CI or merge policy, or updating, closing or releasing another
+lane's PR. The coordination PR stays open as a draft.
+
 ## ⚠ Direction: standalone only — the JS-host lane is being sunset (project-lead decision, 2026-10-10)
 
 **Applies to every session and agent.** All new work targets the two no-host
