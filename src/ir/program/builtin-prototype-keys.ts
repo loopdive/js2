@@ -22,6 +22,7 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REALM_BRAND,
+  SLOPPY_FUNCTION_OWN_CALLER_KEY,
   STRING_TRIM_METHOD,
   WRAPPER_DATA,
   modelledRow,
@@ -255,12 +256,7 @@ export const OBJECT_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Object.prototype%")
  */
 const FUNCTION_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Function.prototype%");
 
-/**
- * (#7489) What an access of a function's `arguments` lacks: a sloppy function's own `arguments` is V8's live arguments
- * object, which no Prepared function owns, so the realm's accessor would answer a sloppy function with a TypeError.
- */
-export const functionOwnKeyGap = (name: string): string | undefined =>
-  name === "arguments" ? "a sloppy function's own arguments object" : undefined;
+export { SLOPPY_FUNCTION_OWN_CALLER_KEY };
 
 /** The keys of the realm object `object` whose value is a member of a family (`member`), seeded with the family. */
 const familyKeys = (

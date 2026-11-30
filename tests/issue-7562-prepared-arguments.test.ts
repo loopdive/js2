@@ -27,6 +27,12 @@ describe("#7562 — arguments.length", () => {
         " var keep = f; var out = '' + f() + f(1) + f(1, 2) + s(1) + s(1, 2);",
     ],
     [
+      "only direct calls with missing, exact and extra arguments, including side effects",
+      "var effects = 0; function extra() { effects++; return effects; }" +
+        " function f(a, b) { return arguments.length; } f(1, 2);" +
+        " var out = '' + f() + f(1) + f(1, 2) + f(1, 2, extra()) + effects;",
+    ],
+    [
       // The dispatcher enters `h` with its count (2) and one extra installed; `h`'s direct call must replace both.
       "a direct call from a function the dispatcher entered with more arguments",
       "function f(a) { return arguments.length; } function h(x, y) { return f(9); } var hv = h;" +
@@ -121,15 +127,7 @@ describe("#7562 — arguments.length", () => {
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
 
   it.each([
-    [
-      "a direct call with more arguments than formals",
-      "function f(a) { return arguments.length; } var g = f; f(1, 2);",
-    ],
-    [
-      // Without a source closure the program has no dispatcher state to publish the count into.
-      "a reader in a program without a function value",
-      "function f(a, b) { return arguments.length; } f(1, 2);",
-    ],
+    ["a direct call needing the full arguments object", "function f(a) { return arguments; } var g = f; f(1, 2);"],
     ["a getter's arguments", "var o = { get x() { return arguments.length; } }; o.x;"],
     ["a destructured formal named `arguments`", "function p({ arguments }) { return arguments; } var g = p; g({});"],
   ])(

@@ -59,8 +59,8 @@ export interface NativeSourceClosureCarriers {
 }
 export interface NativeSourceClosureTypes {
   readonly requirements: NativeSourceClosureRequirements;
-  readonly closures: NativeClosureReservations;
-  readonly closurePlan: NativeClosureDeclarationPlan;
+  readonly closures: NativeClosureReservations | undefined;
+  readonly closurePlan: NativeClosureDeclarationPlan | undefined;
   readonly shapes: readonly {
     readonly id: string;
     readonly type: TypeReservation;
@@ -202,12 +202,15 @@ function physicalPlan(
       references.set(token.key, token);
     }
   }
-  const closurePlan = declareNativeClosureResources({
-    key: requirements.key,
-    startingClosureCounter: 0,
-    requests: builtins ? [...requests, ...builtins.requests] : requests,
-    referenceTypeKeys: [...references.keys()],
-  });
+  const combined = builtins ? [...requests, ...builtins.requests] : requests;
+  const closurePlan = combined.length
+    ? declareNativeClosureResources({
+        key: requirements.key,
+        startingClosureCounter: 0,
+        requests: combined,
+        referenceTypeKeys: [...references.keys()],
+      })
+    : undefined;
   const shapeTypes = requirements.shapes.map((shape) => ({
     id: shape.id,
     key: `${requirements.key}:capture:${shape.id}`,
@@ -229,17 +232,15 @@ export function reserveNativeSourceClosureTypes(
   const { closurePlan, references, shapeTypes } = physicalPlan(tx, requirements, carriers, builtins);
   // Check the complete connected allocation before consuming any wrapper/capture prefix.
   tx.assertReservationKeysAvailable([
-    ...closurePlan.declarations.map((row) => row.key),
+    ...(closurePlan?.declarations.map((row) => row.key) ?? []),
     ...shapeTypes.filter((row) => row.captures.length || realmState).map((row) => row.key),
   ]);
-  const closures = reserveNativeClosureResources(
-    tx,
-    instantiateNativeClosureRequirements(tx, closurePlan, references),
-    closurePlan,
-  );
+  const closures = closurePlan
+    ? reserveNativeClosureResources(tx, instantiateNativeClosureRequirements(tx, closurePlan, references), closurePlan)
+    : undefined;
   const shapes = requirements.shapes.map((shape, index) => {
     const description = shapeTypes[index]!;
-    const base = closures.signatures.find((row) => row.id === shape.signatureId)?.binding;
+    const base = closures?.signatures.find((row) => row.id === shape.signatureId)?.binding;
     if (!base) fail("missing declared wrapper");
     const type =
       description.captures.length || realmState
@@ -325,14 +326,17 @@ export function requireNativeSourceClosureTypes(
   )
     fail("changed physical carrier identities");
   authenticateCarriers(tx, owner.carriers, expectedRequirements);
-  nativeClosureReservationInventory(tx, pack.closures, pack.closurePlan);
   const fresh = physicalPlan(tx, expectedRequirements, owner.carriers, owner.builtins);
   same(fresh.closurePlan, pack.closurePlan, "changed source signature plan");
+  if (fresh.closurePlan) {
+    if (!pack.closures || !pack.closurePlan) fail("missing source wrapper population");
+    nativeClosureReservationInventory(tx, pack.closures, pack.closurePlan);
+  } else if (pack.closures !== undefined) fail("unexpected source wrapper population");
   same(fresh.shapeTypes, owner.shapeTypes, "changed capture plan");
   for (const [index, row] of pack.shapes.entries()) {
     const shape = expectedRequirements.shapes[index]!,
       description = owner.shapeTypes[index]!;
-    const base = pack.closures.signatures.find((entry) => entry.id === shape.signatureId)?.binding;
+    const base = pack.closures?.signatures.find((entry) => entry.id === shape.signatureId)?.binding;
     if (!base || shape.id !== row.id) fail("changed capture binding");
     if (tx.state === "reserving") tx.assertTypeReservation(row.type);
     else if (tx.physicalIndex(row.type) !== row.type.typeIndex) fail("changed capture coordinate");
@@ -367,7 +371,7 @@ export function resolveNativeSourceClosure(
   const row = pack.requirements.signatures.find(
     (row) => preparedIrTypeKey({ kind: "closure", signature: row.signature }) === key,
   );
-  const binding = row && pack.closures.signatures.find((entry) => entry.id === row.id)?.binding;
+  const binding = row && pack.closures?.signatures.find((entry) => entry.id === row.id)?.binding;
   if (!binding) return null;
   return {
     structTypeIdx: binding.type.typeIndex,

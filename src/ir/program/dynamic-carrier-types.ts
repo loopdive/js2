@@ -12,11 +12,19 @@ import type { IrClosureSignature, IrType } from "../core/types.js";
 import { CARRIER } from "./dynamic-value-chains.js";
 
 /** Walk the data structurally: IR constants may hold bigints, which JSON cannot. */
-export function containsDynamic(value: unknown): boolean {
+function containsKind(value: unknown, matches: (kind: unknown) => boolean): boolean {
   if (value === null || typeof value !== "object") return false;
-  if ((value as { kind?: unknown }).kind === "dynamic") return true;
-  return Object.values(value).some(containsDynamic);
+  return (
+    matches((value as { kind?: unknown }).kind) || Object.values(value).some((child) => containsKind(child, matches))
+  );
 }
+
+const isDynamicType = (kind: unknown): boolean => kind === "dynamic";
+export const containsDynamic = (value: unknown): boolean => containsKind(value, isDynamicType);
+
+/** The JS dialect may appear in purely scalar bodies, for example when a direct call publishes its argument count. */
+export const needsDynamicLegalization = (fn: IrFunction): boolean =>
+  containsKind(fn, (kind) => isDynamicType(kind) || (typeof kind === "string" && kind.startsWith("dyn.")));
 
 export function carrierOf(type: IrType): IrType {
   if (type.kind === "dynamic") return CARRIER;

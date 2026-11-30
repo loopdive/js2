@@ -526,6 +526,9 @@ const arrayMethods: readonly Method[] = (
  * root and the root's methods held with `Object`, (#7580) the statics it holds as values, (#7557) `Function`, every
  * function's prototype and Function.prototype's methods held by name. Positional: new rows are appended.
  */
+/** Own read-only key installed by the realm for sloppy plain functions. */
+export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
+
 export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...NATIVE_OBJECT_PROTOTYPE_METHODS.map((name) => realmMethodId("Object.prototype", name)),
   ...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`),

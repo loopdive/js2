@@ -96,6 +96,8 @@ import {
 import {
   nativeInvocationAccessorCalls,
   nativeInvocationFunctions,
+  nativeInvocationTypes,
+  requireCompletedNativeInvocation,
   type NativeInvocationReservations,
 } from "../resources/native-invocation.js";
 import {
@@ -602,6 +604,7 @@ export function reserveNativeRealmKernel(
   if (pack.requirements.source) {
     if (!sourceTypes) fail("missing actual source type issuer");
     requireNativeSourceClosureTypes(tx, sourceTypes, pack.requirements.source, pack.requests, sharedCarriers(owner));
+    if (!sourceTypes.closures || !sourceTypes.closurePlan) fail("realm needs its source wrapper population");
     owner.population = Object.freeze({
       sourceTypes,
       closures: sourceTypes.closures,
@@ -749,31 +752,36 @@ export interface EmittedNativeRealmSlots {
  * Certify the bootstrap, then answer the slots of the tokens the reserved realm enumerated in one index batch
  * (a second enumeration would re-run every pack's ownership checks the certification just ran). (#7354 Fa) With
  * source closures, the slots also hold the closure types the realm borrows and the closure invocation population,
- * which their own `requireCompleted…` checks authenticated, and (#7354 L0c) the cell types of mutable captures.
+ * and (#7354 L0c) the cell types of mutable captures. Direct argument counters may own invocation slots alone.
  */
-export function requireCompletedNativeRealmSlots(
+export function requireCompletedNativeRuntimeSlots(
   tx: PhysicalModuleReservations,
-  pack: NativeRealmReservations,
+  pack: NativeRealmReservations | undefined,
   invocation: NativeInvocationReservations | undefined,
-): EmittedNativeRealmSlots {
-  requireCompletedNativeRealmBootstrap(tx, pack);
-  const inventory = owners.get(pack)!.inventory;
-  if (!inventory) fail("realm inventory was never enumerated");
-  const { sourceObjects, sourceTypes } = inventory;
-  const functions = [...inventory.functions, ...(invocation ? nativeInvocationFunctions(tx, invocation) : [])];
+): EmittedNativeRealmSlots | undefined {
+  if (!pack && !invocation) return undefined;
+  if (invocation) requireCompletedNativeInvocation(tx, invocation);
+  if (pack) requireCompletedNativeRealmBootstrap(tx, pack);
+  const inventory = pack && owners.get(pack)!.inventory;
+  if (pack && !inventory) fail("realm inventory was never enumerated");
+  const sourceObjects = inventory?.sourceObjects ?? [];
+  const sourceTypes = inventory?.sourceTypes;
+  const functions = [...(inventory?.functions ?? []), ...(invocation ? nativeInvocationFunctions(tx, invocation) : [])];
   const types = [
-    ...inventory.types,
+    ...(inventory?.types ?? (invocation ? nativeInvocationTypes(tx, invocation) : [])),
     ...(sourceTypes
       ? [
           ...sourceTypes.shapes.map((shape) => shape.type),
           ...nativeSourceRefCellTypes(tx, sourceTypes),
-          ...nativeClosureReservationInventory(tx, sourceTypes.closures, sourceTypes.closurePlan).filter(
-            (row): row is TypeReservation => row.kind === "type",
-          ),
+          ...(sourceTypes.closures && sourceTypes.closurePlan
+            ? nativeClosureReservationInventory(tx, sourceTypes.closures, sourceTypes.closurePlan).filter(
+                (row): row is TypeReservation => row.kind === "type",
+              )
+            : []),
         ]
       : []),
   ];
-  const globals = [...inventory.globals, ...(invocation ? Object.values(invocation.globals) : [])];
+  const globals = [...(inventory?.globals ?? []), ...(invocation ? Object.values(invocation.globals) : [])];
   const indices = tx.physicalIndices([...functions, ...types, ...globals, ...sourceObjects.map((row) => row.token)]);
   let next = 0;
   const take = (count: number) => indices.slice(next, (next += count));

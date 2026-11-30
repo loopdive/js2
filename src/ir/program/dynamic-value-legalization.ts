@@ -83,7 +83,13 @@ import {
 } from "./dynamic-value-kinds.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { closureMethodArity } from "../core/closure-invocation-callables.js";
-import { carrierClosureSubtype, carrierOf, containsDynamic, inCarrierForm } from "./dynamic-carrier-types.js";
+import {
+  carrierClosureSubtype,
+  carrierOf,
+  containsDynamic,
+  inCarrierForm,
+  needsDynamicLegalization,
+} from "./dynamic-carrier-types.js";
 
 export { DynamicValueGap } from "./dynamic-value-gap.js";
 
@@ -121,7 +127,7 @@ export function legalizeDynamicValues(
   program: LegalizationProgram = { objects: NO_OBJECTS, catches: false },
   abortSite: AbortSite = () => undefined,
 ): IrFunction {
-  if (!containsDynamic(fn)) return fn;
+  if (!needsDynamicLegalization(fn)) return fn;
   const types = irValueTypes(fn);
   const definitions = valueDefinitions(fn);
   const admitted = admittedKinds(program);

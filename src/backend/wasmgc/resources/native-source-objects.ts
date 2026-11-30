@@ -64,6 +64,7 @@ import {
 } from "./native-builtin-functions.js";
 import {
   NATIVE_VALUE_INTRINSICS,
+  SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
@@ -305,7 +306,7 @@ const ROWS = {
         create: createOperands(dependencies),
         prototypeKey: key("prototype"),
         constructorKey: key("constructor"),
-        callerKey: key("caller"),
+        callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
       });
     },
   },
