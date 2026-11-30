@@ -17,6 +17,7 @@
  * This is a pure mechanical relocation: the emitted Wasm bytes are byte-identical
  * to the pre-split inline blocks (verified via `prove-emit-identity`).
  */
+import { stringFromCharCodeBody } from "../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { addFuncType, getOrRegisterArrayType, getOrRegisterVecType } from "./registry/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
@@ -864,22 +865,11 @@ export function emitStrConstructHelpers(shared: NativeStrShared): void {
     const funcIdx = mintDefinedFunc(ctx);
     ctx.nativeStrHelpers.set("__str_fromCharCode", funcIdx);
 
-    // params: code(0). Build: struct.new $NativeString(len=1, off=0, [code & 0xFFFF])
-    const body: Instr[] = [
-      { op: "i32.const", value: 1 }, // len
-      { op: "i32.const", value: 0 }, // off
-      { op: "local.get", index: 0 }, // code
-      { op: "i32.const", value: 0xffff },
-      { op: "i32.and" }, // ToUint16
-      { op: "array.new_fixed", typeIdx: strDataTypeIdx, length: 1 },
-      { op: "struct.new", typeIdx: strTypeIdx },
-    ];
-
     pushDefinedFunc(ctx, funcIdx, {
       name: "__str_fromCharCode",
       typeIdx,
       locals: [],
-      body,
+      body: stringFromCharCodeBody({ nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx }),
       exported: false,
     });
   }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7377 (#7354 O5) — for-in over a dynamic receiver on the Prepared path, script-level heads. A `var` head is a
+// #7377 (#7354 O5) — for-in over a dynamic receiver on the Prepared path. A `var` head is a
 // script var under the Prepared producer's script-var model, and an identifier head writes its script var; either
 // way each key lands in the binding, so a read after the loop, a write in the body and a closure all see the binding
 // itself. The keys are the realm's EnumerateObjectProperties snapshot (`js.object.for-in-keys`,
@@ -26,13 +26,7 @@ import { isModuleInitVarList, type ScriptVarModel } from "../src/shared/var-decl
 import { ts } from "../src/ts-api.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
-import {
-  abortBodies,
-  abortsAtRunTime,
-  agreesWithNode,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -133,18 +127,30 @@ describe("#7377 — refusals by name", () => {
     async (_label, source, text) => expect(await refusal(source, runnerOptions())).toContain(text),
     SLOW,
   );
+});
 
-  // (R4, N3) A function's head would need the function's `var` hoisting: its body is the run-time abort, whatever the
-  // head (a `var`, or an identifier naming a declared local).
-  it.each([
-    ["a var head", "function f() { var o = { a: 1 }; for (var k in o) {} return 1; }"],
-    ["an identifier head", "function f() { var k; var o = { a: 1 }; for (k in o) {} return k; }"],
-  ])(
-    "refuses %s in a function",
-    async (_label, source) =>
-      expect(await abortBodies(`${source} var out = typeof f;`)).toEqual([
-        "f: ir/from-ast: for-in head in a function: function `var` hoisting is not modelled on the Prepared path (f)",
-      ]),
+describe("#7377 — function-local heads", () => {
+  it(
+    "shares each live key with the function var, a closure and a parameter",
+    () =>
+      agreesWithNode(
+        [
+          "function declared(o) {",
+          "  var before = k;",
+          "  function last() { return k; }",
+          "  for (var k in o) { delete o.b; }",
+          "  return before + ':' + k + ':' + last();",
+          "}",
+          "function identifier(o) { var k; for (k in o) {} return k; }",
+          "function parameter(k, o) { for (var k in o) {} return k; }",
+          "function tail(o) { for (var k in o) { delete o[k]; } }",
+          "var obj = { a: 1 }; var result = tail(obj);",
+          "var out = declared({ a: 1, b: 2 }) + '|' + declared(null) + '|' +",
+          "  identifier({ c: 3 }) + '|' + parameter('initial', { d: 4 }) + '|' + parameter('initial', {}) + '|' + result + ':' + obj.a;",
+        ].join("\n"),
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 });

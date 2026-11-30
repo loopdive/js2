@@ -395,6 +395,7 @@
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
         "src/runtime/wasmgc/values/string-trim-body.ts",
+        "src/runtime/wasmgc/values/string-char-code-bodies.ts",
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
         "src/runtime/wasmgc/values/string-whitespace.ts",
         "src/runtime/wasmgc/values/string-flatten-bodies.ts",
@@ -15483,6 +15484,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-trim-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-char-code-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
