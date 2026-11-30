@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
+  buildBuiltinVectorCall,
+  type BuiltinCallArguments,
   builtinFailure,
   builtinUndefined,
   sourceClosureOrdinal,
@@ -8,6 +10,7 @@ import {
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly entryTypeIdx: number;
@@ -31,13 +34,95 @@ function bag(d: BuiltinFunctionPropertyOperands): Instr[] {
 function entryField(d: BuiltinFunctionPropertyOperands, local: number, fieldIdx: number): Instr[] {
   return [...nonnull(local), { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx }];
 }
+/** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
+const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
+  d.objects.some((object) => object.identityOnly);
+/** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
+const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
+  d.entries.some((entry) => entry.identityOnly) || holdsIdentityOnlyObject(d);
+/** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
+const abortWhereMarked = (objectTypeIdx: number, storage: readonly Instr[], flag: number): Instr[] => [
+  ...storage,
+  { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 4 },
+  n(flag),
+  { op: "i32.and" },
+  { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+];
+/**
+ * (#7580) The abort of a write about to take effect on a fixed bag (`BUILTIN_FIXED_FLAG`), which `storage` pushes: the
+ * IR answers its statics without reading them, so no define, [[Set]] or delete may change one, whatever route reached
+ * the object. Emitted only where the realm holds such an entry.
+ */
+export const abortWhereFixed = (
+  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objectTypeIdx">,
+  storage: readonly Instr[],
+): Instr[] =>
+  d.entries.some((entry) => entry.fixed) ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG) : [];
+/** The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`). */
+const abortIfIdentityOnly = (
+  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx">,
+  object: readonly Instr[],
+): Instr[] => abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG);
+/**
+ * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
+ * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
+ * identity-only object.
+ */
+export function abortIfUnmodelled(
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx">,
+  object: readonly Instr[],
+): Instr[] {
+  return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object) : [];
+}
+/**
+ * The own entry of `key` in the ordinary object (a function's bag, or an object) the externref `storage` leaves.
+ * (#7609) Where the realm holds an identity-only object this is the kernel's own find, so a miss in one aborts.
+ */
+export function findInStorage(
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "findOwn" | "findOrdinary">,
+  storage: readonly Instr[],
+  key: Instr,
+): Instr[] {
+  return holdsIdentityOnlyObject(d)
+    ? [...storage, key, call(d.findOwn)]
+    : [
+        ...storage,
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+        key,
+        call(d.findOrdinary),
+      ];
+}
+/**
+ * The own entry of `key` in the object's storage (a function's bag), or null. (#7350 B3a) A miss in an identity-only
+ * bag (`BUILTIN_IDENTITY_ONLY_FLAG`) is unknown, so it aborts: every own query (the lookup of [[Get]], [[HasProperty]]
+ * and [[Set]], HasOwnProperty, [[GetOwnProperty]], a define) passes here, and none may answer absent or create the
+ * property. The test is emitted only where the realm holds such an entry or (#7609) object.
+ */
 export function buildBuiltinFunctionFindOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
-  return { locals: [], body: [...bag(d), get(1), call(d.findOrdinary)] };
+  if (!holdsIdentityOnly(d)) return { locals: [], body: [...bag(d), get(1), call(d.findOrdinary)] };
+  const entry = 2;
+  return {
+    locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
+    body: [
+      ...bag(d),
+      get(1),
+      call(d.findOrdinary),
+      { op: "local.tee", index: entry },
+      { op: "ref.is_null" },
+      { op: "if", blockType: empty, then: abortIfIdentityOnly(d, bag(d)) },
+      get(entry),
+    ],
+  };
 }
 export function buildBuiltinFunctionHasOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   return { locals: [], body: [get(0), get(1), call(d.findOwn), { op: "ref.is_null" }, { op: "i32.eqz" }] };
 }
-/** Returns the logical target, never its implementation bag. */
+/**
+ * Returns the logical target, never its implementation bag. (#7350 B3a) Where the realm holds an identity-only entry,
+ * the key is first looked up among the target's own properties, so a define of a key such an entry misses aborts;
+ * (#7580) any define on a fixed entry does.
+ */
 export function buildBuiltinFunctionDefine(
   d: BuiltinFunctionPropertyOperands,
   kind: "data" | "accessor" | "attributes",
@@ -46,6 +131,8 @@ export function buildBuiltinFunctionDefine(
   return {
     locals: [],
     body: [
+      ...abortWhereFixed(d, bag(d)),
+      ...(holdsIdentityOnly(d) ? [get(0), get(1), call(d.findOwn), { op: "drop" } as Instr] : []),
       get(0),
       call(d.bag),
       ...Array.from({ length: count - 1 }, (_, index) => get(index + 1)),
@@ -54,7 +141,7 @@ export function buildBuiltinFunctionDefine(
     ],
   };
 }
-/** Internal status/value ABI: 3 explicitly means a getter needs a mixed callable owner. */
+/** Internal (status, value) ABI: 0 absent, 1 present (a getter has run, `buildAccessorCall`), and its value. */
 export function buildBuiltinFunctionGetOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   return {
     locals: [
@@ -73,20 +160,25 @@ export function buildBuiltinFunctionGetOwn(d: BuiltinFunctionPropertyOperands): 
   };
 }
 /**
- * (#7354 O2) Call(`callee`, `receiver`, the locals `args`) of an accessor half, which ToPropertyDescriptor's IsCallable left a
- * built-in or a source closure: a source closure through the program's dispatcher of that arity, a built-in through
- * the kernel's own call. Leaves the result. The callee is program code: a caller must not use anything it computed
- * about an object before the call.
+ * (#7354 O2) Call(`callee`, `receiver`, the locals `args`) of an accessor half, which ToPropertyDescriptor's IsCallable
+ * left a built-in or a source closure, leaving the result: a built-in through the kernel's own call
+ * (`buildBuiltinVectorCall`); a source closure through the program's dispatcher of that arity, or, without
+ * `accessorCalls` (no source closure can be stored as a half: `realmAccessors`), the trap. `args`: the arguments and a
+ * free externref local for their vector. The callee is program code: a caller must not use anything it computed about an
+ * object before the call.
  */
+export type AccessorCallOperands = Pick<
+  BuiltinFunctionPropertyOperands,
+  "match" | "entries" | "accessorCalls" | "newVector" | "push" | "vectorTypeIdx" | "callVector"
+>;
 export function buildAccessorCall(
-  d: Pick<BuiltinFunctionPropertyOperands, "match" | "entries">,
-  calls: NonNullable<BuiltinFunctionPropertyOperands["accessorCalls"]>,
+  d: AccessorCallOperands,
   callee: number,
   receiver: number,
-  args: readonly number[],
+  args?: BuiltinCallArguments,
 ): Instr[] {
-  const arity = args.length;
-  const values = args.map(get);
+  const values = args?.values ?? [];
+  const source = d.accessorCalls?.[values.length];
   return [
     get(callee),
     call(d.match),
@@ -95,8 +187,8 @@ export function buildAccessorCall(
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
-      then: [get(receiver), get(callee), ...values, call(calls.source[arity]!)],
-      else: [get(callee), get(receiver), ...values, call(calls.builtin[arity]!)],
+      then: source ? [get(receiver), get(callee), ...values.flat(), call(source)] : [{ op: "unreachable" }],
+      else: buildBuiltinVectorCall(d, [get(callee)], [get(receiver)], args),
     },
   ];
 }
@@ -120,39 +212,14 @@ export function buildBuiltinFunctionEntryGet(
         { op: "local.tee", index: getter },
         { op: "ref.is_null" },
         { op: "if", blockType: empty, then: [n(1), ...builtinUndefined(d), { op: "return" }] },
-        ...(d.accessorCalls
-          ? [n(1), ...buildAccessorCall(d, d.accessorCalls, getter, receiver, []), { op: "return" } as Instr]
-          : builtinGetterCall(d, getter, receiver)),
+        n(1),
+        ...buildAccessorCall(d, getter, receiver),
+        { op: "return" },
       ],
     },
     n(1),
     ...entryField(d, entry, 1),
     { op: "extern.convert_any" },
-  ];
-}
-/**
- * Without `accessorCalls` the program holds no source closure that can be an accessor half: a getter is a built-in,
- * called by the kernel; anything else is status 3.
- */
-function builtinGetterCall(d: BuiltinFunctionPropertyOperands, getter: number, receiver: number): Instr[] {
-  return [
-    get(getter),
-    call(d.match),
-    { op: "i32.eqz" },
-    get(getter),
-    call(d.match),
-    n(sourceClosureOrdinal(d)),
-    { op: "i32.eq" },
-    { op: "i32.or" },
-    { op: "if", blockType: empty, then: [n(3), ...builtinUndefined(d), { op: "return" }] },
-    n(1),
-    get(getter),
-    get(receiver),
-    call(d.newVector),
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.vectorTypeIdx },
-    call(d.callVector),
-    { op: "return" },
   ];
 }
 /** Presence is returned independently from data undefined/null and absent accessor halves. */
@@ -176,7 +243,9 @@ export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOper
     ],
   };
 }
+/** (#7609) A miss in an identity-only bag is unknown here as in {@link buildBuiltinFunctionFindOwn}: the abort. */
 export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
+  const unknownMiss = holdsIdentityOnly(d) ? abortIfIdentityOnly(d, nonnull(2)) : [];
   return {
     locals: [
       { name: "bag", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
@@ -190,7 +259,7 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
       call(d.findOrdinary),
       { op: "local.tee", index: 3 },
       { op: "ref.is_null" },
-      { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
+      { op: "if", blockType: empty, then: [...unknownMiss, n(1), { op: "return" }] },
       ...nonnull(2),
       { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
       n(flags.sealed),
@@ -201,6 +270,7 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
       { op: "i32.eqz" },
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
+      ...abortWhereFixed(d, bag(d)),
       ...nonnull(3),
       ...entryField(d, 3, 2),
       n(flags.tombstone),
@@ -227,30 +297,29 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
     ],
   };
 }
+/** (#7609) An identity-only object's extensibility is unknown: the run-time abort. */
 export function buildBuiltinFunctionExtensibility(
   d: BuiltinFunctionPropertyOperands,
   prevent: boolean,
 ): BuiltinFunctionDefinition {
-  return {
-    locals: [],
-    body: prevent
-      ? [
-          ...bag(d),
-          ...bag(d),
-          { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
-          n(flags.nonExtensible),
-          { op: "i32.or" },
-          { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
-          n(1),
-        ]
-      : [
-          ...bag(d),
-          { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
-          n(flags.nonExtensible),
-          { op: "i32.and" },
-          { op: "i32.eqz" },
-        ],
-  };
+  const body: Instr[] = prevent
+    ? [
+        ...bag(d),
+        ...bag(d),
+        { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+        n(flags.nonExtensible),
+        { op: "i32.or" },
+        { op: "struct.set", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+        n(1),
+      ]
+    : [
+        ...bag(d),
+        { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+        n(flags.nonExtensible),
+        { op: "i32.and" },
+        { op: "i32.eqz" },
+      ];
+  return { locals: [], body: [...abortIfUnmodelled(d, bag(d)), ...body] };
 }
 /** Own data assignment only: 2 needs prototype [[Set]], 3 needs accessor invocation. */
 export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
@@ -286,6 +355,7 @@ export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands)
       { op: "i32.and" },
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
+      ...abortWhereFixed(d, bag(d)),
       ...nonnull(3),
       get(2),
       { op: "any.convert_extern" },
@@ -309,7 +379,10 @@ export function buildBuiltinFunctionWriteOwnStrict(d: BuiltinFunctionPropertyOpe
     ],
   };
 }
-/** Complete ordinary own-key order, including the full unsigned array-index domain and Symbols. */
+/**
+ * Complete ordinary own-key order, including the full unsigned array-index domain and Symbols. (#7609) Where the realm
+ * holds an identity-only object, an identity-only bag's keys are unknown: the run-time abort.
+ */
 export function buildBuiltinFunctionOwnKeys(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   const order = (left: number, right: number): Instr[] => [...nonnull(left), ...nonnull(right), call(d.keyBefore)];
   return {
@@ -322,6 +395,7 @@ export function buildBuiltinFunctionOwnKeys(d: BuiltinFunctionPropertyOperands):
       { name: "result", type: { kind: "externref" } },
     ],
     body: [
+      ...abortIfUnmodelled(d, bag(d)),
       ...bag(d),
       { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 1 },
       set(1),

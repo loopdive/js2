@@ -97,24 +97,27 @@ describe("#4153 — the heavy test262 matrix is not PR-gated, and the header say
     }
   });
 
-  it("test262-shard runs only on push and workflow_dispatch — never on a pull_request", () => {
+  // (#7551) The full legacy matrix runs daily (schedule) and on dispatch — never
+  // per PR, never in the queue, which gates on the IR current edition instead.
+  // (#7537) A push to main runs it for the completed editions only, after the
+  // merge (the bot's own pushes excluded).
+  it("test262-shard runs on schedule, dispatch and a non-bot push — never on a pull_request or in the queue", () => {
     const condition = jobIf(jobBlock(WORKFLOW, "test262-shard"));
 
-    expect(condition).toContain("github.event_name == 'push'");
+    expect(condition).toContain("github.event_name == 'schedule'");
     expect(condition).toContain("github.event_name == 'workflow_dispatch'");
+    expect(condition).toContain("(github.event_name == 'push' && github.actor != 'github-actions[bot]')");
+    expect(condition).not.toContain("merge_group");
     expect(admitsPullRequest(condition)).toBe(false);
   });
 
-  it("test262-shard-mg is merge_group-only", () => {
-    const condition = jobIf(jobBlock(WORKFLOW, "test262-shard-mg"));
-
-    expect(condition).toContain("github.event_name == 'merge_group'");
-    expect(admitsPullRequest(condition)).toBe(false);
+  it("test262-shard-mg is retired from the merge queue (#7551)", () => {
+    expect(jobIf(jobBlock(WORKFLOW, "test262-shard-mg"))).toBe("false");
   });
 
   it("the predicate has teeth — a condition that DID admit pull_request is rejected", () => {
     const real = jobIf(jobBlock(WORKFLOW, "test262-shard"));
-    const mutated = real.replace("github.event_name == 'push'", "github.event_name == 'pull_request'");
+    const mutated = real.replace("github.event_name == 'schedule'", "github.event_name == 'pull_request'");
 
     // The mutation must actually have applied, or the assertion below is vacuous.
     expect(mutated).not.toBe(real);
