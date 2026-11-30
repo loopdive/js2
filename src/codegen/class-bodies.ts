@@ -114,8 +114,8 @@ import { addStringConstantGlobal, ensureExnTag, nextModuleGlobalIdx } from "./re
 import { emitStandaloneSubclassMethodInstall } from "./standalone-subclass-method-install.js";
 import { emitVecProtoLinkInstall } from "./vec-proto-link.js"; // (#2917)
 import { buildTargetTaggedTry } from "../ir/try-table.js";
-import { UNDEF_F64_BITS } from "./value-tags.js";
-import { fieldStartsUndefined } from "./uninitialised-field-undefined.js";
+import { pushUndefF64 } from "./value-tags.js";
+import { declaredField, fieldSlotType, fieldStartsUndefined } from "./uninitialised-field-undefined.js";
 import { noteStaticF64UndefinedSeed } from "./declarations/module-var-undefined-seed.js";
 import { emitWasiErrorConstructor, getOrRegisterErrorStructType, isWasiErrorName } from "./registry/error-types.js";
 import {
@@ -936,8 +936,9 @@ function resolveClassAccessorParameterType(
   member: ts.SetAccessorDeclaration,
   param: ts.ParameterDeclaration,
 ): ValType {
-  const unitId = ctx.irPlanningIdentityContext?.unitIdByDeclaration.get(member);
-  const terminal = unitId === undefined ? undefined : ctx.irPlanningIdentityContext?.terminalByUnitId.get(unitId);
+  const identity = ctx.irEnabled ? ctx.irPlanningIdentityContext : undefined; // (#7622) IR-owned ABI only
+  const unitId = identity?.unitIdByDeclaration.get(member);
+  const terminal = unitId === undefined ? undefined : identity?.terminalByUnitId.get(unitId);
   if (param.type === undefined) {
     if (terminal?.containingTerminalOwnerId !== undefined) return resolveIrDynamicCarrierType(ctx);
     // Top-level collection intentionally keeps the checker-derived direct ABI.
@@ -1238,12 +1239,7 @@ export function collectClassDeclaration(
     ) {
       fieldType = { kind: "externref" };
     }
-    ownFields.push({
-      name: fieldName,
-      type: fieldType,
-      mutable: true,
-      ...(fieldStartsUndefined(ctx, member, fieldType) ? { undefinedDefault: true as const } : {}),
-    });
+    ownFields.push(declaredField(ctx, fieldName, member, fieldType));
   };
   for (const param of fieldParameterProperties(ctx, className, ctor)) pushDeclaredField(param.name.text, param);
 
@@ -1285,13 +1281,7 @@ export function collectClassDeclaration(
           fieldType = { kind: "externref" };
         }
         if (!ownFields.some((f) => f.name === fieldName)) {
-          const declaration = declaredPropertyByName.get(fieldName);
-          ownFields.push({
-            name: fieldName,
-            type: fieldType,
-            mutable: true,
-            ...(fieldStartsUndefined(ctx, declaration, fieldType) ? { undefinedDefault: true as const } : {}),
-          });
+          ownFields.push(declaredField(ctx, fieldName, declaredPropertyByName.get(fieldName), fieldType));
         }
       }
     }
@@ -2110,7 +2100,7 @@ export function collectClassDeclaration(
               kind: "ref_null",
               typeIdx: (wasmType as { typeIdx: number }).typeIdx,
             }
-          : wasmType;
+          : fieldSlotType(ctx, member, wasmType);
 
       const globalIdx = nextModuleGlobalIdx(ctx);
       ctx.mod.globals.push({
@@ -2120,7 +2110,7 @@ export function collectClassDeclaration(
         init,
       });
       ctx.staticProps.set(fullName, globalIdx);
-      if (fieldStartsUndefined(ctx, member, wasmType)) noteStaticF64UndefinedSeed(ctx, fullName);
+      if (fieldStartsUndefined(ctx, member, wasmType)) noteStaticF64UndefinedSeed(ctx, fullName, member);
 
       // Store initializer expression for later compilation. (#1395) Carrying
       // `className` lets the init compile loop set `enclosingClassName` +
@@ -2579,8 +2569,7 @@ function compileClassBodiesInner(
           fctx.body.push({ op: "i32.const", value: tagValue });
         } else if (field.type.kind === "f64") {
           if (field.undefinedDefault) {
-            fctx.body.push({ op: "i64.const", value: UNDEF_F64_BITS });
-            fctx.body.push({ op: "f64.reinterpret_i64" });
+            pushUndefF64(fctx.body);
           } else {
             fctx.body.push({ op: "f64.const", value: 0 });
           }

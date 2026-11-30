@@ -8,7 +8,7 @@ import * as projection from "../src/ir/program/runtime-validation.js";
 import { irProgramRuntimeDemands } from "../src/ir/program/runtime-demands.js";
 import { preparedIrDraftAbiLookup } from "../src/ir/program/draft-abi-lookup.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
-import { preparedIrProgramOwner } from "../src/ir/program/owner.js";
+import { locatedFailure, preparedIrProgramOwner } from "../src/ir/program/owner.js";
 import { freezePreparedIrValue, preparedIrReadonlyMap } from "../src/ir/program/data.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { asValueId, type IrInstr } from "../src/ir/core/nodes.js";
@@ -115,7 +115,7 @@ describe("canonical whole-program runtime projection owners", () => {
   it("forwards manifest producer and projection validators by identity", () => {
     expect(oldManifest.prepareWholeProgramRuntimeManifest).toBe(manifest.prepareWholeProgramRuntimeManifest);
     expect(oldManifest.checkFunctionPopulation).toBe(manifest.checkFunctionPopulation);
-    expect(oldManifest.locatedFailure).toBe(manifest.locatedFailure);
+    expect(oldManifest.locatedFailure).toBe(locatedFailure);
     expect(oldManifest.invariant).toBe(manifest.invariant);
     expect(oldProjection.assertPreparedIrRuntimeProjection).toBe(projection.assertPreparedIrRuntimeProjection);
     expect(oldProjection.assertPreparedIrSemanticRuntimeSeparation).toBe(
@@ -184,12 +184,12 @@ describe("canonical whole-program runtime projection owners", () => {
       }),
     );
     expect(error.code).toBe("invalid-prepared-data");
-    expect(error.message).toContain(`runtime producer cannot locate ${other.unitId}`);
+    expect(error.message).toContain(`prepared producer cannot locate ${other.unitId}`);
     expect(error).not.toHaveProperty("location");
   });
   it("removes nonserializable causes while retaining the supplied diagnostic and real owner", () => {
     const fn = sqrt.ir.functions[0]!;
-    const result = manifest.locatedFailure(request(sqrt), fn.unitId, {
+    const result = locatedFailure(request(sqrt), fn.unitId, {
       kind: "invariant",
       code: "verifier-failure",
       stage: "verify",

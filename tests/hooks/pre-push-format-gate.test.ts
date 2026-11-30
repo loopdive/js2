@@ -161,7 +161,8 @@ describe("#6799 .husky/pre-push wiring", () => {
     expect(hook).not.toContain("run_format_watchdog");
     // The history comment may name the old message; no code path may print it.
     expect(hook).not.toMatch(/echo[^\n]*TIMED OUT/);
-    expect(hook).not.toMatch(/-eq 124/);
+    const formatSection = hook.slice(hook.indexOf("(3b) prettier"), hook.indexOf("(3c)"));
+    expect(formatSection).not.toMatch(/timeout|124/);
   });
 
   it("never commits and never advises bypassing hooks", () => {

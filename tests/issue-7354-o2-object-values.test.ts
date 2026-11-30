@@ -18,7 +18,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -118,6 +118,17 @@ const PROGRAMS: readonly {
 ];
 
 describe("#7354 O2 — an ordinary object is a kind of the dynamic value", () => {
+  it("tests a direct literal after its fields run and without primitive conversion", async () => {
+    await agreesWithNode(
+      `var out = "";
+       function boom(flag) { if (flag) throw 11; return 0; }
+       if ({x: (out += "a")}) out += "b";
+       if (!({get x(){ throw 1; }, valueOf: function(){throw 2;}})) out += "wrong";
+       try { if ({x: boom(1)}) out += "wrong"; } catch (e) { if (e === 11) out += "c"; }`,
+      true,
+      runnerOptions(),
+    );
+  });
   for (const { name, setup, check, answers } of PROGRAMS) {
     it(
       name,
@@ -157,25 +168,34 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       present: false,
       functions: false,
       namesSymbol: false,
-      namesErrors: false,
+      globalObject: false,
+      realmFamilies: new Set(),
+      wrappers: new Set(),
     });
     expect(objects("export const o = { a: 1, toString: 1 }; export const v = o.a;")).toEqual({
       present: true,
       functions: false,
       namesSymbol: false,
-      namesErrors: false,
+      globalObject: false,
+      realmFamilies: new Set(),
+      wrappers: new Set(),
     });
   });
 
-  // (#7354 G1) An Error constructor makes objects; naming one (not as a member) admits the object kind.
+  // (#7354 G1) An Error constructor makes objects; naming one (not as a member) admits the object kind. (#7350 B3a) The
+  // answer is the set of realm constructor families the program names.
   it("answers whether the program names an Error constructor", () => {
-    expect(objects("export const e = new TypeError('m');")).toMatchObject({ present: true, namesErrors: true });
-    expect(objects("export const o = { TypeError: 1 }; export const v = o.TypeError;").namesErrors).toBe(false);
+    const families = (source: string) => [...objects(source).realmFamilies];
+    expect(objects("export const e = new TypeError('m');")).toMatchObject({ present: true });
+    expect(families("export const e = new TypeError('m');")).toEqual(["error"]);
+    expect(families("export const o = { TypeError: 1 }; export const v = o.TypeError;")).toEqual([]);
     // A binding or a label spelled like one is not the global.
-    expect(objects("function f(RangeError: unknown) { return RangeError; } export const v = f(1);").namesErrors).toBe(
-      false,
-    );
-    expect(objects("TypeError: for (;;) { break TypeError; }").namesErrors).toBe(false);
+    expect(families("function f(RangeError: unknown) { return RangeError; } export const v = f(1);")).toEqual([]);
+    expect(families("TypeError: for (;;) { break TypeError; }")).toEqual([]);
+    // (#7350 B3a) A wrapper constructor is a function value and makes no object; a constant folded off it is no read.
+    expect(objects("export const s = String;")).toMatchObject({ present: false });
+    expect(families("export const s = String;")).toEqual(["wrapper"]);
+    expect(families("export const n = Number.MAX_VALUE;")).toEqual([]);
   });
 
   // (#7354 F1) A function expression is the one producer of a function value the source shows here.

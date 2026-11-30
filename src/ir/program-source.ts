@@ -2,7 +2,6 @@
 
 import { ts } from "../ts-api.js";
 import { sourceBooleanAnyResult } from "../frontend/boolean-return-boundary.js";
-import { preparedIrProgramCallableResults } from "./program-callable-contract.js";
 import { prepareSourceClosureInvocations } from "./source-closure-invocation.js";
 import { checkerScalar, programDynamicContracts, type ProgramDynamicContracts } from "./source-dynamic-contracts.js";
 import { lowerSourceUnit, type SourceUnitLowering } from "./program-source-units.js";
@@ -38,23 +37,26 @@ import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 import { buildIrUnitTypeMap, lowerTypeToIrType } from "./propagate.js";
 import { buildIrModuleInitPlan } from "./module-init-plan.js";
+import { literalDynamicCodeSiteRefusal, verifyLiteralDynamicCodeSources } from "./literal-dynamic-code.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
 import { isModuleInitGlobalDeclaration, moduleInitBindings } from "./module-init-vars.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "./module-bindings.js";
-import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
+import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction, PreparedIrModule as IrModule } from "./runtime/contracts/prepared.js";
 import type { IrType } from "./core/types.js";
 import { freezePreparedIrRuntimeValue, preparedIrDataMismatch } from "./program/data.js";
 import { classifyIrFailure, IrUnsupportedError } from "./outcomes.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
-import { preparedIrProgramOwner } from "./program.js";
+import { locatedFailure } from "./program/owner.js";
+import { preparedSelectRefusal } from "./prepared-select-refusals.js";
 import { PreparedIrProgramInvariantError } from "./program/errors.js";
 import type { PreparedIrProgramFailure } from "./program/prepared-contracts.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import { unwrapPromiseTypeNode } from "./async-static.js";
 import { postStartupCallableUnits } from "./program-startup-proof.js";
-import { prepareSourceDirectCalls } from "./program-source-direct-calls.js";
+import { prepareSourceDirectCalls, sourceCallSignature } from "./program-source-direct-calls.js";
 import { functionDeclarationValues, type FunctionValueGlobal } from "./function-declaration-values.js";
+import { scriptBlockFunctionHomes } from "./annexb-block-function-values.js";
 import { makeIrPromiseDelayResolver } from "./promise-delay.js";
 import { prepareNativeAsyncSourceFamilies, type NativeAsyncSourceFamilies } from "./program-native-async-source.js";
 import {
@@ -848,7 +850,7 @@ export interface IrProgramSourceInput {
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
-  readonly codeStrictness?: (node: ts.FunctionLikeDeclaration | ts.SourceFile) => boolean;
+  readonly codeStrictness?: (node: ts.Node) => boolean;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -865,6 +867,8 @@ export interface IrProgramSourceInput {
   readonly nativeStringValueProjection?: "standalone-native";
   /** Independent string-only console intents; no async family or runtime availability is implied. */
   readonly nativeStringOutputProjection?: "standalone-native";
+  /** (#7363, #7487) Each literal dynamic-code site, its kind and the script holding its text; absent: none. */
+  readonly literalDynamicCodeSources?: readonly import("./literal-dynamic-code.js").LiteralDynamicCodeSource[];
 }
 
 /** Frontend-only carrier; declarations never cross into PreparedIrProgram. */
@@ -1361,7 +1365,7 @@ function prepareSourceFunctionSignatures(
   types: ReturnType<typeof buildIrUnitTypeMap>,
   certifiedDelays: NativePromiseDelaySourcePlans["certifiedDelays"],
   nativeFamily: NativeAsyncSourceFamilies | undefined,
-  signatures: Map<IrUnitId, { params: readonly IrType[]; returnType: IrType | null }>,
+  signatures: Map<IrUnitId, IrDirectCallSignature>,
   bodyResults: Map<IrUnitId, IrType | null>,
   dynamic: ProgramDynamicContracts,
   diagnostic: SourceDiagnosticOwner,
@@ -1410,11 +1414,8 @@ function prepareSourceFunctionSignatures(
                 : (checkerInferredCallableResult(checker, declaration, unit.displayName) ??
                   dynamic.propagatedResult(declaration, propagated && lowerTypeToIrType(propagated.returnType)));
     bodyResults.set(unit.id, result);
-    const callableResults = preparedIrProgramCallableResults({
-      funcKind: isAsync ? "async" : "regular",
-      resultTypes: result ? [result] : [],
-    });
-    signatures.set(unit.id, { params: params as IrType[], returnType: callableResults[0] ?? null });
+    const signature = sourceCallSignature(declaration, params as IrType[], result, isAsync === true, dynamic.resolver);
+    signatures.set(unit.id, signature);
   }
 }
 
@@ -1502,12 +1503,12 @@ function prepareSourceGlobals(
   diagnostic: SourceDiagnosticOwner,
 ): void {
   for (const source of sourceFiles) {
-    for (const bound of source.statements.flatMap(moduleInitBindings)) {
+    for (const bound of source.statements.flatMap((statement) => moduleInitBindings(statement, "with-for-in-heads"))) {
       const declaration = "unmapped" in bound ? bound.unmapped : bound.declaration;
       diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
       if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name))
         unsupported("whole-program binding pattern requires the existing destructuring producer");
-      if (!isModuleInitGlobalDeclaration(declaration)) continue; // (#7372) a nested `var` is a global in a script
+      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` is a global in a script
       const inspected = moduleResolver.inspectDirectBinding(declaration.name);
       if (inspected.kind !== "supported")
         unsupported(`module binding ${declaration.name.text} has no exact typed storage: ${inspected.kind}`);
@@ -1529,6 +1530,20 @@ function prepareSourceGlobals(
   }
 }
 
+/** The input's inventory options for its own entry and checker; (#7363 A3) each dynamic-code source after its site. */
+function sourceInventoryOptions(
+  input: IrProgramSourceInput,
+  siteDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>,
+): BuildIrUnitInventoryOptions {
+  const resolved = input.inventoryOptions?.resolvedDependencies ?? [];
+  return {
+    ...input.inventoryOptions,
+    entrySource: input.entrySource,
+    checker: input.checker,
+    resolvedDependencies: new Map([...resolved, ...siteDependencies]),
+  };
+}
+
 export function prepareIrProgramSources(
   input: IrProgramSourceInput,
 ): IrProgramSourcePreparation | PreparedIrProgramFailure {
@@ -1537,14 +1552,13 @@ export function prepareIrProgramSources(
   const nativeAsyncFamily = selectNativeAsyncFamilyProjection(input);
   const nativeStringValues = selectNativeStringValueProjection(input);
   const nativeStringOutput = selectNativeStringOutputProjection(input);
-  const inventory = buildIrUnitInventory(input.sourceFiles, {
-    ...input.inventoryOptions,
-    entrySource: input.entrySource,
-    checker: input.checker,
-  });
+  const code = verifyLiteralDynamicCodeSources(input.literalDynamicCodeSources, input.sourceFiles, input.entrySource);
+  const inventory = buildIrUnitInventory(input.sourceFiles, sourceInventoryOptions(input, code.dependencies));
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
   const sourceFiles = inventory.sources.map((source) => identity.sourceFileBySourceId.get(source.id)!);
+  const refused = preparedSelectRefusal(inventory, identity);
+  if (refused) return refused;
   const sourceMapCatalog =
     sourceMapRequest === undefined
       ? undefined
@@ -1556,7 +1570,7 @@ export function prepareIrProgramSources(
   const derivedUnits: ProgramAbiDerivedUnitRecord[] = [];
   const globalById = new Map<string, IrProgramSourcePreparation["globals"][number]>();
   const globalByDeclaration = new Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>();
-  const signatures = new Map<IrUnitId, { params: readonly IrType[]; returnType: IrType | null }>();
+  const signatures = new Map<IrUnitId, IrDirectCallSignature>();
   const bodyResults = new Map<IrUnitId, IrType | null>();
   const delayPlans: NativePromiseDelaySourcePlans = {
     promiseDelaysBySource: new Map(),
@@ -1573,7 +1587,16 @@ export function prepareIrProgramSources(
       sourceFiles,
       identityContext: identity,
     });
-    const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations);
+    const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
+    const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
+    const contractOptions = { literalFunctionSites: code.functionSites.size > 0, numberFormatOwner: entryId };
+    const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
+    // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
+    const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);
+    if (refusal) {
+      diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
+      throw refusal;
+    }
     const moduleResolver = makeIrIdentityModuleBindingResolver(
       input.checker,
       {
@@ -1583,6 +1606,7 @@ export function prepareIrProgramSources(
         allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         scriptVarHome: dynamicContracts.scriptVarHome,
+        scriptVarModel: "with-for-in-heads",
       },
       identity,
     );
@@ -1595,7 +1619,15 @@ export function prepareIrProgramSources(
           identityContext: identity,
           target: input.policy.target === "strict-no-host" ? "standalone" : input.policy.target,
           deferTopLevelInit: input.deferTopLevelInit,
-          functionValues: dynamicContracts.functionDeclarationValues,
+          // (#7363) This script's homes: the values are the only startup source's, so a dynamic-code source holds none.
+          functionValues: dynamicContracts.functionDeclarationValues.filter(
+            (value) => value.getSourceFile() === sourceFile,
+          ),
+          called: code.calledSources.has(sourceFile),
+          scriptVarModel: "with-for-in-heads",
+          blockFunctions: dynamicContracts.blockFunctions.filter(
+            (block) => block.declaration.getSourceFile() === sourceFile,
+          ),
         }),
       );
     }
@@ -1607,7 +1639,6 @@ export function prepareIrProgramSources(
       sourceMapProjector === undefined
         ? undefined
         : new Map(sourceMapProjector.sourceMap.sources.map((row) => [row.sourceId, row]));
-    const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
     diagnostic.active = undefined;
     const postStartupUnits = postStartupCallableUnits(input.checker, identity, startup);
     const exportedBindings = new Set(
@@ -1652,6 +1683,16 @@ export function prepareIrProgramSources(
       globalById.set(value.home.globalRef.binding.bindingId, value.global);
       globalByDeclaration.set(value.declaration, value.global);
     }
+    diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFiles[0]!);
+    const blockFunctionHomes = scriptBlockFunctionHomes(
+      input.checker,
+      sourceFiles,
+      identity,
+      dynamicContracts,
+      globalByDeclaration,
+    );
+    for (const global of blockFunctionHomes?.globals ?? [])
+      globalById.set(global.binding.globalRef.binding.bindingId, global);
     const globals = [...globalById.values()];
     const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
     const closureCallableParameters = new Set(
@@ -1681,6 +1722,7 @@ export function prepareIrProgramSources(
       closureInvocations,
       closureCallableParameters,
       functionValues,
+      blockFunctionHomes,
       directCalls,
       nativeFamily,
       nativeStringValues,
@@ -1697,6 +1739,7 @@ export function prepareIrProgramSources(
                 project: sourceMapProjector.project,
               }),
       abortBodies: input.unlowerableBodies,
+      literalCode: code,
     };
     for (const unit of inventory.terminalUnits) {
       diagnostic.active = unit.id;
@@ -1733,15 +1776,12 @@ export function prepareIrProgramSources(
     if (sourceMap !== undefined) assertPreparedSourceMap(prepared);
     return prepared;
   } catch (error) {
-    const owner = diagnostic.active
-      ? preparedIrProgramOwner({ inventory, derivedUnits }, diagnostic.active)
-      : undefined;
-    if (!owner)
+    const failure = classifyIrFailure(error, "build");
+    if (!diagnostic.active)
       throw new PreparedIrProgramInvariantError(
         "invalid-prepared-data",
-        `source preparation failed without an original owner: ${String(error)}`,
+        `source preparation failed without an original owner: ${failure.detail}`,
       );
-    const { cause: _cause, ...failureDiagnostic } = classifyIrFailure(error, "build");
-    return { ...failureDiagnostic, unitId: owner.unitId, location: owner.location, sourceFile: owner.sourceFile };
+    return locatedFailure({ inventory, derivedUnits }, diagnostic.active, failure);
   }
 }
