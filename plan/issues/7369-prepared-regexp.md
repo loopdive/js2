@@ -235,7 +235,7 @@ R1a, R1 and R1b are judged on the wider ES5 measure (below). The order is R1 →
 
 - **Layer `regexp-compiler`** (root `src/regexp-compiler/`), added to `scripts/compiler-boundaries.json`.
   - Its edges: `regexp-compiler → [regexp-compiler, foundation, runtime-contracts]`. It reaches `runtime-contracts` only for the opcode numbering in `regexp-bytecode.ts`.
-  - `frontend-ts`, `backend-wasmgc`, `compiler` and the `legacy-*` layers gain an edge to it.
+  - The `legacy-*` layers gain an edge to it, the only layers whose modules import it in R1a. Any other layer's edge is added by the PR that first imports the compiler from it (R1, R1e), not ahead of a user.
   - Why a new top-level root:
     - It runs at compile time, so it does not belong under the runtime roots (`src/runtime/**`).
     - `src/shared/contracts` (foundation) may not import `runtime-contracts`.
@@ -246,16 +246,10 @@ R1a, R1 and R1b are judged on the wider ES5 measure (below). The order is R1 →
   - **The reference VM (`vm`, `linear`, `match-units`) does not move in R1a (deferred, lead decision 2026-11-26).** It belongs in `src/regexp-compiler/reference/`: it is the executable specification of the same bytecode, so it stays with the compiler that owns that bytecode, and only tests import it. But `check:dead-exports` (`audit-legacy-reachability.mjs`) scans only `src/codegen/`, and its preservation contract requires an unchanged `scripts/dead-export-baseline.json`. The VM's 14 test-only exports are baseline entries, so moving them out of `src/codegen/` fails the gate unless the baseline is edited, which a PR does not do. The way out is R1v, a small script PR that widens the audit to `src/regexp-compiler/` (or makes it follow moved paths); the VM then moves in R1w.
   - `regex-runtime/unicode.ts` and about 10 `tests/*regex*` imports are repointed, with no re-export shim (RV7337).
 - **Merge 1: one static-pair predicate.**
-  - `src/regexp-compiler/static-pair.ts` exports `staticRegExpPairCompiles` and `staticRegExpPairSyntaxError`.
+  - `src/regexp-compiler/static-pair.ts` exports `staticRegExpPairCompiles` and `staticRegExpPairSyntaxError`. (Shipped with more exports; see "Deviation" under `## Result (R1a)`.)
   - It replaces `standaloneStaticRegExpCompiles`, `isSupportedStaticRegExpCandidate`, `hostRegExpSyntaxErrorMessage` and `SUPPORTED_STANDALONE_FLAGS` in `regexp-standalone.ts`.
   - **The early-error rule `src/compiler/early-errors/node-checks.ts:1310` is not touched in R1a** (PRV-7369 condition, option b). It keeps its host-`new RegExp` check, because it runs on every target, and a verdict change there is a behaviour change on the JS-environment lane too. Switching it is step R1e.
-  - The syntax verdict comes from the in-module parser. Today the parser throws one class, `RegexUnsupportedError`, for both "invalid" and "unsupported", so R1a splits it:
-    - `RegexSyntaxError` for "nothing to repeat", an unterminated group, a duplicate flag, …;
-    - `RegexUnsupportedError` stays for valid patterns the engine lacks.
-  - The host engine is only the fallback for `u` / `v` patterns the parser does not cover (Q4).
-  - TypeScript's own regex diagnostics (1499–1535) are not reachable here:
-    - Measured with TS 5.9.3: `/a**/` gives 1507 in a `.ts` file but **nothing in a `.js` file** without `checkJs`.
-    - They come only through semantic diagnostics, which the test262 Prepared options skip.
+  - The syntax verdict stays the host engine's in R1a. The parser split and the parser-sourced verdict are R1e's.
 - **Merge 2: one i32-array builder.** `regExpI32ArrayInstrs(i32ArrayTypeIdx, values, scratchLocal)` goes in `regexp-carrier-layouts.ts`. `pushRegexI32Array` and `i32ArrayLiteralInstrs` become thin over it.
 - **Prepared byte identity.** `scripts/byte-diff-corpus.mts` gains `--corpus prepared`:
   - It compiles through `src/test262/test262-prepared-entry.ts` with the real harness assembly and the CI worker's options.
@@ -270,7 +264,13 @@ R1a, R1 and R1b are judged on the wider ES5 measure (below). The order is R1 →
 
 #### R1e — the early-error verdict from the parser (behaviour change)
 
-- `node-checks.ts:1310` asks `staticRegExpPairSyntaxError` (R1a); the host engine stays the fallback for `u` / `v` patterns only (Q4).
+- The syntax verdict comes from the in-module parser. Today the parser throws one class, `RegexUnsupportedError`, for both "invalid" and "unsupported", so R1e splits it:
+  - `RegexSyntaxError` for "nothing to repeat", an unterminated group, a duplicate flag, …;
+  - `RegexUnsupportedError` stays for valid patterns the engine lacks.
+- `staticRegExpPairSyntaxError` (in `static-pair.ts` since R1a, host-sourced there) then takes its verdict from the parser, and `node-checks.ts:1310` asks it; the host engine stays the fallback for `u` / `v` patterns only (Q4).
+- TypeScript's own regex diagnostics (1499–1535) are not reachable here:
+  - Measured with TS 5.9.3: `/a**/` gives 1507 in a `.ts` file but **nothing in a `.js` file** without `checkJs`.
+  - They come only through semantic diagnostics, which the test262 Prepared options skip.
 - **The verdict table is the review object.** A unit table (`tests/issue-7369-static-pair-verdict.test.ts`) checks, for every RegExp literal in `byte-diff-corpus`'s regexp corpus and the 132 negative literal tests, that the parser verdict equals node's. Every difference is listed in the PR body and reviewed as a behaviour change; each one is either fixed in the parser or kept with a reason.
 - **Bytes.** `byte-diff-corpus --corpus regexp` (default, `standalone`, `wasi`) reports every row whose status changes, and each must be one of the listed differences. The 131 negative-test passes stay passing.
 - If the table shows zero differences, R1e is a one-line rule change plus the table.
@@ -420,6 +420,7 @@ R1a, R1 and R1b are judged on the wider ES5 measure (below). The order is R1 →
 
 - **Risk — the `'+'` stop.** 81 of the 606 stop at `'+' operands not provably …` before any RegExp. R1 does not change that count; it belongs to #7354's dynamic `+` work.
 - **Risk — the early-error rule.** Moving `node-checks.ts`'s rule to the parser verdict changes build verdicts, and bytes on every lane, wherever the parser and the host disagree. It is therefore its own PR, R1e, whose listed differences are reviewed as a behaviour change; R1a leaves the rule alone.
+- **Follow-up — the i32-array builder.** One shared `array.new_fixed` operand limit for every builder, the empty-array literals routed through `regExpI32ArrayInstrs`, and a scratch local for the names table (`buildRegexNamesTableInstrs`), which today emits one `array.new_fixed` however many values it holds, as `i32ArrayLiteralInstrs` did. Each changes bytes, so none is in R1a.
 - **Pins marked "(run by R2)"** pin nothing in R1. R1's unit file (`tests/issue-7369-test-lastindex.test.ts`) carries those cases until R2 lands.
 
 ## Result (R1a)
@@ -454,7 +455,8 @@ moves the VM (see the steps table).
 
 **Merge 1 — one static-pair predicate.** `src/regexp-compiler/static-pair.ts`
 (71 lines) holds `REGEXP_ENGINE_FLAGS`, `staticRegExpPairSyntaxError`,
-`staticRegExpPairEngineCompiles` and `staticRegExpPairCompiles`. They replace
+`staticRegExpPairEngineCompiles` and `staticRegExpPairCompiles` (the exports
+as first cut; the review fixes below give the shipped set). They replace
 `SUPPORTED_STANDALONE_FLAGS`, `hostRegExpSyntaxErrorMessage`,
 `isSupportedStaticRegExpCandidate` and `standaloneStaticRegExpCompiles`, and
 the body of `nativeRegExpPatternCompiles`, which repeated
@@ -527,3 +529,56 @@ rows) and the Prepared corpus (995 rows) are `IDENTICAL` against the same base
 (both base runs replayed from `--cache`), and the 73 test files fail the same
 13 tests as the base tree. The 131/132 negative-literal pin comes from the
 first cut; the VM is used only by tests, so that commit cannot change it.
+
+### Review fixes
+
+Adversarial review of PR #7508, 2026-11-26.
+
+- **One accept gate.** `compileStaticStandaloneRegExp` and
+  `staticRegExpGroupMeta` repeated the gate of `staticRegExpPairEngineCompiles`
+  (flags, the engine-flag mask, the u/v host check, `compilePattern`). It is now
+  `compileStaticRegExpPair` in `static-pair.ts`, which returns the program or a
+  refusal reason; the reporting path, `staticRegExpPairEngineCompiles` and
+  `staticRegExpGroupMeta` are built on it, `REGEXP_ENGINE_FLAGS` is no
+  longer exported, and `describeRegexError` (its last user was the gate) is
+  gone. The refusal messages are the old ones.
+- **GroupMeta keeps skipping the u/v host check.** Routing it through the check
+  changes output: a probe with `new RegExp("(?<a>x)]", "u")` (host-invalid,
+  engine-compilable) and `.exec` / `.replace` changed or failed the build on
+  standalone, wasi and default. So it calls
+  `compileStaticRegExpPairNoHostCheck`, with a one-line reason at the call.
+- **One host `RegExp` per `staticRegExpPairCompiles`.** It asks the host
+  first; a host-valid pair then needs no u/v host check, so it uses the same
+  no-host-check build. The verdict is unchanged (`E ∨ S` = `S ∨ E'`, where `E'`
+  is `E` without the u/v check, which a host-valid pair passes).
+- **Deviation from the plan's two exports.** `static-pair.ts` exports
+  `staticRegExpPairSyntaxError`, `StaticRegExpPairBuild`,
+  `compileStaticRegExpPair`, `compileStaticRegExpPairNoHostCheck`,
+  `staticRegExpPairEngineCompiles` and `staticRegExpPairCompiles`. The plan
+  named only the predicate and the syntax verdict; the reporting path needs the
+  program and the refusal reason, the silent callers (the widened fold, the
+  candidate filter) need the engine-only verdict, and GroupMeta and the
+  predicate need the build without the host check. Each export has a user
+  outside the module or a second user inside it.
+- **The memo.** `nativeRegExpPatternCompiles` is now only the memo for the
+  widened-fold gate; its doc says why it is memoised. The memo stays there
+  rather than in `static-pair.ts`: memoising every selector and resolver query
+  would hold every pattern a long-lived compiler process ever sees.
+- **Boundary edges.** `frontend-ts`, `backend-wasmgc` and `compiler` lose their
+  unused edge to `regexp-compiler`; the PR that first imports it from those
+  layers adds the edge (R1, R1e).
+- **`scratchLocal`.** Its doc now says the callers without a local keep the
+  old single-`array.new_fixed` form: dyn-ops' constant `/_/g` program (12
+  values) is far below the limit, and the names table is unbounded only for
+  group names of about 8,000 code units; the i32-array follow-up (above) gives
+  it a local.
+- **`byte-diff-corpus`.** The prepared corpus compiles with the toolchain's
+  `options(meta)` alone; the merge of its empty mode options is gone. The
+  toolchain still loads `runtime`, which the census uses.
+
+Re-validated on the review-fix commit against a `git archive` of the merge
+base with `main`, `26bd0a34ad` (`--jobs 1`): `--corpus regexp` 8,073 rows
+`IDENTICAL` (6,478 identical binaries), `--corpus prepared` 995 rows
+`IDENTICAL` (221 identical binaries, 774 failed on both); the 74 test files
+(the 73 above plus `issue-2591-vflag-q-string-disjunction`, which imports the
+compiler) fail the same 12 tests on head and base.

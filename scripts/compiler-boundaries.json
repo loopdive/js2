@@ -561,7 +561,6 @@
       "ir-runtime",
       "ir-program",
       "runtime-contracts",
-      "regexp-compiler",
       "wasm-model"
     ],
     "ir-core": ["ir-core", "foundation", "wasm-model"],
@@ -597,7 +596,6 @@
       "ir-runtime",
       "ir-program",
       "runtime-contracts",
-      "regexp-compiler",
       "wasm-model",
       "wasm-physical",
       "native-runtime",
@@ -625,7 +623,6 @@
       "ir-runtime",
       "ir-program",
       "runtime-contracts",
-      "regexp-compiler",
       "backend-wasmgc",
       "native-runtime",
       "standalone-platform"

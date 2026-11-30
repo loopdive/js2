@@ -56,8 +56,6 @@ import {
 import { buildIndexedAnchoredLiteralAltProgram } from "./regex-anchored-alt-index.js";
 import {
   type CompiledRegex,
-  parseFlags,
-  RegexUnsupportedError,
   RE_FLAG_D,
   RE_FLAG_G,
   RE_FLAG_I,
@@ -67,9 +65,10 @@ import {
   RE_FLAG_V,
   RE_FLAG_Y,
 } from "../regexp-compiler/bytecode.js";
-import { compilePattern, RepeatTooLargeError } from "../regexp-compiler/compile.js";
+import { compilePattern } from "../regexp-compiler/compile.js";
 import {
-  REGEXP_ENGINE_FLAGS,
+  compileStaticRegExpPair,
+  compileStaticRegExpPairNoHostCheck,
   staticRegExpPairEngineCompiles,
   staticRegExpPairSyntaxError,
 } from "../regexp-compiler/static-pair.js";
@@ -638,15 +637,13 @@ interface FoldWidening {
   used: boolean;
 }
 
-/** Memo for {@link nativeRegExpPatternCompiles} — the same fragment `.source`
- *  is re-folded once per lowering query, and the polyfill reuses a dozen. */
 const widenedFoldCompilable = new Map<string, boolean>();
 
 /**
- * (#5404) Can the native compile-time engine actually lower this pattern+flags?
- * Mirrors `compileStaticStandaloneRegExp`'s own accept conditions, but SILENT —
- * a `false` here must leave no diagnostic behind, because the caller falls back
- * to the pre-existing dynamic path rather than refusing.
+ * (#5404) {@link staticRegExpPairEngineCompiles} for the gate on a widened fold
+ * (see {@link FoldWidening}), memoised: every lowering query re-folds the same
+ * composed pattern and trial-compiles it again, and the polyfill composes a
+ * dozen grammars out of shared fragments.
  */
 function nativeRegExpPatternCompiles(pattern: string, flags: string): boolean {
   const key = `${flags}\0${pattern}`;
@@ -950,41 +947,10 @@ function compileStaticStandaloneRegExp(
   flags: string,
   node: ts.Node | undefined,
 ): CompiledRegex | null {
-  let flagBits: number;
-  try {
-    flagBits = parseFlags(flags);
-  } catch (e) {
-    reportStandaloneRegExpUnsupported(ctx, node, describeRegexError(e, `flags ${JSON.stringify(flags)}`));
-    return null;
-  }
-
-  const refusedFlags = flagBits & ~REGEXP_ENGINE_FLAGS;
-  if (refusedFlags !== 0) {
-    reportStandaloneRegExpUnsupported(ctx, node, `flags ${JSON.stringify(flags)} (#1539 Phase 2d)`);
-    return null;
-  }
-
-  // u/v mode is strict (no Annex B): pre-validate against the host so a
-  // genuinely invalid LITERAL refuses at compile instead of silently riding a
-  // lenient parser path (constructor sites already lowered host-invalid
-  // patterns to a runtime SyntaxError before reaching here). #1911 Slice B.
-  if ((flagBits & (RE_FLAG_U | RE_FLAG_V)) !== 0) {
-    const syntaxMsg = staticRegExpPairSyntaxError(pattern, flags);
-    if (syntaxMsg !== null) {
-      reportStandaloneRegExpUnsupported(ctx, node, `invalid u/v pattern: ${syntaxMsg}`);
-      return null;
-    }
-  }
-
-  try {
-    return compilePattern(pattern, flagBits);
-  } catch (e) {
-    if (e instanceof RegexUnsupportedError || e instanceof RepeatTooLargeError) {
-      reportStandaloneRegExpUnsupported(ctx, node, e.message);
-      return null;
-    }
-    throw e;
-  }
+  const build = compileStaticRegExpPair(pattern, flags);
+  if ("program" in build) return build.program;
+  reportStandaloneRegExpUnsupported(ctx, node, build.refusal);
+  return null;
 }
 
 /**
@@ -1004,10 +970,11 @@ export function staticRegExpGroupMeta(
   const meta = staticRegExpPatternFlags(ctx, expr);
   if (meta === null) return null;
   try {
-    const flagBits = parseFlags(meta.flags);
-    if ((flagBits & ~REGEXP_ENGINE_FLAGS) !== 0) return null;
-    const compiled = compilePattern(meta.pattern, flagBits);
-    return { groupNames: compiled.groupNames, flags: compiled.flags, nGroups: compiled.nGroups };
+    // No u/v host verdict: legacy reads a host-invalid u/v pair's groups too, and dropping them changes output.
+    const build = compileStaticRegExpPairNoHostCheck(meta.pattern, meta.flags);
+    if (!("program" in build)) return null;
+    const { groupNames, flags, nGroups } = build.program;
+    return { groupNames, flags, nGroups };
   } catch {
     return null;
   }
@@ -2489,13 +2456,6 @@ function emitStandaloneRegExpStruct(
   fctx.body.push({ op: "ref.null.extern" }, { op: "i32.const", value: 0 }, { op: "i32.const", value: 0 });
   fctx.body.push({ op: "struct.new", typeIdx }, ...hostRegExpRegisterInstrs(ctx, typeIdx));
   return { kind: "ref", typeIdx };
-}
-
-/** Extract a readable detail from a thrown regex error for diagnostics. */
-function describeRegexError(e: unknown, fallback: string): string {
-  if (e instanceof RegexUnsupportedError || e instanceof RepeatTooLargeError) return e.message;
-  if (e instanceof Error) return e.message;
-  return fallback;
 }
 
 function compileStandaloneRegExpPattern(

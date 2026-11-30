@@ -122,7 +122,7 @@ const MODES: Record<string, Record<string, Record<string, unknown>>> = {
     standalone: { ...AS_JS, target: "standalone" },
     wasi: { ...AS_JS, target: "wasi" },
   },
-  // The Prepared path's options are the CI worker's, unchanged.
+  // The Prepared path compiles with the CI worker's options (`options` of the toolchain), not a mode's.
   prepared: { standalone: {} },
 };
 /**
@@ -226,9 +226,9 @@ async function compilerOf(corpus: string, compilerRoot: string): Promise<Compile
     };
   }
   const tools = await loadToolchain(compilerRoot);
-  return async (source, opts) => {
+  return async (source) => {
     const meta = tools.runner.parseMeta(source);
-    const r = await tools.entry.compile(realAssembly(tools, source, meta).source, { ...options(meta), ...opts });
+    const r = await tools.entry.compile(realAssembly(tools, source, meta).source, options(meta));
     if (tools.entry.requiredPreparedEmission(r) && r.success && r.binary) return { binary: r.binary };
     // A refusal's code, stage and detail are part of the failure, not only its diagnostics.
     const refusal = tools.entry.requiredPreparedFailure(r);

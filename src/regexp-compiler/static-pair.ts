@@ -6,7 +6,9 @@
  * refuse.
  */
 import {
+  type CompiledRegex,
   parseFlags,
+  RegexUnsupportedError,
   RE_FLAG_D,
   RE_FLAG_G,
   RE_FLAG_I,
@@ -16,12 +18,12 @@ import {
   RE_FLAG_V,
   RE_FLAG_Y,
 } from "./bytecode.js";
-import { compilePattern } from "./compile.js";
+import { compilePattern, RepeatTooLargeError } from "./compile.js";
 
 // g/i/y from Phase 2a, m/s from 2c, d/u/v from 2d (#1911 — `d` does not
 // change MATCHING semantics; the `.indices` result surface is #1914's lane;
 // u/v code-point atoms resolve via compile-time host enumeration, Slice B).
-export const REGEXP_ENGINE_FLAGS =
+const REGEXP_ENGINE_FLAGS =
   RE_FLAG_G | RE_FLAG_I | RE_FLAG_Y | RE_FLAG_M | RE_FLAG_S | RE_FLAG_D | RE_FLAG_U | RE_FLAG_V;
 
 /**
@@ -45,17 +47,50 @@ export function staticRegExpPairSyntaxError(pattern: string, flags: string): str
   }
 }
 
+/** A static pair's build: the engine's program, or why the engine refuses the pair. */
+export type StaticRegExpPairBuild = { readonly program: CompiledRegex } | { readonly refusal: string };
+
+/**
+ * Builds a static pair with the engine: its flags, then (u/v only) the host's
+ * validity verdict, then the pattern. An error that is not one of the engine's
+ * refusals propagates.
+ */
+export function compileStaticRegExpPair(pattern: string, flags: string): StaticRegExpPairBuild {
+  return withEngineFlags(flags, (flagBits) => {
+    // u/v mode is strict (no Annex B): a host-invalid pair must not ride a
+    // lenient parser path (#1911 Slice B).
+    if ((flagBits & (RE_FLAG_U | RE_FLAG_V)) !== 0) {
+      const syntax = staticRegExpPairSyntaxError(pattern, flags);
+      if (syntax !== null) return { refusal: `invalid u/v pattern: ${syntax}` };
+    }
+    return { program: compilePattern(pattern, flagBits) };
+  });
+}
+
+/**
+ * {@link compileStaticRegExpPair} without the u/v host verdict: for a pair the
+ * host already accepted, or a caller that reads only the program's groups.
+ */
+export function compileStaticRegExpPairNoHostCheck(pattern: string, flags: string): StaticRegExpPairBuild {
+  return withEngineFlags(flags, (flagBits) => ({ program: compilePattern(pattern, flagBits) }));
+}
+
+/** Parses `flags`, refuses those the engine lacks, and turns the engine's refusal errors into a refusal. */
+function withEngineFlags(flags: string, build: (flagBits: number) => StaticRegExpPairBuild): StaticRegExpPairBuild {
+  try {
+    const flagBits = parseFlags(flags);
+    if ((flagBits & ~REGEXP_ENGINE_FLAGS) !== 0) return { refusal: `flags ${JSON.stringify(flags)} (#1539 Phase 2d)` };
+    return build(flagBits);
+  } catch (e) {
+    if (e instanceof RegexUnsupportedError || e instanceof RepeatTooLargeError) return { refusal: e.message };
+    throw e;
+  }
+}
+
 /** Whether the engine compiles the pair, silently: a `false` leaves no diagnostic behind. */
 export function staticRegExpPairEngineCompiles(pattern: string, flags: string): boolean {
   try {
-    const flagBits = parseFlags(flags);
-    if ((flagBits & ~REGEXP_ENGINE_FLAGS) !== 0) return false;
-    // u/v mode is strict (no Annex B): a host-invalid pair must not ride a
-    // lenient parser path (#1911 Slice B).
-    if ((flagBits & (RE_FLAG_U | RE_FLAG_V)) !== 0 && staticRegExpPairSyntaxError(pattern, flags) !== null)
-      return false;
-    compilePattern(pattern, flagBits);
-    return true;
+    return "program" in compileStaticRegExpPair(pattern, flags);
   } catch {
     return false;
   }
@@ -67,5 +102,11 @@ export function staticRegExpPairEngineCompiles(pattern: string, flags: string): 
  * when it evaluates.
  */
 export function staticRegExpPairCompiles(pattern: string, flags: string): boolean {
-  return staticRegExpPairEngineCompiles(pattern, flags) || staticRegExpPairSyntaxError(pattern, flags) !== null;
+  if (staticRegExpPairSyntaxError(pattern, flags) !== null) return true;
+  // The host accepted the pair, so the engine's u/v host verdict would only ask it again.
+  try {
+    return "program" in compileStaticRegExpPairNoHostCheck(pattern, flags);
+  } catch {
+    return false;
+  }
 }
