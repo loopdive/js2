@@ -10,6 +10,7 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import {
+  DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -97,6 +98,7 @@ interface RealmFamilyNames {
   readonly error: NativeErrorConstructor;
   readonly wrapper: NativeWrapperConstructor;
   readonly array: "Array";
+  readonly date: "Date";
   readonly object: "Object";
   readonly function: "Function";
 }
@@ -121,6 +123,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("error", NATIVE_ERROR_CONSTRUCTORS),
   ...constructors("wrapper", NATIVE_WRAPPER_CONSTRUCTORS),
   ...constructors("array", ["Array"]),
+  ...constructors("date", ["Date"]),
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
 ]);
@@ -293,6 +296,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   methods: NATIVE_OBJECT_PROTOTYPE_METHODS,
   trim: STRING_TRIM_METHOD,
   conversions: ["toString", "valueOf"],
+  dateTime: DATE_TIME_METHODS,
   isArray: "isArray",
   statics: HELD_OBJECT_STATICS,
 } as const);

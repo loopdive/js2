@@ -273,6 +273,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   const ctor = realmConstructorOf(instr.recv, b.definitions);
   const heldFamilyPrototype =
     ctor?.family === "array" ||
+    ctor?.family === "date" ||
     ctor?.family === "object" ||
     ctor?.family === "function" ||
     (ctor?.family === "wrapper" && b.wrappers.has(ctor.name));

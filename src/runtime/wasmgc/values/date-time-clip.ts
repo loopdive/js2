@@ -55,3 +55,18 @@ export function storeDateTimeClip(dateTypeIdx: number, receiver: number, time: n
     },
   ];
 }
+
+/** Decode the private integer slot as an ECMAScript Number. */
+export function dateTimeValue(clipped: number): Instr[] {
+  return [
+    get(clipped),
+    { op: "i64.const", value: INVALID_DATE_TIME },
+    { op: "i64.eq" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "f64" } },
+      then: [{ op: "f64.const", value: NaN }],
+      else: [get(clipped), { op: "f64.convert_i64_s" }],
+    },
+  ];
+}

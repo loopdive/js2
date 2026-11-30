@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { dateTimeMethod } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
  * the callee's identity with the realm's function object: the Object.prototype methods held by name, the conversion
@@ -24,6 +25,7 @@ import {
   nativeObjectStatic,
   objectPrototypeMethodId,
   objectStaticId,
+  realmMethodId,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
 import { isArray, ownProperty, prototypeOf, trim, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
@@ -103,6 +105,11 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ),
     ...(objects.wrappers.has("String")
       ? [identityRung(wrapperMethodId("String", BUILTIN_RUNG_NAMES.trim), trim, { name: BUILTIN_RUNG_NAMES.trim })]
+      : []),
+    ...(holdsFamily(program, "date")
+      ? BUILTIN_RUNG_NAMES.dateTime.map((name) =>
+          identityRung(realmMethodId("Date.prototype", name), dateTimeMethod, { name }),
+        )
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(

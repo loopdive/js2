@@ -263,6 +263,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         program.objects.present ||
         holdsFamily(program, "error") ||
         holdsFamily(program, "array") ||
+        holdsFamily(program, "date") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins),

@@ -207,7 +207,7 @@ function pristineMathCall(call: ts.CallExpression, foldsBuiltinMember: (identifi
  * (`PropertyDescriptor`'s `enumerable: boolean` does not bind a test262 `enumerable: 1`); (#7354 G1) so is an argument
  * of a call or `new` of an Error constructor the realm holds, or a field of a literal passed as one (the lib's
  * `message?: string` does not bind a message object, which ToString reads through the program); (#7564) so is an
- * argument of a pristine `Math` method call, which converts it.
+ * argument of a pristine `Math` method call, which converts it, or a direct Date constructor argument.
  */
 export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals): boolean {
   let operand: ts.Expression = node;
@@ -218,10 +218,11 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     (ts.isCallExpression(call) || ts.isNewExpression(call)) &&
     call.arguments?.includes(operand) === true &&
     ts.isIdentifier(call.expression) &&
-    realmConstructorId(call.expression.text)?.family === "error" &&
     globals.isPristineGlobal(call.expression)
-  )
-    return true;
+  ) {
+    const family = realmConstructorId(call.expression.text)?.family;
+    if (family === "error" || (family === "date" && depth === 0)) return true;
+  }
   if (!ts.isCallExpression(call)) return false;
   const name = nativeObjectStaticCall(call, globals.foldsBuiltinMember)?.name;
   const index = call.arguments.indexOf(operand);

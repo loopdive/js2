@@ -10,6 +10,7 @@ import {
   buildOrdinaryObjectInsertDefinition,
   buildOrdinaryObjectGrowDefinition,
 } from "../../../runtime/wasmgc/values/ordinary-object-storage-definitions.js";
+import { NATIVE_OBJECT_INITIAL_CAPACITY } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as encoding } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import {
   requireNativeObjectLookupReservations,
@@ -171,7 +172,7 @@ export function fillNativeObjectStorageResources(
     propMapTypeIdx: d.layouts.propMap.typeIndex,
     propEntryTypeIdx: d.layouts.propEntry.typeIndex,
   };
-  const create = { ...types, initialCapacity: 8 };
+  const create = { ...types, initialCapacity: NATIVE_OBJECT_INITIAL_CAPACITY };
   tx.fillFunction(pack.createDefault, buildOrdinaryObjectCreateDefinition(create, "default"));
   tx.fillFunction(pack.createNull, buildOrdinaryObjectCreateDefinition(create, "null"));
   tx.fillFunction(pack.createWithPrototype, buildOrdinaryObjectCreateDefinition(create, "argument"));
