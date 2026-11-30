@@ -8,8 +8,13 @@ import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
-import { realmConstructorById, type RealmConstructor } from "./builtin-prototype-keys.js";
+import {
+  realmConstructorById,
+  SLOPPY_FUNCTION_OWN_CALLER_KEY,
+  type RealmConstructor,
+} from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
+import { carried } from "./dynamic-value-types.js";
 
 /** The call of the realm's `feature` on `args`, its result (if the contract has one) into `result`. */
 export function realmCall(
@@ -110,3 +115,22 @@ export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
   realmErrorThen(b, "js.object.create-type-error", message, answer);
+
+/** A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. */
+export function accessFunctionArguments(
+  b: RealmErrorBuilders & Pick<ChainBuilders, "branch" | "selectorCall">,
+  recv: IrValueId,
+  name: string,
+  result: IrValueId,
+  ordinary: (result: IrValueId) => IrInstr[],
+  abort: (reason: string, result: IrValueId) => IrInstr[],
+): IrInstr[] {
+  if (name !== "arguments") return ordinary(result);
+  const [text, key, owns] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    b.text(SLOPPY_FUNCTION_OWN_CALLER_KEY, text),
+    carried(text, key),
+    ...b.selectorCall("js.object.has-own", [recv, key], 0, owns),
+    b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, b.carrier),
+  ];
+}
