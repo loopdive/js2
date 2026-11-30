@@ -2,7 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
-import { STRING_TRIM_METHOD } from "./program/builtin-prototype-keys.js";
+import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { IrImportedCallLoweringPlan, IrTopLevelFunctionValueLoweringPlan } from "./ast-lowering-plans.js";
@@ -217,9 +217,12 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
   return createsFunctionObjects(resolver);
 }
 
-/** A primitive method call that reads the mutable String.prototype.trim through the realm. */
-export function primitiveTrimCall(access: ts.PropertyAccessExpression, checker: ts.TypeChecker | undefined): boolean {
-  if (access.name.text !== STRING_TRIM_METHOD || !checker) return false;
+/** A primitive method call that reads a mutable String.prototype method through the realm. */
+export function primitiveRealmStringMethodCall(
+  access: ts.PropertyAccessExpression,
+  checker: ts.TypeChecker | undefined,
+): boolean {
+  if (!NATIVE_STRING_METHOD_NAMES.has(access.name.text) || !checker) return false;
   const flags = checker.getTypeAtLocation(access.expression).flags;
   return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
 }
@@ -230,7 +233,7 @@ export function usesCarrierMethodCall(
   cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
   dynamicReceiver = false,
 ): boolean {
-  return createsFunctionObjects(cx.resolver) && (dynamicReceiver || primitiveTrimCall(access, cx.checker));
+  return createsFunctionObjects(cx.resolver) && (dynamicReceiver || primitiveRealmStringMethodCall(access, cx.checker));
 }
 
 /**

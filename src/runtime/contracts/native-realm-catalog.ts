@@ -225,7 +225,7 @@ export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as cons
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
-export const STRING_TRIM_METHOD = "trim" as const;
+export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf"] as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
@@ -236,7 +236,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
   // (#7352) IsArray is the realm's brand test; Array's other statics and every method are `unavailable`.
   Array: ["isArray"],
-  "String.prototype": ["toString", "valueOf", STRING_TRIM_METHOD],
+  "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   "Date.prototype": DATE_TIME_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -421,7 +421,7 @@ const WRAPPER_MEMBERS: Readonly<
       ["toString", 0, ["ThisStringValue"]],
       ["toUpperCase", 0, ["RequireObjectCoercible", "ToString", "StringToCodePoints"]],
       ["toWellFormed", 0, ["RequireObjectCoercible", "ToString", "CodePointAt"]],
-      [STRING_TRIM_METHOD, 0, ["TrimString"]],
+      ["trim", 0, ["TrimString"]],
       ["trimEnd", 0, ["TrimString"]],
       ["trimStart", 0, ["TrimString"]],
       ["valueOf", 0, ["ThisStringValue"]],

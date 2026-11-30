@@ -59,6 +59,7 @@ import {
   buildOwnDescriptorDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
+import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -247,6 +248,13 @@ const ROWS = {
     body: ({ date }, tx) => {
       if (!date) fail("missing Date storage");
       return writeRealmDateTime(tx.physicalIndex(date));
+    },
+  },
+  "js.object.string-index-of": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+    body: ({ kernel, flatten }, tx) => {
+      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+      return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
   "js.object.string-trim": {

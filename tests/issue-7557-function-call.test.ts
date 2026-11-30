@@ -74,6 +74,20 @@ var out = String(h.call(o, "x")) + String(h.call(o, "y")) + String(Object.protot
   + te(function () { h.call(undefined, "x"); }) + te(function () { h("x"); });`,
     ],
     [
+      "String indexOf preserves identity, overrides, UTF-16 offsets and coercion order",
+      `var trace = "";
+var find = String.prototype.indexOf;
+var receiver = { toString: function () { trace += "r"; return "a😀ab"; } };
+var search = { toString: function () { trace += "s"; return "ab"; } };
+var start = { valueOf: function () { trace += "p"; return 1.9; } };
+var first = find.call(receiver, search, start);
+var direct = "undefined".indexOf() + "abc".indexOf("", Infinity);
+var nullish = te(function () { find.call(null, search, start); });
+String.prototype.indexOf = function () { return 99; };
+var out = first + "|" + direct + "|" + trace + "|" + nullish + "|" +
+  "x".indexOf("y") + "|" + find.call("x", "y");`,
+    ],
+    [
       "an own call property, a replaced Function.prototype.call",
       `var f = function () { return 3; }; f.call = function () { return 9; };
 var h = function () { return 4; }; var g = function () { return "g" + (this === h); };

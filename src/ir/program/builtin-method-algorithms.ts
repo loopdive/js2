@@ -2,7 +2,7 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray` and `String.prototype.trim`. Their
+ * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray` and selected String.prototype methods. Their
  * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -10,7 +10,8 @@ import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
+import { F64 } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
@@ -141,15 +142,60 @@ export function trim(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValue
     const [text, ref] = [b.fresh(), b.fresh()];
     return [...b.stringOf(instr, receiver, text), carried(text, ref), realmCall("js.object.string-trim", [ref], r)];
   };
-  const uncoercible = receiverKinds(b, call.receiver, call.detached).filter(isUncoercible);
-  if (uncoercible.length === 0) return trimmed(result);
+  return stringMethodReceiver(b, call, "trim", trimmed, result);
+}
+
+/** ToString of the receiver and search string precede ToIntegerOrInfinity of the position. */
+export function indexOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const {
+    instr,
+    receiver,
+    args: [search, position],
+  } = call;
+  return stringMethodReceiver(
+    b,
+    call,
+    "indexOf",
+    (r) => {
+      const [text, needle, haystackRef, needleRef] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+      const [start, offset, found, number] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+      return [
+        ...b.stringOf(instr, receiver, text),
+        ...(search === undefined ? [b.text("undefined", needle)] : b.stringOf(instr, search, needle)),
+        carried(text, haystackRef),
+        carried(needle, needleRef),
+        ...(position === undefined
+          ? [{ kind: "const", value: { kind: "i32", value: 0 }, result: offset, resultType: I32 } as const]
+          : [
+              ...b.toNumber(instr, position, start),
+              { kind: "unary", op: "i32.trunc_sat_f64_s", rand: start, result: offset, resultType: I32 } as const,
+            ]),
+        realmCall("js.object.string-index-of", [haystackRef, needleRef, offset], found),
+        { kind: "unary", op: "f64.convert_i32_s", rand: found, result: number, resultType: F64 },
+        b.intrinsic(instr, "js.number.box", [number], r),
+      ];
+    },
+    result,
+  );
+}
+
+function stringMethodReceiver(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: string,
+  algorithm: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const { instr, receiver } = call;
+  const uncoercible = receiverKinds(b, receiver, call.detached).filter(isUncoercible);
+  if (uncoercible.length === 0) return algorithm(result);
   const refused = b.fresh();
   return [
     ...b.anyKind(instr, uncoercible, receiver, refused),
     b.branch(
       refused,
-      (r) => receiverTypeError(b, call, "String.prototype.trim called on null or undefined", r),
-      trimmed,
+      (r) => receiverTypeError(b, call, `String.prototype.${name} called on null or undefined`, r),
+      algorithm,
       result,
       CARRIER,
     ),

@@ -9,19 +9,21 @@ type StringSearchLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeS
 export function buildStringIndexOfDefinition(
   layout: StringSearchLayout,
   flattenHandle: number,
+  carrierStringType?: number,
 ): { locals: LocalDef[]; body: Instr[] } {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx } = layout;
   const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
-  // Parameters 0–2 are the haystack, needle and starting position.
+  // The carrier ABI converts its externref inputs into typed scratch locals.
+  const [haystack, needle] = carrierStringType === undefined ? [0, 1] : [13, 14];
   const LAST = 11;
   const N0 = 12;
   const body: Instr[] = [
     // hLen = haystack.len
-    { op: "local.get", index: 0 },
+    { op: "local.get", index: haystack },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
     { op: "local.set", index: 3 },
     // nLen = needle.len
-    { op: "local.get", index: 1 },
+    { op: "local.get", index: needle },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
     { op: "local.set", index: 4 },
     // if nLen == 0, return clamp(fromIndex, 0, hLen)
@@ -47,19 +49,19 @@ export function buildStringIndexOfDefinition(
       ],
     },
     // hOff = haystack.off
-    { op: "local.get", index: 0 },
+    { op: "local.get", index: haystack },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
     { op: "local.set", index: 9 },
     // nOff = needle.off
-    { op: "local.get", index: 1 },
+    { op: "local.get", index: needle },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
     { op: "local.set", index: 10 },
     // hData = haystack.data
-    { op: "local.get", index: 0 },
+    { op: "local.get", index: haystack },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
     { op: "local.set", index: 7 },
     // nData = needle.data
-    { op: "local.get", index: 1 },
+    { op: "local.get", index: needle },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
     { op: "local.set", index: 8 },
     // (#3899) last = hLen - nLen — the highest candidate start. Hoisted out
@@ -170,6 +172,16 @@ export function buildStringIndexOfDefinition(
     // not found
     { op: "i32.const", value: -1 },
   ];
+  const sources = [haystack, needle];
+  const preamble: Instr[] =
+    carrierStringType === undefined
+      ? []
+      : sources.flatMap<Instr>((local, index) => [
+          { op: "local.get", index },
+          { op: "any.convert_extern" },
+          { op: "ref.cast", typeIdx: carrierStringType },
+          { op: "local.set", index: local },
+        ]);
   return {
     locals: [
       { name: "hLen", type: { kind: "i32" } },
@@ -182,7 +194,12 @@ export function buildStringIndexOfDefinition(
       { name: "nOff", type: { kind: "i32" } },
       { name: "last", type: { kind: "i32" } },
       { name: "n0", type: { kind: "i32" } },
+      ...(carrierStringType === undefined
+        ? []
+        : ["haystack", "needle"].map(
+            (name): LocalDef => ({ name, type: { kind: "ref", typeIdx: carrierStringType } }),
+          )),
     ],
-    body: [...flattenLocals(strTypeIdx, flattenHandle, [0, 1]), ...castFlatReads(body, strTypeIdx)],
+    body: [...preamble, ...flattenLocals(strTypeIdx, flattenHandle, sources), ...castFlatReads(body, strTypeIdx)],
   };
 }
