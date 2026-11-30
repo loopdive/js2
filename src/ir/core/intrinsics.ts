@@ -88,6 +88,13 @@ export const EXTERNREF_TO_I32_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.f
   result: I32_TYPE,
 });
 
+/** (#7354 L0a) `(string, string) -> i32` — the -1/0/1 code-unit order of two native strings. */
+const STRING_PAIR_TO_I32_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freeze({
+  version: INTRINSIC_SIGNATURE_VERSION,
+  params: Object.freeze([Object.freeze({ kind: "string" as const }), Object.freeze({ kind: "string" as const })]),
+  result: I32_TYPE,
+});
+
 /** (#7354 Str2) `(externref) -> string` — the native string a dynamic value that is a string carries. */
 const EXTERNREF_TO_STRING_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freeze({
   version: INTRINSIC_SIGNATURE_VERSION,
@@ -102,6 +109,13 @@ const EXTERNREF_TO_STRING_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freez
 const NULLARY_TO_STRING_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freeze({
   version: INTRINSIC_SIGNATURE_VERSION,
   params: Object.freeze([] as readonly IrType[]),
+  result: Object.freeze({ kind: "string" as const }),
+});
+
+/** (#7486) `(i32) -> string` — the run-time abort that names its site, by the program-wide id it records. */
+const I32_TO_STRING_INTRINSIC_SIGNATURE: IntrinsicSignature = Object.freeze({
+  version: INTRINSIC_SIGNATURE_VERSION,
+  params: Object.freeze([I32_TYPE]),
   result: Object.freeze({ kind: "string" as const }),
 });
 
@@ -236,9 +250,11 @@ export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefini
   "js.value.is_number": definition("js.value.is_number", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
   "js.value.is_string": definition("js.value.is_string", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
   "js.value.strict_eq": definition("js.value.strict_eq", EXTERNREF_PAIR_TO_I32_INTRINSIC_SIGNATURE),
+  "js.value.string_compare": definition("js.value.string_compare", STRING_PAIR_TO_I32_INTRINSIC_SIGNATURE),
   "js.value.to_boolean": definition("js.value.to_boolean", EXTERNREF_TO_I32_INTRINSIC_SIGNATURE),
   "js.value.undefined": definition("js.value.undefined", NULLARY_TO_EXTERNREF_INTRINSIC_SIGNATURE),
   "js.value.unsupported": definition("js.value.unsupported", NULLARY_TO_STRING_INTRINSIC_SIGNATURE),
+  "js.value.unsupported_at": definition("js.value.unsupported_at", I32_TO_STRING_INTRINSIC_SIGNATURE),
   "math.abs": definition("math.abs", F64_UNARY_INTRINSIC_SIGNATURE),
   "math.acos": definition("math.acos", F64_UNARY_INTRINSIC_SIGNATURE),
   "math.acosh": definition("math.acosh", F64_UNARY_INTRINSIC_SIGNATURE),
@@ -275,6 +291,15 @@ export const INTRINSIC_DEFINITIONS: Readonly<Record<IntrinsicId, IntrinsicDefini
 });
 
 const INTRINSIC_ID_SET: ReadonlySet<string> = new Set(INTRINSIC_IDS);
+
+/**
+ * (#7354 C2, #7486) The Prepared run-time abort, plain and (in a build that records its sites) naming its site: pure,
+ * but never dropped as dead code (`effects.ts`).
+ */
+export const RUN_TIME_ABORT_INTRINSICS: ReadonlySet<IntrinsicId> = new Set([
+  "js.value.unsupported",
+  "js.value.unsupported_at",
+]);
 
 export function isIntrinsicId(value: string): value is IntrinsicId {
   return INTRINSIC_ID_SET.has(value);

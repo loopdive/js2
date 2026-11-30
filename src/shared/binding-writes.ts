@@ -152,6 +152,40 @@ export function isBindingSiteName(node: ts.Identifier): boolean {
   );
 }
 
+/**
+ * `id` names no value: a member (`o.X`, `{ X: 1 }`, `get X() {}`), a declaration (`var X`, `function X() {}`), a
+ * qualified name's right side or a label (`X:`, `break X`). Every other identifier counts as a reference, including
+ * a shorthand property (`{ X }`), a binding element's key (`var { X: y } = o`) and an export specifier
+ * (`export { X }`): counting one too many is the safe side for every caller.
+ */
+export function isNonReferenceName(id: ts.Identifier): boolean {
+  const parent = id.parent;
+  // A source parsed without parent pointers (a unit test's `createSourceFile`) has none.
+  if (parent === undefined) return false;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === id) return true;
+  if (ts.isQualifiedName(parent) && parent.right === id) return true;
+  if (
+    (ts.isPropertyAssignment(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isMethodSignature(parent) ||
+      ts.isFunctionDeclaration(parent) ||
+      ts.isFunctionExpression(parent) ||
+      ts.isClassDeclaration(parent) ||
+      ts.isClassExpression(parent) ||
+      ts.isVariableDeclaration(parent) ||
+      ts.isParameter(parent) ||
+      ts.isBindingElement(parent) ||
+      ts.isEnumMember(parent)) &&
+    parent.name === id
+  )
+    return true;
+  return ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent);
+}
+
 /** A comma expression `a, b`: its value is its right side's. */
 export function isCommaExpression(expr: ts.Expression): expr is ts.BinaryExpression {
   return ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.CommaToken;
@@ -408,18 +442,36 @@ function writeRootOf(node: ts.Expression): ts.Node | undefined {
  * inside a destructuring pattern, a `++`/`--` operand, or a for-in/for-of head.
  */
 export function isStoreTarget(target: ts.Expression): boolean {
+  return storingRootOf(target) !== undefined;
+}
+
+/**
+ * True when `target` is the left side of `||=`, `&&=` or `??=`: a store target whose old value is also the
+ * expression's value when the assignment does not store. For `&&=` that old value is a falsy one, so a reader that
+ * treats the target as a read over-counts harmlessly: a writer function is always truthy, and `&&=` never returns it.
+ */
+export function isLogicalAssignmentTarget(target: ts.Expression): boolean {
+  const root = storingRootOf(target);
+  return root !== undefined && ts.isBinaryExpression(root) && LOGICAL_ASSIGNMENTS.has(root.operatorToken.kind);
+}
+
+/** The assignment, update or for-in/for-of head that stores into `target` ({@link isStoreTarget}), if any. */
+function storingRootOf(target: ts.Expression): ts.Node | undefined {
   const root = writeRootOf(target);
-  if (root === undefined) return false;
+  if (root === undefined) return undefined;
   let side: ts.Node = target;
   while (side.parent !== root) side = side.parent;
   if (ts.isBinaryExpression(root)) {
     const operator = root.operatorToken.kind;
-    return side === root.left && operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+    const stores =
+      side === root.left && operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment;
+    return stores ? root : undefined;
   }
   if (ts.isPrefixUnaryExpression(root) || ts.isPostfixUnaryExpression(root)) {
-    return root.operator === ts.SyntaxKind.PlusPlusToken || root.operator === ts.SyntaxKind.MinusMinusToken;
+    const stores = root.operator === ts.SyntaxKind.PlusPlusToken || root.operator === ts.SyntaxKind.MinusMinusToken;
+    return stores ? root : undefined;
   }
-  return side === (root as ts.ForInStatement | ts.ForOfStatement).initializer;
+  return side === (root as ts.ForInStatement | ts.ForOfStatement).initializer ? root : undefined;
 }
 
 /** True when `identifier` is a target {@link identifierWritesOf} reports — a `var` declarator's own name excluded. */

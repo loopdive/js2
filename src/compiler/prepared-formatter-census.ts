@@ -177,7 +177,7 @@ function batchJoins(program: PreparedIrProgram): boolean {
     same(batch!.kernels, declared.kernels) &&
     same(batch!.implementation.declaration, declared.implementation) &&
     batch!.implementation.body.unitId === declared.ownerUnitId &&
-    same(batch!.demandOwners, irNumberFormatDemandOwners(program.ir.functions))
+    same(batch!.demandOwners, irNumberFormatDemandOwners(program.ir.functions, program.inventory))
   );
 }
 /**
@@ -206,7 +206,7 @@ export function formatterJoins(
 ): readonly RuntimeProviderDefinition["implementation"][] | undefined {
   // Without demand only the batch needs a check here: a provider then answers no runtime callable, a scratch no
   // second binding, and a formatter setup's functions no support receipt, so the census refuses each of them.
-  if (irNumberFormatDemandOwners(program.ir.functions).length === 0)
+  if (irNumberFormatDemandOwners(program.ir.functions, program.inventory).length === 0)
     return program.runtimeSupport?.batches.length ? undefined : [];
   return batchJoins(program) && ryuTablesJoin(emission, slots) ? [ADAPTER_PROVIDER.implementation] : undefined;
 }
