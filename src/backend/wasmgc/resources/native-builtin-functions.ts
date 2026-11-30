@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type {
   PhysicalModuleReservations,
@@ -97,6 +98,7 @@ export interface NativeBuiltinFunctionDependencies {
    * properties the plain storage holds (a String object's `length`; its indices are the IR's interim abort).
    */
   readonly wrappers?: NativeRealmWrappers;
+  readonly date?: TypeReservation;
 }
 const functionRoles = [
   "initialize",
@@ -185,7 +187,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   const required = ["requests", "closures", "closurePlan", "descriptors", "descriptorDependencies", "exception"];
   if (
     required.some((key) => !Object.hasOwn(d, key)) ||
-    Object.keys(d).some((key) => ![...required, "errorCreate", "accessorCalls", "wrappers"].includes(key))
+    Object.keys(d).some((key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date"].includes(key))
   )
     fail("unexpected dependency input");
   if (d.exception.kind !== "tag" && d.exception.kind !== "tag-import") fail("exception is not a tag");
@@ -212,9 +214,19 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     Object.values(d.wrappers.layouts.types).every(
       (type) => type.object.kind === "struct" && type.object.superTypeIdx === objects.typeIndex,
     );
+  if (d.date) {
+    const shape = d.date.object;
+    if (
+      shape.kind !== "struct" ||
+      shape.superTypeIdx !== objects.typeIndex ||
+      shape.fields.length !== DATE_VALUE_FIELD + 1 ||
+      shape.fields[DATE_VALUE_FIELD]?.type.kind !== "i64"
+    )
+      fail("Date is not an ordinary carrier with a private time slot");
+  }
   if (
     ordinary.kind !== "struct" ||
-    (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !wrapperSubtypes)
+    (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !wrapperSubtypes && !d.date)
   )
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -275,6 +287,7 @@ export function reserveNativeBuiltinFunctionResources(
   d: NativeBuiltinFunctionDependencies,
 ): NativeBuiltinFunctionReservations {
   if (tx.state !== "reserving") fail("invalid reservation phase");
+  if (d.date) tx.assertTypeReservation(d.date);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const keys = Object.freeze(resourceKeys(d.requests));

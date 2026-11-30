@@ -66,6 +66,8 @@ describe("semantic native realm catalog and real selected demands", () => {
     ).toEqual([
       "%Function.prototype%",
       "%ThrowTypeError%",
+      "%Object%",
+      "%Function%",
       // (#7354 O1) the Object statics whose call form the Prepared path lowers
       "%Object.create%",
       "%Object.defineProperties%",
@@ -75,6 +77,12 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
       "%Object.prototype.propertyIsEnumerable%",
+      "%Object.prototype.toLocaleString%",
+      "%Object.prototype.toString%",
+      "%Object.prototype.valueOf%",
+      "%Function.prototype.apply%",
+      "%Function.prototype.bind%",
+      "%Function.prototype.call%",
       // (#7354 G1) the Error family: the constructors and Error.prototype.toString
       "%Error%",
       "%Error.prototype.toString%",
@@ -86,8 +94,20 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%URIError%",
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
+      "%String.prototype.toString%",
+      "%String.prototype.trim%",
+      "%String.prototype.valueOf%",
       "%Number%",
+      "%Number.prototype.toString%",
+      "%Number.prototype.valueOf%",
       "%Boolean%",
+      "%Boolean.prototype.toString%",
+      "%Boolean.prototype.valueOf%",
+      "%Array%",
+      "%Array.isArray%",
+      "%Date%",
+      "%Date.prototype.getTime%",
+      "%Date.prototype.valueOf%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

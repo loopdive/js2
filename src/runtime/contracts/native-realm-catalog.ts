@@ -221,7 +221,10 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */
-export const REALM_BRAND = { error: 0x800, array: 0x1000 } as const;
+export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as const;
+export const DATE_ID = "%Date%";
+export const DATE_PROTOTYPE_ID = "%Date.prototype%";
+export const DATE_TIME_METHODS = ["getTime", "valueOf"] as const;
 export const STRING_TRIM_METHOD = "trim" as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
@@ -234,6 +237,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   // (#7352) IsArray is the realm's brand test; Array's other statics and every method are `unavailable`.
   Array: ["isArray"],
   "String.prototype": ["toString", "valueOf", STRING_TRIM_METHOD],
+  "Date.prototype": DATE_TIME_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -548,6 +552,9 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   "%Function%",
   functionPrototype,
   ...NATIVE_PROTOTYPE_METHODS["Function.prototype"].map((name) => realmMethodId("Function.prototype", name)),
+  DATE_ID,
+  DATE_PROTOTYPE_ID,
+  ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -669,6 +676,94 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
+/** Date prototype entries remain visible to the catalog even when their algorithms are unmodelled. */
+function dateRows(): NativeRealmIntrinsic[] {
+  const time: readonly Method[] = DATE_TIME_METHODS.map((name) => [name, 0, ["ThisTimeValue"]]);
+  const other: readonly Method[] = [
+    ...[
+      "getDate",
+      "getDay",
+      "getFullYear",
+      "getHours",
+      "getMilliseconds",
+      "getMinutes",
+      "getMonth",
+      "getSeconds",
+      "getTimezoneOffset",
+      "getUTCDate",
+      "getUTCDay",
+      "getUTCFullYear",
+      "getUTCHours",
+      "getUTCMilliseconds",
+      "getUTCMinutes",
+      "getUTCMonth",
+      "getUTCSeconds",
+      "toDateString",
+      "toISOString",
+      "toLocaleDateString",
+      "toLocaleString",
+      "toLocaleTimeString",
+      "toString",
+      "toTimeString",
+      "toUTCString",
+      "toTemporalInstant",
+    ].map((name): Method => [name, 0, ["ThisTimeValue"]]),
+    ...["setDate", "setMilliseconds", "setTime", "setUTCDate", "setUTCMilliseconds"].map(
+      (name): Method => [name, 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ),
+    ...["setMonth", "setSeconds", "setUTCMonth", "setUTCSeconds"].map(
+      (name): Method => [name, 2, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ),
+    ...["setFullYear", "setMinutes", "setUTCFullYear", "setUTCMinutes"].map(
+      (name): Method => [name, 3, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ),
+    ["setHours", 4, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ["setUTCHours", 4, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ["toJSON", 1, ["ToObject", "ToPrimitive", "Invoke"]],
+  ];
+  const statics: readonly Method[] = [
+    ["now", 0, ["CurrentTime"]],
+    ["parse", 1, ["ToString", "ParseDateTime"]],
+    ["UTC", 7, ["ToNumber", "MakeDay", "MakeTime", "TimeClip"]],
+  ];
+  const legacy: readonly Method[] = [
+    ["getYear", 0, ["ThisTimeValue"]],
+    ["setYear", 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ["toGMTString", 0, ["ThisTimeValue"]],
+  ];
+  return [
+    {
+      ...callable(
+        DATE_ID,
+        "Date",
+        7,
+        "Date",
+        ["TimeClip"],
+        [reference("prototype", DATE_PROTOTYPE_ID, false, false), ...methodProperties("Date", statics)],
+        true,
+        "native",
+      ),
+      aliases: [DATE_ID, "Date"],
+      knownStringShape: true as const,
+      identityOnly: ["length", "name", "prototype"],
+    },
+    {
+      ...familyPrototype("Date", {}, [
+        reference("constructor", DATE_ID),
+        ...methodProperties("Date.prototype", time),
+        ...methodProperties("Date.prototype", other),
+        ...methodProperties("Date.prototype", legacy).map(legacyProperty),
+      ]),
+      knownStringShape: true as const,
+      identityOnly: ["constructor", ...DATE_TIME_METHODS],
+    },
+    ...members("Date", statics),
+    ...members("Date.prototype", time),
+    ...members("Date.prototype", other),
+    ...members("Date.prototype", legacy, true),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows: NativeRealmIntrinsic[] = [
     {
@@ -784,6 +879,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...NATIVE_WRAPPER_CONSTRUCTORS.flatMap(wrapperRows),
     globalObjectRow,
     ...arrayRows(),
+    ...dateRows(),
   ];
   return rows.map((row) => ({
     ...row,
@@ -815,7 +911,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
  * ({@link modelledRow}).
  */
 export const NATIVE_REALM_CATALOG = freeze({
-  version: "ecma262-2026:Object+Function+Error+Wrappers+Array:v7" as const,
+  version: "ecma262-2026:Object+Function+Error+Wrappers+Array+Date:v8" as const,
   intrinsics: catalog(),
   bootstrap: [functionPrototype, throwTypeError],
   remaining: [

@@ -16,7 +16,13 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
-import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
+import type {
+  FunctionReservation,
+  PhysicalModuleReservations,
+  TypeReservation,
+} from "../../../wasm/physical/module-reservations.js";
+import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { createRealmDate, readRealmDateTime } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import {
@@ -95,6 +101,7 @@ export interface NativeSourceObjectDependencies {
   readonly wrappers?: NativeRealmWrappers;
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
+  readonly date?: TypeReservation;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -206,6 +213,31 @@ type Row =
     };
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
+  "js.object.create-date": {
+    signature: { params: [F64], results: [EXTERNREF] },
+    body: ({ kernel, layouts, date }, tx) => {
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      const prototype = d.objects.find(({ id }) => id === DATE_PROTOTYPE_ID);
+      if (!date || !prototype) fail("missing Date storage or prototype");
+      return {
+        locals: [],
+        body: createRealmDate(
+          tx.physicalIndex(date),
+          layouts.object.typeIndex,
+          layouts.propMap.typeIndex,
+          prototype.global,
+          d.initializer,
+        ),
+      };
+    },
+  },
+  "js.object.date-time": {
+    signature: { params: [EXTERNREF], results: [F64] },
+    body: ({ date }, tx) => {
+      if (!date) fail("missing Date storage");
+      return readRealmDateTime(tx.physicalIndex(date));
+    },
+  },
   "js.object.string-trim": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>

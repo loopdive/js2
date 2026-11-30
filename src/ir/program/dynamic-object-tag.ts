@@ -17,7 +17,10 @@ import { OBJECT_TAG, holdsFamily, type LegalizationProgram } from "./dynamic-val
 import { CARRIER } from "./dynamic-value-types.js";
 
 /** The builtinTag of each realm brand (§20.1.3.6 steps 5 and 9). */
-const BRAND_TAG = { array: "Array", error: "Error" } as const satisfies Record<keyof typeof REALM_BRAND, string>;
+const BRAND_TAG = { array: "Array", error: "Error", date: "Date" } as const satisfies Record<
+  keyof typeof REALM_BRAND,
+  string
+>;
 
 /** The tag of `value` (Object.prototype.toString's algorithm, called with `value` as `this`) into `result`. */
 export function objectTagOf(
@@ -73,7 +76,7 @@ function ownTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const brands = (["array", "error"] as const).filter((family) => holdsFamily(program, family));
+  const brands = (["array", "error", "date"] as const).filter((family) => holdsFamily(program, family));
   const plain = brands.reduceRight(
     (otherwise: (r: IrValueId) => IrInstr[], brand) =>
       (r: IrValueId): IrInstr[] => {
