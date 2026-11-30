@@ -1226,7 +1226,9 @@ interface DataObservation {
   readonly value: object;
   readonly prototype: object | null;
   readonly extensible: boolean;
-  readonly descriptors: ReadonlyMap<PropertyKey, PropertyDescriptor>;
+  readonly keys: readonly (string | symbol)[];
+  /** Two slots per key in order: the data value followed by its descriptor flags. */
+  readonly descriptorData: readonly unknown[];
   readonly map?: readonly (readonly [unknown, unknown])[];
   readonly set?: readonly unknown[];
   readonly bytes?: Uint8Array;
@@ -1287,17 +1289,22 @@ function copyModuleData(module: WasmModule): WasmModule {
   };
   return copy(module) as WasmModule;
 }
+function descriptorFlags({ writable, enumerable, configurable }: PropertyDescriptor): number {
+  return Number(writable === true) | (Number(enumerable === true) << 1) | (Number(configurable === true) << 2);
+}
 function observeModuleData(module: WasmModule): readonly DataObservation[] {
   const observations: DataObservation[] = [],
     visited = new Set<object>();
   const visit = (value: unknown): void => {
     if (value === null || typeof value !== "object" || visited.has(value)) return;
     visited.add(value);
-    const descriptors = new Map<PropertyKey, PropertyDescriptor>();
-    for (const key of Reflect.ownKeys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+    const keys = Reflect.ownKeys(value);
+    const descriptorData = new Array<unknown>(keys.length * 2);
+    for (let index = 0; index < keys.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, keys[index]!)!;
       if (!Object.hasOwn(descriptor, "value")) finalizationFailure("unsupported-accessor");
-      descriptors.set(key, { ...descriptor });
+      descriptorData[index * 2] = descriptor.value;
+      descriptorData[index * 2 + 1] = descriptorFlags(descriptor);
       visit(descriptor.value);
     }
     const map = value instanceof Map ? [...Map.prototype.entries.call(value)] : undefined;
@@ -1311,7 +1318,8 @@ function observeModuleData(module: WasmModule): readonly DataObservation[] {
       value,
       prototype: Object.getPrototypeOf(value),
       extensible: Object.isExtensible(value),
-      descriptors,
+      keys,
+      descriptorData,
       ...(map ? { map } : {}),
       ...(set ? { set } : {}),
       ...(value instanceof Uint8Array
@@ -1336,21 +1344,17 @@ function verifyDataObservation(
   known?: ReadonlySet<object>,
   replacements?: Set<object>,
 ): void {
-  const { value, descriptors } = observation;
+  const { value, keys, descriptorData } = observation;
   if (
     Object.getPrototypeOf(value) !== observation.prototype ||
     Object.isExtensible(value) !== observation.extensible ||
-    !sameSequence([...descriptors.keys()], Reflect.ownKeys(value))
+    !sameSequence(keys, Reflect.ownKeys(value))
   )
     finalizationFailure("output-changed");
-  for (const [key, before] of descriptors) {
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index]!;
     const after = Object.getOwnPropertyDescriptor(value, key)!;
-    if (
-      !Object.hasOwn(after, "value") ||
-      before.writable !== after.writable ||
-      before.enumerable !== after.enumerable ||
-      before.configurable !== after.configurable
-    )
+    if (!Object.hasOwn(after, "value") || descriptorFlags(after) !== descriptorData[index * 2 + 1])
       finalizationFailure("output-changed");
     const type = allowed?.get(key);
     if (type?.kind === "ref") {
@@ -1372,17 +1376,13 @@ function verifyDataObservation(
         !index ||
         !Object.hasOwn(kind, "value") ||
         !Object.hasOwn(index, "value") ||
-        !kind.writable ||
-        !kind.enumerable ||
-        !kind.configurable ||
-        !index.writable ||
-        !index.enumerable ||
-        !index.configurable ||
+        descriptorFlags(kind) !== 7 ||
+        descriptorFlags(index) !== 7 ||
         kind.value !== "ref_null" ||
         index.value !== type.typeIdx
       )
         finalizationFailure("output-changed");
-    } else if (!Object.is(before.value, after.value)) finalizationFailure("output-changed");
+    } else if (!Object.is(descriptorData[index * 2], after.value)) finalizationFailure("output-changed");
   }
   if (
     observation.map &&
