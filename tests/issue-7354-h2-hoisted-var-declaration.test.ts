@@ -166,6 +166,7 @@ describe("#7354 H follow-up — a hoisted `var` declaration without initializer"
       "var r; for (var i = 0; i < 2; i = i + 1) { if (i === 1) r = x; var x; x = v; } return r;",
     ],
     ["declared again after an assignment", "var x = v; var x; return x;"],
+    ["redeclaring a parameter without an initializer", "var v; return v * 1;"],
     ["repeated in a block, then at function level", "if (v === 5) { var x; x = v; } var x; return x * 1;"],
     [
       "repeated in two loops",
@@ -194,13 +195,6 @@ describe("#7354 H follow-up — a hoisted `var` declaration without initializer"
   // What the Prepared path does not model refuses by name: a repeated declaration it does not hoist has no single
   // storage.
   it.each([
-    // Review round 1: a repeat in another block opened a second slot starting at `undefined` (a wrong answer on
-    // main too). (#7354 L0c) A repeat is hoisted to one storage now (above); a parameter's name still refuses.
-    [
-      "repeated after a parameter of the same name",
-      "function f(v){ var v; return v * 1; } f(5);",
-      "redeclaration of 'v' in f",
-    ],
     // (#7372) A nested and a repeated script `var` are one global: `tests/issue-7372-nested-script-var.test.ts`
     // runs the two script programs this list refused.
     // (#7354 L0c) The for-head `i` is hoisted (both loops declare it), so it is the dynamic value; `r` is a number.
