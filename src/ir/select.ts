@@ -748,7 +748,7 @@ export interface IrSelectionOptions extends IrAsyncSelectionOptions {
   readonly isRegExpExpression?: (expr: ts.Expression) => boolean;
   /** (#7525) An operand whose static type has a BigInt member (`bigIntOperandOption`); host-free lanes only. */
   readonly isBigIntOperand?: (expr: ts.Expression) => boolean;
-  /** (#7106 lever R) Legacy's static RegExp compiler builds this pair (`standaloneStaticRegExpCompiles`). */
+  /** (#7106 lever R) Legacy's static RegExp compiler builds this pair (`staticRegExpPairCompiles`). */
   readonly nativeRegExpCompiles?: (pattern: string, flags: string) => boolean;
   /**
    * Checker-only ambient identity proof used by Math call selection when a
