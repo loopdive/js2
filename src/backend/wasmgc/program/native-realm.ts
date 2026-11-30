@@ -470,7 +470,10 @@ function reserveKernelResources(
   const wrapperKinds = heldWrapperKinds(heldRows);
   const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
   // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
-  const arrays = heldRows.some((row) => row.array) ? reserveNativeRealmArrays(tx, key) : undefined;
+  const features = pack.requirements.description.objectUses.map((use) => use.feature);
+  const arrays = heldRows.some((row) => row.array)
+    ? reserveNativeRealmArrays(tx, key, features.includes("js.object.own-names"))
+    : undefined;
   const layoutRequirements = {
       key: key + ":objects",
       ...(wrapperKinds.length || holdsDate ? { extensible: true as const } : {}),
@@ -547,23 +550,18 @@ function reserveKernelResources(
     ...(date ? { date } : {}),
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
-  const sourceObjects = reserveNativeSourceObjectResources(
-    tx,
-    key,
-    pack.requirements.description.objectUses.map((use) => use.feature),
-    {
-      values: number.values,
-      layouts,
-      storage,
-      descriptors,
-      kernel,
-      flatten,
-      errors: pack.substrate.errors,
-      ...(wrappers ? { wrappers } : {}),
-      ...(arrays ? { arrays } : {}),
-      ...(date ? { date } : {}),
-    },
-  );
+  const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
+    values: number.values,
+    layouts,
+    storage,
+    descriptors,
+    kernel,
+    flatten,
+    errors: pack.substrate.errors,
+    ...(wrappers ? { wrappers } : {}),
+    ...(arrays ? { arrays } : {}),
+    ...(date ? { date } : {}),
+  });
   return {
     equality,
     booleans,

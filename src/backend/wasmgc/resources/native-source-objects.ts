@@ -85,7 +85,7 @@ import {
   buildErrorToStringDefinition,
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
-import type { NativeRealmArrays } from "./native-realm-arrays.js";
+import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
@@ -459,6 +459,10 @@ const ROWS = {
       }),
   },
   "js.object.delete": { binds: ({ kernel }) => kernel.functions.deleteOwn },
+  "js.object.own-names": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays),
+  },
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
