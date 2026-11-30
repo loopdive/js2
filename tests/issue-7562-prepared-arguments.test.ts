@@ -47,6 +47,29 @@ describe("#7562 — arguments.length", () => {
       "var g = function (a) { var arguments; return arguments.length; }; var out = String(g(1, 2));",
     ],
     [
+      "mapped and strict indexed reads after reassignment, including missing and explicit undefined",
+      "function f(a) { a = 9; return arguments[0]; } function strictRead(a) { 'use strict'; a = 9; return arguments['0']; }" +
+        " var g = f, h = strictRead; var out = '' + f(2, 3) + ':' + g() + ':' + g(undefined) + ':' + h(2) + ':' + h();",
+    ],
+    [
+      "indexed stores share supplied sloppy parameters and keep omitted or strict positions independent",
+      "var calls = 0; function next() { return ++calls; }" +
+        " function f(a) { var n = (arguments[0] = next()); var before = a; a = 7; return '' + n + ':' + before + ':' + arguments[0] + ':' + arguments.length; }" +
+        " function s(a) { 'use strict'; arguments[0] = next(); a = 8; return '' + a + ':' + arguments[0]; }" +
+        " var g = f, h = s; var out = f() + '/' + g(undefined) + '/' + h(4) + '/' + s() + '/' + calls;",
+    ],
+    [
+      "each strict invocation keeps its indexed writes across a recursive call",
+      "function f(a) { 'use strict'; var before = arguments[0]; arguments[0] = 6;" +
+        " if (a === 4) { arguments[0] = 5; var inner = f(8); return before + ':' + inner + ':' + arguments[0]; }" +
+        " return '' + before + ':' + arguments[0]; } var g = f; var out = g(4) + '/' + f();",
+    ],
+    [
+      "a closure observes the mapped parameter after an indexed store",
+      "function f(a) { function read() { return a; } var before = read(); arguments[0] = 9;" +
+        " return '' + before + ':' + read(); } var g = f; var out = f(3) + '/' + g();",
+    ],
+    [
       "literal bracket length through direct and indirect calls",
       "function f(a) { return arguments['length']; } var g = f; var out = '' + f(1, 2, 3) + g();",
     ],
@@ -101,7 +124,11 @@ describe("#7562 — arguments.length", () => {
   it.each([
     ["an arrow's inherited arguments", "function f(a) { return (() => arguments.length)(); } var g = f; g(1, 2);"],
     ["typeof arguments", "function f(a) { return typeof arguments; } var g = f; g(1);"],
-    ["an indexed read", "function f(a, b) { return arguments[0]; } var g = f; g(1, 2);"],
+    [
+      "an absent index with an inherited property",
+      "function f(a) { return arguments[0]; } var g = f; Object.prototype[0] = 42;" +
+        " try { g(); } finally { delete Object.prototype[0]; }",
+    ],
     [
       "a `var arguments` then assigned",
       "function f(a) { var arguments; arguments = 5; return arguments; } var g = f; g();",
@@ -156,6 +183,11 @@ describe("#7562 — arguments.length", () => {
   };
 
   it.each([
+    ["a read of a declared position", "function f(a) { return arguments.length + arguments[0]; }", "formal-index"],
+    ["a read of an extra position", "function f(a) { return arguments[1]; }", "other"],
+    ["an indexed call that observes the receiver", "function f(a) { return (arguments[0])(); }", "other"],
+    ["a duplicate parameter", "function f(a, a) { return arguments[0]; }", "other"],
+    ["an arrow reading an outer position", "function f(a) { return (() => arguments[0])(); }", "other"],
     ["a binding default", "function f(o) { var { n = arguments.length } = o; return n; }", "length"],
     ["a bracket length assignment", "function f() { arguments['length'] = 1; }", "other"],
     ["an evaluated key", "function f(k) { return arguments[k]; }", "other"],

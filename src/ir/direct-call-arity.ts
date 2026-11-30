@@ -20,7 +20,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
  * - (#7562) Exact arity, unselected (Prepared): the call publishes too, as a dispatched caller's count is still
  *   installed.
  * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the extra arguments are evaluated and dropped, so
- *   a length-only reader gets the actual count. Other arguments-object uses require the extra values.
+ *   a reader of length or declared parameter positions needs the actual count. Other uses can observe the extra values.
  */
 export function directCallArityPlan(
   expr: ts.CallExpression,
