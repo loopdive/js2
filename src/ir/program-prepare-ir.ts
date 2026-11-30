@@ -96,7 +96,7 @@ export function prepareTypedIrProgram(
   );
   const finalSource = { ...source, ...optimized };
   if (finalSource.runtimeSupport !== undefined) {
-    const demandOwners = irNumberFormatDemandOwners(finalSource.ir.functions);
+    const demandOwners = irNumberFormatDemandOwners(finalSource.ir.functions, finalSource.inventory);
     finalSource.runtimeSupport = {
       ...finalSource.runtimeSupport,
       batches: finalSource.runtimeSupport.batches.map((batch) => ({ ...batch, demandOwners })),

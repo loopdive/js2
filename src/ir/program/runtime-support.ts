@@ -4,11 +4,11 @@ import { forEachNestedBuffer, type AllocSiteId, type IrFunction, type IrInstr } 
 import type { IrSupportRefType, IrType } from "../core/types.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrSourceId, IrUnitId } from "../../shared/contracts/ir-identity.js";
-import { irNativeAsyncCallableDeclaration } from "../runtime/native-async-callables.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
-import { numberFormatRadixSupportDeclarations } from "./formatter-support.js";
+import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./formatter-support.js";
+import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 
 export type IrFormatterKernelRole = "new" | "get" | "set" | "fin" | "trap";
@@ -168,7 +168,7 @@ export function assertIrRuntimeSupport(
   input: Pick<TypedIrProgramInput, "inventory" | "ir" | "derivedUnits" | "allocations">,
   support: IrRuntimeSupport | undefined,
 ): void {
-  const demanded = irNumberFormatDemandOwners(input.ir.functions);
+  const demanded = irNumberFormatDemandOwners(input.ir.functions, input.inventory);
   if (demanded.length === 0) {
     if (support !== undefined) invalidSupport("support supplied without primary demand");
     return;
@@ -275,10 +275,14 @@ export function assertIrRuntimeSupport(
  * Source preparation and final validation use the same traversal on their own
  * current bodies; support functions never manufacture primary demand owners.
  */
-export function irNumberFormatDemandOwners(functions: readonly IrFunction[]): readonly IrUnitId[] {
+export function irNumberFormatDemandOwners(
+  functions: readonly IrFunction[],
+  inventory: IrUnitInventory,
+): readonly IrUnitId[] {
   const owners: IrUnitId[] = [];
   const seen = new Set<IrUnitId>();
   const active = new Set<readonly IrInstr[]>();
+  const entryOf = numberFormatEntries(inventory);
   const dense = <T>(items: readonly T[], label: string, visit: (item: T) => void): void => {
     if (!Array.isArray(items)) invalidSupport(`missing ${label}`);
     for (let index = 0; index < items.length; index++) {
@@ -296,7 +300,7 @@ export function irNumberFormatDemandOwners(functions: readonly IrFunction[]): re
       dense(buffer, "executable instructions", (instr) => {
         if (!instr) invalidSupport("missing executable instruction");
         const ref = instr.kind === "call" ? instr.target : instr.kind === "closure.new" ? instr.liftedFunc : undefined;
-        if (ref && irNativeAsyncCallableDeclaration(ref)?.feature === "async.native.number-to-string") {
+        if (ref && entryOf(ref)) {
           if (instr.kind !== "call") invalidSupport("formatter support requires a direct canonical call");
           demanded = true;
         }

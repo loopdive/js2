@@ -5,11 +5,9 @@
 // Each program runs against node twice, with the test262 runner's options: its answer returns, a wrong one throws.
 import { afterEach, describe, it, expect, vi } from "vitest";
 import {
-  abortBodies,
   abortsAtRunTime,
   agreesWithNode,
   preparedOptions,
-  refusal,
   runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
@@ -27,11 +25,25 @@ const T =
 const grow = (target: string, value: string) =>
   Array.from({ length: 50 }, (_, index) => `${target}.k${index} = ${value};`).join(" ");
 /** A descriptor object `d` whose fields are getters that log their own name. */
-const LOGGED =
-  "var log = ''; function logged(d, k, v){ Object.defineProperty(d, k, {enumerable: true, get: function(){ log = log + k + ','; return v; }}); }";
+/**
+ * An object literal whose fields are getters that log their key, in `fields`' order, after `var log = '';`. (#7350
+ * review RV-PR7549) A literal, not a `logged(d, k, v)` helper that defines a computed key on a parameter: such a
+ * helper may write any key on any object, a realm constructor's among them, so no `Object` static folds beside it.
+ */
+const logged = (fields: readonly (readonly [string, string])[]): string =>
+  `{${fields.map(([key, value]) => `get ${key}(){ log = log + '${key},'; return ${value}; }`).join(", ")}}`;
+const LOG = "var log = '';";
 
 describe("#7354 O2 — the getter's receiver", () => {
   it.each([
+    [
+      "a getter's property name overlaps a mutated local without capturing it",
+      "function f(n){ var x = n; x += 1; var o = {get x(){ delete this.x; return 2; }}; return o.x + x; } var out = String(f(1));",
+    ],
+    [
+      "a getter uses a lexical value and reads a property named after a different outer binding",
+      "function f(){ var x = function(){ return 7; }; var offset = 1; var o = {x: 2, get other(){ return this.x + offset; }}; return o.other + x(); } var out = String(f());",
+    ],
     [
       "an inherited getter's `this` is the original object, three links deep too",
       "var a = {}; Object.defineProperty(a, 'x', {get: function(){ return this.tag; }}); var b = Object.create(a);" +
@@ -209,19 +221,37 @@ describe("#7354 O2 — ToPropertyDescriptor reads each field once, in order", ()
   it.each([
     [
       "enumerable, configurable, value, writable, then get, set",
-      `${LOGGED} var d = {}; logged(d, 'writable', true); logged(d, 'value', 1); logged(d, 'configurable', true); logged(d, 'enumerable', true);` +
-        " var e = {}; logged(e, 'set', undefined); logged(e, 'get', function(){ return 2; }); var o = {};" +
+      `${LOG} var d = ${logged([
+        ["writable", "true"],
+        ["value", "1"],
+        ["configurable", "true"],
+        ["enumerable", "true"],
+      ])};` +
+        ` var e = ${logged([
+          ["set", "undefined"],
+          ["get", "function(){ return 2; }"],
+        ])}; var o = {};` +
         " Object.defineProperty(o, 'p', d); Object.defineProperty(o, 'q', e); var out = log + String(o.p) + String(o.q);",
     ],
     [
       "a get that is no function throws when get is processed, before set is read",
-      `${T} ${LOGGED} var d = {}; logged(d, 'set', undefined); logged(d, 'get', 5); logged(d, 'configurable', true); var o = {};` +
+      `${T} ${LOG} var d = ${logged([
+        ["set", "undefined"],
+        ["get", "5"],
+        ["configurable", "true"],
+      ])}; var o = {};` +
         " var out = t(function(){ Object.defineProperty(o, 'p', d); }) + log + String(o.hasOwnProperty('p'));",
     ],
     [
       "a set that is no function; get and value together",
-      `${T} ${LOGGED} var d = {}; logged(d, 'set', 'no'); logged(d, 'get', function(){}); var e = {}; logged(e, 'get', function(){});` +
-        " logged(e, 'value', 1); var o = {}; var out = t(function(){ Object.defineProperty(o, 'p', d); }) + t(function(){" +
+      `${T} ${LOG} var d = ${logged([
+        ["set", "'no'"],
+        ["get", "function(){}"],
+      ])};` +
+        ` var e = ${logged([
+          ["get", "function(){}"],
+          ["value", "1"],
+        ])}; var o = {}; var out = t(function(){ Object.defineProperty(o, 'p', d); }) + t(function(){` +
         " Object.defineProperty(o, 'q', e); }) + log + String(o.hasOwnProperty('p'));",
     ],
     [
@@ -287,6 +317,67 @@ describe("#7354 O2 — definitions", () => {
   ])("%s", async (_, body) => agrees(body), SLOW);
 });
 
+// An accessor function has no [[Construct]] (§10.2.9 / IsConstructor): `new` on it is a TypeError, raised after
+// EvaluateNew has evaluated the arguments (§13.3.5.1.1).
+describe("#7354 O2 — `new` on an accessor function", () => {
+  const getter = "var o = {get x(){ return 1; }}; var g = Object.getOwnPropertyDescriptor(o, 'x').get;";
+  it.each([
+    ["a getter is a TypeError", `${T} ${getter} var out = t(function(){ return typeof new g(); });`],
+    [
+      "a setter is a TypeError",
+      `${T} var o = {set x(v){}}; var g = Object.getOwnPropertyDescriptor(o, 'x').set;` +
+        " var out = t(function(){ return typeof new g(5); });",
+    ],
+    [
+      "the getter's body never runs",
+      `${T} var n = 0; var o = {get x(){ n = n + 1; return 1; }}; var g = Object.getOwnPropertyDescriptor(o, 'x').get;` +
+        " var out = t(function(){ return typeof new g(); }) + String(n);",
+    ],
+    [
+      "the arguments are evaluated first, in order",
+      `${T} var log = ''; function a(k){ log = log + k; return k; } ${getter}` +
+        " var out = t(function(){ return typeof new g(a('1'), a('2')); }) + log;",
+    ],
+    [
+      "a declaration and a function expression still construct",
+      `${getter} function F(v){ this.v = v; } var G = function(w){ this.w = w; }; var f = new F(3), h = new G(4);` +
+        " var out = String(f.v) + String(h.w) + String(f instanceof F) + String(h instanceof G);",
+    ],
+    [
+      "its prototype is undefined: instanceof and Object.create of it are TypeErrors",
+      `${T} ${getter} var out = String(g.prototype) + t(function(){ return ({}) instanceof g; })` +
+        " + t(function(){ return Object.create(g.prototype); });",
+    ],
+  ])("%s", async (_, body) => agrees(body), SLOW);
+});
+
+describe("#7354 O2 — a helper that defines a computed key beside the Object statics", () => {
+  // (#7350 RV-PR7549, #7580) The original shape of the three ToPropertyDescriptor rows above: a `logged(d, k, v)` helper
+  // that defines a computed key on a parameter may write any key on any object, so no `Object` static folds beside it;
+  // each call reads the static `Object` holds instead.
+  const LOGGED =
+    "var log = ''; function logged(d, k, v){ Object.defineProperty(d, k, {enumerable: true, get: function(){ log = log + k + ','; return v; }}); }";
+  it.each([
+    [
+      "enumerable … then get, set",
+      `${LOGGED} var d = {}; logged(d, 'writable', true); logged(d, 'value', 1); logged(d, 'configurable', true);` +
+        " logged(d, 'enumerable', true); var e = {}; logged(e, 'set', undefined); logged(e, 'get', function(){ return 2; });" +
+        " var o = {}; Object.defineProperty(o, 'p', d); Object.defineProperty(o, 'q', e); var out = log + String(o.p) + String(o.q);",
+    ],
+    [
+      "a get that is no function",
+      `${T} ${LOGGED} var d = {}; logged(d, 'set', undefined); logged(d, 'get', 5); logged(d, 'configurable', true); var o = {};` +
+        " var out = t(function(){ Object.defineProperty(o, 'p', d); }) + log + String(o.hasOwnProperty('p'));",
+    ],
+    [
+      "a set that is no function; get and value together",
+      `${T} ${LOGGED} var d = {}; logged(d, 'set', 'no'); logged(d, 'get', function(){}); var e = {}; logged(e, 'get', function(){});` +
+        " logged(e, 'value', 1); var o = {}; var out = t(function(){ Object.defineProperty(o, 'p', d); }) + t(function(){" +
+        " Object.defineProperty(o, 'q', e); }) + log + String(o.hasOwnProperty('p'));",
+    ],
+  ])("the logged() helper, %s", async (_, body) => agrees(body), SLOW);
+});
+
 describe("#7354 O2 — what stays an abort or a refusal", () => {
   it(
     "a typed closure (not dispatchable) as a descriptor's getter: its call is the abort, not a catchable TypeError",
@@ -317,26 +408,26 @@ describe("#7354 O2 — what stays an abort or a refusal", () => {
       ),
     SLOW,
   );
-  // Compound assignment of a member is slice L0's (one [[Get]], one [[Set]]); pinned here for an accessor member.
+  // (#7354 O7) A compound write of an accessor member: one [[Get]], one [[Set]] (tests/issue-7354-o7-compound-member).
   it(
-    "o.x += v and o.x++ on an accessor: refused at top level",
-    async () => {
-      const setup = "var o = {get x(){ return 1; }, set x(v){}};";
-      expect(await refusal(`${setup} o.x += 1;`, runnerOptions())).toContain(
-        "compound property write on dynamic not in IR scope",
-      );
-      expect(await refusal(`${setup} o.x++;`, runnerOptions())).toContain(
-        "compound property write on dynamic not in IR scope",
-      );
-    },
+    "o.x += v and o.x++ on an accessor: one getter and one setter call each",
+    async () =>
+      agrees(
+        "var c = { s: '' }; var o = {get x(){ c.s += 'g'; return 1; }, set x(v){ c.s += 's' + v; }}; " +
+          "o.x += 1; o.x++; var out = c.s;",
+      ),
     SLOW,
   );
+  // A void function declaration's last statement used to take the expression path, which deferred a member compound
+  // to the function's abort. On main d145642247 it lowers, and the getter and setter each run once (as for o.x += 1 at
+  // module level above); this row pins that answer against node.
   it(
-    "o.x += v on an accessor inside a function: the function's body is the abort",
-    async () => {
-      const bodies = await abortBodies("var o = {get x(){ return 1; }, set x(v){}}; function f(q){ q.x += 1; } f(o);");
-      expect(bodies.some((row) => row.startsWith("f: "))).toBe(true);
-    },
+    "o.x += v on an accessor as a function declaration's last statement: one getter and one setter call",
+    async () =>
+      agrees(
+        "var c = { s: '' }; var o = {get x(){ c.s += 'g'; return 1; }, set x(v){ c.s += 's' + v; }};" +
+          " function f(q){ q.x += 1; } f(o); var out = c.s;",
+      ),
     SLOW,
   );
 });

@@ -453,6 +453,15 @@ export interface AnalyzeOptions {
    * disk to read.
    */
   tsconfig?: string | false;
+  /**
+   * (#7667) Parse the program's sources without their JSDoc. In a JavaScript file the checker reads a tag as a type
+   * annotation (a parameter's, a result's, a binding's, and through them the contextual type of every value that
+   * flows there), which nothing enforces at run time: a caller may pass anything. Without the tag's node the
+   * checker, and every syntactic reader of it, sees the unannotated declaration that runs.
+   *
+   * Only consumed by `analyzeMultiSource`.
+   */
+  jsDocIsComment?: boolean;
 }
 
 /**
@@ -1150,6 +1159,8 @@ export function analyzeMultiSource(
   const projectResolutionLookup = buildProjectModuleResolutionLookup(projectResolutions);
 
   const compilerHost: ts.CompilerHost = {
+    // createProgram forwards this into the options each source is parsed with.
+    ...(analyzeOptions?.jsDocIsComment ? { jsDocParsingMode: ts.JSDocParsingMode.ParseNone } : {}),
     getSourceFile(name, languageVersion) {
       const userContent = normalizedFiles.get(name);
       if (userContent !== undefined) {

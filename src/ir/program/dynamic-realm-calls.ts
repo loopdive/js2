@@ -8,6 +8,8 @@ import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { realmConstructorById, type RealmConstructor } from "./builtin-prototype-keys.js";
+import type { ChainBuilders } from "./dynamic-value-chains.js";
 
 /** The call of the realm's `feature` on `args`, its result (if the contract has one) into `result`. */
 export function realmCall(
@@ -35,29 +37,76 @@ export const realmIntrinsicHelper = (id: string): string => INTRINSIC_HELPER_PRE
 export const realmIntrinsicOfHelper = (symbol: string): string | undefined =>
   symbol.startsWith(INTRINSIC_HELPER_PREFIX) ? symbol.slice(INTRINSIC_HELPER_PREFIX.length) : undefined;
 
-/** The builders a synthesized TypeError is written with. */
-export interface TypeErrorBuilders {
+/**
+ * (#7354 G1, #7350 B3a) The realm constructor `value` is, when its definition (through its coercions) is the front
+ * end's read of one: the constructor whose id the helper reads.
+ */
+export function realmConstructorOf(
+  value: IrValueId,
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+): RealmConstructor | undefined {
+  let definition = definitions.get(value);
+  while (definition?.kind === "coerce.to_externref") definition = definitions.get(definition.value);
+  const id =
+    definition?.kind === "call" && definition.target.binding.kind === "runtime"
+      ? realmIntrinsicOfHelper(definition.target.binding.symbol)
+      : undefined;
+  return id === undefined ? undefined : realmConstructorById(id);
+}
+
+/** A call or construct whose callee is a realm constructor ({@link realmConstructorOf}). */
+export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct" }>;
+/** What a realm constructor's call or construct is written with: the chain builders and the program's ToString. */
+export type RealmConstructionBuilders = ChainBuilders & {
+  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+};
+
+/**
+ * (#7557) The front end's helper symbol for the realm's built-in caller's body (`realm-builtin-caller.ts`): its
+ * operands are the built-in, the call's `this` and the argument vector; the legalization writes the built-ins'
+ * algorithms (`dynamic-builtin-call.ts`).
+ */
+export const REALM_BUILTIN_CALL_HELPER = "__ir_realm_builtin_call";
+
+/** The builders a synthesized realm error (a TypeError or a RangeError) is written with. */
+export interface RealmErrorBuilders {
   readonly carrier: IrType;
   readonly fresh: () => IrValueId;
   readonly text: (value: string, result: IrValueId) => IrInstr;
 }
 
+/** (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each. */
+type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error";
+
 /**
- * A TypeError with `message`, as statements that do not complete: the one place the legalization raises one. It is
- * the realm's error, thrown under the program's one exception tag: a source `catch` catches it, and (#7354 M2) a
- * catch that reads it reads the error kind of the dynamic value (`dynamic-value-kinds.ts`).
+ * The error `contract` builds, with `message`, as statements that do not complete: the one place the legalization
+ * raises one. It is the realm's error, thrown under the program's one exception tag: a source `catch` catches it, and
+ * (#7354 M2) a catch that reads it reads the error kind of the dynamic value (`dynamic-value-kinds.ts`).
  */
-export function typeError(b: TypeErrorBuilders, message: string): IrInstr[] {
+function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message: string): IrInstr[] {
   const [text, carried, error] = [b.fresh(), b.fresh(), b.fresh()];
   return [
     b.text(message, text),
     { kind: "coerce.to_externref", value: text, result: carried, resultType: b.carrier },
-    realmCall("js.object.create-type-error", [carried], error),
+    realmCall(contract, [carried], error),
     { kind: "throw", value: error, result: null, resultType: null },
   ];
 }
 
-/** {@link typeError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
-export function typeErrorThen(b: TypeErrorBuilders, message: string, answer: IrInstr): IrInstr[] {
-  return [...typeError(b, message), answer];
+/** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
+export function realmErrorThen(
+  b: RealmErrorBuilders,
+  contract: RealmErrorContract,
+  message: string,
+  answer: IrInstr,
+): IrInstr[] {
+  return [...realmError(b, contract, message), answer];
 }
+
+/** A TypeError with `message` ({@link realmError}). */
+export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
+  realmError(b, "js.object.create-type-error", message);
+
+/** {@link typeError}, then `answer`. */
+export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
+  realmErrorThen(b, "js.object.create-type-error", message, answer);

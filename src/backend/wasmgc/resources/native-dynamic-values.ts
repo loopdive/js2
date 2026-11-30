@@ -3,18 +3,22 @@
 /**
  * (#7354 D1) The dynamic value's own runtime functions on the Prepared
  * standalone lane: strict equality, ToBoolean (#7354 T), the `undefined` value,
- * the `undefined` probe, (#7354 Ty) the string `typeof` test and (#7354 Fa) the function test. Every body
+ * the `undefined` probe, (#7354 Ty) the string `typeof` test, (#7354 Fa) the function test and (#7354 L0a) the string
+ * compare. Every body
  * is a shared pure builder; the number and Boolean carrier functions they call are the issued primitive
  * owners', never a lookalike.
  */
 import type {
   PhysicalModuleReservations,
   FunctionReservation,
+  GlobalReservation,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import type { IrInstrIntrinsic } from "../../../ir/core/nodes.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import { buildObjectSameValueBody } from "../../../runtime/wasmgc/values/object-same-value-body.js";
+import { buildStringCompareDefinition } from "../../../runtime/wasmgc/values/string-compare-body.js";
+import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { buildClosureRootTest } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import {
   buildExternRefTestBody,
@@ -50,6 +54,8 @@ export interface NativeDynamicValueSelection {
   readonly strictEq: boolean;
   /** (#7354 Str) A native string can reach the carrier, so strict equality takes the string arm. */
   readonly strictEqStrings: boolean;
+  /** (#7354 L0a) Two string-kinded values ordered by code units (a relational operator's string arm). */
+  readonly stringCompare: boolean;
   readonly toBoolean: boolean;
   readonly undefinedValue: boolean;
   readonly isUndefined: boolean;
@@ -60,6 +66,8 @@ export interface NativeDynamicValueSelection {
   readonly isFunction: boolean;
   /** (#7354 F1) The run-time abort of a conversion the realm cannot answer yet. */
   readonly unsupported: boolean;
+  /** (#7486) The run-time abort that records its site's id in the exported global `__js_value_unsupported_site`. */
+  readonly unsupportedAt: boolean;
 }
 
 /**
@@ -75,6 +83,7 @@ export function selectNativeDynamicValues(
   const selection = {
     strictEq: has("js.value.strict_eq"),
     strictEqStrings: stringsCarried && has("js.value.strict_eq"),
+    stringCompare: has("js.value.string_compare"),
     toBoolean: has("js.value.to_boolean"),
     undefinedValue: has("js.value.undefined"),
     isUndefined: intrinsics.some(
@@ -87,6 +96,7 @@ export function selectNativeDynamicValues(
     asString: has("js.value.as_string"),
     isFunction: has("js.value.is_function"),
     unsupported: has("js.value.unsupported"),
+    unsupportedAt: has("js.value.unsupported_at"),
   };
   return Object.values(selection).some(Boolean) ? selection : undefined;
 }
@@ -95,6 +105,7 @@ const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const ROWS = [
   ["strictEq", "strict-eq", "__js_strict_eq", { params: [EXTERNREF, EXTERNREF], results: [I32] }],
+  ["stringCompare", "string-compare", "__js_string_compare", { params: ["any-string", "any-string"], results: [I32] }],
   ["toBoolean", "to-boolean", "__is_truthy", { params: [EXTERNREF], results: [I32] }],
   ["undefinedValue", "undefined-value", "__js_undefined", { params: [], results: [EXTERNREF] }],
   ["isUndefined", "is-undefined", "__extern_is_undefined", { params: [EXTERNREF], results: [I32] }],
@@ -103,7 +114,10 @@ const ROWS = [
   ["asString", "as-string", "__js_as_string", { params: [EXTERNREF], results: ["any-string"] }],
   ["isFunction", "typeof-function", "__typeof_function", { params: [EXTERNREF], results: [I32] }],
   ["unsupported", "unsupported", "__js_value_unsupported", { params: [], results: ["any-string"] }],
+  ["unsupportedAt", "unsupported-at", "__js_value_unsupported_at", { params: [I32], results: ["any-string"] }],
 ] as const;
+/** (#7486) The global the site-naming abort stores its site's id in, exported under its name; -1 until a trap. */
+export const UNSUPPORTED_SITE = "__js_value_unsupported_site";
 
 /** `stringKey` names the native string owner whose AnyString type `as_string` answers. */
 export function declareNativeDynamicValueResources(
@@ -119,11 +133,20 @@ export function declareNativeDynamicValueResources(
       space: "function",
       name,
       signature: {
-        params: [...signature.params],
+        params: signature.params.map((type) => (type === "any-string" ? anyString : type)),
         results: signature.results.map((type) => (type === "any-string" ? anyString : type)),
       },
     }),
   );
+  if (selection.unsupportedAt)
+    declarations.push({
+      key: key + ":unsupported-site",
+      role: ["values", "unsupported-site"],
+      space: "global",
+      name: UNSUPPORTED_SITE,
+      valueType: I32,
+      mutable: true,
+    });
   return freezeNativeResourceRecipe({
     declarations,
     reservationSteps: declarations.map((row) => ({
@@ -136,6 +159,7 @@ export function declareNativeDynamicValueResources(
 
 export interface NativeDynamicValueReservations {
   readonly strictEq?: FunctionReservation;
+  readonly stringCompare?: FunctionReservation;
   readonly toBoolean?: FunctionReservation;
   readonly undefinedValue?: FunctionReservation;
   readonly isUndefined?: FunctionReservation;
@@ -143,13 +167,27 @@ export interface NativeDynamicValueReservations {
   readonly asString?: FunctionReservation;
   readonly isFunction?: FunctionReservation;
   readonly unsupported?: FunctionReservation;
+  readonly unsupportedAt?: FunctionReservation;
+  readonly unsupportedSite?: GlobalReservation;
 }
-/** (#7354 Str) The issued string resources strict equality's string arm calls. */
+/**
+ * The issued string resources the dynamic value's string operations call: the layout and the flatten, which
+ * (#7354 L0a) the string compare and (Str) strict equality's string arm read, and `equals`, which only that arm calls
+ * (issued where a native string can reach the carrier and strict equality is selected).
+ */
 export interface NativeDynamicValueStrings {
-  readonly anyStrTypeIdx: number;
+  readonly layout: NativeStringLayout;
   readonly flatten: FunctionReservation;
-  readonly equals: FunctionReservation;
+  readonly equals: FunctionReservation | undefined;
 }
+/** Strict equality's string arm: the strings' type, flatten and `equals`, where `equals` was issued. */
+const stringEquality = (strings: NativeDynamicValueStrings, equals: FunctionReservation) => ({
+  anyStrTypeIdx: strings.layout.anyStrTypeIdx,
+  strFlattenIdx: strings.flatten.handle,
+  strEqualsIdx: equals.handle,
+});
+/** No string arm: no native string reaches the carrier. */
+const NO_STRING_EQUALITY = { anyStrTypeIdx: -1, strFlattenIdx: undefined, strEqualsIdx: undefined } as const;
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly values: NativeValueReservations;
@@ -158,6 +196,7 @@ interface Owner {
   readonly requirements: NativeValueResourcePlan;
   readonly dependencies: NativeValueDependencies;
   filled: boolean;
+  published: boolean;
 }
 const owners = new WeakMap<NativeDynamicValueReservations, Owner>();
 function fail(detail: string): never {
@@ -191,15 +230,18 @@ export function reserveNativeDynamicValueResources(
     declareNativeDynamicValueResources(key, selection, typePack.key),
     new Map(typePack.types.map((token) => [token.key, token])),
   );
-  const pack: NativeDynamicValueReservations = Object.freeze(
-    Object.fromEntries(
+  const pack: NativeDynamicValueReservations = Object.freeze({
+    ...Object.fromEntries(
       ROWS.filter(([field]) => selection[field]).map(([field, role]) => [
         field,
         requireNativeDeclaredReservation(records, key + ":" + role, "function"),
       ]),
     ),
-  );
-  owners.set(pack, { tx, values, strings, booleans, requirements, dependencies, filled: false });
+    ...(selection.unsupportedAt
+      ? { unsupportedSite: requireNativeDeclaredReservation(records, key + ":unsupported-site", "global") }
+      : {}),
+  });
+  owners.set(pack, { tx, values, strings, booleans, requirements, dependencies, filled: false, published: false });
   return pack;
 }
 
@@ -230,12 +272,13 @@ export function fillNativeDynamicValueResources(
         unboxNumIdx: values.functions.unboxNumber.handle,
         unboxBoolIdx: booleans!.unboxBoolean.handle,
         numberEquality: "number-equal",
-        anyStrTypeIdx: strings?.anyStrTypeIdx ?? -1,
-        strFlattenIdx: strings?.flatten.handle,
-        strEqualsIdx: strings?.equals.handle,
+        ...(strings?.equals ? stringEquality(strings, strings.equals) : NO_STRING_EQUALITY),
       }),
     });
   }
+  // The reservation passes `strings` whenever the string compare is selected (native-string-values.ts).
+  if (pack.stringCompare)
+    tx.fillFunction(pack.stringCompare, buildStringCompareDefinition(strings!.layout, strings!.flatten.handle));
   // The admitted carriers are the number and Boolean boxes, the `undefined` singleton, the null reference and
   // (#7354 Str) a native string, falsy when empty; no BigInt reaches a Prepared dynamic value, so that arm is absent.
   const carrierStrings = owner.dependencies.strings;
@@ -284,7 +327,26 @@ export function fillNativeDynamicValueResources(
       body: closureRoot ? buildClosureRootTest(0, tx.physicalIndex(closureRoot)) : [{ op: "i32.const", value: 0 }],
     });
   if (pack.unsupported) tx.fillFunction(pack.unsupported, { locals: [], body: [{ op: "unreachable" }] });
+  if (pack.unsupportedAt) {
+    const site = tx.physicalIndex(pack.unsupportedSite!);
+    tx.fillGlobal(pack.unsupportedSite!, [{ op: "i32.const", value: -1 }]);
+    tx.fillFunction(pack.unsupportedAt, {
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, { op: "global.set", index: site }, { op: "unreachable" }],
+    });
+  }
   owner.filled = true;
+}
+
+/** (#7486) Export the site-naming abort's global, where the program has one. */
+export function publishNativeDynamicValues(tx: PhysicalModuleReservations, pack: NativeDynamicValueReservations): void {
+  if (tx.state !== "filling") fail("publication requires filling phase");
+  requireCompletedNativeDynamicValues(tx, pack);
+  if (!pack.unsupportedSite) return;
+  const owner = owners.get(pack)!;
+  if (owner.published) fail("duplicate site publication");
+  tx.defineExport(pack.unsupportedSite.key + ":export", UNSUPPORTED_SITE, pack.unsupportedSite);
+  owner.published = true;
 }
 
 export function requireCompletedNativeDynamicValues(

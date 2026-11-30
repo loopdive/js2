@@ -220,8 +220,11 @@ export const RUNTIME_EVAL_REFUSAL_CANARY_SOURCE = `
 /** Expected `probe()` value for RUNTIME_EVAL_REFUSAL_CANARY_SOURCE. */
 export const RUNTIME_EVAL_REFUSAL_CANARY_EXPECTED = 21;
 
-/** Import-clean interpreter sources, in initializer order. */
-const INTERP_FILES = [
+/**
+ * The import-clean sources the provider concatenates, in initialization order, relative to src/interp; an entry may be
+ * an import-free shared leaf outside it. Shared by tests/issue-2928.test.ts and tests/interp/runtime-function-link-probe.mjs.
+ */
+export const INTERP_FILES = [
   "types.ts",
   "opcodes.ts",
   "encoder.ts",
@@ -229,10 +232,11 @@ const INTERP_FILES = [
   "eval-environment.ts",
   "emitter.ts",
   "loop.ts",
+  "../shared/contracts/function-source-text.ts",
   "dynamic-function.ts",
 ];
 
-function stripModuleSyntax(source) {
+export function stripModuleSyntax(source) {
   return source
     .replace(/^import[\s\S]*?;\n/gm, "")
     .replace(/^export \{[^;]+;\n/gm, "")

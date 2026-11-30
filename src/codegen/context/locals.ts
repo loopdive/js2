@@ -10,9 +10,15 @@ import type { ts } from "../../ts-api.js";
 import type { FunctionContext } from "./types.js";
 
 export function allocLocal(fctx: FunctionContext, name: string, type: ValType): number {
+  const index = allocUnboundLocal(fctx, name, type);
+  fctx.localMap.set(name, index);
+  return index;
+}
+
+/** A local that no name resolves to yet: a nested block's binding, bound at its block's entry (#7624). */
+export function allocUnboundLocal(fctx: FunctionContext, name: string, type: ValType): number {
   const index = fctx.params.length + fctx.locals.length;
   fctx.locals.push({ name, type });
-  fctx.localMap.set(name, index);
   return index;
 }
 

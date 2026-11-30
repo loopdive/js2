@@ -7,18 +7,58 @@ export const IR_CLOSURE_METHOD_PREFIX = "js.closure.call:";
 export const IR_CLOSURE_UNDEFINED = "js.closure.undefined";
 /** (#7354 C2) The receiver the dispatcher installed for the running call (`__current_this`): OrdinaryCallBindThis's input. */
 export const IR_CLOSURE_RECEIVER = "js.closure.receiver";
+/**
+ * (#7562) The two halves of the dispatcher's count protocol (`__argc`, `__extra_args`) outside the dispatcher: the
+ * entry read of a function that reads `arguments` (its `arguments.length`), and a direct call's publication of its
+ * count (an i32 operand) with no extras.
+ */
+export const IR_CLOSURE_ARGUMENTS_LENGTH = "js.closure.arguments-length";
+export const IR_CLOSURE_PUBLISH_ARGC = "js.closure.publish-argc";
+/**
+ * (#7557) The realm's built-in caller: module-init installs the program's caller closure (`realm-builtin-caller.ts`),
+ * which the dispatcher's built-in arm calls with the built-in, its `this` and its arguments (an argument vector); the
+ * caller reads argument `i` of that vector (`undefined` past its end) and its length.
+ */
+export const IR_CLOSURE_INSTALL_BUILTIN_CALLER = "js.closure.install-builtin-caller";
+export const IR_CLOSURE_ARGUMENT = "js.closure.argument";
+export const IR_CLOSURE_ARGUMENT_COUNT = "js.closure.argument-count";
+/**
+ * (#7560) What the caller's rungs for `call`, `apply`, `bind` and a bound function are written with:
+ * Call(callee, this, vector) over an argument vector (a built-in callee comes back to the caller); a new vector of a
+ * vector's elements from an index, followed by another's (null: none); a bound function of a target and its record
+ * `[target, boundThis, ...boundArgs]`; a bound function's record (null for any other value); and
+ * CreateListFromArrayLike's list of `count` elements of an object, each read by the caller itself (called with a null
+ * callee, the object as `this` and the index).
+ */
+export const IR_CLOSURE_APPLY_ARGUMENTS = "js.closure.apply-arguments";
+export const IR_CLOSURE_ARGUMENTS = "js.closure.arguments";
+export const IR_CLOSURE_BIND = "js.closure.bind";
+export const IR_CLOSURE_BOUND = "js.closure.bound";
+export const IR_CLOSURE_ARGUMENT_LIST = "js.closure.argument-list";
+const FIXED_KINDS = {
+  [IR_CLOSURE_VECTOR_APPLY]: "apply-vector",
+  [IR_CLOSURE_UNDEFINED]: "undefined",
+  [IR_CLOSURE_RECEIVER]: "receiver",
+  [IR_CLOSURE_ARGUMENTS_LENGTH]: "arguments-length",
+  [IR_CLOSURE_PUBLISH_ARGC]: "publish-argc",
+  [IR_CLOSURE_INSTALL_BUILTIN_CALLER]: "install-builtin-caller",
+  [IR_CLOSURE_ARGUMENT]: "argument",
+  [IR_CLOSURE_ARGUMENT_COUNT]: "argument-count",
+  [IR_CLOSURE_APPLY_ARGUMENTS]: "apply-arguments",
+  [IR_CLOSURE_ARGUMENTS]: "arguments",
+  [IR_CLOSURE_BIND]: "bind",
+  [IR_CLOSURE_BOUND]: "bound",
+  [IR_CLOSURE_ARGUMENT_LIST]: "argument-list",
+} as const;
+export type ClosureInvocationKind = "method" | (typeof FIXED_KINDS)[keyof typeof FIXED_KINDS];
 export function irClosureMethodReference(arity: number) {
   if (!Number.isSafeInteger(arity) || arity < 0) throw new Error("invalid closure method arity");
   return irIntrinsicFuncRef(`${IR_CLOSURE_METHOD_PREFIX}${arity}`);
 }
 /** Which closure-invocation callable `symbol` names, if any: the one reading of the family's spellings. */
-export function closureInvocationKind(
-  symbol: string,
-): "method" | "apply-vector" | "undefined" | "receiver" | undefined {
+export function closureInvocationKind(symbol: string): ClosureInvocationKind | undefined {
   if (closureMethodArity(symbol) !== undefined) return "method";
-  if (symbol === IR_CLOSURE_VECTOR_APPLY) return "apply-vector";
-  if (symbol === IR_CLOSURE_UNDEFINED) return "undefined";
-  return symbol === IR_CLOSURE_RECEIVER ? "receiver" : undefined;
+  return Object.hasOwn(FIXED_KINDS, symbol) ? FIXED_KINDS[symbol as keyof typeof FIXED_KINDS] : undefined;
 }
 export function closureMethodArity(symbol: string): number | undefined {
   if (!symbol.startsWith(IR_CLOSURE_METHOD_PREFIX)) return undefined;
