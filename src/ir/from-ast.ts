@@ -3001,9 +3001,9 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     terminateTailFallOut(cx);
     return;
   }
-  // (#7354 L0c) A block function's evaluation ending a block of a function whose fall-out returns.
+  // A Prepared for-in or block function can complete normally at the end of a function.
   if (
-    ts.isFunctionDeclaration(stmt) &&
+    (ts.isFunctionDeclaration(stmt) || (cx.unselected && ts.isForInStatement(stmt))) &&
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
     (cx.returnType === null || cx.returnType.kind === "dynamic")
   ) {
@@ -11230,13 +11230,6 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`,
     );
   }
-  // (#7377) Without a selector (the Prepared producer) a function's head would need the function's `var` hoisting.
-  if (cx.unselected && cx.moduleBindings === undefined)
-    throw new IrUnsupportedError(
-      "body-shape-rejected",
-      "build",
-      `ir/from-ast: for-in head in a function: function \`var\` hoisting is not modelled on the Prepared path (${cx.funcName})`,
-    );
   const head = forInHead(stmt, cx);
 
   const receiver = forInReceiver(stmt.expression, cx);
@@ -11343,11 +11336,8 @@ function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
 }
 
 /**
- * (#7377) A for-in head's name and the binding each key is written to: a `var` head's script var, an identifier
- * head's script var, or none, where the loop keeps the key in a slot of its own. That slot is sound only behind the
- * ordinary selector, which refuses a head already in scope (`forin-head-shadow`) and every module-init head
- * (`forin-head-module-var`); without one (the Prepared producer) a `var` head with no script var refuses. Emits
- * nothing.
+ * (#7377) A Prepared head writes its script binding or an existing writable local. A function's `var` declaration
+ * must have joined function-entry hoisting. The ordinary selector can still issue a loop-private slot.
  */
 function forInHead(
   stmt: ts.ForInStatement,
@@ -11357,18 +11347,34 @@ function forInHead(
   if (ts.isVariableDeclarationList(init)) {
     const declaration = init.declarations[0];
     if (init.declarations.length !== 1 || !ts.isIdentifier(declaration!.name) || declaration!.initializer) {
+      if (cx.unselected)
+        throw new IrUnsupportedError(
+          "body-shape-rejected",
+          "build",
+          `ir/from-ast: for-in head is not a plain declaration (${cx.funcName})`,
+        );
       // invariant (producer-promise): the prepared plan and the lowering disagree — a plan<->builder desync — #4502.
       throw new Error(`ir/from-ast: for-in head shape drift in ${cx.funcName}`);
     }
     const name = declaration!.name;
     if (bindUninitializedModuleVar(declaration!, name.text, cx))
       return { name, target: identifierWriteTarget(name, name, cx) };
-    if (cx.unselected)
+    if (cx.unselected) {
+      const binding = cx.scope.get(name.text);
+      if (
+        cx.moduleBindings === undefined &&
+        cx.checker &&
+        hoisting.isHoistedVar(declaration!, cx.checker) &&
+        binding &&
+        isDynamicForInBinding(binding)
+      )
+        return { name, target: { kind: "scope", binding } };
       throw new IrUnsupportedError(
         "body-shape-rejected",
         "build",
-        `ir/from-ast: for-in head "${name.text}" declares no script var (${cx.funcName})`,
+        `ir/from-ast: for-in head "${name.text}" declares no ${cx.moduleBindings === undefined ? "writable function var" : "script var"} (${cx.funcName})`,
       );
+    }
     return { name, target: undefined };
   }
   if (!ts.isIdentifier(init))
@@ -11379,13 +11385,23 @@ function forInHead(
     );
   refuseImmutableWrite(init, "for-in head write to", cx);
   const target = identifierWriteTarget(init, init, cx) ?? refuseUndeclaredWrite(init, cx);
-  if (target.kind === "scope" && target.binding.kind !== "moduleGlobal")
+  if (
+    target.kind === "scope" &&
+    target.binding.kind !== "moduleGlobal" &&
+    !(cx.unselected && cx.moduleBindings === undefined && isDynamicForInBinding(target.binding))
+  )
     throw new IrUnsupportedError(
       "body-shape-rejected",
       "build",
       `ir/from-ast: for-in head "${init.text}" is not a script var (${cx.funcName})`,
     );
   return { name: init, target };
+}
+
+function isDynamicForInBinding(binding: ScopeBinding): boolean {
+  return binding.kind === "slot"
+    ? !binding.i32Storage && (binding.asType ?? binding.type).kind === "dynamic"
+    : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
 // ---------------------------------------------------------------------------
@@ -16627,7 +16643,7 @@ function liftClosureBody(
   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '` in assert.js's `sameValue`,
   // `if (a === undefined) a = 3` in a function value) reads through mutable storage, seeded from its entry value:
   // the slot a top-level function's reassigned parameter gets. Any other closure keeps its parameters immutable.
-  const mutatedLets = hoisting.collectMutatedLetNames(ts.isBlock(body) ? body : undefined);
+  const mutatedLets = hoisting.collectMutatedLetNames(ts.isBlock(body) ? body : undefined, cx.unselected);
   if (functionMemberClosure || writtenParameterSlots) {
     for (const parameter of expr.parameters) {
       if (!ts.isIdentifier(parameter.name) || !mutatedLets.has(parameter.name.text)) continue;

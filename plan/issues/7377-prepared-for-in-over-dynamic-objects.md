@@ -349,3 +349,11 @@ the #3518 contract table (three rows).
   `argumentVectorLength` / `argumentVectorElement` but did not fold those three into them.
 - [#7475](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7475-ordinary-standalone-forin-integer-key-order):
   the ordinary standalone pipeline's for-in visits an object literal's integer keys in the wrong order.
+
+### Function-local heads (2026-11-30)
+
+The Prepared path binds a plain function-local `var` at function entry and assigns
+each live key through the existing identifier write path. A terminal `for-in`
+uses ordinary statement lowering followed by the implicit function return.
+The local head checks live with the existing loop lowering in `from-ast.ts`
+because they use its private scope bindings and write targets.

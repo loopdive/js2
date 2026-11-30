@@ -128,6 +128,12 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
       "1",
       "0",
     ],
+    [
+      "zero for-in iterations over null",
+      "function f(v) { var r = 0; for (var k in v) { r++; } return r; }\nif (f(null) !== @R) throw 1;",
+      "0",
+      "1",
+    ],
     ["a conditional", "function c(v) { return v ? 1 : 2; }\nif (c(null) !== @R) throw 1;", "2", "1"],
   ])("answers %s like JavaScript", async (_label, template, right, wrong) => {
     // `@W` is the other polarity of `@R` where a program checks two answers.
@@ -150,12 +156,6 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
   // (#7354 L0b) So is `== null` (tests/issue-7354-l0b-expressions.test.ts).
   it.each([
     // The other from-ast paths the externref-carrier flag switches on; each still refuses before it matters.
-    [
-      "a dynamic for-in head",
-      "function f(v) { var r = 0; for (var k in v) { r++; } return r; }\nf(null);",
-      // (#7377) The runtime exists now; a function's head is refused by name (tests/issue-7354-o5-for-in.test.ts).
-      "for-in head in a function: function `var` hoisting is not modelled on the Prepared path (f)",
-    ],
     // (#7354 F1b) A function-object property write is lowered now (tests/issue-7354-f1b-function-object-writes.test.ts).
     // (#7561) A primitive wrapper is an object of the realm now (tests/issue-7561-wrappers.test.ts).
     [

@@ -68,8 +68,8 @@ const analysed = new WeakMap<ts.Block, BodyBindings>();
  * The names `body` binds at entry besides its top-level function declarations: a `var` that a function inside the
  * body reads or writes (one cell per activation, wherever the function is created), or that code reaches outside the
  * statement declaring it or before its declaration (from-ast binds a declaration where it stands), and the var binding
- * of each Annex B function (B.3.3.1). A `var` also declared by a `for-in`/`for-of` head is left out: the loop binds its
- * own slot. Analysed once per body.
+ * of each Annex B function (B.3.3.1). A `for-in` head writes the hoisted `var`. A name shared with a `for-of` head stays excluded because
+ * that loop binds its own slot. Analysed once per body.
  */
 export function hoistedBodyNames(body: ts.Block, checker: ts.TypeChecker): ReadonlyMap<string, HoistedStorage> {
   return bodyBindings(body, checker).names;
@@ -116,9 +116,12 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   ts.forEachChild(body, (child) => visit(child, false));
   const loopHeads: string[] = [];
   for (const [symbol, declared] of declarations) {
-    if (declared.some((d) => ts.isForInStatement(d.parent.parent) || ts.isForOfStatement(d.parent.parent)))
-      loopHeads.push(symbol.name);
-    else if (readByFunction.has(symbol) || references.get(symbol)!.some((r) => declared.some((d) => outside(r, d))))
+    if (declared.some((d) => ts.isForOfStatement(d.parent.parent))) loopHeads.push(symbol.name);
+    else if (
+      declared.some((d) => ts.isForInStatement(d.parent.parent)) ||
+      readByFunction.has(symbol) ||
+      references.get(symbol)!.some((r) => declared.some((d) => outside(r, d)))
+    )
       hoisted.add(symbol.name);
   }
   for (const name of loopHeads) hoisted.delete(name);
@@ -273,7 +276,7 @@ export function functionMutations(
   fn: ts.FunctionLikeDeclaration,
   options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "checker">,
 ) {
-  const mutatedLets = collectMutatedLetNames(fn.body && ts.isBlock(fn.body) ? fn.body : undefined);
+  const mutatedLets = collectMutatedLetNames(fn.body && ts.isBlock(fn.body) ? fn.body : undefined, options.unselected);
   const mapped = new Set<string>();
   if (options.unselected && options.functionCodeStrict === false && ts.isFunctionDeclaration(fn)) {
     const { use, writes } = argumentsUsePlan(fn);
@@ -292,7 +295,7 @@ export function functionMutations(
 }
 
 /** Locals and parameters explicitly assigned within this body, excluding nested functions. */
-export function collectMutatedLetNames(body: ts.Block | undefined): Set<string> {
+export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn = false): Set<string> {
   const writes = new Set<string>();
   if (!body) return writes;
   const visit = (node: ts.Node): void => {
@@ -306,6 +309,14 @@ export function collectMutatedLetNames(body: ts.Block | undefined): Set<string> 
         ts.isMethodDeclaration(node))
     ) {
       return;
+    }
+    if (preparedForIn && ts.isForInStatement(node)) {
+      const head = node.initializer;
+      if (ts.isIdentifier(head)) writes.add(head.text);
+      else if (ts.isVariableDeclarationList(head) && isVarDeclarationList(head)) {
+        const name = head.declarations[0]?.name;
+        if (name && ts.isIdentifier(name)) writes.add(name.text);
+      }
     }
     if (ts.isBinaryExpression(node)) {
       const op = node.operatorToken.kind;
