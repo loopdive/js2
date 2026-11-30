@@ -22,7 +22,8 @@ export type PhysicalDataSnapshot =
   | {
       readonly kind: "object";
       readonly tag: string;
-      readonly fields: readonly (readonly [string, PhysicalDataSnapshot])[];
+      /** In Object.entries order, each key followed by its captured value. */
+      readonly fields: readonly PhysicalDataSnapshot[];
     };
 
 /** Immutable expected data only. Never retain live objects or a successful-validation cache. */
@@ -48,7 +49,13 @@ export function capturePhysicalDataSnapshot(data: unknown): PhysicalDataSnapshot
         active.add(value);
         const tag = Array.isArray(value) ? `array:${value.length}` : value instanceof Uint8Array ? "bytes" : "object";
         // Object.entries captures ALL sibling values before descending into any child, as dataText does.
-        const fields = Object.entries(value).map(([key, entry]) => Object.freeze([key, capture(entry)] as const));
+        const entries = Object.entries(value);
+        const fields = new Array<PhysicalDataSnapshot>(entries.length * 2);
+        for (let index = 0; index < entries.length; index++) {
+          const [key, entry] = entries[index]!;
+          fields[index * 2] = key;
+          fields[index * 2 + 1] = capture(entry);
+        }
         active.delete(value);
         return Object.freeze({ kind: "object", tag, fields: Object.freeze(fields) });
       }
@@ -86,15 +93,14 @@ export function matchesPhysicalDataSnapshot(data: unknown, expected: PhysicalDat
         if (active.has(value)) throw new Error("cyclic physical descriptor");
         active.add(value);
         const tag = Array.isArray(value) ? `array:${value.length}` : value instanceof Uint8Array ? "bytes" : "object";
-        const fields = Object.entries(value),
+        const entries = Object.entries(value),
           prior =
             typeof snapshot === "object" && snapshot !== null && snapshot.kind === "object" ? snapshot : undefined;
-        let equal = prior !== undefined && prior.tag === tag && prior.fields.length === fields.length;
-        for (let index = 0; index < fields.length; index++) {
-          const [key, entry] = fields[index]!;
-          const field = prior?.fields[index];
-          if (field?.[0] !== key) equal = false;
-          if (!matches(entry, field?.[1])) equal = false;
+        let equal = prior !== undefined && prior.tag === tag && prior.fields.length === entries.length * 2;
+        for (let index = 0; index < entries.length; index++) {
+          const [key, entry] = entries[index]!;
+          if (prior?.fields[index * 2] !== key) equal = false;
+          if (!matches(entry, prior?.fields[index * 2 + 1])) equal = false;
         }
         active.delete(value);
         return equal;
