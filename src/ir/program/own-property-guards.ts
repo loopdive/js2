@@ -9,13 +9,13 @@ import {
   FUNCTION_PROTOTYPE_UNHELD_KEYS,
   OBJECT_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_UNHELD_KEYS,
-  WRAPPER_DATA,
   isArrayIndexKey,
 } from "./builtin-prototype-keys.js";
+import { stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER } from "./dynamic-value-types.js";
+import { CARRIER } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -67,13 +67,9 @@ export function unlessStringObject(
   if (!program.objects.wrappers.has("String") || (key !== undefined && !isArrayIndexKey(key))) return then;
   // Only a non-empty string has index properties (String.prototype's is "").
   return (r) => {
-    const [absent, data, string, characters, indexed] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+    const indexed = b.fresh();
     return [
-      { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-      ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
-      b.intrinsic(instr, "js.value.is_string", [data], string),
-      b.intrinsic(instr, "js.value.to_boolean", [data], characters),
-      { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
+      ...stringObjectHasIndices(b, instr, object, indexed),
       b.branch(indexed, (s) => b.abort(instr, STRING_OBJECT_OWN, s), then, r, CARRIER),
     ];
   };
