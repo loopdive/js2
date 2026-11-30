@@ -19,7 +19,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
  * - (#7562) Exact arity, unselected (Prepared): the call publishes too, as a dispatched caller's count is still
  *   installed.
  * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the extra arguments are evaluated and dropped, so
- *   a callee that reads `arguments` keeps the refusal.
+ *   a length-only reader gets the actual count. Other arguments-object uses require the extra values.
  */
 export function directCallArityPlan(
   expr: ts.CallExpression,
@@ -46,6 +46,6 @@ export function directCallArityPlan(
   ) {
     return null;
   }
-  const publishArgc = ownArgumentsObjectUse(declaration) !== "none";
-  return over && publishArgc ? null : { publishArgc };
+  const use = ownArgumentsObjectUse(declaration);
+  return over && use === "other" ? null : { publishArgc: use !== "none" };
 }

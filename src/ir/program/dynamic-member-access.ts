@@ -20,7 +20,6 @@ import {
   functionPrototypeHolds,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
-  functionOwnKeyGap,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
   OBJECT_FAMILY_ROOT_KEYS,
@@ -32,6 +31,7 @@ import type { NativeWrapperConstructor } from "../../runtime/contracts/native-re
 import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
+  accessFunctionArguments,
   realmCall,
   realmConstructorOf,
   typeErrorOf,
@@ -40,13 +40,13 @@ import {
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
-import type { KnownKinds } from "./dynamic-value-chains.js";
+import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 
 /** The legalization builders a member access is written with. */
-export interface MemberAccessBuilders extends RealmErrorBuilders {
+export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "selectorCall"> {
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -130,7 +130,7 @@ interface Access {
   /** (#7354 C2) `abort`: the run-time abort, for an answer only a built-in prototype the realm lacks holds. */
   readonly object: (result: IrValueId, abort: Abort, throwTypeError: ThrowTypeError) => IrInstr[];
   /** (#7354 F1b) A function value: the object's access, but its own `length` and `name` are read only. */
-  readonly function: (result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
+  readonly function: (result: IrValueId, throwTypeError: ThrowTypeError, abort: Abort) => IrInstr[];
   readonly primitive: (kind: CarrierKind, result: IrValueId, throwTypeError: ThrowTypeError) => IrInstr[];
 }
 
@@ -251,7 +251,7 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
       case "object":
         return access.object(r, abort, throwTypeError);
       case "function":
-        return access.function(r, throwTypeError);
+        return access.function(r, throwTypeError, abort);
       // Only this arm assumes a built-in prototype the program cannot obtain is the specification's (the object arm is
       // the realm's own [[Get]] / [[Set]]); one it can obtain, it reads through (`primitiveBase`).
       case "primitive":
@@ -331,12 +331,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       if (kind === "object")
         return OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) ? "Object.prototype's accessor" : undefined;
       if (kind === "function")
-        return (
-          functionOwnKeyGap(name) ??
-          (BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
-            ? "Function.prototype's properties"
-            : undefined)
-        );
+        return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
+          ? "Function.prototype's properties"
+          : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive") return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
       return (
@@ -352,7 +349,15 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       stringObjectIndex(b, name)
         ? abort(stringObjectIndexReason(access.operation), r)
         : objectRead(instr.recv, "object", r, abort),
-    function: (r) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], r)],
+    function: (r, _throwTypeError, abort) =>
+      accessFunctionArguments(
+        b,
+        instr.recv,
+        name,
+        r,
+        (s) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s)],
+        abort,
+      ),
     // (#7561) [[Get]] on the held prototype, with the primitive as receiver.
     primitive: (kind, r) => {
       const prototype = primitiveBase(b, kind);
@@ -424,11 +429,11 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
     // (#7354 F1, D4) Every key Object.prototype holds but its accessor is a writable data property, so OrdinarySet
     // creates an own property on the receiver (§10.1.9.2 step 2), as for an absent key; only an accessor's setter
     // would run code the realm lacks: Object.prototype's. (#7489) A function's `caller` is the realm's: a sloppy
-    // function's own read-only one, else Function.prototype's %ThrowTypeError% setter; its `arguments` refuses.
+    // function's own read-only one, else Function.prototype's %ThrowTypeError% setter.
     missing: (kind) => {
-      if (MEMBER_ACCESS_ARM[kind] === "type-error") return undefined;
-      if (OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name)) return "Object.prototype's accessor";
-      return kind === "function" ? functionOwnKeyGap(name) : undefined;
+      return MEMBER_ACCESS_ARM[kind] !== "type-error" && OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name)
+        ? "Object.prototype's accessor"
+        : undefined;
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot set properties of ${kind} (setting '${name}')`, r),
     unread,
@@ -436,7 +441,8 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
       stringObjectIndex(b, name)
         ? abort(stringObjectIndexReason(access.operation), r)
         : put("object", r, throwTypeError),
-    function: (r, throwTypeError) => put("function", r, throwTypeError),
+    function: (r, throwTypeError, abort) =>
+      accessFunctionArguments(b, instr.recv, name, r, (s) => put("function", s, throwTypeError), abort),
     primitive: (kind, r, throwTypeError) => {
       const absent = (s: IrValueId) =>
         instr.sloppy === true ? [unread(s)] : throwTypeError(`Cannot create property '${name}' on ${kind}`, s);
@@ -461,8 +467,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
  * Boolean into the call's result. An object's or a function's is the realm's OrdinaryDelete; in strict code a `false`
  * answer is a TypeError. A number's or a Boolean's wrapper owns no property, and a string's owns only its `length` and
  * indices, so every other key answers `true`. (#7489) A sloppy function's own `caller` is the realm's, so its delete is
- * OrdinaryDelete too; its own `arguments` is not (`functionOwnKeyGap`), so the function arm lacks it, as the read and
- * write arms' does.
+ * OrdinaryDelete too. Deleting a function's own `arguments` remains unsupported.
  */
 export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict: boolean): IrInstr[] {
   const [recv, operand] = instr.args as [IrValueId, IrValueId];
@@ -483,7 +488,10 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
   const access: Access = {
     operation: `member delete '${name}'`,
     resultType: BOOLEAN,
-    missing: (kind) => (kind === "function" ? functionOwnKeyGap(name) : undefined) ?? stringOwnKey(kind, name),
+    missing: (kind) =>
+      kind === "function" && name === "arguments"
+        ? "a sloppy function's own arguments object"
+        : stringOwnKey(kind, name),
     nullish: (_kind, r, throwTypeError) => throwTypeError("Cannot convert undefined or null to object", r),
     unread: (r) => booleanConst(false, r),
     object: (r, abort, throwTypeError) =>
@@ -518,7 +526,12 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
     b.kinds.learn(key, [kind]);
     return [carried(instr.key, key), key];
   };
-  const keyed = (receiver: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError): IrInstr[] => {
+  const keyed = (
+    receiver: "object" | "function",
+    r: IrValueId,
+    throwTypeError: ThrowTypeError,
+    abort: Abort,
+  ): IrInstr[] => {
     const access = (key: IrValueId, s: IrValueId): IrInstr[] =>
       write === undefined
         ? [realmCall("js.object.get", [instr.recv, key, instr.recv], s)]
@@ -528,10 +541,24 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
       const found = b.fresh();
       const absent = (t: IrValueId) =>
         canonicalNumeric(b, instr, key, (u) => (write === undefined ? [unread(u)] : access(key, u)), t);
-      return [
-        realmCall("js.object.has", [instr.recv, key], found),
-        b.branch(found, (t) => access(key, t), absent, s, b.carrier),
-      ];
+      const readOrWrite = (t: IrValueId) => {
+        if (receiver !== "function") return access(key, t);
+        const [text, argumentsKey, same] = [b.fresh(), b.fresh(), b.fresh()];
+        const ordinary = (u: IrValueId) => access(key, u);
+        return [
+          b.text("arguments", text),
+          carried(text, argumentsKey),
+          b.intrinsic(instr, "js.value.strict_eq", [key, argumentsKey], same),
+          b.branch(
+            same,
+            (u) => accessFunctionArguments(b, instr.recv, "arguments", u, ordinary, abort),
+            ordinary,
+            t,
+            b.carrier,
+          ),
+        ];
+      };
+      return [realmCall("js.object.has", [instr.recv, key], found), b.branch(found, readOrWrite, absent, s, b.carrier)];
     };
     const byKind = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
       const [narrowed, key] = keyAs(kind);
@@ -574,8 +601,10 @@ function computedAccess(b: MemberAccessBuilders, instr: MemberGet | MemberSet): 
     },
     unread,
     object: (r, abort, throwTypeError) =>
-      b.wrappers.has("String") ? abort(stringObjectIndexReason(operation), r) : keyed("object", r, throwTypeError),
-    function: (r, throwTypeError) => keyed("function", r, throwTypeError),
+      b.wrappers.has("String")
+        ? abort(stringObjectIndexReason(operation), r)
+        : keyed("object", r, throwTypeError, abort),
+    function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
     primitive: (kind, r) => b.abort(instr, `${operation} of ${article(kind)}`, r),
   };
 }
