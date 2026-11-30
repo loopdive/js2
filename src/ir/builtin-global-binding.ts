@@ -26,7 +26,20 @@ import {
   type MemberWrite,
   type NameBinding,
 } from "./realm-member-writes.js";
-import { REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
+import {
+  nativeObjectPrototypeMethod,
+  objectPrototypeMethodId,
+  REALM_GLOBAL_NAMES,
+} from "./program/builtin-prototype-keys.js";
+import {
+  isValueReference,
+  sourceMayPatchPrototype,
+  sourceMayWriteBindingUnseen,
+  sourceMayWriteGlobalObject,
+  sourceMayWriteUnspelledMember,
+} from "../shared/intrinsic-prototype-writes.js";
+import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
+import { isUndeclaredInFile } from "../shared/ambient-intrinsics.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -313,4 +326,40 @@ export function scriptVarOfRealmGlobal(sourceFiles: readonly ts.SourceFile[]): t
   };
   sourceFiles.forEach(visit);
   return found;
+}
+
+export interface UnresolvedGlobalReads {
+  /** The program cannot add the name to the global object's property chain. */
+  readonly unresolvedNameIsAbsent?: (node: ts.Identifier) => boolean;
+  readonly inheritedGlobalIntrinsic?: (node: ts.Identifier) => string | undefined;
+}
+
+/** A missing checker binding can still be a property installed on the global object or its prototype. */
+export function unchangedUndeclaredGlobal(
+  node: ts.Identifier,
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+): boolean {
+  return (
+    isValueReference(node) &&
+    !isProvidedGlobalName(node.text) &&
+    isUndeclaredInFile(node) &&
+    checker.getSymbolAtLocation(node) === undefined &&
+    !files.some(
+      (file) =>
+        sourceMayPatchPrototype(file, "Object") ||
+        sourceMayWriteGlobalObject(file) ||
+        sourceMayWriteBindingUnseen(file, node.text) ||
+        sourceMayWriteUnspelledMember(file),
+    )
+  );
+}
+
+export function inheritedMethodRead(
+  node: ts.Identifier,
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+): string | undefined {
+  const method = nativeObjectPrototypeMethod(node.text);
+  return method && unchangedUndeclaredGlobal(node, checker, files) ? objectPrototypeMethodId(method) : undefined;
 }

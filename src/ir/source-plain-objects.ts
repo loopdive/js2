@@ -66,6 +66,7 @@ export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
   readsDeclarationValue: boolean,
   globals: RealmGlobals,
+  inheritedGlobalIntrinsic?: (node: ts.Identifier) => string | undefined,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -141,7 +142,8 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
-      isFunctionLocalDeclaration(node);
+      isFunctionLocalDeclaration(node) ||
+      (ts.isIdentifier(node) && inheritedGlobalIntrinsic?.(node) !== undefined);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
     globalObject ||= isScriptThis(node);
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
