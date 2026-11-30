@@ -1,0 +1,104 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * The Math library: every `Math.*` member that needs a function body, and the
+ * helpers those bodies call.
+ *
+ * A body is either dialect source — ordinary TypeScript in the subset the IR
+ * front end claims, compiled by the compiler's own pipeline
+ * (`src/codegen/stdlib-selfhost.ts`) — or a physical Wasm leaf for what the
+ * dialect cannot spell. Both have a pure f64 signature.
+ *
+ * Dialect rules for a source body:
+ *   - every param and local is annotated `: number`;
+ *   - no `NaN` / `Infinity` identifiers: test NaN with `x !== x`, produce it
+ *     with `0 / 0`, produce an infinity with `1 / 0`, and test for one with
+ *     `Math.abs(x) > 1.7976931348623157e308`;
+ *   - `Math.abs/sqrt/floor/ceil/trunc` are the only `Math` members available;
+ *   - a function calls another library function by its `name`, and lists it
+ *     in `callees`.
+ */
+import type { WasmFunction } from "../../wasm/model/module-records.js";
+import { LEGACY_CORE_FUNCTIONS, LEGACY_DERIVED_FUNCTIONS } from "../math.js";
+import { MATH_EXP, MATH_LOG } from "./exp-log.js";
+import { MATH_POW } from "./pow.js";
+import { MATH_ROUND, MATH_SIGN } from "./rounding.js";
+import { F64_FROM_WORDS, F64_HIGH_PART, F64_HIGH_WORD, F64_SCALE, F64_SIGNIFICAND } from "./words.js";
+
+interface MathLibrarySignature {
+  /** Module function name; a `Math.<member>` body is named `Math_<member>`. */
+  readonly name: string;
+  /** Number of f64 parameters; the result is always one f64. */
+  readonly arity: 1 | 2;
+  readonly callees: readonly MathLibraryFunction[];
+}
+
+export interface MathSourceFunction extends MathLibrarySignature {
+  /** Dialect source declaring one exported function called `name`. */
+  readonly source: string;
+}
+
+interface MathWasmFunction extends MathLibrarySignature {
+  /** Builds fresh instructions on each call; a module may rewrite the ones it owns. */
+  readonly build: () => Pick<WasmFunction, "locals" | "body">;
+}
+
+export type MathLibraryFunction = MathSourceFunction | MathWasmFunction;
+
+/**
+ * Every library function, callees before callers. A module emits its functions
+ * in this order, so the position of a function that is not yet ported keeps
+ * modules that use only such functions byte-identical.
+ */
+export const MATH_LIBRARY: readonly MathLibraryFunction[] = [
+  F64_HIGH_WORD,
+  F64_FROM_WORDS,
+  F64_HIGH_PART,
+  F64_SIGNIFICAND,
+  F64_SCALE,
+  MATH_EXP,
+  MATH_LOG,
+  MATH_POW,
+  ...LEGACY_CORE_FUNCTIONS,
+  MATH_ROUND,
+  MATH_SIGN,
+  ...LEGACY_DERIVED_FUNCTIONS,
+];
+
+const MEMBER_PREFIX = "Math_";
+
+/** The `Math` member a library function is the body of; undefined for a helper only library bodies call. */
+export function mathLibraryMember(fn: MathLibraryFunction): string | undefined {
+  return fn.name.startsWith(MEMBER_PREFIX) ? fn.name.slice(MEMBER_PREFIX.length) : undefined;
+}
+
+/** `roots` and everything they call. */
+export function withMathCallees(roots: readonly MathLibraryFunction[]): ReadonlySet<MathLibraryFunction> {
+  const reached = new Set<MathLibraryFunction>();
+  const reach = (fn: MathLibraryFunction): void => {
+    if (reached.has(fn)) return;
+    reached.add(fn);
+    fn.callees.forEach(reach);
+  };
+  roots.forEach(reach);
+  return reached;
+}
+
+/** The functions the given `Math` members need, callees included, in library order. */
+export function mathLibraryClosure(members: Iterable<string>): readonly MathLibraryFunction[] {
+  const wanted = new Set<string | undefined>(members);
+  const reached = withMathCallees(MATH_LIBRARY.filter((fn) => wanted.has(mathLibraryMember(fn))));
+  return MATH_LIBRARY.filter((fn) => reached.has(fn));
+}
+
+const LEGACY_FUNCTIONS: ReadonlySet<MathLibraryFunction> = new Set([
+  ...LEGACY_CORE_FUNCTIONS,
+  ...LEGACY_DERIVED_FUNCTIONS,
+]);
+
+/**
+ * The functions that agree with node on every input: written from the reference
+ * algorithms, and calling nothing that is still on a legacy formula.
+ */
+export const EXACT_MATH_LIBRARY: readonly MathLibraryFunction[] = MATH_LIBRARY.filter((fn) =>
+  [...withMathCallees([fn])].every((reached) => !LEGACY_FUNCTIONS.has(reached)),
+);

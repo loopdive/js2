@@ -16,6 +16,7 @@
 import type { UndefinedRead } from "../../checker/oracle.js";
 import { skipOuterExpressions } from "../../shared/binding-writes.js";
 import { ts } from "../../ts-api.js";
+import { isPrimitiveLiteral } from "../descriptor-literal.js";
 
 /**
  * The value family an operand lowers to — the representation class the typing
@@ -166,9 +167,18 @@ export function undefinedCompareOperandAdmissible(other: OperandFamily): boolean
   return other !== "undefined";
 }
 
+function isConcretePrimitive(family: OperandFamily): boolean {
+  return family === "number" || family === "boolean" || family === "string";
+}
+
+/** Strict equality compares different primitive types without coercion. */
+export function disjointPrimitiveEquality(op: ts.SyntaxKind, left: OperandFamily, right: OperandFamily): boolean {
+  return isStrictEqualityOperator(op) && left !== right && isConcretePrimitive(left) && isConcretePrimitive(right);
+}
+
 /** The dynamic carrier boxes exactly these families (`boxConcreteToDynamic`). */
 export function boxableIntoDynamic(family: OperandFamily): boolean {
-  return family === "number" || family === "boolean" || family === "string" || family === "dynamic";
+  return isConcretePrimitive(family) || family === "dynamic";
 }
 
 /**
@@ -299,7 +309,7 @@ export function isNumericReaderOperator(op: ts.SyntaxKind): boolean {
   return isRelationalOperator(op) || isNumericArithmeticOperator(op) || isBitwiseOperator(op);
 }
 
-function isBitwiseOperator(op: ts.SyntaxKind): boolean {
+export function isBitwiseOperator(op: ts.SyntaxKind): boolean {
   return (
     op === ts.SyntaxKind.AmpersandToken ||
     op === ts.SyntaxKind.BarToken ||
@@ -323,6 +333,14 @@ export function isTypedBinaryOperator(op: ts.SyntaxKind): boolean {
     isRelationalOperator(op) ||
     isEqualityOperator(op)
   );
+}
+
+/**
+ * (#7525) The typed binary operators whose dynamic-operand lowering cannot take a BigInt: all but strict equality
+ * run ToNumber, a Number addition or Number loose equality on the carrier (#7526).
+ */
+export function isBigIntUnsafeDynamicOperator(op: ts.SyntaxKind): boolean {
+  return isTypedBinaryOperator(op) && !isStrictEqualityOperator(op);
 }
 
 /** ToNumber(undefined) is the NaN sentinel and ToNumber(null) is +0: both read as an f64. */
@@ -375,7 +393,7 @@ function isI32Carrier(family: OperandFamily): boolean {
  * - a dynamic operand: equality and `+` box the other side (`tryLowerDynamicEq`,
  *   `IR_DYN_ADD_FN`); the numeric readers ToNumber it, so the other side must
  *   be the carrier or an f64 (`tryLowerDynamicRelational`,
- *   `tryLowerDynamicArithmetic`).
+ *   `lowerDynamicBinaryValues`).
  * - a string operand: `+` converts each side as its `+` proof names, so the
  *   `+` rule decides which sides it takes (#7066); the equalities and the
  *   relationals need a string on both sides.
@@ -494,6 +512,34 @@ export function nativeI32OperandsAdmissible(
   return binaryOperandsAdmissible(op, family(expr.left), family(expr.right));
 }
 
+/** The effect-free nullish operands whose values are known before lowering. */
+export function nullishLiteralFamily(
+  operand: ts.Expression,
+  isGlobalUndefined: (identifier: ts.Identifier) => boolean,
+): "nullish" | "undefined" | undefined {
+  const value = skipOuterExpressions(operand);
+  if (value.kind === ts.SyntaxKind.NullKeyword) return "nullish";
+  return isUndefinedCompareOperand(value, (_, id) => !isGlobalUndefined(id)) ? "undefined" : undefined;
+}
+
+/** A known nullish comparison must still evaluate an object literal's initializers. */
+export function planNullishEquality(
+  expr: ts.BinaryExpression,
+  isGlobalUndefined: (identifier: ts.Identifier) => boolean,
+): { result: boolean; evaluate?: ts.ObjectLiteralExpression } | undefined {
+  const op = expr.operatorToken.kind;
+  if (!isEqualityOperator(op)) return undefined;
+  const left = nullishLiteralFamily(expr.left, isGlobalUndefined);
+  const right = nullishLiteralFamily(expr.right, isGlobalUndefined);
+  if (left === undefined && right === undefined) return undefined;
+  const positive = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
+  if (left !== undefined && right !== undefined)
+    return { result: positive === (left === right || !isStrictEqualityOperator(op)) };
+  const other = skipOuterExpressions(left === undefined ? expr.left : expr.right);
+  if (ts.isObjectLiteralExpression(other)) return { result: !positive, evaluate: other };
+  return isPrimitiveLiteral(other) ? { result: !positive } : undefined;
+}
+
 /** The operand an equality compares with a direct `null` literal (`null === null`: none to type). */
 export function nullComparedOperand(expr: ts.BinaryExpression): ts.Expression | null {
   if (!isEqualityOperator(expr.operatorToken.kind)) return null;
@@ -551,27 +597,55 @@ export function nullValueAdmissible(consumer: OperandFamily): boolean {
   return isNullCarrier(consumer);
 }
 
+/** (#7375) Does the lane read a boolean / string compound RHS with ToNumber? Its `native-dynamic-to-number`. */
+export function laneReadsToNumber(
+  supports: ((capability: "native-dynamic-to-number") => boolean) | undefined,
+): boolean {
+  return supports?.("native-dynamic-to-number") === true;
+}
+
+/**
+ * (#7375) A numeric compound reads a boolean or string right-hand side with ToNumber, as the binary form reads it
+ * (`numericReaderOperandToF64`). Not `+=` (a string concatenates) or `**=` (exact-exponentiation operands).
+ */
+export function compoundRhsReadsToNumber(op: ts.SyntaxKind, value: OperandFamily): boolean {
+  return (
+    op !== ts.SyntaxKind.PlusEqualsToken &&
+    op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken &&
+    (value === "boolean" || value === "string")
+  );
+}
+
 /**
  * `lowerCompoundAssignment` for an identifier slot (an i32-promoted counter has
  * its own lowering): `+=` concatenates into a string slot only with a string
  * value (string-evidence then also requires an encoding), and is the dynamic
  * `+` into a dynamic slot with a boxable value; every numeric compound is
  * number arithmetic on an f64 or dynamic slot. Dynamic operands use ToNumber;
- * a value `void x` already supplies its numeric NaN.
+ * a value `void x` already supplies its numeric NaN. `dynamicToNumber` is the
+ * lane's `native-dynamic-to-number` capability, under which (#7375) a boolean
+ * or string right-hand side of a numeric compound is read with ToNumber.
  */
-export function compoundWriteAdmissible(op: ts.SyntaxKind, slot: OperandFamily, value: OperandFamily): boolean {
+export function compoundWriteAdmissible(
+  op: ts.SyntaxKind,
+  slot: OperandFamily,
+  value: OperandFamily,
+  dynamicToNumber: boolean,
+): boolean {
   if (op === ts.SyntaxKind.PlusEqualsToken) {
     if (slot === "string") return value === "string";
     if (slot === "dynamic") return boxableIntoDynamic(value);
   }
+  if (!isNumberCompoundAssignOperator(op)) return false;
+  const toNumbered = dynamicToNumber && compoundRhsReadsToNumber(op, value);
   // Dynamic numeric compounds use the same ToNumber path as binary arithmetic.
-  if (slot === "dynamic" && isNumberCompoundAssignOperator(op))
+  if (slot === "dynamic")
     return (
       op !== ts.SyntaxKind.AsteriskAsteriskEqualsToken &&
-      (value === "dynamic" || value === "number" || value === "undefined")
+      (value === "dynamic" || value === "number" || value === "undefined" || toNumbered)
     );
   // ToNumber(undefined) is the NaN sentinel the number arithmetic reads.
-  return isNumberCompoundAssignOperator(op) && slot === "number" && (value === "number" || value === "undefined");
+  return slot === "number" && (value === "number" || value === "undefined" || toNumbered);
 }
 
 /**
@@ -632,6 +706,14 @@ export function isNumberCompoundAssignOperator(op: ts.SyntaxKind): boolean {
   return numberCompoundBinaryOperator(op) !== undefined;
 }
 
+/** The binary operator a member compound applies: `op=`'s own, and `+` / `-` for `++` / `--` (a step of 1). */
+export function compoundStepOperator(token: ts.SyntaxKind): NumberBinaryOperator {
+  return (
+    numberCompoundBinaryOperator(token) ??
+    (token === ts.SyntaxKind.PlusPlusToken ? ts.SyntaxKind.PlusToken : ts.SyntaxKind.MinusToken)
+  );
+}
+
 /** `lowerIncrementDecrement`: `++` / `--` lower on an f64 or a dynamic slot. */
 export function incrementSlotAdmissible(slot: OperandFamily): boolean {
   return slot === "number" || slot === "dynamic";
@@ -664,17 +746,23 @@ export function slotWriteVerdict(slot: OperandFamily, value: OperandFamily): Slo
 /**
  * (#7113) The family of a conditional arm the dynamic join (`m ? m : ''`)
  * takes as written, read syntactically by the selector and by from-ast alike:
- * a primitive literal (`number` / `string` / `boolean`) or a value `void x`
- * (`undefined`). `null` = not such an arm (the other arm must then be the
+ * a primitive literal (`number` / `string` / `boolean`), `null` (`nullish`) or
+ * a value `void x` (`undefined`). (#7354 L0b) `typed` answers an arm the syntax
+ * does not decide. `null` = not such an arm (the other arm must then be the
  * dynamic one, or the conditional is not the join).
  */
-export function conditionalJoinArmFamily(arm: ts.Expression): OperandFamily | null {
+export function conditionalJoinArmFamily(
+  arm: ts.Expression,
+  typed?: (arm: ts.Expression) => OperandFamily | null,
+): OperandFamily | null {
   let e = arm;
   while (ts.isParenthesizedExpression(e)) e = e.expression;
   if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return "string";
   if (ts.isNumericLiteral(e)) return "number";
   if (e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword) return "boolean";
-  return ts.isVoidExpression(e) ? "undefined" : null;
+  if (e.kind === ts.SyntaxKind.NullKeyword) return "nullish";
+  if (ts.isVoidExpression(e)) return "undefined";
+  return typed?.(e) ?? null;
 }
 
 /**

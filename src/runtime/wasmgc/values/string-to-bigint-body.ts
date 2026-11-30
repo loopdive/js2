@@ -51,6 +51,7 @@
  * hazard) and no module that does not reach `__bigint_ctor` moves a byte.
  */
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import { trimStringBounds } from "./string-whitespace.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 import {
   C_MINUS,
@@ -62,7 +63,6 @@ import {
   C_LC_B,
   C_LC_O,
   C_LC_X,
-  isWsBody,
   emitDigitValue,
 } from "./string-number-grammar.js";
 
@@ -172,61 +172,7 @@ export function buildStringToBigIntBody(
     { op: "i32.add" },
     set(O_END), // end = off + len
 
-    // --- trim leading whitespace ---
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            get(O_I),
-            get(O_END),
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...getC,
-            ...isWsBody(L(O_C)),
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 },
-            ...advance(1),
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-
-    // --- trim trailing whitespace ---
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            get(O_END),
-            get(O_I),
-            { op: "i32.le_s" },
-            { op: "br_if", depth: 1 },
-            get(O_DATA),
-            get(O_END),
-            i32c(1),
-            { op: "i32.sub" },
-            { op: "array.get_u", typeIdx: dataTypeIdx },
-            set(O_C),
-            ...isWsBody(L(O_C)),
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 },
-            get(O_END),
-            i32c(1),
-            { op: "i32.sub" },
-            set(O_END),
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
+    ...trimStringBounds(dataTypeIdx, L(O_DATA), L(O_I), L(O_END), L(O_C)),
 
     // acc = 0; neg = 0; sawSign = 0; sawDigit = 0; radix = 10; ok = 1
     // `ok` starts TRUE so the empty / all-whitespace string falls straight

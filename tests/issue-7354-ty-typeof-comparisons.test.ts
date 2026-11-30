@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
 import { AMBIENT_TYPEOF_TAGS } from "../src/ir/ambient-typeof.js";
-import { NATIVE_ERROR_CONSTRUCTORS } from "../src/runtime/contracts/native-realm-catalog.js";
+import { realmConstructorId } from "../src/ir/program/builtin-prototype-keys.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -189,28 +189,34 @@ describe("#7354 Ty — typeof comparisons on the Prepared dynamic value", () => 
   // (#7354 Str2) A `typeof` read any other way (assigned, returned, concatenated, compared with a non-literal or with
   // another `typeof`) is its answer string now: tests/issue-7354-str2-to-string.test.ts proves each position.
 
-  // The string dispatch compares only literal tests; any other case test (first, last, only, or a call) refuses by
-  // name instead of being skipped — never compared, its expression never evaluated (a wrong answer, review round 1).
+  // The string dispatch compares only literal tests. (#7354 L0b) Any other case test (first, last, only, or a call) takes
+  // the carrier dispatch: compared by strict equality, evaluated lazily in source order (review round 1 of Ty refused
+  // them, rather than skip one).
   it.each([
     [
       "last",
-      'function t(v) { var s = "boolean"; switch (typeof v) { case "number": return 1; case s: return 2; } return 3; }\nt(true);',
+      'function t(v) { var s = "boolean"; switch (typeof v) { case "number": return 1; case s: return 2; } return 3; }',
+      "t(true) * 100 + t(1) * 10 + t(null)",
     ],
     [
       "first",
-      'function t(v, w) { switch (typeof v) { case w: return 1; case "number": return 2; } return 3; }\nt(1, 2);',
+      'function t(v, w) { switch (typeof v) { case w: return 1; case "number": return 2; } return 3; }',
+      't(1, 2) * 100 + t(1, "number") * 10 + t(true, 2)',
     ],
-    ["only", "function t(v, w) { switch (typeof v) { case w: return 1; } return 3; }\nt(1, 2);"],
+    ["only", "function t(v, w) { switch (typeof v) { case w: return 1; } return 3; }", 't(1, 2) * 10 + t(1, "number")'],
     [
       "a call with a side effect",
-      'var n = 0;\nfunction g(w) { n = 1; return w; }\nfunction t(v) { switch (typeof v) { case "number": return 1; case g(v): return 2; } return 3; }\nt(true);',
+      'var n = 0;\nfunction g(w) { n = n + 1; return w; }\nfunction t(v) { switch (typeof v) { case "number": return 1; case g(v): return 2; } return 3; }',
+      't(true) * 1000 + t(1) * 100 + t("boolean") * 10 + n',
     ],
     [
       "a numeric switch's",
-      "function t(v) { var k = 1; switch (v * 1) { case 1: return 1; case k: return 2; } return 3; }\nt(1);",
+      "function t(v) { var k = 1; switch (v * 1) { case 2: return 1; case k: return 2; } return 3; }",
+      "t(1) * 100 + t(2) * 10 + t(3)",
     ],
-  ])("refuses a non-literal case test (%s) by name", async (_label, source) => {
-    expect(await refusal(source)).toContain("ir/from-ast: switch-case-test-nonliteral in t");
+  ])("answers a non-literal case test (%s) like JavaScript", async (_label, functions, probe) => {
+    const expected = Number(new Function(`${functions}\nreturn ${probe};`)());
+    await expectLikeNode((right) => `${functions}\nif (${probe} !== ${right ? expected : expected + 1}) throw 1;`);
   });
 
   it("answers a switch on the typeof with the default clause in the middle", async () => {
@@ -344,10 +350,9 @@ describe("#7354 Ty — typeof of an absent global on the Prepared path", () => {
 
   // (#7354 T) A standard global is never absent: whether or not this path provides it yet, `typeof` refuses it by
   // name rather than answer "undefined" (node answers its real type).
-  // (#7354 G1) but an Error constructor, which the realm holds as a value (tests/issue-7354-t2-typeof-standard-globals).
-  const unprovided = Object.keys(AMBIENT_TYPEOF_TAGS).filter(
-    (name) => !(NATIVE_ERROR_CONSTRUCTORS as readonly string[]).includes(name),
-  );
+  // (#7354 G1) but a realm constructor, which the realm holds as a value (tests/issue-7354-t2-typeof-standard-globals):
+  // an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`.
+  const unprovided = Object.keys(AMBIENT_TYPEOF_TAGS).filter((name) => realmConstructorId(name) === undefined);
   it.each(unprovided)("refuses typeof of the standard global %s by name", async (name) => {
     expect(await refusal(`if (typeof ${name} !== "undefined") throw 1;`)).toContain(
       `identifier "${name}" is not in scope`,

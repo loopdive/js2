@@ -75,7 +75,7 @@ describe("#7354 U — a function never entered: node's answer", () => {
       "`instanceof` with it on the right (no call)",
       `function G(){ this.r = ${UNLOWERABLE}; } function t(v){ return v instanceof G; } var out = String(t({}));`,
     ],
-    ["a legalization refusal (computed key on a dynamic value)", "function g(v){ return v[0]; } var out = typeof g;"],
+    ["a legalization refusal (computed key on a dynamic value)", "function g(v){ return v[v]; } var out = typeof g;"],
     [
       "strict code",
       `'use strict'; function g(){ return ${UNLOWERABLE}; } var f = function(){ return ${UNLOWERABLE}; };` +
@@ -95,8 +95,8 @@ describe("#7354 U — the table", () => {
     async () => {
       expect(
         await abortBodies(
-          `function a(){ return ${UNLOWERABLE}; } function b(v){ var r = ${UNLOWERABLE}; return v[0]; }` +
-            " function c(v){ return v[0]; } var x = 1;",
+          `function a(){ return ${UNLOWERABLE}; } function b(v){ var r = ${UNLOWERABLE}; return v[v]; }` +
+            " function c(v){ return v[v]; } var x = 1;",
         ),
       ).toEqual([`a: ${REGEXP_REFUSAL("a")}`, `b: ${REGEXP_REFUSAL("b")}`, `c: ${COMPUTED_KEY_REFUSAL}`]);
     },
@@ -156,10 +156,10 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
       "<module-init>__closure_0",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
-    ["a legalization refusal", "function g(v){ return v[0]; } g(1);", "g"],
+    ["a legalization refusal", "function g(v){ return v[v]; } g(1);", "g"],
     [
       "each of two aborted functions in its own body",
-      `function a(){ return ${UNLOWERABLE}; } function b(v){ return v[0]; } try { b(1); } catch (e) {} a();`,
+      `function a(){ return ${UNLOWERABLE}; } function b(v){ return v[v]; } try { b(1); } catch (e) {} a();`,
       "b",
     ],
     [
@@ -201,14 +201,17 @@ describe("#7354 U — what still refuses at compile time, by the same text", () 
   });
 
   it(
-    "a program with no unlowerable function has the same bytes with and without the policy",
+    // (#7486) A run-time abort site names its id where the policy is on: `typeof f` would make f a function value,
+    // whose ToString is such a site, and so would `String(…)`, a realm value (#7350 B3a) whose family admits objects
+    // to `v + 1`.
+    "a program with no unlowerable function and no run-time abort site has the same bytes with and without the policy",
     async () => {
-      const source = "function f(v){ return v + 1; } var out = String(f(1)) + typeof f;";
+      const source = "function f(v){ return v + 1; } var out = f(1);";
       const on = await compile(source, preparedOptions());
       const off = await compile(source, preparedOptions(), undefined, "refuse");
       expect(on.success && off.success).toBe(true);
       expect(Buffer.from(on.binary).equals(Buffer.from(off.binary))).toBe(true);
-      expect(nodeOut(source)).toBe("2function");
+      expect(nodeOut(source)).toBe("2");
     },
     SLOW,
   );
