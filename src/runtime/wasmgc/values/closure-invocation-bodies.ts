@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
-import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
 
@@ -252,21 +252,43 @@ export function buildClosureMethodArgumentState(
     },
     { op: "global.set", index: state.argc },
   ];
-  if (arity > closureArity) {
-    const extrasCount = arity - closureArity;
-    setupInstrs.push({ op: "i32.const", value: extrasCount });
-    for (let i = closureArity; i < arity; i++) {
-      setupInstrs.push({ op: "local.get", index: i + 2 });
-    }
-    setupInstrs.push({ op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: extrasCount });
-    setupInstrs.push({ op: "struct.new", typeIdx: state.extrasVecTypeIdx });
-    setupInstrs.push({ op: "global.set", index: state.extrasArgv });
-  } else {
-    setupInstrs.push({ op: "ref.null", typeIdx: state.extrasVecTypeIdx });
-    setupInstrs.push({ op: "global.set", index: state.extrasArgv });
-  }
+  return [...setupInstrs, ...publishExtras(state, closureArity + 2, Math.max(0, arity - closureArity))];
+}
 
-  return setupInstrs;
+function publishExtras(state: ClosureArgumentState, firstLocal: number, count: number): Instr[] {
+  const vector: Instr[] = count
+    ? [
+        { op: "i32.const", value: count },
+        ...Array.from({ length: count }, (_, index): Instr => ({ op: "local.get", index: firstLocal + index })),
+        { op: "array.new_fixed", typeIdx: state.extrasArrTypeIdx, length: count },
+        { op: "struct.new", typeIdx: state.extrasVecTypeIdx },
+      ]
+    : [{ op: "ref.null", typeIdx: state.extrasVecTypeIdx }];
+  return [...vector, { op: "global.set", index: state.extrasArgv }];
+}
+
+export function buildPublishExtraArgumentsBody(state: ClosureArgumentState, count: number): Instr[] {
+  return [{ op: "local.get", index: 0 }, { op: "global.set", index: state.argc }, ...publishExtras(state, 1, count)];
+}
+
+/** Read one entry-time position before the length helper consumes the packet. */
+export function buildExtraArgumentBody(state: ClosureArgumentState, undefinedValue: FuncHandle): Instr[] {
+  const vector = (): Instr[] => [{ op: "global.get", index: state.extrasArgv }, { op: "ref.as_non_null" }];
+  const missing = (): Instr[] => [{ op: "call", funcIdx: undefinedValue }, { op: "return" }];
+  return [
+    { op: "global.get", index: state.extrasArgv },
+    { op: "ref.is_null" },
+    { op: "if", blockType: { kind: "empty" }, then: missing() },
+    { op: "local.get", index: 0 },
+    ...vector(),
+    { op: "struct.get", typeIdx: state.extrasVecTypeIdx, fieldIdx: 0 },
+    { op: "i32.ge_u" },
+    { op: "if", blockType: { kind: "empty" }, then: missing() },
+    ...vector(),
+    { op: "struct.get", typeIdx: state.extrasVecTypeIdx, fieldIdx: 1 },
+    { op: "local.get", index: 0 },
+    { op: "array.get", typeIdx: state.extrasArrTypeIdx },
+  ];
 }
 
 /**

@@ -41,6 +41,8 @@ export type RuntimeFeature =
   | "js.closure.receiver"
   | "js.closure.arguments-length"
   | "js.closure.publish-argc"
+  | "js.closure.publish-extras"
+  | "js.closure.argument-extra"
   | "js.closure.install-builtin-caller"
   | "js.closure.argument"
   | "js.closure.argument-count"

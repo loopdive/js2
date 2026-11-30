@@ -66,7 +66,9 @@ import {
 } from "../../../runtime/wasmgc/values/builtin-caller-bodies.js";
 import {
   buildArgumentsCountBody,
+  buildExtraArgumentBody,
   buildPublishArgcBody,
+  buildPublishExtraArgumentsBody,
 } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import type { ClosureInvocationLayout } from "../../../runtime/wasmgc/values/closure-invocation-types.js";
 import {
@@ -102,6 +104,8 @@ export interface NativeInvocationReservations {
   /** (#7562) `js.closure.arguments-length` and `js.closure.publish-argc`: the count protocol outside the dispatcher. */
   readonly argumentsLength?: FunctionReservation;
   readonly publishArgc?: FunctionReservation;
+  readonly argumentExtra?: FunctionReservation;
+  readonly publishExtras: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly isUndefined: FunctionReservation;
   readonly methods: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly applyVector?: FunctionReservation;
@@ -244,6 +248,8 @@ export function reserveNativeInvocationResources(
     ...(requirements.receiver ? [key("receiver")] : []),
     ...(requirements.argumentsLength ? [key("arguments-length")] : []),
     ...(requirements.publishArgc ? [key("publish-argc")] : []),
+    ...(requirements.argumentExtra ? [key("argument-extra")] : []),
+    ...requirements.publishExtrasArities.map((arity) => key(`publish-extras:${arity}`)),
     ...requirements.methodArities.map((arity) => key(`method:${arity}`)),
     ...(requirements.applyVector ? [key("apply-vector")] : []),
     ...(requirements.builtinCaller ? ["builtin-caller", "install-builtin-caller"].map(key) : []),
@@ -285,6 +291,23 @@ export function reserveNativeInvocationResources(
   const publishArgc = requirements.publishArgc
     ? tx.reserveFunction(key("publish-argc"), "__closure_publish_argc", { params: [{ kind: "i32" }], results: [] })
     : undefined;
+  const argumentExtra = requirements.argumentExtra
+    ? tx.reserveFunction(key("argument-extra"), "__closure_argument_extra", {
+        params: [{ kind: "i32" }],
+        results: [{ kind: "externref" }],
+      })
+    : undefined;
+  const publishExtras = Object.freeze(
+    requirements.publishExtrasArities.map((arity) =>
+      Object.freeze({
+        arity,
+        function: tx.reserveFunction(key(`publish-extras:${arity}`), `__closure_publish_extras_${arity}`, {
+          params: [{ kind: "i32" }, ...Array.from({ length: arity }, () => ({ kind: "externref" as const }))],
+          results: [],
+        }),
+      }),
+    ),
+  );
   const isUndefined = tx.reserveFunction(key("is-undefined"), "__closure_is_undefined", {
     params: [{ kind: "externref" }],
     results: [{ kind: "i32" }],
@@ -337,6 +360,8 @@ export function reserveNativeInvocationResources(
     ...(receiver ? { receiver } : {}),
     ...(argumentsLength ? { argumentsLength } : {}),
     ...(publishArgc ? { publishArgc } : {}),
+    ...(argumentExtra ? { argumentExtra } : {}),
+    publishExtras,
     isUndefined,
     methods,
     ...(applyVector ? { applyVector } : {}),
@@ -360,6 +385,8 @@ export function reserveNativeInvocationResources(
       ...(receiver ? [receiver] : []),
       ...(argumentsLength ? [argumentsLength] : []),
       ...(publishArgc ? [publishArgc] : []),
+      ...(argumentExtra ? [argumentExtra] : []),
+      ...publishExtras.map((row) => row.function),
       isUndefined,
       ...methods.map((row) => row.function),
       ...(applyVector ? [applyVector] : []),
@@ -588,6 +615,13 @@ export function fillNativeInvocationResources(
       ],
       body: buildArgumentsCountBody(state, { argc: 0, extras: 1 }, [{ op: "unreachable" }]),
     });
+  if (pack.argumentExtra)
+    tx.fillFunction(pack.argumentExtra, {
+      locals: [],
+      body: buildExtraArgumentBody(state, pack.undefinedValue.handle),
+    });
+  for (const row of pack.publishExtras)
+    tx.fillFunction(row.function, { locals: [], body: buildPublishExtraArgumentsBody(state, row.arity) });
   if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });
   tx.fillFunction(pack.isUndefined, {
     locals: [],

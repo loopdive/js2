@@ -3,7 +3,7 @@
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { closureInvocationKind, closureMethodArity } from "../core/closure-invocation-callables.js";
+import { closureInvocationKind, closureMethodArity, publishExtrasArity } from "../core/closure-invocation-callables.js";
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 
 type ValueType = Extract<IrType, { kind: "val" }>;
@@ -18,6 +18,7 @@ const FIXED = {
   // (#7562) The count protocol: the entry read (`arguments.length`) and a direct call's publication.
   "arguments-length": { params: [], results: [scalar("f64")] },
   "publish-argc": { params: [scalar("i32")], results: [] },
+  "argument-extra": { params: [scalar("i32")], results: [EXTERNAL] },
   // (#7557) The realm's built-in caller: its installation, and its reads of the argument vector.
   "install-builtin-caller": { params: [EXTERNAL], results: [] },
   argument: { params: [EXTERNAL, scalar("f64")], results: [EXTERNAL] },
@@ -64,7 +65,12 @@ export function irClosureInvocationCallableDeclaration(ref: IrFuncRef): IrRuntim
   const { params, results } =
     kind === "method"
       ? { params: Array.from({ length: closureMethodArity(symbol)! + 2 }, () => EXTERNAL), results: [EXTERNAL] }
-      : FIXED[kind];
+      : kind === "publish-extras"
+        ? {
+            params: [scalar("i32"), ...Array.from({ length: publishExtrasArity(symbol)! }, () => EXTERNAL)],
+            results: [],
+          }
+        : FIXED[kind];
   return Object.freeze({
     feature: `js.closure.${kind}` as const,
     ref: irIntrinsicFuncRef(symbol),

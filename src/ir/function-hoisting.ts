@@ -277,8 +277,9 @@ export function functionMutations(
   const mapped = new Set<string>();
   if (options.unselected && options.functionCodeStrict === false && ts.isFunctionDeclaration(fn)) {
     const { use, writes } = argumentsUsePlan(fn);
-    if (use === "formal-index") {
-      for (const index of writes) mapped.add((fn.parameters[index]!.name as ts.Identifier).text);
+    if (use === "indexed") {
+      for (const index of writes)
+        if (index < fn.parameters.length) mapped.add((fn.parameters[index]!.name as ts.Identifier).text);
     }
   }
   return {

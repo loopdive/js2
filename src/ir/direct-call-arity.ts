@@ -4,10 +4,14 @@
  * formal is `undefined`; §13.3.8.1: every argument is evaluated, an extra one is visible only through `arguments`).
  */
 import { ts } from "../ts-api.js";
+import type { IrFunctionBuilder } from "./builder.js";
+import { irPublishExtrasReference } from "./core/closure-invocation-callables.js";
+import { JS_TAG_IDS } from "./js-tag-domain.js";
+import { irVal, type IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
 import type { IrDirectCallLoweringPlan } from "./ast-lowering-plans.js";
 import type { IrUnitId } from "./identity.js";
-import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
+import { argumentsUsePlan } from "./analysis/ast-scope.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 
 /**
@@ -19,9 +23,14 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
  *   carrier (a concrete formal takes legacy's `0` sentinel, not `undefined`).
  * - (#7562) Exact arity, unselected (Prepared): the call publishes too, as a dispatched caller's count is still
  *   installed.
- * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the extra arguments are evaluated and dropped, so
- *   a reader of length or declared parameter positions needs the actual count. Other uses can observe the extra values.
+ * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the actual count is published. A callee
+ *   that observes extra positions also receives the extra values.
  */
+interface DirectCallArityPlan {
+  readonly publishArgc: boolean;
+  readonly publishExtras: boolean;
+}
+
 export function directCallArityPlan(
   expr: ts.CallExpression,
   direct: IrDirectCallLoweringPlan,
@@ -31,7 +40,7 @@ export function directCallArityPlan(
     readonly resolver?: LaneResolver;
     readonly unselected?: true;
   },
-): { readonly publishArgc: boolean } | null {
+): DirectCallArityPlan | null {
   const params = direct.signature.params;
   const over = actual > params.length;
   if (actual === params.length ? !cx.unselected : expr.arguments.some(ts.isSpreadElement)) return null;
@@ -47,8 +56,11 @@ export function directCallArityPlan(
   ) {
     return null;
   }
-  const use = ownArgumentsObjectUse(declaration);
-  return over && use === "other" ? null : { publishArgc: use !== "none" };
+  const { use, extras } = argumentsUsePlan(declaration);
+  if (over && use === "other") return null;
+  const publishExtras = over && use === "indexed" && extras.size > 0;
+  if (publishExtras && !cx.unselected) return null;
+  return { publishArgc: use !== "none", publishExtras };
 }
 
 /** Expand dense literal spread arguments before applying the caller's arity check. */
@@ -76,4 +88,29 @@ export function expandStaticSpreadArgs(args: readonly ts.Expression[], funcName:
     out.push(a);
   }
   return out;
+}
+
+/** Publish only after every supplied expression has run. Nested calls share the same invocation state. */
+export function publishDirectArguments(
+  plan: DirectCallArityPlan | null,
+  builder: IrFunctionBuilder,
+  args: IrValueId[],
+  expressions: readonly ts.Expression[],
+  formalCount: number,
+  readExtra: (expr: ts.Expression) => IrValueId,
+  discardExtra: (expr: ts.Expression) => void,
+): void {
+  if (!plan) return;
+  const extras: IrValueId[] = [];
+  for (const expr of expressions.slice(args.length)) {
+    if (plan.publishExtras) extras.push(builder.emitCoerceToExternref(readExtra(expr)));
+    else discardExtra(expr);
+  }
+  while (args.length < formalCount) args.push(builder.emitDynUndefined(JS_TAG_IDS.Undefined));
+  if (plan.publishExtras) {
+    const count = builder.emitConst({ kind: "i32", value: formalCount }, irVal({ kind: "i32" }));
+    builder.emitCall(irPublishExtrasReference(extras.length), [count, ...extras], null);
+  } else if (plan.publishArgc) {
+    builder.emitDynPublishArgc(expressions.length);
+  }
 }
