@@ -167,8 +167,8 @@ describe("#7352 — what PR A leaves out refuses or aborts", () => {
     SLOW,
   );
   it(
-    "refuses Array.prototype deleted",
-    () => refusal("var out = delete Array.prototype;" + CALLS, runnerOptions()),
+    "returns false for a sloppy delete of Array.prototype",
+    () => agrees("var out = String(delete Array.prototype);"),
     SLOW,
   );
 });

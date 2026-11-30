@@ -201,17 +201,6 @@ function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | und
 const primitiveBase = (b: MemberAccessBuilders, kind: CarrierKind): string | undefined =>
   heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
-/**
- * (#7561) The realm holds a wrapper constructor's (#7352) or Array's `prototype` only where the program reads it
- * (`pinnedMembers`), so its write and its delete refuse as a key the constructor's row lacks
- * (`identityOnlyKeyRefusal`).
- */
-function unreadPrototype(b: MemberAccessBuilders, recv: IrValueId, name: string): void {
-  const ctor = realmConstructorOf(recv, b.definitions);
-  if ((ctor?.family === "wrapper" || ctor?.family === "array") && name === "prototype")
-    gap(`${ctor.name}.prototype is not reachable on this path yet (#7350 B3bc)`);
-}
-
 /** (#7561) An array-index key on an object that may be a String object, whose index properties the realm lacks. */
 const stringObjectIndex = (b: MemberAccessBuilders, name: string): boolean =>
   b.wrappers.has("String") && isArrayIndexKey(name);
@@ -386,7 +375,6 @@ export function dynamicMemberWrite(b: MemberAccessBuilders, member: MemberSet): 
   const site = memberSite(member);
   const constant = constantKey(b, site);
   if (constant === undefined) return memberAccess(b, site, computedAccess(b, site), b.fresh());
-  unreadPrototype(b, member.recv, constant.name);
   return [...constant.prelude, ...constantWrite(b, { ...member, key: constant.key }, constant.name)];
 }
 
@@ -478,7 +466,6 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
   if (constant === undefined) return memberAccess(b, rawSite, computedAccess(b, rawSite, strict), instr.result!);
   const { name, prelude, key } = constant;
   const site = { ...rawSite, key };
-  unreadPrototype(b, recv, name);
   const remove = (kind: "object" | "function", r: IrValueId, throwTypeError: ThrowTypeError) =>
     ordinaryMemberDelete(b, site, strict, `Cannot delete property '${name}' of ${kind}`, r, throwTypeError);
   const access: Access = {

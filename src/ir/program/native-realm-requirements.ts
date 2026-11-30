@@ -248,6 +248,11 @@ const pinnedMembers =
       (use) =>
         use.feature === "js.object.has-own" && (use.constantKey === "prototype" || use.constantKey === undefined),
     );
+    const mutatesPrototype = (ctor: string) =>
+      uses.some(
+        ({ receiverIntrinsicSelector }) =>
+          receiverIntrinsicSelector !== undefined && NATIVE_VALUE_INTRINSICS[receiverIntrinsicSelector] === ctor,
+      );
     const readsPrototype = uses.some(
       (use) =>
         (use.feature === "js.object.get" || use.feature === "js.object.own-descriptor") &&
@@ -256,8 +261,8 @@ const pinnedMembers =
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
       if (!uses.some(creates) && !named.has(prototype)) {
-        if (!queriesPrototype || !named.has(ctor)) return [];
-        // A presence test only needs the descriptor. Another read can expose its value through an alias.
+        if (!named.has(ctor) || (!queriesPrototype && !mutatesPrototype(ctor))) return [];
+        // Presence and mutation only need the descriptor. Another read can expose its value through an alias.
         if (!readsPrototype) return [prototype];
       }
       const methods = (id: string, computed: boolean) =>

@@ -526,7 +526,7 @@ describe("#7350 slice 1 — an escaping name's writable member does not fold", (
     ["an alias write of eval", "var e = eval; e.k = 1;", 'identifier "eval" is not in scope'],
     ["Boolean.k = v", "Boolean.k = 1; var out = Boolean(0);", NOT_REACHABLE("Boolean.k")],
     ["defineProperty(Boolean, …)", 'Object.defineProperty(Boolean, "k", {value: 1});', NOT_REACHABLE("Boolean.k")],
-    ["Boolean.prototype = v", "Boolean.prototype = 1;", NOT_REACHABLE("Boolean.prototype")],
+    ["delete Boolean.k", "delete Boolean.k;", NOT_REACHABLE("Boolean.k")],
     ["Object.keys = f", `Object.keys = ${F}; var out = Object.keys({});`, NOT_REACHABLE("Object.keys")],
     ["eval.k = v", 'eval.k = 1; var out = eval("1");', 'identifier "eval" is not in scope'],
     ["defineProperty(eval, …)", 'Object.defineProperty(eval, "k", {value: 1});', 'identifier "eval" is not in scope'],

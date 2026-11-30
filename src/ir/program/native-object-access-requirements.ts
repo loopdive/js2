@@ -30,6 +30,8 @@ export interface NativeObjectAccessUse {
   readonly constantKey?: string;
   /** (#7354 G1) A selector contract's constant selector, its last argument (`js.object.intrinsic`'s id). */
   readonly selector?: number;
+  /** Direct realm intrinsic receiver of a constant `prototype` write or delete. */
+  readonly receiverIntrinsicSelector?: number;
 }
 export interface NativeObjectGetterDemand {
   readonly getOccurrence: number;
@@ -85,6 +87,12 @@ function mask(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>
   if (row?.instruction.kind !== "const" || row.instruction.value.kind !== "f64") return undefined;
   const value = row.instruction.value.value;
   return Number.isInteger(value) && value >= 0 && value <= 1023 ? value : undefined;
+}
+
+function selectorOf(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): number | undefined {
+  const operand = call.args.at(-1);
+  const last = operand === undefined ? undefined : original(operand, definitions)?.instruction;
+  return last?.kind === "const" && last.value.kind === "i32" ? last.value.value : undefined;
 }
 
 function definitionsFor(
@@ -307,9 +315,15 @@ function calculate(demands: NativeStringValueDemands) {
       )
         gap("property key needs its actual canonical String/Symbol producer");
     }
-    const lastArgument = call.args.at(-1);
-    const last = lastArgument === undefined ? undefined : original(lastArgument, definitions)?.instruction;
-    const selector = last?.kind === "const" && last.value.kind === "i32" ? last.value.value : undefined;
+    const selector = selectorOf(call, definitions);
+    const receiver = creation?.instruction;
+    const receiverIntrinsicSelector =
+      constantKey === "prototype" &&
+      (feature === "js.object.set" || feature === "js.object.delete") &&
+      receiver?.kind === "call" &&
+      irOrdinaryObjectCallableDeclaration(receiver.target)?.feature === "js.object.intrinsic"
+        ? selectorOf(receiver, definitions)
+        : undefined;
     uses.push({
       occurrence,
       semanticOccurrence: paired.get(occurrence)!,
@@ -319,6 +333,7 @@ function calculate(demands: NativeStringValueDemands) {
       ...(descriptorMask === undefined ? {} : { descriptorMask }),
       ...(constantKey === undefined ? {} : { constantKey }),
       ...(selector === undefined ? {} : { selector }),
+      ...(receiverIntrinsicSelector === undefined ? {} : { receiverIntrinsicSelector }),
     });
   }
   const descriptorsByOwner = new Map<IrUnitId, (NativeObjectAccessUse & { creationOccurrence: number })[]>();
