@@ -224,7 +224,7 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
 export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as const;
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
-export const DATE_TIME_METHODS = ["getTime", "valueOf"] as const;
+export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 export const STRING_TRIM_METHOD = "trim" as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
@@ -678,7 +678,9 @@ function freeze<T>(value: T): T {
 }
 /** Date prototype entries remain visible to the catalog even when their algorithms are unmodelled. */
 function dateRows(): NativeRealmIntrinsic[] {
-  const time: readonly Method[] = DATE_TIME_METHODS.map((name) => [name, 0, ["ThisTimeValue"]]);
+  const time: readonly Method[] = DATE_TIME_METHODS.map((name) =>
+    name === "setTime" ? [name, 1, ["ThisTimeValue", "ToNumber", "TimeClip"]] : [name, 0, ["ThisTimeValue"]],
+  );
   const other: readonly Method[] = [
     ...[
       "getDate",
@@ -708,7 +710,7 @@ function dateRows(): NativeRealmIntrinsic[] {
       "toUTCString",
       "toTemporalInstant",
     ].map((name): Method => [name, 0, ["ThisTimeValue"]]),
-    ...["setDate", "setMilliseconds", "setTime", "setUTCDate", "setUTCMilliseconds"].map(
+    ...["setDate", "setMilliseconds", "setUTCDate", "setUTCMilliseconds"].map(
       (name): Method => [name, 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
     ),
     ...["setMonth", "setSeconds", "setUTCMonth", "setUTCSeconds"].map(

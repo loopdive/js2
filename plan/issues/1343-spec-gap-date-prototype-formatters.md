@@ -295,3 +295,11 @@ These residuals are tracked here for a future Date pass; the headline 174→80
 reduction (now 84% pass-rate, above the ≥85% target's neighbourhood) is
 substantially complete and #1343's acceptance criteria (toISOString RangeError,
 toJSON, Symbol.toPrimitive availability, ≥85% neighbourhood) are met.
+
+## Prepared Date.setTime
+
+Use the Date brand and private slot for direct or borrowed setTime calls.
+Check the receiver before coercion, then store and return the TimeClip value.
+A thrown conversion leaves the previous value intact. Three of seven selected
+original setTime cases pass on the standalone IR/WasmGC follow-up, compared to
+zero on its numeric Date parent.

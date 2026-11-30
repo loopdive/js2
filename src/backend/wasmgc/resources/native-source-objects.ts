@@ -22,7 +22,11 @@ import type {
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
 import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
-import { createRealmDate, readRealmDateTime } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
+import {
+  createRealmDate,
+  readRealmDateTime,
+  writeRealmDateTime,
+} from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import {
@@ -236,6 +240,13 @@ const ROWS = {
     body: ({ date }, tx) => {
       if (!date) fail("missing Date storage");
       return readRealmDateTime(tx.physicalIndex(date));
+    },
+  },
+  "js.object.set-date-time": {
+    signature: { params: [EXTERNREF, F64], results: [F64] },
+    body: ({ date }, tx) => {
+      if (!date) fail("missing Date storage");
+      return writeRealmDateTime(tx.physicalIndex(date));
     },
   },
   "js.object.string-trim": {

@@ -36,8 +36,14 @@ export function dateTimeClip(time: number): Instr[] {
 }
 
 /** Store TimeClip's result and leave its observable Number value. */
-export function storeDateTimeClip(dateTypeIdx: number, receiver: number, time: number, clipped: number): Instr[] {
-  const store: Instr = { op: "struct.set", typeIdx: dateTypeIdx, fieldIdx: 0 };
+export function storeDateTimeClip(
+  dateTypeIdx: number,
+  receiver: number,
+  time: number,
+  clipped: number,
+  fieldIdx = 0,
+): Instr[] {
+  const store: Instr = { op: "struct.set", typeIdx: dateTypeIdx, fieldIdx };
   return [
     ...dateTimeIsInvalid(time),
     {

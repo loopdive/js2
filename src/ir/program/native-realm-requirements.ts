@@ -291,7 +291,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   {
     members: familyIntrinsics(["Date"]),
-    contracts: new Set(["js.object.create-date", "js.object.date-time"]),
+    contracts: new Set(["js.object.create-date", "js.object.date-time", "js.object.set-date-time"]),
     base: [DATE_ID, DATE_PROTOTYPE_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
