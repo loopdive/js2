@@ -2,13 +2,14 @@
 //
 // Usage-driven vec element inference for an `Array<any>` / initially-empty
 // array binding (moved out of statements/variables.ts by #7154).
-import { forEachChild, ts } from "../../ts-api.js";
+import { ts } from "../../ts-api.js";
 import type { ValType } from "../../ir/types.js";
 import type { CodegenContext } from "../context/types.js";
 import { resolveWasmType } from "../index.js";
 import { getOrRegisterHoleyArrayType, getOrRegisterVecType } from "../registry/types.js";
 import {
   growingLengthStoreCarrier,
+  identifiersNamed,
   noteGrowthSwitchedBinding,
   shareGroupIsDynamic,
   skipValueWrappers,
@@ -73,70 +74,36 @@ export function inferArrayVecType(ctx: CodegenContext, decl: ts.VariableDeclarat
     if (!sameType) mixedElementCarrier = true;
   };
 
-  function visit(node: ts.Node) {
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(node.left) &&
-      node.left.text === varName &&
-      ctx.oracle.variableDeclarationOf(node.left) === decl
-    ) {
-      seedLiterals.push(node.right);
-    }
-    // arr[i] = value
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isElementAccessExpression(node.left) &&
-      ts.isIdentifier(node.left.expression) &&
-      node.left.expression.text === varName
-    ) {
-      const writeDecl = ctx.oracle.variableDeclarationOf(node.left.expression);
-      if (writeDecl === decl) recordWriteType(node.right);
-    }
-
-    // arr.push(value)
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === "push" &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === varName &&
-      ctx.oracle.variableDeclarationOf(node.expression.expression) === decl &&
-      node.arguments.length >= 1
-    ) {
-      for (const argument of node.arguments) recordWriteType(argument);
-    }
-
-    // (#7154) arr.unshift(value) / arr.fill(value) / arr.splice(i, n, ...values)
-    // also store into the vec. They only constrain an element kind a push or
-    // index write pinned (below), so a program with none of those keeps its
-    // checker-typed slot byte-identical.
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === varName &&
-      ctx.oracle.variableDeclarationOf(node.expression.expression) === decl
-    ) {
-      const method = node.expression.name.text;
-      const stored =
-        method === "unshift"
-          ? node.arguments
-          : method === "fill"
-            ? node.arguments.slice(0, 1)
-            : method === "splice"
-              ? node.arguments.slice(2)
-              : [];
-      secondaryStores.push(...stored);
-    }
-
-    forEachChild(node, visit);
-  }
-
   const secondaryStores: ts.Expression[] = [];
   const seedLiterals: ts.Expression[] = [];
-  visit(scope);
+  for (const receiver of identifiersNamed(scope, varName)) {
+    const site = receiver.parent;
+    if (ts.isPropertyAccessExpression(site) && site.expression === receiver && ts.isCallExpression(site.parent)) {
+      const call = site.parent;
+      if (call.expression !== site) continue;
+      const method = site.name.text;
+      if (method !== "push" && method !== "unshift" && method !== "fill" && method !== "splice") continue;
+      if (ctx.oracle.variableDeclarationOf(receiver) !== decl) continue;
+      // Only pushes and indexed stores pin the element kind. Other methods can widen it afterward.
+      if (method === "push") for (const argument of call.arguments) recordWriteType(argument);
+      else if (method === "unshift") secondaryStores.push(...call.arguments);
+      else if (method === "fill") secondaryStores.push(...call.arguments.slice(0, 1));
+      else secondaryStores.push(...call.arguments.slice(2));
+      continue;
+    }
+
+    const target = ts.isElementAccessExpression(site) && site.expression === receiver ? site : receiver;
+    const assignment = target.parent;
+    if (
+      ts.isBinaryExpression(assignment) &&
+      assignment.left === target &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ctx.oracle.variableDeclarationOf(receiver) === decl
+    ) {
+      if (target === receiver) seedLiterals.push(assignment.right);
+      else recordWriteType(assignment.right);
+    }
+  }
   if (!inferredElemType && !sawDynamicElementWrite) return null;
   // (#7154) The binding shares its vec with other places (`cur = b`,
   // `const alias = arr`): a pinned slot whose representation differs from the
