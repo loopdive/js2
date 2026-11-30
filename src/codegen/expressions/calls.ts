@@ -67,7 +67,6 @@ import { buildTypedArrayIntrinsicCarrierMatch } from "../ta-static-from-of-spec.
 import { LAZY_ITER_METHODS } from "../iter-lazy-native.js"; // (#2903 R3b) flatMap closure-path exemption
 import { prepareBuiltinCtorValueInvoke } from "../builtin-ctor-value-invoke.js"; // (#6713)
 import {
-  ensureBoundaryCallableKind,
   ensureObjVecBuilders,
   ensureObjectGroupBy,
   ensureObjectRuntime,
@@ -245,6 +244,7 @@ function emitDynamicCallDispatch(
 }
 import type { ClosureInfo, CodegenContext, FunctionContext } from "../context/types.js";
 import { jsValueBoundary } from "../context/types.js";
+import { isGlobalEvalIdentifier } from "./global-builtin-identifier.js";
 import {
   addFuncType,
   addStringConstantGlobal,
@@ -395,6 +395,8 @@ import {
   tryThrowOnBigIntOrSymbolArg,
 } from "../string-ops.js";
 import { tryCompileNodeFsCall, tryCompileNodeProcessCall } from "../node-fs-api.js";
+import { moduleNamespaceSourceOf } from "../module-namespace-value.js";
+import { aliasedSymbolAt } from "../../shared/aliased-symbol.js";
 import { tryCompileDenoStdioCall } from "../deno-api.js";
 import { tryCompileRawWasiCall } from "../raw-wasi-api.js";
 import { tryEmitStandalonePromiseStaticCallTypeError } from "./promise-static-call-typeerror.js";
@@ -484,6 +486,7 @@ import {
   wasmFuncReturnsVoid,
 } from "./helpers.js";
 import {
+  registerCalleeCallableGuard,
   tryJsxRuntimeCall,
   tryNamespaceNonCallable,
   tryNonCallableValueCall,
@@ -2747,28 +2750,12 @@ export function functionExprBodyReferencesOwnName(fn: ts.FunctionExpression): bo
 }
 
 function isRuntimeNamespaceReceiver(ctx: CodegenContext, identifier: ts.Identifier): boolean {
-  const declaration = ctx.oracle.valueDeclarationOf(identifier);
-  if (declaration !== undefined && (ts.isNamespaceImport(declaration) || ts.isModuleDeclaration(declaration))) {
-    return true;
-  }
-
-  // A named import of an `export namespace` binds an ImportSpecifier at the
-  // use site. Follow that one checker alias to the provider's runtime
-  // ModuleDeclaration; the namespace object itself is not materialized by the
-  // Wasm backend, so member functions must use the same static call path as an
-  // `import * as ns` receiver.
-  let symbol = ctx.checker.getSymbolAtLocation(identifier);
-  if (symbol === undefined) return false;
-  if ((symbol.flags & ts.SymbolFlags.Alias) !== 0) {
-    try {
-      symbol = ctx.checker.getAliasedSymbol(symbol);
-    } catch {
-      return false;
-    }
-  }
-  return [symbol.valueDeclaration, ...(symbol.declarations ?? [])].some(
-    (candidate) => candidate !== undefined && ts.isModuleDeclaration(candidate),
-  );
+  if (moduleNamespaceSourceOf(ctx, identifier) !== undefined) return true;
+  // A local `namespace`, or a named import of an `export namespace`: the
+  // namespace object itself is not materialized by the Wasm backend, so member
+  // functions must use the same static call path as an `import * as ns`
+  // receiver.
+  return aliasedSymbolAt(ctx.checker, identifier)?.declarations?.some(ts.isModuleDeclaration) ?? false;
 }
 
 /** Resolve the single executable declaration behind an overloaded namespace member. */
@@ -2950,31 +2937,6 @@ function tryEvalAsRegExpPeephole(
   // (#6979) Every profile has the Wasm-native RegExp carrier; the host
   // `RegExp_new` peephole is retired.
   return compileStandaloneRegExpConstructor(ctx, fctx, [xExpr], expr) ?? undefined;
-}
-
-/** Returns true if the given `eval` identifier resolves to the global eval function (not a local shadow). */
-function isGlobalEvalIdentifier(ident: ts.Identifier, checker: ts.TypeChecker): boolean {
-  const sym = checker.getSymbolAtLocation(ident);
-  if (!sym) return true; // unresolved → assume global eval
-  const decls = sym.declarations;
-  if (!decls || decls.length === 0) return true;
-  // Global eval is declared only in .d.ts files. A local shadow has at least one
-  // declaration in a non-declaration (.ts) source file.
-  return decls.every((d) => d.getSourceFile().isDeclarationFile);
-}
-
-/**
- * (#3145) True when `ident` refers to a GLOBAL builtin binding (declared only in
- * ambient .d.ts lib files) that is NOT shadowed by a local or captured variable
- * in the current function. Gates builtin-namespace call lowerings (e.g.
- * `Atomics.<m>(...)`) so a user `const Atomics = { … }` never hijacks the
- * fast path. Mirrors `isGlobalEvalIdentifier` with the extra local/capture
- * guard the namespace case needs.
- */
-export function isGlobalBuiltinIdentifier(ctx: CodegenContext, fctx: FunctionContext, ident: ts.Identifier): boolean {
-  if (fctx.localMap.has(ident.text)) return false;
-  if (fctx.boxedCaptures?.has(ident.text)) return false;
-  return isGlobalEvalIdentifier(ident, ctx.checker);
 }
 
 /**
@@ -3872,8 +3834,7 @@ export function tryEmitInlineDynamicCall(
   // [[Construct]], but no [[Call]]. Register the shared predicate before any
   // funcIdx is captured; the actual check is emitted after every argument has
   // evaluated, matching EvaluateCall's observable order.
-  ensureBoundaryCallableKind(ctx); // (#6686) admitted JS functions are callable
-  ensureLateImport(ctx, "__is_callable", [{ kind: "externref" }], [{ kind: "i32" }]);
+  registerCalleeCallableGuard(ctx);
   prepareBuiltinCtorValueInvoke(ctx, fctx, expr.expression);
 
   // Dedupe by funcTypeIdx — concrete subtypes share funcTypeIdx with their

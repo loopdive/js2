@@ -32,7 +32,7 @@ import { compileArrowAsClosure, getClosureFuncSelfTypeIdx, getOrCreateFuncRefWra
 import { emitNumberToStringSentinelAware, emitToNumber, emitToString } from "../coercion-engine.js";
 import { reportError } from "../context/errors.js";
 import { allocLocal, getLocalType } from "../context/locals.js";
-import { eagerCaptureCellForCall } from "../statements/eager-capture-box.js";
+import { captureNameShadowed, eagerCaptureCellForCall, pushOwnTdzFlagBox } from "../statements/eager-capture-box.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import {
   addImport,
@@ -67,7 +67,7 @@ import {
   ensureExtrasArgvGlobal,
   maybeSetArgcForKnownCall,
 } from "../statements/nested-declarations.js";
-import { parameterMayBeOmitted } from "../declarations.js";
+import { parameterMayBeOmitted } from "../../shared/omittable-param.js";
 import { emitStringExternResultFlatten, emitStringRefResultFlatten } from "../string-materialize.js";
 import { compileStringLiteral, emitBoolToString } from "../string-ops.js";
 import { emitSymbolToString } from "../symbol-native.js";
@@ -94,7 +94,7 @@ import {
 } from "../type-coercion.js";
 import { compileAnnexBEscapeCall } from "../annexb-escape-call.js"; // (#3064 / #4556)
 import { ensureHostFreeCallableResultHelper, hostFreeCallableResultBridge } from "./callable-result-unbox.js"; // (#7080)
-import { annexBDeclaringRange } from "../annexb-cancel.js";
+import { annexBDeclaringRange } from "../../shared/annexb-block-functions.js";
 import { URI_DECODE_MASK, URI_ENCODE_MASK } from "../uri-encoding-native.js";
 import { ensureWasiWriteFileStringsHelper } from "../wasi.js";
 import { wasiAllocStringData } from "./builtins.js";
@@ -1932,7 +1932,7 @@ function compileBoundIdentifierCall(
           }
           // An OMITTABLE parameter (`size?: number`, `@param {number=} size`,
           // `@param {number} [size]`) is widened to externref by the callee —
-          // see `parameterMayBeOmitted` in declarations.ts, whose whole purpose
+          // see `parameterMayBeOmitted` (shared/omittable-param.ts), whose whole purpose
           // is that a caller which omits the argument must deliver `undefined`
           // and not a padded `0`. This call site builds its wrapper signature
           // from the DECLARED types, so without the same widening it asks for a
@@ -3359,13 +3359,14 @@ function compileBoundIdentifierCall(
         // Publish the value before passing the cell to the callee, matching
         // emitClosureConstruction's capture path.
         materializeHoistedFunctionValueBinding(ctx, fctx, cap.name, cap.mutable !== true);
+        const shadowed = captureNameShadowed(fctx, cap); // (#7624) then name-keyed state is the shadow's
         // #1177: TDZ check for captured let/const/using variables — fires
         // BEFORE the cap-prepend so we throw ReferenceError before the callee
         // observes an uninitialized value. Apply to BOTH the mutable and
         // non-mutable branches: a callee with a mutable capture (ref cell)
         // can still be called while the outer let-decl is in TDZ if a
         // closure that captured the flag invokes the callee transitively.
-        const capTdzIdx = fctx.tdzFlagLocals?.get(cap.name);
+        const capTdzIdx = shadowed ? undefined : fctx.tdzFlagLocals?.get(cap.name);
         if (capTdzIdx !== undefined) {
           const capTdzResult = analyzeTdzAccessByPos(ctx, cap.name, expr);
           if (capTdzResult === "check") {
@@ -3447,7 +3448,7 @@ function compileBoundIdentifierCall(
           } else if (promotedBoxGlobal !== undefined && fctx.boxedCaptures?.has(cap.name)) {
             fctx.body.push({ op: "global.get", index: promotedBoxGlobal.globalIdx });
             fctx.body.push({ op: "ref.as_non_null" });
-          } else if (fctx.boxedCaptures?.has(cap.name) || candidateIsBoxed) {
+          } else if (!shadowed && (fctx.boxedCaptures?.has(cap.name) || candidateIsBoxed)) {
             // Already a ref cell — pass the ref cell reference directly
             // A nested function can capture a module binding whose name is
             // shadowed by a local `var` in the current function (for example,
@@ -3484,8 +3485,7 @@ function compileBoundIdentifierCall(
               fctx.body.push({ op: "struct.new", typeIdx: refCellTypeIdx });
               fctx.body.push({ op: "local.tee", index: boxedLocalIdx });
               fctx.localMap.set(cap.name, boxedLocalIdx);
-              if (!fctx.boxedCaptures) fctx.boxedCaptures = new Map();
-              fctx.boxedCaptures.set(cap.name, { refCellTypeIdx, valType: cap.valType });
+              (fctx.boxedCaptures ??= new Map()).set(cap.name, { refCellTypeIdx, valType: cap.valType });
               // (#5323) Minted from the frozen capture slot ⇒ this IS the
               // frame's storage; publish it so later sites converge here.
               recordLiftedCaptureBox(fctx, cap.name, currentLocalIdx, boxedLocalIdx);
@@ -3585,7 +3585,7 @@ function compileBoundIdentifierCall(
           // lifted function's leading capture parameter.)
           const capSourceIdx = captureSourceSlot(fctx, cap);
           const actualType = getLocalType(fctx, capSourceIdx);
-          const boxed = fctx.boxedCaptures?.get(cap.name);
+          const boxed = shadowed ? undefined : fctx.boxedCaptures?.get(cap.name);
           const expectedCapType = captureParamTypes?.[capIdx];
           const liveBoxLocalIdx = fctx.localMap.get(cap.name);
           const liveBoxType = liveBoxLocalIdx !== undefined ? getLocalType(fctx, liveBoxLocalIdx) : undefined;
@@ -3640,6 +3640,7 @@ function compileBoundIdentifierCall(
       if (tdzFlaggedNested.length > 0) {
         const i32RefCellTypeIdx = getOrRegisterRefCellType(ctx, { kind: "i32" });
         for (const cap of tdzFlaggedNested) {
+          if (pushOwnTdzFlagBox(fctx, cap, i32RefCellTypeIdx)) continue;
           const existing = fctx.boxedTdzFlags?.get(cap.name);
           if (existing) {
             // Already boxed by an enclosing closure construction or a prior
@@ -3713,8 +3714,7 @@ function compileBoundIdentifierCall(
                 // sites can lazily re-init the box from the true flag.
                 srcFlagIdx: liveFlagIdx,
               });
-              if (!fctx.tdzFlagLocals) fctx.tdzFlagLocals = new Map();
-              fctx.tdzFlagLocals.set(cap.name, flagBoxLocal);
+              (fctx.tdzFlagLocals ??= new Map()).set(cap.name, flagBoxLocal);
             }
           }
         }
