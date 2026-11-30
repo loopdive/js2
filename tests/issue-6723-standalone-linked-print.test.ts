@@ -29,6 +29,7 @@ import { parseMeta } from "./test262-runner.js";
 
 // @ts-expect-error -- untyped runner helper
 import { instantiateTest262Module, resetTest262RuntimeEvalProviderForTest } from "../scripts/test262-import-object.mjs";
+import { drainAndCaptureNativeStdout, linkedPeerExports } from "../scripts/test262-native-drain.mjs";
 
 const CACHE = mkdtempSync(join(tmpdir(), "js2wasm-6723-print-"));
 afterAll(() => rmSync(CACHE, { recursive: true, force: true }));
@@ -60,23 +61,11 @@ async function providerFor(harnessPrefix: string, hostBridge: Bridge): Promise<H
 
 type Exports = Record<string, unknown>;
 
-/** The worker's `drainAndCaptureNativeStdout` for a linked row, reduced. */
+/** The worker's own linked-row drive (#7532): drain every ring, read every sink; a drain must not throw. */
 function drainAndRead(modules: Exports[]): string[] {
-  for (let round = 0; round < 8; round++) {
-    for (const exp of modules) {
-      if (typeof exp.__drain_microtasks === "function") (exp.__drain_microtasks as () => void)();
-    }
-  }
   const lines: string[] = [];
-  for (const exp of modules) {
-    const prepare = exp.__stdout_prepare as (() => number) | undefined;
-    const char = exp.__stdout_char as ((i: number) => number) | undefined;
-    if (typeof prepare !== "function" || typeof char !== "function") continue;
-    const len = prepare() | 0;
-    let out = "";
-    for (let i = 0; i < len; i++) out += String.fromCharCode(char(i) & 0xffff);
-    for (const line of out.split("\n")) if (line.length > 0) lines.push(line);
-  }
+  const drainError = drainAndCaptureNativeStdout(modules[0], modules.slice(1), (line: string) => lines.push(line));
+  expect(drainError).toBeNull();
   return lines;
 }
 
@@ -121,9 +110,7 @@ async function linkedStdout(
     else process.env.TEST262_DISABLE_RUNTIME_EVAL_PROVIDER = previous;
     resetTest262RuntimeEvalProviderForTest();
   }
-  const peers = (result.linkedModules ?? [])
-    .map((artifact) => importObject[artifact.namespace] as Exports | undefined)
-    .filter((exp): exp is Exports => !!exp && typeof exp === "object");
+  const peers = linkedPeerExports("standalone", result, importObject) as Exports[];
   expect(peers.length).toBeGreaterThan(0);
   const providerSink = peers.some((exp) => typeof exp.__stdout_prepare === "function");
   return {

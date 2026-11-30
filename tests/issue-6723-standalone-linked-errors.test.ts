@@ -39,6 +39,7 @@ import { parseMeta } from "./test262-runner.js";
 
 // @ts-expect-error -- untyped runner helper
 import { instantiateTest262Module, resetTest262RuntimeEvalProviderForTest } from "../scripts/test262-import-object.mjs";
+import { captureNativeStdout, linkedPeerExports } from "../scripts/test262-native-drain.mjs";
 
 const CACHE = mkdtempSync(join(tmpdir(), "js2wasm-6723-errors-"));
 afterAll(() => rmSync(CACHE, { recursive: true, force: true }));
@@ -58,18 +59,10 @@ let providerPrefix: string | undefined;
 
 type Exports = Record<string, unknown>;
 
-/** The worker's `drainAndCaptureNativeStdout` for a linked row, reduced. */
+/** Every linked module's native stdout sink, through the worker's own reader (#7532). */
 function readStdout(modules: Exports[]): string[] {
   const lines: string[] = [];
-  for (const exp of modules) {
-    const prepare = exp.__stdout_prepare as (() => number) | undefined;
-    const char = exp.__stdout_char as ((i: number) => number) | undefined;
-    if (typeof prepare !== "function" || typeof char !== "function") continue;
-    const len = prepare() | 0;
-    let out = "";
-    for (let i = 0; i < len; i++) out += String.fromCharCode(char(i) & 0xffff);
-    for (const line of out.split("\n")) if (line.length > 0) lines.push(line);
-  }
+  for (const exp of modules) captureNativeStdout(exp, (line: string) => lines.push(line));
   return lines;
 }
 
@@ -121,9 +114,7 @@ async function runLinked(body: string): Promise<{ lines: string[]; consumerImpor
     else process.env.TEST262_DISABLE_RUNTIME_EVAL_PROVIDER = previous;
     resetTest262RuntimeEvalProviderForTest();
   }
-  const peers = (result.linkedModules ?? [])
-    .map((artifact) => importObject[artifact.namespace] as Exports | undefined)
-    .filter((exp): exp is Exports => !!exp && typeof exp === "object");
+  const peers = linkedPeerExports("standalone", result, importObject) as Exports[];
   expect(peers.length).toBeGreaterThan(0);
   return { lines: readStdout([instance.exports as Exports, ...peers]), consumerImports: (result.imports ?? []).length };
 }

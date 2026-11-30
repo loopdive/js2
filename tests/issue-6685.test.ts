@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/index.js";
 import { buildCompiledImports } from "../src/runtime.js";
+import { drainAndCaptureNativeStdout } from "../scripts/test262-native-drain.mjs";
 
 // #6685 (slice S1 of #5385) — console is a platform capability in a JavaScript
 // environment, including under the native semantic regime.
@@ -46,13 +47,12 @@ function exportNames(result: Compiled): string[] {
   return WebAssembly.Module.exports(new WebAssembly.Module(result.binary)).map((e) => e.name);
 }
 
+/** The in-module stdout sink, read through the test262 harness's own drive (#7532); a throwing drain is rethrown. */
 function readSink(instance: WebAssembly.Instance): string {
-  const exp = instance.exports as Record<string, any>;
-  if (typeof exp.__drain_microtasks === "function") exp.__drain_microtasks();
-  const len = exp.__stdout_prepare() | 0;
-  let out = "";
-  for (let i = 0; i < len; i++) out += String.fromCharCode(exp.__stdout_char(i) & 0xffff);
-  return out;
+  const lines: string[] = [];
+  const drainError = drainAndCaptureNativeStdout(instance.exports, [], (line: string) => lines.push(line));
+  if (drainError != null) throw drainError;
+  return lines.join("\n");
 }
 
 describe("#6685 console capability under the native regime", () => {

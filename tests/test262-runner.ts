@@ -49,6 +49,7 @@ import { readTest262ExactManifest } from "../scripts/test262-exact-manifest.mjs"
 // reachable carries the module-level import. Measured on one 162-file ES5 lever:
 // 82 files masked, 18 of them actually passing.
 import { instantiateTest262Module, TEST262_DYNAMIC_CODE_POLICY } from "../scripts/test262-import-object.mjs";
+import { drainAndCaptureNativeStdout, linkedPeerExports } from "../scripts/test262-native-drain.mjs";
 import {
   ITERATOR_BINDING_PREAMBLE,
   needsIteratorBinding as sourceNeedsIteratorBinding,
@@ -4467,40 +4468,13 @@ async function runOriginalHarnessVariant(
       const moduleInit = (instance.exports as Record<string, any>).__module_init;
       if (typeof moduleInit === "function") moduleInit();
 
-      // (#3469) Host-free (standalone) async drive + output capture. Standalone
-      // has no host `console` import (kept out so the #2961 gate stays green) and
-      // no `fd_write`, so .then/await continuations live on the in-module WASM
-      // microtask ring and printed output lands in an in-module GC-string sink
-      // rather than `consoleProxy`. Drain the ring so the continuations run
-      // (reaching `$DONE → print → console.log(marker)`), then mirror the native
-      // `__stdout_prepare`/`__stdout_char` sink into `output` so the marker poll
-      // below observes it. Feature-detected intrinsics; no-op on the js-host lane.
-      let standaloneDrainError: unknown = null;
-      if (target === "standalone" && meta.flags?.includes("async")) {
-        const exp = instance.exports as Record<string, any>;
-        if (typeof exp.__drain_microtasks === "function") {
-          try {
-            exp.__drain_microtasks();
-          } catch (err) {
-            standaloneDrainError = err;
-          }
-        }
-        if (typeof exp.__stdout_prepare === "function" && typeof exp.__stdout_char === "function") {
-          let len = 0;
-          try {
-            len = exp.__stdout_prepare() | 0;
-          } catch {
-            len = 0;
-          }
-          if (len > 0) {
-            let sink = "";
-            for (let i = 0; i < len; i++) sink += String.fromCharCode(exp.__stdout_char(i) & 0xffff);
-            for (const line of sink.split("\n")) {
-              if (line.length > 0) appendOutput(line);
-            }
-          }
-        }
-      }
+      // (#3469, #7532) Drive the in-module microtask ring and mirror the native stdout sink, exactly as the sharded
+      // worker does: keyed on the async flag and the module's exports, never on the target name. Since #6708 S6 a
+      // JS-environment module also keeps its continuations on the ring; gating this on standalone left every
+      // JS-target async row without its completion marker.
+      const drainError: unknown = meta.flags?.includes("async")
+        ? drainAndCaptureNativeStdout(instance.exports, linkedPeerExports(target, result, imports), appendOutput)
+        : null;
 
       if (meta.flags?.includes("async")) {
         const deadline = Date.now() + Math.min(timeoutMs, 1_000);
@@ -4541,8 +4515,8 @@ async function runOriginalHarnessVariant(
           // escaped uncaught) and no marker was produced, surface that error as
           // the test's real async outcome instead of the generic "not observed".
           detail:
-            standaloneDrainError != null
-              ? `async continuation threw before completion: ${extractWasmExceptionMessage(standaloneDrainError, instance)}`
+            drainError != null
+              ? `async continuation threw before completion: ${extractWasmExceptionMessage(drainError, instance)}`
               : "async completion marker not observed",
           timing: timing(),
           wasm_sha,

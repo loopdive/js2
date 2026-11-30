@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { drainAndCaptureNativeStdout } from "../scripts/test262-native-drain.mjs";
 
 // #3469 — Standalone async tests: originalHarness completion marker unobservable
 // host-free (channel + drain gate).
@@ -14,9 +15,10 @@ import { compile } from "../src/index.js";
 //
 // Fix: a native host-free GC-string output sink — `console.log`/`print` append
 // their rendered arguments to an in-module `$AnyString` accumulator; the runner
-// drains the microtask ring (`__drain_microtasks`) so async continuations run,
-// then reads the accumulated output back via the `__stdout_prepare`/
-// `__stdout_char` exports. Stays 100% host-free (WasmGC), so #2961 still holds.
+// drains the microtask ring so async continuations run, then reads the
+// accumulated output back through the stdout-sink exports
+// (scripts/test262-native-drain.mjs, #7532). Stays 100% host-free (WasmGC), so
+// #2961 still holds.
 
 type Compiled = Awaited<ReturnType<typeof compile>>;
 
@@ -36,17 +38,19 @@ function envImports(r: Compiled): string[] {
   return r.imports.filter((i) => i.module === "env").map((i) => i.name);
 }
 
-/** Drain microtasks (if async) and read the in-module stdout sink, host-free. */
+/**
+ * Drain microtasks (if async) and read the in-module stdout sink, host-free, through the test262 harness's own drive
+ * (#7532). A drain that throws is rethrown, as before.
+ */
 function drainAndReadSink(instance: WebAssembly.Instance): string {
-  const exp = instance.exports as Record<string, any>;
-  if (typeof exp.__drain_microtasks === "function") exp.__drain_microtasks();
+  const exp = instance.exports as Record<string, unknown>;
   if (typeof exp.__stdout_prepare !== "function" || typeof exp.__stdout_char !== "function") {
     return "<no sink exports>";
   }
-  const len = exp.__stdout_prepare() | 0;
-  let out = "";
-  for (let i = 0; i < len; i++) out += String.fromCharCode(exp.__stdout_char(i) & 0xffff);
-  return out;
+  const lines: string[] = [];
+  const drainError = drainAndCaptureNativeStdout(exp, [], (line: string) => lines.push(line));
+  if (drainError != null) throw drainError;
+  return lines.join("\n");
 }
 
 describe("#3469 standalone host-free console/print output sink", () => {

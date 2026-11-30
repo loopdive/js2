@@ -61,6 +61,7 @@ import {
 // the in-process lanes did not have it, so their standalone runs died at
 // instantiate and MASKED the tests' real error signatures.
 import { instantiateTest262Module, TEST262_DYNAMIC_CODE_POLICY } from "./test262-import-object.mjs";
+import { drainAndCaptureNativeStdout, linkedPeerExports } from "./test262-native-drain.mjs";
 // (#5353) ONE gate + ONE pre-warm contract for the compiled `Temporal` global,
 // shared with tests/test262-runner.ts and tests/test262-shared.ts.
 import {
@@ -1835,79 +1836,6 @@ function readWorkerThrown(
 }
 
 /**
- * (#3469) Standalone host-free async drive + output capture. On
- * `--target standalone` there is no host `console` import (kept out so the
- * #2961 import-leak gate stays green) and no `fd_write`, so `.then`/await
- * continuations live on the in-module WASM microtask ring and printed output
- * lands in an in-module GC-string sink instead of the host `consoleProxy`. The
- * originalHarness path never drove either. This:
- *   1. calls `__drain_microtasks()` so scheduled continuations run (which reach
- *      `$DONE → print → console.log("Test262:AsyncTestComplete")`);
- *   2. reads the native `__stdout_prepare`/`__stdout_char` sink and appends each
- *      printed line to `harnessOutput`, so the existing marker poll observes it.
- * All three exports are compiler intrinsics present only on the host-free lane;
- * feature-detected so the js-host lane (which populates `harnessOutput` via
- * `consoleProxy`) is untouched. Returns any error thrown while draining (an
- * async continuation that threw uncaught), else null.
- */
-function drainAndCaptureNativeStdout(instance, append) {
-  const exp = instance?.exports;
-  if (!exp) return null;
-  // (#6723) A standalone linked row has one microtask ring and one stdout sink
-  // PER MODULE: `$DONE` lives in the harness provider, so its completion marker
-  // lands in the provider's sink, and a continuation can hop between rings.
-  // Drain every ring until none makes progress, then read every sink.
-  const peers = currentLinkedPeers;
-  if (peers.length > 0) {
-    let drainError = null;
-    const modules = [exp, ...peers];
-    for (let round = 0; round < 8; round++) {
-      for (const moduleExports of modules) {
-        if (typeof moduleExports.__drain_microtasks !== "function") continue;
-        try {
-          moduleExports.__drain_microtasks();
-        } catch (err) {
-          drainError ??= err;
-        }
-      }
-    }
-    for (const moduleExports of modules) captureNativeStdout(moduleExports, append);
-    return drainError;
-  }
-  let drainError = null;
-  if (typeof exp.__drain_microtasks === "function") {
-    try {
-      exp.__drain_microtasks();
-    } catch (err) {
-      drainError = err;
-    }
-  }
-  captureNativeStdout(exp, append);
-  return drainError;
-}
-
-/** Mirror one module's native `__stdout_*` sink into `append`, line by line. */
-function captureNativeStdout(exp, append) {
-  if (typeof exp.__stdout_prepare === "function" && typeof exp.__stdout_char === "function") {
-    let len = 0;
-    try {
-      len = exp.__stdout_prepare() | 0;
-    } catch {
-      len = 0;
-    }
-    if (len > 0) {
-      let out = "";
-      for (let i = 0; i < len; i++) out += String.fromCharCode(exp.__stdout_char(i) & 0xffff);
-      // Split into lines matching the consoleProxy's per-call `harnessOutput`
-      // entries (each console.log emitted a trailing "\n"). Drop the empty tail.
-      for (const line of out.split("\n")) {
-        if (line.length > 0) append(line);
-      }
-    }
-  }
-}
-
-/**
  * (#6723) Export objects of the linked provider instances of the row being
  * executed (standalone linked-harness lane), for exception rendering and the
  * host-free async drain. Empty for every unlinked row.
@@ -1916,13 +1844,6 @@ let currentLinkedPeers = [];
 
 /** (#7354 U) The abort-body functions of the Prepared row being executed, for trap rendering. Empty elsewhere. */
 let currentAbortBodies = [];
-
-function standaloneLinkedPeers(target, result, importObj) {
-  if (target !== "standalone") return [];
-  return (result.linkedModules ?? [])
-    .map((artifact) => importObj[artifact.namespace])
-    .filter((exports) => exports && typeof exports === "object");
-}
 
 function extractWasmFuncName(err) {
   // (#2962) guarded stringify — same #2870 hazard: `String(err)` on an exotic
@@ -2618,9 +2539,9 @@ process.on("message", async (msg) => {
             ? { deps: { console: consoleProxy }, options: { globalSandbox: harnessSandbox } }
             : undefined,
         });
-      currentLinkedPeers = preparedRequest ? [] : standaloneLinkedPeers(target, result, importObj);
+      currentLinkedPeers = preparedRequest ? [] : linkedPeerExports(target, result, importObj);
     } catch (err) {
-      currentLinkedPeers = preparedRequest ? [] : standaloneLinkedPeers(target, result, importObj);
+      currentLinkedPeers = preparedRequest ? [] : linkedPeerExports(target, result, importObj);
       const execMs = performance.now() - execStart;
       // Real Wasm compile/link failures stay as compile_error. A throw from
       // the module's start function — which surfaces as WebAssembly.Exception
@@ -2732,7 +2653,7 @@ process.on("message", async (msg) => {
         // on the target name: a native-regime module in a JS environment drains
         // its in-module microtask ring here but prints through the console
         // capability (no `__stdout_*` exports), which `consoleProxy` observes.
-        const standaloneDrainError = drainAndCaptureNativeStdout(instance, appendHarnessOutput);
+        const standaloneDrainError = drainAndCaptureNativeStdout(instance?.exports, currentLinkedPeers, appendHarnessOutput);
         const deadline = Date.now() + 1_000;
         const findMarker = (prefix) => {
           for (let i = 0; i < harnessOutput.length; i++) {

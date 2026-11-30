@@ -36,6 +36,7 @@ import { test262NeedsTemporalGlobal, test262TemporalLaneEnabled } from "../scrip
 import { negativeCompileErrorMatches, negativeCompileSucceededVerdict } from "../scripts/negative-verdict.mjs";
 import { runtimeNegativeThrowAccepted } from "../scripts/test262-runtime-verdict.mjs";
 import { readThrownValue } from "../scripts/lib/wasm-exn-render.mjs";
+import { drainAndCaptureNativeStdout, linkedPeerExports } from "../scripts/test262-native-drain.mjs";
 import { resolveTest262PoolSize } from "../scripts/test262-concurrency.mjs";
 import { getTest262ShardCompletionPath } from "../scripts/validate-test262-completeness.mjs";
 import { discoverFixtureGraph, hasSelfModuleImport } from "../scripts/test262-fixture-graph.mjs";
@@ -1114,43 +1115,20 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
                   }
                   if (isRuntimeNegative) throw originalHarnessNoThrow;
                   if (harnessAssembly.async) {
-                    // (#3496) Multi-module fixture tests execute in this
-                    // process instead of the unified worker. Mirror the
-                    // worker's standalone async handling: the host-free
+                    // (#3496, #7532) Multi-module fixture tests execute in this
+                    // process instead of the unified worker, with its drive
+                    // (scripts/test262-native-drain.mjs): the host-free
                     // compiler writes console output to its native sink, not
                     // `consoleProxy`, so drain the Wasm queue and copy that
                     // sink into the same marker buffer before polling.
                     // (#6685) Feature-detected from the exports, never by target
                     // name — the native regime in a JS environment has the
                     // microtask ring but prints through the console capability.
-                    let standaloneDrainError: unknown = null;
-                    {
-                      const exp = instance.exports as Record<string, any>;
-                      if (typeof exp.__drain_microtasks === "function") {
-                        try {
-                          exp.__drain_microtasks();
-                        } catch (err) {
-                          standaloneDrainError = err;
-                        }
-                      }
-                      if (typeof exp.__stdout_prepare === "function" && typeof exp.__stdout_char === "function") {
-                        let length = 0;
-                        try {
-                          length = exp.__stdout_prepare() | 0;
-                        } catch {
-                          length = 0;
-                        }
-                        if (length > 0) {
-                          let sink = "";
-                          for (let i = 0; i < length; i++) {
-                            sink += String.fromCharCode(exp.__stdout_char(i) & 0xffff);
-                          }
-                          for (const line of sink.split("\n")) {
-                            if (line.length > 0) appendFixtureOutput(line);
-                          }
-                        }
-                      }
-                    }
+                    const drainError = drainAndCaptureNativeStdout(
+                      instance.exports,
+                      linkedPeerExports(TEST262_TARGET, result, importObj),
+                      appendFixtureOutput,
+                    );
                     const marker = (prefix: string) => fixtureOutput.find((line) => line.includes(prefix));
                     const deadline = Date.now() + 1_000;
                     while (
@@ -1164,9 +1142,9 @@ export function runTest262Chunk(chunkIndex: number, totalChunks: number) {
                     if (failure) throw new Error(failure);
                     if (!marker("Test262:AsyncTestComplete")) {
                       const detail =
-                        standaloneDrainError != null
+                        drainError != null
                           ? `async continuation threw before completion: ${extractWasmExceptionMessage(
-                              standaloneDrainError,
+                              drainError,
                               instance,
                             )}`
                           : "async completion marker not observed";
