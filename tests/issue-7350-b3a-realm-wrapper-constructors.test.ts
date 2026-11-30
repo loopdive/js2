@@ -17,7 +17,13 @@ import { prepareConversionResolvers } from "../src/frontend/builtins/prepare-num
 import { pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -92,6 +98,61 @@ describe("#7350 B3a — String, Number and Boolean are the realm's", () => {
       (_where, program) => agreesWithNode(program + CALLS, true, runnerOptions()),
       SLOW,
     );
+});
+
+describe("#7350 — inherited reads on partial realm constructors", () => {
+  it(
+    "walks the prototype and checks an inherited name for own presence",
+    () =>
+      agreesWithNode(
+        `function lookup(key) { return String[key]; }
+var out = String(String.hasOwnProperty("length") && !String.hasOwnProperty("hasOwnProperty") &&
+  lookup("hasOwnProperty") === Object.prototype.hasOwnProperty);` + CALLS,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "reads a changed prototype method",
+    () =>
+      agreesWithNode(
+        `Object.prototype.hasOwnProperty = function () { return 83; };
+var out = String(String.hasOwnProperty("length"));` + CALLS,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  it(
+    "prefers an own property added at a computed key",
+    () =>
+      agreesWithNode(
+        `function define(key) { Object.defineProperty(String, key, {value: 83}); }
+function descriptor(key) { return Object.getOwnPropertyDescriptor(String, key); }
+var key = "hasOwnProperty";
+var absent = descriptor(key) === undefined;
+define(key);
+var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty === 83);` + CALLS,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  it(
+    "still refuses an actual omitted own property",
+    async () => {
+      expect(await refusal("var out = String.fromCodePoint;", runnerOptions())).toContain(
+        "String.fromCodePoint is not reachable on this path yet",
+      );
+    },
+    SLOW,
+  );
 });
 
 describe("#7350 B3a — what the identity rows lack refuses by name or aborts", () => {
