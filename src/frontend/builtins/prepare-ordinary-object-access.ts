@@ -67,6 +67,7 @@ export function prepareOrdinaryObjectAccessResolver(
   sourceFiles: readonly ts.SourceFile[],
   declarationOrStatements: ts.FunctionDeclaration | readonly ts.Statement[],
   carries: (expression: ts.Expression) => boolean,
+  needsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean,
 ): {
   readonly preparedOrdinaryPropertyRead: (
     expression: ts.PropertyAccessExpression,
@@ -123,9 +124,11 @@ export function prepareOrdinaryObjectAccessResolver(
     const literal = declaration.initializer;
     if (literal.properties.some(isAccessor)) return declaration.parent.flags & ts.NodeFlags.Const ? literal : undefined;
     // (#7354 O2) A binding outside any function is a module binding: a script `var` holds its object in the dynamic
-    // home, whose reads are the dynamic member read.
+    // home, whose reads are the dynamic member read. (#7354 L0c) So does a local in the dynamic carrier: the cell a
+    // `var` shares with its closures, which holds `undefined` until the literal is stored.
     return isDataOnlyLiteral(literal) &&
       ts.findAncestor(declaration, ts.isFunctionLike) !== undefined &&
+      !needsDynamicCarrier(declaration) &&
       referencesOf(symbol!).every((reference) => reference === declaration.name || isPlainMemberRead(reference))
       ? literal
       : undefined;

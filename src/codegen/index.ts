@@ -56,6 +56,7 @@ import {
 } from "./ir-fnctor-parameter-planning.js";
 import {
   legacyParamSlotIsExternref,
+  legacyExternrefSlotProbes,
   legacyRefinedParamSlot,
   makeIrDynamicCarrierDivergenceProbe,
   resolveFnctorInstanceType,
@@ -169,7 +170,7 @@ import {
   type IrModuleInitInvocationKind,
   type IrModuleInitPlanningEvidence,
 } from "../ir/module-init-plan.js";
-import { buildIrRuntimeEvalBoundaryPlan, type IrRuntimeEvalBoundaryPlan } from "../ir/runtime-eval-boundary-plan.js";
+import type { IrRuntimeEvalBoundaryPlan } from "../ir/runtime-eval-boundary-plan.js";
 import {
   buildIrUnitInventory,
   type BuildIrUnitInventoryOptions,
@@ -195,6 +196,7 @@ import {
   type IrPromiseDelayLoweringPlans,
 } from "../ir/promise-delay-lowering.js";
 import {
+  bigIntOperandOption,
   makeIrArrayElementFamilyClassifier,
   makeIrCheckerSelectionOptions,
   makeIrLocalClassExpressionResolver,
@@ -278,7 +280,12 @@ import {
   withdrawEvalBoundaryFunctions,
 } from "./ir-overlay-preparation.js";
 import * as irOverlayIdentity from "./ir-overlay-identity.js";
-import { runtimeEvalOwnsGlobalEval } from "./expressions/runtime-eval-provider.js";
+import {
+  applyRuntimeEvalBoundaryPlan,
+  runtimeEvalOwnsGlobalEval,
+  settleRuntimeEvalGlobalBindings,
+  sharesRuntimeEvalValueAbi,
+} from "./expressions/runtime-eval-provider.js";
 import {
   auditIrSkippedClassMemberSlots,
   auditIrSkippedFunctionSlots,
@@ -346,10 +353,22 @@ import {
 } from "../capability-registry.js";
 import { isDomCapabilityImportName, isDomInteractionImportName } from "../dom-capability-contract.js";
 import { reportError, reportErrorNoNode } from "./context/errors.js";
-import { allocLocal, getLocalType } from "./context/locals.js";
+import { allocLocal, allocUnboundLocal, getLocalType } from "./context/locals.js";
 import { hostFreeEnvironment } from "./context/types.js";
-import { reinstallPreHoistedLetConstBinding } from "./statements/eager-capture-box.js";
+import { bindBlockScopedSlot, blockScopedLocalName, recordBlockScopedSlot } from "./statements/eager-capture-box.js";
+import {
+  earlyObservedDeclarations,
+  runsRepeatedly,
+  visibleVariableDeclaration,
+} from "./closures/declaration-write-analysis.js";
+import { blockScopeStatements } from "../shared/annexb-block-functions.js";
+import {
+  collectBlockScopedNames,
+  discardBlockScopedShadows,
+  saveBlockScopedShadowsForNames,
+} from "./statements/shared.js";
 import type {
+  BlockScopedSlot,
   ClosureInfo,
   CodegenContext,
   CodegenOptions,
@@ -675,7 +694,17 @@ import {
 import { compileDeclarations } from "./audited-declarations.js";
 import { snapshotLegacyBodyAudit } from "./legacy-body-audit.js";
 import type { ModuleInitMode } from "./declarations.js";
-import { prepareModuleTdzGlobals } from "./module-global-registration.js";
+import { prepareModuleTdzGlobals, registerLiveFunctionGlobal } from "./module-global-registration.js";
+import { absoluteGlobalIdx } from "./module-bindings/global-space.js";
+import { exportDeferredDefaultGlobals } from "./global-export-fixup.js";
+import { type LiveFunctionKind, moduleBindingOf } from "./module-bindings/module-binding-table.js";
+import {
+  noteImportedSourceFunction,
+  ownSourceFunctionIdx,
+  recordSourceModuleBindingView,
+  snapshotSourceFunctionBindings,
+  withSourceBindings,
+} from "./module-bindings/source-binding-projection.js";
 import { hoistedVarPreInitValueIsObserved } from "./declarations/hoisted-var-preinit-read.js";
 import { inferParamTypeFromCallSites } from "./declarations/param-return-inference.js";
 import { optionalFieldFlag } from "./object-model/struct-optional-widen.js"; // (#6867)
@@ -2943,8 +2972,10 @@ function resolveIrOverrideParamType(
   // withdraws the complete caller cluster if legacy kept the param dynamic.
   // Nonnumeric mapped kinds cannot lower polymorphic equality soundly before
   // that guard (the #3471 string failure), so those retain the direct dynamic
-  // ABI in the IR view.
-  if (projected && !(projected.kind === "dynamic" && mapped?.kind === "f64")) return projected.type;
+  // ABI in the IR view. (#7448) A JSDoc slot legacy registered as externref
+  // is no guess: it keeps that ABI, as the selector's `resolveParamType` does.
+  const legacyAbi = parameterHasDynamicExternrefAbi(ctx, parameter, jsDocParamIsExternrefCandidate);
+  if (projected && !(projected.kind === "dynamic" && mapped?.kind === "f64" && !legacyAbi)) return projected.type;
   return resolvePositionType(effectiveIrParamTypeNode(parameter), mapped, ctx, classShapes);
 }
 
@@ -3114,6 +3145,7 @@ function planIrOverlay(
             allowBoundedTopLevelAccessorSelectionCandidates: true,
             stableFnctorArrayPrototypeNames: ctx.fnctorEscapeGate?.stableArrayPrototypeNames,
             scriptVarHome: (declaration) => scriptVarHome(ctx, declaration),
+            scriptVarModel: "statement-and-for-heads",
           },
           identityContext,
         );
@@ -3312,6 +3344,7 @@ function planIrOverlay(
       ...(resolvePromiseDelay ? { promiseDelays: resolvePromiseDelay } : {}),
       ...(resolveModuleBinding ? { resolveModuleBinding } : {}),
       ...makeIrCheckerSelectionOptions(ast.checker),
+      ...bigIntOperandOption(ast.checker, hostFreeEnvironment(ctx)), // (#7525)
       jsonParseFoldsAtCompileTime: (call) => jsonParseTextFoldsAtCompileTime(ctx, call), // (#7267)
       classifyArrayElementFamily,
       nativeRegExpCompiles: standaloneStaticRegExpCompiles, // (#7106 lever R)
@@ -3332,7 +3365,7 @@ function planIrOverlay(
       resolveImplicitParamType: (parameter) => resolveImplicitParamType(parameter)?.kind,
       implicitParamUsesNumericVecAbi,
       dynamicCarrierDivergesFromLegacy: makeIrDynamicCarrierDivergenceProbe(ctx),
-      jsDocParamLowersAsExternref: (parameter) => legacyParamSlotIsExternref(ctx, parameter),
+      ...legacyExternrefSlotProbes(ctx),
       resultWidensToDynamic: (fn) => functionReturnsWidenedValue(ctx, fn),
       resolveFnctorAdmission,
       ...(fnctorArgumentProjections.length > 0
@@ -5200,11 +5233,10 @@ function finalizeLeafStructTypes(ctx: CodegenContext): void {
   // modules regardless of their content. Same principle as the funcref-wrapper
   // root above, applied to the whole frozen group.
   //
-  // Gated on `canonicalRuntimeRecGroup` being present, which `createCodegenContext`
-  // sets only for runtime providers / linked namespaces / explicit
-  // `canonicalRuntimeTypes` — so an unlinked standalone module and the entire
-  // JS-host (gc) lane are byte-identical to before.
-  if (ctx.mod.canonicalRuntimeRecGroup !== undefined) {
+  // Gated on the group (runtime providers / linked namespaces / explicit `canonicalRuntimeTypes`) or (#7643) on either
+  // side of the runtime-eval seam, which exchanges the same members without the group. Every other module, on either
+  // lane, keeps its leaf finality.
+  if (ctx.mod.canonicalRuntimeRecGroup !== undefined || sharesRuntimeEvalValueAbi(ctx)) {
     const abiRootNames = new Set(RUNTIME_RECGROUP_TYPE_NAMES);
     for (let i = 0; i < ctx.mod.types.length; i++) {
       const td = ctx.mod.types[i];
@@ -5410,31 +5442,41 @@ function emitSharedRuntimeProviderExports(ctx: CodegenContext): void {
   }
 }
 
+/**
+ * (#7622) The context for one whole compile. Every compile builds the identity
+ * context, for exact declaration → function lookups. The Program ABI session it
+ * feeds is planned, sealed and published only for IR and for the
+ * `trackIrOutcomes` census that observes it.
+ */
+function createProgramCodegenContext(
+  mod: WasmModule,
+  checker: ts.TypeChecker,
+  options: CodegenOptions | undefined,
+  sourceFiles: readonly ts.SourceFile[],
+  inventoryOptions: BuildIrUnitInventoryOptions,
+): CodegenContext {
+  const identity = buildIrPlanningIdentityContext(buildIrUnitInventory(sourceFiles, inventoryOptions));
+  const session =
+    options?.experimentalIR || options?.trackIrOutcomes ? new ProgramAbiSession(identity.inventory, mod) : undefined;
+  return createCodegenContext(mod, checker, options, session, identity);
+}
+
 export function generateModule(
   ast: TypedAST,
   options?: CodegenOptions,
   inventoryOptions: BuildIrUnitInventoryOptions = {},
 ): GeneratedModule {
   const mod = createEmptyModule();
-  const irPlanningIdentityContext =
-    options?.experimentalIR || options?.trackIrOutcomes
-      ? buildIrPlanningIdentityContext(
-          buildIrUnitInventory([ast.sourceFile], { ...inventoryOptions, entrySource: ast.sourceFile }),
-        )
-      : undefined;
-  const programAbiSession = irPlanningIdentityContext
-    ? new ProgramAbiSession(irPlanningIdentityContext.inventory, mod)
-    : undefined;
-  const ctx = createCodegenContext(mod, ast.checker, options, programAbiSession, irPlanningIdentityContext);
+  const ctx = createProgramCodegenContext(mod, ast.checker, options, [ast.sourceFile], {
+    ...inventoryOptions,
+    entrySource: ast.sourceFile,
+  });
+  const { irPlanningIdentityContext } = ctx;
   ctx.callableSourceFiles = [ast.sourceFile];
   importStandaloneLinkErrorCtorCells(ctx); // (#6723 D4) before any defined global
   ctx.irBodyRouteAuditSession?.registerGenerator("single", "generateModule");
   const standaloneCalendar = planSingleSourceStandaloneCalendar(ctx, ast.checker, ast.sourceFile, inventoryOptions);
-  ctx.runtimeEvalBoundaryPlan = buildIrRuntimeEvalBoundaryPlan([ast.sourceFile], ctx.oracle);
-  // (#6956) No runtime-eval provider linked: eval refuses in-module, so no callable boundary.
-  if (ctx.runtimeEvalProviderAbsent !== true && ctx.runtimeEvalBoundaryPlan.callableBoundaryRequired) {
-    ctx.runtimeEvalCallableBoundaryEnabled = true;
-  }
+  applyRuntimeEvalBoundaryPlan(ctx, [ast.sourceFile]);
   const sourceFileInternal = ast.sourceFile as ts.SourceFile & { externalModuleIndicator?: ts.Node };
   // (#6937) `inferModuleStrictArguments: false` = synthetic `export` on a SCRIPT; the
   // top-level goal must follow it like function strictness does (see #6937).
@@ -5856,15 +5898,15 @@ export function generateModule(
     }
     prepareIdentityPreservingStructuralParams(ctx, [ast.sourceFile]);
     collectDeclarations(ctx, ast.sourceFile);
-    // #3522 R3: exact fields that reference a later local class are collected
-    // provisionally as externref. Finalize their already-observed storage slot
-    // in place before class-shape planning snapshots the Program ABI layout.
-    finalizeForwardClassFieldLayouts(ctx, ast.sourceFile);
-    // #3522 R3: callable slots with exact references to a later local class
-    // must receive their final struct ABI before prepared IR planning decides
-    // which direct bodies will never run. The direct body compiler retains its
-    // idempotent re-resolution as a temporary hybrid assertion.
-    finalizeForwardClassCallableAbis(ctx, ast.sourceFile);
+    // #3522 R3: exact fields and callable slots that name a later local class
+    // are collected provisionally as externref. Finalize them in place before
+    // class-shape planning snapshots the Program ABI layout and prepared IR
+    // decides which direct bodies never run (the direct body compiler keeps its
+    // idempotent re-resolution as a hybrid assertion). (#7622) IR only.
+    if (ctx.irEnabled) {
+      finalizeForwardClassFieldLayouts(ctx, ast.sourceFile);
+      finalizeForwardClassCallableAbis(ctx, ast.sourceFile);
+    }
     // #2847: declaration collection has now materialized the initial struct
     // field table. Brand proven boolean i32 slots before compiling bodies so
     // direct/dynamic reads preserve JS boolean identity at their use sites.
@@ -5895,6 +5937,7 @@ export function generateModule(
     // module-scope class static assignment needs its value cell registered
     // before the module initializer and exported bodies are emitted.
     registerModuleClassStaticAssignments(ctx, [ast.sourceFile]);
+    settleRuntimeEvalGlobalBindings(ctx); // (#7632) Nothing after this may add an eval-visible name or retype its global.
 
     // (#3523 R4) Build the semantic top-level plan independently from the
     // direct front-end's three mutable queues. The plan remains an observer for
@@ -5907,6 +5950,7 @@ export function generateModule(
         identityContext: irPlanningIdentityContext,
         target: ctx.wasi ? "wasi" : "standalone",
         deferTopLevelInit: ctx.deferTopLevelInit,
+        scriptVarModel: "statement-and-for-heads",
       });
       moduleInitPlanning = Object.freeze({
         plan,
@@ -6160,41 +6204,7 @@ export function generateModule(
     // Collect ref.func targets so the binary emitter can add a declarative element segment
     collectDeclaredFuncRefs(ctx);
 
-    // Resolve deferred `export default <variable>` for module globals (#1108).
-    // Must run AFTER compileDeclarations — string-constant imports added during
-    // body compilation shift numImportGlobals, so indices aren't final until now.
-    if (ctx.deferredDefaultGlobalExport) {
-      const varName = ctx.deferredDefaultGlobalExport;
-      const globalName = `__mod_${varName}`;
-      const localIdx = ctx.mod.globals.findIndex((g) => g.name === globalName);
-      if (localIdx >= 0) {
-        const absIdx = ctx.numImportGlobals + localIdx;
-        const alreadyExported = ctx.mod.exports.some(
-          (e) => e.name === "default" || (e.name === varName && e.desc.kind === "global"),
-        );
-        if (!alreadyExported) {
-          ctx.mod.exports.push({ name: "default", desc: { kind: "global", index: absIdx } });
-          ctx.mod.exports.push({ name: varName, desc: { kind: "global", index: absIdx } });
-        }
-      }
-      ctx.deferredDefaultGlobalExport = undefined;
-    }
-    for (const value of ctx.deferredDefaultExpressionExports ?? []) {
-      const localIdx = ctx.mod.globals.indexOf(value);
-      if (localIdx < 0) {
-        reportErrorNoNode(ctx, "Default-export snapshot lost its allocator identity");
-        continue;
-      }
-      if (ctx.mod.exports.some((e) => e.name === "default")) {
-        reportErrorNoNode(ctx, "Default-export snapshot conflicts with an existing default export");
-        continue;
-      }
-      ctx.mod.exports.push({
-        name: "default",
-        desc: { kind: "global", index: ctx.numImportGlobals + localIdx },
-      });
-    }
-    ctx.deferredDefaultExpressionExports?.clear();
+    exportDeferredDefaultGlobals(ctx, ast.sourceFile);
 
     // Copy metadata for .d.ts / helper generation — only include actually-used extern classes
     const importNames = mod.imports.map((imp) => imp.name);
@@ -9058,11 +9068,12 @@ function emitToPrimitiveMethodExports(ctx: CodegenContext): void {
  * "auto-allocate a throwaway local", losing the write entirely.
  *
  * This pass (run after `collectDeclarations`, before bodies compile) statically
- * detects reassigned function-declaration names, backs each with a MUTABLE
- * `externref` module global (which the write-path then targets via `global.set`),
- * and records the name in `ctx.liveFuncBindingGlobals` so the identifier read-path
- * reads through the global (`global.get`). `__module_init` seeds each global with
- * the function's closure so a read *before* any reassignment still yields the
+ * detects reassigned function declarations and backs each declaration's binding
+ * with a MUTABLE `externref` module global (which the write-path then targets via
+ * `global.set`), marked live so the identifier read-path reads through the global
+ * (`global.get`). A binding belongs to its module (#7530), so a same-named
+ * function of another module keeps its static index. `__module_init` seeds each
+ * global with the function's closure so a read *before* any reassignment still yields the
  * function (see `compileModuleInitBody`). Reassigning a function declaration is a
  * rare pattern, so `liveFuncBindingGlobals` is empty for virtually every program
  * and this is a no-op there.
@@ -9072,8 +9083,8 @@ function registerReassignedFunctionGlobals(
   sourceFiles: readonly ts.SourceFile[],
   runtimeEvalPlan: IrRuntimeEvalBoundaryPlan,
 ): void {
-  const reassigned = new Set<string>();
-  const reassignedDeclarations = new Set<ts.FunctionDeclaration>();
+  // Insertion order is registration order, which `__module_init` seeds in.
+  const reassignedDeclarations = new Map<ts.FunctionDeclaration, LiveFunctionKind>();
   const runtimeEvalConsumer =
     ctx.runtimeEvalProviderAbsent !== true && runtimeEvalPlan.sharedRealmMayContainCanonicalValues; // (#6956)
   const hasUnknownDynamicSource = runtimeEvalPlan.unknownDynamicSource;
@@ -9135,10 +9146,7 @@ function registerReassignedFunctionGlobals(
         if (candidates?.length === 1) decl = candidates[0];
       }
     }
-    if (decl && ts.isFunctionDeclaration(decl) && decl.name) {
-      reassigned.add(decl.name.text);
-      reassignedDeclarations.add(decl);
-    }
+    if (decl && ts.isFunctionDeclaration(decl) && decl.name) reassignedDeclarations.set(decl, "assigned");
   };
   const recordTarget = (target: ts.Node): void => {
     if (ts.isIdentifier(target)) {
@@ -9218,41 +9226,47 @@ function registerReassignedFunctionGlobals(
       global.type = { kind: "externref" };
       global.init = [{ op: "ref.null.extern" }];
     }
-    for (const name of ctx.topLevelFunctionNames) {
-      const declaration = ctx.topLevelFunctionDeclarations.get(name);
-      const canBeReboundByEval = !ctx.sourceIsModule || !declaration || !hasExportModifier(declaration);
+    // Per source: `ctx.topLevelFunctionDeclarations` keeps one declaration per name across modules (#7530).
+    for (const [name, declaration] of sourceTopLevelFunctions(sourceFiles, functionDeclarationsByEnvironment)) {
+      const canBeReboundByEval = !ctx.sourceIsModule || !hasExportModifier(declaration);
       // A fragment that only calls the declaration still needs it live: the
       // static eval splice reaches a top-level function only through its live
       // binding, and without one drops the call (`eval("f()")`, 15.3.5.4_2-57gs).
       const namedByDynamicSource =
         runtimeEvalPlan.dynamicSourceWrites.has(name) || runtimeEvalPlan.dynamicSourceReferences.has(name);
-      if (canBeReboundByEval && (hasUnknownDynamicSource || namedByDynamicSource)) {
-        if (!reassigned.has(name)) (ctx.evalOnlyLiveFuncBindings ??= new Set<string>()).add(name);
-        reassigned.add(name);
-        if (declaration) reassignedDeclarations.add(declaration);
+      if (
+        canBeReboundByEval &&
+        (hasUnknownDynamicSource || namedByDynamicSource) &&
+        !reassignedDeclarations.has(declaration)
+      ) {
+        reassignedDeclarations.set(declaration, "eval");
       }
     }
   }
-  if (reassigned.size === 0) return;
+  if (reassignedDeclarations.size === 0) return;
 
   const exactDeclarations = (ctx.reassignedFunctionDeclarations ??= new WeakSet<ts.FunctionDeclaration>());
-  for (const declaration of reassignedDeclarations) exactDeclarations.add(declaration);
-
-  const set = (ctx.liveFuncBindingGlobals ??= new Set<string>());
-  for (const name of reassigned) {
-    const funcIdx = ctx.funcMap.get(name);
+  for (const [declaration, kind] of reassignedDeclarations) {
+    exactDeclarations.add(declaration);
+    const name = declaration.name!.text;
     // Only defined user functions (not host imports) have an in-module body.
+    const funcIdx = ownSourceFunctionIdx(ctx, declaration.getSourceFile(), name) ?? ctx.funcMap.get(name);
     if (funcIdx === undefined || funcIdx < ctx.numImportFuncs) continue;
-    if (ctx.moduleGlobals.has(name)) continue; // already a global — nothing to do
-    const globalIdx = nextModuleGlobalIdx(ctx);
-    ctx.mod.globals.push({
-      name: `__mod_${name}`,
-      type: { kind: "externref" },
-      mutable: true,
-      init: [{ op: "ref.null.extern" }],
-    });
-    ctx.moduleGlobals.set(name, globalIdx);
-    set.add(name);
+    registerLiveFunctionGlobal(ctx, name, declaration, kind);
+  }
+}
+
+/** Each source's own top-level functions by name, in statement order: per name, the last declaration with a body. */
+function* sourceTopLevelFunctions(
+  sourceFiles: readonly ts.SourceFile[],
+  declarationsByEnvironment: ReadonlyMap<ts.Node, ReadonlyMap<string, readonly ts.FunctionDeclaration[]>>,
+): Generator<[string, ts.FunctionDeclaration]> {
+  for (const sourceFile of sourceFiles) {
+    const own = declarationsByEnvironment.get(sourceFile);
+    for (const statement of sourceFile.statements) {
+      if (!ts.isFunctionDeclaration(statement) || !statement.name) continue;
+      if (own?.get(statement.name.text)?.at(-1) === statement) yield [statement.name.text, statement];
+    }
   }
 }
 
@@ -9401,17 +9415,12 @@ function registerModuleClassStaticAssignments(ctx: CodegenContext, sourceFiles: 
  * function bodies compile (which reference the local names). For each import
  * binding it follows the checker alias to the target declaration's name and
  * copies the resolution entries onto the local name. Function bindings are
- * also returned per source so body compilation can restore the checker-selected
+ * also noted per source so body compilation can restore the checker-selected
  * target after another module's same-named declaration occupied the flat
  * compatibility map.
  */
-function registerImportBindingAliases(
-  ctx: CodegenContext,
-  sourceFiles: readonly ts.SourceFile[],
-  ownFuncIdxBySource?: ReadonlyMap<ts.SourceFile, ReadonlyMap<string, number>>,
-): ReadonlyMap<ts.SourceFile, ReadonlyMap<string, number>> {
+function registerImportBindingAliases(ctx: CodegenContext, sourceFiles: readonly ts.SourceFile[]): void {
   const reassignedClasses = directlyReassignedClassDeclarations(ctx, sourceFiles);
-  const funcBindingsBySource = new Map<ts.SourceFile, Map<string, number>>();
   const aliasOneBinding = (sourceFile: ts.SourceFile, localId: ts.Identifier): void => {
     const localName = localId.text;
     let sym: ts.Symbol | undefined;
@@ -9592,21 +9601,18 @@ function registerImportBindingAliases(
     // `return_call` to itself.
     const exactTargetFuncIdx = targetFunctionDeclaration
       ? (sourceFunctionHandleForDeclaration(ctx, targetFunctionDeclaration) ??
-        ownFuncIdxBySource?.get(targetFunctionDeclaration.getSourceFile())?.get(targetName))
+        ownSourceFunctionIdx(ctx, targetFunctionDeclaration.getSourceFile(), targetName))
       : undefined;
     const fnIdx = targetFunctionDeclaration ? (exactTargetFuncIdx ?? ctx.funcMap.get(targetName)) : undefined;
     if (fnIdx !== undefined) {
       ctx.funcMap.set(localName, fnIdx);
-      let sourceBindings = funcBindingsBySource.get(sourceFile);
-      if (!sourceBindings) {
-        sourceBindings = new Map();
-        funcBindingsBySource.set(sourceFile, sourceBindings);
-      }
-      sourceBindings.set(localName, fnIdx);
+      noteImportedSourceFunction(ctx, sourceFile, localName, fnIdx);
     }
     const closure = ctx.closureMap.get(targetName);
     if (closure !== undefined && !ctx.closureMap.has(localName)) ctx.closureMap.set(localName, closure);
-    const modGlobal = ctx.moduleGlobals.get(targetName);
+    // (#7470) The target's own binding, not whichever module holds its bare name.
+    const targetBinding = moduleBindingOf(ctx, decl);
+    const modGlobal = targetBinding ? absoluteGlobalIdx(ctx, targetBinding.value) : ctx.moduleGlobals.get(targetName);
     if (modGlobal !== undefined && !ctx.moduleGlobals.has(localName)) ctx.moduleGlobals.set(localName, modGlobal);
     const optParams = ctx.funcOptionalParams.get(targetName);
     if (optParams !== undefined && !ctx.funcOptionalParams.has(localName)) {
@@ -9626,10 +9632,6 @@ function registerImportBindingAliases(
     }
     const restInfo = ctx.funcRestParams.get(targetName);
     if (restInfo !== undefined && !ctx.funcRestParams.has(localName)) ctx.funcRestParams.set(localName, restInfo);
-    // (#2931) If the target is a reassigned function backed by a live-binding
-    // global, propagate membership so the aliased local name reads through the
-    // (copied) module global too.
-    if (ctx.liveFuncBindingGlobals?.has(targetName)) ctx.liveFuncBindingGlobals.add(localName);
   };
 
   for (const sf of sourceFiles) {
@@ -9647,93 +9649,6 @@ function registerImportBindingAliases(
       // Namespace import (`import * as ns`) resolves to a module object, not a
       // single function/global binding — nothing to alias here.
     }
-  }
-  return funcBindingsBySource;
-}
-
-/**
- * Compile multiple typed source files into a single WasmModule IR.
- * All source files share the same codegen context (funcMap, structMap, etc.).
- * Only functions exported from the entry file become Wasm exports.
- */
-type OwnNativeGenSnapshot = Map<string, import("./context/types.js").NativeGeneratorInfo | undefined>;
-
-/**
- * (#3505) Per-source native-generator binding snapshot, taken right after that
- * source's collect pass (the only moment the bare name-key is known to hold
- * either this source's registration — decl matches — or a foreign one, when
- * this source's plan bailed). The generator twin of the #4133 funcMap
- * snapshot: `ctx.nativeGenerators` is name-keyed and last-wins, so with two
- * modules declaring `function* g` every consumer resolved to whichever
- * registration survived (test262 instn-uniq-env-rec: the entry generator
- * resumed the fixture's empty state machine). `undefined` records "this
- * source's own decl has NO native registration" and must CLEAR the key during
- * that source's bodies so its calls take the legacy path instead of borrowing
- * another module's state machine.
- */
-function snapshotOwnNativeGenerators(
-  ctx: CodegenContext,
-  sf: ts.SourceFile,
-  collidingFuncNames: ReadonlySet<string>,
-): OwnNativeGenSnapshot {
-  const ownGens: OwnNativeGenSnapshot = new Map();
-  for (const stmt of sf.statements) {
-    if (!ts.isFunctionDeclaration(stmt) || !stmt.name || !stmt.body || !stmt.asteriskToken) continue;
-    const name = stmt.name.text;
-    if (!collidingFuncNames.has(name)) continue;
-    const info = ctx.nativeGenerators.get(name);
-    ownGens.set(name, info && info.decl === stmt ? info : undefined);
-  }
-  return ownGens;
-}
-
-/**
- * (#3505) Collect-loop end state of every colliding generator name, so the
- * per-source re-binding inside the bodies loop can be undone: the finalizer
- * walkers after that loop must observe exactly the registry the collect pass
- * left behind (a cleared key would drop a registered generator's dispatch arm).
- */
-function snapshotNativeGeneratorEndState(
-  ctx: CodegenContext,
-  ownNativeGenBySource: ReadonlyMap<ts.SourceFile, OwnNativeGenSnapshot>,
-): OwnNativeGenSnapshot {
-  const endState: OwnNativeGenSnapshot = new Map();
-  for (const ownGens of ownNativeGenBySource.values()) {
-    for (const name of ownGens.keys()) {
-      if (!endState.has(name)) endState.set(name, ctx.nativeGenerators.get(name));
-    }
-  }
-  return endState;
-}
-
-/**
- * (#3505) Point each colliding generator name at THIS source's own native
- * registration (or clear it when this source's decl has none) for the duration
- * of its body compilation, and drop foreign name-keyed `ctx.inlinableFunctions`
- * entries — an earlier module's tiny factory registered under a colliding name
- * would otherwise be inlined into this module's call sites (that inline — not
- * funcMap — is how a fixture's generator factory reached the entry module).
- * This source's own body compile re-registers its own version if it qualifies.
- */
-function rebindPerSourceGeneratorState(
-  ctx: CodegenContext,
-  ownGens: OwnNativeGenSnapshot | undefined,
-  ownFuncIdx: ReadonlyMap<string, number> | undefined,
-): void {
-  for (const [name, info] of ownGens ?? []) {
-    if (info) ctx.nativeGenerators.set(name, info);
-    else ctx.nativeGenerators.delete(name);
-  }
-  for (const name of ownFuncIdx?.keys() ?? []) {
-    ctx.inlinableFunctions.delete(name);
-  }
-}
-
-/** (#3505) Undo the per-source generator re-binding (see the snapshots above). */
-function restoreNativeGeneratorEndState(ctx: CodegenContext, endState: OwnNativeGenSnapshot): void {
-  for (const [name, info] of endState) {
-    if (info) ctx.nativeGenerators.set(name, info);
-    else ctx.nativeGenerators.delete(name);
   }
 }
 
@@ -9871,31 +9786,24 @@ function compileMultiPreparedProgramOverlays(
   frameStage(ctx, "ir-overlay");
 }
 
+/**
+ * Compile multiple typed source files into a single WasmModule IR.
+ * All source files share the same codegen context (funcMap, structMap, etc.).
+ * Only functions exported from the entry file become Wasm exports.
+ */
 export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOptions): GeneratedCodegenModule {
   const mod = createEmptyModule();
-  const irPlanningIdentityContext =
-    options?.experimentalIR || options?.trackIrOutcomes
-      ? buildIrPlanningIdentityContext(
-          buildIrUnitInventory(multiAst.sourceFiles, {
-            entrySource: multiAst.entryFile,
-            checker: multiAst.checker,
-          }),
-        )
-      : undefined;
-  const programAbiSession = irPlanningIdentityContext
-    ? new ProgramAbiSession(irPlanningIdentityContext.inventory, mod)
-    : undefined;
-  const ctx = createCodegenContext(mod, multiAst.checker, options, programAbiSession, irPlanningIdentityContext);
+  const ctx = createProgramCodegenContext(mod, multiAst.checker, options, multiAst.sourceFiles, {
+    entrySource: multiAst.entryFile,
+    checker: multiAst.checker,
+  });
+  const { irPlanningIdentityContext } = ctx;
   ctx.callableSourceFiles = multiAst.sourceFiles;
   importStandaloneLinkErrorCtorCells(ctx); // (#6723 D4) before any defined global
   const irAuthority = makeIrPlanningAuthority(multiAst.checker, irPlanningIdentityContext, options?.experimentalIR);
   const multiPreparedProgram = initializeMultiPreparedProgram(ctx, multiAst, options, explicitlyDisabledEnv);
   const standaloneCalendar = planMultiCalendar(ctx, multiAst.checker, multiAst.sourceFiles, multiAst.entryFile);
-  ctx.runtimeEvalBoundaryPlan = buildIrRuntimeEvalBoundaryPlan(multiAst.sourceFiles, ctx.oracle);
-  // (#6956) No runtime-eval provider linked: eval refuses in-module, so no callable boundary.
-  if (ctx.runtimeEvalProviderAbsent !== true && ctx.runtimeEvalBoundaryPlan.callableBoundaryRequired) {
-    ctx.runtimeEvalCallableBoundaryEnabled = true;
-  }
+  applyRuntimeEvalBoundaryPlan(ctx, multiAst.sourceFiles);
   // Multi-file compilation is linked through import/export module records.
   //
   // (#6474) …except when the caller says the ENTRY may legitimately be a
@@ -10207,40 +10115,18 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
     //
     // The slots already exist and bodies are compiled ONE SOURCE AT A TIME, so
     // the fix does not need the 282-set/1780-get re-key the full issue describes:
-    // snapshot each source's own binding here, then re-apply it before that
-    // source's bodies compile. Every `funcMap.get` site — including the ~117
-    // internal-helper lookups in `object-runtime.ts` — is untouched.
+    // snapshot each source's own binding here (with its #3505 native generators),
+    // then project it while that source compiles (`withSourceBindings`). Every
+    // `funcMap.get` site — including the ~117 internal-helper lookups in
+    // `object-runtime.ts` — is untouched.
     const collidingFuncNames = collectMultiIrFunctionNameCollisions(multiAst.sourceFiles);
-    const ownFuncIdxBySource = new Map<ts.SourceFile, Map<string, number>>();
-    // (#3505) The same per-source re-binding, for `ctx.nativeGenerators` and
-    // `ctx.inlinableFunctions` — see snapshotOwnNativeGenerators /
-    // rebindPerSourceGeneratorState below.
-    const ownNativeGenBySource = new Map<
-      ts.SourceFile,
-      Map<string, import("./context/types.js").NativeGeneratorInfo | undefined>
-    >();
 
     prepareIdentityPreservingStructuralParams(ctx, multiAst.sourceFiles);
     profilePhase("collect-declarations", () => {
       for (const sf of multiAst.sourceFiles) {
         const isEntry = sf === multiAst.entryFile;
         collectDeclarations(ctx, sf, isEntry);
-        if (collidingFuncNames.size === 0) continue;
-        // Immediately after THIS source's collect pass, `funcMap` still holds
-        // this source's index for every name it declares — a later source has
-        // not overwritten it yet. That is the only moment the per-source binding
-        // is observable without changing `collectDeclarations`.
-        const own = new Map<string, number>();
-        for (const stmt of sf.statements) {
-          if (!ts.isFunctionDeclaration(stmt) || !stmt.name || !stmt.body) continue;
-          const name = stmt.name.text;
-          if (!collidingFuncNames.has(name)) continue;
-          const idx = ctx.funcMap.get(name);
-          if (idx !== undefined) own.set(name, idx);
-        }
-        if (own.size > 0) ownFuncIdxBySource.set(sf, own);
-        const ownGens = snapshotOwnNativeGenerators(ctx, sf, collidingFuncNames);
-        if (ownGens.size > 0) ownNativeGenBySource.set(sf, ownGens);
+        snapshotSourceFunctionBindings(ctx, sf, collidingFuncNames);
       }
     });
     // #2847: make initial boolean brands visible while bodies are emitted;
@@ -10280,7 +10166,9 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
     // imports whose LOCAL name differs from the imported target's declaration name)
     // so their reads and calls resolve to the target instead of the graceful-null
     // default. Runs after collectDeclarations (targets registered), before bodies.
-    const importFuncIdxBySource = registerImportBindingAliases(ctx, multiAst.sourceFiles, ownFuncIdxBySource);
+    registerImportBindingAliases(ctx, multiAst.sourceFiles);
+    for (const sf of multiAst.sourceFiles) recordSourceModuleBindingView(ctx, sf);
+    settleRuntimeEvalGlobalBindings(ctx); // (#7632) Nothing after this may add an eval-visible name or retype its global.
 
     standaloneCalendar.reserveDirectCallbacks(irPlanningIdentityContext);
 
@@ -10306,7 +10194,6 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
       sealedVars: new Set(ctx.sealedVars),
       nonExtensibleVars: new Set(ctx.nonExtensibleVars),
     };
-    const nativeGenEndState = snapshotNativeGeneratorEndState(ctx, ownNativeGenBySource);
     // (#1058) Batch throw-message string imports until the bodies are done.
     beginDeferredStringConstants(ctx);
     profilePhase("bodies", () => {
@@ -10325,28 +10212,17 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
         // `ModuleInitMode`. This is what made the 146-source ESLint graph
         // quadratic in both time and retained function bodies.
         const moduleInitMode: ModuleInitMode = index === lastIndex ? "full" : index === 0 ? "discover" : "skip";
-        // (#4133) Point every colliding name at THIS source's own slot for the
-        // duration of its body compilation, so its calls resolve to its own
-        // function instead of whichever module happened to register last.
-        // Iterating in the same order as the collect loop leaves the map in the
-        // same last-wins end state it had before, so exports and the finalizers
-        // that run after this loop observe exactly what they observed before.
-        for (const [name, idx] of ownFuncIdxBySource.get(sf) ?? []) {
-          ctx.funcMap.set(name, idx);
-        }
-        // An import is the lexical binding for this source even when its local
-        // spelling equals an unrelated module's declaration.
-        for (const [name, idx] of importFuncIdxBySource.get(sf) ?? []) {
-          ctx.funcMap.set(name, idx);
-        }
-        rebindPerSourceGeneratorState(ctx, ownNativeGenBySource.get(sf), ownFuncIdxBySource.get(sf));
-        profilePhase(sf.fileName, () => {
-          if (multiPreparedProgram) multiPreparedProgram.compileBodySource(sf, moduleInitMode);
-          else compileDeclarations(ctx, sf, undefined, undefined, undefined, moduleInitMode);
-        });
+        // (#4133, #7470) Show every colliding name as THIS source's own binding
+        // (or its import's target) while its bodies compile, then restore the
+        // collect-time view for the next source and the finalizers.
+        profilePhase(sf.fileName, () =>
+          withSourceBindings(ctx, sf, () => {
+            if (multiPreparedProgram) multiPreparedProgram.compileBodySource(sf, moduleInitMode);
+            else compileDeclarations(ctx, sf, undefined, undefined, undefined, moduleInitMode);
+          }),
+        );
       }
     });
-    restoreNativeGeneratorEndState(ctx, nativeGenEndState);
 
     frameStage(ctx, "bodies");
 
@@ -10384,43 +10260,7 @@ export function generateMultiModule(multiAst: MultiTypedAST, options?: CodegenOp
     profilePhase("declared-func-refs", () => collectDeclaredFuncRefs(ctx));
     frameStage(ctx, "collectDeclaredFuncRefs");
 
-    // Resolve deferred `export default <variable>` for module globals (#1108).
-    // Must run AFTER compileDeclarations — string-constant imports added during
-    // body compilation shift numImportGlobals, so indices aren't final until now.
-    profilePhase("deferred-default-exports", () => {
-      if (ctx.deferredDefaultGlobalExport) {
-        const varName = ctx.deferredDefaultGlobalExport;
-        const globalName = `__mod_${varName}`;
-        const localIdx = ctx.mod.globals.findIndex((g) => g.name === globalName);
-        if (localIdx >= 0) {
-          const absIdx = ctx.numImportGlobals + localIdx;
-          const alreadyExported = ctx.mod.exports.some(
-            (e) => e.name === "default" || (e.name === varName && e.desc.kind === "global"),
-          );
-          if (!alreadyExported) {
-            ctx.mod.exports.push({ name: "default", desc: { kind: "global", index: absIdx } });
-            ctx.mod.exports.push({ name: varName, desc: { kind: "global", index: absIdx } });
-          }
-        }
-        ctx.deferredDefaultGlobalExport = undefined;
-      }
-      for (const value of ctx.deferredDefaultExpressionExports ?? []) {
-        const localIdx = ctx.mod.globals.indexOf(value);
-        if (localIdx < 0) {
-          reportErrorNoNode(ctx, "Default-export snapshot lost its allocator identity");
-          continue;
-        }
-        if (ctx.mod.exports.some((e) => e.name === "default")) {
-          reportErrorNoNode(ctx, "Default-export snapshot conflicts with an existing default export");
-          continue;
-        }
-        ctx.mod.exports.push({
-          name: "default",
-          desc: { kind: "global", index: ctx.numImportGlobals + localIdx },
-        });
-      }
-      ctx.deferredDefaultExpressionExports?.clear();
-    });
+    profilePhase("deferred-default-exports", () => exportDeferredDefaultGlobals(ctx, multiAst.entryFile));
 
     // Copy metadata for .d.ts / helper generation
     profilePhase("copy-module-metadata", () => {
@@ -13605,123 +13445,108 @@ export function hoistLetConstWithTdz(
   //
   // The function body's OWN declarations are the ones that genuinely live for
   // the whole function, so they claim their slots first; a nested block's
-  // same-named binding then finds the name occupied and gets a fresh local from
-  // `saveBlockScopedShadows` at block entry, which is what block scoping means.
-  // Pass 2 is the original walk verbatim — it re-visits the top-level
-  // declarations, but they are already in `localMap` and skip.
+  // same-named binding has its own slot, which is what block scoping means.
+  //
+  // (#7624) Pass 2 gives every nested-block declaration its own slot, recorded
+  // only in `blockScopedSlots`: its name is bound at its block's entry, never at
+  // function level, so a read or write of the name outside the block still
+  // reaches the outer binding.
+  fctx.blockScopedSlots ??= new Map();
   for (const stmt of stmts) {
-    if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt);
-  }
-  // (#6994) A nested block's `let f` must not claim the function-level slot of
-  // a same-named function/class DECLARATION of this body: that binding is not
-  // in `localMap` yet (hoistFunctionDeclarations runs later), so the claim would
-  // hand the declaration the block's slot and type. The block gets its own slot
-  // at block entry (`preallocateBlockScopedSlots`) like any genuine shadow.
-  const reserved = new Set<string>();
-  for (const stmt of stmts) {
-    if ((ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) && stmt.name) reserved.add(stmt.name.text);
+    if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, false);
   }
   for (const stmt of stmts) {
-    walkStmtForLetConst(ctx, fctx, stmt, reserved);
+    if (!ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, true);
   }
 }
 
+/** The node whose scope a statement's lexical declarations belong to: its block, or a case clause's case block. */
+function lexicalScopeOf(stmt: ts.Statement): ts.Node {
+  return ts.isCaseClause(stmt.parent) || ts.isDefaultClause(stmt.parent) ? stmt.parent.parent : stmt.parent;
+}
+
 /**
- * (#5271 step 2.3) Pre-allocate the value slot (and TDZ flag) of a BLOCK's own
- * direct `let`/`const`/`using` declarations at block ENTRY.
- *
- * `hoistLetConstWithTdz` only ever ran for a whole function body, so a block's
- * lexical binding got its local at the DECLARATION, not at block entry. A
- * closure built earlier in the same block — `{ p = function(){ return x; };
- * let x = 'inside'; }` — therefore found no slot named `x` and fell through to
- * whatever the spelling resolved to outside the block: the enclosing local, or
- * a same-spelled module global (`__mod_x`). Both are the wrong binding
- * (§13.2.14: the block's declarative environment is created before ANY of its
- * statements run), and the module-global case is cluster A of #5271.
- *
- * Pass the block's DIRECT statements only. `walkStmtForLetConst` claims a slot
- * per name and skips names already in `localMap`, so this must run AFTER
- * `saveBlockScopedShadowsForNames` has hidden the outer entries; it then also
- * records `preHoistedLetConstSlots`, which is what makes the later
- * `compileVariableStatement` reuse this slot instead of allocating a second one.
+ * (#7624) The `blockScopedSlots` record of `decl`. A loop body's own
+ * declaration is claimed here, on first demand, so only the ones a hoisted
+ * function captures get a function-entry slot. `undefined` when this frame ran
+ * no function-entry hoist (`__module_init`), or `decl` is no nested-block
+ * `let`/`const` of it.
+ */
+export function blockScopedSlotOf(
+  ctx: CodegenContext,
+  fctx: FunctionContext,
+  decl: ts.VariableDeclaration,
+): BlockScopedSlot | undefined {
+  const records = fctx.blockScopedSlots;
+  if (records === undefined || records.has(decl)) return records?.get(decl);
+  const stmt = decl.parent.parent;
+  const loop = ts.isVariableStatement(stmt) && ts.isBlock(stmt.parent) ? stmt.parent.parent : undefined;
+  if (loop && ts.isIterationStatement(loop, false) && loop.statement === stmt.parent) {
+    walkStmtForLetConst(ctx, fctx, stmt, true);
+  }
+  return records.get(decl);
+}
+
+/**
+ * (#5271 step 2.3) Bind a block's own `let`/`const`/`using` names at ENTRY
+ * (§13.2.14), so `{ p = function(){ return x; }; let x; }` captures the block's
+ * `x`. (#7624) A declaration with a `blockScopedSlots` record binds it; one
+ * without (`__module_init`) claims a slot here. Run AFTER
+ * `saveBlockScopedShadowsForNames` has hidden the outer entries.
  */
 export function preallocateBlockScopedSlots(
   ctx: CodegenContext,
   fctx: FunctionContext,
-  stmts: readonly ts.Statement[],
+  scope: ts.Block | ts.CaseBlock,
 ): void {
-  // (#5271 step 5) In a FUNCTION, a block that also hoists a function declaration
-  // as a DIRECT child only re-installs the function-entry pre-hoist slots (and
-  // TDZ flags) that hoisted function already pinned: fresh block slots would hand
-  // it a ref cell minted only at the DECLARATION (a null deref instead of the
-  // §13.3.1 ReferenceError). (#6651 V5) `__module_init` has no function-entry
-  // pre-hoist, so its blocks allocate here as usual — otherwise a script-scope
-  // block function captures nothing and reads its own `undefined` local. A TDZ
-  // flag box teed at a non-dominating call is null-guarded (`emitLocalTdzInit`).
-  if (fctx.name !== "__module_init" && stmts.some((stmt) => ts.isFunctionDeclaration(stmt))) {
-    for (const stmt of stmts) {
-      if (ts.isVariableStatement(stmt)) reinstallPreHoistedCapturedSlots(ctx, fctx, stmt);
-    }
-    return;
-  }
-  for (const stmt of stmts) {
-    if (!ts.isVariableStatement(stmt)) continue;
-    reinstallPreHoistedCapturedSlots(ctx, fctx, stmt);
-    walkStmtForLetConst(ctx, fctx, stmt);
+  bindBlockScopedRecords(ctx, fctx, scope);
+  for (const stmt of blockScopeStatements(scope)) {
+    if (ts.isVariableStatement(stmt)) walkStmtForLetConst(ctx, fctx, stmt, false);
   }
 }
 
 /**
- * (#5271 F1) Put back the slot the FUNCTION-ENTRY pre-hoist already claimed for
- * a block's own `let`/`const`, when a plain nested `function` captures it.
- *
- * `hoistFunctionDeclarations` runs at function entry and recurses into nested
- * `if`/`try`/block statements, PINNING each capture to `fctx.localMap.get(name)`
- * as it stands then — the slot `hoistLetConstWithTdz` claimed. Block entry then
- * hides that entry (`saveBlockScopedShadowsForNames`), and without this the
- * block-entry pre-allocation minted a SECOND slot and overwrote the
- * `preHoistedLetConstSlots` record, so the declaration wrote slot B while the
- * hoisted function kept reading slot A (null / 0 / a trap). On the base tree
- * `compileVariableStatement`'s #2814 Bug-C path realigned the declaration to A;
- * it is guarded by `!fctx.localMap.has(name)`, so the extra slot silenced it.
- *
- * The admission test is deliberately the SAME one that Bug-C path uses — a
- * capture by a plain (non-async, non-generator) nested function, and a
- * pre-hoist record for THIS declaration. A declaration the function-entry hoist
- * skipped (because an outer same-named binding had already claimed the name)
- * has no record and still gets its own block-fresh slot, which is what makes
- * `{ p = function(){ return x; }; let x; }` capture the block binding.
+ * Bind the `blockScopedSlots` records of `scope`'s own declarations. One that
+ * can be observed before it runs (`earlyObservedDeclarations`) gets its record
+ * here if it has none yet (a loop body's), and, when the scope runs repeatedly,
+ * its TDZ flag is reset: each entry is a fresh binding.
  */
-function reinstallPreHoistedCapturedSlots(
+function bindBlockScopedRecords(ctx: CodegenContext, fctx: FunctionContext, scope: ts.Block | ts.CaseBlock): void {
+  const early = earlyObservedDeclarations(scope);
+  const repeated = early.size > 0 && runsRepeatedly(scope);
+  for (const stmt of blockScopeStatements(scope)) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    for (const decl of stmt.declarationList.declarations) {
+      const record = early.has(decl) ? blockScopedSlotOf(ctx, fctx, decl) : fctx.blockScopedSlots?.get(decl);
+      if (record === undefined || !ts.isIdentifier(decl.name)) continue;
+      bindBlockScopedSlot(fctx, decl.name.text, record, repeated && early.has(decl));
+    }
+  }
+}
+
+/**
+ * (#7624) Compile `body` inside `block`'s lexical scope: hide the outer bindings
+ * of its names, bind its own declarations at entry, and drop them at exit, so
+ * nothing the block declares stays visible after it.
+ *
+ * A loop body's own declarations have a record only when something can observe
+ * them before they run (`blockScopedSlotOf`); the others keep the slot, and so
+ * the type, that their declaration allocates: the hoist's type cascade gives a
+ * closure initializer an externref slot, which a loop body must not pay for.
+ */
+export function compileInBlockScope(
   ctx: CodegenContext,
   fctx: FunctionContext,
-  stmt: ts.VariableStatement,
+  block: ts.Block,
+  loopBody: boolean,
+  body: () => void,
 ): void {
-  const records = fctx.preHoistedLetConstSlots;
-  if (records === undefined || records.size === 0) return;
-  const TDZ_FLAGS = ts.NodeFlags.Let | ts.NodeFlags.Const | ts.NodeFlags.Using | ts.NodeFlags.AwaitUsing;
-  if (!(stmt.declarationList.flags & TDZ_FLAGS)) return;
-  for (const decl of stmt.declarationList.declarations) {
-    if (!ts.isIdentifier(decl.name)) continue;
-    const record = records.get(decl);
-    if (record === undefined || record.valueSlot < fctx.params.length) continue;
-    const name = decl.name.text;
-    if (fctx.localMap.has(name)) continue;
-    let capturedByPlainFn = false;
-    let cpsCaptured = false;
-    for (const [capturerName, caps] of ctx.nestedFuncCaptures) {
-      if (!caps.some((c) => c.name === name)) continue;
-      if ((ctx.asyncFunctions?.has(capturerName) ?? false) || (ctx.generatorFunctions?.has(capturerName) ?? false)) {
-        cpsCaptured = true;
-        break;
-      }
-      capturedByPlainFn = true;
-    }
-    if (!capturedByPlainFn || cpsCaptured) continue;
-    // (#5356) The cell when the slot was capture-boxed at function top, else
-    // the raw slot — the declaration must write whichever the callee reads.
-    reinstallPreHoistedLetConstBinding(fctx, name, record);
-  }
+  const names = collectBlockScopedNames(block);
+  const saved = saveBlockScopedShadowsForNames(fctx, names);
+  if (loopBody) bindBlockScopedRecords(ctx, fctx, block);
+  else preallocateBlockScopedSlots(ctx, fctx, block);
+  body();
+  discardBlockScopedShadows(fctx, names, saved);
 }
 
 /**
@@ -13982,12 +13807,8 @@ function inferLetConstInitializerWasmType(
   return { kind: "ref_null", typeIdx: receiverType.typeIdx };
 }
 
-function walkStmtForLetConst(
-  ctx: CodegenContext,
-  fctx: FunctionContext,
-  stmt: ts.Statement,
-  reserved?: ReadonlySet<string>,
-): void {
+/** `nested`: `stmt` sits in a nested block, so its declarations get unbound slots recorded in `blockScopedSlots`. */
+function walkStmtForLetConst(ctx: CodegenContext, fctx: FunctionContext, stmt: ts.Statement, nested: boolean): void {
   if (ts.isVariableStatement(stmt)) {
     const list = stmt.declarationList;
     // Hoist `let`/`const`/`using` (not var — var is already hoisted).
@@ -14021,7 +13842,7 @@ function walkStmtForLetConst(
       }
       if (ts.isIdentifier(decl.name)) {
         const name = decl.name.text;
-        if (fctx.localMap.has(name) || reserved?.has(name)) continue;
+        if (nested ? fctx.blockScopedSlots?.has(decl) : fctx.localMap.has(name)) continue;
         // #2641: do NOT skip names that collide with a module global. A
         // function-body let/const that shadows a same-named module variable
         // MUST get its own Wasm local (proper lexical shadowing). Previously
@@ -14194,22 +14015,18 @@ function walkStmtForLetConst(
         if (wasmType.kind === "externref") {
           wasmType = resolveFnctorTypedBindingType(ctx, decl) ?? wasmType;
         }
-        const valueSlot = allocLocal(fctx, name, wasmType);
-        // (#2814) Record the pre-hoisted slot for THIS declaration so
-        // compileVariableStatement can reuse it when saveBlockScopedShadows later
-        // deletes the block-let's own slot (the duplicate-local desync — Bug C).
-        // Recorded only here, i.e. only for names the pre-pass actually allocated
-        // (absent from localMap ⇒ no outer/param/var shadow). Genuine shadows are
-        // skipped above (the `localMap.has(name)` continue) and never recorded.
-        if (!fctx.preHoistedLetConstSlots) fctx.preHoistedLetConstSlots = new Map();
-        const preHoistRecord: { valueSlot: number; flagSlot?: number } = { valueSlot };
-        fctx.preHoistedLetConstSlots.set(decl, preHoistRecord);
-        // Only add TDZ flag if static analysis can't prove all accesses are safe
-        if (needsTdzFlag(ctx, decl)) {
-          if (!fctx.tdzFlagLocals) fctx.tdzFlagLocals = new Map();
-          const flagIdx = allocLocal(fctx, `__tdz_${name}`, { kind: "i32" });
-          fctx.tdzFlagLocals.set(name, flagIdx);
-          preHoistRecord.flagSlot = flagIdx;
+        const alloc = nested ? allocUnboundLocal : allocLocal;
+        const valueSlot = alloc(fctx, name, wasmType);
+        if (nested) {
+          const record: BlockScopedSlot = { valueSlot };
+          if (fctx.localMap.has(name) || visibleVariableDeclaration(lexicalScopeOf(stmt), name)) record.shadows = true;
+          // Only add TDZ flag if static analysis can't prove all accesses are safe
+          if (needsTdzFlag(ctx, decl)) {
+            record.flagSlot = alloc(fctx, blockScopedLocalName("__tdz_", name, record), { kind: "i32" });
+          }
+          recordBlockScopedSlot(fctx, decl, record);
+        } else if (needsTdzFlag(ctx, decl)) {
+          (fctx.tdzFlagLocals ??= new Map()).set(name, alloc(fctx, `__tdz_${name}`, { kind: "i32" }));
         }
       }
       if (ts.isObjectBindingPattern(decl.name) || ts.isArrayBindingPattern(decl.name)) {
@@ -14226,36 +14043,45 @@ function walkStmtForLetConst(
   }
   // Recurse into block-like structures (but NOT into nested functions)
   if (ts.isBlock(stmt)) {
-    for (const s of stmt.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+    for (const s of stmt.statements) walkStmtForLetConst(ctx, fctx, s, true);
     return;
   }
   if (ts.isIfStatement(stmt)) {
-    walkStmtForLetConst(ctx, fctx, stmt.thenStatement, reserved);
-    if (stmt.elseStatement) walkStmtForLetConst(ctx, fctx, stmt.elseStatement, reserved);
+    walkStmtForLetConst(ctx, fctx, stmt.thenStatement, true);
+    if (stmt.elseStatement) walkStmtForLetConst(ctx, fctx, stmt.elseStatement, true);
     return;
   }
-  if (ts.isForStatement(stmt)) {
+  if (ts.isIterationStatement(stmt, false)) {
     // Do NOT pre-allocate for-loop let/const initializer variables here.
     // compileForStatement handles their allocation with correct types (e.g. i32
     // for integer loop counters). Pre-allocating here would create duplicate
     // locals: one f64 from the pre-pass, one i32 from codegen — see #954.
-    // The loop body may still declare let/const variables, so recurse into it.
-    walkStmtForLetConst(ctx, fctx, stmt.statement, reserved);
+    // (#7624) The body's own declarations are claimed lazily, only when a
+    // hoisted function captures one (`blockScopedSlotOf`); its nested blocks
+    // are walked as usual.
+    const body = stmt.statement;
+    for (const s of ts.isBlock(body) ? body.statements : [body]) {
+      if (!ts.isVariableStatement(s)) walkStmtForLetConst(ctx, fctx, s, true);
+    }
+    return;
+  }
+  if (ts.isLabeledStatement(stmt)) {
+    walkStmtForLetConst(ctx, fctx, stmt.statement, true);
     return;
   }
   if (ts.isTryStatement(stmt)) {
-    for (const s of stmt.tryBlock.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+    for (const s of stmt.tryBlock.statements) walkStmtForLetConst(ctx, fctx, s, true);
     if (stmt.catchClause) {
-      for (const s of stmt.catchClause.block.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+      for (const s of stmt.catchClause.block.statements) walkStmtForLetConst(ctx, fctx, s, true);
     }
     if (stmt.finallyBlock) {
-      for (const s of stmt.finallyBlock.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+      for (const s of stmt.finallyBlock.statements) walkStmtForLetConst(ctx, fctx, s, true);
     }
     return;
   }
   if (ts.isSwitchStatement(stmt)) {
     for (const clause of stmt.caseBlock.clauses) {
-      for (const s of clause.statements) walkStmtForLetConst(ctx, fctx, s, reserved);
+      for (const s of clause.statements) walkStmtForLetConst(ctx, fctx, s, true);
     }
   }
 }
@@ -14413,13 +14239,7 @@ export { reportError } from "./context/errors.js";
 export { allocLocal, allocTempLocal, getLocalType, releaseTempLocal } from "./context/locals.js";
 export { attachSourcePos, getSourcePos } from "./context/source-pos.js";
 // (#7106 propertyHelper) the IR's dynamic delete wrappers (ir/integration.ts).
-export {
-  ensureIrDynamicDeleteHelper,
-  IR_DYN_DELETE_SLOPPY_HELPER,
-  IR_DYN_DELETE_STRICT_HELPER,
-  irDeleteSiteIsStrict,
-  irDynamicDeleteHelperName,
-} from "./ir-dynamic-delete.js";
+export { ensureIrDynamicDeleteHelper, irDeleteSiteIsStrict } from "./ir-dynamic-delete.js";
 // (#7106) the IR's generic dynamic instanceof wrapper (ir/integration.ts).
 export {
   ensureIrDynamicInstanceOfHelper,

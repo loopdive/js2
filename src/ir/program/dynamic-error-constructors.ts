@@ -16,13 +16,12 @@
  * Premise re-proof. C2's `instanceof` and P1's `isPrototypeOf` answer `false` for a function's chain because it holds
  * only realm objects no program obtains. With the Error family held, `%Error%` is a value and a NativeError
  * constructor's [[Prototype]] (§20.5.6.2): so where a value may be an error, a function's chain answers `false` unless
- * the prototype sought is `%Error%`, which is the run-time abort ({@link functionChainAnswer}); `%Error%` is the one
+ * the prototype sought is `%Error%`, which is the run-time abort (`functionChainAnswer`, `dynamic-function-operations.ts`); `%Error%` is the one
  * value on a function's chain a program can hold (`F.prototype = Error; TypeError instanceof F`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { ERROR_ID, type RealmConstructor } from "./builtin-prototype-keys.js";
-import type { IrType } from "../core/types.js";
-import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
+import type { RealmConstructor } from "./builtin-prototype-keys.js";
+import { CARRIER, carried } from "./dynamic-value-chains.js";
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 
@@ -55,28 +54,5 @@ export function dynamicErrorConstruction(
   return [
     ...b.anyKind(instr, ["undefined"], message, isUndefined),
     b.branch(isUndefined, none, converted, instr.result!, CARRIER),
-  ];
-}
-
-/**
- * The answer of a walk over a function's [[Prototype]] chain for `prototype` (OrdinaryHasInstance's step 6,
- * isPrototypeOf's step 3): `no` (false), but where `errors` and `prototype` is `%Error%` the run-time abort, which ends
- * the program before the arm's own (unread) answer (module doc).
- */
-export function functionChainAnswer(
-  b: ChainBuilders,
-  instr: IrInstr,
-  errors: boolean,
-  prototype: IrValueId,
-  no: (r: IrValueId) => IrInstr[],
-  r: IrValueId,
-  resultType: IrType,
-): IrInstr[] {
-  if (!errors) return no(r);
-  const [error, same] = [b.fresh(), b.fresh()];
-  return [
-    ...b.realmIntrinsic(ERROR_ID, error),
-    b.intrinsic(instr, "js.value.strict_eq", [prototype, error], same),
-    b.branch(same, (s) => [...b.abort(instr, b.fresh()), ...no(s)], no, r, resultType),
   ];
 }

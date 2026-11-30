@@ -13,6 +13,8 @@
 #      issue-id gates against main and open PRs, and the root test files the
 #      push adds or modifies, each alone. The merge queue is the only CI gate.
 #
+#   4. (#7559, advisory, never blocks) the open PRs that change the same files.
+#
 # This hook never commits. It used to auto-commit a benchmark refresh when a
 # `v*` tag was pushed and a conformance-number sync, both with the hook-bypass
 # flag (#6799) — and a commit made inside pre-push is not even part of the push
@@ -412,34 +414,22 @@ if [ -d plan/issues ]; then
 fi
 
 # (6c) the root test files this branch adds or modifies, each alone, via the
-# same selector the merge queue's `quality` job uses (stops at the first
-# failure). Bounded at 20 minutes: running out of time FAILS the push, it is
-# never a skip. Without a bounding tool (`timeout`, or `gtimeout` from GNU
-# coreutils on macOS) the push is refused rather than run unbounded.
+# same selector the merge queue's `quality` job uses. The selector owns the
+# time bound (it knows how many files run) and refuses to run unbounded;
+# running out of time FAILS the push, it is never a skip.
 echo "Pre-push: changed root test files ..."
-bound=""
-for tool in timeout gtimeout; do
-  if command -v "$tool" > /dev/null 2>&1; then
-    bound="$tool"
-    break
-  fi
-done
-if [ -z "$bound" ]; then
-  echo "PRE-PUSH BLOCKED: no \`timeout\` or \`gtimeout\` on PATH to bound the changed root tests."
-  echo "Install GNU coreutils (macOS: brew install coreutils) and push again."
-  exit 1
-fi
-"$bound" 1200 pnpm run -s test:changed-root
-roots_rc=$?
-if [ "$roots_rc" -eq 124 ]; then
+if ! pnpm run -s test:changed-root; then
   echo ""
-  echo "PRE-PUSH BLOCKED: changed root tests did not finish within 20 minutes."
-  echo "That is a failure, not a skip: the merge queue runs the same files."
-  exit 1
-fi
-if [ "$roots_rc" -ne 0 ]; then
-  echo ""
-  echo "PRE-PUSH BLOCKED: a changed root test file failed (see above)."
+  echo "PRE-PUSH BLOCKED: the changed root test files did not all pass in time (see above)."
   exit 1
 fi
 echo "Pre-push: changed root test files OK."
+
+# (6d) ADVISORY (#7559): the open PRs that change the same files as this
+# branch — whichever lands second gets the conflict. Settle it with that lane on
+# the coordination PR #7526. Never fails the push: the file lists are cached by
+# PR head, so a warm run fetches only the PR list and the PRs whose head moved,
+# and a cold one is cut off at 8 s
+# (it then says NOT CHECKED and finishes warming the cache next time).
+echo "Pre-push: open PRs changing this branch's files (advisory) ..."
+node scripts/pr-file-overlap.mjs --branch --timeout 8 --max-lines 10 || true

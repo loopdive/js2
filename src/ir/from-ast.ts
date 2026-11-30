@@ -49,7 +49,6 @@ import { abortBody, owningRefusals } from "./abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./select-expression-structure.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { constBindingNumber, isStaticArrayIndex, staticElementKey } from "../shared/array-index-key.js";
-import { IR_STRING_COMPARE_FN } from "./runtime-symbols.js";
 import {
   staticStringMethodArgument,
   staticStringNumber,
@@ -62,16 +61,27 @@ import {
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN, IR_ASYNC_NUMBER_TO_STRING_FN } from "./async-semantic-runtime.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
-import { isCommaExpression, isLexicalBindingWrite, skipOuterExpressions } from "../shared/binding-writes.js";
+import {
+  isCommaExpression,
+  isLexicalBindingWrite,
+  skipOuterExpressions,
+  stripParens as peelParensExpr,
+} from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
+import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
+import type { FunctionDeclarationUnit } from "./function-declaration-values.js";
 import { isLogicalAssignmentFunctionTarget } from "./logical-assignment-name-targets.js";
 import {
   additiveOperandsProvable,
   binaryOperandsAdmissible,
+  disjointPrimitiveEquality,
   numericReaderOperandsBoxed,
   booleanReadAsNumber,
+  compoundRhsReadsToNumber,
+  laneReadsToNumber,
   compoundWriteAdmissible,
   incrementSlotAdmissible,
+  isBigIntUnsafeDynamicOperator,
   isEqualityOperator,
   isNumberBinaryOperator,
   isNumberCompoundAssignOperator,
@@ -82,6 +92,7 @@ import {
   isUndefinedCompareOperand,
   isGlobalUndefinedIdentifier,
   nullComparedOperand,
+  planNullishEquality,
   nullComparisonFolds,
   undefinedCompareOperandAdmissible,
   nullishLeftAdmissible,
@@ -112,15 +123,16 @@ import {
   resolveOrdinaryObjectClosureSignature,
 } from "./ordinary-object-closure-signatures.js";
 import { isDirectObjectCreateNullCall } from "../frontend/builtins/prepare-object-create.js";
-import { constantMemberRead, lowerRealmConversionCall, tryLowerRealmStaticCall } from "./realm-static-call.js";
-
+import {
+  constantMemberRead,
+  lowerRealmConversionCall,
+  objectTagCallReceiver,
+  realmToNumber,
+  tryLowerRealmStaticCall,
+} from "./realm-static-call.js";
 import { TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
 import {
   IR_DYN_ADD_FN,
-  IR_DYN_GE_FN,
-  IR_DYN_GT_FN,
-  IR_DYN_LE_FN,
-  IR_DYN_LT_FN,
   IR_DYN_METHOD_CALL_0_FN,
   IR_DYN_CALL_VALUE_FN,
   IR_DYN_CALL_BOX_FN,
@@ -130,6 +142,13 @@ import {
 } from "../codegen/dyn-ops.js";
 import { irDynamicMethodCallHelperName, irDynamicMethodCallNeedsWrapper } from "./dynamic-method-call-names.js";
 import { isUnderscoreStripReplace } from "./dynamic-string-parser-shape.js";
+import {
+  carrierOperand,
+  comparisonTakesCarrier,
+  emitStringRelational,
+  relOperandToF64,
+  tryLowerDynamicRelational,
+} from "./dynamic-comparison-lowering.js";
 import {
   type PrototypeBorrowCall,
   irArrayPrototypeBorrowHelperName,
@@ -174,6 +193,12 @@ import {
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
 import { IrFunctionBuilder } from "./builder.js";
+import {
+  denseArrayReductionPlan,
+  denseFillPlanForLiteral,
+  denseFillPlanForLoop,
+  isNestedBitwiseResult,
+} from "./dense-array-plans.js";
 import type { IrSiteId } from "./core/nodes.js";
 import type { IrSourceId } from "../shared/contracts/ir-identity.js";
 import type {
@@ -185,10 +210,11 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./remainder-fast-path.js";
-import { lowerModuleInitStatements } from "./module-init-chunk-lowering.js";
+import { lowerModuleInitStatements, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { someReturnedValue } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
-import type { FunctionDeclarationValue } from "./function-declaration-values.js";
+import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { annexBApplies, blockFunctionScope, hoistedBodyNames, sharesCell } from "./function-hoisting.js";
 import * as annexB from "./annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -206,9 +232,10 @@ import { irBool, irTypeIsBoolean } from "./boolean-brand.js";
 import { carrierStringFamily, lowerConcatOperand, lowerPrimitiveToString } from "./primitive-to-string.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./ambient-typeof.js";
 import {
-  collectOuterWrites,
-  collectTransitiveClosureCaptures,
+  analyseClosureCaptures,
   isCapturedByOrdinaryDescriptor,
+  type CaptureSource,
+  type NestedCapture,
 } from "./closure-captures.js";
 import { planArrayLiteralSpread } from "./array-spread-shape.js";
 import { objectLiteralDataPropertyName, phase1PropertyName } from "../shared/property-key-fold.js";
@@ -270,7 +297,7 @@ import {
   tryLowerVecPush,
 } from "./array-element-lowering.js";
 import { lowerVecSearchOrJoinCall } from "./array-methods/vec-search-join.js";
-import { F64_UNDEFINED_BITS } from "./f64-undefined-marker.js";
+import { emitF64ToNumber, emitUndefinedStringOr, F64_UNDEFINED_BITS } from "./f64-undefined-marker.js";
 import {
   lowerStaticPredicateCall,
   staticPredicatePlan,
@@ -324,6 +351,8 @@ import {
 import { collectLatticeParamFacts, latticeAdditiveFact, type LatticeParamFacts } from "./lattice-param-facts.js";
 import { tryEmitUnrolledReduction } from "./reduction-unroll.js";
 import { demoteToLegacy, IrInvariantError, IrUnsupportedError, refuseUnselected } from "./outcomes.js";
+import type { IrUnsupportedCode } from "./outcomes.js";
+import { refuseBigIntDynamicOperand } from "./bigint-operand-refusal.js"; // (#7525)
 import {
   boxWrapper,
   emitToPrimitive,
@@ -335,7 +364,8 @@ import {
   type WrapperAmbience,
   type WrapperConstruction,
 } from "./wrapper-construction.js";
-import { collectPatternBindingNames, resolvesToSourceBinding } from "./analysis/ast-scope.js";
+import { collectPatternBindingNames, ownArgumentsObjectUse, resolvesToSourceBinding } from "./analysis/ast-scope.js";
+import { argumentsLengthRead, refuseArgumentsObjectUse } from "./arguments-object.js";
 import {
   isPatternDeclaration,
   planElementReads,
@@ -349,17 +379,17 @@ import { literalLeafSource, patternLeafReadsElement, planLiteralPattern } from "
 import {
   isInLoopOfOwnFunction,
   isModuleInitVarList,
+  isVarDeclarationList,
   moduleInitContainsNestedVar,
+  type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
-import { emitLogicalSelect } from "./logical-select.js";
+import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
 import {
   mixedPrimitiveConditionalArms,
   type MixedPrimitiveConditionalArms as MixedPrimitiveConditionalProof,
   effectiveIrParamTypeNode,
-  functionBodyReferencesArguments,
-  directCallPublishesArgc,
   effectiveIrReturnTypeNode,
   expressionStatementMutatesAtTopLevel,
   irClosureSignatureFromFunctionTypeNode,
@@ -407,7 +437,6 @@ import {
   exactClosureLiftedName,
   tryLowerPromiseDelayCall,
   tryLowerPromiseDelayConstruction,
-  validateExactCapturePlan,
   type ExactClosureLoweringOptions,
   type IrPromiseDelayLoweringHost,
   type IrPromiseDelayLoweringPlans,
@@ -450,9 +479,12 @@ import {
   irVecNewSizedSymbol,
 } from "./vector-runtime.js";
 import { readEnv } from "../env.js";
-import type { GlobalBindingResolver } from "./builtin-global-binding.js";
+import type { UnresolvedGlobalReads } from "./builtin-global-binding.js";
 import { absentGlobalTypeof, classifyIdentifierRead, unboundIdentifierDetail } from "./identifier-read.js";
-import { numericCaseTestValue, stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
+import { numericCaseTestValue } from "./switch-case-tests.js";
+import { switchDiscriminant } from "./switch-dispatch.js";
+import { directCallArityPlan } from "./direct-call-arity.js";
+import { bindEntryThis, lowerThis } from "./this-binding.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -530,6 +562,15 @@ function unsupportedVoidCallExpression(detail: string): never {
 }
 
 /**
+ * (#7354 L0b) A source call with no result used as a value: on the Prepared lane a body that completes normally yields
+ * `undefined` (§10.2.1.4), the carrier's; elsewhere the shape refuses with `detail`.
+ */
+function voidCallValue(detail: string, cx: LowerCtx): IrValueId {
+  if (!functionObjects.onPreparedDynamicLane(cx.resolver)) unsupportedVoidCallExpression(detail);
+  return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+}
+
+/**
  * Slice 10 (#1169i) — the from-ast view of one extern-class entry. Mirrors
  * `ExternClassInfo` from `src/codegen/context/types.ts` but limits the
  * surface to what the from-ast layer needs to validate `new ExternClass(...)`,
@@ -591,15 +632,20 @@ export type CodeStrictness = (code: ts.FunctionLikeDeclaration | ts.SourceFile) 
   readonly ambientThisStrict?: boolean;
 };
 
-export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, GlobalBindingResolver {
-  /** (#7106) Reserve one `<module-init>` chunk function's Wasm name in the module's name space. */
-  moduleInitChunkName?(preferred: string): string;
+export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleInitResolver, UnresolvedGlobalReads {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
   sourceClosureCallableParameter?(node: ts.FunctionTypeNode): boolean;
   /** (#7106 A2c) The runtime-eval function a certified global eval calls; absent: no provider (#7363, Prepared). */
   globalEvalTarget?(call: ts.CallExpression): IrFuncRef | null;
+  /**
+   * (#7363 A2) The module-init of the called script that holds this direct eval's literal text
+   * (`literal-dynamic-code.ts`): `null` when the text runs nothing; undefined when the call has no such script.
+   */
+  literalEvalCalledInit?(call: ts.CallExpression): IrFuncRef | null | undefined;
+  /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
+  literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): FunctionDeclarationUnit | undefined;
   /** Exact pre-scanned sparse constructor sites. */
   isHoleyArrayConstructor?(expr: ts.NewExpression): boolean;
   /** Exact direct filter consumers of those sparse constructors. */
@@ -675,7 +721,12 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, GlobalB
    * claim and the lowering read one capability (`number-to-string` for a `+`).
    */
   supportsBackendCapability?(
-    capability: "number-to-string" | RegExpBuildCapability | IrAmbientGlobalFunctionCapability | ObjectStaticCapability,
+    capability:
+      | "number-to-string"
+      | "native-dynamic-to-number"
+      | RegExpBuildCapability
+      | IrAmbientGlobalFunctionCapability
+      | ObjectStaticCapability,
   ): boolean;
   /**
    * (#7253) The host-free provider legacy calls for a direct ambient
@@ -735,16 +786,26 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, GlobalB
     readonly argumentRep: "i32" | "f64";
   } | null;
   /**
-   * #2952 slice 5 — mode-selected runtime symbols for dynamic for-in.
-   * Both plans share the same externref/i32 ABI and preserve the #2964
-   * snapshot ordering plus per-visit liveness semantics.
+   * #2952 slice 5 — mode-selected callables for dynamic for-in: the key
+   * snapshot of a receiver, its length and element, and per-visit liveness.
+   * Every plan shares one externref/i32 ABI and preserves the #2964 snapshot
+   * ordering. The ordinary pipeline binds runtime symbols; (#7377) the
+   * Prepared producer binds the realm's `js.object.*` contracts.
    */
   dynamicForInPlan?(): {
-    readonly keys: string;
-    readonly len: string;
-    readonly get: string;
-    readonly has: string;
+    readonly keys: IrFuncRef;
+    readonly len: IrFuncRef;
+    readonly get: IrFuncRef;
+    readonly has: IrFuncRef;
   } | null;
+  /** (#7609) The `this` expression reads the realm's global object (`this-binding.ts`). */
+  globalObjectThis?(expr: ts.Expression): boolean;
+  /**
+   * (#7377) The script-var model of a module-init unit (`ScriptVarModel`): which `var` lists declare script vars
+   * the unit writes in place. Every resolver that lowers a module-init unit names its pipeline's model; without
+   * one the unit refuses by name (`moduleInitScriptVarModel`).
+   */
+  scriptVarModel?(): ScriptVarModel;
   resolveVec?(valType: ValType): IrVecLowering | null;
   /**
    * #1804 — register-or-recover the vec struct for an element ValType so
@@ -930,8 +991,6 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, GlobalB
    * module declarations return undefined.
    */
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
-  /** (#7354 F1b) The function declarations a script's module-init makes as values (`function-declaration-values.ts`). */
-  moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
   /**
@@ -946,6 +1005,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, GlobalB
   isNativeRegExpReceiver?(receiver: ts.Expression): boolean;
   /** (#7364) The selector's `nativeRegExpCompiles`, asked again where a static construction is built. */
   nativeRegExpCompiles?(pattern: string, flags: string): boolean;
+  /** (#7525) The selector's `isBigIntOperand`, asked again where a dynamic numeric operator is built. */
+  isBigIntOperand?(expr: ts.Expression): boolean;
   nativeRegExpMethodPlan?(
     receiver: ts.Expression,
     method: RegExpCarrierMethod,
@@ -1020,6 +1081,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, GlobalB
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   /** (#7354 F1b) Closures are function values with properties (`function-object-lowering.ts`). */
   createsFunctionObjects?(): boolean;
+  isPristineBuiltinGlobal?(identifier: ts.Identifier): boolean; // (#7354 O1) `builtin-global-binding.ts`
+  foldsBuiltinMember?(identifier: ts.Identifier): boolean; // (#7350) `builtin-global-binding.ts`, `X.k` folds
   /** (#7354 C2) A function expression's code strictness, and the strictness it binds its own `this` with, if any. */
   readonly closureCodeStrictness?: CodeStrictness;
   /** (#7354 C2) Some closure binds its own `this`: every call of a closure value is the dispatcher's. */
@@ -1047,10 +1110,17 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, GlobalB
   ambientNamespaceConstant?(expr: ts.PropertyAccessExpression): number | undefined;
   /**
    * (#7106 propertyHelper) The runtime wrapper a dynamic `delete` at `site`
-   * calls (strict / sloppy, decided like legacy's `compileDeleteExpression`),
-   * or undefined where the dynamic carrier is not an externref.
+   * calls (strict / sloppy, decided like legacy's `compileDeleteExpression`;
+   * (#7471) on the Prepared path by its code strictness), or undefined where
+   * the dynamic carrier is not an externref.
    */
   dynamicDeleteSymbol?(site: ts.DeleteExpression): string | undefined;
+  /**
+   * (#7471) The delete boxes a raw externref receiver (a Prepared function-local object) onto the carrier, as a read
+   * and a write do. Only the Prepared native lane answers, so the ordinary pipeline's delete keeps the dynamic
+   * receivers its selector admits (PRV-7471 B3).
+   */
+  dynamicDeleteBoxesExternref?(): boolean;
   /**
    * (#7106) Does legacy route this `<value> instanceof <parameter>` through its
    * generic runtime operator? The same question the selector asked.
@@ -1934,6 +2004,7 @@ export function lowerFunctionAstToIr(
     scope.set("this", { kind: "local", value: constructorInitSelf, type: selfType });
   }
   if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
+  refuseArgumentsObjectUse(fn, options.unselected, name);
 
   builder.openBlock();
 
@@ -1986,7 +2057,7 @@ export function lowerFunctionAstToIr(
   const cx: LowerCtx = {
     ...sourceScope,
     builder,
-    ...(ts.isFunctionDeclaration(fn) && !options.moduleInitUnit && functionBodyReferencesArguments(fn.body)
+    ...(ts.isFunctionDeclaration(fn) && !options.moduleInitUnit && ownArgumentsObjectUse(fn) !== "none"
       ? { argumentsLength: {} }
       : {}),
     booleanReturnBuilder: options.booleanReturnBoundary === fn ? builder : undefined,
@@ -2055,7 +2126,7 @@ export function lowerFunctionAstToIr(
     if (returnType !== null) {
       demoteToLegacy("module-init-legacy-coupling", `ir/from-ast: module-init unit must be void (${name})`);
     }
-    if (moduleInitContainsNestedVar(stmts)) {
+    if (moduleInitContainsNestedVar(stmts, moduleInitScriptVarModel(cx))) {
       demoteToLegacy(
         "module-init-legacy-coupling",
         `ir/from-ast: module-init unit contains a nested var declaration (${name})`,
@@ -2076,8 +2147,7 @@ export function lowerFunctionAstToIr(
     return { main: builder.finish(), lifted, liftedUnitProvenance, ...sourceMapResult(cx) };
   }
 
-  // (#7106 S1e) `arguments.length` is read at ENTRY, before any nested call
-  // can clobber the call site's published count — exactly legacy's prologue.
+  // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
   if (cx.argumentsLength) cx.argumentsLength.value = builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry.
   if (options.ambientThisStrict !== undefined && ts.isFunctionDeclaration(fn) && !options.moduleInitUnit) {
@@ -2156,172 +2226,6 @@ function thenArmTerminates(stmt: ts.Statement): boolean {
   return false;
 }
 
-interface DenseArrayReductionPlan {
-  readonly accumulatorDeclaration: ts.VariableStatement;
-  readonly fillLoop: ts.ForStatement;
-  readonly fillValue: ts.Expression;
-  readonly accumulatorName: string;
-  readonly returnStatement: ts.ReturnStatement;
-}
-
-function referencesIdentifier(expr: ts.Expression, name: string): boolean {
-  let found = false;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (ts.isIdentifier(node) && node.text === name) {
-      found = true;
-      return;
-    }
-    forEachChild(node, visit);
-  };
-  visit(expr);
-  return found;
-}
-
-/**
- * Eliminate a local dense array that is filled and then consumed exactly once
- * by an i32 sum reduction. The array never escapes and both loops are pure, so
- * accumulating the generated value in the fill loop preserves iteration order
- * while avoiding a large, immediately-dead WasmGC allocation.
- */
-function denseArrayReductionPlan(stmts: readonly ts.Statement[]): DenseArrayReductionPlan | null {
-  if (stmts.length !== 5) return null;
-  const [arrayStatement, fillStatement, accumulatorStatement, reductionStatement, returnStatement] = stmts;
-  if (
-    !arrayStatement ||
-    !fillStatement ||
-    !accumulatorStatement ||
-    !reductionStatement ||
-    !returnStatement ||
-    !ts.isVariableStatement(arrayStatement) ||
-    !ts.isForStatement(fillStatement) ||
-    !ts.isVariableStatement(accumulatorStatement) ||
-    !ts.isForStatement(reductionStatement) ||
-    !ts.isReturnStatement(returnStatement)
-  ) {
-    return null;
-  }
-
-  const arrayDeclaration = arrayStatement.declarationList.declarations[0];
-  if (
-    arrayStatement.declarationList.declarations.length !== 1 ||
-    !arrayDeclaration ||
-    !arrayDeclaration.initializer ||
-    !ts.isArrayLiteralExpression(arrayDeclaration.initializer)
-  ) {
-    return null;
-  }
-  const fillPlan = denseFillPlanForLiteral(arrayDeclaration.initializer);
-  if (!fillPlan || fillPlan.loop !== fillStatement) return null;
-  const fillBody = ts.isBlock(fillStatement.statement)
-    ? fillStatement.statement.statements[0]
-    : fillStatement.statement;
-  if (!fillBody || !ts.isExpressionStatement(fillBody) || !ts.isBinaryExpression(fillBody.expression)) return null;
-  const fillValue = fillBody.expression.right;
-  if (!isNestedBitwiseResult(fillValue)) return null;
-
-  const accumulatorDeclaration = accumulatorStatement.declarationList.declarations[0];
-  if (
-    accumulatorStatement.declarationList.declarations.length !== 1 ||
-    !accumulatorDeclaration ||
-    !ts.isIdentifier(accumulatorDeclaration.name) ||
-    !accumulatorDeclaration.initializer ||
-    !ts.isNumericLiteral(accumulatorDeclaration.initializer) ||
-    Number(accumulatorDeclaration.initializer.text) !== 0
-  ) {
-    return null;
-  }
-  const accumulatorName = accumulatorDeclaration.name.text;
-  if (referencesIdentifier(fillValue, accumulatorName)) return null;
-
-  const reductionInit = reductionStatement.initializer;
-  if (
-    !reductionInit ||
-    !ts.isVariableDeclarationList(reductionInit) ||
-    reductionInit.declarations.length !== 1 ||
-    !reductionInit.declarations[0]?.initializer ||
-    !ts.isIdentifier(reductionInit.declarations[0].name) ||
-    !ts.isNumericLiteral(reductionInit.declarations[0].initializer) ||
-    Number(reductionInit.declarations[0].initializer.text) !== 0
-  ) {
-    return null;
-  }
-  const reductionIndex = reductionInit.declarations[0].name.text;
-  const reductionCondition = reductionStatement.condition;
-  const reductionIncrement = reductionStatement.incrementor;
-  if (
-    !reductionCondition ||
-    !ts.isBinaryExpression(reductionCondition) ||
-    reductionCondition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
-    !ts.isIdentifier(reductionCondition.left) ||
-    reductionCondition.left.text !== reductionIndex ||
-    !ts.isPropertyAccessExpression(reductionCondition.right) ||
-    !ts.isIdentifier(reductionCondition.right.expression) ||
-    reductionCondition.right.expression.text !== fillPlan.arrayName ||
-    reductionCondition.right.name.text !== "length" ||
-    !reductionIncrement ||
-    (!ts.isPrefixUnaryExpression(reductionIncrement) && !ts.isPostfixUnaryExpression(reductionIncrement)) ||
-    reductionIncrement.operator !== ts.SyntaxKind.PlusPlusToken ||
-    !ts.isIdentifier(reductionIncrement.operand) ||
-    reductionIncrement.operand.text !== reductionIndex
-  ) {
-    return null;
-  }
-
-  const reductionBody = ts.isBlock(reductionStatement.statement)
-    ? reductionStatement.statement.statements[0]
-    : reductionStatement.statement;
-  if (!reductionBody || !ts.isExpressionStatement(reductionBody) || !ts.isBinaryExpression(reductionBody.expression)) {
-    return null;
-  }
-  const assignment = reductionBody.expression;
-  const reduced = peelExpr(assignment.right);
-  if (
-    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !ts.isIdentifier(assignment.left) ||
-    assignment.left.text !== accumulatorName ||
-    !ts.isBinaryExpression(reduced) ||
-    reduced.operatorToken.kind !== ts.SyntaxKind.BarToken ||
-    i32LiteralValue(reduced.right) !== 0
-  ) {
-    return null;
-  }
-  const addition = peelExpr(reduced.left);
-  if (
-    !ts.isBinaryExpression(addition) ||
-    addition.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
-    !ts.isIdentifier(addition.left) ||
-    addition.left.text !== accumulatorName ||
-    !ts.isElementAccessExpression(addition.right) ||
-    !ts.isIdentifier(addition.right.expression) ||
-    addition.right.expression.text !== fillPlan.arrayName ||
-    !ts.isIdentifier(addition.right.argumentExpression) ||
-    addition.right.argumentExpression.text !== reductionIndex
-  ) {
-    return null;
-  }
-
-  const returned = returnStatement.expression ? peelExpr(returnStatement.expression) : null;
-  const returnIsAccumulator =
-    returned !== null &&
-    (ts.isIdentifier(returned)
-      ? returned.text === accumulatorName
-      : ts.isBinaryExpression(returned) &&
-        returned.operatorToken.kind === ts.SyntaxKind.BarToken &&
-        ts.isIdentifier(returned.left) &&
-        returned.left.text === accumulatorName &&
-        i32LiteralValue(returned.right) === 0);
-  if (!returnIsAccumulator) return null;
-
-  return {
-    accumulatorDeclaration: accumulatorStatement,
-    fillLoop: fillStatement,
-    fillValue,
-    accumulatorName,
-    returnStatement,
-  };
-}
-
 /**
  * The terminator after a tail `switch` / loop / `try`: control that falls out
  * of the construct reaches the function's implicit return. Void → the empty
@@ -2346,7 +2250,22 @@ function terminateTailFallOut(cx: LowerCtx): void {
   cx.builder.terminate({ kind: "unreachable" });
 }
 
-function lowerStatementList(stmts: readonly ts.Statement[], cx: LowerCtx): void {
+function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  // (#7354 L0b) An EmptyStatement completes empty (§14.4); on the Prepared lane it neither lowers nor is the tail.
+  // (L0c) A function body binds its hoisted names and declarations before its statements run (§10.2.11).
+  const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
+  const body = statements[0]?.parent;
+  const hoisted =
+    lane && body !== undefined && body === enclosingFunctionBody(body)
+      ? hoistFunctionBody(body as ts.Block, cx)
+      : new Set<ts.Statement>();
+  lowerStatementSequence(
+    lane ? statements.filter((statement) => !ts.isEmptyStatement(statement) && !hoisted.has(statement)) : statements,
+    cx,
+  );
+}
+
+function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): void {
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
@@ -2392,6 +2311,147 @@ function lowerStatementList(stmts: readonly ts.Statement[], cx: LowerCtx): void 
 }
 
 /**
+ * (#7354 L0c) A function body's entry on the Prepared lane: each name it binds at entry (`hoistedBodyNames`) and each
+ * top-level declaration with the all-dynamic contract holds the carrier's `undefined`, in a cell where a function
+ * captures it (so it reads a sibling, itself or a `var` at call time) or else a slot, and a captured parameter moves
+ * into a cell (`sharesCell`); then the declarations get their values in source order, so a later one of the same name
+ * wins. Answers the declarations, whose statements need no more lowering.
+ */
+function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
+  const declarations = body.statements.filter(
+    (s): s is ts.FunctionDeclaration =>
+      isFunctionLocalDeclaration(s) && cx.resolver?.dynamicClosureSignature?.(s) !== undefined,
+  );
+  const parameters = new Set(
+    (body.parent as ts.FunctionLikeDeclaration).parameters.flatMap((p) => [...collectPatternBindingNames(p.name)]),
+  );
+  if (declarations.some((d) => parameters.has(d.name!.text)))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: function declaration shares a parameter's name in ${cx.funcName}`,
+    );
+  const names = new Map([
+    ...hoistedBodyNames(body, cx.checker!),
+    ...declarations.map((d) => [d.name!.text, "cell"] as const),
+  ]);
+  for (const [name, storage] of names) {
+    if (parameters.has(name)) continue;
+    if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
+    else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
+  }
+  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
+    if (sharesCell(parameter, cx.checker!)) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
+  assignFunctionValues(declarations, cx);
+  return new Set(declarations);
+}
+
+/**
+ * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
+ * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
+ * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`lowerBlockFunctionEvaluation`). One
+ * whose var binding a catch parameter of the name shadows refuses. A block function of global code is the script's
+ * (`annexb-block-function-lowering.ts`).
+ */
+function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
+  const declarations = statements.filter(
+    (s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && enclosingFunctionBody(s) !== undefined,
+  );
+  for (const declaration of declarations) {
+    const name = declaration.name!.text;
+    const body = enclosingFunctionBody(declaration);
+    if (cx.resolver?.dynamicClosureSignature?.(declaration) === undefined)
+      demoteToLegacy("body-shape-rejected", `ir/from-ast: block function ${name} is not hoisted in ${cx.funcName}`);
+    const outer = cx.scope.get(name);
+    // A sloppy block may repeat a function (B.3.3.4): the name is bound once.
+    const scope = blockFunctionScope(declaration);
+    if (outer?.kind === "local" && outer.blockFunction?.scope === scope) continue;
+    let varBinding: HoistedVarBinding | undefined;
+    if (annexBApplies(declaration)) {
+      if ((outer?.kind !== "local" && outer?.kind !== "slot") || outer.bodyVar !== body)
+        demoteToLegacy("body-shape-rejected", `ir/from-ast: the var binding of block function ${name} is shadowed`);
+      varBinding = outer;
+    }
+    bindHoistedCell(name, { blockFunction: { scope, ...(varBinding ? { varBinding } : {}) } }, cx);
+  }
+  assignFunctionValues(declarations, cx);
+}
+
+function bindHoistedCell(
+  name: string,
+  role: { readonly bodyVar: ts.Block } | { readonly blockFunction: BlockFunctionBinding },
+  cx: LowerCtx,
+): void {
+  const cell = cx.builder.emitRefCellNew(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), irDynamic());
+  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner: irDynamic() }, ...role });
+}
+
+function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], cx: LowerCtx): void {
+  for (const declaration of declarations) {
+    const value = functionObjects.functionObjectDynamicValue(
+      lowerDynamicClosure(declaration, cx)!,
+      declaration.name!,
+      functionObjectLoweringHost(cx),
+    );
+    cx.builder.emitRefCellSet((cx.scope.get(declaration.name!.text) as { readonly value: IrValueId }).value, value);
+  }
+}
+
+/**
+ * (#7354 L0c) Evaluating a block function declaration, which its block bound at entry: an Annex B one copies its block
+ * cell into its function's var binding (B.3.3.1 b.ii); any other does nothing. A function statement its block did not
+ * bind (a constructor body, global code) refuses.
+ */
+function lowerBlockFunctionEvaluation(declaration: ts.FunctionDeclaration, cx: LowerCtx): void {
+  const binding = cx.scope.get(declaration.name!.text);
+  if (binding?.kind !== "local" || binding.blockFunction?.scope !== blockFunctionScope(declaration))
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: unsupported body statement FunctionDeclaration in ${cx.funcName}`,
+    );
+  const target = binding.blockFunction.varBinding;
+  if (target === undefined) return;
+  const value = cx.builder.emitRefCellGet(binding.value, irDynamic());
+  if (target.kind === "slot") cx.builder.emitSlotWrite(target.slotIndex, value);
+  else cx.builder.emitRefCellSet(target.value, value);
+}
+
+/** The type of a cell holding a value of `type`: a scalar, or (#7354 L0c) on the Prepared lane the dynamic value. */
+function refCellInnerType(type: IrType, cx: LowerCtx): IrType | undefined {
+  const scalar = asVal(type);
+  if (scalar) return irVal(scalar);
+  return type.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver) ? irDynamic() : undefined;
+}
+
+/** `name`'s local moves into a cell of its type, which this scope's later reads and writes go through. */
+function bindCapturedLocal(name: string, cx: LowerCtx): void {
+  const live = cx.scope.get(name);
+  if (live?.kind !== "local" || live.type.kind === "boxed") return;
+  const inner = refCellInnerType(live.type, cx);
+  if (!inner) return;
+  const cell = cx.builder.emitRefCellNew(live.value, inner);
+  cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner } });
+}
+
+/**
+ * The cell binding a closure's mutable capture of `name` passes. (#7354 L0c) On the Prepared lane it is the binding's
+ * own, made where the binding is (`hoistedBodyNames`, `sharesCell`): a cell made here, in a block or a loop body, would
+ * not be the one the enclosing scope reads. Elsewhere the local moves into a cell here.
+ */
+function mutableCaptureCell(name: string, code: IrUnsupportedCode, cx: LowerCtx) {
+  const live = cx.scope.get(name);
+  if (live?.kind === "local" && live.type.kind !== "boxed" && !functionObjects.onPreparedDynamicLane(cx.resolver)) {
+    if (!refCellInnerType(live.type, cx))
+      demoteToLegacy(code, `ir/from-ast: mutable closure capture "${name}" must be a primitive (${cx.funcName})`);
+    bindCapturedLocal(name, cx);
+  }
+  const cell = cx.scope.get(name);
+  if (cell?.kind !== "local" || cell.type.kind !== "boxed")
+    demoteToLegacy(code, `ir/from-ast: closure mutable capture "${name}" has no cell in scope (${cx.funcName})`);
+  return cell;
+}
+
+/**
  * Lower an expression whose value is discarded while preserving its effects.
  * Calls need an explicit statement-position bit because a void callee has no
  * SSA result. Routing `return voidCall()` through ordinary expression lowering
@@ -2420,6 +2480,14 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
   const s = stmts[i]!;
   if (ts.isVariableStatement(s)) {
     lowerVarDecl(s, cx);
+    return false;
+  }
+  // (#7354 L0c) On the Prepared lane a block, and a block function's evaluation, are body statements.
+  if (
+    functionObjects.onPreparedDynamicLane(cx.resolver) &&
+    (ts.isBlock(s) || (ts.isFunctionDeclaration(s) && s.parent !== enclosingFunctionBody(s)))
+  ) {
+    lowerStmt(s, cx);
     return false;
   }
   // Slice 3 (#1169c): nested function declaration. Adds a
@@ -2470,37 +2538,7 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
       lowerYield(s.expression, cx);
       return false;
     }
-    // (#5163) The mutating shapes this issue adopted — chained assignment,
-    // member compound assignment, and `++`/`--`. Placed BEFORE the
-    // single-target `=` arms because a chain's outer LHS matches those arms
-    // while its RHS is itself an assignment they cannot lower.
-    if (lowerAdoptedMutatingStatement(s.expression, cx)) return false;
-    if (
-      ts.isBinaryExpression(s.expression) &&
-      s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(s.expression.left)
-    ) {
-      lowerIdentifierAssignment(s.expression.left, s.expression.right, cx);
-      return false;
-    }
-    if (
-      ts.isBinaryExpression(s.expression) &&
-      s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isPropertyAccessExpression(s.expression.left)
-    ) {
-      lowerPropertyAssignment(s.expression, cx);
-      return false;
-    }
-    // (#2856 C2) element store `arr[i] = v;` as a non-tail statement —
-    // quicksort's post-partition swap writes live here (outside any loop).
-    if (
-      ts.isBinaryExpression(s.expression) &&
-      s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isElementAccessExpression(s.expression.left)
-    ) {
-      lowerElementStore(s.expression.left, s.expression.right, cx);
-      return false;
-    }
+    if (lowerStatementMutation(s.expression, cx)) return false;
     // (#4459) Value-discarding statement — `x + 1;`, `x;`, `1;`,
     // `cond ? a : b;`. The expression evaluates for its effects and its
     // SSA result is simply never consumed (a discarded ternary becomes an
@@ -2647,7 +2685,7 @@ function lowerStatementListPrefix(stmts: readonly ts.Statement[], i: number, cx:
     lowerTail(s.thenStatement, { ...cx, scope: new Map(cx.scope) });
 
     cx.builder.openReservedBlock(elseId);
-    lowerStatementList(rest, { ...cx, scope: new Map(cx.scope) });
+    lowerStatementSequence(rest, { ...cx, scope: new Map(cx.scope) });
     return true;
   }
   demoteToLegacy(
@@ -2830,58 +2868,15 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     }
     return;
   }
-  // Slice 14 (#1228) — void function tail: any non-return statement that
-  // doesn't terminate the function falls through to an implicit return.
-  // We accept ExpressionStatement (e.g., `f();`) as a tail in void
-  // functions and synthesize the implicit return.
   if (cx.returnType === null && ts.isExpressionStatement(stmt)) {
-    if (ts.isCallExpression(stmt.expression)) {
-      lowerDiscardedExpression(stmt.expression, cx);
-      cx.builder.terminate({ kind: "return", values: [] });
-      return;
-    }
-    if (
-      ts.isBinaryExpression(stmt.expression) &&
-      stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isIdentifier(stmt.expression.left)
-    ) {
-      lowerIdentifierAssignment(stmt.expression.left, stmt.expression.right, cx);
-      cx.builder.terminate({ kind: "return", values: [] });
-      return;
-    }
-    // #3000-B: property-store assignment as a void tail — the SET accessor
-    // body shape `set name(v) { this.#name = v; }`. Route through the SAME
-    // `lowerPropertyAssignment` the non-tail statement path uses (see
-    // `lowerStatementList`), so a setter's lone assignment produces bytes
-    // identical to the mid-body case, then synthesize the implicit return.
-    if (
-      ts.isBinaryExpression(stmt.expression) &&
-      stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isPropertyAccessExpression(stmt.expression.left)
-    ) {
-      lowerPropertyAssignment(stmt.expression, cx);
-      cx.builder.terminate({ kind: "return", values: [] });
-      return;
-    }
-    // #3000-B: element-store assignment as a void tail (`arr[i] = v;` as the
-    // final statement of a void function) — mirror the non-tail element-store
-    // arm for select↔build parity.
-    if (
-      ts.isBinaryExpression(stmt.expression) &&
-      stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isElementAccessExpression(stmt.expression.left)
-    ) {
-      lowerElementStore(stmt.expression.left, stmt.expression.right, cx);
-      cx.builder.terminate({ kind: "return", values: [] });
-      return;
-    }
-    lowerDiscardedExpression(stmt.expression, cx);
+    if (!lowerStatementMutation(stmt.expression, cx)) lowerDiscardedExpression(stmt.expression, cx);
     cx.builder.terminate({ kind: "return", values: [] });
     return;
   }
   if (ts.isBlock(stmt)) {
     // Fork scope — declarations inside the block stay local to this arm.
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
+    hoistBlockFunctions(stmt.statements, childCx);
     lowerStatementList(stmt.statements, childCx);
     return;
   }
@@ -3009,6 +3004,16 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     terminateTailFallOut(cx);
     return;
   }
+  // (#7354 L0c) A block function's evaluation ending a block of a function whose fall-out returns.
+  if (
+    ts.isFunctionDeclaration(stmt) &&
+    functionObjects.onPreparedDynamicLane(cx.resolver) &&
+    (cx.returnType === null || cx.returnType.kind === "dynamic")
+  ) {
+    lowerStmt(stmt, cx);
+    terminateTailFallOut(cx);
+    return;
+  }
   demoteToLegacy(
     "body-shape-rejected",
     `ir/from-ast: unsupported tail statement ${ts.SyntaxKind[stmt.kind]} in ${cx.funcName}`,
@@ -3036,17 +3041,28 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
  *     route through the slot — this preserves the cross-iteration value
  *     semantics without requiring SSA phi nodes.
  */
-/**
- * (#7106) OrdinaryCallBindThis: bind `this` once at entry through
- * `dyn.current_this` — the receiver the caller installed, else legacy's
- * unbound answer for this strictness.
- */
-function bindEntryThis(scope: Map<string, ScopeBinding>, builder: IrFunctionBuilder, strict: boolean): void {
-  scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
+/** (#7354 L0c) A block function's cell: the scope that binds it and, for Annex B, the var binding it assigns. */
+interface BlockFunctionBinding {
+  readonly scope: ts.Node;
+  readonly varBinding?: HoistedVarBinding;
 }
 
+type HoistedVarBinding = Extract<ScopeBinding, { kind: "local" | "slot" }>;
+
 type ScopeBinding =
-  | { kind: "local"; value: IrValueId; type: IrType; stringEncoding?: Encoding }
+  | {
+      kind: "local";
+      value: IrValueId;
+      type: IrType;
+      stringEncoding?: Encoding;
+      /**
+       * (#7354 L0c) A cell bound at this function body's entry for a hoisted function or `var`: a `var` declaration of
+       * the name in that body is a write.
+       */
+      bodyVar?: ts.Block;
+      /** (#7354 L0c) The cell of a block function, bound at its block's entry. */
+      blockFunction?: BlockFunctionBinding;
+    }
   | {
       /**
        * #4206 static `with` binding. The receiver is captured by reference;
@@ -3125,6 +3141,8 @@ type ScopeBinding =
        */
       i32Storage?: true;
       stringEncoding?: Encoding;
+      /** (#7354 L0c) As a `local`'s: a hoisted `var` no function names. */
+      bodyVar?: ts.Block;
     };
 
 /**
@@ -3134,16 +3152,6 @@ type ScopeBinding =
  * in a refcell on first use (rebinding `cx.scope` in-place so
  * subsequent outer reads/writes go through the cell).
  */
-interface NestedCapture {
-  readonly name: string;
-  /** Stored capture type. For a with-field this is the object receiver type. */
-  readonly type: IrType;
-  readonly mutable: boolean;
-  readonly outerValue: IrValueId;
-  /** Rehydrate an invocation-time object-property binding, not a value snapshot. */
-  readonly withField?: { readonly name: string; readonly type: IrType };
-}
-
 interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLoweringPlans {
   readonly builder: IrFunctionBuilder;
   /** Builder identity prevents a main-body proof leaking into lifted/nested bodies. */
@@ -3841,18 +3849,6 @@ function isFusedI32Lowerable(e: ts.Expression, cx: LowerCtx): boolean {
   return isWrapI32Lowerable(e, promotedI32Probe(cx)) || isI32PureExprIR(e, cx.i32PureNames, cx.provenCharReads);
 }
 
-/**
- * A nested bitwise result is already the exact 32-bit pattern the enclosing
- * bitwise operator's ToInt32 conversion consumes. This deliberately includes
- * `>>>`: its JavaScript NUMBER result may be above INT32_MAX, so it is not a
- * generally signed-i32-valued expression, but converting that uint32 result
- * back through ToInt32 preserves the same 32 bits.
- */
-function isNestedBitwiseResult(e: ts.Expression): boolean {
-  const inner = peelExpr(e);
-  return ts.isBinaryExpression(inner) && isIrBitwiseOperatorToken(inner.operatorToken.kind);
-}
-
 /** Invariant R — read a promoted slot and widen to the f64 every consumer expects. */
 function readPromotedI32Slot(slotIndex: number, cx: LowerCtx): IrValueId {
   return cx.builder.emitUnary("f64.convert_i32_s", cx.builder.emitSlotRead(slotIndex), IR_F64);
@@ -4235,7 +4231,7 @@ function bindOrdinaryDescriptorCapture(
     return false;
   const scalar = asVal(inferred);
   if (!scalar) demoteToLegacy("body-shape-rejected", "ordinary descriptor capture requires a scalar refcell");
-  const cell = cx.builder.emitRefCellNew(value, scalar);
+  const cell = cx.builder.emitRefCellNew(value, irVal(scalar));
   cx.scope.set(name, { kind: "local", value: cell, type: { kind: "boxed", inner: inferred } });
   return true;
 }
@@ -4250,6 +4246,10 @@ function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
     if (cx.sourceMap) withNodeSourceSite(cx, d, () => lowerVariableDeclaration(d, isConst, cx));
     else lowerVariableDeclaration(d, isConst, cx);
   }
+  // (#7354 L0c) A `let` a closure shares gets its cell where it is bound: per iteration in a loop body.
+  if (stmt.declarationList.flags & ts.NodeFlags.Let && functionObjects.onPreparedDynamicLane(cx.resolver))
+    for (const d of stmt.declarationList.declarations)
+      if (sharesCell(d, cx.checker!)) bindCapturedLocal((d.name as ts.Identifier).text, cx);
 }
 
 // ---------------------------------------------------------------------------
@@ -4402,6 +4402,21 @@ function bindUninitializedModuleVar(d: ts.VariableDeclaration, name: string, cx:
   return true;
 }
 
+/**
+ * (#7377) The module-init unit's script-var model (`IrFromAstResolver.scriptVarModel`). It decides which `var` lists
+ * the unit writes in place, so a resolver without one refuses the unit rather than guess a pipeline's model.
+ */
+function moduleInitScriptVarModel(cx: LowerCtx): ScriptVarModel {
+  const model = cx.resolver?.scriptVarModel?.();
+  if (model === undefined)
+    throw new IrUnsupportedError(
+      "module-init-legacy-coupling",
+      "build",
+      `ir/from-ast: module-init resolver names no script-var model (${cx.funcName})`,
+    );
+  return model;
+}
+
 /** (#7106) A repeated top-level script `var` is the same `__mod_<name>` slot:
  * its initializer is a write, and a bare `var x;` repeat is a no-op. */
 function isRedeclaredModuleVar(d: ts.VariableDeclaration, name: string, cx: LowerCtx): boolean {
@@ -4426,7 +4441,7 @@ function lowerDeclarationPattern(d: PatternDeclaration, isConst: boolean, cx: Lo
   }
   const literalPlan = planLiteralPattern(pattern, d.initializer);
   // (#7106 S5) A module-init `var` pattern writes its leaves' module globals.
-  if (cx.moduleBindings && isModuleInitVarList(d.parent)) {
+  if (cx.moduleBindings && isModuleInitVarList(d.parent, moduleInitScriptVarModel(cx))) {
     if (!literalPlan) {
       // invariant (producer-promise): selection admits a `var` pattern over a fresh literal only.
       throw new IrInvariantError("selection-preparation-mismatch", "build", "ir/from-ast: module-init var pattern");
@@ -4463,6 +4478,16 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     );
   }
   const name = d.name.text;
+  const hoisted = cx.scope.get(name);
+  if (
+    (hoisted?.kind === "local" || hoisted?.kind === "slot") &&
+    hoisted.bodyVar === enclosingFunctionBody(d) &&
+    ts.isVariableDeclarationList(d.parent) &&
+    isVarDeclarationList(d.parent)
+  ) {
+    if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
+    return;
+  }
   const redeclaredModuleVar = isRedeclaredModuleVar(d, name, cx);
   if (redeclaredModuleVar && !d.initializer) return;
   if (!d.initializer && !redeclaredModuleVar && bindUninitializedModuleVar(d, name, cx)) return;
@@ -4802,18 +4827,31 @@ function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst:
     cx.scope.set(name, { kind: "local", value: cx.builder.emitDynUndefined(), type: irDynamic() });
     return;
   }
+  bindUndefinedDynamicSlot(
+    name,
+    (initialize) => (isInLoopOfOwnFunction(d) ? cx.builder.emitAtBlockHead(initialize) : initialize()),
+    cx,
+  );
+}
+
+/** A slot of the dynamic value bound to `name`, `undefined` where `place` emits its first write. */
+function bindUndefinedDynamicSlot(
+  name: string,
+  place: (initialize: () => void) => void,
+  cx: LowerCtx,
+  bodyVar?: ts.Block,
+): void {
   const representation = resolveMutableLocalRepresentation(irDynamic(), true, cx);
   if (!representation)
     demoteToLegacy("body-shape-rejected", `ir/from-ast: dynamic var '${name}' has no slot (${cx.funcName})`);
   const slotIndex = cx.builder.declareSlot(name, representation.storageType);
-  const initialize = () => cx.builder.emitSlotWrite(slotIndex, cx.builder.emitDynUndefined());
-  if (isInLoopOfOwnFunction(d)) cx.builder.emitAtBlockHead(initialize);
-  else initialize();
+  place(() => cx.builder.emitSlotWrite(slotIndex, cx.builder.emitDynUndefined()));
   cx.scope.set(name, {
     kind: "slot",
     slotIndex,
     type: representation.bindingType,
     ...(representation.asType ? { asType: representation.asType } : {}),
+    ...(bodyVar ? { bodyVar } : {}),
   });
 }
 
@@ -4895,6 +4933,20 @@ function moduleStorageCompatible(actual: IrType, expected: IrType): boolean {
   return asVal(actual)?.kind === "externref";
 }
 
+/**
+ * (#7354 L0c) On the Prepared lane, the script binding a function's compound or update write targets when its scope does
+ * not hold the name (`log += v`, `n++` on a module `var`): the resolver's module binding, after its TDZ check. A plain
+ * assignment resolves it in `lowerIdentifierAssignment`, where the stored value decides the representation.
+ */
+function laneModuleBinding(id: ts.Identifier, cx: LowerCtx): ScopeBinding | undefined {
+  const binding = functionObjects.onPreparedDynamicLane(cx.resolver)
+    ? cx.resolver?.resolveModuleBinding?.(id)
+    : undefined;
+  if (!binding) return undefined;
+  lowerResolvedModuleBindingTdzCheck(id.text, binding, cx);
+  return { kind: "moduleGlobal", globalRef: binding.globalRef, type: binding.type };
+}
+
 /** Emit the exact legacy module-global TDZ guard before a read or write. */
 function lowerResolvedModuleBindingTdzCheck(name: string, binding: ModuleBindingGlobal, cx: LowerCtx): void {
   requireMatchingModuleBindingOwner(binding, cx.ownerUnitId, cx.funcName);
@@ -4906,6 +4958,13 @@ function lowerResolvedModuleBindingTdzCheck(name: string, binding: ModuleBinding
     );
   }
   if (binding.tdzGlobalRef && binding.omitTdzReadCheck !== true) {
+    // (#7354 L0c) The Prepared lane has no TDZ ReferenceError to throw (no runtime constructor, no carrier kind for
+    // a catch): the function refuses, not the whole program.
+    if (functionObjects.onPreparedDynamicLane(cx.resolver))
+      demoteToLegacy(
+        "body-shape-rejected",
+        `ir/from-ast: TDZ check of '${name}' has no Prepared throw in ${cx.funcName}`,
+      );
     const tdz = cx.builder.emitGlobalGet(binding.tdzGlobalRef, irVal({ kind: "i32" }));
     const cond = cx.builder.emitUnary("i32.eqz", tdz, irVal({ kind: "i32" }));
     const thenBody = cx.builder.collectBodyInstrs(() => {
@@ -5177,8 +5236,12 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     // Null needs a reference-shaped constant; scalar f64/i32 contexts remain
     // refused. Externref dynamic carriers use that same null reference, distinct
     // from undefined's singleton. The box preserves its known Null partition.
-    const dynamicNull = hint.kind === "dynamic" && cx.resolver?.dynamicCarrierIsExternref?.() === true;
-    if (dynamicNull || nullValueAdmissible(irOperandFamily(hint, expr))) {
+    // (#7354 L0b) On the Prepared lane a `null` no reference hint admits is the carrier's, for its user to convert.
+    const admissible = nullValueAdmissible(irOperandFamily(hint, expr));
+    const dynamicNull =
+      (hint.kind === "dynamic" || (!admissible && functionObjects.onPreparedDynamicLane(cx.resolver))) &&
+      cx.resolver?.dynamicCarrierIsExternref?.() === true;
+    if (dynamicNull || admissible) {
       const ty = dynamicNull || hint.kind === "extern" ? irVal({ kind: "externref" }) : hint;
       const value = cx.builder.emitConst({ kind: "null", ty }, ty);
       return dynamicNull ? cx.builder.emitBox(value, irDynamic(JS_TAG_IDS.Null)) : value;
@@ -5231,24 +5294,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (ts.isArrayLiteralExpression(expr)) {
     return lowerArrayLiteral(expr, cx, hint);
   }
-  // #1370 Phase B: `this` reference inside an instance method body.
-  // The integration loop binds `this` in scope to the synthetic
-  // `__self` parameter's SSA value before lowering the body. Outside
-  // of class-method bodies the keyword never enters scope, so this
-  // branch only fires for IR-claimed instance methods.
-  if (expr.kind === ts.SyntaxKind.ThisKeyword) {
-    const p = cx.scope.get("this");
-    if (!p) {
-      demoteToLegacy(
-        "body-shape-rejected",
-        `ir/from-ast: 'this' reference outside an instance method body (${cx.funcName})`,
-      );
-    }
-    if (p.kind !== "local") {
-      demoteToLegacy("body-shape-rejected", `ir/from-ast: unexpected 'this' binding kind ${p.kind} in ${cx.funcName}`);
-    }
-    return p.value;
-  }
+  if (expr.kind === ts.SyntaxKind.ThisKeyword) return lowerThis(expr, cx);
   if (ts.isIdentifier(expr)) {
     const read = classifyIdentifierRead(expr, cx);
     switch (read.kind) {
@@ -5327,7 +5373,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       // produce an IR value. The callable form is handled by `lowerCall`.
       demoteToLegacy(
         "body-shape-rejected",
-        `ir/from-ast: bare reference to nested function "${expr.text}" not in slice 3 (${cx.funcName})`,
+        `ir/from-ast: nested function "${expr.text}" read as a value; only its call is lowered (${cx.funcName})`,
       );
     }
     // Slice 3 (#1169c): refcell-typed bindings need a deref on read.
@@ -5338,6 +5384,9 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     }
     return p.value;
   }
+  const update =
+    ts.isPostfixUnaryExpression(expr) || ts.isPrefixUnaryExpression(expr) ? lowerValueUpdate(expr, cx) : null;
+  if (update !== null) return update;
   if (ts.isPrefixUnaryExpression(expr)) {
     return lowerPrefixUnary(expr, cx);
   }
@@ -5381,13 +5430,13 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       );
     return lowerRegExpLiteral(expr, cx);
   }
-  // (#7106) `delete <expr>`: the selector refuses every form
-  // (`expr-delete-no-ir-lowering`) because the IR has no delete operation.
-  // Slice 11 (#1169n) used to answer a constant `true` here, which removed
-  // nothing and never threw. Fail closed if a delete ever reaches lowering.
+  // (#7106, #7471) `delete <expr>`: a declared binding or a non-reference
+  // answers a constant (`lowerReferencelessDelete`); a member of a dynamic
+  // receiver calls the resolver's delete helper (`lowerDynamicDelete`). Any
+  // other form demotes.
   if (ts.isDeleteExpression(expr)) {
-    const dynamicDelete = lowerDynamicDelete(expr, cx);
-    if (dynamicDelete !== null) return dynamicDelete;
+    const deleted = lowerReferencelessDelete(expr, cx) ?? lowerDynamicDelete(expr, cx);
+    if (deleted !== null) return deleted;
     demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
   // Preserve operand effects; dynamic consumers need canonical undefined,
@@ -5454,133 +5503,6 @@ function arrayLiteralWideningEscapes(expr: ts.ArrayLiteralExpression, cx: LowerC
   // hold — but NOT the intrinsic `boolean` (= `true | false`) which is uniform.
   if (ctxElem.isUnion() && !(ctxElem.flags & ts.TypeFlags.Boolean)) return true;
   return false;
-}
-
-function isPureDenseFillRhs(expr: ts.Expression, arrayName: string): boolean {
-  if (ts.isParenthesizedExpression(expr)) return isPureDenseFillRhs(expr.expression, arrayName);
-  if (
-    ts.isNumericLiteral(expr) ||
-    ts.isStringLiteral(expr) ||
-    expr.kind === ts.SyntaxKind.TrueKeyword ||
-    expr.kind === ts.SyntaxKind.FalseKeyword ||
-    expr.kind === ts.SyntaxKind.NullKeyword
-  ) {
-    return true;
-  }
-  if (ts.isIdentifier(expr)) return expr.text !== arrayName;
-  if (ts.isPrefixUnaryExpression(expr)) {
-    return (
-      (expr.operator === ts.SyntaxKind.PlusToken ||
-        expr.operator === ts.SyntaxKind.MinusToken ||
-        expr.operator === ts.SyntaxKind.TildeToken ||
-        expr.operator === ts.SyntaxKind.ExclamationToken) &&
-      isPureDenseFillRhs(expr.operand, arrayName)
-    );
-  }
-  if (!ts.isBinaryExpression(expr)) return false;
-  const operator = expr.operatorToken.kind;
-  if (operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment) return false;
-  if (operator === ts.SyntaxKind.CommaToken) return false;
-  return isPureDenseFillRhs(expr.left, arrayName) && isPureDenseFillRhs(expr.right, arrayName);
-}
-
-interface DenseFillPlan {
-  readonly arrayName: string;
-  readonly indexName: string;
-  readonly bound: ts.Expression;
-  readonly loop: ts.ForStatement;
-}
-
-function denseFillPlanForLiteral(expr: ts.ArrayLiteralExpression): DenseFillPlan | null {
-  // The direct-store optimization relies on the empty-literal allocation arm
-  // reserving the loop bound as backing capacity and publishing that bound as
-  // the final length. A non-empty literal keeps its fixed initial capacity and
-  // length, so its indexed writes must retain the grow-and-length helper.
-  if (expr.elements.length !== 0) return null;
-  const declaration = expr.parent;
-  if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return null;
-  const declarationList = declaration.parent;
-  const declarationStatement = declarationList.parent;
-  const block = declarationStatement.parent;
-  if (
-    !ts.isVariableDeclarationList(declarationList) ||
-    !ts.isVariableStatement(declarationStatement) ||
-    (!ts.isBlock(block) && !ts.isSourceFile(block))
-  ) {
-    return null;
-  }
-  const statements = block.statements;
-  const statementIndex = statements.indexOf(declarationStatement);
-  const loop = statements[statementIndex + 1];
-  if (statementIndex < 0 || !loop || !ts.isForStatement(loop)) return null;
-
-  const initializer = loop.initializer;
-  if (!initializer || !ts.isVariableDeclarationList(initializer) || initializer.declarations.length !== 1) return null;
-  const indexDeclaration = initializer.declarations[0];
-  if (
-    !ts.isIdentifier(indexDeclaration.name) ||
-    !indexDeclaration.initializer ||
-    !ts.isNumericLiteral(indexDeclaration.initializer) ||
-    Number(indexDeclaration.initializer.text) !== 0
-  ) {
-    return null;
-  }
-  const indexName = indexDeclaration.name.text;
-  const condition = loop.condition;
-  if (
-    !condition ||
-    !ts.isBinaryExpression(condition) ||
-    condition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
-    !ts.isIdentifier(condition.left) ||
-    condition.left.text !== indexName ||
-    (!ts.isIdentifier(condition.right) && !ts.isNumericLiteral(condition.right))
-  ) {
-    return null;
-  }
-  const incrementor = loop.incrementor;
-  if (
-    !incrementor ||
-    (!ts.isPrefixUnaryExpression(incrementor) && !ts.isPostfixUnaryExpression(incrementor)) ||
-    incrementor.operator !== ts.SyntaxKind.PlusPlusToken ||
-    !ts.isIdentifier(incrementor.operand) ||
-    incrementor.operand.text !== indexName
-  ) {
-    return null;
-  }
-  const loopStatements = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
-  if (loopStatements.length !== 1 || !ts.isExpressionStatement(loopStatements[0])) return null;
-  const assignment = loopStatements[0].expression;
-  const arrayName = declaration.name.text;
-  if (
-    !ts.isBinaryExpression(assignment) ||
-    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-    !ts.isElementAccessExpression(assignment.left) ||
-    !ts.isIdentifier(assignment.left.expression) ||
-    assignment.left.expression.text !== arrayName ||
-    !ts.isIdentifier(assignment.left.argumentExpression) ||
-    assignment.left.argumentExpression.text !== indexName ||
-    !isPureDenseFillRhs(assignment.right, arrayName)
-  ) {
-    return null;
-  }
-  return { arrayName, indexName, bound: condition.right, loop };
-}
-
-function denseFillPlanForLoop(loop: ts.ForStatement): DenseFillPlan | null {
-  const parent = loop.parent;
-  if (!ts.isBlock(parent) && !ts.isSourceFile(parent)) return null;
-  const loopIndex = parent.statements.indexOf(loop);
-  const previous = parent.statements[loopIndex - 1];
-  if (
-    loopIndex < 1 ||
-    !previous ||
-    !ts.isVariableStatement(previous) ||
-    previous.declarationList.declarations.length !== 1
-  ) {
-    return null;
-  }
-  const initializer = previous.declarationList.declarations[0].initializer;
-  return initializer && ts.isArrayLiteralExpression(initializer) ? denseFillPlanForLiteral(initializer) : null;
 }
 
 /**
@@ -6066,7 +5988,7 @@ function lowerTypeOfValue(operand: ts.Expression, cx: LowerCtx): IrValueId {
       `ir/from-ast: typeof of non-static IrType (${describeIrType(innerType)}) is deferred (${cx.funcName})`,
     );
   }
-  return cx.builder.emitStringConst(tag);
+  return emitUndefinedStringOr(cx.builder, inner, () => cx.builder.emitStringConst(tag));
 }
 
 /** The `typeof` tag every value of an IR type has, or `null` when it varies (unions, boxed, references). */
@@ -6256,10 +6178,9 @@ function lowerPreparedOrdinaryPropertyRead(expr: ts.PropertyAccessExpression, cx
       );
     const object = lowerExpr(expr.expression, cx, irVal({ kind: "externref" }));
     if (asVal(cx.builder.typeOf(object))?.kind !== "externref")
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        "ordinary descriptor receiver lost its source carrier",
+      demoteToLegacy(
+        "property-access-unsupported",
+        `ir/from-ast: ordinary read .${ordinary.key} of a receiver off its source carrier (${cx.funcName})`,
       );
     const key = coerceIrValueToExternref(cx.builder, cx.builder.emitStringConst(ordinary.key));
     const value = cx.builder.emitCall(
@@ -6269,7 +6190,10 @@ function lowerPreparedOrdinaryPropertyRead(expr: ts.PropertyAccessExpression, cx
     );
     if (value === null) throw new Error("ordinary Get contract returned no value");
     if (result.kind === "callable") return cx.builder.emitOrdinaryGetCallableResult(value, result.signature);
-    if (boolean) return cx.builder.emitIntrinsic("js.boolean.unbox", [value]);
+    if (boolean)
+      return functionObjects.onPreparedDynamicLane(cx.resolver)
+        ? cx.builder.emitBox(value, irDynamic())
+        : cx.builder.emitIntrinsic("js.boolean.unbox", [value]);
     return cx.builder.emitIntrinsic("js.number.unbox", [value]);
   }
   return null;
@@ -6280,24 +6204,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     return withNodeSourceSite(cx, expr, () => lowerPropertyAccess(expr, cx));
   const builtinProtoMember = lowerBuiltinProtoMember(expr, cx.builder, builtinProtoMemberLane(cx)); // (#7294)
   if (builtinProtoMember !== null) return builtinProtoMember;
-  // (#7106 S1e) `arguments.length` — the entry-time count (selector-admitted
-  // only in the claimed function's own body, unshadowed).
-  if (
-    ts.isIdentifier(expr.name) &&
-    expr.name.text === "length" &&
-    ts.isIdentifier(expr.expression) &&
-    expr.expression.text === "arguments" &&
-    !cx.scope.has("arguments")
-  ) {
-    const entry = cx.argumentsLength?.value;
-    if (entry === undefined) {
-      demoteToLegacy(
-        "body-shape-rejected",
-        `ir/from-ast: arguments.length outside its function's entry prologue (${cx.funcName})`,
-      );
-    }
-    return entry;
-  }
+  const argumentsLength = argumentsLengthRead(expr, cx.argumentsLength?.value, cx.funcName); // (#7562)
+  if (argumentsLength !== undefined) return argumentsLength;
   const constant = constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
   if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
   const ordinary = lowerPreparedOrdinaryPropertyRead(expr, cx);
@@ -6616,18 +6524,8 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
 function lowerObjectLiteral(expr: ts.ObjectLiteralExpression, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerObjectLiteral(expr, cx, hint));
-  // #4471 — an empty literal is admitted only when the selector proved it
-  // INERT (`empty-object-literal.ts`), and lowers to a zero-field
-  // `object.new`. The property loop below is already a no-op at zero
-  // properties, so the empty case needs no arm of its own: it falls through to
-  // `emitObjectNew({ fields: [] }, [])`, which the WasmGC/linear resolvers both
-  // register as an ordinary (fieldless) struct. `lowerOrdinaryToPrimitive-
-  // ObjectLiteral` returns null for a zero-property literal, so the
-  // valueOf/toString path is not entered.
-  // (#7128 S1) A referenced empty literal is instead the selector's open
-  // carrier: legacy's raw-externref `$Object`, which the U2 read arm serves.
-  // An open-carrier literal stored into a dynamic-carrier slot crosses onto
-  // the carrier: a property of the slot, not of the admitting arm (#7280 S1).
+  // A referenced empty literal can have an open carrier home. An inert empty literal that no
+  // specialized lowering owns falls through to the zero-field struct below.
   const openCarrierHome = admittedOpenCarrierHome(expr);
   if (openCarrierHome !== undefined) return emitOpenCarrierObject(cx.builder, openCarrierHome);
   // (#7354 O1) The Prepared backend has no closed object struct: a literal it owns is an ordinary object.
@@ -6970,14 +6868,15 @@ function boxDynamicStoreOperand(value: IrValueId, expr: ts.Expression, cx: Lower
 }
 
 /**
- * A read of `node` lowers to the dynamic value: a dynamic local, slot or module global in scope, (#7106 Stage 4) a
- * `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic global out of scope.
+ * A read of `node` lowers to the dynamic value: a dynamic local (or, #7354 L0c, a cell of it), slot or module global
+ * in scope, (#7106 Stage 4) a `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic
+ * global out of scope.
  */
 function bindingHoldsDynamic(node: ts.Identifier | ts.ThisExpression, cx: LowerCtx): boolean {
   const binding = cx.scope.get(ts.isIdentifier(node) ? node.text : "this");
-  if (binding?.kind === "local" || binding?.kind === "moduleGlobal") return binding.type.kind === "dynamic";
-  if (binding?.kind === "slot") return (binding.asType ?? binding.type).kind === "dynamic";
-  return binding === undefined && ts.isIdentifier(node) && functionObjects.readsDynamicGlobal(node, cx.resolver);
+  if (binding?.kind === "moduleGlobal") return binding.type.kind === "dynamic";
+  if (binding !== undefined) return heldType(binding)?.kind === "dynamic";
+  return ts.isIdentifier(node) && functionObjects.readsDynamicGlobal(node, cx.resolver);
 }
 
 /**
@@ -7471,10 +7370,9 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // an identifier index registers charAt exactly the same way.
   if (recvType.kind === "string" && ts.isIdentifier(expr.expression)) {
     if (stringElementReadLowerable(expr, cx.stringLiteralLens, isProvenInBoundsIr(expr, cx))) {
+      // (#7673) A lane that plans no `charAt` (the Prepared program's) declines the read below, as it declines the call.
       const r = lowerStringMethodCall("charAt", recv, expr.expression, ts.factory.createNodeArray([arg]), cx);
       if (r !== null) return r;
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      throw new Error(`ir/from-ast: internal — charAt delegation produced no value in ${cx.funcName}`);
     }
   }
 
@@ -7489,17 +7387,11 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // MECHANISM ONLY (see the twin arm in `lowerPropertyAccess`): the selector's
   // move-only scan rejects a dyn receiver in an element read until S5.P (U2),
   // so this arm is unreached in a claimed function today — byte-inert.
-  if (recvType.kind === "dynamic") {
-    let key: IrValueId | null;
-    if (isStringLitKey) {
-      const propName = (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text;
-      key = cx.builder.emitBox(cx.builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String));
-    } else {
-      return dynamicIndexedRead(recv, arg, cx);
-    }
-    if (key !== null) {
-      return cx.builder.emitDynMemberGet(recv, key);
-    }
+  // (#7557) A string-literal key on a raw externref receiver is the named read `recv.key` (`lowerPropertyAccess`).
+  if (recvType.kind === "dynamic" || (isStringLitKey && isRawExternrefReceiver(recvType, cx))) {
+    const carrier = recvType.kind === "dynamic" ? recv : cx.builder.emitBox(recv, irDynamic());
+    if (!isStringLitKey) return dynamicIndexedRead(carrier, arg, cx);
+    return dynamicNamedPropertyRead(carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
   }
 
   // (#3565) DESIGNED slice-12 residual demote — an element READ on a
@@ -7680,11 +7572,11 @@ function lowerImportedCall(
   }
   const result = cx.builder.emitCall(plan.target, args, plan.returnType);
   if (plan.source === "compiler-timer-shim") return timerResult(result, cx.builder, cx.funcName);
-  if (result === null && !statementPosition) {
-    unsupportedVoidCallExpression(
+  if (result === null && !statementPosition)
+    return voidCallValue(
       `ir/from-ast: imported call to ${plan.target.name} returned void used as expression in ${cx.funcName}`,
+      cx,
     );
-  }
   return result;
 }
 function makePromiseDelayLoweringHost(cx: LowerCtx): IrPromiseDelayLoweringHost {
@@ -7712,9 +7604,8 @@ function lowerPreparedNumberCall(expr: ts.CallExpression, cx: LowerCtx, absent =
   // Extra arguments still run, in source order, though Number ignores them; getter conversion follows their effects.
   for (const argument of expr.arguments.slice(1)) lowerDiscardedExpression(argument, cx);
   const type = cx.builder.typeOf(first);
-  if (type.kind === "val" && type.val.kind === "f64") return first;
-  if (type.kind === "val" && type.val.kind === "i32" && type.val.boolean === true)
-    return cx.builder.emitUnary("f64.convert_i32_s", first, IR_F64);
+  // A number (a branded f64's `undefined` marker reads as NaN) or a boolean: the unary ToNumber, which has both arms.
+  if (asVal(type)?.kind === "f64" || irTypeIsBoolean(type)) return emitUnaryToNumber(first, type, cx)!;
   if (type.kind === "val" && type.val.kind !== "externref" && type.val.kind !== "ref_extern")
     demoteToLegacy("operand-coercion-unsupported", "Number argument requires an exact logical value carrier");
   const external = coerceIrValueToExternref(cx.builder, first);
@@ -7742,6 +7633,7 @@ function functionObjectLoweringHost(cx: LowerCtx): functionObjects.FunctionObjec
       cx.resolver?.dynamicCarrierIsExternref?.() === true && cx.resolver.resolveDynamic?.()?.kind === "externref",
     createsFunctionObjects: () => functionObjects.createsFunctionObjects(cx.resolver),
     isPristineGlobal: (identifier) => cx.resolver?.isPristineBuiltinGlobal?.(identifier) === true,
+    foldsBuiltinMember: (identifier) => cx.resolver?.foldsBuiltinMember?.(identifier) === true,
     requireOwner: (ownerUnitId) =>
       requireMatchingLoweringPlanOwner("top-level function value", ownerUnitId, cx.ownerUnitId, cx.funcName),
     lowerExpression: (source) => lowerExpr(source, cx, irDynamic()),
@@ -7845,9 +7737,10 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     // call; the backend emits the mandated Wasm `drop` for its externref result.
     return result;
   }
-  if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier)) {
+  const literalCode = lowerLiteralDynamicCodeSite(expr, cx);
+  if (literalCode !== undefined) return literalCode;
+  if (globalEval && !resolvesToSourceBinding(globalEval.evalIdentifier))
     demoteToLegacy("call-resolution-unsupported", `ir/from-ast: eval statement has no eval provider in ${cx.funcName}`);
-  }
   const preparedPromiseAll = tryLowerPreparedAsyncPromiseAll({
     expression: expr,
     statementPosition,
@@ -7939,11 +7832,10 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   }
   // (#7106 Stage 4) `func()` where `func` is a dynamic-carrier binding, after the propertyHelper alias arms (the
   // selector's order: those aliases are script `var`s in a dynamic module home too, but keep legacy's provider).
-  const bindingLogicalType =
-    binding?.kind === "slot" ? (binding.asType ?? binding.type) : binding?.kind === "local" ? binding.type : undefined;
+  const bindingLogicalType = binding && heldType(binding);
   // (#7287) …or a script `var` in its dynamic home (`print`); (#7354 F1b) a declaration's value home keeps its call;
   // (F2) on the Prepared lane in any position and also from module-init, whose scope binds the home.
-  const lane = functionObjects.createsFunctionObjects(cx.resolver);
+  const lane = functionObjects.onPreparedDynamicLane(cx.resolver);
   const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
   const dynamicModuleCallee =
     (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
@@ -7986,15 +7878,15 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // time to one IR arg per literal element. The pre-expansion arity
   // check below counts spread elements as their literal element count.
   const expandedArgExprs = expandStaticSpreadArgs(expr.arguments, cx);
-  const underArity = planUnderArityDirectCall(expr, direct, expandedArgExprs.length, cx);
-  if (expandedArgExprs.length !== calleeSig.params.length && underArity === null) {
+  const arity = directCallArityPlan(expr, direct, expandedArgExprs.length, cx);
+  if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
       "call-arity-unsupported",
       `ir/from-ast: call to ${calleeName} has ${expandedArgExprs.length} args, expected ${calleeSig.params.length} in ${cx.funcName}`,
     );
   }
   const args: IrValueId[] = [];
-  for (let i = 0; i < expandedArgExprs.length; i++) {
+  for (let i = 0; i < Math.min(expandedArgExprs.length, calleeSig.params.length); i++) {
     const argExpr = expandedArgExprs[i]!;
     const expected = calleeSig.params[i]!;
     const staticNumericArray = cx.resolver?.staticNumericArrayRead?.(argExpr, expected) ?? null;
@@ -8060,56 +7952,22 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     }
     args.push(argVal);
   }
-  if (underArity !== null) {
+  if (arity !== null) {
     // (#7106 S1i) Legacy's order: supplied arguments, the `undefined` pads,
-    // then `__argc` (emitSetArgc) immediately before the call.
+    // then `__argc` (emitSetArgc) immediately before the call. (#7354 L0b) Extra arguments are evaluated and dropped.
+    for (const extra of expandedArgExprs.slice(args.length)) lowerDiscardedExpression(extra, cx);
     for (let i = args.length; i < calleeSig.params.length; i++) {
       args.push(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
     }
-    if (underArity.publishArgc) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
+    if (arity.publishArgc) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   }
   const result = cx.builder.emitCall(direct.target, args, calleeSig.returnType);
   if (result === null) {
-    // (#2856 C4) `quicksort(arr, lo, p - 1);` — a void direct call in
-    // STATEMENT position is legal (the recursion driver shape). Expression
-    // position keeps throwing.
     if (statementPosition) return null;
-    unsupportedVoidCallExpression(
-      `ir/from-ast: call to ${calleeName} returned void used as expression in ${cx.funcName}`,
-    );
+    if (calleeSig.returnsImplicitUndefined) return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    return voidCallValue(`ir/from-ast: call to ${calleeName} returned void used as expression in ${cx.funcName}`, cx);
   }
   return result;
-}
-
-/**
- * (#7106 S1i) An under-arity direct call (`isWritable(obj, name)` on four
- * formals): legacy pads each missing formal with the canonical `undefined`
- * and publishes `__argc = actual` when the callee reads its own `arguments`.
- * Admitted only when every missing formal is the dynamic carrier (a concrete
- * formal takes legacy's `0` sentinel, not `undefined`) and the exact callee
- * declaration is known, so the argc decision is the callee's, not a guess.
- * `null` = not an under-arity call this lowering can build.
- */
-function planUnderArityDirectCall(
-  expr: ts.CallExpression,
-  direct: IrDirectCallLoweringPlan,
-  actual: number,
-  cx: LowerCtx,
-): { readonly publishArgc: boolean } | null {
-  const params = direct.signature.params;
-  if (actual >= params.length || expr.arguments.some(ts.isSpreadElement)) return null;
-  for (let i = actual; i < params.length; i++) if (params[i]!.kind !== "dynamic") return null;
-  const binding = direct.target.binding;
-  const declaration = binding.kind === "unit" ? cx.identityContext?.declarationByUnitId.get(binding.unitId) : undefined;
-  if (
-    declaration === undefined ||
-    !ts.isFunctionDeclaration(declaration) ||
-    declaration.parameters.length !== params.length ||
-    declaration.parameters.some((parameter) => parameter.initializer || parameter.dotDotDotToken)
-  ) {
-    return null;
-  }
-  return { publishArgc: directCallPublishesArgc(declaration) };
 }
 
 /**
@@ -8256,12 +8114,12 @@ function lowerClosureCall(
  * (#7106 propertyHelper) `delete <dyn>.name` / `delete <dyn>[key]` on a
  * dynamic receiver: the receiver and the (boxed) key as carriers, then the
  * site's runtime wrapper — legacy's generic externref delete arm
- * (`codegen/ir-dynamic-delete.ts`). Returns the delete's boolean, or null when
- * the operand is not that shape (the caller demotes).
+ * (`codegen/ir-dynamic-delete.ts`), or (#7471) on the Prepared path the
+ * realm's [[Delete]] (`dynamic-member-access.ts`). Returns the delete's
+ * boolean, or null when the operand is not that shape (the caller demotes).
  */
 function lowerDynamicDelete(expr: ts.DeleteExpression, cx: LowerCtx): IrValueId | null {
-  let operand: ts.Expression = expr.expression;
-  while (ts.isParenthesizedExpression(operand)) operand = operand.expression;
+  const operand = skipOuterExpressions(expr.expression);
   let receiverExpr: ts.Expression;
   let keyExpr: ts.Expression | undefined;
   let keyName: string | undefined;
@@ -8276,7 +8134,11 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: LowerCtx): IrValueId 
   }
   const symbol = cx.resolver?.dynamicDeleteSymbol?.(expr);
   if (symbol === undefined) return null;
-  const receiver = lowerExpr(receiverExpr, cx, irDynamic());
+  const lowered = lowerExpr(receiverExpr, cx, irDynamic());
+  const receiver =
+    cx.resolver?.dynamicDeleteBoxesExternref?.() === true && isRawExternrefReceiver(cx.builder.typeOf(lowered), cx)
+      ? cx.builder.emitBox(lowered, irDynamic())
+      : lowered;
   if (cx.builder.typeOf(receiver).kind !== "dynamic") return null;
   const key =
     keyName !== undefined
@@ -8288,6 +8150,36 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: LowerCtx): IrValueId 
     throw new Error(`ir/from-ast: dynamic delete produced no value in ${cx.funcName}`);
   }
   return result;
+}
+
+/**
+ * (#7471) `delete` of an operand that is no property reference (§13.5.1.2), reached only on the Prepared path (the
+ * ordinary selector refuses it, `expr-delete-no-ir-lowering`). A name a function or the script declares is a
+ * declarative binding, or a script `var` / function the global object holds non-configurable: `false`, the name
+ * unevaluated (steps 3–4; strict code rejects the form early). Any other expression is evaluated and answers `true`
+ * (step 2). A `with` binding (an object environment's, whose [[Delete]] can remove it) and a name only the global
+ * object holds refuse by name. Returns null for a property reference.
+ */
+function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: LowerCtx): IrValueId | null {
+  const operand = skipOuterExpressions(expr.expression);
+  if (ts.isPropertyAccessExpression(operand) || ts.isElementAccessExpression(operand)) return null;
+  if (!ts.isIdentifier(operand)) {
+    lowerDiscardedExpression(expr.expression, cx);
+    return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
+  }
+  const read = classifyIdentifierRead(operand, cx);
+  if (read.kind === "scope" && read.binding.kind === "withField")
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: delete of a with-scope binding in ${cx.funcName}`);
+  // An unshadowed `arguments` inside a non-arrow function is that function's own binding.
+  const ownArguments =
+    operand.text === "arguments" &&
+    ts.findAncestor(operand, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node)) !== undefined;
+  if (read.kind !== "scope" && read.kind !== "module-binding" && read.kind !== "top-level-function" && !ownArguments)
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: delete of "${operand.text}", which names no binding this lowering resolves, in ${cx.funcName}`,
+    );
+  return cx.builder.emitConst({ kind: "bool", value: false }, IR_BOOL);
 }
 
 /**
@@ -8371,26 +8263,7 @@ function lowerNestedFuncCall(
   for (const cap of binding.captures) {
     const live = cx.scope.get(cap.name);
     if (cap.mutable) {
-      if (live?.kind === "local" && live.type.kind === "boxed") {
-        args.push(live.value);
-      } else if (live?.kind === "local") {
-        const innerVal = asVal(cap.type);
-        if (!innerVal) {
-          demoteToLegacy(
-            "call-resolution-unsupported",
-            `ir/from-ast: mutable nested capture "${cap.name}" must be a primitive (${cx.funcName})`,
-          );
-        }
-        const cell = cx.builder.emitRefCellNew(live.value, innerVal);
-        // #1926 — boxed.inner is an IrType; wrap the scalar ValType with irVal.
-        cx.scope.set(cap.name, { kind: "local", value: cell, type: { kind: "boxed", inner: irVal(innerVal) } });
-        args.push(cell);
-      } else {
-        demoteToLegacy(
-          "call-resolution-unsupported",
-          `ir/from-ast: nested mutable capture "${cap.name}" not in scope (${cx.funcName})`,
-        );
-      }
+      args.push(mutableCaptureCell(cap.name, "call-resolution-unsupported", cx).value);
     } else {
       // Read-only capture — read the CURRENT value from outer scope. If
       // an earlier sibling's mutable capture upgraded the binding to a
@@ -8457,6 +8330,8 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   if (openCarrierHome !== undefined) return emitOpenCarrierObject(cx.builder, openCarrierHome);
   const primitiveWrapper = lowerPrimitiveWrapperConstruction(expr, cx);
   if (primitiveWrapper !== null) return primitiveWrapper;
+  const literalFunction = lowerLiteralDynamicCodeSite(expr, cx);
+  if (literalFunction !== undefined) return literalFunction;
   // (#4461) `new Map()` on a lane whose `Map` carrier is the native `$Map`
   // struct. Intercepted before the extern-class registry, which has no `Map`
   // entry at all in host-free mode — the pre-#4461 behaviour was the
@@ -9323,7 +9198,7 @@ function tryLowerNativeBufferOperation(expr: ts.Expression, cx: LowerCtx): IrVal
     builder: cx.builder,
     funcName: cx.funcName,
     lower: (operand, hint) => lowerExpr(operand, cx, hint),
-    toNumber: (value) => relOperandToF64(value, cx.builder.typeOf(value), cx),
+    toNumber: (value) => relOperandToF64(value, cx.builder.typeOf(value), cx.builder),
     toDynamic: (value, operand) => boxConcreteToDynamic(value, cx.builder.typeOf(value), operand, cx),
   });
 }
@@ -9423,17 +9298,15 @@ function lowerArrayPrototypeBorrowCall(borrow: PrototypeBorrowCall, cx: LowerCtx
 }
 
 /**
- * Is `receiver` the unshadowed ambient global of its name — no scope, module or
- * source binding of it? The self-host stdlib builder has no checker-backed
- * ambient callback; user-source builds do, and an explicit `false` preserves
- * shadow safety; (#7354 O1) Prepared also asks `builtin-global-binding.ts`.
+ * Is `receiver` (`X` of `X.k(…)`) the unshadowed ambient global of its name, whose `k` folds? The self-host stdlib
+ * builder has no checker callback; an explicit `false` preserves shadow safety; (#7354 O1, #7350) the member rule.
  */
 function isAmbientReceiver(receiver: ts.Identifier, isDirectModuleBinding: boolean, cx: LowerCtx): boolean {
   return (
     !isDirectModuleBinding &&
     cx.scope.get(receiver.text) === undefined &&
     cx.resolver?.isAmbientBinding?.(receiver) !== false &&
-    cx.resolver?.isPristineBuiltinGlobal?.(receiver) !== false
+    cx.resolver?.foldsBuiltinMember?.(receiver) !== false
   );
 }
 
@@ -9742,18 +9615,11 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
   // (#7106 S1c) `Object.prototype.toString.call(v)` on the ambient `Object`:
   // the operand must already be the dynamic carrier (the selector admits no
   // statically primitive operand); the classifier runs in the lane's runtime.
+  const tagReceiver = objectTagCallReceiver(expr);
   if (
-    methodName === "call" &&
-    ts.isPropertyAccessExpression(expr.expression.expression) &&
-    expr.expression.expression.name.text === "toString" &&
-    ts.isPropertyAccessExpression(expr.expression.expression.expression) &&
-    expr.expression.expression.expression.name.text === "prototype" &&
-    ts.isIdentifier(expr.expression.expression.expression.expression) &&
-    expr.expression.expression.expression.expression.text === "Object" &&
-    expr.arguments.length === 1 &&
-    !ts.isSpreadElement(expr.arguments[0]!) &&
+    tagReceiver !== undefined &&
     cx.scope.get("Object") === undefined &&
-    cx.resolver?.isAmbientBinding?.(expr.expression.expression.expression.expression) !== false
+    cx.resolver?.isAmbientBinding?.(tagReceiver) !== false
   ) {
     const raw = lowerExpr(expr.arguments[0]!, cx, irDynamic());
     const rawType = cx.builder.typeOf(raw);
@@ -9785,36 +9651,31 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       `ir/from-ast: JSON.stringify of ${describeIrType(rawType)} operand is deferred (${cx.funcName})`,
     );
   }
-  // Exact-arity Math builtins become semantic intrinsics before receiver
-  // lowering because the ambient `Math` global has no IR value binding.
-  // Recheck the selector proof here so divergence fails with a clear error.
+  // Exact-arity Math builtins become semantic intrinsics before receiver lowering (the ambient `Math` has no IR
+  // value binding); the selector proof is rechecked so divergence fails with a clear error.
   if (receiverIdentifier?.text === "Math" && isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)) {
     const plan = IR_MATH_METHOD_TABLE[methodName];
     if (plan !== undefined && expr.arguments.length === plan.arity) {
-      const args = expr.arguments.map((argExpr) => {
+      // (#7564) On the realm's lane every argument is evaluated, then each is converted in order (ToNumber).
+      const host = functionObjectLoweringHost(cx);
+      const realm = host.createsFunctionObjects();
+      const values = expr.arguments.map((argExpr) => {
+        if (realm) return host.lowerExpression(argExpr);
         const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
         const argType = cx.builder.typeOf(arg);
-        if (argType.kind !== "val" || argType.val.kind !== "f64") {
-          demoteToLegacy(
-            "method-call-unsupported",
-            `ir/from-ast: Math.${methodName} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`,
-          );
-        }
-        return arg;
+        if (argType.kind === "val" && argType.val.kind === "f64") return arg;
+        const detail = `Math.${methodName} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`;
+        return demoteToLegacy("method-call-unsupported", `ir/from-ast: ${detail}`);
       });
-      const source = expr.getSourceFile();
-      const position = source.getLineAndCharacterOfPosition(expr.getStart(source));
-      return cx.builder.emitIntrinsic(plan.intrinsic, args, {
-        line: position.line + 1,
-        column: position.character,
-      });
+      const args = realm ? values.map((arg, index) => realmToNumber(arg, expr.arguments[index]!, host)) : values;
+      const position = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
+      return cx.builder.emitIntrinsic(plan.intrinsic, args, { line: position.line + 1, column: position.character });
     }
     demoteToLegacy("method-call-unsupported", `ir/from-ast: Math.${methodName} not in IR whitelist (${cx.funcName})`);
   }
   // (#7106) `Number.isNaN(x)`, `Object.is(a, b)`, `Array.isArray(x)`: typed by operand family, like Math above.
-  const staticPredicate = staticPredicatePlan(expr, (receiver) =>
-    isAmbientReceiver(receiver, receiverIsDirectModuleBinding, cx),
-  );
+  const ambient = (receiver: ts.Identifier) => isAmbientReceiver(receiver, receiverIsDirectModuleBinding, cx);
+  const staticPredicate = staticPredicatePlan(expr, ambient, functionObjects.realmStatics(cx.resolver));
   if (staticPredicate !== undefined) return lowerStaticPredicateCall(expr, staticPredicate, staticPredicateHost(cx));
 
   // (#3144) `C.m(args)` — static method call on a locally-declared class.
@@ -9916,10 +9777,9 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     return result;
   }
 
+  if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType.kind === "dynamic"))
+    return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
   if (recvType.kind === "dynamic") {
-    if (functionObjects.createsFunctionObjects(cx.resolver))
-      // (#7354 F2) [[Get]], then the call with `this`.
-      return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
     // Preserve the static property name for the host-side ordinary-class
     // bridge. IR's dynamic runtime helper intentionally accepts an arbitrary
     // key at execution time, so the finalizer otherwise cannot know which
@@ -10361,27 +10221,6 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
  * sentinel pattern, so from-ast reads no `nativeStrings`.
  */
 export { IR_STRING_COMPARE_FN } from "./runtime-symbols.js";
-
-/**
- * (#3167) Emit a both-string relational `<`/`>`/`<=`/`>=`. Calls the mode-
- * resolved compare helper for a -1/0/1 sign, then folds to the operator's
- * boolean via a signed i32 compare of the sign against 0 (`foldOp`). Total
- * for two strings — the sign is never the dynamic-path `2` sentinel.
- */
-function emitStringRelational(
-  lhs: IrValueId,
-  rhs: IrValueId,
-  foldOp: "i32.lt_s" | "i32.gt_s" | "i32.le_s" | "i32.ge_s",
-  cx: LowerCtx,
-): IrValueId {
-  const sign = cx.builder.emitCall(irIntrinsicFuncRef(IR_STRING_COMPARE_FN), [lhs, rhs], irVal({ kind: "i32" }));
-  if (sign === null) {
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    throw new Error(`ir/from-ast: string compare produced void result (${cx.funcName})`);
-  }
-  const zero = cx.builder.emitConst({ kind: "i32", value: 0 }, irVal({ kind: "i32" }));
-  return cx.builder.emitBinary(foldOp, sign, zero, irVal({ kind: "i32" }));
-}
 
 function lowerStringMethodCall(
   methodName: string,
@@ -10911,10 +10750,19 @@ function lowerDynamicMemberCompound(
 ): boolean {
   const member = dynamicNamedMember(lhs, recv, cx);
   if (member === undefined) return false;
+  refuseBigIntDynamicOperand(cx, lhs, ...(rhs === null ? [] : [rhs]));
   const old = cx.builder.emitDynMemberGet(member.target, member.key);
-  const stored = rhs === null ? dynamicIncrement(old, token, cx) : dynamicCompoundStep(token, old, lhs, rhs, cx).stored;
-  cx.builder.emitDynMemberSet(member.target, member.key, stored, member.sloppy);
+  const step = rhs === null ? dynamicIncrement(old, token, cx) : dynamicCompoundStep(token, old, lhs, rhs, cx);
+  cx.builder.emitDynMemberSet(member.target, member.key, step.stored, member.sloppy);
   return true;
+}
+
+/** (#7375) An admitted compound RHS as the f64 its ToNumber reads. */
+function admittedCompoundRhsToF64(value: IrValueId, rhs: ts.Expression, cx: LowerCtx): IrValueId {
+  const numeric = numericReaderOperandToF64(value, rhs, cx);
+  // invariant (producer-promise): `compoundWriteAdmissible` admits only RHS families ToNumber reads — #7144.
+  if (numeric === null) throw new Error(`ir/from-ast: admitted compound RHS has no f64 (${cx.funcName})`);
+  return numeric;
 }
 
 /**
@@ -10931,39 +10779,34 @@ function dynamicCompoundStep(
 ): { readonly result: IrValueId; readonly stored: IrValueId } {
   const rhsValue = lowerExpr(rhs, cx, irDynamic());
   const rhsType = cx.builder.typeOf(rhsValue);
-  if (!compoundWriteAdmissible(token, "dynamic", irOperandFamily(rhsType, rhs))) {
+  const rhsFamily = irOperandFamily(rhsType, rhs);
+  if (
+    !compoundWriteAdmissible(token, "dynamic", rhsFamily, laneReadsToNumber(cx.resolver?.supportsBackendCapability))
+  ) {
     const detail = `${ts.tokenToString(token)} of ${describeIrType(rhsType)} has no carrier (${cx.funcName})`;
     demoteToLegacy("compound-assign-unsupported", `ir/from-ast: dynamic compound ${detail}`);
   }
-  const result = lowerDynamicBinaryValues(compoundStepOperator(token), old, rhsValue, left, rhs, cx);
+  // (#7375) An admitted boolean or string RHS enters the step as its ToNumber, an f64 the step reads.
+  const operand = compoundRhsReadsToNumber(token, rhsFamily) ? admittedCompoundRhsToF64(rhsValue, rhs, cx) : rhsValue;
+  const result = lowerDynamicBinaryValues(compoundStepOperator(token), old, operand, left, rhs, cx);
   // invariant (producer-promise): `compoundWriteAdmissible` admits only operands the producer carries — #7144.
   if (result === null) throw new Error(`ir/from-ast: admitted dynamic compound has no lowering (${cx.funcName})`);
   return { result, stored: dynamicBinaryOnCarrier(result, cx) };
 }
 
-/**
- * (#5163) Dispatch the mutating expression-statement shapes this issue adopted:
- * chained assignment, and compound assignment and `++`/`--` on any target
- * (#7183 folded the identifier compound arm in from both dispatchers).
- * Returns `true` when it handled the statement.
- *
- * Shared verbatim by BOTH statement dispatchers (`lowerStatementList` and
- * `lowerStmt`) so the two positions cannot drift — a shape lowered one way at
- * top level and another inside a loop body is exactly the class of divergence
- * the selector's parallel arms are written to prevent.
- *
- * Property chains evaluate receivers before the RHS; identifier chains reuse
- * the ordinary assignment producer recursively.
- */
-function lowerAdoptedMutatingStatement(expr: ts.Expression, cx: LowerCtx): boolean {
+/** Lower assignments and updates whose result is discarded, including the last statement of a void function. */
+function lowerStatementMutation(expression: ts.Expression, cx: LowerCtx): boolean {
+  const expr = peelParensExpr(expression);
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerAdoptedMutatingStatement(expr, cx));
+    return withNodeSourceSite(cx, expr, () => lowerStatementMutation(expr, cx));
   if (ts.isBinaryExpression(expr)) {
     const op = expr.operatorToken.kind;
-    // S3 — `a = b = e;`.
-    const chain = op === ts.SyntaxKind.EqualsToken ? peelAssignmentChain(expr) : null;
-    if (chain !== null) {
-      lowerBinary(expr, cx, IR_F64);
+    if (op === ts.SyntaxKind.EqualsToken) {
+      if (peelAssignmentChain(expr) !== null) lowerBinary(expr, cx, IR_F64);
+      else if (ts.isIdentifier(expr.left)) lowerIdentifierAssignment(expr.left, expr.right, cx);
+      else if (ts.isPropertyAccessExpression(expr.left)) lowerPropertyAssignment(expr, cx);
+      else if (ts.isElementAccessExpression(expr.left)) lowerElementStore(expr.left, expr.right, cx);
+      else return false;
       return true;
     }
     // `x %= e;` / S1/S2 `o.x += e;` / `a[i] *= e;`. Separate from the `=` arms
@@ -10993,7 +10836,7 @@ function lowerAdoptedMutatingStatement(expr: ts.Expression, cx: LowerCtx): boole
   if (expr.operator !== ts.SyntaxKind.PlusPlusToken && expr.operator !== ts.SyntaxKind.MinusMinusToken) return false;
   const operand = expr.operand;
   if (ts.isIdentifier(operand)) {
-    lowerIncrementDecrement(operand, expr.operator, cx);
+    lowerIncrementDecrement(operand, expr, cx);
     return true;
   }
   if (ts.isPropertyAccessExpression(operand)) {
@@ -11483,34 +11326,29 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`,
     );
   }
-  const init = stmt.initializer;
-  if (!ts.isVariableDeclarationList(init) || init.declarations.length !== 1) {
-    // invariant (producer-promise): the prepared plan and the lowering disagree — a plan<->builder desync — #4502.
-    throw new Error(`ir/from-ast: for-in init shape drift in ${cx.funcName}`);
-  }
-  const declaration = init.declarations[0]!;
-  if (!ts.isIdentifier(declaration.name) || declaration.initializer) {
-    // invariant (producer-promise): the prepared plan and the lowering disagree — a plan<->builder desync — #4502.
-    throw new Error(`ir/from-ast: for-in head shape drift in ${cx.funcName}`);
-  }
+  // (#7377) Without a selector (the Prepared producer) a function's head would need the function's `var` hoisting.
+  if (cx.unselected && cx.moduleBindings === undefined)
+    throw new IrUnsupportedError(
+      "body-shape-rejected",
+      "build",
+      `ir/from-ast: for-in head in a function: function \`var\` hoisting is not modelled on the Prepared path (${cx.funcName})`,
+    );
+  const head = forInHead(stmt, cx);
 
-  const receiver = lowerExpr(stmt.expression, cx, irDynamic());
-  if (cx.builder.typeOf(receiver).kind !== "dynamic") {
-    // invariant (producer-promise): the carrier the producer promised was dropped — #4502.
-    throw new Error(`ir/from-ast: for-in receiver lost dynamic carrier in ${cx.funcName}`);
-  }
+  const receiver = forInReceiver(stmt.expression, cx);
 
   const externref = irVal({ kind: "externref" });
   const i32 = irVal({ kind: "i32" });
-  const keys = cx.builder.emitCall(irRuntimeFuncRef(plan.keys), [receiver], externref);
+  const keys = cx.builder.emitCall(plan.keys, [receiver], externref);
   // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
   if (keys === null) throw new Error(`ir/from-ast: for-in keys helper returned void in ${cx.funcName}`);
-  const length = cx.builder.emitCall(irRuntimeFuncRef(plan.len), [keys], i32);
+  const length = cx.builder.emitCall(plan.len, [keys], i32);
   // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
   if (length === null) throw new Error(`ir/from-ast: for-in length helper returned void in ${cx.funcName}`);
 
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
-  const keySlot = cx.builder.declareSlot(`__forin_${declaration.name.text}`, { kind: "externref" });
+  // The loop keeps the key in a slot of its own only where the head names no binding (`forInHead`).
+  const keySlot = head.target ? undefined : cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" });
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
 
   let condValue: IrValueId | null = null;
@@ -11538,13 +11376,14 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   // is `extern.convert_any`), so the head reads as `dynamic` — the selector's
   // `forInHeadValueIsDynamicCarrier` admits exactly this lane.
   const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
-  bodyScope.set(declaration.name.text, {
-    kind: "slot",
-    slotIndex: keySlot,
-    type: externref,
-    ...(headIsHostString ? { asType: { kind: "string" } as IrType } : {}),
-    ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
-  });
+  if (keySlot !== undefined)
+    bodyScope.set(head.name.text, {
+      kind: "slot",
+      slotIndex: keySlot,
+      type: externref,
+      ...(headIsHostString ? { asType: { kind: "string" } as IrType } : {}),
+      ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
+    });
   const bodyCx: LowerCtx = {
     ...cx,
     scope: bodyScope,
@@ -11552,19 +11391,25 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
     breakTargetLabel: loopLabel,
     pendingLoopLabel: undefined,
   };
+  // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
+  // store refuses the externref by name.
+  const keyType = head.target && headIsDynamicCarrier ? irDynamic() : externref;
   const body = cx.builder.collectBodyInstrs(() => {
-    const key = cx.builder.emitCall(
-      irRuntimeFuncRef(plan.get),
-      [keys, cx.builder.emitSlotRead(counterSlot)],
-      externref,
-    );
+    const key = cx.builder.emitCall(plan.get, [keys, cx.builder.emitSlotRead(counterSlot)], keyType);
     // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
     if (key === null) throw new Error(`ir/from-ast: for-in key helper returned void in ${cx.funcName}`);
-    cx.builder.emitSlotWrite(keySlot, key);
-    const live = cx.builder.emitCall(irRuntimeFuncRef(plan.has), [receiver, key], i32);
+    // Two write positions, on purpose. The loop's own slot is written before `has`: nothing outside the loop reads
+    // it, so the order is unobservable, and moving it would change the ordinary pipeline's bytes. (#7377) A binding
+    // is written after `has`, in the live branch: a key deleted mid-loop must never reach it (node keeps the
+    // previous key). Do not unify them.
+    if (keySlot !== undefined) cx.builder.emitSlotWrite(keySlot, key);
+    const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
     // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
     if (live === null) throw new Error(`ir/from-ast: for-in liveness helper returned void in ${cx.funcName}`);
-    const liveBody = cx.builder.collectBodyInstrs(() => lowerStmt(stmt.statement, bodyCx));
+    const liveBody = cx.builder.collectBodyInstrs(() => {
+      if (head.target) storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
+      lowerStmt(stmt.statement, bodyCx);
+    });
     cx.builder.emitIfStmt({ cond: live, then: liveBody, else: [] });
   });
 
@@ -11575,6 +11420,68 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   });
   cx.builder.emitForLoop({ cond, condValue, body, update, loopLabel });
   joinScopeStringEncodingFacts(cx.scope, [loopScope]);
+}
+
+/**
+ * The for-in receiver on the dynamic carrier. (#7377) Without a selector (the Prepared producer) it may have a
+ * concrete type, a typed script var's number for one: a boxed primitive reaches the key snapshot, which aborts.
+ */
+function forInReceiver(expression: ts.Expression, cx: LowerCtx): IrValueId {
+  const value = lowerExpr(expression, cx, irDynamic());
+  const type = cx.builder.typeOf(value);
+  const boxed = type.kind === "dynamic" ? value : boxConcreteToDynamic(value, type, expression, cx);
+  if (boxed !== null && cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
+  throw new IrUnsupportedError(
+    "operand-coercion-unsupported",
+    "build",
+    `ir/from-ast: for-in receiver of ${describeIrType(type)} has no dynamic carrier (${cx.funcName})`,
+  );
+}
+
+/**
+ * (#7377) A for-in head's name and the binding each key is written to: a `var` head's script var, an identifier
+ * head's script var, or none, where the loop keeps the key in a slot of its own. That slot is sound only behind the
+ * ordinary selector, which refuses a head already in scope (`forin-head-shadow`) and every module-init head
+ * (`forin-head-module-var`); without one (the Prepared producer) a `var` head with no script var refuses. Emits
+ * nothing.
+ */
+function forInHead(
+  stmt: ts.ForInStatement,
+  cx: LowerCtx,
+): { readonly name: ts.Identifier; readonly target: IdentifierWriteTarget | undefined } {
+  const init = stmt.initializer;
+  if (ts.isVariableDeclarationList(init)) {
+    const declaration = init.declarations[0];
+    if (init.declarations.length !== 1 || !ts.isIdentifier(declaration!.name) || declaration!.initializer) {
+      // invariant (producer-promise): the prepared plan and the lowering disagree — a plan<->builder desync — #4502.
+      throw new Error(`ir/from-ast: for-in head shape drift in ${cx.funcName}`);
+    }
+    const name = declaration!.name;
+    if (bindUninitializedModuleVar(declaration!, name.text, cx))
+      return { name, target: identifierWriteTarget(name, name, cx) };
+    if (cx.unselected)
+      throw new IrUnsupportedError(
+        "body-shape-rejected",
+        "build",
+        `ir/from-ast: for-in head "${name.text}" declares no script var (${cx.funcName})`,
+      );
+    return { name, target: undefined };
+  }
+  if (!ts.isIdentifier(init))
+    throw new IrUnsupportedError(
+      "body-shape-rejected",
+      "build",
+      `ir/from-ast: for-in head is not an identifier (${cx.funcName})`,
+    );
+  refuseImmutableWrite(init, "for-in head write to", cx);
+  const target = identifierWriteTarget(init, init, cx) ?? refuseUndeclaredWrite(init, cx);
+  if (target.kind === "scope" && target.binding.kind !== "moduleGlobal")
+    throw new IrUnsupportedError(
+      "body-shape-rejected",
+      "build",
+      `ir/from-ast: for-in head "${init.text}" is not a script var (${cx.funcName})`,
+    );
+  return { name: init, target };
 }
 
 // ---------------------------------------------------------------------------
@@ -11636,8 +11543,14 @@ function lowerToBooleanForCondition(
     const zero = cx.builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }));
     return cx.builder.emitBinary("f64.gt", length, zero, IR_BOOL);
   }
-  if (irType.kind === "object" || irType.kind === "class" || irType.kind === "closure" || kind === "ref") {
-    // A statically non-null wasmgc reference is ALWAYS truthy.
+  if (
+    irType.kind === "object" ||
+    irType.kind === "class" ||
+    irType.kind === "closure" ||
+    kind === "ref" ||
+    (kind === "externref" && isPreparedObjectLiteral(conditionExpr, cx))
+  ) {
+    // An object is truthy after its initializer has run.
     return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
   }
   if (
@@ -12133,7 +12046,8 @@ function lowerForStatement(stmt: ts.ForStatement, cx: LowerCtx, bodyOverride?: (
   // 1. Init — emit inline before the for.loop instr. (#7106 lever L) A
   // `<module-init>` `var` head declares script `var`s, so it binds them in the
   // enclosing scope, as a `var` statement does; any other head binds in the loop's.
-  const scriptVarHead = cx.moduleBindings !== undefined && isModuleInitVarList(stmt.initializer);
+  const scriptVarHead =
+    cx.moduleBindings !== undefined && isModuleInitVarList(stmt.initializer, moduleInitScriptVarModel(cx));
   if (stmt.initializer && scriptVarHead) lowerForInitializer(stmt.initializer, { ...cx, pendingLoopLabel: undefined });
   const innerCx: LowerCtx = { ...cx, scope: new Map(cx.scope), pendingLoopLabel: undefined };
   if (stmt.initializer && !scriptVarHead) lowerForInitializer(stmt.initializer, innerCx);
@@ -12305,7 +12219,7 @@ function lowerForUpdateExpr(expr: ts.Expression, cx: LowerCtx): void {
   if (ts.isPostfixUnaryExpression(expr) || ts.isPrefixUnaryExpression(expr)) {
     const op = expr.operator;
     if ((op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) && ts.isIdentifier(expr.operand)) {
-      lowerIncrementDecrement(expr.operand, op, cx);
+      lowerIncrementDecrement(expr.operand, expr, cx);
       return;
     }
   }
@@ -12736,11 +12650,20 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     withNodeSourceSite(cx, stmt, () => lowerStmt(stmt, cx));
     return;
   }
+  if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));
-    lowerBodyStatements(stmt.statements, childCx);
+    lowerBlockStatements(stmt.statements, childCx);
     joinScopeStringEncodingFacts(cx.scope, [childCx.scope]);
+    return;
+  }
+  // (#7372) A script's block function; (#7354 L0c) a function's, whose `if` arm is a block of its own (B.3.4).
+  if (ts.isFunctionDeclaration(stmt) && annexB.evaluateBlockFunction(stmt, annexBHost(cx))) return;
+  if (ts.isFunctionDeclaration(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) {
+    const blockCx: LowerCtx = ts.isIfStatement(stmt.parent) ? { ...cx, scope: new Map(cx.scope) } : cx;
+    if (ts.isIfStatement(stmt.parent)) hoistBlockFunctions([stmt], blockCx);
+    lowerBlockFunctionEvaluation(stmt, blockCx);
     return;
   }
   if (ts.isVariableStatement(stmt)) {
@@ -12759,34 +12682,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
       lowerYield(stmt.expression, cx);
       return;
     }
-    // (#5163) The adopted mutating shapes — the SAME helper the top-level
-    // dispatcher uses, consulted at the same point in the order.
-    if (lowerAdoptedMutatingStatement(stmt.expression, cx)) return;
-    if (ts.isBinaryExpression(stmt.expression)) {
-      const op = stmt.expression.operatorToken.kind;
-      // Plain assignment `<id> = <expr>` — id MUST resolve to a `slot`
-      // binding (mutation pre-pass should have detected it). For
-      // property assignment, dispatch to `lowerPropertyAssignment`
-      // (the slice-4 helper).
-      if (op === ts.SyntaxKind.EqualsToken) {
-        if (ts.isIdentifier(stmt.expression.left)) {
-          lowerIdentifierAssignment(stmt.expression.left, stmt.expression.right, cx);
-          return;
-        }
-        if (ts.isPropertyAccessExpression(stmt.expression.left)) {
-          lowerPropertyAssignment(stmt.expression, cx);
-          return;
-        }
-        // (#2856 C2) element store `arr[i] = v;` in a body buffer.
-        if (ts.isElementAccessExpression(stmt.expression.left)) {
-          lowerElementStore(stmt.expression.left, stmt.expression.right, cx);
-          return;
-        }
-      }
-    }
-    // Slice 12 (#1280): postfix `i++` / `i--` and prefix `++i` / `--i` as
-    // expression statements are handled by `lowerAdoptedMutatingStatement`
-    // above, alongside the #5163 member targets that share their desugaring.
+    if (lowerStatementMutation(stmt.expression, cx)) return;
     // (#4459) Value-discarding statement inside a body buffer — the same
     // `lowerDiscardedExpression` the top-level walker uses. A discarded
     // ternary collects one buffer per arm and emits `if.stmt` (#2952
@@ -12863,7 +12759,6 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     lowerEarlyReturn(stmt, cx);
     return;
   }
-  if (ts.isFunctionDeclaration(stmt) && annexB.evaluateBlockFunction(stmt, annexBHost(cx))) return;
   demoteToLegacy(
     "body-shape-rejected",
     `ir/from-ast: unsupported body statement ${ts.SyntaxKind[stmt.kind]} in ${cx.funcName}`,
@@ -12881,6 +12776,12 @@ function lowerBodyStatements(statements: readonly ts.Statement[], cx: LowerCtx):
     lowerStmt(s, cx);
     if (cx.builder.activeBufferBranched()) return;
   }
+}
+
+/** A block's statements, its functions bound at its entry (`hoistBlockFunctions`). */
+function lowerBlockStatements(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  hoistBlockFunctions(statements, cx);
+  lowerBodyStatements(statements, cx);
 }
 
 /**
@@ -12915,7 +12816,7 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
       type: field.type,
     });
   }
-  lowerBodyStatements(stmt.statement.statements, bodyCx);
+  lowerBlockStatements(stmt.statement.statements, bodyCx);
 }
 
 /**
@@ -13059,10 +12960,9 @@ function lowerBreakContinueStatement(stmt: ts.BreakStatement | ts.ContinueStatem
 /**
  * #2952 slice 4 — lower `switch (disc) { case <numeric literal>: ... }` to
  * the `switch` IR instr (block-per-case ladder; see IrInstrSwitch in
- * nodes.ts). The selector admits only numeric-literal case tests, so
- * clause selection is a compile-time table; the disc must lower to
- * i32/f64 (ref/string/dynamic discs throw → clean legacy demote, same
- * discipline as loop conds, #2136).
+ * nodes.ts). Clause selection is a compile-time table over the
+ * discriminant `switchDiscriminant` (switch-dispatch.ts) answers: the
+ * numeric-literal tests themselves, or clause indexes.
  *
  * Scope: per §14.12 the whole case block is ONE declaration scope shared
  * across clauses — mirrored by a single `switchCx` scope Map reused for
@@ -13075,31 +12975,10 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
     return;
   }
   const clauses = stmt.caseBlock.clauses;
-  // The selector's own predicate: the Prepared path has no selector, and the string dispatch skips non-literals.
-  const caseTests = switchCaseTests(stmt);
-  if (caseTests.kind === "rejected")
-    throw new IrUnsupportedError("body-shape-rejected", "build", `ir/from-ast: ${caseTests.reason} in ${cx.funcName}`);
-  const stringTestTexts = clauses.map((clause) =>
-    ts.isCaseClause(clause) ? stringCaseTestValue(clause.expression) : null,
+  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, functionObjectLoweringHost(cx), (hint) =>
+    lowerExpr(stmt.expression, cx, hint),
   );
-  const isStringSwitch = caseTests.kind === "string";
-
-  // #2952 slice 6b — a STRING-tested switch reuses the numeric ladder by
-  // computing a dispatch INDEX first: `disc` is compared against each case's
-  // literal with the IR's abstract `string.eq`, and the matching clause's
-  // index (or -1) becomes the i32 discriminant of the ordinary
-  // `IrInstrSwitch`. Deliberately NO new IR node/field (and therefore no
-  // exhaustiveness sweep): the ladder, br_table fast path, fallthrough
-  // layout, `break` frame and verifier rules all stay exactly as slice 4
-  // shipped them, and preparation still sees the string consts / `string.eq`
-  // as ordinary IR instructions, so provider binding needs no special case.
-  const dispatch = isStringSwitch ? lowerStringSwitchDispatch(stmt, cx, stringTestTexts) : null;
-
-  const discRaw = dispatch ? dispatch.disc : lowerExpr(stmt.expression, cx, irVal({ kind: "f64" }));
-  const discT = asVal(cx.builder.typeOf(discRaw));
-  if (!discT || (discT.kind !== "f64" && discT.kind !== "i32")) {
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: switch disc must lower to i32/f64 in ${cx.funcName}`);
-  }
+  const discT = asVal(cx.builder.typeOf(discRaw))!;
   const discSlot = cx.builder.declareSlot("__switch_disc", discT);
   // A labeled switch (`lbl: switch (...)`) adopts the pre-allocated label
   // as its break target, so `break lbl` and unlabeled `break` coincide.
@@ -13111,15 +12990,17 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
     pendingLoopLabel: undefined,
   };
   annexB.instantiateBlockFunctions(stmt.caseBlock, annexBHost(switchCx));
+  hoistBlockFunctions(
+    clauses.flatMap((clause) => [...clause.statements]),
+    switchCx,
+  );
   const tests: (number | null)[] = [];
   const bodies: (readonly IrInstr[])[] = [];
   for (let k = 0; k < clauses.length; k++) {
     const clause = clauses[k]!;
     if (ts.isCaseClause(clause)) {
-      // String switch: the test IS the clause index (the dispatch chain
-      // above already resolved the literal comparison). Numeric switch:
-      // the literal's value, as slice 4.
-      const v = dispatch ? k : numericCaseTestValue(clause.expression);
+      // An index dispatch already resolved the comparison; a numeric switch compares the literal's value.
+      const v = byIndex ? k : numericCaseTestValue(clause.expression);
       if (v === null) {
         // invariant (producer-promise): the selector's own gate already decided this predicate — #4502.
         throw new Error(
@@ -13134,77 +13015,6 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
   }
   cx.builder.emitSwitch({ disc: discRaw, discSlot, tests, bodies, breakLabel });
   joinScopeStringEncodingFacts(cx.scope, [switchCx.scope]);
-}
-
-/**
- * #2952 slice 6b — compute the dispatch INDEX of a string-tested switch.
- *
- * Emits, into the CURRENT buffer (so no cross-buffer SSA reference is
- * created — nested buffers are self-contained, see the slice-1 note):
- *
- * ```
- *   <disc>                       ;; evaluated exactly ONCE (§14.12.9 step 1)
- *   match := -1
- *   if (string.eq(disc, lit[n-1])) match := n-1     ;; REVERSE source order
- *   …
- *   if (string.eq(disc, lit[0]))   match := 0
- *   → slot.read(match)                              ;; i32 discriminant
- * ```
- *
- * **Why reverse order + unconditional writes rather than a short-circuiting
- * chain.** A short-circuit chain would have to evaluate `disc` inside a
- * NESTED if-buffer, which cannot reference the outer buffer's SSA value; it
- * would need a string-typed slot and therefore a mode-dependent `(ref
- * $AnyString)` / externref slot ValType. Emitting all comparisons flat in one
- * buffer and letting the FIRST clause in source order win by writing LAST is
- * observationally identical: both operands are strings, so `string.eq` is
- * total, pure and cannot throw — evaluating a comparison JS would have
- * skipped is unobservable. First-clause-wins on duplicate literals is
- * preserved. The measured cost is `n` comparisons instead of up to `n`; a
- * short-circuiting variant is a pure optimisation, banked.
- *
- * The `-1` sentinel is out of the `[0, n)` clause-index range, so it falls to
- * the ladder's no-match target — the `default` clause when present, past the
- * ladder otherwise — through the SAME code slice 4 already emits (including
- * `br_table`, whose min-biased index goes out of range for -1).
- */
-function lowerStringSwitchDispatch(
-  stmt: ts.SwitchStatement,
-  cx: LowerCtx,
-  stringTestTexts: readonly (string | null)[],
-): { readonly disc: IrValueId } {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt)
-    return withNodeSourceSite(cx, stmt, () => lowerStringSwitchDispatch(stmt, cx, stringTestTexts));
-  const i32 = irVal({ kind: "i32" });
-  const discV = lowerExpr(stmt.expression, cx, { kind: "string" });
-  const discKind = cx.builder.typeOf(discV).kind;
-  if (discKind !== "string") {
-    // Selector mirror (`switch-disc-not-string` / `switch-disc-not-string-carrier`).
-    // `IrUnsupportedError` — NOT a bare `throw` — because under IR-first
-    // (#2138) a bare build throw is an `unexpected-internal-throw` INVARIANT
-    // (hard compile error), while a named Unsupported reason demotes cleanly.
-    // The selector gates this shape out, so this is a defence-in-depth mirror
-    // that should never fire; if it ever does, legacy still compiles the
-    // function. Same channel the neighbouring string-operand `===` arm uses.
-    throw new IrUnsupportedError(
-      "operand-coercion-unsupported",
-      "build",
-      `ir/from-ast: string-tested switch disc lowered to ${discKind}, not string, in ${cx.funcName}`,
-    );
-  }
-  const matchSlot = cx.builder.declareSlot("__switch_str_match", { kind: "i32" });
-  cx.builder.emitSlotWrite(matchSlot, cx.builder.emitConst({ kind: "i32", value: -1 }, i32));
-  for (let k = stringTestTexts.length - 1; k >= 0; k--) {
-    const text = stringTestTexts[k];
-    if (text === null) continue; // default clause — no comparison
-    const literal = cx.builder.emitStringConst(text);
-    const matched = cx.builder.emitStringEq(discV, literal, false);
-    const then = cx.builder.collectBodyInstrs(() => {
-      cx.builder.emitSlotWrite(matchSlot, cx.builder.emitConst({ kind: "i32", value: k }, i32));
-    });
-    cx.builder.emitIfStmt({ cond: matched, then, else: [] });
-  }
-  return { disc: cx.builder.emitSlotRead(matchSlot) };
 }
 
 /**
@@ -13279,40 +13089,84 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
     return withMutationSourceSite(cx, id, () => lowerIdentifierAssignment(id, rhs, cx));
   }
   refuseImmutableWrite(id, "assignment to", cx);
+  const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
+  return storeIdentifierWrite(id, target, { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) }, cx);
+}
+
+/** (#7377) Where an identifier write stores: a binding in scope, or a module binding the resolver proved writable. */
+type IdentifierWriteTarget =
+  | { readonly kind: "scope"; readonly binding: ScopeBinding }
+  | { readonly kind: "module"; readonly binding: ModuleBindingGlobal };
+
+/**
+ * (#7377) The value an identifier write stores: `lower` produces it with the target's type as its hint, and `source`
+ * is the expression it is taken from (an assignment's right-hand side, or a for-in head, whose key is already on its
+ * carrier), which the storage boxing and string-encoding facts read.
+ */
+interface IdentifierWriteValue {
+  readonly source: ts.Expression;
+  readonly lower: (type: IrType) => IrValueId;
+}
+
+/**
+ * (#7377) The binding a write of `id` stores into, or `undefined` when `id` names none. (#2856 Capability C) A module
+ * binding outside the scope is written only where the resolver proves it writable for `writeValue`.
+ */
+function identifierWriteTarget(
+  id: ts.Identifier,
+  writeValue: ts.Expression,
+  cx: LowerCtx,
+): IdentifierWriteTarget | undefined {
   const binding = cx.scope.get(id.text);
-  if (!binding) {
-    const readable = cx.resolver?.resolveModuleBinding?.(id);
-    if (readable) {
-      requireMatchingModuleBindingOwner(readable, cx.ownerUnitId, cx.funcName);
-      const writable = cx.resolver?.resolveModuleBinding?.(id, rhs);
-      if (!writable) {
-        demoteToLegacy(
-          "property-write-unsupported",
-          `ir/from-ast: assignment to readonly or representation-incompatible module binding "${id.text}" in ${cx.funcName}`,
-        );
-      }
-      requireMatchingModuleBindingOwner(writable, cx.ownerUnitId, cx.funcName);
-      const result = lowerExpr(rhs, cx, writable.type);
-      const newValue = boxForDynamicModuleStorage(result, writable.type, rhs, cx);
-      const newType = cx.builder.typeOf(newValue);
-      if (!moduleStorageCompatible(newType, writable.type)) {
-        demoteToLegacy(
-          "property-write-unsupported",
-          `ir/from-ast: assignment to module binding "${id.text}" (${describeIrType(writable.type)}) got ${describeIrType(newType)} in ${cx.funcName}`,
-        );
-      }
-      lowerResolvedModuleBindingTdzCheck(id.text, writable, cx);
-      cx.builder.emitGlobalSet(writable.globalRef, newValue);
-      return result;
-    }
+  if (binding) return { kind: "scope", binding };
+  const readable = cx.resolver?.resolveModuleBinding?.(id);
+  if (!readable) return undefined;
+  requireMatchingModuleBindingOwner(readable, cx.ownerUnitId, cx.funcName);
+  const writable = cx.resolver?.resolveModuleBinding?.(id, writeValue);
+  if (!writable) {
     demoteToLegacy(
       "property-write-unsupported",
-      `ir/from-ast: assignment to undeclared identifier "${id.text}" in ${cx.funcName}`,
+      `ir/from-ast: assignment to readonly or representation-incompatible module binding "${id.text}" in ${cx.funcName}`,
     );
   }
+  requireMatchingModuleBindingOwner(writable, cx.ownerUnitId, cx.funcName);
+  return { kind: "module", binding: writable };
+}
+
+function refuseUndeclaredWrite(id: ts.Identifier, cx: LowerCtx): never {
+  demoteToLegacy(
+    "property-write-unsupported",
+    `ir/from-ast: assignment to undeclared identifier "${id.text}" in ${cx.funcName}`,
+  );
+}
+
+/** (#7377) Store `value` into `target`, the binding `id` names; returns the value before any storage boxing. */
+function storeIdentifierWrite(
+  id: ts.Identifier,
+  target: IdentifierWriteTarget,
+  value: IdentifierWriteValue,
+  cx: LowerCtx,
+): IrValueId {
+  const rhs = value.source;
+  if (target.kind === "module") {
+    const writable = target.binding;
+    const result = value.lower(writable.type);
+    const newValue = boxForDynamicModuleStorage(result, writable.type, rhs, cx);
+    const newType = cx.builder.typeOf(newValue);
+    if (!moduleStorageCompatible(newType, writable.type)) {
+      demoteToLegacy(
+        "property-write-unsupported",
+        `ir/from-ast: assignment to module binding "${id.text}" (${describeIrType(writable.type)}) got ${describeIrType(newType)} in ${cx.funcName}`,
+      );
+    }
+    lowerResolvedModuleBindingTdzCheck(id.text, writable, cx);
+    cx.builder.emitGlobalSet(writable.globalRef, newValue);
+    return result;
+  }
+  const binding = target.binding;
   // (#3142 Slice 2) Module-scope binding — write the legacy global.
   if (binding.kind === "moduleGlobal") {
-    const result = lowerExpr(rhs, cx, binding.type);
+    const result = value.lower(binding.type);
     const newValue = boxForDynamicModuleStorage(result, binding.type, rhs, cx);
     const newType = cx.builder.typeOf(newValue);
     if (!moduleStorageCompatible(newType, binding.type)) {
@@ -13326,19 +13180,24 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
     return result;
   }
   if (binding.kind === "local" && binding.type.kind === "boxed") {
-    const newValue = lowerExpr(rhs, cx, binding.type.inner);
-    const newType = cx.builder.typeOf(newValue);
+    const newValue = value.lower(binding.type.inner);
+    // (#7354 L0c) A cell of the dynamic value (the Prepared lane's) stores the value in the carrier.
+    const stored =
+      binding.type.inner.kind === "dynamic"
+        ? functionObjects.concreteIntoDynamic(newValue, rhs, functionObjectLoweringHost(cx))
+        : newValue;
+    const newType = cx.builder.typeOf(stored);
     if (!irTypeAssignable(newType, binding.type.inner)) {
       demoteToLegacy(
         "property-write-unsupported",
         `ir/from-ast: assignment to captured "${id.text}" (${describeIrType(binding.type.inner)}) got ${describeIrType(newType)} in ${cx.funcName}`,
       );
     }
-    cx.builder.emitRefCellSet(binding.value, newValue);
+    cx.builder.emitRefCellSet(binding.value, stored);
     return newValue;
   }
   if (binding.kind === "withField") {
-    const newValue = lowerExpr(rhs, cx, binding.type);
+    const newValue = value.lower(binding.type);
     if (!irTypeAssignable(cx.builder.typeOf(newValue), binding.type)) {
       demoteToLegacy(
         "property-write-unsupported",
@@ -13354,11 +13213,11 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   // (#3741) invariant W — an i32-promoted slot's RHS lowers DIRECTLY to an
   // exact i32; it is never an f64 that we then truncate.
   if (binding.i32Storage) {
-    const value = writePromotedI32Slot(binding.slotIndex, rhs, cx, id.text);
-    const type = asVal(cx.builder.typeOf(value));
+    const written = writePromotedI32Slot(binding.slotIndex, rhs, cx, id.text);
+    const type = asVal(cx.builder.typeOf(written));
     return type?.kind === "i32" && type.boolean === true
-      ? value
-      : cx.builder.emitUnary("f64.convert_i32_s", value, IR_F64);
+      ? written
+      : cx.builder.emitUnary("f64.convert_i32_s", written, IR_F64);
   }
   // Slice 6 part 4 refactor (#1185): when the binding has an asType
   // widening, the IR type the body sees is `asType`, not the
@@ -13367,7 +13226,7 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   // underlying ValType, which `asType` agrees with at the Wasm
   // level (the asType invariant guarantees this).
   const logicalType = binding.asType ?? binding.type;
-  const result = lowerExpr(rhs, cx, logicalType);
+  const result = value.lower(logicalType);
   let newValue = result;
   let newType = cx.builder.typeOf(newValue);
   if (logicalType.kind === "dynamic" && newType.kind !== "dynamic") {
@@ -13406,7 +13265,7 @@ function lowerCompoundAssignment(
     return withMutationSourceSite(cx, id, () => lowerCompoundAssignment(id, compoundOp, rhs, cx));
   }
   refuseImmutableWrite(id, "compound assignment to", cx);
-  const binding = cx.scope.get(id.text);
+  const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     demoteToLegacy(
       "compound-assign-unsupported",
@@ -13431,23 +13290,24 @@ function lowerCompoundAssignment(
   // (#7144) Which slot / value families each operator writes is
   // `compoundWriteAdmissible`; the arms below are its producers.
   const slotFamily = irOperandFamily(logicalType, id);
+  const toNumber = laneReadsToNumber(cx.resolver?.supportsBackendCapability);
+  const read = (): IrValueId =>
+    storage.kind === "moduleGlobal"
+      ? cx.builder.emitGlobalGet(storage.globalRef, logicalType)
+      : storage.kind === "slot"
+        ? cx.builder.emitSlotReadAs(storage.slotIndex, logicalType)
+        : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
+  const write = (value: IrValueId): void => {
+    if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, value);
+    else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, value);
+    else cx.builder.emitRefCellSet(storage.value, value);
+  };
   if (compoundOp === ts.SyntaxKind.PlusEqualsToken && slotFamily === "string") {
-    const lhs =
-      storage.kind === "moduleGlobal"
-        ? cx.builder.emitGlobalGet(storage.globalRef, logicalType)
-        : storage.kind === "slot"
-          ? cx.builder.emitSlotReadAs(storage.slotIndex, logicalType)
-          : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
+    const lhs = read();
     const rhsValue = lowerExpr(rhs, cx, logicalType);
     const rhsString = checkerOperandFamily(rhs, cx) === "string";
     const store = (result: IrValueId, stringEncoding: Encoding) => {
-      if (storage.kind === "moduleGlobal") {
-        cx.builder.emitGlobalSet(storage.globalRef, result);
-      } else if (storage.kind === "slot") {
-        cx.builder.emitSlotWrite(storage.slotIndex, result);
-      } else {
-        cx.builder.emitRefCellSet(storage.value, result);
-      }
+      write(result);
       cx.scope.set(id.text, { ...storage, stringEncoding });
     };
     if (rhsString && cx.builder.typeOf(rhsValue).kind === "dynamic") {
@@ -13477,7 +13337,7 @@ function lowerCompoundAssignment(
       typedValueEvidence(id, storage.type, storage.stringEncoding, cx, logicalType),
       typedValueEvidence(rhs, rhsType, inferStringEncoding(rhs, cx), cx),
     );
-    if (!compoundWriteAdmissible(compoundOp, slotFamily, irOperandFamily(rhsType, rhs)) || !proof) {
+    if (!compoundWriteAdmissible(compoundOp, slotFamily, irOperandFamily(rhsType, rhs), toNumber) || !proof) {
       throw new IrUnsupportedError(
         "string-evidence-unsupported",
         "build",
@@ -13490,24 +13350,19 @@ function lowerCompoundAssignment(
     store(result, proof.resultEncoding);
     return result;
   }
+  if (slotFamily === "dynamic") refuseBigIntDynamicOperand(cx, id, rhs);
   const binaryOp = numberCompoundBinaryOperator(compoundOp);
   // invariant (producer-promise): every caller passes a numeric compound operator (`isNumberCompoundAssignOperator`).
   if (binaryOp === undefined) throw new Error(`ir/from-ast: compound operator has no binary form in ${cx.funcName}`);
-  // (#7354 O7) A dynamic slot reads the binding before the RHS, then takes the dynamic compound step. A dynamic
-  // captured cell needs a separately proven storage contract; `**=` has no dynamic step.
-  const dynamicSlot =
-    slotFamily === "dynamic" && storage.kind !== "local" && compoundOp !== ts.SyntaxKind.AsteriskAsteriskEqualsToken;
-  if (dynamicSlot) {
-    const lhs =
-      storage.kind === "moduleGlobal"
-        ? cx.builder.emitGlobalGet(storage.globalRef, logicalType)
-        : cx.builder.emitSlotReadAs(storage.slotIndex, logicalType);
-    const { result, stored } = dynamicCompoundStep(compoundOp, lhs, id, rhs, cx);
-    if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, stored);
-    else cx.builder.emitSlotWrite(storage.slotIndex, stored);
+  // (#7354 O7) A dynamic slot reads the binding before the RHS, then takes the dynamic compound step; `**=` has none.
+  // (#7354 L0c) A captured cell of the dynamic value exists only on the Prepared lane, where the carrier's cells are
+  // native.
+  if (slotFamily === "dynamic" && compoundOp !== ts.SyntaxKind.AsteriskAsteriskEqualsToken) {
+    const { result, stored } = dynamicCompoundStep(compoundOp, read(), id, rhs, cx);
+    write(stored);
     return result;
   }
-  if (slotFamily === "dynamic" || !compoundWriteAdmissible(compoundOp, slotFamily, "number")) {
+  if (slotFamily === "dynamic" || !compoundWriteAdmissible(compoundOp, slotFamily, "number", toNumber)) {
     demoteToLegacy(
       "compound-assign-unsupported",
       `ir/from-ast: compound assign ${ts.tokenToString(compoundOp)} to "${id.text}" (${describeIrType(logicalType)}) not in slice 6 (${cx.funcName})`,
@@ -13516,15 +13371,10 @@ function lowerCompoundAssignment(
 
   // Desugar: read the slot (or, #3142, the module-binding global), lower the
   // RHS, apply the binop, write back.
-  const lhs =
-    storage.kind === "moduleGlobal"
-      ? cx.builder.emitGlobalGet(storage.globalRef, storage.type)
-      : storage.kind === "slot"
-        ? cx.builder.emitSlotReadAs(storage.slotIndex, logicalType)
-        : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
+  const lhs = read();
   const rhsValue = lowerExpr(rhs, cx, logicalType);
   const rhsType = cx.builder.typeOf(rhsValue);
-  if (!compoundWriteAdmissible(compoundOp, slotFamily, irOperandFamily(rhsType, rhs))) {
+  if (!compoundWriteAdmissible(compoundOp, slotFamily, irOperandFamily(rhsType, rhs), toNumber)) {
     // (#3565) DESIGNED demote: an RHS with no numeric carrier (e.g. an
     // externref value yielded by a generator in `s += v`) is a typed refusal,
     // not a producer contradiction, so legacy compiles it.
@@ -13534,35 +13384,57 @@ function lowerCompoundAssignment(
       `ir/from-ast: compound assign RHS has no numeric carrier (got ${describeIrType(rhsType)}) in ${cx.funcName}`,
     );
   }
-  // An f64 slot and an admitted (number or `void`) RHS are both f64 already.
-  const result = emitNumberBinary(binaryOp, lhs, rhsValue, id, rhs, cx);
-  if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, result);
-  else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, result);
-  else cx.builder.emitRefCellSet(storage.value, result);
+  // An f64 slot is f64 already; (#7375) an admitted boolean or string RHS is read with ToNumber.
+  const result = emitNumberBinary(binaryOp, lhs, admittedCompoundRhsToF64(rhsValue, rhs, cx), id, rhs, cx);
+  write(result);
   return result;
 }
 
 /**
- * Slice 12 (#1280): `<id>++` / `<id>--` / `++<id>` / `--<id>` as an
- * expression statement. Lowers to a slot read, +/- 1, slot write.
- * Result value is discarded (we're in expression-statement position).
- *
- * Both i32 and f64 slots are supported — the typical loop counter is
- * f64 (typed `number`) but `type i32 = number` annotated counters use
- * i32. The binop dispatches on the slot ValType.
+ * (#7354 L0b) `++x` / `x--` in value position on the Prepared lane: the update, then the new value (prefix) or the old
+ * value's ToNumeric (postfix), §13.4.2-13.4.5. Any other unary expression or operand is not an update here (`null`).
  */
-function lowerIncrementDecrement(id: ts.Identifier, op: ts.SyntaxKind, cx: LowerCtx): void {
-  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== id) {
-    withMutationSourceSite(cx, id, () => lowerIncrementDecrement(id, op, cx));
-    return;
-  }
+function lowerValueUpdate(expr: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression, cx: LowerCtx): IrValueId | null {
+  const update = expr.operator === ts.SyntaxKind.PlusPlusToken || expr.operator === ts.SyntaxKind.MinusMinusToken;
+  if (!update || !ts.isIdentifier(expr.operand) || !functionObjects.onPreparedDynamicLane(cx.resolver)) return null;
+  const { old, updated } = lowerIncrementDecrement(expr.operand, expr, cx);
+  const value = ts.isPrefixUnaryExpression(expr) ? updated : old;
+  return asVal(cx.builder.typeOf(value))?.kind === "i32"
+    ? cx.builder.emitUnary("f64.convert_i32_s", value, IR_F64)
+    : value;
+}
+
+/** (#7354 L0b) The update's ToNumeric old value and its new value, for a value-position use. */
+interface UpdatedValues {
+  readonly old: IrValueId;
+  readonly updated: IrValueId;
+}
+
+/**
+ * Slice 12 (#1280): `<id>++` / `<id>--` / `++<id>` / `--<id>`: a slot read, +/- 1, slot write. Both i32 and f64 slots
+ * are supported (a `type i32 = number` counter uses i32); the binop dispatches on the slot ValType. In statement
+ * position the {@link UpdatedValues} are discarded.
+ */
+function lowerIncrementDecrement(
+  id: ts.Identifier,
+  expr: ts.PrefixUnaryExpression | ts.PostfixUnaryExpression,
+  cx: LowerCtx,
+): UpdatedValues {
+  if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== id)
+    return withMutationSourceSite(cx, id, () => lowerIncrementDecrement(id, expr, cx));
+  const op = expr.operator;
   refuseImmutableWrite(id, "increment/decrement of", cx);
-  const binding = cx.scope.get(id.text);
+  let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
-    demoteToLegacy(
-      "compound-assign-unsupported",
-      `ir/from-ast: increment/decrement of undeclared "${id.text}" in ${cx.funcName}`,
-    );
+    const writable = cx.resolver?.resolveModuleBinding?.(id, expr);
+    if (!writable)
+      demoteToLegacy(
+        "compound-assign-unsupported",
+        `ir/from-ast: increment/decrement of undeclared "${id.text}" in ${cx.funcName}`,
+      );
+    requireMatchingModuleBindingOwner(writable, cx.ownerUnitId, cx.funcName);
+    lowerResolvedModuleBindingTdzCheck(id.text, writable, cx);
+    binding = { kind: "moduleGlobal", globalRef: writable.globalRef, type: writable.type };
   }
   const capturedCell = binding.kind === "local" && binding.type.kind === "boxed" ? binding : undefined;
   if (binding.kind !== "slot" && binding.kind !== "moduleGlobal" && !capturedCell) {
@@ -13577,7 +13449,7 @@ function lowerIncrementDecrement(id: ts.Identifier, op: ts.SyntaxKind, cx: Lower
     const one = cx.builder.emitConst({ kind: "i32", value: 1 }, IR_I32);
     const next = cx.builder.emitBinary(op === ts.SyntaxKind.PlusPlusToken ? "i32.add" : "i32.sub", cur, one, IR_I32);
     cx.builder.emitSlotWrite(storage.slotIndex, next);
-    return;
+    return { old: cur, updated: next };
   }
   const logicalType =
     storage.kind === "slot" ? (storage.asType ?? storage.type) : (capturedCellType?.inner ?? storage.type);
@@ -13592,21 +13464,18 @@ function lowerIncrementDecrement(id: ts.Identifier, op: ts.SyntaxKind, cx: Lower
     );
   }
   if (slotFamily === "dynamic") {
+    refuseBigIntDynamicOperand(cx, id);
     const current =
       storage.kind === "moduleGlobal"
         ? cx.builder.emitGlobalGet(storage.globalRef, logicalType)
         : storage.kind === "slot"
           ? cx.builder.emitSlotReadAs(storage.slotIndex, logicalType)
           : cx.builder.emitRefCellGet(storage.value, capturedCellType!.inner);
-    const boxed = dynamicIncrement(current, op, cx);
-    if (storage.kind === "moduleGlobal") {
-      cx.builder.emitGlobalSet(storage.globalRef, boxed);
-    } else if (storage.kind === "slot") {
-      cx.builder.emitSlotWrite(storage.slotIndex, boxed);
-    } else {
-      cx.builder.emitRefCellSet(storage.value, boxed);
-    }
-    return;
+    const { old, updated, stored } = dynamicIncrement(current, op, cx);
+    if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, stored);
+    else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, stored);
+    else cx.builder.emitRefCellSet(storage.value, stored);
+    return { old, updated };
   }
   const lhs =
     storage.kind === "moduleGlobal"
@@ -13619,15 +13488,10 @@ function lowerIncrementDecrement(id: ts.Identifier, op: ts.SyntaxKind, cx: Lower
   const one = cx.builder.emitConst({ kind: "f64", value: 1 }, oneIr);
   const binop: IrBinop = isAdd ? "f64.add" : "f64.sub";
   const result = cx.builder.emitBinary(binop, lhs, one, oneIr);
-  if (storage.kind === "moduleGlobal") {
-    cx.builder.emitGlobalSet(storage.globalRef, result);
-    return;
-  }
-  if (storage.kind === "slot") {
-    cx.builder.emitSlotWrite(storage.slotIndex, result);
-    return;
-  }
-  cx.builder.emitRefCellSet(storage.value, result);
+  if (storage.kind === "moduleGlobal") cx.builder.emitGlobalSet(storage.globalRef, result);
+  else if (storage.kind === "slot") cx.builder.emitSlotWrite(storage.slotIndex, result);
+  else cx.builder.emitRefCellSet(storage.value, result);
+  return { old: lhs, updated: result };
 }
 
 interface ExactMixedPrimitiveWrapperProof {
@@ -13693,16 +13557,12 @@ function convertMixedPrimitiveArm(
 
   // The representation matches the family, so the conversion exists.
   if (kind === "String") return lowerPrimitiveToString(cx.builder, value, family)!;
-  if (family === "number") return value;
-  if (family === "boolean") {
-    return cx.builder.emitUnary("f64.convert_i32_s", value, irVal({ kind: "f64" }));
-  }
   const number = emitUnaryToNumber(value, type, cx);
   if (number === null) {
     throw new IrInvariantError(
       "selection-preparation-mismatch",
       "build",
-      `ir/from-ast: #5092 Number ${arm} string arm lost its ToNumber route in ${cx.funcName}`,
+      `ir/from-ast: #5092 Number ${arm} ${family} arm lost its ToNumber route in ${cx.funcName}`,
     );
   }
   return number;
@@ -13738,10 +13598,15 @@ function lowerToStringOperand(operand: ts.Expression, cx: LowerCtx): IrValueId {
   const value = lowerExpr(operand, cx, irDynamic());
   const type = cx.builder.typeOf(value);
   if (type.kind === "dynamic") return cx.builder.emitDynToString(value);
-  // A string, a branded boolean or an f64: an unbranded `i32` may be a boolean.
-  if (type.kind === "string" || irTypeIsBoolean(type) || asVal(type)?.kind === "f64") {
-    return lowerPrimitiveToString(cx.builder, value, carrierStringFamily(type))!;
-  }
+  // A string, a boolean (branded, or (#7354 L0b) on the Prepared lane proven by its expression) or an f64; another
+  // `i32` may be a number.
+  const boolean =
+    irTypeIsBoolean(type) ||
+    (functionObjects.onPreparedDynamicLane(cx.resolver) && irOperandFamily(type, operand) === "boolean");
+  if (type.kind === "string" || boolean || asVal(type)?.kind === "f64")
+    return lowerPrimitiveToString(cx.builder, value, boolean ? "boolean" : carrierStringFamily(type))!;
+  const carrier = boxConcreteToDynamic(value, type, operand, cx);
+  if (carrier !== null) return cx.builder.emitDynToString(carrier);
   demoteToLegacy(
     "operand-coercion-unsupported",
     `ir/from-ast: String() of ${describeIrType(type)} operand is deferred (${cx.funcName})`,
@@ -13964,6 +13829,15 @@ function tryLowerDynamicConditionalValue(expr: ts.ConditionalExpression, cx: Low
   const dynamicArm = (arm: ts.Expression): boolean => {
     const e = peelParensExpr(arm);
     if (ts.isConditionalExpression(e)) return isDynamicConditionalValueShape(e);
+    // (#7354 L0c) On the Prepared lane a call through a binding of the dynamic value (a function declaration's cell)
+    // answers the dynamic value, whatever the checker infers for its result.
+    if (
+      ts.isCallExpression(e) &&
+      ts.isIdentifier(e.expression) &&
+      cx.scope.has(e.expression.text) &&
+      functionObjects.onPreparedDynamicLane(cx.resolver)
+    )
+      return bindingHoldsDynamic(e.expression, cx);
     return ts.isIdentifier(e) && bindingHoldsDynamic(e, cx);
   };
   const isDynamicConditionalValueShape = (e: ts.ConditionalExpression): boolean => {
@@ -13973,7 +13847,11 @@ function tryLowerDynamicConditionalValue(expr: ts.ConditionalExpression, cx: Low
     const other = conditionalJoinArmFamily(trueDynamic ? e.whenFalse : e.whenTrue);
     return other !== null && conditionalJoinFamily("dynamic", other) === "dynamic";
   };
-  if (!isDynamicConditionalValueShape(expr)) return null;
+  return isDynamicConditionalValueShape(expr) ? lowerCarrierConditional(expr, cx) : null;
+}
+
+/** A conditional value joined on the carrier: each arm is boxed inside its own branch. */
+function lowerCarrierConditional(expr: ts.ConditionalExpression, cx: LowerCtx): IrValueId {
   return lowerConditionalBranches(
     expr,
     cx,
@@ -13994,6 +13872,21 @@ function tryLowerDynamicConditionalValue(expr: ts.ConditionalExpression, cx: Low
     },
     () => irDynamic(),
   );
+}
+
+/**
+ * (#7354 L0b) On the Prepared lane, a conditional whose arms are primitives of different kinds (`c ? n : undefined`,
+ * `c ? "s" : null`) joins on the carrier.
+ */
+function laneMixedConditional(expr: ts.ConditionalExpression, cx: LowerCtx): boolean {
+  if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return false;
+  const typed = (arm: ts.Expression): OperandFamily | null => {
+    if (isUnshadowedGlobalExpression(arm, "undefined", cx)) return "undefined";
+    const family = checkerOperandFamily(arm, cx);
+    return isSupportedPrimitiveFamily(family) ? family : null;
+  };
+  const [whenTrue, whenFalse] = [expr.whenTrue, expr.whenFalse].map((arm) => conditionalJoinArmFamily(arm, typed));
+  return whenTrue !== null && whenFalse !== null && conditionalJoinFamily(whenTrue, whenFalse) === "unknown";
 }
 
 /**
@@ -14119,6 +14012,7 @@ function lowerConditional(expr: ts.ConditionalExpression, cx: LowerCtx, hint?: I
     }
   }
 
+  if (laneMixedConditional(expr, cx)) return lowerCarrierConditional(expr, cx);
   // Hint the true arm f64 and the false arm with the true arm's type so both
   // land on the same carrier (matches the `lowerNullish` convention).
   return lowerConditionalBranches(
@@ -14147,9 +14041,11 @@ function lowerConditional(expr: ts.ConditionalExpression, cx: LowerCtx, hint?: I
 }
 
 /**
- * (#3168) ToNumber(operand) → f64 for a unary `+`/`-` operand that is not
- * statically a number. Handles the scope the #3153 census flagged (§7.1.4):
+ * (#3168) ToNumber(operand) → f64 for a unary `+`/`-` operand. Handles the
+ * scope the #3153 census flagged (§7.1.4):
  *
+ *   - **number (f64)** → the value itself, except that a branded f64's
+ *     `undefined` marker becomes a plain NaN (#7464, `emitF64ToNumber`).
  *   - **boolean (i32)** → `f64.convert_i32_s` (0/1 → 0.0/1.0; boolean is 0/1
  *     so signed/unsigned agree — matches legacy `expressions/unary.ts`).
  *   - **string** → box the string into the boxed-any carrier and reuse the
@@ -14169,6 +14065,7 @@ function emitUnaryToNumber(
   cx: LowerCtx,
   stringNumericCoercion?: AstToIrOptions["stringNumericCoercion"],
 ): IrValueId | null {
+  if (asVal(randType)?.kind === "f64") return emitF64ToNumber(cx.builder, rand);
   if (asVal(randType)?.kind === "i32") {
     // boolean (the only i32-typed IR operand reaching a `+`/`-` — a native
     // `type i32 = number` operand is already numeric and takes the f64 path).
@@ -14231,6 +14128,15 @@ function emitUnaryToNumber(
   return null;
 }
 
+/** A unary `+`/`-` operand with no ToNumber route: an unsupported coercion when the checker proves the gap. */
+function throwUnaryNotNumber(expr: ts.PrefixUnaryExpression, operator: "+" | "-", cx: LowerCtx): never {
+  const detail = `ir/from-ast: unary '${operator}' expects number in ${cx.funcName}`;
+  if (checkerProvesUnaryCoercionGap(expr, cx)) {
+    throw new IrUnsupportedError("operand-coercion-unsupported", "build", detail);
+  }
+  throw new Error(detail);
+}
+
 function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerPrefixUnary(expr, cx));
@@ -14255,67 +14161,27 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
       ? cx.builder.emitConst({ kind: "f64", value: 0 }, irVal({ kind: "f64" }))
       : lowerExpr(expr.operand, cx, irVal({ kind: "f64" }));
   switch (expr.operator) {
-    case ts.SyntaxKind.MinusToken: {
-      const randType = typeOfValue(rand, cx);
-      // #2949 S5.5 — unary `-` on a boxed-any carrier is ToNumber then negate
-      // (§13.5.5 Unary Minus): `dyn.to_number` (canonical `__any_to_f64` gc /
-      // `__unbox_number` host — D4) feeds the existing `f64.neg`. Byte-inert
-      // until the S5.P scan admits dynamic-unary bodies.
-      if (randType.kind === "dynamic") {
-        const n = cx.builder.emitDynToNumber(rand);
-        return cx.builder.emitUnary("f64.neg", n, irVal({ kind: "f64" }));
-      }
-      // (#3168) `-x` on a non-number operand is `-ToNumber(x)` (§13.5.5 →
-      // §7.1.4). ToNumber the operand to f64, then `f64.neg` — sign-correct for
-      // `-0` (`-"" === -0`), unlike `0 - x`. Mirrors legacy `expressions/unary.ts`.
-      const negToNumber = emitUnaryToNumber(rand, randType, cx, cx.stringNumericCoercion);
-      if (negToNumber !== null) {
-        return cx.builder.emitUnary("f64.neg", negToNumber, irVal({ kind: "f64" }));
-      }
-      if (asVal(randType)?.kind !== "f64") {
-        const detail = `ir/from-ast: unary '-' expects number in ${cx.funcName}`;
-        if (checkerProvesUnaryCoercionGap(expr, cx)) {
-          throw new IrUnsupportedError("operand-coercion-unsupported", "build", detail);
-        }
-        throw new Error(detail);
-      }
-      return cx.builder.emitUnary("f64.neg", rand, irVal({ kind: "f64" }));
-    }
+    case ts.SyntaxKind.MinusToken:
     case ts.SyntaxKind.PlusToken: {
-      const randType = typeOfValue(rand, cx);
-      // #2949 S5.5 — unary `+` on a boxed-any carrier IS ToNumber (§13.5.4
-      // Unary Plus is exactly `? ToNumber(value)`): a bare `dyn.to_number`.
-      if (randType.kind === "dynamic") {
-        return cx.builder.emitDynToNumber(rand);
+      const type = typeOfValue(rand, cx);
+      const minus = expr.operator === ts.SyntaxKind.MinusToken;
+      let number: IrValueId | null;
+      if (type.kind === "dynamic") {
+        refuseBigIntDynamicOperand(cx, expr.operand);
+        number = cx.builder.emitDynToNumber(rand);
+      } else if (
+        (type.kind === "closure" || asVal(type)?.kind === "externref") &&
+        functionObjects.createsFunctionObjects(cx.resolver)
+      ) {
+        refuseBigIntDynamicOperand(cx, expr.operand);
+        number = realmToNumber(rand, expr.operand, functionObjectLoweringHost(cx));
+      } else {
+        number = emitUnaryToNumber(rand, type, cx, cx.stringNumericCoercion);
       }
-      // (#3168) `+x` IS `ToNumber(x)` (§13.5.4). A boolean / string operand
-      // ToNumbers to f64 (boolean → 0/1; string → §7.1.4.1 StringToNumber).
-      const plusToNumber = emitUnaryToNumber(rand, randType, cx, cx.stringNumericCoercion);
-      if (plusToNumber !== null) {
-        return plusToNumber;
-      }
-      if (asVal(randType)?.kind !== "f64") {
-        const detail = `ir/from-ast: unary '+' expects number in ${cx.funcName}`;
-        if (checkerProvesUnaryCoercionGap(expr, cx)) {
-          throw new IrUnsupportedError("operand-coercion-unsupported", "build", detail);
-        }
-        throw new Error(detail);
-      }
-      return rand;
+      if (number === null) throwUnaryNotNumber(expr, minus ? "-" : "+", cx);
+      return minus ? cx.builder.emitUnary("f64.neg", number, IR_F64) : number;
     }
     case ts.SyntaxKind.ExclamationToken: {
-      const randType = typeOfValue(rand, cx);
-      // #2949 S5.5 — `!dyn` is ToBoolean then negate (§13.5.7): `dyn.truthy`
-      // (the S5.1 primitive — canonical `__any_unbox_bool` gc / `__is_truthy`
-      // host) feeds the existing `i32.eqz`. Inherits S5.1's documented gc
-      // boxed-NaN-is-truthy byte-parity quirk (host is spec-correct).
-      if (asVal(randType)?.kind === "i32") {
-        // (#4503) `!x` is a JS boolean whatever `x`'s carrier was.
-        return cx.builder.emitUnary("i32.eqz", rand, IR_BOOL);
-      }
-      // (#4512) `!ref` = §7.1.2 ToBoolean(ref) then negate (§13.5.7). The shared
-      // coercion handles dynamic (`dyn.truthy`), string, object/class/closure and
-      // nullable wasmgc refs; a raw host externref returns null → demote.
       const truthy = lowerToBooleanForCondition(rand, expr.operand, cx);
       if (truthy !== null) {
         return cx.builder.emitUnary("i32.eqz", truthy, IR_BOOL);
@@ -14327,15 +14193,14 @@ function lowerPrefixUnary(expr: ts.PrefixUnaryExpression, cx: LowerCtx): IrValue
       throw new Error(detail);
     }
     case ts.SyntaxKind.TildeToken: {
-      const randType = typeOfValue(rand, cx);
-      if (asVal(randType)?.kind !== "f64") {
-        demoteToLegacy(
-          "operand-coercion-unsupported",
-          `ir/from-ast: unary '~' expects a proven number in ${cx.funcName}`,
-        );
+      const host = functionObjectLoweringHost(cx);
+      const number = host.createsFunctionObjects() ? realmToNumber(rand, expr.operand, host) : rand;
+      if (asVal(typeOfValue(number, cx))?.kind !== "f64") {
+        const detail = `ir/from-ast: unary '~' expects a proven number in ${cx.funcName}`;
+        demoteToLegacy("operand-coercion-unsupported", detail);
       }
-      const minusOne = cx.builder.emitConst({ kind: "f64", value: -1 }, irVal({ kind: "f64" }));
-      return cx.builder.emitBinary("js.bitxor", rand, minusOne, irVal({ kind: "f64" }));
+      const minusOne = cx.builder.emitConst({ kind: "f64", value: -1 }, IR_F64);
+      return cx.builder.emitBinary("js.bitxor", number, minusOne, IR_F64);
     }
     default:
       demoteToLegacy(
@@ -14423,17 +14288,16 @@ function proveAdditiveOperand(node: ts.Expression, cx: LowerCtx): PrimitiveProof
  * discharged by a proof on the TS *type*, never the Wasm kind: number /
  * boolean / symbol all collapse to f64 / i32 (the Row-7 trap). The pair must
  * satisfy the shared `+` rule ({@link additiveOperandsProvable}, #7066);
- * anything else demotes to the SAFE legacy dynamic `+` (`emitAnyAdd`). No
- * checker → `undefined`, and the kind-based dispatch stands (#2780).
+ * anything else demotes to the SAFE legacy dynamic `+` (`emitAnyAdd`), or
+ * (#7354 L0b) on the Prepared lane takes the carrier's `+` itself. No checker
+ * → no proofs, and the kind-based dispatch stands (#2780).
  */
-function provenAdditiveOperands(
-  expr: ts.BinaryExpression,
-  cx: LowerCtx,
-): readonly [AdditiveProof, AdditiveProof] | undefined {
+function provenAdditiveOperands(expr: ts.BinaryExpression, cx: LowerCtx): AdditivePlan {
   const lProof = additiveOperandProof(expr.left, cx);
   const rProof = additiveOperandProof(expr.right, cx);
-  if (lProof === null || rProof === null) return undefined;
+  if (lProof === null || rProof === null) return UNPROVEN_ADDITION;
   if (!additiveOperandsProvable(expr, lProof, rProof, additiveLaneOf(cx))) {
+    if (functionObjects.onPreparedDynamicLane(cx.resolver)) return { carrier: true };
     throw new IrUnsupportedError(
       "operand-coercion-unsupported",
       "build",
@@ -14442,8 +14306,15 @@ function provenAdditiveOperands(
         `(emitAnyAdd) in ${cx.funcName}`,
     );
   }
-  return [lProof, rProof];
+  return { proofs: [lProof, rProof], carrier: false };
 }
+
+/** How a `+` lowers: by its operands' proofs, or with both operands in the carrier. */
+type AdditivePlan =
+  | { readonly carrier: false; readonly proofs: readonly [AdditiveProof, AdditiveProof] | undefined }
+  | { readonly carrier: true; readonly proofs?: undefined };
+
+const UNPROVEN_ADDITION: AdditivePlan = { proofs: undefined, carrier: false };
 
 /** (#7066) How this compile judges a `+`: the selector's `additiveLane`, from the resolver and the checker. */
 function additiveLaneOf(cx: LowerCtx): AdditiveLane {
@@ -14762,40 +14633,19 @@ function lowerDynamicLaneIn(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId 
   return result;
 }
 
-/**
- * (#3144) `value instanceof C` where `C` names a locally-declared class.
- * Class-typed LHS → `class.instanceof` (runtime `__tag` compare against C's
- * tag + descendant tags — exactly legacy `compileInstanceOf`'s non-null-ref
- * path). LHS representations that can never hold a user-class instance
- * (unboxed scalars, strings, plain-object structs, internal closures) fold to
- * constant false with the operand still evaluated for effects (legacy
- * parity: `drop; i32.const 0`). Everything else (boundary callables/externref,
- * dynamic, union, boxed, vec refs) demotes cleanly to legacy, which has the
- * full dynamic `__instanceof_dyn` path.
- */
 function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerInstanceOf(expr, cx));
-  if (!ts.isIdentifier(expr.right)) {
-    demoteToLegacy(
-      "operand-coercion-unsupported",
-      `ir/from-ast: instanceof RHS must be a class identifier (${cx.funcName})`,
-    );
-  }
+  const dynamicInstanceOf = () => functionObjects.lowerDynamicInstanceOf(expr, functionObjectLoweringHost(cx));
+  const withoutStaticTarget = (reason: string): IrValueId => {
+    if (functionObjects.createsFunctionObjects(cx.resolver)) return dynamicInstanceOf();
+    demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: instanceof RHS ${reason} (${cx.funcName})`);
+  };
+  if (!ts.isIdentifier(expr.right)) return withoutStaticTarget("must be a class identifier");
   const className = expr.right.text;
-  // (#7106) `<dynamic> instanceof <dynamic parameter>`: both carriers, then
-  // legacy's generic runtime operator (`dyn.instanceof`).
-  // (#7354 C2) …or, on the Prepared lane, `<any> instanceof <a dynamic value>` (`bindingHoldsDynamic`).
   if (cx.resolver?.dynamicInstanceOfAtLegacyParity?.(expr) === true || bindingHoldsDynamic(expr.right, cx))
-    return functionObjects.lowerDynamicInstanceOf(expr, functionObjectLoweringHost(cx));
-  if (cx.scope.get(className) !== undefined) {
-    // A local binding shadows the class name — the selector rejects this
-    // shape, so reaching here is only possible via drift; demote cleanly.
-    demoteToLegacy(
-      "operand-coercion-unsupported",
-      `ir/from-ast: instanceof RHS "${className}" is shadowed by a local (${cx.funcName})`,
-    );
-  }
+    return dynamicInstanceOf();
+  if (cx.scope.has(className)) return withoutStaticTarget(`"${className}" is shadowed by a local`);
   // (#7106 S3c) `<dynamic> instanceof F` for a self-guarded constructor F: the
   // selector admitted it only behind F's function-object plan, whose exact
   // unit target names the per-function prototype the chain walk reads.
@@ -14860,12 +14710,7 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
     );
   }
   const targetShape = cx.classShapes?.get(className);
-  if (!targetShape) {
-    demoteToLegacy(
-      "operand-coercion-unsupported",
-      `ir/from-ast: instanceof RHS class "${className}" has no projected shape (${cx.funcName})`,
-    );
-  }
+  if (!targetShape) return withoutStaticTarget(`class "${className}" has no projected shape`);
   const lhs = lowerExpr(expr.left, cx, irVal({ kind: "f64" }));
   const lt = cx.builder.typeOf(lhs);
   if (lt.kind === "class") {
@@ -14888,12 +14733,6 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   );
 }
 
-function peelParensExpr(e: ts.Expression): ts.Expression {
-  let inner: ts.Expression = e;
-  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
-  return inner;
-}
-
 function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
   return producesCarrier(expr, dynamicLeaves(cx));
 }
@@ -14907,9 +14746,11 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
         // (#7106 Stage 4) A call THROUGH a dynamic binding (`format(actual)`)
         // returns whatever the called value returns: the carrier.
         if (cx.scope.has(call.expression.text)) return expressionProducesDynamic(call.expression, cx);
+        if (cx.directCalls?.get(call)?.signature.returnsImplicitUndefined) return true;
         return cx.calleeTypes?.get(call.expression.text)?.returnType?.kind === "dynamic";
       }
       if (!ts.isPropertyAccessExpression(call.expression)) return false;
+      if (functionObjects.usesCarrierMethodCall(call.expression, cx)) return true;
       // (#7338) An admitted `Object` static answers the carrier; (#7339) the test row as its plan's answer says.
       const plan = objectStaticCallPlan(call, objectStaticsRealmOf(cx)); // (#7338) the selector's plan
       if (plan?.kind === "call") return true;
@@ -14922,13 +14763,16 @@ function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
     },
     // (#7066) A claimed #5092 mixed-primitive conditional lowers to the carrier (`lowerConditional`).
     conditional: (conditional) => mixedPrimitiveConditionalClaim(conditional, cx) !== null,
-    addsAsCarrier: (operand) => primitiveWrapperConstruction(operand, cx) !== undefined,
+    addsAsCarrier: (operand) => addsAsObject(operand, cx),
   };
 }
 
-/** A `+` operand that adds as the carrier: a dynamic value, or a fresh wrapper's ToPrimitive. */
 function addsAsCarrier(operand: ts.Expression, cx: LowerCtx): boolean {
-  return expressionProducesDynamic(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
+  return expressionProducesDynamic(operand, cx) || addsAsObject(operand, cx);
+}
+
+function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
+  return isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
 }
 
 /**
@@ -15035,15 +14879,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     return lowerLogicalAndOr(expr, op, cx, hint);
   }
 
-  // (#3144) `x instanceof C` with a LOCAL-class RHS — intercepted before the
-  // capability gate (like `??` / `&&` above): `instanceof` stays table-deferred
-  // for the general case, but the local-class form has an IR lowering
-  // (`class.instanceof`, a static tag check mirroring legacy
-  // `compileInstanceOf`). The selector accepts exactly this shape
-  // (identifier RHS ∈ localClasses, unshadowed), keeping select↔build parity.
-  if (op === ts.SyntaxKind.InstanceOfKeyword) {
-    return lowerInstanceOf(expr, cx);
-  }
+  if (op === ts.SyntaxKind.InstanceOfKeyword) return lowerInstanceOf(expr, cx);
 
   // (#5164 S1/S3) The comma operator and the bounded dynamic-lane `in`, both
   // intercepted before the capability gate for the same reason as the arms
@@ -15076,13 +14912,10 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     return lowerExactNumericExponentiation(expr, cx);
   }
 
-  // === / !== / == / != with a `null` literal: slice 1 has no nullable IR
-  // types yet, so every operand we can lower trivially evaluates to false
-  // for === null / true for !== null. Try this fold first; it short-
-  // circuits the standard f64-hint lowering below (which would otherwise
-  // recurse into a bare NullKeyword and throw).
-  const nullFold = tryFoldNullCompare(expr, op, cx);
-  if (nullFold !== null) return nullFold;
+  // === / !== / == / != with a `null` literal: fold where the operand's representation decides it.
+  // A declined fold hands its lowered operand to the general lowering below — an operand is evaluated once.
+  const nullCompare = tryFoldNullCompare(expr, op, cx);
+  if (nullCompare !== null && "result" in nullCompare) return nullCompare.result;
 
   // (#2856 C3) STRICT undefined-compare — `hit !== undefined`. Dispatch on
   // the non-undefined operand's IrType (mirrors the selector's acceptance):
@@ -15097,7 +14930,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   const undefCompare = tryLowerUndefinedCompare(expr, op, cx);
   if (undefCompare !== null) return undefCompare;
 
-  const additiveProofs = op === ts.SyntaxKind.PlusToken ? provenAdditiveOperands(expr, cx) : undefined;
+  const additive = op === ts.SyntaxKind.PlusToken ? provenAdditiveOperands(expr, cx) : UNPROVEN_ADDITION;
 
   // (#3741) i32 fast paths that need to choose the OPERANDS' representation:
   // slot-promotion fusion, and the `x | 0` identity. Null ⇒ nothing applied
@@ -15118,7 +14951,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     isIrBitwiseOperatorToken(op) &&
     isI32PureExprIR(expr.left, cx.i32PureNames, cx.provenCharReads) &&
     isI32PureExprIR(expr.right, cx.i32PureNames, cx.provenCharReads);
-  const [lhs, rhs] = lowerBinaryOperands(expr, op, i32PureBitwiseOperands, additiveProofs, cx);
+  const [lhs, rhs] = lowerBinaryOperands(expr, op, i32PureBitwiseOperands, additive.proofs, nullCompare, cx);
   const lt = typeOfValue(lhs, cx);
   const rt = typeOfValue(rhs, cx);
 
@@ -15132,16 +14965,28 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   // `tryFoldNullCompare`/`tryLowerUndefinedCompare`'s dynamic arms (cheaper
   // exact `tag.test`), so they never reach here. A fresh wrapper operand
   // arrives here as the carrier of its ToPrimitive (`lowerBinaryOperands`).
-  // (#7144) Which operand families each operator lowers is
-  // `binaryOperandsAdmissible` — the same predicate the selector consults
-  // before it claims; the arms below are its producers.
-  const operandsAdmissible = binaryOperandsAdmissible(
-    op,
-    irOperandFamily(lt, expr.left),
-    irOperandFamily(rt, expr.right),
-  );
-  if ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) {
-    const dynEq = tryLowerDynamicEq(expr, op, lhs, rhs, lt, rt, cx);
+  // (#7144) Which operand families each operator lowers is `binaryOperandsAdmissible` — the same predicate the
+  // selector consults before it claims; the arms below are its producers.
+  // Both operands have been evaluated before IsStrictlyEqual compares their types.
+  const leftFamily = irOperandFamily(lt, expr.left);
+  const rightFamily = irOperandFamily(rt, expr.right);
+  if (
+    cx.unselected &&
+    cx.resolver?.dynamicCarrierIsExternref?.() &&
+    disjointPrimitiveEquality(op, leftFamily, rightFamily)
+  ) {
+    return cx.builder.emitConst({ kind: "bool", value: op === ts.SyntaxKind.ExclamationEqualsEqualsToken }, IR_BOOL);
+  }
+  const operandsAdmissible = binaryOperandsAdmissible(op, leftFamily, rightFamily);
+  const host = functionObjectLoweringHost(cx);
+  if (additive.carrier)
+    return emitDynamicAdd(carrierOperand(lhs, expr.left, host)!, carrierOperand(rhs, expr.right, host)!, cx);
+  if (
+    ((lt.kind === "dynamic" || rt.kind === "dynamic") && operandsAdmissible) ||
+    comparisonTakesCarrier(op, lt, rt, host)
+  ) {
+    if (isBigIntUnsafeDynamicOperator(op)) refuseBigIntDynamicOperand(cx, expr.left, expr.right);
+    const dynEq = tryLowerDynamicEq(expr, op, lhs, rhs, cx);
     if (dynEq !== null) return dynEq;
     // `+` and the ToNumeric operators: the dynamic binary producer, shared with the compound assignments (#7354 O7).
     // The relational operators are disjoint from both.
@@ -15156,7 +15001,7 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     // byte-inertness as the eq arm — reachable only once the S5.P scan admits
     // dynamic-relational bodies (restricted to a numeric-literal counter-
     // operand, where ARC never takes the both-strings branch).
-    const dynRel = tryLowerDynamicRelational(op, lhs, rhs, lt, rt, cx);
+    const dynRel = tryLowerDynamicRelational(expr, op, lhs, rhs, lt, rt, host);
     if (dynRel !== null) return dynRel;
     // invariant (producer-promise): every admitted dynamic operand pair has a producer above — #7144.
     throw new Error(`ir/from-ast: admitted dynamic '${ts.tokenToString(op)}' has no lowering in ${cx.funcName}`);
@@ -15184,8 +15029,8 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
     }
     switch (op) {
       case ts.SyntaxKind.PlusToken: {
-        const left = lowerConcatOperand(cx.builder, lhs, additiveProofs?.[0]);
-        const right = lowerConcatOperand(cx.builder, rhs, additiveProofs?.[1]);
+        const left = lowerConcatOperand(cx.builder, lhs, additive.proofs?.[0]);
+        const right = lowerConcatOperand(cx.builder, rhs, additive.proofs?.[1]);
         if (left === null || right === null) {
           const detail = `ir/from-ast: '+' operand ${describeIrType(left === null ? lt : rt)} has no ToString in ${cx.funcName}`;
           throw new IrUnsupportedError("operand-coercion-unsupported", "build", detail);
@@ -15198,27 +15043,12 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
       case ts.SyntaxKind.ExclamationEqualsEqualsToken:
       case ts.SyntaxKind.ExclamationEqualsToken:
         return cx.builder.emitStringEq(lhs, rhs, true);
-      // (#3167) String relational operators `<` `>` `<=` `>=` — §7.2.13
-      // IsLessThan for two String operands is lexicographic code-unit
-      // comparison (NOT locale, NOT numeric). Both operands are statically
-      // `IrType.string` here (the mixed-string case already threw above), so
-      // the compare is always well-defined: emit a call to the mode-resolved
-      // compare helper (`IR_STRING_COMPARE_FN` → native `__str_compare` /
-      // host `string_compare`, resolved by `resolveFunc`), which yields a
-      // -1/0/1 sign i32, then FOLD the sign to the operator's boolean via a
-      // signed i32 compare against 0. This mirrors legacy `emitAnyRelational`'s
-      // both-string arm (binary-ops.ts) but stays representation-agnostic in
-      // from-ast (the #3156 emit-a-named-call pattern — no new IR node kind).
-      // The -1/0/1 sign is total for two strings (never the dynamic path's
-      // `2` incomparable sentinel), so `sign {<,>,<=,>=} 0` is exact.
+      // (#3167) Two strings by code units, the sign of the compare folded (`emitStringRelational`).
       case ts.SyntaxKind.LessThanToken:
-        return emitStringRelational(lhs, rhs, "i32.lt_s", cx);
       case ts.SyntaxKind.GreaterThanToken:
-        return emitStringRelational(lhs, rhs, "i32.gt_s", cx);
       case ts.SyntaxKind.LessThanEqualsToken:
-        return emitStringRelational(lhs, rhs, "i32.le_s", cx);
       case ts.SyntaxKind.GreaterThanEqualsToken:
-        return emitStringRelational(lhs, rhs, "i32.ge_s", cx);
+        return emitStringRelational(op, lhs, rhs, functionObjectLoweringHost(cx));
       default:
         // invariant (producer-promise): `binaryOperandsAdmissible` admits exactly the string operators above — #7144.
         throw new Error(
@@ -15326,6 +15156,14 @@ function lowerBinary(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): IrV
   return cx.builder.emitBinary(binop, lhs, rhs, IR_BOOL);
 }
 
+function isNumericObjectOperand(source: ts.Expression, cx: LowerCtx): boolean {
+  return (
+    isPreparedObjectLiteral(source, cx) ||
+    ((ts.isFunctionExpression(source) || ts.isArrowFunction(source)) &&
+      functionObjects.isFunctionObject(cx.resolver, source))
+  );
+}
+
 /**
  * Lower an eager operator's operands, left then right. A `null` operand of a
  * numeric reader is ToNumber(null) = +0, and a boolean beside a number its
@@ -15342,20 +15180,29 @@ function lowerBinaryOperands(
   op: ts.SyntaxKind,
   i32Pure: boolean,
   additiveProofs: readonly [AdditiveProof, AdditiveProof] | undefined,
+  declinedNullCompare: DeclinedNullCompare | null,
   cx: LowerCtx,
 ): readonly [IrValueId, IrValueId] {
   const lower = (operand: ts.Expression, otherProof: AdditiveProof | undefined): IrValueId => {
+    if (operand === declinedNullCompare?.operand) return declinedNullCompare.lowered;
     if (i32Pure) return emitI32PureExpr(operand, cx);
     if (isNumericReaderOperator(op) && peelParensExpr(operand).kind === ts.SyntaxKind.NullKeyword) {
       return cx.builder.emitConst({ kind: "f64", value: 0 }, IR_F64);
     }
+    const source = skipOuterExpressions(operand);
+    // Keep the object on the carrier until both operands have been evaluated. ToNumber can call user code.
+    if (isToNumericOperator(op) && isNumericObjectOperand(source, cx)) {
+      const value = lowerExpr(operand, cx, irDynamic());
+      return functionObjects.dynamicStoreOperand(value, operand, functionObjectLoweringHost(cx), "conversion operand");
+    }
     // (#7066) Beside a proven string, a mixed-primitive conditional is its `String(c ? a : b)`:
     // ToPrimitive is the identity on primitive arms, so the `+` stays an unboxed string.
-    const conditional = skipOuterExpressions(operand);
-    if (otherProof === "string" && ts.isConditionalExpression(conditional)) {
-      const mixed = requireMixedPrimitiveConditionalProof(conditional, "string `+` operand", cx);
-      if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional, mixed }, cx);
+    if (otherProof === "string" && ts.isConditionalExpression(source)) {
+      const mixed = requireMixedPrimitiveConditionalProof(source, "string `+` operand", cx);
+      if (mixed !== null) return lowerConvertedMixedConditional({ kind: "String", conditional: source, mixed }, cx);
     }
+    if ((op === ts.SyntaxKind.PlusToken || isStrictEqualityOperator(op)) && isPreparedObjectLiteral(operand, cx))
+      return lowerCarrierOperand(operand, "ordinary object operand", cx);
     return lowerExpr(operand, cx, irVal({ kind: "f64" }));
   };
   const lhs = lower(expr.left, additiveProofs?.[1]);
@@ -15393,14 +15240,17 @@ function boxNumericReaderOperands(
     irOperandFamily(cx.builder.typeOf(operands[1]), expr.right),
   ] as const;
   if (!numericReaderOperandsBoxed(expr.operatorToken.kind, families[0], families[1])) return operands;
-  const box = (value: IrValueId, family: OperandFamily, source: ts.Expression): IrValueId => {
-    if (family !== "boolean" && family !== "string") return value;
-    const boxed = boxConcreteToDynamic(value, cx.builder.typeOf(value), source, cx);
-    // invariant (producer-promise): `boxConcreteToDynamic` boxes every boolean and string — #4502.
-    if (boxed === null) throw new Error(`ir/from-ast: no dynamic box for a ${family} operand (${cx.funcName})`);
-    return boxed;
-  };
+  const box = (value: IrValueId, family: OperandFamily, source: ts.Expression): IrValueId =>
+    family === "boolean" || family === "string" ? boxReaderOperand(value, family, source, cx) : value;
   return [box(operands[0], families[0], expr.left), box(operands[1], families[1], expr.right)];
+}
+
+/** Box a boolean / string operand into the dynamic carrier, for a numeric reader's ToNumber. */
+function boxReaderOperand(value: IrValueId, family: OperandFamily, source: ts.Expression, cx: LowerCtx): IrValueId {
+  const boxed = boxConcreteToDynamic(value, cx.builder.typeOf(value), source, cx);
+  // invariant (producer-promise): `boxConcreteToDynamic` boxes every boolean and string — #4502.
+  if (boxed === null) throw new Error(`ir/from-ast: no dynamic box for a ${family} operand (${cx.funcName})`);
+  return boxed;
 }
 
 /**
@@ -15418,10 +15268,23 @@ function booleansReadAsNumbers(
   const leftFamily = irOperandFamily(typeOfValue(lhs, cx), expr.left);
   const rightFamily = irOperandFamily(typeOfValue(rhs, cx), expr.right);
   if (!booleanReadAsNumber(op, leftFamily, rightFamily)) return [lhs, rhs];
-  // Signed and unsigned agree on 0 / 1; `f64.convert_i32_s` is the IR's i32→f64 unop.
   const toNumber = (value: IrValueId, family: OperandFamily): IrValueId =>
-    family === "boolean" ? cx.builder.emitUnary("f64.convert_i32_s", value, IR_F64) : value;
+    family === "boolean" ? booleanToNumber(value, cx) : value;
   return [toNumber(lhs, leftFamily), toNumber(rhs, rightFamily)];
+}
+
+/** ToNumber of a boolean: signed and unsigned agree on 0 / 1; `f64.convert_i32_s` is the IR's i32→f64 unop. */
+function booleanToNumber(value: IrValueId, cx: LowerCtx): IrValueId {
+  return cx.builder.emitUnary("f64.convert_i32_s", value, IR_F64);
+}
+
+/** (#7375) ToNumber of a compound assignment's right-hand side, by the binary form's steps (above, `boxNumericReaderOperands`). */
+function numericReaderOperandToF64(value: IrValueId, source: ts.Expression, cx: LowerCtx): IrValueId | null {
+  const type = cx.builder.typeOf(value);
+  const family = irOperandFamily(type, source);
+  if (family === "boolean") return booleanToNumber(value, cx);
+  if (family !== "string") return relOperandToF64(value, type, cx.builder);
+  return cx.builder.emitDynToNumber(boxReaderOperand(value, family, source, cx));
 }
 
 /**
@@ -15569,10 +15432,8 @@ function lowerNullish(expr: ts.BinaryExpression, cx: LowerCtx, hint: IrType): Ir
  *   - `a && b` → if `a` is truthy yield `b`, else yield `a` (the falsy value).
  *   - `a || b` → if `a` is truthy yield `a`, else yield `b`.
  *
- * We keep the existing IR scope (both operands `i32`/bool); anything else
- * throws clean fallback to legacy, exactly as the old `requireI32` did. The
- * right operand is lowered into its own body buffer (only the taken branch
- * runs it) and the two arms are combined with a structured `IrInstrIf`.
+ * Keep a common operand representation where possible. A mixed value join
+ * boxes its operands. The right operand runs only in its selected branch.
  */
 function lowerLogicalAndOr(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx, hint?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
@@ -15580,93 +15441,39 @@ function lowerLogicalAndOr(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Low
   const isAnd = op === ts.SyntaxKind.AmpersandAmpersandToken;
   const opName = isAnd ? "&&" : "||";
 
-  // (#7106 item 1) A nested logical operand (`a && a.x || b`) must keep its
-  // VALUE form outside a boolean position (the `i32` hint: an `if` condition, a
-  // boolean return): an `i32` hint would ToBoolean it and the outer selection
-  // would lose the carrier. (#7354) The same holds for the right operand.
   const booleanPosition = hint !== undefined && asVal(hint)?.kind === "i32";
-  const operandHint = (operand: ts.Expression): IrType => {
-    while (ts.isParenthesizedExpression(operand)) operand = operand.expression;
-    const nestedLogical =
-      ts.isBinaryExpression(operand) &&
-      (operand.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
-        operand.operatorToken.kind === ts.SyntaxKind.BarBarToken);
-    return hint?.kind === "dynamic" || (nestedLogical && !booleanPosition) ? irDynamic() : irVal({ kind: "i32" });
-  };
-  const rawLhs = lowerExpr(expr.left, cx, operandHint(expr.left));
-  const lhsType = cx.builder.typeOf(rawLhs);
-  // (#7106 S3b) `dyn || v` / `dyn && v` as a VALUE: §13.13.1 — evaluate the
-  // left carrier once, ToBoolean it, and select it or the (boxed) right
-  // operand. Only a boolean position keeps the ToBoolean'd `i32` form below.
-  // The selector admits only a dynamic-parameter left operand with a dynamic
-  // or boxable right operand.
-  if (lhsType.kind === "dynamic" && !booleanPosition) {
-    const cond = cx.builder.emitDynTruthy(rawLhs);
-    const skippedScope = new Map(cx.scope);
-    const rhsCx: LowerCtx = { ...cx, scope: new Map(skippedScope) };
-    let rhs!: IrValueId;
-    const rhsBody = cx.builder.collectBodyInstrs(() => {
-      rhs = logicalOperandCarrier(lowerExpr(expr.right, rhsCx, irDynamic()), expr.right, "right", opName, cx);
-    });
-    joinScopeStringEncodingFacts(cx.scope, [rhsCx.scope, skippedScope]);
-    return emitLogicalSelect(cx.builder, isAnd, { cond, lhs: rawLhs, rhsBody, rhs }, irDynamic());
-  }
-  const lhs =
-    lhsType.kind === "dynamic" ? cx.builder.emitDynTruthy(rawLhs) : asVal(lhsType)?.kind === "i32" ? rawLhs : null;
-  if (lhs === null) {
+  const truth = (value: IrValueId, operand: ts.Expression, ctx: LowerCtx): IrValueId =>
+    lowerToBooleanForCondition(value, operand, ctx) ??
     demoteToLegacy(
       "logical-value-unsupported",
-      `ir/from-ast: operator '${opName}' requires bool operands in ${cx.funcName}`,
+      `ir/from-ast: operator '${opName}' cannot test this operand in ${cx.funcName}`,
     );
+  const constant = literalLogicalTruth(peelParensExpr(expr.left));
+  if (constant !== undefined) {
+    const arm = constant === isAnd ? expr.right : expr.left;
+    const value = lowerExpr(arm, cx, irDynamic());
+    return booleanPosition ? truth(value, arm, cx) : value;
   }
-
-  const resultType: IrType = irVal({ kind: "i32" });
-
-  // Lower the right operand into its own buffer so it executes only on the
-  // branch that needs it.
+  const lhs = lowerExpr(expr.left, cx, irDynamic());
+  const lhsType = cx.builder.typeOf(lhs);
+  const cond = truth(lhs, expr.left, cx);
   const skippedScope = new Map(cx.scope);
-  const rhsCx: LowerCtx = { ...cx, scope: new Map(skippedScope) };
+  const rhsCx = { ...cx, scope: new Map(skippedScope) };
   let rhs!: IrValueId;
+  let mixed = false;
   const rhsBody = cx.builder.collectBodyInstrs(() => {
-    const rawRhs = lowerExpr(expr.right, rhsCx, operandHint(expr.right));
-    const rhsType = cx.builder.typeOf(rawRhs);
-    if (rhsType.kind === "dynamic") {
-      // (#7354) As a VALUE, `bool && dyn` is the right operand itself, not its truth.
-      rhs = booleanPosition ? cx.builder.emitDynTruthy(rawRhs) : rawRhs;
-    } else if (asVal(rhsType)?.kind === "i32") {
-      rhs = rawRhs;
-    } else if (lhsType.kind === "dynamic" && boxConcreteToDynamic(rawRhs, rhsType, expr.right, cx) !== null) {
-      // (#7106 S3b) `if (dyn || "")`: a boxable concrete right operand in a
-      // boolean position is ToBoolean'd through its dynamic carrier, exactly
-      // as the value form selects it.
-      rhs = cx.builder.emitDynTruthy(boxConcreteToDynamic(rawRhs, rhsType, expr.right, cx)!);
-    } else {
-      demoteToLegacy(
-        "logical-value-unsupported",
-        `ir/from-ast: operator '${opName}' requires bool operands in ${cx.funcName}`,
-      );
+    rhs = lowerExpr(expr.right, rhsCx, irDynamic());
+    const rhsType = cx.builder.typeOf(rhs);
+    if (booleanPosition) rhs = truth(rhs, expr.right, rhsCx);
+    else if (!irTypeEquals(lhsType, rhsType) || irTypeIsBoolean(lhsType) !== irTypeIsBoolean(rhsType)) {
+      mixed = true;
+      rhs = logicalOperandCarrier(rhs, expr.right, "right", opName, rhsCx);
     }
   });
   joinScopeStringEncodingFacts(cx.scope, [rhsCx.scope, skippedScope]);
-  // (#7354) `bool && dyn` as a VALUE: the left operand, when it decides, is
-  // yielded in the carrier too (only a boolean position reaches here with a
-  // dynamic left operand, so `lhs` is the typed left value).
-  if (cx.builder.typeOf(rhs).kind === "dynamic") {
-    const boxedLhs = logicalOperandCarrier(lhs, expr.left, "left", opName, cx);
-    return emitLogicalSelect(cx.builder, isAnd, { cond: lhs, lhs: boxedLhs, rhsBody, rhs }, irDynamic());
-  }
-  if (asVal(cx.builder.typeOf(rhs))?.kind !== "i32") {
-    demoteToLegacy(
-      "logical-value-unsupported",
-      `ir/from-ast: operator '${opName}' requires bool operands in ${cx.funcName}`,
-    );
-  }
-
-  // A value join preserves the Boolean brand only when both actual operands
-  // carry it. Native integer operands retain the existing unbranded result.
-  const joinedType =
-    irTypeIsBoolean(cx.builder.typeOf(lhs)) && irTypeIsBoolean(cx.builder.typeOf(rhs)) ? irBool() : resultType;
-  return emitLogicalSelect(cx.builder, isAnd, { cond: lhs, lhs, rhsBody, rhs }, joinedType);
+  const selectedLhs = booleanPosition ? cond : mixed ? logicalOperandCarrier(lhs, expr.left, "left", opName, cx) : lhs;
+  const resultType = booleanPosition ? irBool() : mixed ? irDynamic() : lhsType;
+  return emitLogicalSelect(cx.builder, isAnd, { cond, lhs: selectedLhs, rhsBody, rhs }, resultType);
 }
 
 /** An `&&` / `||` operand in the dynamic carrier (boxed when typed), or a refusal by name. */
@@ -15842,14 +15649,10 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   const isStrictEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken;
   const isStrictNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
   if (!isStrictEq && !isStrictNeq) return null;
-  const isShadowed = (name: string): boolean => cx.scope.has(name);
+  const isShadowed = (name: string, id: ts.Identifier): boolean => !isUnshadowedGlobalExpression(id, name, cx);
   const leftU = isUndefinedCompareOperand(expr.left, isShadowed);
   const rightU = isUndefinedCompareOperand(expr.right, isShadowed);
   if (!leftU && !rightU) return null;
-  if (leftU && rightU) {
-    // `undefined === undefined` → true / `!==` → false.
-    return cx.builder.emitConst({ kind: "bool", value: isStrictEq }, IR_BOOL);
-  }
   const other = leftU ? expr.right : expr.left;
   // A typed array index has a non-undefined TypeScript element type even when
   // the runtime index is out of bounds. Until the IR carries first-class
@@ -15948,13 +15751,21 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   );
 }
 
-function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: LowerCtx): IrValueId | null {
+/** A null-compare whose fold declined after lowering its `operand`: the general comparison reuses `lowered`. */
+type DeclinedNullCompare = { readonly operand: ts.Expression; readonly lowered: IrValueId };
+
+function tryFoldNullCompare(
+  expr: ts.BinaryExpression,
+  op: ts.SyntaxKind,
+  cx: LowerCtx,
+): { readonly result: IrValueId } | DeclinedNullCompare | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => tryFoldNullCompare(expr, op, cx));
-  const isEq = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
-  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
-  if (!isEq && !isNeq) return null;
-
+  const plan = planNullishEquality(expr, (id) => isUnshadowedGlobalExpression(id, "undefined", cx));
+  if (plan !== undefined) {
+    if (plan.evaluate) lowerExpr(plan.evaluate, cx, IR_F64);
+    return { result: cx.builder.emitConst({ kind: "bool", value: plan.result }, IR_BOOL) };
+  }
   const other = nullComparedOperand(expr);
   if (other === null) return null;
 
@@ -15964,6 +15775,8 @@ function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Lo
   // the precise representation gap rather than recursing into the identifier
   // arm and surfacing an "identifier not in scope" invariant.
   if (ts.isIdentifier(other) && other.text === "undefined" && !cx.scope.has("undefined")) {
+    // (#7354 L0b) The Prepared lane has both values in the carrier: the comparison is the carrier's.
+    if (functionObjects.onPreparedDynamicLane(cx.resolver)) return null;
     throw new IrUnsupportedError(
       "nullish-value-unsupported",
       "build",
@@ -15971,9 +15784,7 @@ function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Lo
     );
   }
 
-  // Lower the non-null side to learn its IrType AND keep any side effects
-  // emitted (the IR DCE pass drops the unused result if the producing
-  // instructions are pure).
+  // The fold is decided by the operand's IrType, so the operand is lowered — once, also for a declined fold.
   const v = lowerExpr(other, cx, irVal({ kind: "f64" }));
   const otherType = cx.builder.typeOf(v);
 
@@ -15985,42 +15796,38 @@ function tryFoldNullCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, cx: Lo
   // never folded (legacy emits the runtime check); every other representation
   // can never hold `null` and folds to a constant.
   const family = irOperandFamily(otherType, other);
-  if (!nullComparisonFolds(op, family)) return null;
-  if (family === "dynamic") {
-    const flag = cx.builder.emitTagTest(v, JS_TAG_IDS.Null);
-    return isNeq ? cx.builder.emitUnary("i32.eqz", flag, IR_BOOL) : flag;
+  const isNeq = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
+  if (!nullComparisonFolds(op, family)) return { operand: other, lowered: v };
+  if (family === "dynamic" || family === "externref") {
+    const flag = family === "dynamic" ? cx.builder.emitTagTest(v, JS_TAG_IDS.Null) : cx.builder.emitRefIsNull(v);
+    return { result: isNeq ? cx.builder.emitUnary("i32.eqz", flag, IR_BOOL) : flag };
   }
-  if (family === "externref") {
-    const flag = cx.builder.emitRefIsNull(v);
-    return isNeq ? cx.builder.emitUnary("i32.eqz", flag, IR_BOOL) : flag;
-  }
-
-  return cx.builder.emitConst({ kind: "bool", value: isNeq }, IR_BOOL);
+  return { result: cx.builder.emitConst({ kind: "bool", value: isNeq }, IR_BOOL) };
 }
 
 /**
  * #2949 S5.2 — lower equality through the canonical dynamic carrier, for an
  * operand pair `binaryOperandsAdmissible` admitted (at least one operand is
- * dynamic, the other boxes). Returns `null` for a non-equality operator.
+ * dynamic, the other boxes) or (#7354 L0a) `comparisonTakesCarrier` took.
+ * Returns `null` for a non-equality operator or an operand of no carrier.
  */
 function tryLowerDynamicEq(
   expr: ts.BinaryExpression,
   op: ts.SyntaxKind,
   lhs: IrValueId,
   rhs: IrValueId,
-  lt: IrType,
-  rt: IrType,
   cx: LowerCtx,
 ): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => tryLowerDynamicEq(expr, op, lhs, rhs, lt, rt, cx));
+    return withNodeSourceSite(cx, expr, () => tryLowerDynamicEq(expr, op, lhs, rhs, cx));
   const loose = op === ts.SyntaxKind.EqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
   if (!loose && !isStrictEqualityOperator(op)) return null;
   const negate = op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
 
-  const dynL = lt.kind === "dynamic" ? lhs : boxConcreteToDynamic(lhs, lt, expr.left, cx);
+  const host = functionObjectLoweringHost(cx);
+  const dynL = carrierOperand(lhs, expr.left, host);
   if (dynL === null) return null;
-  const dynR = rt.kind === "dynamic" ? rhs : boxConcreteToDynamic(rhs, rt, expr.right, cx);
+  const dynR = carrierOperand(rhs, expr.right, host);
   if (dynR === null) return null;
   return cx.builder.emitDynEq(dynL, dynR, { loose, negate });
 }
@@ -16106,84 +15913,13 @@ function boxConcreteToDynamic(v: IrValueId, t: IrType, operand: ts.Expression, c
     return cx.builder.emitBox(v, irDynamic(JS_TAG_IDS.NumberF64));
   }
   // (#7354 O2) An object literal the Prepared path builds as an ordinary object.
-  const literal = peelParensExpr(operand);
-  if (ts.isObjectLiteralExpression(literal) && cx.resolver?.preparedOrdinaryObjectLiteral?.(literal) === true)
-    return cx.builder.emitBox(v, irDynamic(JS_TAG_IDS.Object));
+  if (isPreparedObjectLiteral(operand, cx)) return cx.builder.emitBox(v, irDynamic(JS_TAG_IDS.Object));
   return null;
 }
 
-/**
- * #2949 S5.3 — lower `dyn < x` / `dyn > x` / `dyn <= x` / `dyn >= x` (either or
- * both operands dynamic) as a NUMERIC-ABSTRACT relational compare: each dynamic
- * operand is ToNumber'd to `f64` via `dyn.to_number`, then the existing
- * `f64.lt`/`gt`/`le`/`ge` compare (result `i32`) runs. Returns `null` (clean
- * demote) for a non-relational operator, or for a concrete operand this slice
- * cannot feed the f64 compare (see {@link relOperandToF64}) — including the
- * string×string lexicographic case, which is DEFERRED (a boxed-string operand
- * ToNumbers to NaN in gc / `Number(s)` in host: spec-correct ONLY against a
- * numeric counter-operand, which is why the S5.P scan restricts admission to a
- * numeric-literal counter-operand).
- */
-function tryLowerDynamicRelational(
-  op: ts.SyntaxKind,
-  lhs: IrValueId,
-  rhs: IrValueId,
-  lt: IrType,
-  rt: IrType,
-  cx: LowerCtx,
-): IrValueId | null {
-  let binop: IrBinop;
-  let runtimeName: string;
-  switch (op) {
-    case ts.SyntaxKind.LessThanToken:
-      binop = "f64.lt";
-      runtimeName = IR_DYN_LT_FN;
-      break;
-    case ts.SyntaxKind.LessThanEqualsToken:
-      binop = "f64.le";
-      runtimeName = IR_DYN_LE_FN;
-      break;
-    case ts.SyntaxKind.GreaterThanToken:
-      binop = "f64.gt";
-      runtimeName = IR_DYN_GT_FN;
-      break;
-    case ts.SyntaxKind.GreaterThanEqualsToken:
-      binop = "f64.ge";
-      runtimeName = IR_DYN_GE_FN;
-      break;
-    default:
-      return null;
-  }
-  if (lt.kind === "dynamic" && rt.kind === "dynamic") {
-    const result = cx.builder.emitCall(irRuntimeFuncRef(runtimeName), [lhs, rhs], irVal({ kind: "i32" }));
-    if (result === null) {
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      throw new Error(`ir/from-ast: dynamic relational helper ${runtimeName} produced no result in ${cx.funcName}`);
-    }
-    return result;
-  }
-  const lf = relOperandToF64(lhs, lt, cx);
-  if (lf === null) return null;
-  const rf = relOperandToF64(rhs, rt, cx);
-  if (rf === null) return null;
-  return cx.builder.emitBinary(binop, lf, rf, irVal({ kind: "i32" }));
-}
-
-/**
- * #2949 S5.3/S5.5 — coerce ONE numeric-abstract operand to `f64` (shared by the
- * relational compare and the numeric-arithmetic arm): a dynamic carrier
- * ToNumbers via `dyn.to_number`; a concrete `f64` is used as-is. Any other
- * concrete kind (i32/ref/string) returns `null` so the caller demotes cleanly —
- * these slices only convert the dynamic side (numeric literals lower to `f64`
- * under the f64 hint the operands were lowered with, so `dyn > 0` / `dyn - 1`
- * are covered; a boolean partner arrives already converted by
- * `lowerBinaryOperands`, #7282).
- */
-function relOperandToF64(v: IrValueId, t: IrType, cx: LowerCtx): IrValueId | null {
-  if (t.kind === "dynamic") return cx.builder.emitDynToNumber(v);
-  const tv = asVal(t);
-  if (tv && tv.kind === "f64") return v;
-  return null;
+function isPreparedObjectLiteral(expr: ts.Expression, cx: LowerCtx): boolean {
+  const literal = peelParensExpr(expr);
+  return ts.isObjectLiteralExpression(literal) && cx.resolver?.preparedOrdinaryObjectLiteral?.(literal) === true;
 }
 
 /**
@@ -16191,7 +15927,8 @@ function relOperandToF64(v: IrValueId, t: IrType, cx: LowerCtx): IrValueId | nul
  * compound assignment into a dynamic slot and one into a dynamic member share it. Every conversion below follows the
  * operands' own lowering, the order of ApplyStringOrNumericBinaryOperator: GetValue(lref), the RHS, then the left's
  * conversion and the right's.
- * - `+` (#2949 S5.2) boxes a concrete operand and applies the dynamic `+`, which takes both ToPrimitives first.
+ * - `+` (#2949 S5.2) puts a concrete operand on the carrier ({@link carrierOperand}) and applies the dynamic `+`, which
+ *   takes both ToPrimitives first.
  * - (#2949 S5.5) A ToNumeric operator (`- * / %`, the bitwise operators) ToNumbers each dynamic operand in turn, then
  *   applies the number arithmetic. Exact for every run-time value but a BigInt, which `dyn.to_number` throws for.
  * `null` = another operator, or an operand the step cannot carry (an unboxable `+` operand, a non-f64 numeric one).
@@ -16207,14 +15944,14 @@ function lowerDynamicBinaryValues(
   const lt = cx.builder.typeOf(lhs);
   const rt = cx.builder.typeOf(rhs);
   if (op === ts.SyntaxKind.PlusToken) {
-    const dynL = lt.kind === "dynamic" ? lhs : boxConcreteToDynamic(lhs, lt, left, cx);
-    const dynR = rt.kind === "dynamic" ? rhs : boxConcreteToDynamic(rhs, rt, right, cx);
+    const host = functionObjectLoweringHost(cx);
+    const [dynL, dynR] = [carrierOperand(lhs, left, host), carrierOperand(rhs, right, host)];
     return dynL === null || dynR === null ? null : emitDynamicAdd(dynL, dynR, cx);
   }
   if (!isToNumericOperator(op)) return null;
-  const lf = relOperandToF64(lhs, lt, cx);
+  const lf = relOperandToF64(lhs, lt, cx.builder);
   if (lf === null) return null;
-  const rf = relOperandToF64(rhs, rt, cx);
+  const rf = relOperandToF64(rhs, rt, cx.builder);
   if (rf === null) return null;
   return emitNumberBinary(op, lf, rf, left, right, cx);
 }
@@ -16226,8 +15963,15 @@ function dynamicBinaryOnCarrier(result: IrValueId, cx: LowerCtx): IrValueId {
     : cx.builder.emitBox(result, irDynamic(JS_TAG_IDS.NumberF64));
 }
 
-/** (#7354 O7) `++` / `--` of a dynamic value: ToNumeric(old) ± 1 (§13.4.2.1), never the dynamic `+`, boxed. */
-function dynamicIncrement(current: IrValueId, op: ts.SyntaxKind, cx: LowerCtx): IrValueId {
+/**
+ * (#7354 O7) `++` / `--` of a dynamic value: ToNumeric(old) ± 1 (§13.4.2.1), never the dynamic `+`; `stored` is the
+ * new value boxed.
+ */
+function dynamicIncrement(
+  current: IrValueId,
+  op: ts.SyntaxKind,
+  cx: LowerCtx,
+): UpdatedValues & { readonly stored: IrValueId } {
   const numeric = cx.builder.emitDynToNumber(current);
   const one = cx.builder.emitConst({ kind: "f64", value: 1 }, IR_F64);
   const updated = cx.builder.emitBinary(
@@ -16236,7 +15980,7 @@ function dynamicIncrement(current: IrValueId, op: ts.SyntaxKind, cx: LowerCtx): 
     one,
     IR_F64,
   );
-  return cx.builder.emitBox(updated, irDynamic(JS_TAG_IDS.NumberF64));
+  return { old: numeric, updated, stored: cx.builder.emitBox(updated, irDynamic(JS_TAG_IDS.NumberF64)) };
 }
 
 // ---------------------------------------------------------------------------
@@ -16439,12 +16183,8 @@ function lowerClosureExpression(expr: IrClosureLiteral, cx: LowerCtx): IrValueId
       ambientThisStrict: memberPlan.thisStrict,
     });
   }
-  const dynamicSignature = cx.resolver?.dynamicClosureSignature?.(expr);
-  if (dynamicSignature)
-    return lowerClosureExpressionWithSignature(expr, dynamicSignature, undefined, cx, {
-      writtenParameterSlots: true,
-      ...cx.resolver?.closureCodeStrictness?.(expr),
-    });
+  const dynamicClosure = lowerDynamicClosure(expr, cx);
+  if (dynamicClosure !== null) return dynamicClosure;
   // invariant (producer-promise): an admitted block function has the dynamic signature (`scriptBlockFunctions`).
   if (ts.isFunctionDeclaration(expr)) throw new Error(`ir/from-ast: block function without its signature`);
   // Inference is owned by the actual checker and confined to descriptor
@@ -16589,6 +16329,20 @@ function lowerHostVoidCallbackExpression(
   );
 }
 
+/**
+ * (#7354 Fa) A function value with the Prepared lane's all-dynamic contract (`dynamicClosureSignature`), or `null`
+ * when the lane gives it none. (L0c) A function declaration inside a function is one too.
+ */
+function lowerDynamicClosure(expr: IrClosureLiteral, cx: LowerCtx): IrValueId | null {
+  const signature = cx.resolver?.dynamicClosureSignature?.(expr);
+  return signature
+    ? lowerClosureExpressionWithSignature(expr, signature, undefined, cx, {
+        writtenParameterSlots: true,
+        ...cx.resolver?.closureCodeStrictness?.(expr),
+      })
+    : null;
+}
+
 function lowerClosureExpressionWithSignature(
   expr: IrClosureLiteral,
   signature: IrClosureSignature,
@@ -16651,29 +16405,9 @@ function lowerClosureExpressionWithSignature(
       continue;
     }
     if (cap.mutable) {
-      const innerVal = asVal(cap.type);
-      if (!innerVal) {
-        demoteToLegacy(
-          "body-shape-rejected",
-          `ir/from-ast: mutable closure capture "${cap.name}" must be a primitive (${cx.funcName})`,
-        );
-      }
-      // #1926 — boxed.inner is an IrType; wrap the scalar ValType with irVal.
-      const fieldType: IrType = { kind: "boxed", inner: irVal(innerVal) };
-      captureFieldTypes.push(fieldType);
-      const live = cx.scope.get(cap.name);
-      if (live?.kind === "local" && live.type.kind === "boxed") {
-        captureArgs.push(live.value);
-      } else if (live?.kind === "local") {
-        const cell = cx.builder.emitRefCellNew(live.value, innerVal);
-        cx.scope.set(cap.name, { kind: "local", value: cell, type: fieldType });
-        captureArgs.push(cell);
-      } else {
-        demoteToLegacy(
-          "body-shape-rejected",
-          `ir/from-ast: closure mutable capture "${cap.name}" not in scope (${cx.funcName})`,
-        );
-      }
+      const cell = mutableCaptureCell(cap.name, "body-shape-rejected", cx);
+      captureFieldTypes.push(cell.type);
+      captureArgs.push(cell.value);
     } else {
       // Read-only — pass the current scalar value. If a sibling closure
       // already upgraded the binding to a refcell, deref now so the
@@ -16708,7 +16442,7 @@ function lowerClosureExpressionWithSignature(
     ...(exact?.domCallbackAuthority ? { domCallbackAuthority: exact.domCallbackAuthority } : {}),
   });
   if (functionObjects.isFunctionObject(cx.resolver, expr))
-    functionObjects.emitFunctionObjectInit(cx.builder, closure, expr);
+    functionObjects.emitFunctionObjectInit(cx.builder, closure, expr, cx.resolver);
   return closure;
 }
 
@@ -16950,6 +16684,7 @@ function liftClosureBody(
     ...(domCallbackAuthority ? { domCallbackAuthority } : {}),
   };
   if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, closureSubtype);
+  refuseArgumentsObjectUse(expr, cx.unselected, liftedName);
 
   builder.openBlock();
   if (functionMemberClosure) {
@@ -17102,120 +16837,33 @@ function liftClosureBody(
   return builder.finish(closureSubtype);
 }
 
-/**
- * Walk a closure / nested-function's parameter initializers and body, collecting identifiers that
- * reference outer-scope `local` bindings. Classifies each capture as
- * mutable (the body OR the outer writes to it) or read-only.
- *
- * Outer writes are conservatively detected by walking the entire
- * outer body — any identifier-LHS write to `name` upgrades it to
- * mutable, even if the closure body itself is read-only. This is the
- * safe-and-simple approach the legacy path uses too.
- */
+/** The value a slot or local binding holds: a slot's logical type, a local's, or (#7354 L0c) its cell's content. */
+function heldType(binding: ScopeBinding): IrType | undefined {
+  if (binding.kind === "slot") return binding.asType ?? binding.type;
+  if (binding.kind !== "local") return undefined;
+  return binding.type.kind === "boxed" ? binding.type.inner : binding.type;
+}
+
+/** The enclosing binding a closure body's `name` reads, as the capture analysis sees it. */
+function captureSource(name: string, cx: LowerCtx): CaptureSource | undefined {
+  const binding = cx.scope.get(name);
+  if (binding?.kind === "withField") {
+    const { receiver, name: field, type } = binding;
+    return { kind: "withField", receiver, receiverType: cx.builder.typeOf(receiver), field, type };
+  }
+  return binding?.kind === "local" || binding?.kind === "moduleGlobal" ? binding : binding && { kind: "other" };
+}
+
 function analyseCaptures(
   fn: ts.FunctionDeclaration | IrClosureLiteral,
   cx: LowerCtx,
   orderedCaptureNames?: readonly string[],
 ): NestedCapture[] {
-  const referenced = new Set<string>();
-  const written = new Set<string>();
-  const ownParams = new Set<string>();
-  if (ts.isFunctionExpression(fn) && fn.name) ownParams.add(fn.name.text);
-  for (const p of fn.parameters) {
-    for (const name of collectPatternBindingNames(p.name)) ownParams.add(name);
-  }
-
-  const visit = (node: ts.Node): void => {
-    // Descendants lower separately, but their free outer bindings must first
-    // be transported through this closure's environment.
-    if (node !== fn && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) {
-      if (cx.checker) {
-        const transitive = collectTransitiveClosureCaptures(node, fn, cx.checker);
-        transitive.referenced.forEach((name) => referenced.add(name));
-        transitive.written.forEach((name) => written.add(name));
-      }
-      return;
-    }
-    if (ts.isIdentifier(node)) {
-      referenced.add(node.text);
-      // (#6992) Every write form, destructuring and for-in/for-of heads included.
-      if (isLexicalBindingWrite(node)) written.add(node.text);
-    }
-    forEachChild(node, visit);
-  };
-  for (const parameter of fn.parameters) {
-    if (parameter.initializer) visit(parameter.initializer);
-  }
-  if (fn.body) {
-    if (ts.isBlock(fn.body)) {
-      for (const s of fn.body.statements) visit(s);
-    } else {
-      visit(fn.body);
-    }
-  }
-
-  const outerWrites = collectOuterWrites(fn);
-
-  if (orderedCaptureNames) {
-    validateExactCapturePlan(
-      orderedCaptureNames,
-      referenced,
-      ownParams,
-      (name) => (cx.scope.get(name)?.kind === "local" ? "local" : cx.scope.has(name) ? "other" : undefined),
-      cx.funcName,
-    );
-  }
-
-  const captures: NestedCapture[] = [];
-  const captureOrder: Iterable<string> = orderedCaptureNames ?? referenced;
-  for (const name of captureOrder) {
-    if (ownParams.has(name)) continue;
-    const binding = cx.scope.get(name);
-    if (!binding) continue;
-    if (binding.kind === "withField") {
-      const receiverType = cx.builder.typeOf(binding.receiver);
-      if (receiverType.kind !== "object") {
-        demoteToLegacy(
-          "body-shape-rejected",
-          `ir/from-ast: with binding "${name}" has a non-object receiver in ${cx.funcName}`,
-        );
-      }
-      captures.push({
-        name,
-        type: receiverType,
-        mutable: false,
-        outerValue: binding.receiver,
-        withField: { name: binding.name, type: binding.type },
-      });
-      continue;
-    }
-    // (#7130) A module-scope binding is a global, not an environment slot:
-    // the lifted body reaches the same `__mod_` storage itself.
-    if (binding.kind === "moduleGlobal") continue;
-    if (binding.kind !== "local") {
-      // Slice 3 doesn't yet capture closure / nested-fn bindings — that
-      // would require either lifting the inner closure to a top-level
-      // ref.func or adding closure VALUE fields to the capture struct.
-      // Defer.
-      demoteToLegacy(
-        "body-shape-rejected",
-        `ir/from-ast: closure inside ${cx.funcName} captures non-local binding "${name}" — not in slice 3`,
-      );
-    }
-    // If the local is already a refcell (a sibling closure boxed it),
-    // the capture's logical type is the inner IrType — we deref on
-    // read in `lowerClosureExpression`. #1926 — boxed.inner is already an
-    // IrType, so use it directly (no irVal re-wrap).
-    const logicalType: IrType = binding.type.kind === "boxed" ? binding.type.inner : binding.type;
-    const isMutable = binding.type.kind === "boxed" || written.has(name) || outerWrites.has(name);
-    captures.push({
-      name,
-      type: logicalType,
-      mutable: isMutable,
-      outerValue: binding.value,
-    });
-  }
-  return captures;
+  return analyseClosureCaptures(
+    fn,
+    { checker: cx.checker, funcName: cx.funcName, lookup: (name) => captureSource(name, cx) },
+    orderedCaptureNames,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -17326,7 +16974,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   // ── Try body ────────────────────────────────────────────────────────
   const tryScope = new Map(cx.scope);
   const tryCx: LowerCtx = { ...cx, scope: tryScope, noEarlyReturn: regionBarsEarlyReturn };
-  const tryBody = cx.builder.collectBodyInstrs(() => lowerBodyStatements(stmt.tryBlock.statements, tryCx));
+  const tryBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.tryBlock.statements, tryCx));
 
   // ── Catch handler ───────────────────────────────────────────────────
   let catchClause: { payloadSlot: number; body: readonly IrInstr[] } | undefined;
@@ -17360,7 +17008,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
     }
     const catchCx: LowerCtx = { ...cx, scope: catchScope, noEarlyReturn: regionBarsEarlyReturn };
     const catchBody = cx.builder.collectBodyInstrs(() =>
-      lowerBodyStatements(stmt.catchClause!.block.statements, catchCx),
+      lowerBlockStatements(stmt.catchClause!.block.statements, catchCx),
     );
     // Include writes on catch paths that throw before normal completion;
     // those paths still enter `finally` and must not retain narrower facts.
@@ -17381,7 +17029,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   if (stmt.finallyBlock) {
     const finallyScope = new Map(joinedTryScope);
     const finallyCx: LowerCtx = { ...cx, scope: finallyScope, noEarlyReturn: true };
-    finallyBody = cx.builder.collectBodyInstrs(() => lowerBodyStatements(stmt.finallyBlock!.statements, finallyCx));
+    finallyBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.finallyBlock!.statements, finallyCx));
     continuationScope = finallyScope;
   }
 

@@ -38,6 +38,12 @@ var o = ${OPERANDS};
 f(o, 2);
 ${READ_ALL}`,
   ],
+  [
+    "+= 1 and ++ through a parameter, on a number and on a string",
+    `function f(v) { v.a += 1; } function g(v) { v.a++; }
+var o = { a: 1 }; f(o); g(o); var p = { a: "x" }; f(p);
+var out = o.a + "," + p.a;`,
+  ],
   // §13.4.2.1: an update expression is ToNumeric(old) ± 1, never ApplyStringOrNumericBinaryOperator.
   [
     "++ / -- convert a string, where += 1 concatenates",

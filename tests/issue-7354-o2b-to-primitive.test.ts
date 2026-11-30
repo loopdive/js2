@@ -19,7 +19,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -38,7 +38,7 @@ afterEach(() => vi.restoreAllMocks());
 const messages = (result: { errors: readonly { message: string }[] }) => result.errors.map((error) => error.message);
 
 /** How the strict Prepared program ends: it returns, throws a Wasm exception, or traps. */
-async function run(source: string): Promise<"returned" | "threw"> {
+async function run(source: string, unchecked = false): Promise<"returned" | "threw"> {
   for (const spy of [
     vi.spyOn(gc, "generateModule"),
     vi.spyOn(gc, "generateMultiModule"),
@@ -49,7 +49,7 @@ async function run(source: string): Promise<"returned" | "threw"> {
       throw new Error("strict request entered a direct generator");
     });
   await yieldToRpc();
-  const result = await compile(source, options());
+  const result = await compile(source, { ...options(), skipSemanticDiagnostics: unchecked });
   expect(messages(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   try {
@@ -62,8 +62,22 @@ async function run(source: string): Promise<"returned" | "threw"> {
   }
 }
 
-/** `@A` is node's answer in the right program and the other one in the wrong program. */
-const PROGRAMS: readonly { name: string; source: string; answers: [string, string] }[] = [
+/**
+ * `@A` is node's answer in the right program and the other one in the wrong program. `unchecked`: the checker rejects
+ * the program's JavaScript (an object operand of `>>>`), so it compiles as the test262 runner does, without semantic
+ * diagnostics. (#7667) A JSDoc cast is a comment on this lane and silences nothing.
+ */
+const PROGRAMS: readonly { name: string; source: string; answers: [string, string]; unchecked?: true }[] = [
+  {
+    name: "a numeric binary evaluates the RHS before converting either object, then converts left first",
+    source:
+      "var order = 0; function step(n) { order = order * 10 + n; return 8; }" +
+      " var n = ({valueOf: function(){return step(2)}}) >>>" +
+      " ({x: step(1), valueOf: function(){step(3); return 1}});" +
+      " if (n !== 4 || order !== @A) throw 1;",
+    answers: ["123", "213"],
+    unchecked: true,
+  },
   {
     // `typeof Object` made this program refuse under O's old static plainness rule (removed by M1, C1).
     // (#7354 T) The name sits in an uncalled function: `typeof Object` now refuses by name, so that function aborts.
@@ -91,15 +105,22 @@ const PROGRAMS: readonly { name: string; source: string; answers: [string, strin
 ];
 
 describe("#7354 O2b — OrdinaryToPrimitive of an ordinary object", () => {
-  for (const { name, source, answers } of PROGRAMS) {
+  it("converts direct object and function operands of unary signs", async () => {
+    const body =
+      "var calls = 0; var n = -({ valueOf: function () { calls = calls + 1; return 6; } });" +
+      "var out = n === -6 && calls === 1 && isNaN(+function () { return 1; }) ? 'yes' : 'no';";
+    await agreesWithNode(body, true, runnerOptions());
+  }, 180_000);
+
+  for (const { name, source, answers, unchecked } of PROGRAMS) {
     it(
       name,
       async () => {
         const [right, wrong] = answers.map((answer) => source.replaceAll("@A", answer));
         expect(() => new Function(right!)()).not.toThrow();
         expect(() => new Function(wrong!)()).toThrow();
-        expect(await run(right!)).toBe("returned");
-        expect(await run(wrong!)).toBe("threw");
+        expect(await run(right!, unchecked)).toBe("returned");
+        expect(await run(wrong!, unchecked)).toBe("threw");
       },
       180_000,
     );

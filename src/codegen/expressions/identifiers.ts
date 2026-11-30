@@ -4,7 +4,7 @@
  */
 import { emitHostIntlGlobal } from "../helpers/host-intl-locale.js"; // (#6986)
 import { autoBindingNarrowedAcrossFunctionBoundary, expressionHasWidenedStaticType } from "../strict-eq-stale-type.js";
-import { paramReadIsJsDefaultGuess } from "../js-default-param-type-guess.js";
+import { paramReadTypeIsGuess } from "../js-default-param-type-guess.js";
 import { ts, forEachChild } from "../../ts-api.js";
 import {
   emitStandaloneUnavailableGlobalThrow,
@@ -908,7 +908,7 @@ function compileExactAmbientShadowedModuleBinding(
 ): ValType | undefined {
   const declaration = findUserBindingDecl(id);
   if (!declaration || !ts.isVariableDeclaration(declaration)) return undefined;
-  const binding = ctx.programAbiGlobals?.moduleBinding(declaration);
+  const binding = ctx.irEnabled ? ctx.programAbiGlobals?.moduleBinding(declaration) : undefined; // (#7622, #7650)
   if (!binding) return hoistedScriptVarRead(ctx, fctx, declaration);
   const localIdx = ctx.mod.globals.indexOf(binding.value);
   if (localIdx < 0) return undefined;
@@ -1269,10 +1269,10 @@ function compileIdentifierCore(
       !fctx.forInIdentifierVars?.has(name) &&
       !fctx.mixedAssignmentCarrierVars?.has(name) &&
       !mappedExternrefParam &&
-      // (#6651 C3) A JavaScript defaulted parameter's checker type is read off
-      // its own initializer; the slot was widened for exactly that reason, so
-      // re-narrowing it here would undo the widening one instruction later.
-      !paramReadIsJsDefaultGuess(ctx, id) &&
+      // (#6651 C3, #7448) A JS defaulted parameter's checker type is read off its
+      // initializer, an omitted JSDoc-typed one's off its tag; the slot was widened
+      // for exactly that reason, so re-narrowing it here would undo the widening.
+      !paramReadTypeIsGuess(ctx, id) &&
       !expressionHasWidenedStaticType(ctx, id)
     ) {
       const narrowed = narrowTypeToUnbox(ctx, fctx, ctx.checker.getTypeAtLocation(id), expectedType);
