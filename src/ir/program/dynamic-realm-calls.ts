@@ -11,10 +11,11 @@ import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-
 import {
   realmConstructorById,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
+  WRAPPER_DATA,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
-import { carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /** The call of the realm's `feature` on `args`, its result (if the contract has one) into `result`. */
 export function realmCall(
@@ -153,5 +154,22 @@ export function accessFunctionArguments(
     carried(text, key),
     ...b.selectorCall("js.object.has-own", [recv, key], 0, owns),
     b.branch(owns, (r) => abort("a function's own arguments object", r), ordinary, result, b.carrier),
+  ];
+}
+
+/** Only a nonempty String wrapper has virtual index properties. */
+export function stringObjectHasIndices(
+  b: Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">,
+  instr: IrInstr,
+  object: IrValueId,
+  indexed: IrValueId,
+): IrInstr[] {
+  const [absent, data, string, characters] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  return [
+    { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
+    ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
+    b.intrinsic(instr, "js.value.is_string", [data], string),
+    b.intrinsic(instr, "js.value.to_boolean", [data], characters),
+    { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];
 }
