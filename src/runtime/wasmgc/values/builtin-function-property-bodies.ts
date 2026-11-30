@@ -17,6 +17,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly mapTypeIdx: number;
   readonly findOrdinary: FuncHandle;
   readonly findOwn: FuncHandle;
+  readonly sameValue: FuncHandle;
+  readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
@@ -41,12 +43,17 @@ const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objec
 const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
   d.entries.some((entry) => entry.identityOnly) || holdsIdentityOnlyObject(d);
 /** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
-const abortWhereMarked = (objectTypeIdx: number, storage: readonly Instr[], flag: number): Instr[] => [
+const abortWhereMarked = (
+  objectTypeIdx: number,
+  storage: readonly Instr[],
+  flag: number,
+  onMarked: Instr[] = [{ op: "unreachable" }],
+): Instr[] => [
   ...storage,
   { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 4 },
   n(flag),
   { op: "i32.and" },
-  { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+  { op: "if", blockType: empty, then: onMarked },
 ];
 /**
  * (#7580) The abort of a write about to take effect on a fixed bag (`BUILTIN_FIXED_FLAG`), which `storage` pushes: the
@@ -93,11 +100,33 @@ export function findInStorage(
         call(d.findOrdinary),
       ];
 }
+/** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
+function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
+  if (!d.provenOwnMisses.length) return abortIfIdentityOnly(d, storage);
+  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
+    get(0),
+    { op: "global.get", index: singleton },
+    { op: "extern.convert_any" },
+    call(d.sameValue),
+    {
+      op: "if",
+      blockType: empty,
+      then: keys.flatMap((key): Instr[] => [
+        get(1),
+        ...structuredClone(key),
+        call(d.sameValue),
+        { op: "br_if", depth: 1 },
+      ]),
+    },
+  ]);
+  return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
+    { op: "block", blockType: empty, body: [...proven, { op: "unreachable" }] },
+  ]);
+}
+
 /**
- * The own entry of `key` in the object's storage (a function's bag), or null. (#7350 B3a) A miss in an identity-only
- * bag (`BUILTIN_IDENTITY_ONLY_FLAG`) is unknown, so it aborts: every own query (the lookup of [[Get]], [[HasProperty]]
- * and [[Set]], HasOwnProperty, [[GetOwnProperty]], a define) passes here, and none may answer absent or create the
- * property. The test is emitted only where the realm holds such an entry or (#7609) object.
+ * The own entry of `key` in the object's storage (a function's bag), or null. On an identity-only bag a miss is
+ * unknown and aborts unless the full constructor catalog proves it. A stored entry always wins.
  */
 export function buildBuiltinFunctionFindOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   if (!holdsIdentityOnly(d)) return { locals: [], body: [...bag(d), get(1), call(d.findOrdinary)] };
@@ -110,7 +139,7 @@ export function buildBuiltinFunctionFindOwn(d: BuiltinFunctionPropertyOperands):
       call(d.findOrdinary),
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
-      { op: "if", blockType: empty, then: abortIfIdentityOnly(d, bag(d)) },
+      { op: "if", blockType: empty, then: abortUnknownOwnMiss(d, bag(d)) },
       get(entry),
     ],
   };
@@ -120,7 +149,7 @@ export function buildBuiltinFunctionHasOwn(d: BuiltinFunctionPropertyOperands): 
 }
 /**
  * Returns the logical target, never its implementation bag. (#7350 B3a) Where the realm holds an identity-only entry,
- * the key is first looked up among the target's own properties, so a define of a key such an entry misses aborts;
+ * the key is first looked up among the target's own properties, so a define with unknown presence aborts;
  * (#7580) any define on a fixed entry does.
  */
 export function buildBuiltinFunctionDefine(
@@ -243,9 +272,9 @@ export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOper
     ],
   };
 }
-/** (#7609) A miss in an identity-only bag is unknown here as in {@link buildBuiltinFunctionFindOwn}: the abort. */
+/** On a miss, use the same presence check as {@link buildBuiltinFunctionFindOwn}. */
 export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
-  const unknownMiss = holdsIdentityOnly(d) ? abortIfIdentityOnly(d, nonnull(2)) : [];
+  const unknownMiss = holdsIdentityOnly(d) ? abortUnknownOwnMiss(d, nonnull(2)) : [];
   return {
     locals: [
       { name: "bag", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },

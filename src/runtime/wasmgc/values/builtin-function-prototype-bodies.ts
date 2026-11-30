@@ -18,7 +18,6 @@ export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropert
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
   readonly isExtensible: FuncHandle;
-  readonly sameValue: FuncHandle;
 }
 const get = (index: number): Instr => ({ op: "local.get", index });
 const set = (index: number): Instr => ({ op: "local.set", index });

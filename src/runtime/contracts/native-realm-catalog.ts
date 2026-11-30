@@ -33,8 +33,8 @@ export interface NativeRealmIntrinsic {
   /**
    * (#7350 B3a) The realm models only this row's identity and the own properties named here (`length`, `name`,
    * Number's five constants, (#7561) `prototype`): the rest of `properties` (the statics) is catalog data no realm
-   * holds yet ({@link modelledRow}). A query that misses the modelled properties is unknown, never absent: the kernel
-   * aborts it (`BUILTIN_IDENTITY_ONLY_FLAG`).
+   * holds yet ({@link modelledRow}). A query that misses the modelled properties is unknown unless the full
+   * constructor row proves its absence (see {@link provesConstructorOwnMiss}).
    */
   readonly identityOnly?: readonly string[];
   /**
@@ -224,7 +224,7 @@ export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as cons
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
-export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf"] as const;
+export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf", "charCodeAt"] as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
@@ -951,6 +951,24 @@ export const NATIVE_REALM_CATALOG = freeze({
     "other ECMAScript intrinsic families",
   ],
 });
+
+/**
+ * The three modelled Object.prototype methods are inherited on a partial constructor if its full own
+ * property list lacks the name. Ordinary identity-only rows do not establish a complete own shape.
+ */
+const PARTIAL_CONSTRUCTORS = new Map(
+  NATIVE_REALM_CATALOG.intrinsics
+    .filter((row) => row.identityOnly && row.callable && row.constructible)
+    .map((row) => [row.id, row] as const),
+);
+export function provesConstructorOwnMiss(id: string, name: string): boolean {
+  const row = PARTIAL_CONSTRUCTORS.get(id);
+  return (
+    row !== undefined &&
+    NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) &&
+    !row.properties.some(({ key }) => key.kind === "string" && key.value === name)
+  );
+}
 
 /** An identity-only row with only the own properties its `identityOnly` names; any other row itself. */
 function modelled(row: NativeRealmIntrinsic): NativeRealmIntrinsic {

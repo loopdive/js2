@@ -182,18 +182,13 @@ export function indexOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
     "indexOf",
     (r) => {
       const [text, needle, haystackRef, needleRef] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-      const [start, offset, found, number] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+      const [offset, found, number] = [b.fresh(), b.fresh(), b.fresh()];
       return [
         ...b.stringOf(instr, receiver, text),
         ...(search === undefined ? [b.text("undefined", needle)] : b.stringOf(instr, search, needle)),
         carried(text, haystackRef),
         carried(needle, needleRef),
-        ...(position === undefined
-          ? [{ kind: "const", value: { kind: "i32", value: 0 }, result: offset, resultType: I32 } as const]
-          : [
-              ...b.toNumber(instr, position, start),
-              { kind: "unary", op: "i32.trunc_sat_f64_s", rand: start, result: offset, resultType: I32 } as const,
-            ]),
+        ...stringOffset(b, instr, position, offset),
         realmCall("js.object.string-index-of", [haystackRef, needleRef, offset], found),
         { kind: "unary", op: "f64.convert_i32_s", rand: found, result: number, resultType: F64 },
         b.intrinsic(instr, "js.number.box", [number], r),
@@ -201,6 +196,46 @@ export function indexOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrVa
     },
     result,
   );
+}
+
+/** Read a UTF-16 code unit from ToString(this) at ToIntegerOrInfinity(position). */
+export function charCodeAt(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const {
+    instr,
+    receiver,
+    args: [position],
+  } = call;
+  return stringMethodReceiver(
+    b,
+    call,
+    "charCodeAt",
+    (r) => {
+      const [text, ref, offset, code] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+      return [
+        ...b.stringOf(instr, receiver, text),
+        carried(text, ref),
+        ...stringOffset(b, instr, position, offset),
+        realmCall("js.object.string-char-code-at", [ref, offset], code),
+        b.intrinsic(instr, "js.number.box", [code], r),
+      ];
+    },
+    result,
+  );
+}
+
+/** Positions outside the signed-i32 range are outside all native strings. NaN and undefined select index zero. */
+function stringOffset(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  position: IrValueId | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  if (position === undefined) return [{ kind: "const", value: { kind: "i32", value: 0 }, result, resultType: I32 }];
+  const number = b.fresh();
+  return [
+    ...b.toNumber(instr, position, number),
+    { kind: "unary", op: "i32.trunc_sat_f64_s", rand: number, result, resultType: I32 },
+  ];
 }
 
 function stringMethodReceiver(
