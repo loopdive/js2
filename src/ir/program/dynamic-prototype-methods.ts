@@ -31,6 +31,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
+  indexOf,
   mathPow,
   ownProperty,
   prototypeOf,
@@ -95,9 +96,11 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
+const STRING_ALGORITHMS = { trim, indexOf };
+
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
- * Object.prototype methods whose names the source spells, `trim` where it holds String.prototype, the conversion
+ * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the conversion
  * methods (`conversionMethods`), `Array.isArray` where it holds the Array family, the statics it reads as values, and
  * `Function.prototype` (whose call answers `undefined`) where it holds the Function family.
  */
@@ -114,7 +117,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ),
       ),
     ...(objects.wrappers.has("String")
-      ? [identityRung(wrapperMethodId("String", BUILTIN_RUNG_NAMES.trim), trim, { name: BUILTIN_RUNG_NAMES.trim })]
+      ? BUILTIN_RUNG_NAMES.string.map((name) =>
+          identityRung(wrapperMethodId("String", name), STRING_ALGORITHMS[name], { name }),
+        )
       : []),
     ...(holdsFamily(program, "date")
       ? [

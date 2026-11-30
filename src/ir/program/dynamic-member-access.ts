@@ -25,18 +25,17 @@ import {
   OBJECT_FAMILY_ROOT_KEYS,
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
+  provesConstructorOwnMiss,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
-import {
-  provesConstructorOwnMiss,
-  type NativeWrapperConstructor,
-} from "../../runtime/contracts/native-realm-catalog.js";
+import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
   accessFunctionArguments,
   realmCall,
   realmConstructorOf,
+  stringObjectHasIndices,
   typeErrorOf,
   typeErrorThen,
   type RealmErrorBuilders,
@@ -660,10 +659,15 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
     unread,
-    object: (r, abort, throwTypeError) =>
-      b.wrappers.has("String")
-        ? abort(stringObjectIndexReason(operation), r)
-        : keyed("object", r, throwTypeError, abort),
+    object: (r, abort, throwTypeError) => {
+      const ordinary = (s: IrValueId) => keyed("object", s, throwTypeError, abort);
+      if (!b.wrappers.has("String")) return ordinary(r);
+      const indexed = b.fresh();
+      return [
+        ...stringObjectHasIndices(b, instr, recv, indexed),
+        b.branch(indexed, (s) => abort(stringObjectIndexReason(operation), s), ordinary, r, resultType),
+      ];
+    },
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
     primitive: (kind, r, _throw) =>
       deleting

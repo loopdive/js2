@@ -31,7 +31,7 @@ import {
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
-  STRING_TRIM_METHOD,
+  NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
   type RealmFamily,
@@ -113,7 +113,7 @@ export function programObjects(
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(node) && node.name.text === STRING_TRIM_METHOD) {
+    if (ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text)) {
       wrappers.add("String");
       realmFamilies.add("wrapper");
     }
