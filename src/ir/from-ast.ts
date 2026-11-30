@@ -217,8 +217,8 @@ import { emitNumberRemainder } from "./remainder-fast-path.js";
 import { lowerModuleInitStatements, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { someReturnedValue } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
-import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
-import { annexBApplies, blockFunctionScope, hoistedBodyNames, sharesCell } from "./function-hoisting.js";
+import { enclosingFunctionBody } from "./function-declaration-values.js";
+import * as hoisting from "./function-hoisting.js";
 import * as annexB from "./annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
 import { HOST_CALLBACK_WRAP_CAPABILITY_RECORD } from "./runtime-host-capabilities.js";
@@ -368,8 +368,8 @@ import {
   type WrapperAmbience,
   type WrapperConstruction,
 } from "./wrapper-construction.js";
-import { collectPatternBindingNames, ownArgumentsObjectUse, resolvesToSourceBinding } from "./analysis/ast-scope.js";
-import { argumentsLengthRead, refuseArgumentsObjectUse } from "./arguments-object.js";
+import { collectPatternBindingNames, readsOwnArgumentsLength, resolvesToSourceBinding } from "./analysis/ast-scope.js";
+import * as argumentObject from "./arguments-object.js";
 import {
   isPatternDeclaration,
   planElementReads,
@@ -486,7 +486,7 @@ import { readEnv } from "../env.js";
 import { absentGlobalTypeof, classifyIdentifierRead, unboundIdentifierDetail } from "./identifier-read.js";
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
-import { directCallArityPlan } from "./direct-call-arity.js";
+import { directCallArityPlan, expandStaticSpreadArgs } from "./direct-call-arity.js";
 import { bindEntryThis, lowerThis } from "./this-binding.js";
 
 interface ResolvedIrVecType {
@@ -1092,6 +1092,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   readonly closureCodeStrictness?: CodeStrictness;
   /** (#7354 C2) Some closure binds its own `this`: every call of a closure value is the dispatcher's. */
   closuresBindReceivers?(): boolean;
+  /** A Prepared function expression reads the actual count installed by its caller. */
+  closuresReadArgumentsLength?(): boolean;
   /**
    * (#7354 O7) A named member of a dynamic value takes a compound write (`o.x += v`, `o.x++`): one `dyn.member_get`,
    * one `dyn.member_set`, legalized by the realm. The ordinary pipeline keeps its refusal.
@@ -1961,7 +1963,7 @@ export function lowerFunctionAstToIr(
       }
     : undefined;
   if (sourceScope) selectFrontendControlScopes(sourceScope);
-  const mutatedLets = collectMutatedLetNames(fn);
+  const { mutatedLets, mutableParameter } = hoisting.functionMutations(fn, options);
   const dynamicStringLocals = collectDynamicStringLocalWidening(
     fn,
     new Set(params.filter((param) => param.type.kind === "dynamic").map((param) => param.name)),
@@ -1996,7 +1998,7 @@ export function lowerFunctionAstToIr(
       pendingDestructures.push({ pattern: astParam.name, value: v });
       continue;
     }
-    if (mutatedLets.has(p.name)) {
+    if (mutableParameter(astParam, p.name)) {
       pendingMutableParams.push({ name: p.name, type: p.type, value: v });
     } else {
       scope.set(p.name, { kind: "local", value: v, type: p.type });
@@ -2009,7 +2011,7 @@ export function lowerFunctionAstToIr(
     scope.set("this", { kind: "local", value: constructorInitSelf, type: selfType });
   }
   if (options.resolver?.abortedBody?.(fn)) return { main: abortBody(builder), lifted: [], liftedUnitProvenance: [] };
-  refuseArgumentsObjectUse(fn, options.unselected, name);
+  argumentObject.refuseArgumentsObjectUse(fn, options.unselected, name);
 
   builder.openBlock();
 
@@ -2062,9 +2064,9 @@ export function lowerFunctionAstToIr(
   const cx: LowerCtx = {
     ...sourceScope,
     builder,
-    ...(ts.isFunctionDeclaration(fn) && !options.moduleInitUnit && ownArgumentsObjectUse(fn) !== "none"
-      ? { argumentsLength: {} }
-      : {}),
+    argumentsFrame: options.moduleInitUnit
+      ? undefined
+      : argumentObject.functionArgumentsFrame(fn, parameterValues, options, builder),
     booleanReturnBuilder: options.booleanReturnBoundary === fn ? builder : undefined,
     ...(options.functionCodeStrict === undefined ? {} : { functionCodeStrict: options.functionCodeStrict }),
     scope,
@@ -2153,7 +2155,7 @@ export function lowerFunctionAstToIr(
   }
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
-  if (cx.argumentsLength) cx.argumentsLength.value = builder.emitDynArgumentsLength(fn.parameters.length);
+  if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry.
   if (options.ambientThisStrict !== undefined && ts.isFunctionDeclaration(fn) && !options.moduleInitUnit) {
     bindEntryThis(scope, builder, options.ambientThisStrict);
@@ -2323,20 +2325,14 @@ function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): v
  * wins. Answers the declarations, whose statements need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const declarations = body.statements.filter(
-    (s): s is ts.FunctionDeclaration =>
-      isFunctionLocalDeclaration(s) && cx.resolver?.dynamicClosureSignature?.(s) !== undefined,
-  );
-  const parameters = new Set(
-    (body.parent as ts.FunctionLikeDeclaration).parameters.flatMap((p) => [...collectPatternBindingNames(p.name)]),
-  );
+  const { declarations, parameters } = hoisting.functionEntry(body, cx.resolver);
   if (declarations.some((d) => parameters.has(d.name!.text)))
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: function declaration shares a parameter's name in ${cx.funcName}`,
     );
   const names = new Map([
-    ...hoistedBodyNames(body, cx.checker!),
+    ...hoisting.hoistedBodyNames(body, cx.checker!),
     ...declarations.map((d) => [d.name!.text, "cell"] as const),
   ]);
   for (const [name, storage] of names) {
@@ -2345,9 +2341,9 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
   for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
-    if (sharesCell(parameter, cx.checker!)) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
+    if (hoisting.sharesCell(parameter, cx.checker!)) bindCapturedLocal((parameter.name as ts.Identifier).text, cx);
   assignFunctionValues(declarations, cx);
-  return new Set(declarations);
+  return hoisting.alreadyHoistedStatements(body, declarations, names, parameters);
 }
 
 /**
@@ -2369,10 +2365,10 @@ function hoistBlockFunctions(statements: readonly ts.Statement[], cx: LowerCtx):
       demoteToLegacy("body-shape-rejected", `ir/from-ast: block function ${name} is not hoisted in ${cx.funcName}`);
     const outer = cx.scope.get(name);
     // A sloppy block may repeat a function (B.3.3.4): the name is bound once.
-    const scope = blockFunctionScope(declaration);
+    const scope = hoisting.blockFunctionScope(declaration);
     if (outer?.kind === "local" && outer.blockFunction?.scope === scope) continue;
     let varBinding: HoistedVarBinding | undefined;
-    if (annexBApplies(declaration)) {
+    if (hoisting.annexBApplies(declaration)) {
       if ((outer?.kind !== "local" && outer?.kind !== "slot") || outer.bodyVar !== body)
         demoteToLegacy("body-shape-rejected", `ir/from-ast: the var binding of block function ${name} is shadowed`);
       varBinding = outer;
@@ -2409,7 +2405,7 @@ function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], c
  */
 function lowerBlockFunctionEvaluation(declaration: ts.FunctionDeclaration, cx: LowerCtx): void {
   const binding = cx.scope.get(declaration.name!.text);
-  if (binding?.kind !== "local" || binding.blockFunction?.scope !== blockFunctionScope(declaration))
+  if (binding?.kind !== "local" || binding.blockFunction?.scope !== hoisting.blockFunctionScope(declaration))
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: unsupported body statement FunctionDeclaration in ${cx.funcName}`,
@@ -3185,7 +3181,7 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
   /** (#7106 S3c / #7260) The function code's strictness, when the lowering was told it. */
   readonly functionCodeStrict?: boolean;
   /** (#7106 S1e) The entry-time `arguments.length` value of this top-level function, when its body reads it. */
-  readonly argumentsLength?: { value?: IrValueId };
+  readonly argumentsFrame?: argumentObject.ArgumentsFrame;
   readonly identityContext?: IrPlanningIdentityContext;
   /** Slice 4 (#1169d) — class shape registry, keyed by className. */
   readonly classShapes?: ReadonlyMap<string, IrClassShape>;
@@ -3215,7 +3211,7 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
    * `*=`, `/=`, or pre/postfix `++`/`--`). Mutated lets bind as a
    * `slot` ScopeBinding instead of `local` so cross-iteration writes
    * propagate correctly. Computed once per outer function in
-   * `lowerFunctionAstToIr` via `collectMutatedLetNames`.
+   * `lowerFunctionAstToIr` via the shared binding-mutation scan.
    */
   readonly mutatedLets: ReadonlySet<string>;
   /**
@@ -3610,68 +3606,6 @@ function typedValueEvidence(
     semanticSource: "producer",
     ...(producerSemanticType.kind === "string" && stringEncoding ? { stringEncoding } : {}),
   };
-}
-
-/**
- * Slice 6 part 2 (#1181): walk a function body to collect every `let`
- * name that is reassigned somewhere — `<id> = <expr>`, `<id> +=/-=/*=/`/=`
- * `<expr>`, or pre/postfix `++<id>`/`--<id>`/`<id>++`/`<id>--`. Names
- * that match are bound as `slot` ScopeBindings so the cross-iteration
- * write semantics inside for-of loops work correctly. Const-bound names
- * are not in scope for mutation; we only track identifier-LHS writes.
- *
- * This includes parameters as well as `let` locals: an accepted reassigned
- * parameter is seeded into a slot from its incoming SSA value. We DON'T
- * descend into nested function-likes — their writes are local to their own
- * scope and don't influence the outer's slot decisions.
- */
-function collectMutatedLetNames(
-  fn:
-    | ts.FunctionDeclaration
-    | ts.MethodDeclaration
-    | ts.ConstructorDeclaration
-    // #3000-B: accessors reach this via `lowerFunctionAstToIr`; only `.body` is read.
-    | ts.GetAccessorDeclaration
-    | ts.SetAccessorDeclaration,
-): Set<string> {
-  const writes = new Set<string>();
-  if (!fn.body) return writes;
-  return collectMutatedLetNamesFromBlock(fn.body);
-}
-
-function collectMutatedLetNamesFromBlock(body: ts.Block): Set<string> {
-  const writes = new Set<string>();
-  const visit = (node: ts.Node): void => {
-    // Skip nested function bodies — their writes belong to their own
-    // scope. The outer `mutatedLets` only governs outer-scope `let`s.
-    if (
-      node !== body &&
-      (ts.isFunctionDeclaration(node) ||
-        ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node) ||
-        ts.isMethodDeclaration(node))
-    ) {
-      return;
-    }
-    if (ts.isBinaryExpression(node)) {
-      const op = node.operatorToken.kind;
-      if (
-        op === ts.SyntaxKind.EqualsToken ||
-        (op >= ts.SyntaxKind.PlusEqualsToken && op <= ts.SyntaxKind.CaretEqualsToken)
-      ) {
-        if (ts.isIdentifier(node.left)) writes.add(node.left.text);
-      }
-    }
-    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
-      const op = node.operator;
-      if (op === ts.SyntaxKind.PlusPlusToken || op === ts.SyntaxKind.MinusMinusToken) {
-        if (ts.isIdentifier(node.operand)) writes.add(node.operand.text);
-      }
-    }
-    forEachChild(node, visit);
-  };
-  forEachChild(body, visit);
-  return writes;
 }
 
 /**
@@ -4254,7 +4188,7 @@ function lowerVarDecl(stmt: ts.VariableStatement, cx: LowerCtx): void {
   // (#7354 L0c) A `let` a closure shares gets its cell where it is bound: per iteration in a loop body.
   if (stmt.declarationList.flags & ts.NodeFlags.Let && functionObjects.onPreparedDynamicLane(cx.resolver))
     for (const d of stmt.declarationList.declarations)
-      if (sharesCell(d, cx.checker!)) bindCapturedLocal((d.name as ts.Identifier).text, cx);
+      if (hoisting.sharesCell(d, cx.checker!)) bindCapturedLocal((d.name as ts.Identifier).text, cx);
 }
 
 // ---------------------------------------------------------------------------
@@ -6203,7 +6137,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     return withNodeSourceSite(cx, expr, () => lowerPropertyAccess(expr, cx));
   const builtinProtoMember = lowerBuiltinProtoMember(expr, cx.builder, builtinProtoMemberLane(cx)); // (#7294)
   if (builtinProtoMember !== null) return builtinProtoMember;
-  const argumentsLength = argumentsLengthRead(expr, cx.argumentsLength?.value, cx.funcName); // (#7562)
+  const argumentsLength = argumentObject.argumentsLengthRead(expr, cx.argumentsFrame?.count, cx.funcName); // (#7562)
   if (argumentsLength !== undefined) return argumentsLength;
   const constant = constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
   if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
@@ -6956,6 +6890,26 @@ function emitElementWrite(
   cx.builder.emitIfStmt({ cond: nonNegative, then: cx.builder.collectBodyInstrs(store), else: [] });
 }
 
+function lowerIndexedArgument(
+  access: ts.ElementAccessExpression,
+  cx: LowerCtx,
+  rhs?: ts.Expression,
+): IrValueId | undefined {
+  const boxed = (e: ts.Expression) =>
+    functionObjects.concreteIntoDynamic(lowerExpr(e, cx, irDynamic()), e, functionObjectLoweringHost(cx));
+  return argumentObject.formalArgumentAccess(
+    access,
+    cx,
+    (name, value) => {
+      if (value === undefined || !rhs) return boxed(name);
+      const binding = cx.scope.get(name.text);
+      if (!binding) demoteToLegacy("body-shape-rejected", "mapped index lost its parameter storage");
+      return storeIdentifierWrite(name, { kind: "scope", binding }, { source: rhs, lower: () => value }, cx);
+    },
+    rhs && (() => boxed(rhs)),
+  );
+}
+
 /**
  * (#2856 C2) Lower an element STORE `arr[i] = v;` in statement position —
  * the write dual of `lowerElementAccess`'s vec arm. Dispatches to the
@@ -6982,6 +6936,8 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
       `ir/from-ast: optional element store (a?.[i] = v) not in IR scope (${cx.funcName})`,
     );
   }
+  const argument = lowerIndexedArgument(lhs, cx, rhs);
+  if (argument !== undefined) return argument;
   // TypedArray views need the legacy per-view value conversions.
   if (cx.resolver?.isTypedArrayViewExpr?.(lhs.expression)) {
     // (#3565) DESIGNED demote (see this function's doc: "Demotes (clean throw →
@@ -7224,6 +7180,8 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
       `ir/from-ast: optional element access (a?.[i]) not in IR scope (${cx.funcName})`,
     );
   }
+  const argument = lowerIndexedArgument(expr, cx);
+  if (argument !== undefined) return argument;
   const arg = expr.argumentExpression;
   const isStringLitKey = ts.isStringLiteral(arg) || arg.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral;
   // Lower the receiver first so we can dispatch by its IrType.
@@ -7873,7 +7831,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   // (ArrayLiteralExpression with no nested spread). Expand at compile
   // time to one IR arg per literal element. The pre-expansion arity
   // check below counts spread elements as their literal element count.
-  const expandedArgExprs = expandStaticSpreadArgs(expr.arguments, cx);
+  const expandedArgExprs = expandStaticSpreadArgs(expr.arguments, cx.funcName);
   const arity = directCallArityPlan(expr, direct, expandedArgExprs.length, cx);
   if (expandedArgExprs.length !== calleeSig.params.length && arity === null) {
     demoteToLegacy(
@@ -8011,47 +7969,6 @@ function irTypeAssignable(actual: IrType, expected: IrType): boolean {
 }
 
 /**
- * Slice 8a (#1169g): expand spread args at compile time. The selector
- * (`isStaticSpreadSource`) restricts spread sources to
- * `ArrayLiteralExpression` with no nested SpreadElement, so each spread
- * arg has a known element count and we can inline its elements as
- * additional 1:1 args. Non-spread args pass through unchanged.
- *
- * The result is a parallel `Expression[]` whose length equals the
- * post-expansion arity. The caller's existing 1:1 `lowerExpr`-per-arg
- * loop runs against the returned array.
- *
- * Defensive: any spread whose source isn't an ArrayLiteral throws
- * (selector should have rejected, but a clean throw routes to legacy
- * if a regression slips in).
- */
-function expandStaticSpreadArgs(args: readonly ts.Expression[], cx: LowerCtx): ts.Expression[] {
-  const out: ts.Expression[] = [];
-  for (const a of args) {
-    if (ts.isSpreadElement(a)) {
-      if (!ts.isArrayLiteralExpression(a.expression)) {
-        demoteToLegacy(
-          "call-resolution-unsupported",
-          `ir/from-ast: dynamic-length spread args not in slice 8a (${ts.SyntaxKind[a.expression.kind]} in ${cx.funcName})`,
-        );
-      }
-      for (const e of a.expression.elements) {
-        if (ts.isSpreadElement(e) || ts.isOmittedExpression(e)) {
-          demoteToLegacy(
-            "call-resolution-unsupported",
-            `ir/from-ast: nested spread / sparse element inside spread arg not in slice 8a (${cx.funcName})`,
-          );
-        }
-        out.push(e);
-      }
-      continue;
-    }
-    out.push(a);
-  }
-  return out;
-}
-
-/**
  * Slice 3 / #3214 B0: lower a call-by-value to an internal closure or a
  * boundary callable binding. The lowered `closure.call` emits canonical-root
  * self, args, root self again, field-0 funcref extraction, and call_ref.
@@ -8079,7 +7996,7 @@ function lowerClosureCall(
   if (signature.returnType === null && !statementPosition) {
     unsupportedVoidCallExpression(`ir/from-ast: void closure calls are not in value position scope (${cx.funcName})`);
   }
-  const expandedArgExprs = expandStaticSpreadArgs(argExprs, cx);
+  const expandedArgExprs = expandStaticSpreadArgs(argExprs, cx.funcName);
   const defaultParamStart = signature.defaultParamStart ?? signature.params.length;
   if (expandedArgExprs.length < defaultParamStart || expandedArgExprs.length > signature.params.length) {
     demoteToLegacy("call-arity-unsupported", `ir/from-ast: closure call arity mismatch in ${cx.funcName}`);
@@ -8103,6 +8020,7 @@ function lowerClosureCall(
     }
     args.push(argVal);
   }
+  if (cx.resolver?.closuresReadArgumentsLength?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   return cx.builder.emitClosureCall(callee, args, signature.returnType);
 }
 
@@ -14096,6 +14014,7 @@ function emitUnaryToNumber(
       randType.shape.fields.find((field) => field.name === "toString");
     if (method?.type.kind === "closure" && method.type.signature.params.length === 0) {
       const closure = cx.builder.emitObjectGet(rand, method.name, method.type);
+      if (cx.resolver?.closuresReadArgumentsLength?.()) cx.builder.emitDynPublishArgc(0);
       const primitive = cx.builder.emitClosureCall(closure, [], method.type.signature.returnType);
       if (primitive === null || method.type.signature.returnType === null) {
         // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
@@ -16338,6 +16257,7 @@ function lowerDynamicClosure(expr: IrClosureLiteral, cx: LowerCtx): IrValueId | 
   return signature
     ? lowerClosureExpressionWithSignature(expr, signature, undefined, cx, {
         writtenParameterSlots: true,
+        readsArgumentsLength: readsOwnArgumentsLength(expr),
         ...cx.resolver?.closureCodeStrictness?.(expr),
       })
     : null;
@@ -16573,7 +16493,7 @@ function liftNestedFunction(
     // Slice 6 part 2 (#1181) — nested-function bodies have their own
     // mutated-let scope (collected per-body when slice 6 extends to
     // closures). Empty here keeps the slice-3 nested-fn behavior intact.
-    mutatedLets: collectMutatedLetNames(fn),
+    mutatedLets: hoisting.collectMutatedLetNames(fn.body),
     dynamicStringLocals: new Set(),
     // (#3758) nested functions get their own independent i32-pure-names set,
     // same reasoning as mutatedLets above.
@@ -16627,6 +16547,7 @@ function liftClosureBody(
     domCallbackAuthority,
     functionMemberClosure,
     writtenParameterSlots,
+    readsArgumentsLength,
     functionCodeStrict,
     ambientThisStrict: thisStrict,
   }: ExactClosureLoweringOptions = {},
@@ -16684,7 +16605,7 @@ function liftClosureBody(
     ...(domCallbackAuthority ? { domCallbackAuthority } : {}),
   };
   if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, closureSubtype);
-  refuseArgumentsObjectUse(expr, cx.unselected, liftedName);
+  argumentObject.refuseArgumentsObjectUse(expr, cx.unselected, liftedName);
 
   builder.openBlock();
   if (functionMemberClosure) {
@@ -16719,7 +16640,7 @@ function liftClosureBody(
   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '` in assert.js's `sameValue`,
   // `if (a === undefined) a = 3` in a function value) reads through mutable storage, seeded from its entry value:
   // the slot a top-level function's reassigned parameter gets. Any other closure keeps its parameters immutable.
-  const mutatedLets = ts.isBlock(body) ? collectMutatedLetNamesFromBlock(body) : new Set<string>();
+  const mutatedLets = hoisting.collectMutatedLetNames(ts.isBlock(body) ? body : undefined);
   if (functionMemberClosure || writtenParameterSlots) {
     for (const parameter of expr.parameters) {
       if (!ts.isIdentifier(parameter.name) || !mutatedLets.has(parameter.name.text)) continue;
@@ -16743,6 +16664,9 @@ function liftClosureBody(
   const innerCx: LowerCtx = {
     ...sourceScope,
     builder,
+    ...(readsArgumentsLength
+      ? { argumentsFrame: { count: builder.emitDynArgumentsLength(expr.parameters.length) } }
+      : {}),
     scope,
     funcName: liftedName,
     ownerUnitId: cx.ownerUnitId,
