@@ -86,11 +86,11 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
           ? [row(property.value.id)]
           : [],
       );
-      const native = members
-        .filter((member) => member.callable?.implementation === "native")
-        .map((member) => member.id);
-      if (name === "String") expect(native.shift()).toBe("%String.fromCharCode%");
-      expect(native).toEqual([
+      expect(
+        members.filter((member) => member.callable?.implementation === "native").map((member) => member.id),
+      ).toEqual([
+        ...(name === "String" ? ["%String.fromCharCode%"] : []),
+        ...(name === "String" ? ["%String.prototype.indexOf%"] : []),
         `%${name}.prototype.toString%`,
         ...(name === "String" ? ["%String.prototype.trim%"] : []),
         `%${name}.prototype.valueOf%`,

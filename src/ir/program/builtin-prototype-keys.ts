@@ -24,7 +24,7 @@ import {
   NATIVE_WRAPPER_CONSTRUCTORS,
   REALM_BRAND,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
-  STRING_TRIM_METHOD,
+  NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
@@ -87,7 +87,8 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
-export { STRING_TRIM_METHOD, realmMethodId };
+export { realmMethodId };
+export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_STRING_PROTOTYPE_ALGORITHMS);
 
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
@@ -290,7 +291,7 @@ export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_MET
 export const BUILTIN_RUNG_NAMES = Object.freeze({
   call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   methods: NATIVE_OBJECT_PROTOTYPE_METHODS,
-  trim: STRING_TRIM_METHOD,
+  string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   math: "pow",
