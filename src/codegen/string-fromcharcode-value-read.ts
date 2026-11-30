@@ -26,6 +26,7 @@
  * `__str_concat`. Zero arguments yield `""` (§22.1.2.1 empty code-unit list).
  */
 
+import { toUint16Body } from "../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { allocLocal } from "./context/locals.js";
@@ -134,17 +135,7 @@ export function emitStringFromCharCodeValueBody(
     { op: "array.get", typeIdx: arrTypeIdx },
     { op: "call", funcIdx: fromExternIdx },
     { op: "call", funcIdx: toF64Idx },
-    // §7.1.8 ToUint16 in the f64 domain (NaN/±Inf → 0; true modulo for |x| ≥ 2^31).
-    { op: "f64.trunc" },
-    { op: "local.tee", index: codeLocal },
-    { op: "local.get", index: codeLocal },
-    { op: "f64.const", value: 65536 },
-    { op: "f64.div" },
-    { op: "f64.floor" },
-    { op: "f64.const", value: 65536 },
-    { op: "f64.mul" },
-    { op: "f64.sub" },
-    { op: "i32.trunc_sat_f64_s" },
+    ...toUint16Body(codeLocal),
     // one-char native string, widened to $AnyString for __str_concat
     { op: "call", funcIdx: fromCharIdx },
     { op: "ref.cast", typeIdx: anyStrTypeIdx },

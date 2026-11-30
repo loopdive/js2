@@ -8,6 +8,7 @@
 // `String.fromCharCode`, `Object.keys`, …). It returns `undefined` when the
 // callee is not one of these, so the caller in calls.ts continues its dispatch
 // chain. Moved verbatim: the emitted Wasm is byte-identical.
+import { toUint16Body } from "../../runtime/wasmgc/values/string-char-code-bodies.js";
 import { classStaticSidecarApplies } from "../class-static-sidecar.js"; // (#6774 S6)
 import { ts } from "../../ts-api.js";
 import { tryEmitPatchedBuiltinStaticCall } from "./builtin-static-patched-call.js"; // (#6957)
@@ -4371,21 +4372,8 @@ export function tryCompileFromCharCodeFamilyReflective(
           releaseTempLocal(fctx, cpTmp);
         }
       } else if (elemIsF64) {
-        // fromCharCode: §7.1.8 ToUint16 in the f64 domain BEFORE the i32
-        // conversion (the #2875 slice-5 pattern — NaN/±Inf → 0, |x| ≥ 2^31
-        // keeps its true modulo; a bare trunc_sat saturates first and gets
-        // both wrong).
         const u16Tmp = allocTempLocal(fctx, { kind: "f64" });
-        elemBuf.push({ op: "f64.trunc" });
-        elemBuf.push({ op: "local.tee", index: u16Tmp });
-        elemBuf.push({ op: "local.get", index: u16Tmp });
-        elemBuf.push({ op: "f64.const", value: 65536 });
-        elemBuf.push({ op: "f64.div" });
-        elemBuf.push({ op: "f64.floor" });
-        elemBuf.push({ op: "f64.const", value: 65536 });
-        elemBuf.push({ op: "f64.mul" });
-        elemBuf.push({ op: "f64.sub" });
-        elemBuf.push({ op: "i32.trunc_sat_f64_s" });
+        elemBuf.push(...toUint16Body(u16Tmp));
         releaseTempLocal(fctx, u16Tmp);
       }
       // i32/i8/i16 fromCharCode: the helper's low-16 mask IS ToUint16.
