@@ -19,6 +19,7 @@
  * same numeric coercion and 1-char helper call the non-spread fold uses,
  * concatenating into a string accumulator.
  */
+import { toUint16Body } from "../../runtime/wasmgc/values/string-char-code-bodies.js";
 import { ts } from "../../ts-api.js";
 import type { Instr, ValType } from "../../ir/types.js";
 import { allocLocal } from "../context/locals.js";
@@ -40,28 +41,9 @@ export function needsFromCharCodeSpread(expr: ts.CallExpression): boolean {
   return hasSpreadArgument(expr.arguments, 0);
 }
 
-/**
- * §7.1.8 ToUint16 in the f64 domain, for the native helper's i32 argument:
- * `t = trunc(x); m = t − floor(t / 2^16) · 2^16`. Division by 2^16 is a pure
- * exponent shift, so every step is exact for finite f64s; NaN and ±∞ propagate
- * to a NaN `m`, which `i32.trunc_sat` maps to the spec's +0. A bare
- * `i32.trunc_sat_f64_s` would SATURATE first (+∞ → 0x7FFFFFFF → 0xFFFF after
- * the helper's low-16 mask) — the same reasoning as the non-spread arm.
- */
 function toUint16Instrs(fctx: FunctionContext): Instr[] {
   const tmp = allocLocal(fctx, `__fccs_u16_${fctx.locals.length}`, { kind: "f64" });
-  return [
-    { op: "f64.trunc" },
-    { op: "local.tee", index: tmp },
-    { op: "local.get", index: tmp },
-    { op: "f64.const", value: 65536 },
-    { op: "f64.div" },
-    { op: "f64.floor" },
-    { op: "f64.const", value: 65536 },
-    { op: "f64.mul" },
-    { op: "f64.sub" },
-    { op: "i32.trunc_sat_f64_s" },
-  ];
+  return toUint16Body(tmp);
 }
 
 /**

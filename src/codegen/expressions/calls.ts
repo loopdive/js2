@@ -3,6 +3,7 @@
  * Call expression compilation: direct calls, optional calls, closure calls,
  * property method calls, IIFEs, and conditional callees.
  */
+import { toUint16Body } from "../../runtime/wasmgc/values/string-char-code-bodies.js";
 import { hoistParameterEvalVars } from "./eval-param-scope-hoist.js"; // (#6774 S7)
 import { referencesOwnNewTarget } from "./new-target-value.js"; // (#6774 S4)
 import { tryCompileStandaloneEvalSpread } from "./eval-spread-args.js"; // (#6774 S18)
@@ -5559,27 +5560,8 @@ export function compileFromCharCodeFamily(
           // Already f64 in the temp above — trunc to the i32 the native helper wants.
           buf.push({ op: "i32.trunc_sat_f64_s" });
         } else if (argType && argType.kind !== "i32") {
-          // (#2875 slice 5) §7.1.8 ToUint16 computed in the f64 domain BEFORE
-          // the i32 conversion: t = trunc(x); m = t − floor(t/2^16)·2^16 ∈
-          // [0, 65535]. Division by 2^16 is a pure exponent shift, so every
-          // step is exact for all finite f64s; NaN and ±Inf propagate to a NaN
-          // m (Inf−Inf), which i32.trunc_sat then maps to the spec's +0.
-          // A bare `i32.trunc_sat_f64_s` SATURATES first — +Inf → 0x7FFFFFFF,
-          // which the helper's low-16 mask turns into 0xFFFF instead of 0
-          // (S9.7_A1 #5), and any |x| ≥ 2^31 loses its true modulo the same
-          // way. (The i32-typed arg arm needs none of this: the helper's mask
-          // IS ToUint16 for i32-representable integers.)
           const u16Tmp = allocLocal(fctx, `__fcc_u16_${fctx.locals.length}`, { kind: "f64" });
-          buf.push({ op: "f64.trunc" });
-          buf.push({ op: "local.tee", index: u16Tmp });
-          buf.push({ op: "local.get", index: u16Tmp });
-          buf.push({ op: "f64.const", value: 65536 });
-          buf.push({ op: "f64.div" });
-          buf.push({ op: "f64.floor" });
-          buf.push({ op: "f64.const", value: 65536 });
-          buf.push({ op: "f64.mul" });
-          buf.push({ op: "f64.sub" });
-          buf.push({ op: "i32.trunc_sat_f64_s" });
+          buf.push(...toUint16Body(u16Tmp));
         }
       } else {
         if (argType && argType.kind === "i32") buf.push({ op: "f64.convert_i32_s" });
