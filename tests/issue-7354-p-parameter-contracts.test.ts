@@ -167,18 +167,10 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
     expect(await run(source.replace(right, wrong))).toBe("threw");
   });
 
-  it.each([
-    // (#7354 T) ToBoolean of the dynamic parameter (the repro's original `v ? 1 : 2`) is expressed now
-    // (tests/issue-7354-t-truthiness-null.test.ts).
-    [
-      "`arguments`",
-      "function f(v) { return arguments.length; }\nif (f(1) !== 1) throw 1;",
-      // (#7562) `arguments.length` is a closure intrinsic now; this lane cannot reserve it.
-      "intrinsic callable js.closure.arguments-length needs runtime function materialization",
-    ],
-    // (#7354 L0b) An extra argument is expressed now (tests/issue-7354-l0b-statements.test.ts).
-  ])("refuses %s", async (_name, source, message) => {
-    expect(await refusal(source)).toContain(message);
+  it("uses the actual arguments length without constructing a function value", async () => {
+    const source = "function f(v) { return arguments.length; }\nif (f(1) !== 1) throw 1;";
+    expect(await run(source)).toBe("returned");
+    expect(await run(source.replace("!== 1", "!== 2"))).toBe("threw");
   });
 
   // The native lane is for functions no host calls (`dynamicLane`): an `export` modifier leaves it, and a function

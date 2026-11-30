@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { closureInvocationKind } from "../core/closure-invocation-callables.js";
 import type { IrClosureSignature, IrFunction, IrType } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { preparedIrTypeKey } from "./abi-signatures.js";
@@ -203,6 +204,15 @@ export function planNativeSourceClosureRequirements(
 ): NativeSourceClosureRequirements | undefined {
   const demands = collectNativeStringValueDemands(program, projection);
   const data = calculate(demands);
-  if (!data.signatures.length && !data.refCells.length && !data.refCellAllocations.length) return undefined;
+  if (!data.signatures.length && !data.refCells.length && !data.refCellAllocations.length) {
+    const needsArgumentCount = demands.occurrences.some(({ bufferIndex, instruction }) => {
+      if (demands.buffers[bufferIndex]!.view !== "projection" || instruction.kind !== "call") return false;
+      const binding = instruction.target.binding;
+      if (binding.kind !== "intrinsic") return false;
+      const kind = closureInvocationKind(binding.symbol);
+      return kind === "arguments-length" || kind === "publish-argc";
+    });
+    if (!needsArgumentCount) return undefined;
+  }
   return Object.freeze({ ...freezePreparedIrRuntimeValue(data), demands });
 }

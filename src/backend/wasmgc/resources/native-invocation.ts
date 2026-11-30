@@ -189,11 +189,13 @@ function authenticate(
 
 /** Flattened coordinates come only from actual ledger tokens, never outer rec-group positions. */
 function invocationLayout(source: NativeSourceClosureTypes): ClosureInvocationLayout {
+  const { closures } = source;
+  if (!closures) return Object.freeze({ types: [] });
   const tokens = [
-    source.closures.root,
-    ...source.closures.signatures.map((row) => row.binding.type),
+    closures.root,
+    ...closures.signatures.map((row) => row.binding.type),
     ...source.shapes.map((row) => row.type),
-    ...source.closures.registrations.flatMap((row) => (row.kind === "type" || row.kind === "root" ? [row.type] : [])),
+    ...closures.registrations.flatMap((row) => (row.kind === "type" || row.kind === "root" ? [row.type] : [])),
   ];
   const types: { kind: string; superTypeIdx?: number }[] = [];
   for (const token of tokens) {
@@ -212,12 +214,12 @@ function invocationLayout(source: NativeSourceClosureTypes): ClosureInvocationLa
       seen.add(index);
       const row: { kind: string; superTypeIdx?: number } | undefined = types[index];
       if (!row) fail("closure ancestry lacks an issued type owner");
-      if (index === source.closures.root.typeIndex) break;
+      if (index === closures.root.typeIndex) break;
       index = row.superTypeIdx;
       if (index === undefined) fail("closure carrier is detached from its canonical root");
     }
   }
-  return Object.freeze({ rootTypeIdx: source.closures.root.typeIndex, types: Object.freeze(types) });
+  return Object.freeze({ rootTypeIdx: closures.root.typeIndex, types: Object.freeze(types) });
 }
 
 export function reserveNativeInvocationResources(
@@ -320,7 +322,10 @@ export function reserveNativeInvocationResources(
   const boundFunction = usesBoundFunctions(requirements)
     ? tx.reserveType(
         key("bound-function"),
-        createBoundFunctionType(dependencies.source.closures.root.typeIndex, args.layout),
+        createBoundFunctionType(
+          layout.rootTypeIdx ?? fail("bound function needs the source wrapper root"),
+          args.layout,
+        ),
       )
     : undefined;
   const pack = Object.freeze({
@@ -445,6 +450,15 @@ export function nativeInvocationFunctions(
   return requireOwner(tx, pack).functions;
 }
 
+/** Concrete types owned by invocation when no realm owns its substrate. */
+export function nativeInvocationTypes(
+  tx: PhysicalModuleReservations,
+  pack: NativeInvocationReservations,
+): readonly TypeReservation[] {
+  const { substrate } = requireOwner(tx, pack);
+  return nativeInvocationSubstrateReservationInventory(tx, substrate).types;
+}
+
 function entries(
   owner: Owner,
   callables: NativeSourceClosureCallables,
@@ -546,7 +560,9 @@ export function fillNativeInvocationResources(
       literal.kind === "global"
         ? { kind: "global" as const, index: tx.physicalIndex(literal.global) }
         : { kind: "callable" as const, handle: literal.function.handle },
-    ...(builtinMethods || pack.requirements.realmAccessors ? { builtinRootTypeIdx: owner.layout.rootTypeIdx } : {}),
+    ...(builtinMethods || pack.requirements.realmAccessors
+      ? { builtinRootTypeIdx: owner.layout.rootTypeIdx ?? fail("dispatch needs the source wrapper root") }
+      : {}),
     ...(pack.builtinCaller ? { builtinCaller: builtinCallerArm(tx, pack, pack.builtinCaller) } : {}),
   };
   if (owner.borrowedSubstrate.value === undefined) fillNativeInvocationSubstrateResources(tx, owner.substrate);
