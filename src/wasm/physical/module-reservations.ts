@@ -872,8 +872,9 @@ export class PhysicalModuleReservations {
       this.#validateFunctionDefinition(data);
       this.#requireFunctionFill(token);
       publishOwnedFunctionDefinition(token.object, data.locals, data.body);
-      const snapshot = this.#captureFunction(token.object);
       const shell = data.immutable ? this.#captureFunction(ownedFunctionShell(token.object)) : undefined;
+      // A deeply immutable payload is already locked and audited by identity.
+      const snapshot = shell ?? this.#captureFunction(token.object);
       if (this.#state !== "filling") this.#fail("owned publication changed ledger phase");
       if (this.#filledFunctions.has(token)) this.#fail("reentrant owned publication");
       this.#filledFunctions.set(token, { locals: data.locals, body: data.body, snapshot });
