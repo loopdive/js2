@@ -4,15 +4,18 @@ import {
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
-  NATIVE_OBJECT_PROTOTYPE_METHODS,
+  NATIVE_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
+  SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
+  realmMethodId,
   type NativeRealmIntrinsic,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_TO_STRING_ID,
+  FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
@@ -133,19 +136,30 @@ const intrinsicOf = (use: Use): string | undefined =>
   use.feature === "js.object.intrinsic" && use.selector !== undefined
     ? NATIVE_VALUE_INTRINSICS[use.selector]
     : undefined;
-const METHOD_IDS = NATIVE_OBJECT_PROTOTYPE_METHODS.map(objectPrototypeMethodId);
-/** (#7354 P1) A use that reads a native Object.prototype method: the [[Get]] of its name, or the method itself. */
-const readsPrototypeMethod = (use: Use): boolean =>
-  METHOD_IDS.includes(intrinsicOf(use) ?? "") ||
-  (use.feature === "js.object.get" &&
-    (NATIVE_OBJECT_PROTOTYPE_METHODS as readonly (string | undefined)[]).includes(use.constantKey));
-/** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
+/**
+ * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
+ * together, by name and catalog id: a prototype's all, or (#7560) each alone (`SINGLY_HELD_PROTOTYPE_METHODS`).
+ */
+const PROTOTYPE_METHODS = Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
+  (SINGLY_HELD_PROTOTYPE_METHODS.has(parent) ? names.map((name) => [name]) : [names]).map(
+    (group: readonly string[]) => ({ names: group, ids: group.map((name) => realmMethodId(parent, name)) }),
+  ),
+);
+/**
+ * (#7354 P1, #7557) The prototype methods the realm holds: a group's all where some use names one of them, by a
+ * constant key or as the method itself, since no other read can reach one.
+ */
+const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
+  PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
+    uses.some((use) => ids.includes(intrinsicOf(use) ?? "") || names.includes(use.constantKey ?? "")) ? ids : [],
+  );
 /**
  * (#7350 B3e) Whether the program raises a RangeError (`js.object.create-range-error`): only then does the realm
  * reserve its constructor and, where the Error family is held, pin %RangeError%.
  */
 export const raisesRangeError = (uses: readonly Use[]): boolean =>
   uses.some((use) => use.feature === "js.object.create-range-error");
+/** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
 const CHAIN_FEATURES: ReadonlySet<string> = new Set(["js.object.get", "js.object.set", "js.object.has"]);
 const readsRestrictedFunctionKey = (use: Use): boolean =>
@@ -284,6 +298,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: ["%Object%", OBJECT_PROTOTYPE_ID],
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },
+  // (#7557) The Function family: `Function`, read itself or through `Function.prototype` (the realm's bootstrap
+  // function, seeded with its `constructor`). Function.prototype's methods are held by name (`heldPrototypeMethods`).
+  {
+    members: ["%Function%", FUNCTION_PROTOTYPE_ID],
+    contracts: new Set(),
+    base: ["%Function%"],
+  },
 ];
 /**
  * (#7354 G1, #7350 B3a) The family members the realm holds, derived only from what the program's IR emitted: for each
@@ -348,8 +369,7 @@ function calculate(
     !!source &&
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = numberUses(access);
-  const families = heldFamilies(access.uses, program);
-  const methods = access.uses.some(readsPrototypeMethod);
+  const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
   if (!selectedSource && !access.uses.length && !numbers.length) return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
@@ -360,7 +380,7 @@ function calculate(
     sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
     sourceAllocationOccurrences: source?.allocations.map((row) => row.occurrence) ?? [],
     objectUses: access.uses,
-    intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => (methods && METHOD_IDS.includes(id)) || families.has(id)),
+    intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     numberUses: numbers,
     unavailable: [

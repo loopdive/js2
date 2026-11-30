@@ -55614,6 +55614,121 @@
           }
         }
       }
+    },
+    {
+      "generatedAt": "2026-11-29T05:09:13.762Z",
+      "sourceRevision": "a390480025317c81a0d6e41a068897af2be66e6a",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.3783906858729281,
+            "dynamic": 0.010842498932489413
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.00043713435714414606
+          },
+          "standalone": {}
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-11-29T06:16:46.455Z",
+      "sourceRevision": "fd3d350646c56f6d20bcad4a865a9da321f260e8",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5187389757712102,
+            "dynamic": 0.014907653808883713
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0006048539471731939
+          },
+          "standalone": {}
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-11-29T07:38:28.283Z",
+      "sourceRevision": "ca1d5a7f93439a8d76e83d0be29ba6030dd4b67e",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5189411806012236,
+            "dynamic": 0.012492957206583114
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0004846374745001819
+          },
+          "standalone": {}
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-11-29T08:32:32.446Z",
+      "sourceRevision": "615c99fad0cfdfa8ce43f864e77b3a96c4d06793",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.5185238279643123,
+            "dynamic": 0.013051834795024527
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.0005218539835126647
+          },
+          "standalone": {}
+        }
+      }
+    },
+    {
+      "generatedAt": "2026-11-29T09:06:00.606Z",
+      "sourceRevision": "3a5a3d0329014fe59bcb712cccb15e90221106d8",
+      "optimizationLevels": {
+        "js-host": 4,
+        "standalone": 4
+      },
+      "packages": {
+        "react-dom": {
+          "jsHost": {},
+          "standalone": {
+            "static": 0.3240327796380621,
+            "dynamic": 0.011481528259564368
+          }
+        },
+        "lit": {
+          "jsHost": {
+            "dynamic": 0.000468948593855158
+          },
+          "standalone": {}
+        }
+      }
     }
   ]
 }

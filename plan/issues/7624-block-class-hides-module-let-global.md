@@ -1,10 +1,10 @@
 ---
 id: 7624
 title: "A block-scoped binding (let/const/class/function) is visible outside its block in the enclosing function"
-status: in-progress
+status: ready
 sprint: Backlog
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-29
 priority: medium
 horizon: m
 feasibility: medium
@@ -637,3 +637,33 @@ gate base tree `git archive 24ce87a317 src`, test262 base by swapping the 15 cha
   `let g = 2; … { const g = 5; class C { m() { return g; } } r = new C().m(); } return o * 10 + r` and the same with
   `const c = { m() { return g; } }`: node 25, new 22 (the method reads the module `g`), base throws. Method bodies
   resolve their captures by name through the class-member capture path, which B-1 does not touch.
+
+### More residual shapes from the release review of `02468e1306` (APPROVE, 2026-11-29)
+
+All five give the same wrong answer on base. They do not come from B-1.
+
+- A closure created in a **nested block** before the outer block's `let`: throws; node 34. The TDZ variant throws; node 2.
+  `earlyObservedDeclarations` already flags the declaration, so the defect is downstream of the analysis.
+- A closure created in an **inner loop** before the declaration: throws; node 34.
+- A **write** before the declaration (`h = 1; let h`): 0; node 2.
+- A **class field arrow** created before the declaration: 0; node 34.
+- Nit: `isAnnexBValueReference` counts method, class-member and accessor names as references. That only causes extra
+  eager claims, and the answers stay correct.
+
+## Handover (2026-11-29, lane C8, budget stop)
+
+- **B-1 is done.** It merged as PR #7607 (head `02468e1306`, merge commit `a390480025`).
+  - Pins: `tests/issue-7624-block-scoped-bindings.test.ts`, 73 rows × 4 lanes (292 cells).
+  - 48 cells are expected-red through `KNOWN_RED`: B-2, B-3, and `bf_sloppy_annexb`. That row is not B-2's
+    (see the acceptance criteria).
+  - If a cell starts passing, the suite fails until it is taken off the list.
+- **B-2** (a declaration-keyed function record, a closure value built at block entry) and **B-3** are not started.
+  The plan above is still valid. Start B-2 from the six block-function-value rows in `KNOWN_RED`
+  (`iter_fn_decl`, `fnv_no_outer`, `fnv_outer_after`, `fnv_call_and_value`, `fnv_identity`, `sib_mutual_values`).
+- **Open follow-ups, none filed as their own id:**
+  - the two review follow-ups above (switch TDZ across fallthrough; a class or object method over a module `let`);
+  - the five residual shapes above;
+  - a destructuring declaration in a nested block, which still binds at function entry;
+  - the `__tdz_<name>` scan in `closures/arrow-phases.ts`, which remains.
+- **Byte-gate tooling** (canonicaliser, qualifier, compare) lived only in the deleted worktree's `.tmp/byte/`. Rebuild it
+  from the description under "Measured" if B-2 needs the same gate.

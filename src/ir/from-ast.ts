@@ -210,14 +210,10 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./remainder-fast-path.js";
-import { lowerModuleInitStatements } from "./module-init-chunk-lowering.js";
+import { lowerModuleInitStatements, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { someReturnedValue } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
-import {
-  enclosingFunctionBody,
-  isFunctionLocalDeclaration,
-  type FunctionDeclarationValue,
-} from "./function-declaration-values.js";
+import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { annexBApplies, blockFunctionScope, hoistedBodyNames, sharesCell } from "./function-hoisting.js";
 import * as annexB from "./annexb-block-function-lowering.js";
 import { sameIrGlobalBinding } from "./abi-bindings.js";
@@ -635,9 +631,7 @@ export type CodeStrictness = (code: ts.FunctionLikeDeclaration | ts.SourceFile) 
   readonly ambientThisStrict?: boolean;
 };
 
-export interface IrFromAstResolver extends PreparedAsyncFromAstResolver {
-  /** (#7106) Reserve one `<module-init>` chunk function's Wasm name in the module's name space. */
-  moduleInitChunkName?(preferred: string): string;
+export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleInitResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
@@ -996,8 +990,6 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver {
    * module declarations return undefined.
    */
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
-  /** (#7354 F1b) The function declarations a script's module-init makes as values (`function-declaration-values.ts`). */
-  moduleInitFunctionValues?(): readonly FunctionDeclarationValue[];
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
   /**
@@ -7379,10 +7371,9 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // an identifier index registers charAt exactly the same way.
   if (recvType.kind === "string" && ts.isIdentifier(expr.expression)) {
     if (stringElementReadLowerable(expr, cx.stringLiteralLens, isProvenInBoundsIr(expr, cx))) {
+      // (#7673) A lane that plans no `charAt` (the Prepared program's) declines the read below, as it declines the call.
       const r = lowerStringMethodCall("charAt", recv, expr.expression, ts.factory.createNodeArray([arg]), cx);
       if (r !== null) return r;
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      throw new Error(`ir/from-ast: internal — charAt delegation produced no value in ${cx.funcName}`);
     }
   }
 
@@ -7397,17 +7388,11 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // MECHANISM ONLY (see the twin arm in `lowerPropertyAccess`): the selector's
   // move-only scan rejects a dyn receiver in an element read until S5.P (U2),
   // so this arm is unreached in a claimed function today — byte-inert.
-  if (recvType.kind === "dynamic") {
-    let key: IrValueId | null;
-    if (isStringLitKey) {
-      const propName = (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text;
-      key = cx.builder.emitBox(cx.builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String));
-    } else {
-      return dynamicIndexedRead(recv, arg, cx);
-    }
-    if (key !== null) {
-      return cx.builder.emitDynMemberGet(recv, key);
-    }
+  // (#7557) A string-literal key on a raw externref receiver is the named read `recv.key` (`lowerPropertyAccess`).
+  if (recvType.kind === "dynamic" || (isStringLitKey && isRawExternrefReceiver(recvType, cx))) {
+    const carrier = recvType.kind === "dynamic" ? recv : cx.builder.emitBox(recv, irDynamic());
+    if (!isStringLitKey) return dynamicIndexedRead(carrier, arg, cx);
+    return dynamicNamedPropertyRead(carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
   }
 
   // (#3565) DESIGNED slice-12 residual demote — an element READ on a

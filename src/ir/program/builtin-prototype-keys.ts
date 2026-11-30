@@ -13,11 +13,15 @@ import {
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
+  NATIVE_OBJECT_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
+  FUNCTION_PROTOTYPE_ID,
+  NATIVE_PROTOTYPE_METHODS,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REALM_BRAND,
+  STRING_TRIM_METHOD,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
@@ -80,7 +84,7 @@ export const objectPrototypeConversion = (name: string): NativeObjectPrototypeCo
     ? (name as NativeObjectPrototypeConversion)
     : undefined;
 
-export { STRING_TRIM_METHOD, realmMethodId } from "../../runtime/contracts/native-realm-catalog.js";
+export { STRING_TRIM_METHOD, realmMethodId };
 
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
@@ -94,6 +98,7 @@ interface RealmFamilyNames {
   readonly wrapper: NativeWrapperConstructor;
   readonly array: "Array";
   readonly object: "Object";
+  readonly function: "Function";
 }
 export type RealmFamily = keyof RealmFamilyNames;
 /**
@@ -117,10 +122,18 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("wrapper", NATIVE_WRAPPER_CONSTRUCTORS),
   ...constructors("array", ["Array"]),
   ...constructors("object", ["Object"]),
+  ...constructors("function", ["Function"]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
 export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
+/** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
+export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
+/** (#7557, #7560) Function.prototype's methods the realm holds by name (`call`, `apply`, `bind`), and one's catalog id. */
+export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.prototype"];
+export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];
+export const functionPrototypeMethodId = (name: FunctionPrototypeMethod): string =>
+  realmMethodId("Function.prototype", name);
 
 /**
  * (#7352) Whether a realm that holds the family of `path`'s constructor holds the static `path` (`"Array.isArray"`) as
@@ -246,15 +259,69 @@ const FUNCTION_PROTOTYPE_ACCESSOR_KEYS = accessorKeys("%Function.prototype%");
 export const functionOwnKeyGap = (name: string): string | undefined =>
   name === "arguments" ? "a sloppy function's own arguments object" : undefined;
 
+/** The keys of the realm object `object` whose value is a member of a family (`member`), seeded with the family. */
+const familyKeys = (
+  object: string,
+  member = (id: string) => NATIVE_REALM_CATALOG.intrinsics.some((row) => row.heldWith !== undefined && row.id === id),
+): ReadonlySet<string> =>
+  stringKeys(
+    propertiesOf([object]).filter(
+      (property) => property.kind === "data" && property.value.kind === "intrinsic" && member(property.value.id),
+    ),
+  );
+
 /**
- * (#7574) The keys the realm's root holds where the program holds the Object family: its properties whose value is a
- * row a family brings (`constructor`, the conversion methods), seeded with the family (`familyObjects`).
+ * (#7574) The keys the realm's root holds where the program holds the Object family (`constructor`, the conversion
+ * methods), seeded with the family (`familyObjects`).
  */
-export const OBJECT_FAMILY_ROOT_KEYS: ReadonlySet<string> = stringKeys(
-  propertiesOf([OBJECT_PROTOTYPE_ID]).filter((property) => {
-    const value = property.kind === "data" && property.value.kind === "intrinsic" ? property.value.id : undefined;
-    return NATIVE_REALM_CATALOG.intrinsics.some(({ id, heldWith }) => heldWith !== undefined && id === value);
-  }),
+export const OBJECT_FAMILY_ROOT_KEYS = familyKeys(OBJECT_PROTOTYPE_ID);
+
+/** (#7557) The catalog ids of the prototype methods a realm holds by name (`NATIVE_PROTOTYPE_METHODS`), by name. */
+export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
+  Object.entries(NATIVE_PROTOTYPE_METHODS).flatMap(([parent, names]) =>
+    names.map((name): [string, string] => [name, realmMethodId(parent, name)]),
+  ),
+);
+export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
+/**
+ * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
+ * `heldBuiltinRungs` that names its rungs from it: the source walk's `methodValues` reads the same table
+ * ({@link VALUE_BUILTIN_NAMES}), so a rung and the walk cannot differ.
+ */
+export const BUILTIN_RUNG_NAMES = Object.freeze({
+  call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
+  methods: NATIVE_OBJECT_PROTOTYPE_METHODS,
+  trim: STRING_TRIM_METHOD,
+  conversions: ["toString", "valueOf"],
+  isArray: "isArray",
+  statics: HELD_OBJECT_STATICS,
+} as const);
+export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
+
+/** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */
+export const wrapperMethodId = (wrapper: NativeWrapperConstructor, name: string): string =>
+  realmMethodId(`${wrapper}.prototype`, name);
+
+/** (#7557) Function.prototype's methods the realm holds where a key names one. */
+const FUNCTION_PROTOTYPE_METHOD_KEYS: ReadonlySet<string> = new Set(FUNCTION_PROTOTYPE_METHODS);
+/** (#7557) Function.prototype's keys the realm holds where the program holds the Function family (`constructor`). */
+const FUNCTION_FAMILY_KEYS = familyKeys(FUNCTION_PROTOTYPE_ID, (id) => realmConstructorById(id)?.family === "function");
+
+/**
+ * (#7557) Whether the realm's Function.prototype holds `key`, so a function's read of it is the realm's [[Get]]: its
+ * methods held by name, and its family keys where the program holds the Function family (`family`).
+ */
+export const functionPrototypeHolds = (key: string, family: boolean): boolean =>
+  FUNCTION_PROTOTYPE_METHOD_KEYS.has(key) || (family && FUNCTION_FAMILY_KEYS.has(key));
+
+/**
+ * (#7557) Function.prototype's keys the realm lacks even where the program holds the Function family (`apply`,
+ * `toString`, …): an own-property query of it with one of them is unknown, never absent.
+ */
+export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
+  [...realmStringKeys(FUNCTION_PROTOTYPE_ID)].filter(
+    (key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true),
+  ),
 );
 
 /** (#7354 P1) Object.prototype's keys the realm's Object.prototype does not hold. */

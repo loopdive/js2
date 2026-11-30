@@ -41,6 +41,14 @@ export type RuntimeFeature =
   | "js.closure.receiver"
   | "js.closure.arguments-length"
   | "js.closure.publish-argc"
+  | "js.closure.install-builtin-caller"
+  | "js.closure.argument"
+  | "js.closure.argument-count"
+  | "js.closure.apply-arguments"
+  | "js.closure.arguments"
+  | "js.closure.bind"
+  | "js.closure.bound"
+  | "js.closure.argument-list"
   | VectorCallableRuntimeFeature
   | OrdinaryObjectRuntimeFeature
   | NumberRemainderRuntimeFeature

@@ -16,8 +16,8 @@ import { realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
-import { conversionMethodTests } from "./dynamic-builtin-methods.js";
+import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
+import { conversionMethodTests, tagAnswer } from "./dynamic-builtin-methods.js";
 import {
   ADD_ROLE,
   IS_OBJECT,
@@ -305,6 +305,8 @@ const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a 
 const sourceText = (operation: string) =>
   `${operation} of a function: its source text, which the closure does not carry`;
 const ARRAY_TO_PRIMITIVE = "ToPrimitive of an array: Array.prototype's toString, which the realm lacks";
+const ROOTLESS_CHAIN =
+  "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
 
 /** Which of OrdinaryToPrimitive's two receivers a `to-primitive` kind is. */
 const receiverKind = (kind: CarrierKind): "object" | "function" => (kind === "function" ? "function" : "object");
@@ -343,13 +345,20 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests({ ...builders, stringOf }, instr, program, name, method, object),
+        conversionMethodTests({ ...builders, stringOf }, program, name, { instr, method, receiver: object }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
             hasOwn: (object: IrValueId, key: IrValueId, r: IrValueId) =>
               builders.selectorCall("js.object.has-own", [object, key], 0, r),
           }
+        : program.objects.createsFromPrototype
+          ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
+          : program.objects.deletes
+            ? { rootToString: (object: IrValueId, r: IrValueId) => tagAnswer(builders, program, instr, object)(r) }
+            : {}),
+      ...(holdsFamily(program, "function")
+        ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
         : {}),
       ...(holdsFamily(program, "array")
         ? {

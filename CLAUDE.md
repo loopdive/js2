@@ -160,18 +160,19 @@ node scripts/check-loc-budget.mjs && node scripts/check-func-budget.mjs \
 - Growth allowances go in the PR's own `plan/issues/*.md` YAML frontmatter with
   a dated rationale. **Never** edit `scripts/*-baseline.json` (main is its sole
   writer).
-- **The pre-push hook is the only check of your code before the merge queue.**
-  It runs typecheck, lint, format, the ratchets, the size budgets, the issue-id
-  gates and every root test file the push adds or modifies, each alone, within
-  a time bound (see `.husky/pre-push`). Running out of time fails the push.
-  There is no skip flag.
-  - A branch stacked on an unmerged branch also runs the base's test files:
-    `CHANGED_ROOT_TESTS_BASE=origin/<base-branch> git push …` limits the run to
-    your slice. Run the base's affected files by hand.
-  - Confirm a push by the remote's state (`git ls-remote <remote>
-    refs/heads/<branch>`), not by the exit code.
-- A test that spawns `git` must strip the `GIT_*` environment: changed tests
-  run inside a git hook.
+- **The pre-push hook is the only check of your code before the merge queue
+  (#7558).** PR CI runs the cheap gate and `cla-check`. The hook runs typecheck,
+  lint, format, the ratchets, size budgets, issue-id checks against main and open
+  PRs, and each added or changed root test file in isolation. The time bound
+  scales with the number of files and timing out fails the push (#7669).
+  `CHANGED_ROOT_TESTS_JOBS=<n>` sets the test concurrency. The hook has no skip
+  flag. It skips deletes and tags, and refuses a non-HEAD pushed branch, a dirty
+  tracked tree, a missing main ref or a box without `timeout`/`gtimeout`.
+- Use `CHANGED_ROOT_TESTS_BASE` when the checkout's main ref differs from its
+  actual base. Earlier tests are outside the selected range. Confirm the push
+  with `git ls-remote <remote> refs/heads/<branch>`.
+- A test that spawns `git` must strip the `GIT_*` environment. Inside the hook,
+  these variables identify the real repository.
 
 ## Git rules
 

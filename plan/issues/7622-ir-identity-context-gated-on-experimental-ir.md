@@ -324,3 +324,18 @@ number of programs that compile on the base and not on the change. It is **0 in 
 - Not measured: S7's 389-file sample (`sample3.txt` is not on this machine), lodash-es, a byte comparison of
   `tests/equivalence/` sources, and the scoped test262 `language/module-code|import|export` diff. The test262 runner
   compiles with IR on by default, and the IR-on lanes are byte-identical.
+
+## Handover (2026-11-29, lane C8)
+
+Merged as PR #7623 (head `5d5e72e852`). The merge queue first ejected `986fc66bc4` on the import-cycles ratchet:
+moving `createProgramCodegenContext` into `context/create-context.ts` added two codegen→ir value edges. `b05d34a0e3`
+moved it back into `index.ts` as a module-local function, with the dated `loc-budget-allow` grant above.
+
+Follow-ups from the release review RV-PR7623, not filed as their own ids:
+
+- **Finding 4, cleanup.** Route the direct `options?.experimentalIR` readers that remain through `ctx.irEnabled`:
+  `makeIrPlanningAuthority`, `overlayEnabled`, the cutover check, and the module-init readers.
+- **Finding 5a, a bug that is also on base.** `Object.keys(N)` on a TypeScript `namespace` returns 0 in all lanes.
+- **Finding 5b, a bug that is also on base.** An `export *` namespace that is read through `import * as ns` is a compile
+  error with IR on.
+- **#7650** (two answer fixes where IR off and IR off + `trackIrOutcomes` disagree) is filed and `ready`.

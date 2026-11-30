@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-11-29T02:00:46.738Z",
+  "generatedAt": "2026-11-29T09:06:00.606Z",
   "measuredRange": {
     "oldest": "2026-11-29T01:04:45.339Z",
-    "newest": "2026-11-29T01:59:45.075Z"
+    "newest": "2026-11-29T09:05:06.103Z"
   },
   "correctness": {
     "definition": {
@@ -148,10 +148,30 @@
   "refresh": {
     "status": "partial",
     "stalePackages": [
-      "lit",
-      "react-dom"
+      "acorn",
+      "axios",
+      "clsx",
+      "cookie",
+      "eslint",
+      "hono",
+      "jest",
+      "jsdom",
+      "lodash",
+      "lodash-es",
+      "marked",
+      "moment",
+      "prettier",
+      "react",
+      "redux",
+      "styled-components",
+      "stylelint",
+      "tailwindcss",
+      "three",
+      "typescript",
+      "uuid",
+      "webpack"
     ],
-    "freshCount": 22,
+    "freshCount": 2,
     "totalCount": 24
   },
   "packages": [
@@ -962,7 +982,12 @@
         "scannedFiles": 20,
         "externalDependencies": []
       },
-      "weeklyDownloads": 275892096
+      "weeklyDownloads": 275892096,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:04:50.952Z"
+      }
     },
     {
       "name": "typescript",
@@ -2668,7 +2693,12 @@
           "source-map-support"
         ]
       },
-      "weeklyDownloads": 250686863
+      "weeklyDownloads": 250686863,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:59:45.075Z"
+      }
     },
     {
       "name": "acorn",
@@ -3247,7 +3277,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 240886853
+      "weeklyDownloads": 240886853,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:09:08.424Z"
+      }
     },
     {
       "name": "cookie",
@@ -3781,7 +3816,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 173435452
+      "weeklyDownloads": 173435452,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:05:14.237Z"
+      }
     },
     {
       "name": "lodash",
@@ -4467,7 +4507,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 164859858
+      "weeklyDownloads": 164859858,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:08:57.238Z"
+      }
     },
     {
       "name": "react",
@@ -5924,7 +5969,12 @@
         "scannedFiles": 3,
         "externalDependencies": []
       },
-      "weeklyDownloads": 162687688
+      "weeklyDownloads": 162687688,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:07:43.956Z"
+      }
     },
     {
       "name": "eslint",
@@ -6462,7 +6512,12 @@
           "node:worker_threads"
         ]
       },
-      "weeklyDownloads": 152308132
+      "weeklyDownloads": 152308132,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:10:21.098Z"
+      }
     },
     {
       "name": "react-dom",
@@ -6472,11 +6527,11 @@
       "shape": "cjs-project",
       "compile": {
         "success": false,
-        "durationMs": 2194396,
+        "durationMs": 1732734,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 188185721,
+        "binaryBytes": 74731179,
         "categories": {},
         "error": null
       },
@@ -6492,13 +6547,13 @@
         "status": "measured",
         "reason": null,
         "passed": 0,
-        "total": 467,
+        "total": 333,
         "passRatePct": 0,
         "admitted": 1923,
         "upstreamTestsSeen": 2003,
         "harnessIncompatible": 984,
         "unavailableInfra": 0,
-        "implementationInvalidTests": 260,
+        "implementationInvalidTests": 394,
         "implementationError": null,
         "server": {
           "passed": 0,
@@ -6511,8 +6566,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 131621,
-            "binaryBytes": 15557993,
+            "durationMs": 116684,
+            "binaryBytes": 15558001,
             "invalidBatches": 0
           },
           "validation": {
@@ -6531,8 +6586,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 303771,
-            "binaryBytes": 15019895,
+            "durationMs": 264297,
+            "binaryBytes": 14781716,
             "invalidBatches": 7
           },
           "validation": {
@@ -6551,8 +6606,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": false,
-            "durationMs": 144537,
-            "binaryBytes": 5993858,
+            "durationMs": 125861,
+            "binaryBytes": 5913886,
             "invalidBatches": 2
           },
           "validation": {
@@ -6571,8 +6626,8 @@
           "implementationInvalidTests": 0,
           "compile": {
             "success": true,
-            "durationMs": 41043,
-            "binaryBytes": 927544,
+            "durationMs": 38656,
+            "binaryBytes": 922823,
             "invalidBatches": 0
           },
           "validation": {
@@ -6873,37 +6928,33 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactComponent-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 8,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6930,7 +6981,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -6940,49 +6994,42 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactComponentLifeCycle-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 12,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -7003,16 +7050,22 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -7799,18 +7852,19 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMComponentTree-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
@@ -7958,10 +8012,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMEventPropagation-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 83,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -7973,238 +8026,238 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -8216,19 +8269,19 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMEventPropagation-test.js"
@@ -9017,37 +9070,36 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFizzShellHydration-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 7,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9108,19 +9160,15 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFizzSuppressHydrationWarning-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 3,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9141,7 +9189,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9220,10 +9271,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMFloat-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 3,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -9238,10 +9288,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9586,53 +9636,46 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactDOMFloat-test.js"
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMForm-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 14,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "harness-incompatible"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9644,34 +9687,34 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
-              },
-              {
-                "status": "trapped"
-              },
-              {
-                "status": "trapped"
-              },
-              {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
                 "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -9695,7 +9738,13 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -11670,10 +11719,9 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactDOMUseId-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 1,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
                 "status": "harness-incompatible"
@@ -11688,7 +11736,7 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -12155,25 +12203,21 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMultiChild-test.js",
-            "status": "fail",
+            "status": "skip",
             "passed": 0,
             "total": 9,
-            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
-              },
-              {
-                "status": "harness-incompatible"
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -12182,7 +12226,10 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "harness-incompatible"
+              },
+              {
+                "status": "skipped"
               },
               {
                 "status": "harness-incompatible"
@@ -12191,16 +12238,16 @@
                 "status": "harness-incompatible"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               },
               {
-                "status": "trapped"
+                "status": "skipped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMultiChild-test.js"
@@ -12304,21 +12351,22 @@
           },
           {
             "path": "packages/react-dom/src/__tests__/ReactMultiChildText-test.js",
-            "status": "skip",
+            "status": "fail",
             "passed": 0,
             "total": 3,
+            "error": "Error: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\nError: Linked provider js2wasm:npm:react-dom-client:886d34608bd6ac8e threw during module init: TypeError: Cannot access property on null or undefined at 3200:35\n    at renderedProviderInitError (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:293:12)\n    at wireProviderInstance (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:252:13)\n    at instantiateLinkedProviders (/home/runner/work/js2/js2/src/linked-provider-runtime.ts:330:5)\n    at instantiateLinkedProject (/home/runner/work/js2/js2/src/index.ts:1341:27)\n    at main (/home/runner/work/js2/js2/tests/dogfood/upstream-suite-compile-worker.mjs:382:15)",
             "tests": [
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               },
               {
                 "status": "harness-incompatible"
               },
               {
-                "status": "skipped"
+                "status": "trapped"
               }
             ],
             "sourceUrl": "https://raw.githubusercontent.com/facebook/react/eaf3e95ca92be7a23d3c9cc8ffd6f199a40be401/packages/react-dom/src/__tests__/ReactMultiChildText-test.js"
@@ -12702,17 +12750,17 @@
         ],
         "summary": {
           "pass": 0,
-          "fail": 599,
+          "fail": 465,
           "compile_error": 0,
-          "skip": 156,
+          "skip": 290,
           "total": 755
         }
       },
       "correctness": {
         "status": "divergent",
         "passed": 0,
-        "total": 467,
-        "reason": "467 of 467 operations diverged from native node"
+        "total": 333,
+        "reason": "333 of 333 operations diverged from native node"
       },
       "perf": {
         "sampleOp": "react-dom package import + text.length",
@@ -12729,8 +12777,8 @@
               "flatten"
             ],
             "optimizationLevel": 4,
-            "compileDurationMs": 13881.860197,
-            "moduleCompileDurationMs": 7.572372999999061,
+            "compileDurationMs": 11248.265179,
+            "moduleCompileDurationMs": 12.640557000000626,
             "binaryBytes": 594550,
             "moduleImportCount": 44,
             "functionImportCount": 35
@@ -12740,53 +12788,53 @@
             "placement": "standalone",
             "inputMode": "compile-time-static",
             "sampleOp": "react-dom package import + text.length",
-            "wasmUs": 0.0013323107641301814,
-            "nodeUs": 0.0005049057138674267,
-            "wasmStdUs": 0.0000034156376763320994,
-            "nodeStdUs": 0.0000014869144063649592,
-            "ratio": 0.37907976906358165,
-            "ratioStd": 0.0015858047132125018,
+            "wasmUs": 0.0013596747066795436,
+            "nodeUs": 0.0004404363856924328,
+            "wasmStdUs": 0.000004216906389349516,
+            "nodeStdUs": 0.000004405360495788267,
+            "ratio": 0.3240327796380621,
+            "ratioStd": 0.003794775511358938,
             "ratioSamples": [
-              0.37843185748961145,
-              0.38048784376798267,
-              0.3819248991331335,
-              0.37907976906358165,
-              0.3784760492885585,
-              0.379237369271615,
-              0.37831852073801814,
-              0.3803817933031242,
-              0.37599532851962986
+              0.3260415426891464,
+              0.32353145053106575,
+              0.3231580847416682,
+              0.33169998975744636,
+              0.33400687378221505,
+              0.3240327796380621,
+              0.3239891182242467,
+              0.32333569441357013,
+              0.32404507490134016
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 4430344,
+            "iters": 646309,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.0013333802070446897,
-              0.0013306801909735912,
-              0.0013323107641301814,
-              0.001331876486340433,
-              0.0013319399125666,
-              0.001332032456170563,
-              0.001332548217474576,
-              0.0013331790939934947,
-              0.0013428510291745997
+              0.0013650204468778852,
+              0.0013615793683847157,
+              0.0013629130957516244,
+              0.0013596747066795436,
+              0.0013492137661744391,
+              0.0013578922775307472,
+              0.0013581707820892925,
+              0.001360867634519132,
+              0.0013580794944826155
             ],
             "nodeSamplesUs": [
-              0.0005045935484918046,
-              0.0005063076366083091,
-              0.0005088426542044076,
-              0.0005048874308631459,
-              0.0005041073559979548,
-              0.0005051564844625321,
-              0.0005041276704470644,
-              0.00050711705456748,
-              0.0005049057138674267
+              0.00044505337230229375,
+              0.00044051374806667936,
+              0.0004404363856924328,
+              0.0004510040862790635,
+              0.0004506466721038529,
+              0.0004400016091373468,
+              0.0004400325540870454,
+              0.0004400170816121961,
+              0.00044007897151159334
             ],
-            "compileDurationMs": 27460.044244999997,
-            "moduleCompileDurationMs": 8.622164000000339,
-            "instantiateDurationMs": 15.154026000000158,
+            "compileDurationMs": 22608.272952,
+            "moduleCompileDurationMs": 14.659609999998793,
+            "instantiateDurationMs": 18.548063999998703,
             "binaryBytes": 963294,
             "moduleImportCount": 0,
             "functionImportCount": 0,
@@ -12804,11 +12852,11 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 21179
+                "durationMs": 17248
               }
             ],
             "rawBinaryBytes": 1193050,
-            "optimizeDurationMs": 21179,
+            "optimizeDurationMs": 17249,
             "optimizationOmittedPasses": [
               "flatten"
             ]
@@ -12818,53 +12866,53 @@
             "placement": "standalone",
             "inputMode": "runtime-dynamic",
             "sampleOp": "react-dom package import + text.length",
-            "wasmUs": 0.048263145731847736,
-            "nodeUs": 0.0005053951719072044,
-            "wasmStdUs": 0.0010689999697916569,
-            "nodeStdUs": 0.000021067069686104296,
-            "ratio": 0.010759664052946592,
-            "ratioStd": 0.0005486333497429703,
+            "wasmUs": 0.0385602851217949,
+            "nodeUs": 0.0004431364167647609,
+            "wasmStdUs": 0.0050617958676577495,
+            "nodeStdUs": 0.000039587591343790936,
+            "ratio": 0.011481528259564368,
+            "ratioStd": 0.0014430961231823834,
             "ratioSamples": [
-              0.010412638568224527,
-              0.012112271714140496,
-              0.01040494544686983,
-              0.010761484233193903,
-              0.010345232418014808,
-              0.010759664052946592,
-              0.010368601013391439,
-              0.011328750144923247,
-              0.010895898856742055
+              0.011790787000395465,
+              0.01142215875712223,
+              0.011481528259564368,
+              0.011186622125065016,
+              0.01150552297206082,
+              0.011672944513305188,
+              0.014545587823052162,
+              0.009653528446113436,
+              0.009051345343874835
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 225016,
+            "iters": 519357,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              0.04886619618159881,
-              0.04639445639420626,
-              0.04859864631847392,
-              0.0466288308386997,
-              0.048831905286728795,
-              0.046636305862690235,
-              0.048597121982428035,
-              0.048263145731847736,
-              0.04638398158353691
+              0.037581644225455665,
+              0.038541155698292646,
+              0.038615551537766864,
+              0.03938552286769398,
+              0.038515104253917125,
+              0.037706525569113136,
+              0.0385602851217949,
+              0.05187481443400688,
+              0.048962326492183295
             ],
             "nodeSamplesUs": [
-              0.0005088260390429419,
-              0.0005619422618764691,
-              0.0005056662637354424,
-              0.0005017954278829325,
-              0.0005051774096056954,
-              0.0005017909837530105,
-              0.0005038841682349107,
-              0.0005467611192041218,
-              0.0005053951719072044
+              0.00044311716218699,
+              0.0004402231990688647,
+              0.00044336554623953454,
+              0.0004405909615189996,
+              0.0004431364167647609,
+              0.00044014618075778096,
+              0.0005608820137209993,
+              0.0005007749967755413,
+              0.0004431749259203028
             ],
-            "compileDurationMs": 27619.683957999998,
-            "moduleCompileDurationMs": 12.721301000001404,
-            "instantiateDurationMs": 46.677997000002506,
+            "compileDurationMs": 22616.895421,
+            "moduleCompileDurationMs": 15.552435000001424,
+            "instantiateDurationMs": 25.260698000001867,
             "binaryBytes": 963238,
             "moduleImportCount": 0,
             "functionImportCount": 0,
@@ -12882,11 +12930,11 @@
               {
                 "level": 4,
                 "outcome": "optimized",
-                "durationMs": 21192
+                "durationMs": 17261
               }
             ],
-            "rawBinaryBytes": 1192976,
-            "optimizeDurationMs": 21193,
+            "rawBinaryBytes": 1192973,
+            "optimizeDurationMs": 17262,
             "optimizationOmittedPasses": [
               "flatten"
             ],
@@ -12895,7 +12943,7 @@
         }
       },
       "knownBugs": [],
-      "measuredAt": "2026-11-29T01:46:44.873Z",
+      "measuredAt": "2026-11-29T09:05:06.103Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -13055,12 +13103,7 @@
           "scheduler"
         ]
       },
-      "weeklyDownloads": 139740993,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-11-29T01:46:44.873Z"
-      }
+      "weeklyDownloads": 139740993
     },
     {
       "name": "prettier",
@@ -13683,7 +13726,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117242232
+      "weeklyDownloads": 117242232,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:10:58.407Z"
+      }
     },
     {
       "name": "tailwindcss",
@@ -14302,7 +14350,12 @@
         "scannedFiles": 4,
         "externalDependencies": []
       },
-      "weeklyDownloads": 117155768
+      "weeklyDownloads": 117155768,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:06:07.500Z"
+      }
     },
     {
       "name": "axios",
@@ -16161,7 +16214,12 @@
           "zlib"
         ]
       },
-      "weeklyDownloads": 112353408
+      "weeklyDownloads": 112353408,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:11:12.163Z"
+      }
     },
     {
       "name": "clsx",
@@ -16625,7 +16683,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 104930549
+      "weeklyDownloads": 104930549,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:04:45.339Z"
+      }
     },
     {
       "name": "jsdom",
@@ -17118,7 +17181,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 89317829
+      "weeklyDownloads": 89317829,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:16:14.670Z"
+      }
     },
     {
       "name": "marked",
@@ -17705,7 +17773,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 60496071
+      "weeklyDownloads": 60496071,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:06:47.580Z"
+      }
     },
     {
       "name": "webpack",
@@ -18645,7 +18718,12 @@
         ],
         "graphTruncated": true
       },
-      "weeklyDownloads": 55617769
+      "weeklyDownloads": 55617769,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:12:29.870Z"
+      }
     },
     {
       "name": "hono",
@@ -21198,7 +21276,12 @@
         "scannedFiles": 24,
         "externalDependencies": []
       },
-      "weeklyDownloads": 53123258
+      "weeklyDownloads": 53123258,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:07:56.326Z"
+      }
     },
     {
       "name": "jest",
@@ -24144,7 +24227,12 @@
           "jest-config"
         ]
       },
-      "weeklyDownloads": 46631732
+      "weeklyDownloads": 46631732,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:08:54.669Z"
+      }
     },
     {
       "name": "lodash-es",
@@ -24862,7 +24950,12 @@
         "externalDependencies": [],
         "graphTruncated": true
       },
-      "weeklyDownloads": 42294984
+      "weeklyDownloads": 42294984,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:11:55.465Z"
+      }
     },
     {
       "name": "redux",
@@ -25749,7 +25842,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 40344956
+      "weeklyDownloads": 40344956,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:06:07.351Z"
+      }
     },
     {
       "name": "moment",
@@ -27156,7 +27254,12 @@
         "scannedFiles": 1,
         "externalDependencies": []
       },
-      "weeklyDownloads": 34294671
+      "weeklyDownloads": 34294671,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:08:27.562Z"
+      }
     },
     {
       "name": "three",
@@ -28732,7 +28835,12 @@
         "scannedFiles": 2,
         "externalDependencies": []
       },
-      "weeklyDownloads": 12487515
+      "weeklyDownloads": 12487515,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:15:12.399Z"
+      }
     },
     {
       "name": "styled-components",
@@ -29456,7 +29564,12 @@
           "stylis"
         ]
       },
-      "weeklyDownloads": 11029759
+      "weeklyDownloads": 11029759,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:06:34.427Z"
+      }
     },
     {
       "name": "stylelint",
@@ -32521,7 +32634,12 @@
           "write-file-atomic"
         ]
       },
-      "weeklyDownloads": 10427988
+      "weeklyDownloads": 10427988,
+      "refresh": {
+        "status": "stale",
+        "reason": "measurement worker did not produce a partial report",
+        "lastMeasuredAt": "2026-11-29T01:10:07.062Z"
+      }
     },
     {
       "name": "lit",
@@ -32531,11 +32649,11 @@
       "shape": "esm-project",
       "compile": {
         "success": true,
-        "durationMs": 11091,
+        "durationMs": 10172,
         "timedOut": false,
         "timeoutMs": 120000,
         "errorCount": 0,
-        "binaryBytes": 989438,
+        "binaryBytes": 989983,
         "categories": {}
       },
       "validation": {
@@ -34729,51 +34847,51 @@
             "placement": "js-host",
             "inputMode": "runtime-dynamic",
             "sampleOp": "select one of two runtime-owned callbacks",
-            "wasmUs": 6.716018913889686,
-            "nodeUs": 0.004610746155580705,
-            "wasmStdUs": 0.14422715534667552,
-            "nodeStdUs": 0.00018966117961118453,
-            "ratio": 0.0006874336414898245,
-            "ratioStd": 0.00003717473319938242,
+            "wasmUs": 5.876374165152175,
+            "nodeUs": 0.002821249480022331,
+            "wasmStdUs": 0.056742774880008603,
+            "nodeStdUs": 0.00006495098468492785,
+            "ratio": 0.000468948593855158,
+            "ratioStd": 0.000011254894059561038,
             "ratioSamples": [
-              0.0006127652048828479,
-              0.00072276666770391,
-              0.0006876401266940274,
-              0.0006862036083090656,
-              0.0006874336414898245,
-              0.0006530255809825795,
-              0.0006875382663571345,
-              0.0006831388756281289,
-              0.0007539698345867206
+              0.00048653284469134337,
+              0.00048340322305979625,
+              0.00045900775563770317,
+              0.00045766729734125186,
+              0.0004828816940048338,
+              0.000468948593855158,
+              0.0004689473159970851,
+              0.00048337605705466697,
+              0.0004594040224847549
             ],
             "measurementOrder": "alternating-paired",
             "ratioEstimator": "median-of-paired-ratios",
-            "iters": 36534,
+            "iters": 45667,
             "warmupRounds": 2,
             "measuredRounds": 9,
             "wasmSamplesUs": [
-              7.079361717852262,
-              6.740740105107712,
-              6.705969316254039,
-              6.716018913889686,
-              6.707187250231416,
-              7.04801582087909,
-              6.710506021786964,
-              6.739337165380376,
-              6.7096902337557465
+              5.8647985635150635,
+              5.841705148137936,
+              5.886170254231287,
+              5.883123415157454,
+              5.90832704140812,
+              5.8720153283546255,
+              6.039153918584707,
+              5.836551974073603,
+              5.876374165152175
             ],
             "nodeSamplesUs": [
-              0.004337986533479532,
-              0.004871982263626805,
-              0.004611293590235188,
-              0.004608556412183034,
-              0.004610746155580705,
-              0.00460253462620398,
-              0.004613729676598521,
-              0.004603903213636812,
-              0.005058904035672955
+              0.002853417128648688,
+              0.0028238990967748828,
+              0.0027017977976961116,
+              0.0026925131933401474,
+              0.002853022970489721,
+              0.0027536733313278353,
+              0.002832045021013577,
+              0.002821249480022331,
+              0.0026996299290964025
             ],
-            "compileDurationMs": 2970.0273829999496,
+            "compileDurationMs": 2571.341482000018,
             "binaryBytes": 72158,
             "moduleImportCount": 17,
             "functionImportCount": 17,
@@ -34798,53 +34916,53 @@
             "reason": "the pinned Lit callback probe currently covers the JS-host lane only"
           }
         },
-        "wasmUs": 6.716018913889686,
-        "nodeUs": 0.004610746155580705,
-        "wasmStdUs": 0.14422715534667552,
-        "nodeStdUs": 0.00018966117961118453,
-        "ratio": 0.0006874336414898245,
-        "ratioStd": 0.00003717473319938242,
+        "wasmUs": 5.876374165152175,
+        "nodeUs": 0.002821249480022331,
+        "wasmStdUs": 0.056742774880008603,
+        "nodeStdUs": 0.00006495098468492785,
+        "ratio": 0.000468948593855158,
+        "ratioStd": 0.000011254894059561038,
         "ratioSamples": [
-          0.0006127652048828479,
-          0.00072276666770391,
-          0.0006876401266940274,
-          0.0006862036083090656,
-          0.0006874336414898245,
-          0.0006530255809825795,
-          0.0006875382663571345,
-          0.0006831388756281289,
-          0.0007539698345867206
+          0.00048653284469134337,
+          0.00048340322305979625,
+          0.00045900775563770317,
+          0.00045766729734125186,
+          0.0004828816940048338,
+          0.000468948593855158,
+          0.0004689473159970851,
+          0.00048337605705466697,
+          0.0004594040224847549
         ],
         "measurementOrder": "alternating-paired",
         "ratioEstimator": "median-of-paired-ratios",
-        "iters": 36534,
+        "iters": 45667,
         "warmupRounds": 2,
         "measuredRounds": 9,
         "wasmSamplesUs": [
-          7.079361717852262,
-          6.740740105107712,
-          6.705969316254039,
-          6.716018913889686,
-          6.707187250231416,
-          7.04801582087909,
-          6.710506021786964,
-          6.739337165380376,
-          6.7096902337557465
+          5.8647985635150635,
+          5.841705148137936,
+          5.886170254231287,
+          5.883123415157454,
+          5.90832704140812,
+          5.8720153283546255,
+          6.039153918584707,
+          5.836551974073603,
+          5.876374165152175
         ],
         "nodeSamplesUs": [
-          0.004337986533479532,
-          0.004871982263626805,
-          0.004611293590235188,
-          0.004608556412183034,
-          0.004610746155580705,
-          0.00460253462620398,
-          0.004613729676598521,
-          0.004603903213636812,
-          0.005058904035672955
+          0.002853417128648688,
+          0.0028238990967748828,
+          0.0027017977976961116,
+          0.0026925131933401474,
+          0.002853022970489721,
+          0.0027536733313278353,
+          0.002832045021013577,
+          0.002821249480022331,
+          0.0026996299290964025
         ]
       },
       "knownBugs": [],
-      "measuredAt": "2026-11-29T01:11:05.382Z",
+      "measuredAt": "2026-11-29T08:31:02.770Z",
       "esEdition": {
         "required": 2015,
         "requiredLabel": "ES2015",
@@ -34872,12 +34990,7 @@
           "lit-html/is-server.js"
         ]
       },
-      "weeklyDownloads": 6829692,
-      "refresh": {
-        "status": "stale",
-        "reason": "measurement worker did not produce a partial report",
-        "lastMeasuredAt": "2026-11-29T01:11:05.382Z"
-      }
+      "weeklyDownloads": 6829692
     }
   ]
 }
