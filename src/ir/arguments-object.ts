@@ -8,7 +8,7 @@ import { ts } from "../ts-api.js";
 import {
   argumentsLengthReceiver,
   argumentsObjectOwner,
-  formalArgumentIndex,
+  literalArgumentIndex,
   argumentsUsePlan,
   ownArgumentsObjectUse,
 } from "./analysis/ast-scope.js";
@@ -16,6 +16,7 @@ import { irDynamic, irVal, type IrValueId } from "./nodes.js";
 import { irBool } from "./boolean-brand.js";
 import type { AstToIrOptions } from "./from-ast.js";
 import type { IrFunctionBuilder } from "./builder.js";
+import { IR_CLOSURE_ARGUMENT_EXTRA } from "./core/closure-invocation-callables.js";
 import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
 import { OBJECT_PROTOTYPE_ID, realmIntrinsicSelector } from "./program/builtin-prototype-keys.js";
 import { demoteToLegacy } from "./outcomes.js";
@@ -30,6 +31,7 @@ export interface ArgumentsFrame {
   readonly indexed?: {
     owner: ts.FunctionDeclaration;
     incoming: readonly IrValueId[];
+    extras: ReadonlyMap<number, IrValueId>;
     strict: boolean;
     slots: ReadonlyMap<number, MutablePosition>;
   };
@@ -42,8 +44,8 @@ export function functionArgumentsFrame(
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
   if (!ts.isFunctionDeclaration(fn)) return undefined;
-  const { use, writes, deletes } = argumentsUsePlan(fn);
-  if (use === "formal-index" && options.unselected && options.functionCodeStrict !== undefined) {
+  const { use, writes, deletes, extras } = argumentsUsePlan(fn);
+  if (use === "indexed" && options.unselected && options.functionCodeStrict !== undefined) {
     const slots = new Map<number, MutablePosition>();
     for (const i of new Set([...writes, ...deletes])) {
       const storage = options.resolver?.resolveDynamic?.();
@@ -53,7 +55,12 @@ export function functionArgumentsFrame(
         state: builder.declareSlot(`arguments[${i}] state`, { kind: "i32" }),
       });
     }
-    return { indexed: { owner: fn, incoming, strict: options.functionCodeStrict, slots } };
+    const extraValues = new Map<number, IrValueId>();
+    for (const index of extras) {
+      const offset = positionState(builder, (index - incoming.length) | 0);
+      extraValues.set(index, builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_EXTRA), [offset], irDynamic())!);
+    }
+    return { indexed: { owner: fn, incoming, extras: extraValues, strict: options.functionCodeStrict, slots } };
   }
   return use === "none" ? undefined : {};
 }
@@ -72,7 +79,7 @@ export function argumentsLengthRead(
   const owner = receiver && argumentsObjectOwner(receiver);
   if (owner === undefined) return undefined;
   const use = ownArgumentsObjectUse(owner);
-  if (entry === undefined || (use !== "length" && use !== "formal-index"))
+  if (entry === undefined || (use !== "length" && use !== "indexed"))
     demoteToLegacy(
       "body-shape-rejected",
       `ir/from-ast: arguments.length outside its function's entry prologue (${funcName})`,
@@ -112,14 +119,14 @@ function checkedMissingArgument(builder: IrFunctionBuilder, index: number, absen
 }
 
 /** A literal position whose receiver belongs to this invocation's indexed plan. */
-export function plannedFormalArgumentIndex(expr: ts.ElementAccessExpression, frame: ArgumentsFrame | undefined) {
+export function plannedArgumentIndex(expr: ts.ElementAccessExpression, frame: ArgumentsFrame | undefined) {
   const owner = frame?.indexed?.owner;
   if (!owner || !ts.isIdentifier(expr.expression) || argumentsObjectOwner(expr.expression) !== owner) return undefined;
-  return formalArgumentIndex(expr, owner);
+  return literalArgumentIndex(expr, owner);
 }
 
 /** Strict arguments preserve the incoming value. Sloppy simple parameters share their current binding. */
-export function formalArgumentAccess(
+export function indexedArgumentAccess(
   expr: ts.ElementAccessExpression,
   scope: {
     readonly argumentsFrame?: ArgumentsFrame;
@@ -137,7 +144,7 @@ export function formalArgumentAccess(
   }
   const args = frame?.indexed;
   if (!args) return undefined;
-  const index = plannedFormalArgumentIndex(expr, frame);
+  const index = plannedArgumentIndex(expr, frame);
   if (index === undefined) return undefined;
   const slot = args.slots.get(index);
   if (operation !== undefined && !slot)
@@ -147,8 +154,8 @@ export function formalArgumentAccess(
     return builder.emitConst({ kind: "i32", value: 1 }, irBool());
   }
 
-  const entry = args.incoming[index]!;
-  if (frame.count === undefined || builder.typeOf(entry).kind !== "dynamic")
+  const entry = args.incoming[index] ?? args.extras.get(index);
+  if (entry === undefined || frame.count === undefined || builder.typeOf(entry).kind !== "dynamic")
     demoteToLegacy("body-shape-rejected", "indexed argument requires a dynamic parameter and its entry count");
   const rhs = operation?.();
   const detached = (read: () => IrValueId) => {
@@ -164,7 +171,7 @@ export function formalArgumentAccess(
     return builder.emitIfElseValue(
       supplied,
       () => {
-        if (args.strict) return detached(() => entry);
+        if (args.strict || index >= args.incoming.length) return detached(() => entry);
         const name = args.owner.parameters[index]!.name as ts.Identifier;
         const symbol = checker?.getSymbolAtLocation(name);
         if (!symbol || checker?.resolveName(name.text, expr, ts.SymbolFlags.Value, false) !== symbol)

@@ -336,13 +336,14 @@ function declaredFunctionNames(scope: ts.Node, names: Set<string>): void {
   });
 }
 
-/** The observations the entry must preserve. A formal-index reader may also observe length. */
-type ArgumentsObjectUse = "none" | "length" | "formal-index" | "other";
+/** The observations the entry must preserve. An indexed reader may also observe length. */
+type ArgumentsObjectUse = "none" | "length" | "indexed" | "other";
 
 interface ArgumentsUsePlan {
   use: ArgumentsObjectUse;
   writes: ReadonlySet<number>;
   deletes: ReadonlySet<number>;
+  extras: ReadonlySet<number>;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
 export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {
@@ -360,6 +361,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   let initializesArguments = false;
   const writes = new Set<number>();
   const deletes = new Set<number>();
+  const extras = new Set<number>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === "arguments") {
       if (!namesBinding(node) || argumentsObjectOwner(node) !== fn) return;
@@ -369,7 +371,8 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
         initializesArguments ||= decl.initializer !== undefined;
       } else if (use !== "other") {
         const access = node.parent;
-        const index = formalArgumentIndex(access, fn);
+        const index = literalArgumentIndex(access, fn);
+        if (index !== undefined && index >= fn.parameters.length) extras.add(index);
         const target = ts.isElementAccessExpression(access) ? outermostParenthesized(access) : access;
         const operation = target.parent;
         if (withinWith(node, fn)) use = "other";
@@ -381,23 +384,23 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
             (ts.isDeleteExpression(operation) && operation.expression === target))
         ) {
           (ts.isDeleteExpression(operation) ? deletes : writes).add(index);
-          use = "formal-index";
+          use = "indexed";
         } else if (occurrenceIsWriteTarget(access, false)) use = "other";
         else if (argumentsLengthReceiver(access) === node) use = use === "none" ? "length" : use;
-        else if (index !== undefined) use = "formal-index";
+        else if (index !== undefined) use = "indexed";
         else use = "other";
       }
     } else if (!isFunctionScopeBoundary(node) || ts.isArrowFunction(node)) forEachChild(node, visit);
   };
   forEachChild(fn, visit);
   if (initializesArguments && use !== "none") use = "other";
-  const plan = { use, writes, deletes };
+  const plan = { use, writes, deletes, extras };
   argumentsObjectUses.set(fn, plan);
   return plan;
 }
 
-/** Literal index covered by a declaration's simple parameter list. */
-export function formalArgumentIndex(access: ts.Node, fn: ts.SignatureDeclaration): number | undefined {
+/** Literal array index of a declaration with a simple, unique parameter list. */
+export function literalArgumentIndex(access: ts.Node, fn: ts.SignatureDeclaration): number | undefined {
   if (
     !ts.isFunctionDeclaration(fn) ||
     !ts.isElementAccessExpression(access) ||
@@ -421,7 +424,7 @@ export function formalArgumentIndex(access: ts.Node, fn: ts.SignatureDeclaration
   if (
     !Number.isInteger(index) ||
     index < 0 ||
-    index >= fn.parameters.length ||
+    index >= 0xffffffff ||
     (ts.isStringLiteralLike(key) && String(index) !== key.text)
   )
     return undefined;

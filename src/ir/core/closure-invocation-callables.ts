@@ -14,6 +14,8 @@ export const IR_CLOSURE_RECEIVER = "js.closure.receiver";
  */
 export const IR_CLOSURE_ARGUMENTS_LENGTH = "js.closure.arguments-length";
 export const IR_CLOSURE_PUBLISH_ARGC = "js.closure.publish-argc";
+export const IR_CLOSURE_ARGUMENT_EXTRA = "js.closure.argument-extra";
+const PUBLISH_EXTRAS_PREFIX = "js.closure.publish-extras:";
 /**
  * (#7557) The realm's built-in caller: module-init installs the program's caller closure (`realm-builtin-caller.ts`),
  * which the dispatcher's built-in arm calls with the built-in, its `this` and its arguments (an argument vector); the
@@ -41,6 +43,7 @@ const FIXED_KINDS = {
   [IR_CLOSURE_RECEIVER]: "receiver",
   [IR_CLOSURE_ARGUMENTS_LENGTH]: "arguments-length",
   [IR_CLOSURE_PUBLISH_ARGC]: "publish-argc",
+  [IR_CLOSURE_ARGUMENT_EXTRA]: "argument-extra",
   [IR_CLOSURE_INSTALL_BUILTIN_CALLER]: "install-builtin-caller",
   [IR_CLOSURE_ARGUMENT]: "argument",
   [IR_CLOSURE_ARGUMENT_COUNT]: "argument-count",
@@ -50,7 +53,7 @@ const FIXED_KINDS = {
   [IR_CLOSURE_BOUND]: "bound",
   [IR_CLOSURE_ARGUMENT_LIST]: "argument-list",
 } as const;
-export type ClosureInvocationKind = "method" | (typeof FIXED_KINDS)[keyof typeof FIXED_KINDS];
+export type ClosureInvocationKind = "method" | "publish-extras" | (typeof FIXED_KINDS)[keyof typeof FIXED_KINDS];
 export function irClosureMethodReference(arity: number) {
   if (!Number.isSafeInteger(arity) || arity < 0) throw new Error("invalid closure method arity");
   return irIntrinsicFuncRef(`${IR_CLOSURE_METHOD_PREFIX}${arity}`);
@@ -58,11 +61,26 @@ export function irClosureMethodReference(arity: number) {
 /** Which closure-invocation callable `symbol` names, if any: the one reading of the family's spellings. */
 export function closureInvocationKind(symbol: string): ClosureInvocationKind | undefined {
   if (closureMethodArity(symbol) !== undefined) return "method";
+  if (publishExtrasArity(symbol) !== undefined) return "publish-extras";
   return Object.hasOwn(FIXED_KINDS, symbol) ? FIXED_KINDS[symbol as keyof typeof FIXED_KINDS] : undefined;
 }
 export function closureMethodArity(symbol: string): number | undefined {
-  if (!symbol.startsWith(IR_CLOSURE_METHOD_PREFIX)) return undefined;
-  const suffix = symbol.slice(IR_CLOSURE_METHOD_PREFIX.length);
+  return taggedArity(symbol, IR_CLOSURE_METHOD_PREFIX);
+}
+
+export function irPublishExtrasReference(arity: number) {
+  if (!Number.isSafeInteger(arity) || arity <= 0) throw new Error("invalid direct-call extras arity");
+  return irIntrinsicFuncRef(`${PUBLISH_EXTRAS_PREFIX}${arity}`);
+}
+
+export function publishExtrasArity(symbol: string): number | undefined {
+  const arity = taggedArity(symbol, PUBLISH_EXTRAS_PREFIX);
+  return arity === 0 ? undefined : arity;
+}
+
+function taggedArity(symbol: string, prefix: string): number | undefined {
+  if (!symbol.startsWith(prefix)) return undefined;
+  const suffix = symbol.slice(prefix.length);
   const value = Number(suffix);
   return Number.isSafeInteger(value) && value >= 0 && String(value) === suffix ? value : undefined;
 }

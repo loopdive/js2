@@ -77,6 +77,18 @@ describe("#7562 — arguments.length", () => {
         " var g = f; var out = f(3) + '/' + g() + '/' + s(4);",
     ],
     [
+      "direct extra arguments with no function values in the program",
+      "var n = 0; function next() { return ++n; } function f() { 'use strict'; return '' + arguments[1] + ':' + arguments.length; }" +
+        " var out = f(next(), next()) + '/' + f(next()) + '/' + f() + '/' + n;",
+    ],
+    [
+      "direct and dispatched extra arguments survive intervening calls and indexed mutations",
+      "var seen = 0; function next() { return ++seen; } var count = function () { return arguments.length; };" +
+        " function f(a) { var n = count(4, 5); var x = arguments[1]; var y = arguments[2];" +
+        " delete arguments[1]; arguments[2] = 9; return '' + n + ':' + x + ':' + y + ':' + typeof arguments[1] + ':' + arguments[2] + ':' + arguments.length; }" +
+        " var g = f; var out = f(next(), next(), next()) + '/' + g(next(), next(), next()) + '/' + g(0) + '/' + seen;",
+    ],
+    [
       "literal bracket length through direct and indirect calls",
       "function f(a) { return arguments['length']; } var g = f; var out = '' + f(1, 2, 3) + g();",
     ],
@@ -190,8 +202,8 @@ describe("#7562 — arguments.length", () => {
   };
 
   it.each([
-    ["a read of a declared position", "function f(a) { return arguments.length + arguments[0]; }", "formal-index"],
-    ["a read of an extra position", "function f(a) { return arguments[1]; }", "other"],
+    ["a read of a declared position", "function f(a) { return arguments.length + arguments[0]; }", "indexed"],
+    ["a read of an extra position", "function f(a) { return arguments[1]; }", "indexed"],
     ["an indexed call that observes the receiver", "function f(a) { return (arguments[0])(); }", "other"],
     ["a duplicate parameter", "function f(a, a) { return arguments[0]; }", "other"],
     ["an arrow reading an outer position", "function f(a) { return (() => arguments[0])(); }", "other"],

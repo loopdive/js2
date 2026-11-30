@@ -490,7 +490,7 @@ import {
 } from "./identifier-read.js";
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
-import { directCallArityPlan, expandStaticSpreadArgs } from "./direct-call-arity.js";
+import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
 import { bindEntryThis, lowerThis } from "./this-binding.js";
 
 interface ResolvedIrVecType {
@@ -6894,7 +6894,7 @@ function lowerIndexedArgument(
   const boxed = (e: ts.Expression) =>
     functionObjects.concreteIntoDynamic(lowerExpr(e, cx, irDynamic()), e, functionObjectLoweringHost(cx));
   const rhs = operation === "delete" ? undefined : operation;
-  return argumentObject.formalArgumentAccess(
+  return argumentObject.indexedArgumentAccess(
     access,
     cx,
     (name, value) => {
@@ -7903,15 +7903,15 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     }
     args.push(argVal);
   }
-  if (arity !== null) {
-    // (#7106 S1i) Legacy's order: supplied arguments, the `undefined` pads,
-    // then `__argc` (emitSetArgc) immediately before the call. (#7354 L0b) Extra arguments are evaluated and dropped.
-    for (const extra of expandedArgExprs.slice(args.length)) lowerDiscardedExpression(extra, cx);
-    for (let i = args.length; i < calleeSig.params.length; i++) {
-      args.push(cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined));
-    }
-    if (arity.publishArgc) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
-  }
+  publishDirectArguments(
+    arity,
+    cx.builder,
+    args,
+    expandedArgExprs,
+    calleeSig.params.length,
+    (extra) => lowerCarrierOperand(extra, calleeName, cx),
+    (extra) => lowerDiscardedExpression(extra, cx),
+  );
   const result = cx.builder.emitCall(direct.target, args, calleeSig.returnType);
   if (result === null) {
     if (statementPosition) return null;
@@ -15562,7 +15562,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof.
   if (
     ts.isElementAccessExpression(other) &&
-    argumentObject.plannedFormalArgumentIndex(other, cx.argumentsFrame) === undefined &&
+    argumentObject.plannedArgumentIndex(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
     !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))

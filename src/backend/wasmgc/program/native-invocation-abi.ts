@@ -124,7 +124,7 @@ export function nativeInvocationAbiBindings(
     requirements.uses.map((use) => ({
       occurrence: use.occurrence,
       ownerUnitId: use.ownerUnitId,
-      resourceKey: `${requirements.key}:${use.kind === "method" ? `method:${use.arity}` : use.kind}`,
+      resourceKey: `${requirements.key}:${use.arity === undefined ? use.kind : `${use.kind}:${use.arity}`}`,
     })),
     declarationOrder,
     "native invocation ABI",

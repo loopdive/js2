@@ -7,6 +7,7 @@ import {
   IR_CLOSURE_UNDEFINED,
   closureInvocationKind,
   closureMethodArity,
+  publishExtrasArity,
 } from "../core/closure-invocation-callables.js";
 import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
@@ -68,6 +69,8 @@ export interface NativeInvocationRequirements {
   readonly argumentsLength: boolean;
   /** (#7562) Some direct call publishes its count to such a unit (`js.closure.publish-argc`). */
   readonly publishArgc: boolean;
+  readonly argumentExtra: boolean;
+  readonly publishExtrasArities: readonly number[];
   /**
    * (#7354 O2) The realm may call a source closure stored as an accessor half (`definesAccessors`): through method 0
    * (a getter) and method 1 (a setter), whose arms are the dispatchable source closures. A closure that is not
@@ -270,6 +273,7 @@ function calculate(
         ownerUnitId: unitId,
         kind,
         ...(kind === "apply-arguments" ? { dynamicCallee: true } : {}),
+        ...(kind === "publish-extras" ? { arity: publishExtrasArity(binding.symbol)! } : {}),
       });
       continue;
     }
@@ -362,7 +366,7 @@ function calculate(
     getterUses: getters.getterUses,
     methodArities: [
       ...new Set([
-        ...uses.flatMap((use) => (use.arity === undefined ? [] : [use.arity])),
+        ...uses.flatMap((use) => (use.kind === "method" && use.arity !== undefined ? [use.arity] : [])),
         ...(getters.getterUses.length ? [0] : []),
         ...(realmAccessors ? [0, 1] : []),
         ...(builtinCaller ? [BUILTIN_CALLER_ARITY] : []),
@@ -372,6 +376,10 @@ function calculate(
     receiver: uses.some((use) => use.kind === "receiver"),
     argumentsLength: uses.some((use) => use.kind === "arguments-length"),
     publishArgc: uses.some((use) => use.kind === "publish-argc"),
+    argumentExtra: uses.some((use) => use.kind === "argument-extra"),
+    publishExtrasArities: [...new Set(uses.flatMap((use) => (use.kind === "publish-extras" ? [use.arity!] : [])))].sort(
+      (a, b) => a - b,
+    ),
     builtinCaller,
     callerCallables: BUILTIN_CALLER_CALLABLES.filter((kind) => uses.some((use) => use.kind === kind)).map((kind) => ({
       kind,
