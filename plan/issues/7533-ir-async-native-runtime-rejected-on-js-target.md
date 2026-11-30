@@ -1,10 +1,10 @@
 ---
 id: 7533
 title: "IR async on the JS target: the native async runtime is selected, then rejected by an environment guard (since #6672)"
-status: in-progress
+status: ready
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-11-30
 priority: high
 horizon: m
 feasibility: medium
@@ -12,7 +12,7 @@ reasoning_effort: high
 task_type: bugfix
 area: ir
 goal: backend-agnostic-ir
-related: [6708, 6672, 6979, 4102, 4106, 4110, 4241, 4574, 5385, 5197]
+related: [6708, 6672, 6979, 4102, 4106, 4110, 4241, 4574, 5385, 5197, 7539, 7540, 7541, 7542, 7546, 7549]
 ---
 
 # #7533: native async runtime rejected on the JS environment
@@ -217,3 +217,65 @@ So one new predicate, placed next to the selection options it guards.
   IR-claimed `delay`; the fix extends it to the programs that used to fail to compile (follow-up iv).
 - The 2 gc binaries above change by design. Any other gc difference in the A/B run is a regression to explain before
   merge.
+
+## Suspended work (2026-11-30, budget stop)
+
+Work stopped here because the budget ran out; no code was written. **Every measurement in this file is on
+`origin/main` `a9cdc8857a`, not current main (`2ddf6539f9` on 2026-11-30).** Re-measure before implementing.
+
+**State.** The plan above is version e76ce32c52. Plan review PRV-7533 returned a **plan blocker** on it. The diagnosis
+and the approach are approved once the findings below are in the plan. The revision had started but was not
+committed, so none of them is in the text above yet.
+
+1. **Fold all 7 copies plus the guard.** That is the 4 copies in `async-ir-planning.ts`, plus `ir-native-async-runtime.ts`
+   ~L70, `ir-native-promise-delay.ts` ~L100 and `ir-overlay-finalize.ts` ~L593. Put the one predicate in a leaf
+   module that both sides import. The interrupted revision had drafted it in scratch, uncommitted:
+
+   ```ts
+   // src/codegen/ir-native-async-target.ts
+   export function irNativeAsyncTarget(ctx: Pick<CodegenContext, "wasi" | "nativeStrings">): boolean {
+     return !ctx.wasi && ctx.nativeStrings;
+   }
+   ```
+
+   - With the fold applied, import-cycles was OK.
+   - The new file must be classified in `scripts/compiler-boundaries.json`, copying `ir-native-async-runtime.ts`'s entry.
+   - #7540 then covers only retiring `host-wasmgc` and the rename.
+2. **Measure on real async programs.** Run a gc main-vs-patched A/B over `tests/equivalence/**/*async*`, plus a
+   test262 sample from `language/statements/async-function`, `language/expressions/await` and `built-ins/Promise`.
+   List every gc program that newly compiles, with its run verdict. *Not done yet.*
+3. **Rejection pin.** The 4110 L327 re-pin asserts only that the promise rejects and that 3 registrations started.
+   It does not assert the `null` reason; #7542 tracks that the reason must be the thrown Error.
+4. **Rows that stay red.** These must not be skipped or marked `.todo`:
+   - 4106 L239 → #7542;
+   - 4110 L382 → #7539.
+5. **The guard's native check stays.** The validator does not imply it: `src/ir/runtime/async-attachment.ts` never reads
+   `nativeStrings`. Probed on a9cdc8857a:
+   - gc with `nativeStrings: false` is a compile error (#6979);
+   - standalone with `nativeStrings: false` reaches codegen, refuses `fetchUser` (`async-function`), and fails with
+     self-host string errors.
+6. **One shared test helper, extracted, not added.** Extract the post-compile tail of `compileAndRunRuntimeDeps` in
+   `tests/helpers/compile.ts` as `instantiateJsFacing`, called by `compileAndRunRuntimeDeps` and
+   `compileAndRunInstance`. No 21st sibling. Say why `buildCompiledImports` is used rather than `buildImports`.
+7. **The `setExports` scripts are not affected.** On a9cdc8857a, none of the inputs of `generate-size-benchmarks.ts`
+   (benchmarks/array, dom, style, dom/calendar) or of `measure/calendar-ir-runtime.mts` (IR on and off) uses
+   async or timers, and none imports a timer or promise. `generate-npm-compat-report.mjs` was not checked.
+
+**Lead decisions (2026-11-26).**
+- Follow-up ids:
+  - #7542: `Promise<void>` resolves `null`;
+  - #7539: native `Promise.all` over a plain `number[]`;
+  - #7540: retire `host-wasmgc`;
+  - #7541: `setExports` plus an IR timer gives an uncaught `TypeError`;
+  - #7546: gc refuses the playground `js/async.ts` owners at select.
+- Pin only that the promise rejects, not the `null` reason.
+- Keep the guard's explicit check.
+
+**Resume.**
+1. Branch from current main.
+2. Re-run the base measurements.
+3. Fold findings 1–7 into the Implementation Plan.
+4. Send the plan back to PRV-7533.
+5. No code before plan approval. The claim on the issue-assignments ref (`ttraenkler/c-lead-s1`) can be released or
+   re-taken.
+

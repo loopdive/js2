@@ -2,6 +2,7 @@
 
 import { IR_CLASS_SHAPE_CELL } from "../core/types.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
+import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
 
 class FrozenMap<K, V> implements ReadonlyMap<K, V> {
@@ -330,4 +331,22 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
   // Only after the whole walk: a refusal part-way leaves an ancestor of a visited object unfrozen.
   if (settledShapes) for (const item of visited) deeplyFrozen.add(item);
   return value;
+}
+
+/**
+ * Whether `provider` is exactly the row of `catalogue` (ids unique) with its id, free of dependencies and host
+ * capabilities: its implementation can then be joined, as data, to a runtime callable of the physical plan.
+ */
+export function canonicalProvider(
+  catalogue: readonly RuntimeProviderDefinition[],
+  provider: RuntimeProviderDefinition,
+): boolean {
+  return (
+    preparedIrDataMismatch(
+      catalogue.find((row) => row.id === provider.id),
+      provider,
+    ) === undefined &&
+    !provider.dependencies.length &&
+    !provider.hostCapabilities.length
+  );
 }
