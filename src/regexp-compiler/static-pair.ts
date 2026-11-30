@@ -89,11 +89,7 @@ function withEngineFlags(flags: string, build: (flagBits: number) => StaticRegEx
 
 /** Whether the engine compiles the pair, silently: a `false` leaves no diagnostic behind. */
 export function staticRegExpPairEngineCompiles(pattern: string, flags: string): boolean {
-  try {
-    return "program" in compileStaticRegExpPair(pattern, flags);
-  } catch {
-    return false;
-  }
+  return builds(compileStaticRegExpPair, pattern, flags);
 }
 
 /**
@@ -104,8 +100,13 @@ export function staticRegExpPairEngineCompiles(pattern: string, flags: string): 
 export function staticRegExpPairCompiles(pattern: string, flags: string): boolean {
   if (staticRegExpPairSyntaxError(pattern, flags) !== null) return true;
   // The host accepted the pair, so the engine's u/v host verdict would only ask it again.
+  return builds(compileStaticRegExpPairNoHostCheck, pattern, flags);
+}
+
+/** Whether `build` yields a program; any error, the engine's or a foreign one, counts as no. */
+function builds(build: typeof compileStaticRegExpPair, pattern: string, flags: string): boolean {
   try {
-    return "program" in compileStaticRegExpPairNoHostCheck(pattern, flags);
+    return "program" in build(pattern, flags);
   } catch {
     return false;
   }
