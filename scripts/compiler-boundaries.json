@@ -17729,12 +17729,22 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/shared/contracts/date-utc.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/descriptor-word.ts",
       "state": "clean",
       "layer": "foundation"
     },
     {
       "path": "src/runtime/wasmgc/values/realm-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/date-calendar-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

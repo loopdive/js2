@@ -53,6 +53,7 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
     args: values.slice(0, BUILTIN_ARGUMENTS),
     radix: { value: values[0]! },
     detached: true,
+    argumentVector: vector,
     values,
     vector,
   };

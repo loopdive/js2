@@ -9,6 +9,7 @@
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
+import { MATH_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { GLOBAL_OBJECT_ID, REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -43,7 +44,7 @@ export function objectTagOf(
   );
 }
 
-/** An object's tag: the run-time abort for the global object, else its own (`ownTag`). */
+/** Objects with an own @@toStringTag: the realm knows Math's tag, while the global object's is host-specific. */
 function objectTag(
   b: ChainBuilders,
   program: LegalizationProgram,
@@ -51,18 +52,26 @@ function objectTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  if (!program.objects.globalObject) return ownTag(b, program, instr, value, result);
-  const [global, isGlobal] = [b.fresh(), b.fresh()];
-  return [
-    ...b.realmIntrinsic(GLOBAL_OBJECT_ID, global),
-    b.intrinsic(instr, "js.value.strict_eq", [value, global], isGlobal),
-    b.branch(
-      isGlobal,
-      (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
-      (r) => ownTag(b, program, instr, value, r),
-      result,
-    ),
-  ];
+  const tagged: { id: string; answer: (r: IrValueId) => IrInstr[] }[] = [];
+  if (program.objects.globalObject)
+    tagged.push({
+      id: GLOBAL_OBJECT_ID,
+      answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
+    });
+  if (holdsFamily(program, "math")) tagged.push({ id: MATH_ID, answer: (r) => [b.text("[object Math]", r)] });
+  const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
+  return tagged.reduceRight(
+    (otherwise, { id, answer }) =>
+      (r) => {
+        const [object, same] = [b.fresh(), b.fresh()];
+        return [
+          ...b.realmIntrinsic(id, object),
+          b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
+          b.branch(same, answer, otherwise, r),
+        ];
+      },
+    ordinary,
+  )(result);
 }
 
 /**

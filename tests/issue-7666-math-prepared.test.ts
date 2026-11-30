@@ -92,6 +92,29 @@ describe("#7666 — Math library members on the Prepared path agree with node", 
     it(title, { timeout: SLOW }, async () => agreesWithNode(source, true, runnerOptions()));
 });
 
+it("reads the current Math.pow and shares exponentiation with the detached builtin", { timeout: SLOW }, async () => {
+  await agreesWithNode(
+    `
+    var out = typeof Math;
+    var m = Math;
+    out += Object.prototype.toString.call(m);
+    var builtin = m.pow;
+    function base() {
+      m.pow = function () { return 7; };
+      out = out + "A";
+      return { valueOf: function () { out += "a"; return 2; } };
+    }
+    function power() { out = out + "B"; return 3; }
+    var before = Math.pow(base(), power());
+    var after = Math.pow(2, 3);
+    var detached = builtin("3", 2);
+    var missing = builtin(2);
+    out = out + ":" + before + ":" + after + ":" + detached + ":" + (missing !== missing);`,
+    false,
+    runnerOptions(),
+  );
+});
+
 describe("#7666 — what the library does not answer exactly is refused", () => {
   it.each([
     ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],

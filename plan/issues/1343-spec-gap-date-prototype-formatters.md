@@ -303,3 +303,16 @@ Check the receiver before coercion, then store and return the TimeClip value.
 A thrown conversion leaves the previous value intact. Three of seven selected
 original setTime cases pass on the standalone IR/WasmGC follow-up, compared to
 zero on its numeric Date parent.
+## Prepared calendar construction and Date.UTC
+
+The multi-argument constructor and Date.UTC share ordered ToNumber conversion,
+argument defaults, calendar normalization and TimeClip. The receiver allocation
+stays with the constructor. Calls through the realm dispatcher preserve the
+actual argument count so explicit undefined follows ToNumber. Standalone uses
+UTC for calendar construction. The direct emitter reuses the extracted
+civil-day instruction body, removing its earlier copy.
+
+Against the setTime parent, the same 24 original Test262 paths moved from 3 to
+16 verified standalone IR/WasmGC runtime passes. Date.UTC accounted for 12 new
+passes and setTime for one. The 38 focused tests passed. The 24-case run also
+recorded one compile timeout, on Date.UTC/return-value.js.

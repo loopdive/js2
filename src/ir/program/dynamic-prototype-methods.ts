@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { dateTimeMethod } from "./dynamic-date.js";
+import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
  * the callee's identity with the realm's function object: the Object.prototype methods held by name, the conversion
@@ -28,13 +29,22 @@ import {
   realmMethodId,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
-import { isArray, ownProperty, prototypeOf, trim, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
+import {
+  isArray,
+  mathPow,
+  ownProperty,
+  prototypeOf,
+  trim,
+  type BuiltinCall,
+  type Call,
+} from "./builtin-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
+import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -107,11 +117,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? [identityRung(wrapperMethodId("String", BUILTIN_RUNG_NAMES.trim), trim, { name: BUILTIN_RUNG_NAMES.trim })]
       : []),
     ...(holdsFamily(program, "date")
-      ? BUILTIN_RUNG_NAMES.dateTime.map((name) =>
-          identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateTimeMethod(b, call, name, r), {
-            name,
-          }),
-        )
+      ? [
+          identityRung(DATE_UTC_ID, dateUTC, { name: BUILTIN_RUNG_NAMES.dateUTC, thisless: true }),
+          ...BUILTIN_RUNG_NAMES.dateTime.map((name) =>
+            identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateTimeMethod(b, call, name, r), {
+              name,
+            }),
+          ),
+        ]
+      : []),
+    ...(holdsFamily(program, "math")
+      ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(

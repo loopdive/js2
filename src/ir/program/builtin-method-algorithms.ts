@@ -11,6 +11,7 @@ import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-chains.js";
+import { F64 } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
@@ -31,7 +32,31 @@ export interface BuiltinCall {
   readonly receiver: IrValueId;
   readonly args: readonly IrValueId[];
   readonly radix?: RadixArgument;
+  readonly argumentVector?: IrValueId;
   readonly detached: boolean;
+}
+
+/** Math.pow ignores surplus arguments after evaluation and converts both operands left to right. */
+export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const numbers = [args[0], args[1]].map((value) => {
+    const id = b.fresh();
+    const body: IrInstr[] =
+      value === undefined
+        ? [{ kind: "const", value: { kind: "f64", value: NaN }, result: id, resultType: F64 }]
+        : b.toNumber(instr, value, id);
+    return { id, body };
+  });
+  const power = b.fresh();
+  return [
+    ...numbers.flatMap(({ body }) => body),
+    b.intrinsic(
+      instr,
+      "math.pow",
+      numbers.map(({ id }) => id),
+      power,
+    ),
+    b.intrinsic(instr, "js.number.box", [power], result),
+  ];
 }
 
 /** `value`, the realm's Boolean of `test`, boxed into the carrier `result`. */
