@@ -416,3 +416,27 @@ Branch `claude/s20-fn-arguments` is stacked on slice B (#7480); it was measured 
   - node-agreement pins for strict declaration and expression, read and write, from sloppy and from strict code.
 - G1's write pin moved here.
 - The `issue-7354-*` / `7106` / `3518-native-realm*` / `7489-*` suites fail only main's 4 tests.
+
+## Status note (2026-11-30): #7480 superseded; what C-1 needs on main
+
+- **Slice B (#7480) was closed without merging.** It is superseded by #7624 and #7633, now on main: they route `call` / `apply` through the shared builtin identity dispatcher. #7480's six behavioural tests pass on main.
+- **Slice A (#7449) is merged.**
+- **Slice C-2 (`bind`) is stopped.** The #7354 lane builds bind / apply through values as #7560 (coordination on #7526). The C-2 plan stays on `claude/s20-fn-bind` as a reference only.
+- **C-1 (#7505)** is open with `hold`, but it is stacked on #7480's superseded commits. The owner's budget stop is in force, so nothing is rebuilt now.
+- **Rebuilding C-1 on current main means a fresh branch off main, with no history rewrite.** It needs only:
+  - **`functionAccess`** (`src/ir/program/dynamic-member-access.ts`): the function arm of a read or write of `arguments`.
+    - It tests `js.object.has-own(value, SLOPPY_FUNCTION_OWN_CALLER_KEY)` at run time.
+    - True → the run-time abort.
+    - Otherwise → the realm's [[Get]] / [[Set]], whose %ThrowTypeError% accessor throws.
+    - It replaces slice A's select-time refusal of `arguments`.
+  - **`textKey(b, name, result)`** (`src/ir/program/dynamic-realm-calls.ts`): the one constant-key builder. It is shared with `getPrototype` and OrdinaryToPrimitive's method names.
+  - **`SLOPPY_FUNCTION_OWN_CALLER_KEY`** in the runtime catalog (`native-realm-catalog.ts`):
+    - written by `js.object.init-function` (`native-source-objects.ts`);
+    - read by the IR only through `builtin-prototype-keys.ts`, which keeps ir→runtime edges flat.
+  - **Pins** in `tests/issue-7489-function-caller.test.ts`:
+    - sloppy declaration and expression, read and write: abort;
+    - a strict function given an own `caller` by `defineProperty`: abort;
+    - strict declaration and expression, read and write: TypeError, agreeing with node.
+    - G1's `arguments`-write refusal pin moves there.
+  - **Adapting to main:** whatever replaced `throwingArm` and slice B's `dynamic-prototype-methods.ts` table on main. C-1 itself only needs `selectorCall` / `branch` in `MemberAccessBuilders`.
+- **Measured on slice B's head (`1a726b3e` main):** C-1's yield was +1 of the 17 ES5 `.arguments` files (`13.2-26-s`), with 0 pass → fail. It would also unblock 3 `bind` files once bind exists. Re-measure on main before claiming it.
