@@ -1,10 +1,9 @@
 ---
 id: 7455
 title: "Ordinary pipeline: `everyUseIsServed` is a third name-based whole-program scan of script-binding writes"
-status: done
+status: in-progress
 created: 2026-11-23
 updated: 2026-11-26
-completed: 2026-11-26
 priority: medium
 horizon: s
 goal: core-semantics
@@ -263,3 +262,19 @@ Two findings while starting PR 3 change the approved plan. The lead approved bot
   - it is shared by `scriptVarHoldsItsInitializer`, `bindingIsUniqueAndNeverWritten` (its 6 codegen callers
     keep its answers) and `always-undefined-binding` (`bindingSitesOf`).
 - **Scope widening.** Moved to #7538.
+
+## Suspended Work (2026-11-30, budget stop; lead: no new scope)
+
+- **Branch:** `claude/7455-open-object-predicates`, holding PR 3 of the series. It is pushed, but no PR is open.
+  It is stacked on #7457 and has `origin/claude/7457-planner-write-index` @ 1a7c8b76 merged in.
+- **State:** the code is complete (see "PR 3 measured" above). On the merged tree:
+  - typecheck passes;
+  - the three issue test files pass 41/41;
+  - all gates pass, including both boundaries inventory runs and loc / func against main 2ddf6539.
+- **Not finished:** the related-test comparison, PR 2 vs PR 3, over 310 test files. It was stopped at the budget
+  stop.
+- **Next steps:**
+  1. Merge main once #7429 and #7457 have landed.
+  2. Run the related-test comparison.
+  3. Open the PR with `hold`.
+  4. Set this issue to `done` in that PR. #7507 (fixed here) and #7538 (follow-up) are in the same branch.
