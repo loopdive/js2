@@ -45,6 +45,15 @@ type Arm = (result: IrValueId) => IrInstr[];
 const served = (kind: CarrierKind): boolean =>
   MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
 
+/** The second argument gives a named own-property operation a key to pin at the call site. */
+export function hasConstantObjectStaticKey(
+  definitions: ReadonlyMap<IrValueId, IrInstr>,
+  args: readonly IrValueId[],
+): boolean {
+  const key = args[1];
+  return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
+}
+
 /**
  * ToPropertyKey of `value`, the program's ToString, into `text`; (#7561) where the program can hold a wrapper,
  * (#7352) an array prototype or (#7574) the root, a constant string key is that constant, so the realm's use names the one member it

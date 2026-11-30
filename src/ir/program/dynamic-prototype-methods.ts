@@ -35,11 +35,11 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-import { constantArgumentOf, constantKeyOf } from "./dynamic-member-access.js";
+import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 
 /**
@@ -163,11 +163,7 @@ export function dynamicPrototypeMethodCall(
   const name = methodNameOfCall(instr, definitions);
   const [receiver, callee, ...args] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
   // Generic calls can use the installed builtin caller. Keep local proofs for named property keys.
-  if (
-    name === undefined &&
-    b.program.sharedBuiltinCaller &&
-    (args[1] === undefined || constantArgumentOf(definitions, args[1]) === undefined)
-  )
+  if (name === undefined && b.program.sharedBuiltinCaller && !hasConstantObjectStaticKey(definitions, args))
     return undefined;
   const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
   const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
