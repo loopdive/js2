@@ -5,6 +5,8 @@ import {
   DATE_PROTOTYPE_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
+  MATH_ID,
+  MATH_POW_ID,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -300,6 +302,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     ]),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
+  },
+  {
+    members: [MATH_ID, MATH_POW_ID],
+    contracts: new Set(),
+    base: [MATH_ID, MATH_POW_ID],
   },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.

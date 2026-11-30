@@ -90,7 +90,10 @@ export function isUnshadowedLibBinding(
   return isLibOnlyBinding(node) && !declaredNames(node.getSourceFile()).has(node.text);
 }
 
-/** (#7274) `undefined` read as the global value: nothing in the file declares the name. */
+/**
+ * (#7274) `undefined` read as the global value: nothing in the file declares the name. A checker-free, file-wide
+ * under-approximation; the precise answer is the oracle's `undefinedReadOf` (#7439).
+ */
 export function isUnshadowedUndefined(node: ts.Expression): boolean {
   return ts.isIdentifier(node) && node.text === "undefined" && isUnshadowedGlobalConstant(node);
 }

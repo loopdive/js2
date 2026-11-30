@@ -50,6 +50,7 @@ import {
   type SignatureFact,
   type TypeFact,
   type TypeOracle,
+  type UndefinedRead,
 } from "./oracle.js";
 import {
   ARRAY_METHOD_RETURNS,
@@ -160,6 +161,18 @@ export class InHouseOracle implements TypeOracle {
 
   variableInitializerOf(id: ts.Node): ts.Expression | undefined {
     return this.variableDeclarationOf(id)?.initializer;
+  }
+
+  /**
+   * The binder proves only a shadowing binding. A script's top-level declaration is global (a script `var undefined`
+   * changes nothing), and an unbound name may sit in a `with` body, so neither is ever `ambient`.
+   */
+  undefinedReadOf(id: ts.Identifier): UndefinedRead {
+    const declaration = this.valueDeclarationOf(id);
+    if (!declaration) return "unknown";
+    const sourceFile = declaration.getSourceFile();
+    const scriptGlobal = !ts.isExternalModule(sourceFile) && !ts.findAncestor(declaration.parent, ts.isFunctionLike);
+    return scriptGlobal ? "unknown" : "shadowed";
   }
 
   /**

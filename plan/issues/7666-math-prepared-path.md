@@ -182,3 +182,18 @@ Behaviour after the review commits, main (4c0ccf0d72) vs head: 4 Prepared progra
 ordinary programs × `gc` / `standalone` compile to the same sha256; `%` on 22 pairs (±0, NaN, ±Infinity, huge, tiny,
 negative operands) and `exp` / `log` / `round` / `sign` on 10 inputs each agree with node, −0 told from 0, each with
 a wrong twin that throws.
+
+## Implementation plan for Math.pow through a realm value
+
+When the shared member-fold proof cannot prove the original `Math.pow`, use
+ordinary property lookup on the realm's Math object. The existing builtin
+identity dispatcher supplies ToNumber and calls the same exponentiation provider
+as the direct call. Keep unmodelled members behind the realm's missing-property
+guard and retain the existing direct plans. Acceptance covers a property replaced
+by argument evaluation, detached calls, omitted arguments, and the unchanged
+Math refusal cases.
+
+The Math, Prepared numeric and realm catalog suites pass all 62 tests. In the
+unchanged Date.UTC length original, a serial run of the calendar integration
+advances from a compile error at Math to an abort in verifyProperty's saved
+getOwnPropertyDescriptor call. This is a later failure, not a passing Test262 row.

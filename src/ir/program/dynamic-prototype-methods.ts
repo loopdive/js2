@@ -29,13 +29,22 @@ import {
   realmMethodId,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
-import { isArray, ownProperty, prototypeOf, trim, type BuiltinCall, type Call } from "./builtin-method-algorithms.js";
+import {
+  isArray,
+  mathPow,
+  ownProperty,
+  prototypeOf,
+  trim,
+  type BuiltinCall,
+  type Call,
+} from "./builtin-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
+import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -116,6 +125,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             }),
           ),
         ]
+      : []),
+    ...(holdsFamily(program, "math")
+      ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
