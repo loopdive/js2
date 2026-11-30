@@ -24,6 +24,7 @@ import { IrUnsupportedError } from "./outcomes.js";
 import { IR_MATH_METHOD_TABLE } from "./select.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
+import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
@@ -256,9 +257,9 @@ export function realmBuiltinOperand(node: ts.Expression, globals: RealmGlobals):
     index >= 0 &&
     depth === 0 &&
     ts.isPropertyAccessExpression(call.expression) &&
-    call.expression.name.text === DATE_UTC_METHOD &&
     ts.isIdentifier(call.expression.expression) &&
-    call.expression.expression.text === "Date" &&
+    ((call.expression.name.text === DATE_UTC_METHOD && call.expression.expression.text === "Date") ||
+      (call.expression.name.text === STRING_FROM_CHAR_CODE && call.expression.expression.text === "String")) &&
     globals.isPristineGlobal(call.expression.expression)
   )
     return true;

@@ -9339,13 +9339,12 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     unadmittedObjectDefineProperty(cx);
   }
 
-  // #3787 — exact ambient String.fromCharCode(...). Intercept before receiver
-  // lowering because the ambient `String` constructor has no Phase-1 value
-  // representation. The selector admits only numeric, non-spread arguments;
-  // keep the checks here too so direct lowerer callers cannot bypass them.
+  // #3787 — exact ambient String.fromCharCode on the typed path. Prepared uses realm lookup.
+  // The typed lowering requires numeric, non-spread arguments and an exact provider.
   if (
     receiverIdentifier?.text === "String" &&
     methodName === "fromCharCode" &&
+    !functionObjects.createsFunctionObjects(cx.resolver) &&
     !receiverIsDirectModuleBinding &&
     cx.scope.get("String") === undefined &&
     (cx.resolver?.isAmbientStringBinding?.(receiverIdentifier) ??

@@ -223,6 +223,7 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */
 export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as const;
+export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
@@ -230,6 +231,7 @@ export const STRING_TRIM_METHOD = "trim" as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
+  String: [STRING_FROM_CHAR_CODE],
   ...NATIVE_PROTOTYPE_METHODS,
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
@@ -268,6 +270,7 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
+export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 
 export const MATH_ID = "%Math%";
 export const MATH_POW_ID = realmMethodId("Math", "pow");
@@ -383,7 +386,7 @@ const WRAPPER_MEMBERS: Readonly<
 > = {
   String: {
     statics: [
-      ["fromCharCode", 1, ["ToUint16"]],
+      [STRING_FROM_CHAR_CODE, 1, ["ToUint16"]],
       ["fromCodePoint", 1, ["ToNumber", "IsIntegralNumber", "UTF16EncodeCodePoint"]],
       ["raw", 1, ["ToObject", "LengthOfArrayLike", "ToString"]],
     ],
@@ -563,6 +566,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   MATH_ID,
   MATH_POW_ID,
   DATE_UTC_ID,
+  STRING_FROM_CHAR_CODE_ID,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -609,7 +613,13 @@ function wrapperRows(name: NativeWrapperConstructor): NativeRealmIntrinsic[] {
     true,
     "native",
   );
-  const identity = ["length", "name", ...modelled.map((property) => property.key.value), "prototype"];
+  const identity = [
+    "length",
+    "name",
+    ...modelled.map((property) => property.key.value),
+    ...(name === "String" ? [STRING_FROM_CHAR_CODE] : []),
+    "prototype",
+  ];
   return [
     { ...ctor, aliases: [id, name], identityOnly: identity },
     familyPrototype(name, { primitiveData: WRAPPER_PRIMITIVE_DATA[name] }, [

@@ -29,6 +29,7 @@ import {
   readRealmDateTime,
   writeRealmDateTime,
 } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
+import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
 import {
@@ -459,6 +460,16 @@ const ROWS = {
       }),
   },
   "js.object.delete": { binds: ({ kernel }) => kernel.functions.deleteOwn },
+  "js.object.string-buffer": {
+    signature: { params: [F64], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildStringBuffer(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+  },
+  "js.object.string-buffer-put": {
+    signature: { params: [EXTERNREF, F64, F64], results: [] },
+    body: ({ kernel }, tx) =>
+      buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+  },
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>

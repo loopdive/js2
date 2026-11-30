@@ -86,9 +86,11 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
           ? [row(property.value.id)]
           : [],
       );
-      expect(
-        members.filter((member) => member.callable?.implementation === "native").map((member) => member.id),
-      ).toEqual([
+      const native = members
+        .filter((member) => member.callable?.implementation === "native")
+        .map((member) => member.id);
+      if (name === "String") expect(native.shift()).toBe("%String.fromCharCode%");
+      expect(native).toEqual([
         `%${name}.prototype.toString%`,
         ...(name === "String" ? ["%String.prototype.trim%"] : []),
         `%${name}.prototype.valueOf%`,
@@ -130,7 +132,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       "POSITIVE_INFINITY",
       "prototype",
     ]);
-    expect(row("%String%").identityOnly).toEqual(["length", "name", "prototype"]);
+    expect(row("%String%").identityOnly).toEqual(["length", "name", "fromCharCode", "prototype"]);
     expect(row("%Boolean%").identityOnly).toEqual(["length", "name", "prototype"]);
   });
 

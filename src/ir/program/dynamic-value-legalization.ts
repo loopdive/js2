@@ -165,6 +165,12 @@ export function legalizeDynamicValues(
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
   const objectStatics = { ...builders, stringOf, toNumber, program, definitions };
+  const slots = [...(fn.slots ?? [])];
+  const argumentIndexSlot = () => {
+    const index = slots.length;
+    slots.push({ index, name: "fromCharCodeIndex", type: { kind: "f64" } });
+    return index;
+  };
   const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
     switch (ctor.family) {
       case "error":
@@ -325,7 +331,7 @@ export function legalizeDynamicValues(
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
-        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
+        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr, argumentIndexSlot);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
         if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
@@ -376,6 +382,7 @@ export function legalizeDynamicValues(
       instrs: mapBuffer(block.instrs),
     })),
     valueCount: builders.valueCount(),
+    ...(slots.length > 0 ? { slots } : {}),
     ...carrierClosureSubtype(fn),
   };
   // Any `dynamic` left (inside a composite type, an async frame, a closure
