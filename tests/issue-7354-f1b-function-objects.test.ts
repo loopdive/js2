@@ -73,12 +73,11 @@ describe("#7354 F1b — function objects", () => {
     SLOW,
   );
 
+  it("refuses a read of a Function.prototype key the realm does not hold off a function", async () => {
+    await refusal("function a() {} var c = a.toString;");
+  });
+
   it.each([
-    [
-      "a Function.prototype key",
-      "function a() {} var c = a.call;",
-      "member read 'call' of a function needs Function.prototype's properties",
-    ],
     [
       "an Object.prototype key the realm does not hold",
       "function a() {} var c = a.valueOf;",

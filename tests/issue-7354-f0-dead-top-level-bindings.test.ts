@@ -21,7 +21,7 @@ import {
   requiredPreparedFrontendFailure,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 // The elision is measured by where the path refuses: these programs keep or drop a binding whose function body
 // refuses. (#7354 U) Under abort bodies that body would compile to the run-time abort instead, so they are compiled
@@ -84,8 +84,6 @@ async function refusal(source: string, target: "standalone" | "gc" = "standalone
 // refuses.
 const DEAD = "var o = { m: function () { return new.target; } };";
 const CLOSURE = "unsupported expression kind MetaProperty";
-// (#7354 F1) `-` of an object or function value is not lowered yet.
-const MINUS = "unary '-' expects number";
 const SHIM = readFileSync(new URL("../scripts/test262-fyi-runtime.js", import.meta.url), "utf8");
 
 // Programs beside a dropped binding; `@` is the asserted value (1 right, 2 wrong). (#7354 F1) Each dropped closure
@@ -131,10 +129,7 @@ const KEPT = [
     "function boom(v) { if (v) throw 7; return 0; } var a = { m: function () { return new.target; } }, b = boom(1);",
     CLOSURE,
   ],
-  // `-{ valueOf }` calls valueOf (node throws): dropping it would return.
-  ["its `-` runs a user valueOf", "var x = -({ valueOf: function () { throw 1; } });", MINUS],
   ["its `+` converts an array", `var x = +[]; var r = 1;`, "empty array literal needs a vec-typed hint"],
-  ["its `-` converts a function", "var x = -function () { return 1; }; var r = 1;", MINUS],
   [
     "its `+` converts an arrow function",
     "var x = +(() => 1); var r = 1;",
@@ -153,12 +148,24 @@ const KEPT = [
   ["the test262 shim's `print` is called", `${SHIM}print("x");`, 'identifier "console" is not in scope'],
 ] as const;
 
-// Global-object reflection the pass cannot see; the Prepared path refuses each.
+// Kept bindings whose initializer lowers now (`-` of an object or a function value, #7663): the program runs as node's.
+// `-{ valueOf }` calls valueOf, so dropping the binding would leave `n` at 0, or return where node throws.
+const KEPT_RUNS = [
+  [
+    "its `-` runs a user valueOf",
+    "var n = 0; var x = -({ valueOf: function () { n = 1; return 2; } }); if (n !== @) throw 1;",
+  ],
+  ["its `-` converts a function", "var x = -function () { return 1; }; var r = 1; if (r !== @) throw 1;"],
+] as const;
+const KEPT_THROW = "var x = -({ valueOf: function () { throw 1; } });";
+
+// Global-object reflection the pass cannot see; the Prepared path refuses each, or never answers.
 const REFLECTS = [
   ["a computed global key", `${DEAD} var k = "p" + "q"; var v = globalThis[k];`, 'identifier "globalThis"'],
-  ["for-in over the global object", `${DEAD} var c = 0; for (var k in this) { c = c + 1; }`, "nested var declaration"],
   ["Object.keys of the global object", `${DEAD} var c = Object.keys(globalThis).length;`, 'identifier "Object"'],
 ] as const;
+// (#7609) Script-level `this` is the realm's sealed global object: enumerating it ends at the run-time abort.
+const REFLECT_ABORT = `${DEAD} var c = 0; for (var k in this) { c = c + 1; }`;
 
 // Programs node rejects whose only evidence is in a dead statement (review rounds 1-2).
 const THROWS = [
@@ -195,7 +202,7 @@ const THROWS = [
 
 describe("#7354 F0 — dead top-level bindings are dropped before the Prepared path lowers", () => {
   // `@` is the asserted value: 1 is the right answer (returns), 2 the wrong one (throws), both as node.
-  it.each(RUNS)("runs a program beside %s", async (_name, template) => {
+  it.each([...RUNS, ...KEPT_RUNS])("runs a program beside %s", async (_name, template) => {
     for (const [value, expected] of [
       ["1", "returned"],
       ["2", "threw"],
@@ -230,11 +237,19 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
     expect(await refusal(source)).toContain(message);
   });
 
+  it("keeps a binding whose `-` runs a throwing valueOf", async () => {
+    expect(node(KEPT_THROW)).toBe("threw");
+    expect(await run(KEPT_THROW)).toBe("threw");
+  });
+
   // The pass sees names, not computed lookups on the global object: these programs could observe a dropped `var`
-  // through enumeration or a computed key. The Prepared path refuses each of them, so no answer is wrong today.
+  // through enumeration or a computed key. The Prepared path refuses each of them or aborts, so no answer is wrong.
   it.each(REFLECTS)("refuses %s", async (_name, source, message) => {
     expect(await refusal(source)).toContain(message);
   });
+
+  it("ends for-in over the global object at the run-time abort", () =>
+    abortsAtRunTime(REFLECT_ABORT, options(), undefined, (source) => vm.runInNewContext(source, {})));
 
   // The linear backend's JavaScript environment is outside the ordinary compile's elision gate, and so here.
   it("keeps the binding on the linear target", async () => {
@@ -393,7 +408,10 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
   const PROGRAMS = [
     ...RUNS.map(([, template]) => template.replace("@", "1")),
     ...KEPT.map(([, source]) => source),
+    ...KEPT_RUNS.map(([, template]) => template.replace("@", "1")),
+    KEPT_THROW,
     ...REFLECTS.map(([, source]) => source),
+    REFLECT_ABORT,
     ...THROWS.map(([, source]) => source),
     "let a = 1; let a = 2;",
     "var a = 1; let a = 2;",
@@ -434,14 +452,16 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
         // A program the elision lets compile must then answer as node does (round 3: the gate itself never saw
         // the Script-only error, so only node can tell).
         if (!elided.success || !script) continue;
-        const init = instantiatePreparedArtifact(elided).instance.exports.__module_init as (() => void) | undefined;
-        let ran: "returned" | "threw" = "returned";
+        let ran: "returned" | "threw" | "aborted" = "returned";
         try {
-          init?.();
-        } catch {
-          ran = "threw";
+          (instantiatePreparedArtifact(elided).instance.exports.__module_init as (() => void) | undefined)?.();
+        } catch (error) {
+          if (error instanceof WebAssembly.RuntimeError) ran = "aborted";
+          else if (error instanceof WebAssembly.Exception) ran = "threw";
+          else throw error;
         }
-        expect({ source, ran }).toEqual({ source, ran: node(source) });
+        // The one program that never answers (its own row above); every other one answers as node does.
+        expect({ source, ran }).toEqual({ source, ran: source === REFLECT_ABORT ? "aborted" : node(source) });
       }
     },
     300_000,
@@ -454,7 +474,14 @@ describe("#7354 F0 — elideDeadTopLevelBindings purity and declaration rules", 
 
   // ToNumeric of an object runs its valueOf/toString and `+` of a BigInt throws; `!` and `void` never run code.
   it("treats `-`/`+`/`~` as pure only on a primitive operand, and `+` not on a BigInt", () => {
-    for (const init of ["-{ valueOf: function () { throw 1; } }", "+[]", "~(function () {})", "+globalThis", "-/a/"])
+    for (const init of [
+      "-{ valueOf: function () { throw 1; } }",
+      "+[]",
+      "~(function () {})",
+      "-function () { return 1; }",
+      "+globalThis",
+      "-/a/",
+    ])
       expect(elide(`var x = ${init};\n`)).toEqual([]);
     for (const init of ["+1n", "+(-1n)", "+((1n))", "+~1n"]) expect(elide(`var x = ${init};\n`)).toEqual([]);
     for (const init of ['+"3"', "-(1)", "~~2", "-undefined", "-1n", "~1n", "+-1", "!{ a: function () {} }", "void {}"])
