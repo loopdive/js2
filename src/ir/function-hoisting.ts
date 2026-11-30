@@ -9,13 +9,50 @@ import { ts } from "../ts-api.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
-import { enclosingFunctionBody } from "./function-declaration-values.js";
+import type { IrFromAstResolver } from "./from-ast.js";
+import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 
 /**
  * Where a hoisted name lives: a cell when a function inside the body names it (a capture needs the cell), else a slot
  * of the function.
  */
 export type HoistedStorage = "cell" | "slot";
+
+/** Parameter bindings and admitted function declarations established at the body's entry. */
+export function functionEntry(
+  body: ts.Block,
+  resolver: Pick<IrFromAstResolver, "dynamicClosureSignature"> | undefined,
+) {
+  const declarations = body.statements.filter(
+    (statement): statement is ts.FunctionDeclaration =>
+      isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
+  );
+  const parameters = new Set<string>();
+  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
+    for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
+  return { declarations, parameters };
+}
+
+/** Statements whose bindings and values have already been established at entry. */
+export function alreadyHoistedStatements(
+  body: ts.Block,
+  declarations: readonly ts.FunctionDeclaration[],
+  names: ReadonlyMap<string, HoistedStorage>,
+  parameters: ReadonlySet<string>,
+): ReadonlySet<ts.Statement> {
+  const hoisted = new Set<ts.Statement>(declarations);
+  for (const statement of body.statements) {
+    if (
+      ts.isVariableStatement(statement) &&
+      isVarDeclarationList(statement.declarationList) &&
+      statement.declarationList.declarations.every(
+        (d) => !d.initializer && ts.isIdentifier(d.name) && (names.has(d.name.text) || parameters.has(d.name.text)),
+      )
+    )
+      hoisted.add(statement);
+  }
+  return hoisted;
+}
 
 /** A binding of a function that a function inside it may share: a `var`, a `let` statement's or a parameter. */
 export type CapturedBinding = ts.VariableDeclaration | ts.ParameterDeclaration;

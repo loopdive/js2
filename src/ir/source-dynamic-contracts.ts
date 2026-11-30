@@ -72,6 +72,7 @@ import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
+import { readsOwnArgumentsLength } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   isReceiverBindingFunction,
@@ -344,6 +345,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      * installs no receiver, so then every call of a closure value is the dispatcher's, which installs one.
      */
     readonly closuresBindReceivers?: () => boolean;
+    readonly closuresReadArgumentsLength?: () => boolean;
     /** (#7354 O7) A dynamic value's named member takes a compound write (from-ast `lowerDynamicMemberCompound`). */
     readonly dynamicCompoundMemberWrites?: () => boolean;
     /** (#7354 C2) {@link ProgramDynamicContracts.codeStrictness} of a function expression. */
@@ -479,6 +481,7 @@ export function programDynamicContracts(
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
+          closuresReadArgumentsLength: () => receivers.closuresReadArgumentsLength,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
@@ -537,12 +540,18 @@ export function programDynamicContracts(
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
-): { readonly closuresBindReceivers: boolean; readonly ambientThisMayBeGlobal: boolean } {
+): {
+  readonly closuresBindReceivers: boolean;
+  readonly closuresReadArgumentsLength: boolean;
+  readonly ambientThisMayBeGlobal: boolean;
+} {
   let closuresBindReceivers = false;
+  let closuresReadArgumentsLength = false;
   let ambientThisMayBeGlobal = false;
   const visit = (node: ts.Node): void => {
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
+      closuresReadArgumentsLength ||= readsOwnArgumentsLength(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
         functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
@@ -550,7 +559,7 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return { closuresBindReceivers, ambientThisMayBeGlobal };
+  return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal };
 }
 
 /**

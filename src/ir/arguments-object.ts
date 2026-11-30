@@ -5,7 +5,7 @@
 // from the count the function takes at entry, and nothing else.
 
 import { ts } from "../ts-api.js";
-import { argumentsObjectOwner, ownArgumentsObjectUse } from "./analysis/ast-scope.js";
+import { argumentsLengthReceiver, argumentsObjectOwner, ownArgumentsObjectUse } from "./analysis/ast-scope.js";
 import type { IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
 
@@ -15,13 +15,12 @@ import { demoteToLegacy } from "./outcomes.js";
  * declared binding named `arguments`).
  */
 export function argumentsLengthRead(
-  expr: ts.PropertyAccessExpression,
+  expr: ts.PropertyAccessExpression | ts.ElementAccessExpression,
   entry: IrValueId | undefined,
   funcName: string,
 ): IrValueId | undefined {
-  if (expr.name.text !== "length" || !ts.isIdentifier(expr.expression) || expr.expression.text !== "arguments")
-    return undefined;
-  const owner = argumentsObjectOwner(expr.expression);
+  const receiver = argumentsLengthReceiver(expr);
+  const owner = receiver && argumentsObjectOwner(receiver);
   if (owner === undefined) return undefined;
   if (entry === undefined || ownArgumentsObjectUse(owner) !== "length")
     demoteToLegacy(
