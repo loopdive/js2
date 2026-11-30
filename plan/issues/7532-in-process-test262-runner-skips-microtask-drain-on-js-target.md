@@ -148,3 +148,11 @@ mirror.
 
 File 2 fails in the linked lane (`value is not iterable`) while the honest lane and standalone pass it. The linked
 lane is host-only (JS-host sunset), so that failure is not chased here; it gets its own issue if wanted.
+
+## Follow-ups unblocked by #7640 (not started: budget stop, lead decision 2026-11-30)
+
+- **Shared `run()` helper.** The two-line `run()` wrapper over `compileToWasm` is now copied into about nine class-M harness files (#7462, #7463, #7475, #7476, #7477, #7482). It should become one shared helper (#7512 follow-up).
+- **`TEST262_ROOT` fold.** Inline `resolve(__dirname, "../test262/…")` / `new URL("../test262/…")` paths go onto `TEST262_ROOT` from `tests/helpers/repo-paths.ts` (#7494). That covers #7495, `tests/issue-1363.test.ts` here, and about 80 existing tests.
+- **Removed-host-strings fold.** The inline #6979 compile-error assertions in #7473's files go onto `tests/helpers/removed-host-strings.ts` (#7485), with the helper generalised to `semanticProviders: "host-assisted"`.
+- **`null-dereference-guards` harness.** The patch carried in #7523's file lands with Session B's fix.
+- **lodash-compile harness.** Done separately in #7641, which was opened before the stop; #7522 was fixed by #7435.
