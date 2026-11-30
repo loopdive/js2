@@ -1,4 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
+import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -6,9 +9,69 @@ import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorThen, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
-import { CARRIER } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64 } from "./dynamic-value-types.js";
 
-/** Date construction with one already evaluated argument. Copy Date slots without invoking user methods. */
+/** Arguments have already been evaluated. Coerce only the supplied calendar parts, in order. */
+function dateCalendarTime(
+  b: ObjectStaticBuilders,
+  { instr, args, argumentVector }: Pick<BuiltinCall, "args" | "argumentVector"> & { instr: IrInstr },
+  result: IrValueId,
+): IrInstr[] {
+  const number = (value: number, r: IrValueId): IrInstr => ({
+    kind: "const",
+    value: { kind: "f64", value },
+    result: r,
+    resultType: F64,
+  });
+  const body: IrInstr[] = [];
+  const count = b.fresh();
+  if (argumentVector !== undefined)
+    body.push({
+      kind: "call",
+      target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_COUNT),
+      args: [argumentVector],
+      result: count,
+      resultType: F64,
+    });
+  const parts = DATE_UTC_DEFAULTS.map((absent, index) => {
+    const part = b.fresh();
+    if (argumentVector === undefined) {
+      const value = args[index];
+      body.push(...(value === undefined ? [number(absent, part)] : b.toNumber(instr, value, part)));
+      return part;
+    }
+    const [position, present, value] = [b.fresh(), b.fresh(), b.fresh()];
+    body.push(
+      number(index, position),
+      { kind: "binary", op: "f64.lt", lhs: position, rhs: count, result: present, resultType: BOOLEAN },
+      b.branch(
+        present,
+        (r) => [
+          {
+            kind: "call",
+            target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT),
+            args: [argumentVector, position],
+            result: value,
+            resultType: CARRIER,
+          },
+          ...b.toNumber(instr, value, r),
+        ],
+        (r) => [number(absent, r)],
+        part,
+        F64,
+      ),
+    );
+    return part;
+  });
+  return [...body, realmCall("js.object.date-utc", parts, result)];
+}
+
+export function dateUTC(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const time = b.fresh();
+  return [...dateCalendarTime(b, call, time), b.intrinsic(call.instr, "js.number.box", [time], result)];
+}
+
+/** Construct a Date from evaluated arguments, copying a Date input by its private slot. */
 export function dynamicDateConstruction(
   b: ObjectStaticBuilders,
   instr: RealmConstruction,
@@ -16,8 +79,12 @@ export function dynamicDateConstruction(
 ): IrInstr[] {
   const result = instr.result!;
   const input = args[0];
-  if (instr.kind !== "dyn.construct" || input === undefined || args.length !== 1)
-    return b.abort(instr, "Date clock, calendar and call forms are unavailable", result);
+  if (instr.kind !== "dyn.construct" || input === undefined)
+    return b.abort(instr, "Date clock and call forms are unavailable", result);
+  if (args.length > 1) {
+    const time = b.fresh();
+    return [...dateCalendarTime(b, { instr, args }, time), realmCall("js.object.create-date", [time], result)];
+  }
   return b.kindChain(
     instr,
     input,

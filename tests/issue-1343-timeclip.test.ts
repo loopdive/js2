@@ -16,7 +16,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compileToWasm } from "./equivalence/helpers.js";
-import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions, runPrepared } from "./helpers/prepared-node-agreement.js";
 
 describe("issue #1343 Slice 4 — TimeClip on Date construction", () => {
   it("toISOString throws RangeError when 1-arg ms exceeds +8.64e15", async () => {
@@ -141,6 +141,45 @@ describe("issue #1343 Slice 4 — TimeClip on Date construction", () => {
 });
 
 describe("Prepared Date time values", () => {
+  it("constructs calendar dates with ordered coercion and defaults in standalone UTC", async () => {
+    const source = `
+      var order = "";
+      function part(name, lower, value) {
+        order += name;
+        return { valueOf: function () { order += lower; return value; } };
+      }
+      var date = new Date(part("Y", "y", 99), part("M", "m", 12), part("D", "d", 1),
+        0, 0, 0, 0, part("X", "x", 1));
+      var missing = new Date(1970, 0).getTime();
+      var explicit = new Date(1970, 0, undefined).getTime();
+      var overflow = new Date(275760, 8, 13, 0, 0, 0, 1).getTime();
+      if (order !== "YMDXymd" || date.getTime() !== 946684800000 || missing !== 0
+           || explicit === explicit || overflow === overflow) throw 1;
+    `;
+    expect(await runPrepared(source, runnerOptions())).toBe("returned");
+  }, 240_000);
+
+  it("uses one Date.UTC algorithm for direct and detached calls", async () => {
+    await agreesWithNode(
+      `
+      var order = "";
+      function part(name, lower, value) {
+        order += name;
+        return { valueOf: function () { order += lower; return value; } };
+      }
+      var rollover = Date.UTC(part("Y", "y", 2024), part("M", "m", -1), part("D", "d", 1));
+      var utc = Date.UTC;
+      var detached = utc(1970);
+      var omitted = utc.call(null, 0);
+      var explicit = utc(1970, undefined);
+      var large = utc(1970, 0, 1, 80063993375, 29, 1, -288230376151711740);
+      var out = order + ":" + rollover + ":" + detached + ":" + omitted + ":" + (explicit !== explicit) + ":" + large;
+    `,
+      false,
+      runnerOptions(),
+    );
+  }, 240_000);
+
   it("uses the same slot and clipping for direct and borrowed setTime calls", async () => {
     await agreesWithNode(
       `

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
@@ -72,6 +73,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-date": declaration("js.object.create-date", [FLAGS], [EXTERNAL]),
   "js.object.date-time": declaration("js.object.date-time", [EXTERNAL], [FLAGS]),
   "js.object.set-date-time": declaration("js.object.set-date-time", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.date-utc": declaration(
+    "js.object.date-utc",
+    DATE_UTC_DEFAULTS.map(() => FLAGS),
+    [FLAGS],
+  ),
   "js.object.create-error": declaration("js.object.create-error", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.error-to-string": declaration("js.object.error-to-string", [EXTERNAL], [EXTERNAL]),
   // (#7354 F1b) A source function object's own properties, once, right after its closure is created: `length`,

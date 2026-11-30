@@ -75,6 +75,8 @@ export function programObjects(
   let globalObject = false;
   let deletes = false;
   let createsFromPrototype = false;
+  let readsMath = false;
+  let namesPow = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
@@ -118,6 +120,14 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    if (
+      ts.isIdentifier(node) &&
+      node.text === "Math" &&
+      !isNonReferenceName(node) &&
+      globals.isPristineGlobal(node) &&
+      !realmReceiverRead(node, globals).folded
+    )
+      readsMath = true;
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
@@ -146,6 +156,9 @@ export function programObjects(
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
     globalObject ||= isScriptThis(node);
+    if (ts.isPropertyAccessExpression(node)) namesPow ||= node.name.text === "pow";
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
+      namesPow ||= node.argumentExpression.text === "pow";
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
@@ -153,6 +166,7 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  if (readsMath && namesPow) realmFamilies.add("math");
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));

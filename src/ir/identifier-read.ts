@@ -8,6 +8,7 @@
 import ts from "typescript";
 import type { TypeOracle } from "../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
+import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
 import { checkerOracleOf } from "./module-bindings.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
@@ -109,9 +110,11 @@ export function classifyIdentifierRead<Binding>(
  */
 export function realmIntrinsicRead(
   expr: ts.Identifier,
-  resolver: Pick<IrFromAstResolver, "createsFunctionObjects" | "isPristineBuiltinGlobal"> | undefined,
+  resolver:
+    | Pick<IrFromAstResolver, "createsFunctionObjects" | "isPristineBuiltinGlobal" | "holdsMathObject">
+    | undefined,
 ): string | undefined {
-  const id = realmConstructorId(expr.text)?.id;
+  const id = expr.text === "Math" && resolver?.holdsMathObject?.() ? MATH_ID : realmConstructorId(expr.text)?.id;
   return id !== undefined &&
     resolver?.createsFunctionObjects?.() === true &&
     resolver.isPristineBuiltinGlobal?.(expr) === true

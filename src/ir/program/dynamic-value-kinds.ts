@@ -214,6 +214,7 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
+  readonly sharedBuiltinCaller?: boolean;
   /** What the program's source allows its objects (`source-plain-objects.ts`). */
   readonly objects: ProgramObjects;
   /** Whether the program reads a catch binding (not only rethrows it): a value thrown here is read back as dynamic. */
@@ -265,6 +266,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "error") ||
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
+        holdsFamily(program, "math") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins),

@@ -338,6 +338,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
+    readonly holdsMathObject?: () => boolean;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -485,6 +486,7 @@ export function programDynamicContracts(
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
+          holdsMathObject: () => objects.realmFamilies.has("math"),
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,
@@ -521,6 +523,7 @@ export function programDynamicContracts(
         {
           objects,
           catches: sourceFiles.some(readsCatchPayload),
+          sharedBuiltinCaller: builtinCaller,
           // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
           numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
         },

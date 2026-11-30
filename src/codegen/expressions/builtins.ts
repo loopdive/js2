@@ -8,6 +8,7 @@ import type { Instr, ValType, WasmFunction } from "../../ir/types.js";
 import { popBody, pushBody } from "../context/bodies.js";
 import { resolveArrayInfo } from "../array-methods.js";
 import { definedFuncHandleOf, mintDefinedFunc, pushDefinedFunc } from "../func-space.js"; // (#1916 S3b) stable-regime minting
+import { buildDateDaysFromCivil } from "../../runtime/wasmgc/values/date-calendar-bodies.js";
 import { INVALID_DATE_TIME, storeDateTimeClip } from "../../runtime/wasmgc/values/date-time-clip.js";
 import { allocLocal, allocTempLocal, releaseTempLocal } from "../context/locals.js";
 import { buildSpreadArgList } from "../spread-arg-list.js"; // (#5361)
@@ -499,108 +500,11 @@ export function ensureDateDaysFromCivilHelper(ctx: CodegenContext): number {
   const funcIdx = mintDefinedFunc(ctx);
   ctx.funcMap.set("__date_days_from_civil", funcIdx);
 
-  const body: Instr[] = [];
-
-  // y -= (m <= 2) ? 1 : 0
-  body.push(
-    { op: "local.get", index: 0 }, // y
-    { op: "local.get", index: 1 }, // m
-    { op: "i64.const", value: 2n },
-    { op: "i64.le_s" },
-    { op: "i64.extend_i32_s" },
-    { op: "i64.sub" },
-    { op: "local.set", index: 0 }, // y adjusted
-  );
-
-  // era = (y >= 0 ? y : y - 399) / 400
-  body.push(
-    { op: "local.get", index: 0 },
-    { op: "i64.const", value: 0n },
-    { op: "i64.ge_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i64" } },
-      then: [{ op: "local.get", index: 0 }],
-      else: [{ op: "local.get", index: 0 }, { op: "i64.const", value: 399n }, { op: "i64.sub" }],
-    },
-    { op: "i64.const", value: 400n },
-    { op: "i64.div_s" },
-    { op: "local.set", index: 3 }, // era
-  );
-
-  // yoe = y - era * 400
-  body.push(
-    { op: "local.get", index: 0 },
-    { op: "local.get", index: 3 },
-    { op: "i64.const", value: 400n },
-    { op: "i64.mul" },
-    { op: "i64.sub" },
-    { op: "local.set", index: 4 }, // yoe
-  );
-
-  // doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1
-  body.push(
-    { op: "i64.const", value: 153n },
-    { op: "local.get", index: 1 }, // m
-    { op: "i64.const", value: 2n },
-    { op: "i64.gt_s" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "i64" } },
-      then: [{ op: "local.get", index: 1 }, { op: "i64.const", value: 3n }, { op: "i64.sub" }],
-      else: [{ op: "local.get", index: 1 }, { op: "i64.const", value: 9n }, { op: "i64.add" }],
-    },
-    { op: "i64.mul" },
-    { op: "i64.const", value: 2n },
-    { op: "i64.add" },
-    { op: "i64.const", value: 5n },
-    { op: "i64.div_s" },
-    { op: "local.get", index: 2 }, // d
-    { op: "i64.add" },
-    { op: "i64.const", value: 1n },
-    { op: "i64.sub" },
-    { op: "local.set", index: 5 }, // doy
-  );
-
-  // doe = yoe * 365 + yoe/4 - yoe/100 + doy
-  body.push(
-    { op: "local.get", index: 4 }, // yoe
-    { op: "i64.const", value: 365n },
-    { op: "i64.mul" },
-    { op: "local.get", index: 4 },
-    { op: "i64.const", value: 4n },
-    { op: "i64.div_s" },
-    { op: "i64.add" },
-    { op: "local.get", index: 4 },
-    { op: "i64.const", value: 100n },
-    { op: "i64.div_s" },
-    { op: "i64.sub" },
-    { op: "local.get", index: 5 },
-    { op: "i64.add" },
-    { op: "local.set", index: 6 }, // doe
-  );
-
-  // return era * 146097 + doe - 719468
-  body.push(
-    { op: "local.get", index: 3 }, // era
-    { op: "i64.const", value: 146097n },
-    { op: "i64.mul" },
-    { op: "local.get", index: 6 }, // doe
-    { op: "i64.add" },
-    { op: "i64.const", value: 719468n },
-    { op: "i64.sub" },
-  );
-
+  const { body, locals } = buildDateDaysFromCivil();
   pushDefinedFunc(ctx, funcIdx, {
     name: "__date_days_from_civil",
     typeIdx: funcTypeIdx,
-    locals: [
-      // 3: era, 4: yoe, 5: doy, 6: doe
-      { name: "$era", type: { kind: "i64" } },
-      { name: "$yoe", type: { kind: "i64" } },
-      { name: "$doy", type: { kind: "i64" } },
-      { name: "$doe", type: { kind: "i64" } },
-    ],
+    locals,
     body,
     exported: false,
   });

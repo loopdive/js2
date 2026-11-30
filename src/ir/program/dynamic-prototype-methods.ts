@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { dateTimeMethod } from "./dynamic-date.js";
+import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
  * the callee's identity with the realm's function object: the Object.prototype methods held by name, the conversion
@@ -30,10 +31,11 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
+  indexOf,
+  mathPow,
   ownProperty,
   prototypeOf,
   trim,
-  indexOf,
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
@@ -43,11 +45,12 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
+import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 
 /**
@@ -119,11 +122,17 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         )
       : []),
     ...(holdsFamily(program, "date")
-      ? BUILTIN_RUNG_NAMES.dateTime.map((name) =>
-          identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateTimeMethod(b, call, name, r), {
-            name,
-          }),
-        )
+      ? [
+          identityRung(DATE_UTC_ID, dateUTC, { name: BUILTIN_RUNG_NAMES.dateUTC, thisless: true }),
+          ...BUILTIN_RUNG_NAMES.dateTime.map((name) =>
+            identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateTimeMethod(b, call, name, r), {
+              name,
+            }),
+          ),
+        ]
+      : []),
+    ...(holdsFamily(program, "math")
+      ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
@@ -176,6 +185,9 @@ export function dynamicPrototypeMethodCall(
   if (closureMethodArity(instr.target.name) === undefined) return undefined;
   const name = methodNameOfCall(instr, definitions);
   const [receiver, callee, ...args] = instr.args as [IrValueId, IrValueId, ...IrValueId[]];
+  // Generic calls can use the installed builtin caller. Keep local proofs for named property keys.
+  if (name === undefined && b.program.sharedBuiltinCaller && !hasConstantObjectStaticKey(definitions, args))
+    return undefined;
   const radix = args.length > 0 ? radixArgument(definitions, args[0]!) : undefined;
   const call: BuiltinCall = { instr, callee, receiver, args, radix, detached: name === undefined };
   const atSite = (rung: BuiltinRung): boolean =>

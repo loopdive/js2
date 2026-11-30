@@ -429,6 +429,7 @@
         "src/runtime/wasmgc/values/to-primitive-wrapper-bodies.ts",
         "src/runtime/wasmgc/values/string-equality-body.ts",
         "src/runtime/wasmgc/values/string-compare-body.ts",
+        "src/runtime/wasmgc/values/string-index-of-body.ts",
         "src/runtime/wasmgc/values/symbol-carrier-bodies.ts",
         "src/runtime/wasmgc/values/boolean-bodies.ts",
         "src/runtime/wasmgc/values/bigint-primitive-bodies.ts",
@@ -15470,6 +15471,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-index-of-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-whitespace.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -17729,12 +17735,22 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/shared/contracts/date-utc.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/descriptor-word.ts",
       "state": "clean",
       "layer": "foundation"
     },
     {
       "path": "src/runtime/wasmgc/values/realm-array-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/date-calendar-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
