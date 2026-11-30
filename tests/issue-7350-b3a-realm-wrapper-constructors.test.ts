@@ -128,12 +128,41 @@ var out = String(d.value === Number.MAX_VALUE) + String(d.writable) + String(d.c
     SLOW,
   );
 
+  it(
+    "answers own presence and enumerability of the constructor prototype",
+    () =>
+      agreesWithNode(
+        `var S = String;
+function has(key) { return Object.prototype.hasOwnProperty.call(S, key); }
+var out = String(Object.prototype.hasOwnProperty.call(S, "prototype")) + String(has("prototype"))
+  + String(Object.prototype.propertyIsEnumerable.call(Number, "prototype"));` + CALLS,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "keeps the exposed prototype's own methods with constructor queries",
+    () =>
+      agreesWithNode(
+        `var S = String;
+var owns = Object.prototype.hasOwnProperty;
+var present = owns.call(S, "prototype");
+var p = S.prototype;
+var described = Object.getOwnPropertyDescriptor(S, "prototype").value;
+var out = String(present && owns.call(p, "valueOf") && owns.call(described, "valueOf"));` + CALLS,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
   // A dynamic query of a key the realm lacks (through a variable) aborts, inside `try` / `catch` and inside an
   // `assert.throws`-shaped function alike: never caught, never `undefined`.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\nvar S = String;\n`;
   it.each([
     ["S.prototype", "return S.prototype;"],
-    ["S.hasOwnProperty('prototype')", 'return S.hasOwnProperty("prototype");'],
     ["Object.getOwnPropertyDescriptor(S, 'prototype')", 'return Object.getOwnPropertyDescriptor(S, "prototype");'],
     ["S.prototype = 1", "S.prototype = 1;"],
     ["Object.defineProperty(S, 'prototype', …)", 'Object.defineProperty(S, "prototype", {value: 1});'],

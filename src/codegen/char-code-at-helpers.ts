@@ -38,6 +38,7 @@
  * them for any string usage); returns `null` otherwise so the caller can
  * demote with a clear message.
  */
+import { buildStringCharCodeAtDefinition } from "../runtime/wasmgc/values/string-char-code-at-body.js";
 import { JSSTR_CHARCODEAT_FN, NATIVE_CHARCODEAT_FN } from "../ir/runtime-symbols.js";
 import type { Instr, ValType, WasmFunction } from "../ir/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
@@ -240,60 +241,11 @@ export function ensureNativeCharCodeAtHelper(ctx: CodegenContext): number | null
   const sigIdx = addFuncType(ctx, [{ kind: "ref", typeIdx: anyStrTypeIdx }, { kind: "i32" }], [{ kind: "f64" }]);
   const funcIdx = mintDefinedFunc(ctx);
 
-  const S = 0; // (ref $AnyString) receiver
-  const IDX = 1; // i32 index
-  const FLAT = 2; // (ref null $NativeString) flattened receiver
-
-  // Mirrors the legacy native inline arm (string-ops.ts `charCodeAt`), while
-  // avoiding a helper call for the overwhelmingly common already-flat value:
-  //   flat = s is FlatString ? s : __str_flatten(s)
-  //   (idx < 0) | (idx >= flat.len) ? NaN : f64(flat.data[flat.off + idx])
-  const body: Instr[] = [
-    { op: "local.get", index: S },
-    { op: "ref.test", typeIdx: strTypeIdx },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "ref_null", typeIdx: strTypeIdx } },
-      then: [
-        { op: "local.get", index: S },
-        { op: "ref.cast", typeIdx: strTypeIdx },
-      ],
-      else: [
-        { op: "local.get", index: S },
-        { op: "call", funcIdx: flattenIdx },
-      ],
-    },
-    { op: "local.set", index: FLAT },
-    { op: "local.get", index: IDX },
-    { op: "i32.const", value: 0 },
-    { op: "i32.lt_s" },
-    { op: "local.get", index: IDX },
-    { op: "local.get", index: FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 }, // .len
-    { op: "i32.ge_s" },
-    { op: "i32.or" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: { kind: "f64" } },
-      then: [{ op: "f64.const", value: Number.NaN }],
-      else: [
-        { op: "local.get", index: FLAT },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 }, // .data
-        { op: "local.get", index: FLAT },
-        { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 }, // .off
-        { op: "local.get", index: IDX },
-        { op: "i32.add" },
-        { op: "array.get_u", typeIdx: strDataTypeIdx },
-        { op: "f64.convert_i32_u" },
-      ],
-    },
-  ];
-
+  const layout = { anyStrTypeIdx, nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx };
   const fn: WasmFunction = {
     name: NATIVE_CHARCODEAT_FN,
     typeIdx: sigIdx,
-    locals: [{ name: "$flat", type: { kind: "ref_null", typeIdx: strTypeIdx } }],
-    body,
+    ...buildStringCharCodeAtDefinition(layout, flattenIdx),
     exported: false,
   };
   pushDefinedFunc(ctx, funcIdx, fn);
