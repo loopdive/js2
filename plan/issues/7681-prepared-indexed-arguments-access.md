@@ -39,3 +39,10 @@ IR/WasmGC and reaches the original test through its original harness.
 All 51 prepared arguments tests pass. The differential controls cover
 argument effects, writes to omitted and strict positions, recursive
 invocations, captured parameters and the inherited-property guard.
+
+### Indexed deletion
+
+Deleting a supplied position severs the alias to its sloppy parameter.
+A later write creates an independent own property. The undefined comparison
+uses the same indexed receiver plan, while unrelated typed indices still
+require a bounds proof.

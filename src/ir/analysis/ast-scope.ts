@@ -342,6 +342,7 @@ type ArgumentsObjectUse = "none" | "length" | "formal-index" | "other";
 interface ArgumentsUsePlan {
   use: ArgumentsObjectUse;
   writes: ReadonlySet<number>;
+  deletes: ReadonlySet<number>;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
 export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {
@@ -358,6 +359,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   let use: ArgumentsObjectUse = "none";
   let initializesArguments = false;
   const writes = new Set<number>();
+  const deletes = new Set<number>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === "arguments") {
       if (!namesBinding(node) || argumentsObjectOwner(node) !== fn) return;
@@ -368,15 +370,17 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
       } else if (use !== "other") {
         const access = node.parent;
         const index = formalArgumentIndex(access, fn);
-        const assignment = access.parent;
+        const target = ts.isElementAccessExpression(access) ? outermostParenthesized(access) : access;
+        const operation = target.parent;
         if (withinWith(node, fn)) use = "other";
         else if (
           index !== undefined &&
-          ts.isBinaryExpression(assignment) &&
-          assignment.left === access &&
-          assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
+          ((ts.isBinaryExpression(operation) &&
+            operation.left === access &&
+            operation.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
+            (ts.isDeleteExpression(operation) && operation.expression === target))
         ) {
-          writes.add(index);
+          (ts.isDeleteExpression(operation) ? deletes : writes).add(index);
           use = "formal-index";
         } else if (occurrenceIsWriteTarget(access, false)) use = "other";
         else if (argumentsLengthReceiver(access) === node) use = use === "none" ? "length" : use;
@@ -387,7 +391,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   };
   forEachChild(fn, visit);
   if (initializesArguments && use !== "none") use = "other";
-  const plan = { use, writes };
+  const plan = { use, writes, deletes };
   argumentsObjectUses.set(fn, plan);
   return plan;
 }
