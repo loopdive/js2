@@ -7,6 +7,7 @@ import type {
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  raisesRangeError,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
@@ -40,7 +41,18 @@ import {
   type NativeStringValueReservations,
 } from "./native-string-values.js";
 import { readNativeRealmLiteralInput } from "./native-realm-literals.js";
-import { familyObjects, familyProperties } from "./native-realm-families.js";
+import { familyObjects, familyProperties, holdsFixedProperty, isRootMethod } from "./native-realm-families.js";
+import {
+  fillNativeRealmArrays,
+  nativeRealmArrayInventory,
+  reserveNativeRealmArrays,
+} from "../resources/native-realm-arrays.js";
+import {
+  fillNativeRealmWrappers,
+  heldWrapperKinds,
+  nativeRealmWrapperInventory,
+  reserveNativeRealmWrappers,
+} from "../resources/native-realm-wrappers.js";
 import {
   reserveNativeVectorTypes,
   requireNativeVectorTypeReservations,
@@ -74,10 +86,16 @@ import {
   type NativeClosureReservations,
   type NativeClosureDeclarationPlan,
 } from "../resources/native-closures.js";
-import { requireNativeSourceClosureTypes, type NativeSourceClosureTypes } from "../resources/native-source-closures.js";
+import {
+  nativeSourceRefCellTypes,
+  requireNativeSourceClosureTypes,
+  type NativeSourceClosureTypes,
+} from "../resources/native-source-closures.js";
 import {
   nativeInvocationAccessorCalls,
   nativeInvocationFunctions,
+  nativeInvocationTypes,
+  requireCompletedNativeInvocation,
   type NativeInvocationReservations,
 } from "../resources/native-invocation.js";
 import {
@@ -282,7 +300,11 @@ function beginRealm(
     input.plan.literalRequirements.utf8Storage,
   )!.realmRequirements;
   const key = requirements.description.key,
-    shared = { key: key + ":invocation-substrate" };
+    shared = {
+      key: key + ":invocation-substrate",
+      // (#7350 B3e) A RangeError constructor only where the program raises one.
+      ...(raisesRangeError(requirements.description.objectUses) ? { rangeError: true as const } : {}),
+    };
   // (#7354 G1) Reserved before the substrate, whose TypeError delegates to it; the kernel fills it.
   const errorCreate = requirements.description.intrinsics.includes("%Error%")
     ? tx.reserveFunction(key + ":error-create", key + ":error-create", {
@@ -296,23 +318,37 @@ function beginRealm(
     { vectors, vectorPlan, strings: strings.strings, ...(errorCreate ? { errorCreate } : {}) },
     declareNativeInvocationSubstrateResources(shared, vectors.base ? { vectorBaseKey: vectors.base.key } : {}),
   );
-  const catalog = requirements.description.catalog;
-  // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each.
-  const intrinsics = [...catalog.bootstrap, ...requirements.description.intrinsics].map((id, index) => {
-    const row = catalog.intrinsics.find((row) => row.id === id),
+  const catalog = requirements.description.catalog,
+    held = heldCatalogRows(requirements.description);
+  // (#7489) The realm's entry or object for a catalog id: a bootstrap function's entry is named by its behavior.
+  const entryOf = (id: string): string | undefined => {
+    if (catalog.bootstrap.includes(id))
+      return catalog.intrinsics.find((row) => row.id === id)?.callable?.implementation;
+    return requirements.description.intrinsics.includes(id) || held.some((row) => row.id === id && !row.callable)
+      ? id
+      : undefined;
+  };
+  // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each
+  // ((#7561) a held prototype and (#7609) the global object are objects, `familyObjects`). A family member's call
+  // through the dispatcher is the run-time abort, whatever its catalog implementation
+  // (`NativeBuiltinFunctionBehavior`).
+  const functions = requirements.description.intrinsics.filter((id) => held.find((row) => row.id === id)?.callable);
+  const intrinsics = [...catalog.bootstrap, ...functions].map((id, index) => {
+    const row = held.find((row) => row.id === id),
       call = row?.callable;
     const behavior =
       index < catalog.bootstrap.length
         ? call?.implementation
-        : row?.heldWith !== undefined
-          ? "native"
-          : "object-prototype-method";
+        : row !== undefined && isRootMethod(held, row)
+          ? "object-prototype-method"
+          : "native";
     const supported =
       index < catalog.bootstrap.length
         ? behavior === "function-prototype" || behavior === "throw-type-error"
-        : call?.implementation === "native";
+        : call !== undefined && (behavior === "native" || call.implementation === "native");
     if (!row || !call || !supported) fail("catalog row lacks its supported canonical behavior");
     const entry = behavior as NativeBuiltinFunctionBehavior;
+    const properties = familyProperties(row, entryOf, requirements.description.restrictedFunctionAccessors);
     return {
       id: index < catalog.bootstrap.length ? entry : id,
       behavior: entry,
@@ -329,12 +365,14 @@ function beginRealm(
             : row.prototype!,
       constructible: row.constructible,
       aliases: row.aliases,
-      ...(entry === "native" ? { properties: familyProperties(row) } : {}),
+      ...(properties.length > 0 ? { properties } : {}),
+      ...(row.identityOnly ? { identityOnly: true as const } : {}),
+      ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     };
   });
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
-    { key: key + ":builtins", intrinsics, ...familyObjects(heldCatalogRows(requirements.description)) },
+    { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) },
     {
       arguments: substrate.arguments,
       argumentPlan: substrate.argumentPlan,
@@ -412,9 +450,17 @@ function reserveKernelResources(
   const bigintPlan = declareNativeBigIntResources(key + ":bigints"),
     bigints = reserveNativeBigIntResources(tx, key + ":bigints", bigintPlan);
   const symbols = reserveNativeSymbolCarrierResources(tx, key + ":symbols", strings);
-  const layoutRequirements = { key: key + ":objects" },
+  // (#7561) A wrapper is a subtype of the ordinary object: it is extensible only where the realm holds a wrapper kind.
+  const heldRows = heldCatalogRows(pack.requirements.description);
+  const wrapperKinds = heldWrapperKinds(heldRows);
+  // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
+  const arrays = heldRows.some((row) => row.array) ? reserveNativeRealmArrays(tx, key) : undefined;
+  const layoutRequirements = { key: key + ":objects", ...(wrapperKinds.length ? { extensible: true as const } : {}) },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
+  const wrappers = wrapperKinds.length
+    ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
+    : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,
@@ -460,6 +506,7 @@ function reserveKernelResources(
     errorRequirements: pack.substrate.errorRequirements,
     errorDependencies: pack.substrate.errorDependencies,
     closures: population.closures,
+    ...(arrays ? { arrayDefine: arrays.define } : {}),
   };
   const descriptors = reserveNativeObjectDescriptorResources(
     tx,
@@ -476,13 +523,24 @@ function reserveKernelResources(
     exception,
     ...(pack.errorCreate ? { errorCreate: pack.errorCreate } : {}),
     ...(accessorCalls ? { accessorCalls } : {}),
+    ...(wrappers ? { wrappers } : {}),
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(
     tx,
     key,
     pack.requirements.description.objectUses.map((use) => use.feature),
-    { values: number.values, layouts, storage, descriptors, kernel, errors: pack.substrate.errors },
+    {
+      values: number.values,
+      layouts,
+      storage,
+      descriptors,
+      kernel,
+      flatten,
+      errors: pack.substrate.errors,
+      ...(wrappers ? { wrappers } : {}),
+      ...(arrays ? { arrays } : {}),
+    },
   );
   return {
     equality,
@@ -493,6 +551,8 @@ function reserveKernelResources(
     symbols,
     layoutPlan,
     layouts,
+    wrappers,
+    arrays,
     lookup,
     storage,
     sameValue,
@@ -521,6 +581,7 @@ export function reserveNativeRealmKernel(
   if (pack.requirements.source) {
     if (!sourceTypes) fail("missing actual source type issuer");
     requireNativeSourceClosureTypes(tx, sourceTypes, pack.requirements.source, pack.requests, sharedCarriers(owner));
+    if (!sourceTypes.closures || !sourceTypes.closurePlan) fail("realm needs its source wrapper population");
     owner.population = Object.freeze({
       sourceTypes,
       closures: sourceTypes.closures,
@@ -560,6 +621,8 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies).functions,
     ...kernel.functions,
     ...nativeSourceObjectReservationInventory(tx, k.sourceObjects),
+    ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).functions : []),
+    ...(k.arrays ? nativeRealmArrayInventory(k.arrays) : []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -571,6 +634,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
       : []),
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "type" ? [row.reservation] : [])),
     ...nativeObjectLayoutReservationInventory(tx, k.layouts, k.layoutPlan),
+    ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
   ];
   const globals: GlobalReservation[] = [
@@ -612,9 +676,17 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
     fillNativeSymbolCarrierResources(tx, k.symbols);
     fillNativeObjectLookupResources(tx, k.lookup);
     fillNativeObjectStorageResources(tx, k.storage);
+    if (k.wrappers) fillNativeRealmWrappers(tx, k.wrappers);
     fillNativeObjectSameValueResources(tx, k.sameValue);
     fillNativeObjectDescriptorResources(tx, k.descriptors, k.kernel.exception);
     fillNativeBuiltinFunctionResources(tx, k.kernel);
+    if (k.arrays)
+      fillNativeRealmArrays(tx, k.arrays, {
+        kernel: k.kernel,
+        values: pack.strings.number!.values,
+        defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
+          .functions[1]!,
+      });
     fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
   } catch (error) {
@@ -656,30 +728,36 @@ export interface EmittedNativeRealmSlots {
  * Certify the bootstrap, then answer the slots of the tokens the reserved realm enumerated in one index batch
  * (a second enumeration would re-run every pack's ownership checks the certification just ran). (#7354 Fa) With
  * source closures, the slots also hold the closure types the realm borrows and the closure invocation population,
- * which their own `requireCompleted…` checks authenticated.
+ * and (#7354 L0c) the cell types of mutable captures. Direct argument counters may own invocation slots alone.
  */
-export function requireCompletedNativeRealmSlots(
+export function requireCompletedNativeRuntimeSlots(
   tx: PhysicalModuleReservations,
-  pack: NativeRealmReservations,
+  pack: NativeRealmReservations | undefined,
   invocation: NativeInvocationReservations | undefined,
-): EmittedNativeRealmSlots {
-  requireCompletedNativeRealmBootstrap(tx, pack);
-  const inventory = owners.get(pack)!.inventory;
-  if (!inventory) fail("realm inventory was never enumerated");
-  const { sourceObjects, sourceTypes } = inventory;
-  const functions = [...inventory.functions, ...(invocation ? nativeInvocationFunctions(tx, invocation) : [])];
+): EmittedNativeRealmSlots | undefined {
+  if (!pack && !invocation) return undefined;
+  if (invocation) requireCompletedNativeInvocation(tx, invocation);
+  if (pack) requireCompletedNativeRealmBootstrap(tx, pack);
+  const inventory = pack && owners.get(pack)!.inventory;
+  if (pack && !inventory) fail("realm inventory was never enumerated");
+  const sourceObjects = inventory?.sourceObjects ?? [];
+  const sourceTypes = inventory?.sourceTypes;
+  const functions = [...(inventory?.functions ?? []), ...(invocation ? nativeInvocationFunctions(tx, invocation) : [])];
   const types = [
-    ...inventory.types,
+    ...(inventory?.types ?? (invocation ? nativeInvocationTypes(tx, invocation) : [])),
     ...(sourceTypes
       ? [
           ...sourceTypes.shapes.map((shape) => shape.type),
-          ...nativeClosureReservationInventory(tx, sourceTypes.closures, sourceTypes.closurePlan).filter(
-            (row): row is TypeReservation => row.kind === "type",
-          ),
+          ...nativeSourceRefCellTypes(tx, sourceTypes),
+          ...(sourceTypes.closures && sourceTypes.closurePlan
+            ? nativeClosureReservationInventory(tx, sourceTypes.closures, sourceTypes.closurePlan).filter(
+                (row): row is TypeReservation => row.kind === "type",
+              )
+            : []),
         ]
       : []),
   ];
-  const globals = [...inventory.globals, ...(invocation ? Object.values(invocation.globals) : [])];
+  const globals = [...(inventory?.globals ?? []), ...(invocation ? Object.values(invocation.globals) : [])];
   const indices = tx.physicalIndices([...functions, ...types, ...globals, ...sourceObjects.map((row) => row.token)]);
   let next = 0;
   const take = (count: number) => indices.slice(next, (next += count));

@@ -1203,13 +1203,10 @@ const PROVIDERS_BY_FEATURE: Readonly<Record<PureMathRuntimeFeature, RuntimeProvi
     kind: "backend-composite",
     operation: "math.min",
   }),
-  "math.pow": provider(
-    "selfhost.math.pow",
-    "math.pow",
-    F64_BINARY_INTRINSIC_SIGNATURE,
-    { kind: "self-hosted", symbol: "Math_pow" },
-    ["math.exp", "math.log"],
-  ),
+  "math.pow": provider("selfhost.math.pow", "math.pow", F64_BINARY_INTRINSIC_SIGNATURE, {
+    kind: "self-hosted",
+    symbol: "Math_pow",
+  }),
   "math.reduce-trig": provider("selfhost.math.reduce-trig", "math.reduce-trig", F64_UNARY_INTRINSIC_SIGNATURE, {
     kind: "self-hosted",
     symbol: "__math_reduce_trig",

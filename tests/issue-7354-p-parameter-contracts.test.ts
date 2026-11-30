@@ -7,6 +7,7 @@
 // contract either way (#7354 W2): a converted value returns as typed, an unconverted one as the dynamic value.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { programDynamicContracts } from "../src/ir/source-dynamic-contracts.js";
+import { createIrSourceId } from "../src/ir/identity.js";
 import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { ts } from "../src/ts-api.js";
 import * as gc from "../src/codegen/index.js";
@@ -166,17 +167,10 @@ describe("#7354 P — an untyped parameter is the dynamic value", () => {
     expect(await run(source.replace(right, wrong))).toBe("threw");
   });
 
-  it.each([
-    // (#7354 T) ToBoolean of the dynamic parameter (the repro's original `v ? 1 : 2`) is expressed now
-    // (tests/issue-7354-t-truthiness-null.test.ts).
-    [
-      "`arguments`",
-      "function f(v) { return arguments.length; }\nif (f(1) !== 1) throw 1;",
-      "dynamic operation dyn.arguments_length has no Prepared intrinsic",
-    ],
-    ["an extra argument", `${ID}if (id(1, 2) !== 1) throw 1;`, "call to id has 2 args, expected 1"],
-  ])("refuses %s", async (_name, source, message) => {
-    expect(await refusal(source)).toContain(message);
+  it("uses the actual arguments length without constructing a function value", async () => {
+    const source = "function f(v) { return arguments.length; }\nif (f(1) !== 1) throw 1;";
+    expect(await run(source)).toBe("returned");
+    expect(await run(source.replace("!== 1", "!== 2"))).toBe("threw");
   });
 
   // The native lane is for functions no host calls (`dynamicLane`): an `export` modifier leaves it, and a function
@@ -245,6 +239,7 @@ describe("#7354 P — the parameter and result contracts", () => {
     return { checker: program.getTypeChecker(), file, f: file.statements.find(ts.isFunctionDeclaration)! };
   }
   const STANDALONE = { backend: "wasmgc", target: "standalone" } as const;
+  const ENTRY = { numberFormatOwner: createIrSourceId({ kind: "entry", order: 0, sourceKey: "/probe.ts" }) };
 
   // A host async frame keeps its own contracts: an untyped parameter there is no dynamic value.
   it("gives an untyped parameter of a host async function no dynamic contract", () => {
@@ -253,6 +248,8 @@ describe("#7354 P — the parameter and result contracts", () => {
       { checker, policy: { backend: "wasmgc", target: "host" } },
       [file],
       new AllocSiteRegistry(),
+      [file],
+      ENTRY,
     );
     expect(host.parameter(f, f.parameters[0]!)).toBeUndefined();
     const sync = declarationOf("function f(n) { return 1; }");
@@ -260,6 +257,8 @@ describe("#7354 P — the parameter and result contracts", () => {
       { checker: sync.checker, policy: STANDALONE },
       [sync.file],
       new AllocSiteRegistry(),
+      [sync.file],
+      ENTRY,
     );
     expect(native.parameter(sync.f, sync.f.parameters[0]!)).toEqual({ kind: "dynamic" });
   });
@@ -267,7 +266,9 @@ describe("#7354 P — the parameter and result contracts", () => {
   it("keeps an annotated non-any result whose body runs off its end: the annotation is the contract", () => {
     const { checker, file, f } = declarationOf("function f(v: any): number | undefined { if (v === 1) return 2; }");
     expect(
-      programDynamicContracts({ checker, policy: STANDALONE }, [file], new AllocSiteRegistry()).result(f),
+      programDynamicContracts({ checker, policy: STANDALONE }, [file], new AllocSiteRegistry(), [file], ENTRY).result(
+        f,
+      ),
     ).toBeUndefined();
     const bare = declarationOf("function f(v: any) { if (v === 1) return 2; }");
     expect(
@@ -275,6 +276,8 @@ describe("#7354 P — the parameter and result contracts", () => {
         { checker: bare.checker, policy: STANDALONE },
         [bare.file],
         new AllocSiteRegistry(),
+        [bare.file],
+        ENTRY,
       ).result(bare.f),
     ).toEqual({
       kind: "dynamic",

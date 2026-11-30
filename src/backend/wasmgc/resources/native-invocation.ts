@@ -6,9 +6,14 @@ import type {
   PhysicalModuleReservations,
   TagReservation,
   TagImportReservation,
+  TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import type { BuiltinCallerCallable } from "../../../ir/runtime/closure-invocation-callables.js";
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
-import { assertNativeInvocationRequirementsIssued } from "../../../ir/program/native-invocation-requirements.js";
+import {
+  assertNativeInvocationRequirementsIssued,
+  BUILTIN_CALLER_ARITY,
+} from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeObjectAccessRequirements } from "../../../ir/program/native-object-access-requirements.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import type { NativeVectorResourcePlan } from "../../../ir/program/native-vector-resources.js";
@@ -44,10 +49,25 @@ import {
 import { buildClosureUndefinedTest } from "../../../runtime/wasmgc/values/closure-receiver-bodies.js";
 import {
   buildNativeClosureMethodDefinition,
+  type ClosureInvocationFailure,
   type ClosureInvocationState,
   type NativeClosureMethodEntry,
 } from "../../../runtime/wasmgc/values/closure-method-body.js";
 import { buildNativeClosureVectorApplyDefinition } from "../../../runtime/wasmgc/values/closure-vector-apply-body.js";
+import {
+  buildArgumentListDefinition,
+  buildArgumentsDefinition,
+  buildBindDefinition,
+  buildBoundDefinition,
+  buildBuiltinArgumentCountDefinition,
+  buildBuiltinArgumentDefinition,
+  buildInstallBuiltinCallerDefinition,
+  createBoundFunctionType,
+} from "../../../runtime/wasmgc/values/builtin-caller-bodies.js";
+import {
+  buildArgumentsCountBody,
+  buildPublishArgcBody,
+} from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import type { ClosureInvocationLayout } from "../../../runtime/wasmgc/values/closure-invocation-types.js";
 import {
   requireNativeBooleanBoxReservations,
@@ -79,10 +99,26 @@ export interface NativeInvocationReservations {
   readonly undefinedValue: FunctionReservation;
   /** (#7354 C2) `js.closure.receiver`: the `__current_this` the dispatcher installed. */
   readonly receiver?: FunctionReservation;
+  /** (#7562) `js.closure.arguments-length` and `js.closure.publish-argc`: the count protocol outside the dispatcher. */
+  readonly argumentsLength?: FunctionReservation;
+  readonly publishArgc?: FunctionReservation;
   readonly isUndefined: FunctionReservation;
   readonly methods: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly applyVector?: FunctionReservation;
+  /** (#7557) The realm's built-in caller: its global and its install. */
+  readonly builtinCaller?: BuiltinCallerReservations;
+  /** (#7557, #7560) The caller route's callables the program calls, and the bound function's type where it has one. */
+  readonly callerCallables: readonly { readonly kind: BuiltinCallerCallable; readonly function: FunctionReservation }[];
+  readonly boundFunction?: TypeReservation;
 }
+export interface BuiltinCallerReservations {
+  readonly global: GlobalReservation;
+  readonly install: FunctionReservation;
+}
+/** (#7560) The caller callables whose bodies make or read a bound function, which needs its type. */
+const BOUND_FUNCTION_CALLABLES: readonly BuiltinCallerCallable[] = ["bind", "bound"];
+const usesBoundFunctions = (requirements: NativeInvocationRequirements): boolean =>
+  requirements.callerCallables.some((row) => BOUND_FUNCTION_CALLABLES.includes(row.kind));
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly dependencies: NativeInvocationDependencies;
@@ -153,11 +189,13 @@ function authenticate(
 
 /** Flattened coordinates come only from actual ledger tokens, never outer rec-group positions. */
 function invocationLayout(source: NativeSourceClosureTypes): ClosureInvocationLayout {
+  const { closures } = source;
+  if (!closures) return Object.freeze({ types: [] });
   const tokens = [
-    source.closures.root,
-    ...source.closures.signatures.map((row) => row.binding.type),
+    closures.root,
+    ...closures.signatures.map((row) => row.binding.type),
     ...source.shapes.map((row) => row.type),
-    ...source.closures.registrations.flatMap((row) => (row.kind === "type" || row.kind === "root" ? [row.type] : [])),
+    ...closures.registrations.flatMap((row) => (row.kind === "type" || row.kind === "root" ? [row.type] : [])),
   ];
   const types: { kind: string; superTypeIdx?: number }[] = [];
   for (const token of tokens) {
@@ -176,12 +214,12 @@ function invocationLayout(source: NativeSourceClosureTypes): ClosureInvocationLa
       seen.add(index);
       const row: { kind: string; superTypeIdx?: number } | undefined = types[index];
       if (!row) fail("closure ancestry lacks an issued type owner");
-      if (index === source.closures.root.typeIndex) break;
+      if (index === closures.root.typeIndex) break;
       index = row.superTypeIdx;
       if (index === undefined) fail("closure carrier is detached from its canonical root");
     }
   }
-  return Object.freeze({ rootTypeIdx: source.closures.root.typeIndex, types: Object.freeze(types) });
+  return Object.freeze({ rootTypeIdx: closures.root.typeIndex, types: Object.freeze(types) });
 }
 
 export function reserveNativeInvocationResources(
@@ -204,8 +242,13 @@ export function reserveNativeInvocationResources(
     ...(borrowedSubstrate.value === undefined ? substratePlan.reservationKeys : []),
     ...["this", "argc", "extras", "undefined", "is-undefined"].map(key),
     ...(requirements.receiver ? [key("receiver")] : []),
+    ...(requirements.argumentsLength ? [key("arguments-length")] : []),
+    ...(requirements.publishArgc ? [key("publish-argc")] : []),
     ...requirements.methodArities.map((arity) => key(`method:${arity}`)),
     ...(requirements.applyVector ? [key("apply-vector")] : []),
+    ...(requirements.builtinCaller ? ["builtin-caller", "install-builtin-caller"].map(key) : []),
+    ...requirements.callerCallables.map((row) => key(row.kind)),
+    ...(usesBoundFunctions(requirements) ? [key("bound-function")] : []),
   ]);
   const substrate =
     borrowedSubstrate.value ??
@@ -233,6 +276,15 @@ export function reserveNativeInvocationResources(
   const receiver = requirements.receiver
     ? tx.reserveFunction(key("receiver"), "__closure_receiver", { params: [], results: [{ kind: "externref" }] })
     : undefined;
+  const argumentsLength = requirements.argumentsLength
+    ? tx.reserveFunction(key("arguments-length"), "__closure_arguments_length", {
+        params: [],
+        results: [{ kind: "f64" }],
+      })
+    : undefined;
+  const publishArgc = requirements.publishArgc
+    ? tx.reserveFunction(key("publish-argc"), "__closure_publish_argc", { params: [{ kind: "i32" }], results: [] })
+    : undefined;
   const isUndefined = tx.reserveFunction(key("is-undefined"), "__closure_is_undefined", {
     params: [{ kind: "externref" }],
     results: [{ kind: "i32" }],
@@ -255,6 +307,27 @@ export function reserveNativeInvocationResources(
         results: [{ kind: "externref" }],
       })
     : undefined;
+  const callerCallables = Object.freeze(
+    requirements.callerCallables.map(({ kind, params, results }) =>
+      Object.freeze({
+        kind,
+        function: tx.reserveFunction(key(kind), `__builtin_${kind.replace("-", "_")}`, {
+          params: [...params],
+          results: [...results],
+        }),
+      }),
+    ),
+  );
+  const builtinCaller = reserveBuiltinCaller(tx, requirements, key);
+  const boundFunction = usesBoundFunctions(requirements)
+    ? tx.reserveType(
+        key("bound-function"),
+        createBoundFunctionType(
+          layout.rootTypeIdx ?? fail("bound function needs the source wrapper root"),
+          args.layout,
+        ),
+      )
+    : undefined;
   const pack = Object.freeze({
     requirements,
     arguments: args,
@@ -262,9 +335,14 @@ export function reserveNativeInvocationResources(
     globals,
     undefinedValue,
     ...(receiver ? { receiver } : {}),
+    ...(argumentsLength ? { argumentsLength } : {}),
+    ...(publishArgc ? { publishArgc } : {}),
     isUndefined,
     methods,
     ...(applyVector ? { applyVector } : {}),
+    ...(builtinCaller ? { builtinCaller } : {}),
+    callerCallables,
+    ...(boundFunction ? { boundFunction } : {}),
   });
   owners.set(pack, {
     tx,
@@ -280,12 +358,33 @@ export function reserveNativeInvocationResources(
         : []),
       undefinedValue,
       ...(receiver ? [receiver] : []),
+      ...(argumentsLength ? [argumentsLength] : []),
+      ...(publishArgc ? [publishArgc] : []),
       isUndefined,
       ...methods.map((row) => row.function),
       ...(applyVector ? [applyVector] : []),
+      ...(builtinCaller ? [builtinCaller.install] : []),
+      ...callerCallables.map((row) => row.function),
     ]),
   });
   return pack;
+}
+
+/** (#7557) The built-in caller's global and install, where module-init installs one. */
+function reserveBuiltinCaller(
+  tx: PhysicalModuleReservations,
+  requirements: NativeInvocationRequirements,
+  key: (role: string) => string,
+): BuiltinCallerReservations | undefined {
+  if (!requirements.builtinCaller) return undefined;
+  const externref = { kind: "externref" } as const;
+  return Object.freeze({
+    global: tx.reserveGlobal(key("builtin-caller"), "__builtin_caller", externref, true),
+    install: tx.reserveFunction(key("install-builtin-caller"), "__install_builtin_caller", {
+      params: [externref],
+      results: [],
+    }),
+  });
 }
 
 function requireOwner(tx: PhysicalModuleReservations, pack: NativeInvocationReservations): Owner {
@@ -349,6 +448,15 @@ export function nativeInvocationFunctions(
   pack: NativeInvocationReservations,
 ): readonly FunctionReservation[] {
   return requireOwner(tx, pack).functions;
+}
+
+/** Concrete types owned by invocation when no realm owns its substrate. */
+export function nativeInvocationTypes(
+  tx: PhysicalModuleReservations,
+  pack: NativeInvocationReservations,
+): readonly TypeReservation[] {
+  const { substrate } = requireOwner(tx, pack);
+  return nativeInvocationSubstrateReservationInventory(tx, substrate).types;
 }
 
 function entries(
@@ -445,17 +553,23 @@ export function fillNativeInvocationResources(
     receiverPolicy: "exact",
   };
   const literal = requireNativeStringLiteral(tx, strings, "Value is not callable");
-  const failure = {
+  const failure: ClosureInvocationFailure = {
     newTypeError: pack.errors.newTypeError.handle,
     exceptionTag,
     message:
       literal.kind === "global"
         ? { kind: "global" as const, index: tx.physicalIndex(literal.global) }
         : { kind: "callable" as const, handle: literal.function.handle },
-    ...(builtinMethods || pack.requirements.realmAccessors ? { builtinRootTypeIdx: owner.layout.rootTypeIdx } : {}),
+    ...(builtinMethods || pack.requirements.realmAccessors
+      ? { builtinRootTypeIdx: owner.layout.rootTypeIdx ?? fail("dispatch needs the source wrapper root") }
+      : {}),
+    ...(pack.builtinCaller ? { builtinCaller: builtinCallerArm(tx, pack, pack.builtinCaller) } : {}),
   };
   if (owner.borrowedSubstrate.value === undefined) fillNativeInvocationSubstrateResources(tx, owner.substrate);
   else requireCompletedNativeInvocationSubstrate(tx, owner.substrate, substrateDependencies(owner.dependencies));
+  if (pack.builtinCaller) fillBuiltinCaller(tx, pack.builtinCaller);
+  const caller = { pack, layout: owner.layout, rows, state, failure, boxNumber: values.functions.boxNumber.handle };
+  for (const row of pack.callerCallables) tx.fillFunction(row.function, callerCallableDefinition(row.kind, caller));
   tx.fillGlobal(pack.globals.currentThis, [{ op: "ref.null.extern" }]);
   tx.fillGlobal(pack.globals.argc, [{ op: "i32.const", value: -1 }]);
   tx.fillGlobal(pack.globals.extras, [{ op: "ref.null", typeIdx: pack.arguments.carrier.typeIndex }]);
@@ -465,6 +579,16 @@ export function fillNativeInvocationResources(
   });
   if (pack.receiver)
     tx.fillFunction(pack.receiver, { locals: [], body: [{ op: "global.get", index: state.currentThis }] });
+  // (#7562) Every entry into a reading function publishes its count first, so an unpublished one is the abort.
+  if (pack.argumentsLength)
+    tx.fillFunction(pack.argumentsLength, {
+      locals: [
+        { name: "__argc", type: { kind: "i32" } },
+        { name: "__extras", type: { kind: "ref_null", typeIdx: state.extrasVecTypeIdx } },
+      ],
+      body: buildArgumentsCountBody(state, { argc: 0, extras: 1 }, [{ op: "unreachable" }]),
+    });
+  if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });
   tx.fillFunction(pack.isUndefined, {
     locals: [],
     body: buildClosureUndefinedTest(0, values.types.anyValue.typeIndex),
@@ -476,6 +600,7 @@ export function fillNativeInvocationResources(
     tx.fillFunction(
       pack.applyVector,
       buildNativeClosureVectorApplyDefinition(owner.layout, rows, state, failure, {
+        kind: "typed",
         vectorTypeIdx: input.carrier.typeIndex,
         arrayTypeIdx: input.array.typeIndex,
       }),
@@ -483,6 +608,63 @@ export function fillNativeInvocationResources(
   }
   owner.callables = callables;
   owner.filled = true;
+}
+
+/** (#7557) The dispatcher's built-in arm: the caller's global, its arity's method, the argument vector's layout. */
+function builtinCallerArm(
+  tx: PhysicalModuleReservations,
+  pack: NativeInvocationReservations,
+  caller: BuiltinCallerReservations,
+) {
+  return {
+    global: tx.physicalIndex(caller.global),
+    // The requirements add the caller's arity to the methods wherever they install it.
+    method: pack.methods.find((row) => row.arity === BUILTIN_CALLER_ARITY)!.function.handle,
+    vector: pack.arguments.layout,
+  };
+}
+function fillBuiltinCaller(tx: PhysicalModuleReservations, caller: BuiltinCallerReservations): void {
+  tx.fillGlobal(caller.global, [{ op: "ref.null.extern" }]);
+  tx.fillFunction(caller.install, buildInstallBuiltinCallerDefinition(tx.physicalIndex(caller.global)));
+}
+
+/**
+ * (#7557, #7560) The body of the caller callable `kind`: the vector's reads and splice, the bound function's make and
+ * read, and the two that call back, written from the dispatcher's own entries, state and failure.
+ */
+function callerCallableDefinition(
+  kind: BuiltinCallerCallable,
+  c: {
+    readonly pack: NativeInvocationReservations;
+    readonly layout: ClosureInvocationLayout;
+    readonly rows: readonly NativeClosureMethodEntry[];
+    readonly state: ClosureInvocationState;
+    readonly failure: ClosureInvocationFailure;
+    readonly boxNumber: FunctionReservation["handle"];
+  },
+) {
+  const vector = c.pack.arguments.layout;
+  const bound = () => c.pack.boundFunction!.typeIndex;
+  switch (kind) {
+    case "argument":
+      return buildBuiltinArgumentDefinition(vector, c.state.undefinedGlobal);
+    case "argument-count":
+      return buildBuiltinArgumentCountDefinition(vector);
+    case "apply-arguments":
+      return buildNativeClosureVectorApplyDefinition(c.layout, c.rows, c.state, c.failure, {
+        kind: "arguments",
+        vector,
+      });
+    case "arguments":
+      return buildArgumentsDefinition(vector);
+    case "bind":
+      return buildBindDefinition(vector, bound());
+    case "bound":
+      return buildBoundDefinition(bound());
+    // The caller is installed wherever a unit builds a list: only its own body does.
+    case "argument-list":
+      return buildArgumentListDefinition(c.failure.builtinCaller!, c.boxNumber, c.state.undefinedGlobal);
+  }
 }
 
 export function requireCompletedNativeInvocation(

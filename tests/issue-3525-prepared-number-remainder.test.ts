@@ -9,7 +9,11 @@ import {
   emittedSupportFunctionReceipts,
   emittedProgramBindingIndex,
 } from "../src/ir/program-consumer.js";
-import { type PreparedIrProgram, type PreparedIrBackendOptions } from "../src/ir/program.js";
+import {
+  PreparedIrProgramInvariantError,
+  type PreparedIrProgram,
+  type PreparedIrBackendOptions,
+} from "../src/ir/program.js";
 import { buildNumberRemainderBody } from "../src/wasm/physical/number-remainder.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { emitBinary } from "../src/emit/binary.js";
@@ -74,7 +78,7 @@ function accepted(source: PreparedIrProgram, backend: (typeof BACKENDS)[number])
 function execute(source: PreparedIrProgram, backend: (typeof BACKENDS)[number]) {
   const token = accepted(source, backend);
   const plan = acceptedPhysicalSetupPlan(token);
-  expect(plan.numberRemainders.map((row) => row.symbol).sort()).toEqual(["__fmod", "__fmod_early_magnitude"]);
+  expect(plan.f64Leaves.map((row) => row.symbol).sort()).toEqual(["__fmod", "__fmod_early_magnitude"]);
   const emitted = emitAcceptedIrProgram(token);
   const receipts = emittedSupportFunctionReceipts(emitted);
   expect(receipts).toHaveLength(2);
@@ -82,10 +86,10 @@ function execute(source: PreparedIrProgram, backend: (typeof BACKENDS)[number]) 
   expect(emitted.emittedUnitIds).toEqual(token.runtime.prepared.functions.map((fn) => fn.unitId));
   expect(emitted.emittedUnitIds).toHaveLength(2);
   expect(emitted.module.functions).toHaveLength(4);
-  for (const row of plan.numberRemainders) {
-    const binding = emittedProgramBindingIndex(emitted, row.bindingId);
+  for (const row of plan.f64Leaves) {
+    const binding = emittedProgramBindingIndex(emitted, row.entry.id);
     expect(binding?.space).toBe("function");
-    expect(receipts).toContainEqual({ key: row.bindingId, index: binding?.index });
+    expect(receipts).toContainEqual({ key: row.entry.id, index: binding?.index });
     expect(emitted.module.functions[binding!.index]?.name).toBe(row.symbol);
   }
   const bytes = emitBinary(emitted.module);
@@ -114,7 +118,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
       });
       const token = accepted(source, backend);
       const plan = acceptedPhysicalSetupPlan(token);
-      expect(plan.numberRemainders).toHaveLength(1);
+      expect(plan.f64Leaves).toHaveLength(1);
       const emitted = emitAcceptedIrProgram(token);
       const support = emittedSupportFunctionReceipts(emitted);
       expect(emitted.emittedUnitIds).toHaveLength(2);
@@ -124,7 +128,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
       expect(userExport?.desc.kind).toBe("func");
       if (userExport?.desc.kind !== "func") throw new Error("real source export missing");
       expect(userExport.desc.index).not.toBe(support[0]!.index);
-      expect(emittedProgramBindingIndex(emitted, plan.numberRemainders[0]!.bindingId)).toEqual({
+      expect(emittedProgramBindingIndex(emitted, plan.f64Leaves[0]!.entry.id)).toEqual({
         space: "function",
         index: support[0]!.index,
       });
@@ -146,7 +150,7 @@ export function combine(left: number, right: number): number { return __fmod(lef
       const source = program();
       execute(source, backend);
       const token = accepted(source, backend);
-      const key = acceptedPhysicalSetupPlan(token).numberRemainders[0]!.bindingId;
+      const key = acceptedPhysicalSetupPlan(token).f64Leaves[0]!.entry.id;
       const original = PhysicalModuleReservations.prototype.fillFunction;
       let suppressed = 0;
       const fill = vi.spyOn(PhysicalModuleReservations.prototype, "fillFunction").mockImplementation(function (
@@ -237,27 +241,27 @@ export function combine(left: number, right: number): number { return __fmod(lef
     };
     const emit = vi.spyOn(consumer, "emitAcceptedIrProgram");
     // #7380: stage 2 checks a program once, where it is produced; acceptance no longer re-runs it. Each forgery is
-    // rejected by stage 2 with its own invariant. Acceptance alone throws the remainder join's invariant for four of
-    // them, but REFUSES the missing ABI entry by name as an ordinary gap: that forgery is the one only stage 2 sees
+    // rejected by stage 2 with its own invariant. Acceptance alone throws an invariant error for four of them, but
+    // REFUSES the missing ABI entry by name as an ordinary gap: that forgery is the one only stage 2 sees
     // as a compiler bug.
-    const join = /number remainder has a contradictory ABI\/provider resource join/;
-    for (const [mutant, stage2, accepted] of [
-      [missing, /runtime ABI declaration population differs from final semantic demand/, undefined],
-      [foreign, /runtime ABI lacks one exact declaration for intrinsic\|\d+:__fmod_early_magnitude/, join],
+    for (const [mutant, stage2, throws] of [
+      [missing, /runtime ABI declaration population differs from final semantic demand/, false],
+      [foreign, /runtime ABI lacks one exact declaration for intrinsic\|\d+:__fmod_early_magnitude/, true],
       [
         signature,
         /runtime ABI intrinsic\|\d+:__fmod contradicts its canonical declaration at \$root\.contract\.params/,
-        join,
+        true,
       ],
       [
         provider,
         /contradicts complete semantic\/provider data at \$root\.manifest\.providers\.0\.implementation/,
-        join,
+        true,
       ],
-      [missingProvider, /contradicts complete semantic\/provider data at \$root\.manifest\.providers \(field/, join],
+      [missingProvider, /contradicts complete semantic\/provider data at \$root\.manifest\.providers \(field/, true],
     ] as const) {
       expect(() => assertPreparedIrProgram(mutant)).toThrow(stage2);
-      if (accepted) expect(() => acceptPreparedIrProgram(mutant, options("wasmgc"))).toThrow(accepted);
+      if (throws)
+        expect(() => acceptPreparedIrProgram(mutant, options("wasmgc"))).toThrow(PreparedIrProgramInvariantError);
       else
         expect(acceptPreparedIrProgram(mutant, options("wasmgc"))).toMatchObject({
           kind: "unsupported",

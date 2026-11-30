@@ -176,7 +176,7 @@ export function nativeSourceClosureValueType(
     fail("logical signature has no selected wrapper owner");
   return logical.kind === "callable"
     ? { kind: "externref" }
-    : { kind: "ref", typeIdx: pack.types.closures.root.typeIndex };
+    : { kind: "ref", typeIdx: pack.types.closures?.root.typeIndex ?? fail("missing source wrapper root") };
 }
 
 export function nativeSourceClosureResolver(
@@ -190,7 +190,7 @@ export function nativeSourceClosureResolver(
     resolveClosure: (signature) => resolveNativeSourceClosure(tx, pack.types, signature),
     resolveClosureRoot: () => {
       requireOwner(tx, pack);
-      return pack.types.closures.root.typeIndex;
+      return pack.types.closures?.root.typeIndex ?? null;
     },
     resolveClosureSubtype: (signature, captures, hostOneShot, domAuthority, liftedHandle) => {
       requireOwner(tx, pack);

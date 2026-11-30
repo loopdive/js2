@@ -2,9 +2,37 @@
 
 import type { CodegenContext } from "../codegen/context/types.js";
 import { definedFuncAt } from "../codegen/func-space.js";
-import { emitInlineMathFunctions } from "../codegen/math-helpers.js";
+import { emitInlineMathFunctions, lowerMathLibraryFunction } from "../codegen/math-helpers.js";
+import type { F64LeafCallable } from "./f64-leaf-callables.js";
 import type { PreparedIrRuntimeManifest } from "./intrinsic-support.js";
+import type { IrLowerResolver } from "./lower.js";
 import { IrInvariantError } from "./outcomes.js";
+
+/**
+ * The body of a pure f64 leaf in a module that reserved its callees: `calleeHandle` answers the function of a
+ * callee by name. A leaf reaches nothing else, so every other reference is an invariant failure.
+ */
+export function f64LeafBody(
+  { ref, body }: F64LeafCallable,
+  calleeHandle: (name: string) => number,
+  internFuncType: IrLowerResolver["internFuncType"],
+): ReturnType<typeof lowerMathLibraryFunction> {
+  if (typeof body === "function") return body();
+  if (!("source" in body)) return body.build();
+  const foreign = (what: string) => (): never => {
+    throw new IrInvariantError(
+      "selection-preparation-mismatch",
+      "resolve",
+      `f64 leaf ${ref.name} references a ${what}`,
+    );
+  };
+  return lowerMathLibraryFunction(body, {
+    resolveFunc: (ref) => calleeHandle(ref.name),
+    resolveGlobal: foreign("global"),
+    resolveType: foreign("type"),
+    internFuncType,
+  });
+}
 
 /** Resolve an exact already-materialized self-host Math provider definition. */
 export function preparedMathProviderIndex(ctx: CodegenContext, symbol: string): number | undefined {

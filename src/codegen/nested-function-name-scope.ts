@@ -96,7 +96,7 @@
 // property of a marker-based stack — partial adoption is sound.
 import { ts } from "../ts-api.js"; // value import: the scope walk needs the `is*` predicates
 import type { CodegenContext } from "./context/types.js";
-import { EVAL_SOURCE_FILENAME } from "./expressions/eval-source.js";
+import { EVAL_SOURCE_FILENAME } from "../frontend/eval/script.js";
 
 /**
  * One shadowed bare-name registration, captured across every side table that
@@ -297,7 +297,7 @@ function isTopOfFrameDeclaration(decl: ts.FunctionDeclaration): boolean {
  *
  * Both sides block-level ⇒ DECLINE, and that is the other regression:
  * `block-decl-nested-blocks-with-fun-decl.js` has no top-of-frame declaration
- * at all, so §B.3.3's own applicability machinery (`annexb-cancel.ts`) owns the
+ * at all, so §B.3.3's own applicability machinery (`src/shared/annexb-block-functions.ts`) owns the
  * answer and this gate must not interfere. Note that test is the
  * Annex-B-INAPPLICABLE variant; for *applicable* sibling blocks B.3.3 rebinds
  * at each declaration's evaluation, so last-executed-wins is equally correct

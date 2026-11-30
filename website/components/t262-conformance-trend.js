@@ -29,6 +29,10 @@
  * recorded before the history carried that field have no value, so the line
  * starts at its first measured run instead of ramping up from zero.
  *
+ * The other compiler path (#7656) is a thin long-dashed line: the standalone
+ * history of the path the page's detailed views are NOT showing (legacy under
+ * the IR view, IR under the legacy view), from that path's own history file.
+ *
  * Requires <trend-chart> (components/trend-chart.js) to be loaded; the data is
  * applied via customElements.whenDefined so load order does not matter.
  */
@@ -49,6 +53,10 @@ const LANE_LABEL = {
   standalone: "Standalone pass rate",
   irOnly: "Standalone IR-only (no legacy fallback)",
 };
+
+// The compiler path the page's detailed views do NOT show (#7656): its own
+// runs, at their own dates, drawn beside the selected path's.
+const PATH_NAME = { true: "IR path", false: "Legacy path" };
 
 // The JS-host test262 lane's last measurement day. Its frozen snapshot is
 // still published (scripts/preserve-frozen-host-baseline.mjs), but no run
@@ -73,14 +81,18 @@ const formatHistoryLabel = (date) =>
   `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 const runsCache = new Map();
-const fetchRuns = (url) => {
-  if (!runsCache.has(url)) {
+// `ir` names the compiler path whose history is read. The default is the path
+// this document was loaded for, not the URL's: a lane switch rewrites the URL
+// without reloading, and the drawn line must not change path under its label.
+export const t262FetchRuns = (url, ir = globalThis.t262ViewState?.documentIr) => {
+  const key = `${ir}:${url}`;
+  if (!runsCache.has(key)) {
     runsCache.set(
-      url,
+      key,
       (async () => {
         try {
           let data;
-          if (globalThis.t262ViewState) data = await globalThis.t262ViewState.fetchData(url, "runs");
+          if (globalThis.t262ViewState) data = await globalThis.t262ViewState.fetchData(url, "runs", ir);
           else {
             const response = await fetch(url);
             if (!response.ok) return null;
@@ -93,8 +105,48 @@ const fetchRuns = (url) => {
       })(),
     );
   }
-  return runsCache.get(url);
+  return runsCache.get(key);
 };
+
+/**
+ * The point extractor for one lane's editions index at an edition scope. An
+ * edition scope is CUMULATIVE (#3458): the selected edition plus every earlier
+ * one, matching the js-host <t262-edition-bars> accumulation and the landing
+ * page's standalone summary. Proposals / Unclassified buckets carry no rank and
+ * never contribute.
+ *
+ * An edition-only entry (#7616, `scope: "edition"`: the merge queue measures
+ * the current edition alone) holds that one edition, so it is a point only
+ * where that edition is the whole cumulative sum: at its own scope, when no
+ * full entry of the lane has an earlier edition.
+ */
+export function t262EditionScopeExtract(scope, runs) {
+  const rankOf = (label) => T262_EDITION_SCOPE_RANK.get(t262NormalizeEditionLabel(label));
+  const selectedRank = rankOf(scope);
+  const through = (run, maxRank) => {
+    let pass = 0;
+    let total = 0;
+    for (const entry of run.editions) {
+      const raw = String(entry?.edition || "");
+      if (!t262IsEditionScope(raw)) continue;
+      const rank = rankOf(raw);
+      if (typeof rank !== "number" || rank > maxRank) continue;
+      pass += Number(entry.pass || 0);
+      total += Number(entry.total || 0);
+    }
+    return { pass, total };
+  };
+  const editionAlone = (runs ?? []).every(
+    (run) => run?.scope === "edition" || !Array.isArray(run?.editions) || through(run, selectedRank - 1).total === 0,
+  );
+  return (run) => {
+    if (typeof selectedRank !== "number" || !Array.isArray(run?.editions)) return null;
+    if (run.scope === "edition" && !(editionAlone && rankOf(run.edition) === selectedRank)) return null;
+    const { pass, total } = through(run, selectedRank);
+    if (total <= 0) return null;
+    return { pass, total, timestampRaw: run.timestamp };
+  };
+}
 
 /**
  * Turn a runs[] history array into chart points. `extract(run)` returns
@@ -307,6 +359,11 @@ class T262ConformanceTrend extends HTMLElement {
           border-top-style: dotted;
           border-top-color: rgba(255, 255, 255, 0.75);
         }
+        .item[data-lane="otherPath"] .swatch {
+          border-top-width: 1.5px;
+          border-top-style: dashed;
+          border-top-color: rgba(255, 255, 255, 0.65);
+        }
         .item[data-lane="standalone"] { color: var(--t262-trend-text, #fff); }
         .item[data-lane="host"] { opacity: 0.7; }
         .item[data-available="false"] { opacity: 0.4; }
@@ -325,6 +382,9 @@ class T262ConformanceTrend extends HTMLElement {
           <span class="swatch"></span><span class="label"></span><span class="note"></span>
         </span>
         <span class="item" data-lane="irOnly" data-available="true">
+          <span class="swatch"></span><span class="label"></span><span class="note"></span>
+        </span>
+        <span class="item" data-lane="otherPath" data-available="true">
           <span class="swatch"></span><span class="label"></span><span class="note"></span>
         </span>
         <span class="item" data-lane="host" data-available="true">
@@ -353,42 +413,30 @@ class T262ConformanceTrend extends HTMLElement {
     const isOverallScope = !scope || scope === "overall" || scope === "overall+proposal";
     const files = isOverallScope ? LANE_FILES.overall : LANE_FILES.edition;
 
-    const [hostRuns, standaloneRuns] = await Promise.all([
-      fetchRuns(`${base}/${files.host}`),
-      fetchRuns(`${base}/${files.standalone}`),
+    const selectedIr = globalThis.t262ViewState?.documentIr;
+    const [hostRuns, standaloneRuns, otherPathRuns] = await Promise.all([
+      t262FetchRuns(`${base}/${files.host}`),
+      t262FetchRuns(`${base}/${files.standalone}`),
+      selectedIr === undefined ? null : t262FetchRuns(`${base}/${files.standalone}`, !selectedIr),
     ]);
     if (token !== this._renderToken) return;
 
-    // An edition scope is CUMULATIVE (#3458): the selected edition plus every
-    // earlier one, matching the js-host <t262-edition-bars> accumulation and
-    // the landing page's standalone summary. Proposals / Unclassified buckets
-    // carry no rank and never contribute.
-    const selectedRank = T262_EDITION_SCOPE_RANK.get(t262NormalizeEditionLabel(scope));
-    const extract = isOverallScope
-      ? // An IR history row is its report's metadata, so its counts sit under `summary`.
-        (run) => ({
-          pass: run?.pass ?? run?.summary?.pass,
-          total: run?.total ?? run?.summary?.total,
-          timestampRaw: run?.timestamp,
-        })
-      : (run) => {
-          if (typeof selectedRank !== "number" || !Array.isArray(run?.editions)) return null;
-          let pass = 0;
-          let total = 0;
-          for (const entry of run.editions) {
-            const raw = String(entry?.edition || "");
-            if (!t262IsEditionScope(raw)) continue;
-            const rank = T262_EDITION_SCOPE_RANK.get(t262NormalizeEditionLabel(raw));
-            if (typeof rank !== "number" || rank > selectedRank) continue;
-            pass += Number(entry.pass || 0);
-            total += Number(entry.total || 0);
-          }
-          if (total <= 0) return null;
-          return { pass, total, timestampRaw: run.timestamp };
-        };
+    const extract = (runs) =>
+      isOverallScope
+        ? // An IR history row is its report's metadata, so its counts sit under `summary`.
+          (run) => ({
+            pass: run?.pass ?? run?.summary?.pass,
+            total: run?.total ?? run?.summary?.total,
+            timestampRaw: run?.timestamp,
+          })
+        : t262EditionScopeExtract(scope, runs);
 
-    const hostPoints = t262ClipLaneAt(t262BuildHistoryPoints(hostRuns, extract), T262_HOST_LANE_RETIRED_AT);
-    const standalonePoints = t262BuildHistoryPoints(standaloneRuns, extract);
+    const hostPoints = t262ClipLaneAt(t262BuildHistoryPoints(hostRuns, extract(hostRuns)), T262_HOST_LANE_RETIRED_AT);
+    const standalonePoints = t262BuildHistoryPoints(standaloneRuns, extract(standaloneRuns));
+    // Like IR-only, the other path starts at its first measured run.
+    const otherPathPoints = t262BuildHistoryPoints(otherPathRuns, extract(otherPathRuns), {
+      anchorAtProjectStart: false,
+    });
     // Only the overall standalone history records `ir_only_pass`.
     const irOnlyPoints = isOverallScope
       ? t262BuildHistoryPoints(
@@ -401,15 +449,28 @@ class T262ConformanceTrend extends HTMLElement {
         )
       : null;
     const points = t262MergeConformanceLanes(
-      { standaloneRate: standalonePoints, irOnlyRate: irOnlyPoints, hostRate: hostPoints },
+      {
+        standaloneRate: standalonePoints,
+        irOnlyRate: irOnlyPoints,
+        otherPathRate: otherPathPoints,
+        hostRate: hostPoints,
+      },
       { endsAt: { hostRate: T262_HOST_LANE_RETIRED_AT } },
     );
 
-    const lanePoints = { host: hostPoints, standalone: standalonePoints, irOnly: irOnlyPoints };
+    const lanePoints = {
+      host: hostPoints,
+      standalone: standalonePoints,
+      irOnly: irOnlyPoints,
+      otherPath: otherPathPoints,
+    };
     for (const item of this.shadowRoot.querySelectorAll(".item")) {
       const lane = item.dataset.lane;
       const available = !!lanePoints[lane];
-      item.hidden = lane === "irOnly" && !isOverallScope;
+      if (selectedIr !== undefined && lane === "standalone")
+        item.querySelector(".label").textContent = `${LANE_LABEL.standalone} · ${PATH_NAME[selectedIr]}`;
+      if (lane === "otherPath") item.querySelector(".label").textContent = `${PATH_NAME[!selectedIr]} (its own runs)`;
+      item.hidden = (lane === "irOnly" && !isOverallScope) || (lane === "otherPath" && selectedIr === undefined);
       item.dataset.available = String(available);
       item.querySelector(".note").textContent = available ? "" : "(no history yet)";
     }
@@ -434,6 +495,7 @@ class T262ConformanceTrend extends HTMLElement {
     const series = [
       { key: "standaloneRate", color: "#ffffff", fill: true },
       { key: "irOnlyRate", color: "#ffffff", lineWidth: 2, lineOpacity: 0.9, dasharray: "2 3" },
+      { key: "otherPathRate", color: "#ffffff", lineWidth: 1.5, lineOpacity: 0.65, dasharray: "8 4" },
       { key: "hostRate", color: "#ffffff", lineWidth: 1, lineOpacity: 0.32, dasharray: "3 3", background: true },
     ];
     this._chart.setAttribute("labels-key", "label");
