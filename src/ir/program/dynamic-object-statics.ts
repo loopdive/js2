@@ -16,13 +16,7 @@ import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js"
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
-import {
-  MEMBER_ACCESS_ARM,
-  article,
-  holdsFamily,
-  type CarrierKind,
-  type LegalizationProgram,
-} from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 
 const HELPER_PREFIX = "__ir_object_static:";
 /** The front end's helper symbol for `Object.<name>`. */
@@ -56,15 +50,9 @@ export function hasConstantObjectStaticKey(
   return key !== undefined && constantArgumentOf(definitions, key) !== undefined;
 }
 
-/**
- * ToPropertyKey of `value`, the program's ToString, into `text`; (#7561) where the program can hold a wrapper,
- * (#7352) an array prototype or (#7574) the root, a constant string key is that constant, so the realm's use names the one member it
- * reaches (`pinnedMembers`).
- */
+/** ToPropertyKey of `value`; keep literal strings visible to the realm's own-property requirement analysis. */
 export function toPropertyKey(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, text: IrValueId): IrInstr[] {
-  const pins =
-    b.program.objects.wrappers.size > 0 || holdsFamily(b.program, "array") || holdsFamily(b.program, "object");
-  const known = pins ? constantArgumentOf(b.definitions, value) : undefined;
+  const known = constantArgumentOf(b.definitions, value);
   return known === undefined ? b.stringOf(instr, value, text) : [b.text(known, text)];
 }
 
