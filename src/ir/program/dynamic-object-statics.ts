@@ -95,19 +95,22 @@ function objectStatic(
   const undefinedValue = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
   const throwing = (message: string, r: IrValueId) =>
     typeErrorThen({ ...b, carrier: CARRIER }, message, undefinedValue(r));
-  /**
-   * A chain over the kinds `value` may hold: `object` answers a served object ((#7354 G1) an error is one), and
-   * `other` answers each remaining kind (a primitive, `undefined`, `null`).
-   */
-  const byKind = (value: IrValueId, object: Arm, other: (kind: CarrierKind, r: IrValueId) => IrInstr[], r: IrValueId) =>
-    b.kindChain(
-      instr,
-      value,
-      r,
-      (kind, s) => (served(kind) ? object(s) : other(kind, s)),
-      b.kinds.kindsOf(value),
-      CARRIER,
-    );
+  /** The kernel uses one operation for objects and functions; emit that arm once. */
+  const byKind = (
+    value: IrValueId,
+    object: Arm,
+    other: (kind: CarrierKind, r: IrValueId) => IrInstr[],
+    r: IrValueId,
+  ) => {
+    const kinds = b.kinds.kindsOf(value);
+    const objects = kinds.filter(served);
+    const others = kinds.filter((kind) => !served(kind));
+    if (others.length === 0) return object(r);
+    const primitive: Arm = (s) => b.kindChain(instr, value, s, other, others, CARRIER);
+    if (objects.length === 0) return primitive(r);
+    const isObject = b.fresh();
+    return [...b.anyKind(instr, objects, value, isObject), b.branch(isObject, object, primitive, r, CARRIER)];
+  };
   /** ToPropertyKey of `value`, then `then` with the key's carrier. */
   const withKey = (value: IrValueId, then: (key: IrValueId) => IrInstr[]): IrInstr[] => {
     const [text, key] = [b.fresh(), b.fresh()];
