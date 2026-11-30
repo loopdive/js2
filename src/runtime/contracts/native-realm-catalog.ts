@@ -226,7 +226,7 @@ export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as cons
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
-export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf"] as const;
+export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf", "charCodeAt"] as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
