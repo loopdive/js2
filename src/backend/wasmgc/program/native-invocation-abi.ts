@@ -151,11 +151,17 @@ export function nativeCallAbiBindings(
 ): readonly NativeCallAbiBinding[] {
   const anchor = preparedIrRuntimeAbiAnchor(demands.program.inventory);
   const bindings = new Map<string, NativeCallAbiBinding>();
+  const ownerTypes = new Map<IrUnitId, ReturnType<typeof nativeAsyncCallableValueTypes>>();
   for (const use of uses) {
     const call = demands.occurrences[use.occurrence]!.instruction;
     if (call.kind !== "call") throw new Error(`${label}: lost selected call`);
-    const fn = demands.projection.prepared.functions.find((row) => row.unitId === use.ownerUnitId)!;
-    const types = nativeAsyncCallableValueTypes(fn);
+    let types = ownerTypes.get(use.ownerUnitId);
+    if (!types) {
+      const fn = demands.projection.prepared.functions.find((row) => row.unitId === use.ownerUnitId);
+      if (!fn) throw new Error(`${label}: selected call has no physical owner`);
+      types = nativeAsyncCallableValueTypes(fn);
+      ownerTypes.set(use.ownerUnitId, types);
+    }
     const signature = preparedIrCallableSignature(
       call.args.map((id) => types.get(id)!),
       call.resultType ? [call.resultType] : [],

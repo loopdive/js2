@@ -1,10 +1,11 @@
 ---
 id: 7522
 title: "IR post-mono verify: `sum$vec:v:f64?` clone writes slot 0 but has 0 slots (lodash-compile sum/mean)"
-status: ready
+status: done
 sprint: current
 created: 2026-11-26
-updated: 2026-11-26
+updated: 2026-11-30
+completed: 2026-11-30
 priority: high
 horizon: s
 feasibility: medium

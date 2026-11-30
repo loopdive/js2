@@ -43,7 +43,7 @@ import {
   reserveNativeRealmKernel,
   nativeRealmReservationInventory,
   fillNativeRealmResources,
-  requireCompletedNativeRealmSlots,
+  requireCompletedNativeRuntimeSlots,
   type EmittedNativeRealmSlots,
 } from "../backend/wasmgc/program/native-realm.js";
 import type { NativeSourceObjectFunction } from "../backend/wasmgc/resources/native-source-objects.js";
@@ -51,7 +51,6 @@ import {
   reserveNativeInvocationResources,
   nativeInvocationFunctions,
   fillNativeInvocationResources,
-  requireCompletedNativeInvocation,
 } from "../backend/wasmgc/resources/native-invocation.js";
 import { nativeSourceClosureCallableBindings } from "./program-native-invocation.js";
 import {
@@ -1459,8 +1458,7 @@ function materializePhysicalProgram(
   if (nativePack) publishNativeStringValueOutput(reservations, nativePack);
   reservations.seal();
   if (sourceClosures) requireCompletedNativeSourceClosures(reservations, sourceClosures);
-  if (invocationPack) requireCompletedNativeInvocation(reservations, invocationPack);
-  const realmSlots = realm ? requireCompletedNativeRealmSlots(reservations, realm, invocationPack) : undefined;
+  const realmSlots = requireCompletedNativeRuntimeSlots(reservations, realm, invocationPack);
   if (nativePack) requireCompletedNativeStringValues(reservations, nativePack);
   else if (strings) requireCompletedNativeStringLiterals(reservations, strings);
   if (formatterPack) requireCompletedNativeNumberFormat(reservations, formatterPack);
