@@ -108,7 +108,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "date")
       ? BUILTIN_RUNG_NAMES.dateTime.map((name) =>
-          identityRung(realmMethodId("Date.prototype", name), dateTimeMethod, { name }),
+          identityRung(realmMethodId("Date.prototype", name), (b, call, r) => dateTimeMethod(b, call, name, r), {
+            name,
+          }),
         )
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>

@@ -108,6 +108,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date%",
       "%Date.prototype.getTime%",
       "%Date.prototype.valueOf%",
+      "%Date.prototype.setTime%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

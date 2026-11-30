@@ -141,6 +141,32 @@ describe("issue #1343 Slice 4 — TimeClip on Date construction", () => {
 });
 
 describe("Prepared Date time values", () => {
+  it("uses the same slot and clipping for direct and borrowed setTime calls", async () => {
+    await agreesWithNode(
+      `
+      var d = new Date(Infinity);
+      var set = Date.prototype.setTime;
+      var calls = 0;
+      var value = { valueOf: function () { calls++; return "-0.25"; } };
+      var rejected = false;
+      try { set.call({}, value); } catch (error) { rejected = error instanceof TypeError; }
+      var zero = set.call(d, value);
+      var saved = d.getTime();
+      var failed = false;
+      try {
+        d.setTime({ valueOf: function () { throw new TypeError("conversion"); } });
+      } catch (error) { failed = error instanceof TypeError; }
+      var retained = d.valueOf();
+      var invalid = d.setTime();
+      var stored = d.getTime();
+      var out = rejected + ":" + calls + ":" + (1 / zero) + ":" + (1 / saved)
+        + ":" + failed + ":" + retained + ":" + (invalid !== invalid) + ":" + (stored !== stored);
+    `,
+      false,
+      runnerOptions(),
+    );
+  }, 240_000);
+
   it("keeps the Date slot private and reads it without coercing a copied Date", async () => {
     await agreesWithNode(
       `

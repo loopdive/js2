@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { REALM_BRAND } from "./builtin-prototype-keys.js";
+import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -10,7 +10,7 @@ import { CARRIER } from "./dynamic-value-types.js";
 
 /** Date construction with one already evaluated argument. Copy Date slots without invoking user methods. */
 export function dynamicDateConstruction(
-  b: ObjectStaticBuilders & { toNumber(instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] },
+  b: ObjectStaticBuilders,
   instr: RealmConstruction,
   args: readonly IrValueId[],
 ): IrInstr[] {
@@ -46,31 +46,42 @@ export function dynamicDateConstruction(
   );
 }
 
-/** Date.prototype.getTime and valueOf both execute ThisTimeValue. */
-export function dateTimeMethod(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { instr, receiver, detached } = call;
+/** Validate ThisTimeValue before reading the slot or coercing the setter argument. */
+export function dateTimeMethod(
+  b: ObjectStaticBuilders,
+  { instr, receiver, args, detached }: BuiltinCall,
+  name: (typeof BUILTIN_RUNG_NAMES.dateTime)[number],
+  result: IrValueId,
+): IrInstr[] {
   const wrongReceiver = (r: IrValueId) =>
     typeErrorThen(
       { ...b, carrier: CARRIER },
       "this is not a Date object",
       b.intrinsic(instr, "js.value.undefined", [], r),
     );
+  const access = (r: IrValueId): IrInstr[] => {
+    const time = b.fresh();
+    if (name !== "setTime")
+      return [realmCall("js.object.date-time", [receiver], time), b.intrinsic(instr, "js.number.box", [time], r)];
+    const argument = args[0] ?? b.fresh();
+    const number = b.fresh();
+    return [
+      ...(args[0] === undefined ? [b.intrinsic(instr, "js.value.undefined", [], argument)] : []),
+      ...b.toNumber(instr, argument, number),
+      realmCall("js.object.set-date-time", [receiver, number], time),
+      b.intrinsic(instr, "js.number.box", [time], r),
+    ];
+  };
   return b.kindChain(
     instr,
     receiver,
     result,
     (kind, r) => {
       if (!isOrdinaryObject(kind)) return wrongReceiver(r);
-      const [date, time] = [b.fresh(), b.fresh()];
+      const date = b.fresh();
       return [
         ...b.selectorCall("js.object.has-brand", [receiver], REALM_BRAND.date, date),
-        b.branch(
-          date,
-          (s) => [realmCall("js.object.date-time", [receiver], time), b.intrinsic(instr, "js.number.box", [time], s)],
-          wrongReceiver,
-          r,
-          CARRIER,
-        ),
+        b.branch(date, access, wrongReceiver, r, CARRIER),
       ];
     },
     receiverKinds(b, receiver, detached),
