@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 
-/** ToString for exactly the unsigned integer domain used by virtual String keys. */
+/** ToString for unsigned integer property indices. */
 export function buildStringIndexKeyDefinition(
   flatType: number,
   dataType: number,

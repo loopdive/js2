@@ -150,13 +150,11 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "defineProperties",
   "defineProperty",
   "getOwnPropertyDescriptor",
+  "getOwnPropertyNames",
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
-/**
- * (#7580) The `Object` statics a realm holds as function values, each where the program reads it: the native ones and
- * `getOwnPropertyNames`, whose call is the run-time abort until it is native (#7574 slice 3).
- */
-export const HELD_OBJECT_STATICS: readonly string[] = Object.freeze([...NATIVE_OBJECT_STATICS, "getOwnPropertyNames"]);
+/** (#7580) The native `Object` statics a realm can hold as function values. */
+export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
 /**
  * (#7354 P1) The Object.prototype methods the realm populates: each is a built-in function object on the realm's
  * Object.prototype, and the Prepared path writes its algorithm where a call reads it (`dynamic-prototype-methods.ts`).
