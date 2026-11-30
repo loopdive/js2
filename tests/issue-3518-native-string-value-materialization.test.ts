@@ -75,7 +75,7 @@ function literalArgs(s: ReturnType<typeof setup>) {
 }
 describe("real producer joins, not program-consumer acceptance", () => {
   it.each(["global-header", "function-type", "interned-signature"] as const)(
-    "reauthenticates actual pre-freeze module contents after %s mutation",
+    "rejects a %s mutation when freezing actual reservations",
     (mutation) => {
       const s = setup();
       const rows = nativeStringValueReservationInventory(s.tx, s.pack);
@@ -96,7 +96,7 @@ describe("real producer joins, not program-consumer acceptance", () => {
         if (definition.kind !== "func") throw new Error("expected actual scanner signature");
         definition.results[0] = { kind: "i32" };
       }
-      expect(() => nativeStringValueReservationInventory(s.tx, s.pack)).toThrow(/altered/);
+      expect(() => s.tx.freezeReservations()).toThrow(/altered/);
     },
   );
   for (const utf8 of [false, true])
@@ -154,7 +154,7 @@ describe("real producer joins, not program-consumer acceptance", () => {
     const internal = rows.find((row) => row.space === "global")!;
     if (internal.space !== "global") throw new Error("expected global");
     internal.reservation.object.init = [];
-    expect(() => requireCompletedNativeStringValues(s.tx, s.pack)).toThrow(/altered/);
+    expect(() => s.tx.seal()).toThrow(/altered/);
   });
   it("rejects copied/foreign packs after a genuine fill", () => {
     const s = setup("hello", false);

@@ -664,7 +664,9 @@ describe("positive-first ABI and selected-provider countermodels", () => {
         } else throw new Error("expected independent declaration mutation target");
       }
       expect(declarations).not.toStrictEqual(input.plan.declarations);
-      expect(() => planned(program, false, { ...input, plan: { ...input.plan, declarations } })).toThrow(/changed/);
+      expect(() => planned(program, false, { ...input, plan: { ...input.plan, declarations } })).toThrow(
+        /plan was not issued for these demands/,
+      );
     },
   );
 
