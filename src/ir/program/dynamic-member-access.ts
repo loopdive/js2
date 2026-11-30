@@ -46,7 +46,7 @@ import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 
 /** The legalization builders a member access is written with. */
-export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "selectorCall"> {
+export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall"> {
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -601,16 +601,29 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       };
       return [realmCall("js.object.has", [recv, key], found), b.branch(found, readOrWrite, absent, s, resultType)];
     };
-    const byKind = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
-      const [narrowed, key] = keyAs(kind);
-      if (kind === "string") return [narrowed, ...named(key, s)];
-      const [text, converted] = [b.fresh(), b.fresh()];
-      const conversion = [narrowed, ...b.stringOf(instr, key, text), carried(text, converted)];
-      // An object's string may be any name; a primitive's never names a member.
-      const objectKey = MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function";
-      return [...conversion, ...(objectKey ? named(converted, s) : access(converted, s))];
-    };
-    return b.kindChain(instr, site.key, r, byKind, b.kindsOf(site.key), resultType);
+    const kinds = b.kindsOf(site.key);
+    if (kinds.length === 1 && kinds[0] === "string") return named(site.key, r);
+
+    // Strings and object coercions can produce any name. Other primitives use the direct access path.
+    const namedKinds = kinds.filter(
+      (kind) => kind === "string" || MEMBER_ACCESS_ARM[kind] === "object" || MEMBER_ACCESS_ARM[kind] === "function",
+    );
+    const [text, key] = [b.fresh(), b.fresh()];
+    const conversion = [...b.stringOf(instr, site.key, text), carried(text, key)];
+    if (namedKinds.length === kinds.length) return [...conversion, ...named(key, r)];
+    if (namedKinds.length === 0) return [...conversion, ...access(key, r)];
+    const lookup = b.fresh();
+    return [
+      ...conversion,
+      ...b.anyKind(instr, namedKinds, site.key, lookup),
+      b.branch(
+        lookup,
+        (out) => named(key, out),
+        (out) => access(key, out),
+        r,
+        resultType,
+      ),
+    ];
   };
   const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
   return {

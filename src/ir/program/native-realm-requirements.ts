@@ -223,7 +223,7 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
 }));
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
-  creates: (use) => use.feature === "js.object.create-array",
+  creates: (use) => use.feature === "js.object.create-array" || use.feature === "js.object.own-names",
   always: [],
 };
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
@@ -287,7 +287,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
-    contracts: new Set(["js.object.create-array"]),
+    contracts: new Set(["js.object.create-array", "js.object.own-names"]),
     base: ["%Array%", IS_ARRAY_ID],
     pinned: pinnedMembers([ARRAY_PROTOTYPE]),
     throws: ["%RangeError%"],
