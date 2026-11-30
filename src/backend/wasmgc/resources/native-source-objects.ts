@@ -456,7 +456,10 @@ const ROWS = {
       if (!arrays?.indexKey) fail("own property names requires the realm array and index formatter");
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       const hasUnheldNames = (id: string, held: readonly { readonly key: string }[], callable: boolean): boolean => {
-        const catalog = NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id);
+        const catalog = NATIVE_REALM_CATALOG.intrinsics.find(
+          (row) =>
+            row.id === id || (NATIVE_REALM_CATALOG.bootstrap.includes(row.id) && row.callable?.implementation === id),
+        );
         if (!catalog) fail("unknown realm own names receiver " + id);
         return catalog.properties.some(
           ({ key }) =>
