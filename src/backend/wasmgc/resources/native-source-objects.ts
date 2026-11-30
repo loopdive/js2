@@ -21,7 +21,7 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
-import { DATE_PROTOTYPE_ID, NATIVE_REALM_CATALOG } from "../../../runtime/contracts/native-realm-catalog.js";
+import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   createRealmDate,
   readRealmDateTime,
@@ -83,7 +83,7 @@ import {
   buildErrorToStringDefinition,
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
-import type { NativeRealmArrays } from "./native-realm-arrays.js";
+import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
@@ -91,7 +91,6 @@ import type { NativeObjectDescriptorReservations } from "./native-object-descrip
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
-import { buildOwnPropertyNamesDefinition } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 
 export interface NativeSourceObjectDependencies {
@@ -452,41 +451,7 @@ const ROWS = {
   "js.object.delete": { binds: ({ kernel }) => kernel.functions.deleteOwn },
   "js.object.own-names": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) => {
-      if (!arrays?.indexKey) fail("own property names requires the realm array and index formatter");
-      const d = nativeBuiltinFunctionOperands(tx, kernel);
-      const hasUnheldNames = (id: string, held: readonly { readonly key: string }[], callable: boolean): boolean => {
-        const catalog = NATIVE_REALM_CATALOG.intrinsics.find(
-          (row) =>
-            row.id === id || (NATIVE_REALM_CATALOG.bootstrap.includes(row.id) && row.callable?.implementation === id),
-        );
-        if (!catalog) fail("unknown realm own names receiver " + id);
-        return catalog.properties.some(
-          ({ key }) =>
-            key.kind === "string" &&
-            !(callable && (key.value === "length" || key.value === "name")) &&
-            !held.some((row) => row.key === key.value),
-        );
-      };
-      // A partial intrinsic's property bag cannot answer a complete own-name query.
-      const partialReceivers: Instr[][] = [
-        ...d.objects
-          .filter((row) => hasUnheldNames(row.id, row.properties, false))
-          .map(({ global }): Instr[] => [{ op: "global.get", index: global }]),
-        ...d.entries
-          .filter((row) => hasUnheldNames(row.id, row.properties, true))
-          .map(({ singleton }): Instr[] => [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }]),
-      ];
-      return buildOwnPropertyNamesDefinition({
-        ...d,
-        partialReceivers,
-        ownKeys: kernel.functions.ownKeys.handle,
-        createArray: arrays.create.handle,
-        defineArray: arrays.define.handle,
-        indexKey: arrays.indexKey.handle,
-        anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
-      });
-    },
+    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays),
   },
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },

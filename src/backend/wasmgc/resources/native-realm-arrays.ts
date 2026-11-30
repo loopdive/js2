@@ -7,11 +7,12 @@
  */
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_ERROR_CONSTRUCTORS, NATIVE_REALM_CATALOG } from "../../../runtime/contracts/native-realm-catalog.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
   buildArrayDefineDefinition,
+  buildOwnPropertyNamesDefinition,
   type RealmArrayOperands,
 } from "../../../runtime/wasmgc/values/realm-array-bodies.js";
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
@@ -114,4 +115,45 @@ export function fillNativeRealmArrays(
       .strings.layout;
     tx.fillFunction(arrays.indexKey, buildStringIndexKeyDefinition(nativeStrTypeIdx, nativeStrDataTypeIdx));
   }
+}
+
+/** Materialize names only for receivers with a complete own string-key table. */
+export function nativeRealmOwnPropertyNamesDefinition(
+  tx: PhysicalModuleReservations,
+  kernel: NativeBuiltinFunctionReservations,
+  arrays: NativeRealmArrays | undefined,
+): ReturnType<typeof buildOwnPropertyNamesDefinition> {
+  if (!arrays?.indexKey) throw new Error("native realm arrays: own property names requires the index formatter");
+  const d = nativeBuiltinFunctionOperands(tx, kernel);
+  const hasUnheldNames = (id: string, held: readonly { readonly key: string }[], callable: boolean): boolean => {
+    const catalog = NATIVE_REALM_CATALOG.intrinsics.find(
+      (row) =>
+        row.id === id || (NATIVE_REALM_CATALOG.bootstrap.includes(row.id) && row.callable?.implementation === id),
+    );
+    if (!catalog) throw new Error("native realm arrays: unknown own names receiver " + id);
+    return catalog.properties.some(
+      ({ key }) =>
+        key.kind === "string" &&
+        !(callable && (key.value === "length" || key.value === "name")) &&
+        !held.some((row) => row.key === key.value),
+    );
+  };
+  // A partial intrinsic's property bag cannot answer a complete own-name query.
+  const partialReceivers: Instr[][] = [
+    ...d.objects
+      .filter((row) => hasUnheldNames(row.id, row.properties, false))
+      .map(({ global }): Instr[] => [{ op: "global.get", index: global }]),
+    ...d.entries
+      .filter((row) => hasUnheldNames(row.id, row.properties, true))
+      .map(({ singleton }): Instr[] => [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }]),
+  ];
+  return buildOwnPropertyNamesDefinition({
+    ...d,
+    partialReceivers,
+    ownKeys: kernel.functions.ownKeys.handle,
+    createArray: arrays.create.handle,
+    defineArray: arrays.define.handle,
+    indexKey: arrays.indexKey.handle,
+    anyStrTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+  });
 }
