@@ -244,9 +244,22 @@ const pinnedMembers =
   (uses: readonly Use[], named: ReadonlySet<string>): readonly string[] => {
     const keys = new Set(uses.flatMap((use) => use.constantKey ?? []));
     const every = uses.some((use) => COMPUTED_KEY_CONTRACTS.has(use.feature) && use.constantKey === undefined);
+    const queriesPrototype = uses.some(
+      (use) =>
+        use.feature === "js.object.has-own" && (use.constantKey === "prototype" || use.constantKey === undefined),
+    );
+    const readsPrototype = uses.some(
+      (use) =>
+        (use.feature === "js.object.get" || use.feature === "js.object.own-descriptor") &&
+        (use.constantKey === "prototype" || use.constantKey === undefined),
+    );
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
-      if (!uses.some(creates) && !named.has(prototype)) return [];
+      if (!uses.some(creates) && !named.has(prototype)) {
+        if (!queriesPrototype || !named.has(ctor)) return [];
+        // A presence test only needs the descriptor. Another read can expose its value through an alias.
+        if (!readsPrototype) return [prototype];
+      }
       const methods = (id: string, computed: boolean) =>
         modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!).properties.flatMap((property) => {
           const key = property.key.value;
