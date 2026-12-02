@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import { castFlatReads, flattenLocals } from "./string-equality-body.js";
+import { castFlatReads, flatStringParams } from "./string-equality-body.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 type StringSearchLayout = Pick<NativeStringLayout, "nativeStrTypeIdx" | "nativeStrDataTypeIdx">;
@@ -13,8 +13,8 @@ export function buildStringIndexOfDefinition(
 ): { locals: LocalDef[]; body: Instr[] } {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx } = layout;
   const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
-  // The carrier ABI converts its externref inputs into typed scratch locals.
-  const [haystack, needle] = carrierStringType === undefined ? [0, 1] : [13, 14];
+  const params = flatStringParams(strTypeIdx, flattenHandle, ["haystack", "needle"], 13, carrierStringType);
+  const [haystack, needle] = params.sources;
   const LAST = 11;
   const N0 = 12;
   const body: Instr[] = [
@@ -172,16 +172,6 @@ export function buildStringIndexOfDefinition(
     // not found
     { op: "i32.const", value: -1 },
   ];
-  const sources = [haystack, needle];
-  const preamble: Instr[] =
-    carrierStringType === undefined
-      ? []
-      : sources.flatMap<Instr>((local, index) => [
-          { op: "local.get", index },
-          { op: "any.convert_extern" },
-          { op: "ref.cast", typeIdx: carrierStringType },
-          { op: "local.set", index: local },
-        ]);
   return {
     locals: [
       { name: "hLen", type: { kind: "i32" } },
@@ -194,12 +184,8 @@ export function buildStringIndexOfDefinition(
       { name: "nOff", type: { kind: "i32" } },
       { name: "last", type: { kind: "i32" } },
       { name: "n0", type: { kind: "i32" } },
-      ...(carrierStringType === undefined
-        ? []
-        : ["haystack", "needle"].map(
-            (name): LocalDef => ({ name, type: { kind: "ref", typeIdx: carrierStringType } }),
-          )),
+      ...params.locals,
     ],
-    body: [...preamble, ...flattenLocals(strTypeIdx, flattenHandle, sources), ...castFlatReads(body, strTypeIdx)],
+    body: [...params.preamble, ...castFlatReads(body, strTypeIdx)],
   };
 }

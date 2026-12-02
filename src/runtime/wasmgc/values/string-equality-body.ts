@@ -25,6 +25,36 @@ export function flattenLocals(flatType: number, flattenHandle: number, indices: 
   ]);
 }
 
+/**
+ * The leading string parameters `names` of a body that reads them flat: the locals it reads them from, and the
+ * preamble that flattens them there. The carrier ABI passes externrefs (of `carrierStringType`), which are first cast
+ * into typed scratch locals from `scratch`, the body's first free local, on.
+ */
+export function flatStringParams(
+  flatType: number,
+  flattenHandle: number,
+  names: readonly string[],
+  scratch: number,
+  carrierStringType?: number,
+): { readonly sources: number[]; readonly locals: LocalDef[]; readonly preamble: Instr[] } {
+  if (carrierStringType === undefined) {
+    const sources = names.map((_, index) => index);
+    return { sources, locals: [], preamble: flattenLocals(flatType, flattenHandle, sources) };
+  }
+  const sources = names.map((_, index) => scratch + index);
+  const casts = sources.flatMap<Instr>((local, index) => [
+    { op: "local.get", index },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: carrierStringType },
+    { op: "local.set", index: local },
+  ]);
+  return {
+    sources,
+    locals: names.map((name) => ({ name, type: { kind: "ref", typeIdx: carrierStringType } })),
+    preamble: [...casts, ...flattenLocals(flatType, flattenHandle, sources)],
+  };
+}
+
 /** Exact donor core, before the canonical flat-access cast wrapper. */
 export function buildStringEqualityBody(
   layout: StringEqualityLayout,
