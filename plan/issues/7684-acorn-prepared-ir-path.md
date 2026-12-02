@@ -13,114 +13,171 @@ task_type: implementation
 area: ir, compiler
 goal: ir-full-coverage
 depends_on: [7369]
-related: [7354, 7349, 7350, 7352, 7369, 7380, 7609, 7681, 1710, 1712]
+related: [7354, 7349, 7350, 7352, 7369, 7380, 7579, 7609, 7681, 7685, 7686, 7687, 7688, 7689, 7690, 7691, 1710, 1712]
 assignee: "ttraenkler/a1"
 ---
 
 # #7684 — acorn through the Prepared path (umbrella)
 
-This issue only lists children and holds the wall map. Code lands in the children.
+This issue lists the children, defines the milestones and their acceptance, and holds the wall map. Code lands
+in the children; each child writes its own `## Implementation Plan`.
 
-## Goal
+## Goal and milestones
 
-The unmodified pinned acorn 8.16.0 (`tests/dogfood/fixtures/acorn-8.16.0.tgz`, entry `package/dist/acorn.mjs`,
-6,266 lines) compiles through `compile` / `compileMulti` of `src/test262/test262-prepared-entry.ts` with
-`wholeProgram: { kind: "prepared-program-required", version: 1 }`, `target: "standalone"`:
+Pinned acorn 8.16.0 (`tests/dogfood/fixtures/acorn-8.16.0.tgz`, entry `package/dist/acorn.mjs`, 6,266 lines)
+compiles through `compile` of `src/test262/test262-prepared-entry.ts` with
+`wholeProgram: { kind: "prepared-program-required", version: 1 }`, `target: "standalone"`, and the binary parses
+real input with zero imports.
 
-1. the compile succeeds and reports **no abort body** (a function whose body the path could not lower and
-   replaced with a run-time abort) in a function that parsing reaches;
-2. the binary has zero imports and parses real input; the AST agrees with node-acorn on the
-   `tests/dogfood/corpus` files.
+- **M1 — script form** (lead decision, 2026-12-02). The dist file with only its last line (`export { … }`)
+  removed, followed by a script driver. A script `var` already has an IR-owned home, so M1 needs neither module
+  storage nor an export ABI.
+- **M2 — module form.** The unmodified file, imported by a typed driver source. Needs
+  #7685.
+
+### The M1 driver and acceptance
+
+The program is `acorn.script.js + driver`, one Script source. No AST crosses the Wasm boundary: the driver is
+generated on the Node side from the oracle's AST (node-acorn on the same pinned tarball) as a list of checks, and
+the binary's only observable result is whether it completes.
+
+```js
+// driver for the input "let x = 1" (generated; one `throw <n>` per checked field)
+var ast = parse("let x = 1", { ecmaVersion: 2022 });
+if (ast.type !== "Program") throw 1;
+if (ast.body.length !== 1) throw 2;
+if (ast.body[0].type !== "VariableDeclaration") throw 3;
+if (ast.body[0].kind !== "let") throw 4;
+if (ast.body[0].declarations[0].id.name !== "x") throw 5;
+if (ast.body[0].declarations[0].init.value !== 1) throw 6;
+if (ast.end !== 9) throw 7;
+```
+
+M1 is met when, on one recorded head:
+
+1. the compile succeeds and `requiredPreparedAbortBodies` is empty for every function the run enters (an *abort
+   body* is a function the path could not lower and replaced with a run-time abort);
+2. `new WebAssembly.Instance(module, {})` completes: no trap, no uncaught throw, zero imports;
+3. a deliberately wrong check (`throw` on a field the oracle has) makes the same program fail, so a pass is not
+   an empty run;
+4. the same holds for the generated drivers of the files in `tests/dogfood/corpus`.
+
+The generator and the launcher are child P5; until it lands, criterion 1–3 with the hand-written driver above is
+the working target every child measures against.
+
+## Children
+
+Dispatched by the lead on 2026-12-02; each lane plans and implements its own issue.
+
+| Child | Mechanism | Walls it owns (tables below) | Milestone |
+| --- | --- | --- | --- |
+| #7689 on #7369 | RegExp as a value: literal, `new RegExp(string)`, `.test`, `.exec` | A3, A4 | M1 |
+| #7686 | a conditional whose arms have different carriers joins on the dynamic carrier | B1 | M1 |
+| #7687 | a local's storage is the join over all its stores; implicit dynamic → typed flows | B2 | M1 |
+| #7688 | ES5 constructor functions, `new` on a callee that is not a plain name | B3, C4 | M1 |
+| #7690 | update and compound assignment in value position | lead census | M1 |
+| #7691 | tail: labelled-statement tail, indexed `arguments`, `Object.hasOwn` / `Object.keys`, `\|\|` with a closure operand, `toString` / `Symbol` scope | A5, A6, A7, B5, B6 | M1 |
+| #7685 | ES-module `var` gets the script-var home; export ABI | A1, A2 | M2 |
+
+Proposed, not yet dispatched (found by executing, which the per-statement census cannot see; ids to be allocated
+by the lead — `claim-issue.mjs --allocate` reserves nothing from this session, because its open-PR scan uses a
+GraphQL call this environment refuses):
+
+| Proposed | Mechanism | Walls | Milestone |
+| --- | --- | --- | --- |
+| P1 | computed keys on ordinary objects | C1, B4 | M1, **first run-time stop** |
+| P2 | strings as dynamic values: `length`, index, `String.prototype` methods | C2 | M1 |
+| P3 | arrays as dynamic values: `Array.prototype` methods | C3 | M1 |
+| P4 | compile time on a 6,000-line program | D | M1 |
+| P5 | the M1 driver generator and the wall census as committed dogfood tools | — | M1 |
+| P6 | `parseInt`, `parseFloat`, `BigInt` as built-in global values (slices of #7350) | B7 | M1 |
 
 ## Wall map
 
-Measured 2026-12-02 on `origin/main` `e773924b8e`, Node 22.23.5, 4 cores. All numbers below come from local runs
-of the Prepared entry with `{ fileName: "acorn.js", target: "standalone", skipSemanticDiagnostics: true,
-allowJs: true }`. Static counts come from a TypeScript-AST census of the pinned file.
+Head `origin/main` `e773924b8e`, 2026-12-02, Node 22.23.5, standalone, Prepared entry with
+`{ fileName: "acorn.js", skipSemanticDiagnostics: true, allowJs: true }`. Two sources, named per table:
 
-### How the map was made
+- **Lead census**: a local probe that records a refusal and continues (per top-level statement and per closure
+  body, first refusal each). Numbers as sent by the lead session.
+- **A1 probes** (this lane), none committed:
+  - *peeling*: after each program-level refusal, every site of that construct in a copy of acorn is rewritten to
+    something the path accepts (each RegExp literal to `(void 0)`, …) and the compile is repeated; the peeled
+    copy is a measuring device, nothing is claimed for it;
+  - *prefixes*: the peeled copy cut after N top-level statements;
+  - *micro-probes*: one mechanism per 3–10 line script (each with a function value, as acorn has), compiled and
+    executed with no imports;
+  - static counts from a TypeScript-AST census of the pinned file.
 
-The path stops at its first program-level refusal, and reports refusals inside function expressions as abort
-bodies (`requiredPreparedAbortBodies`) and type-dependent run-time aborts as abort sites
-(`requiredPreparedAbortSites`). Three probes, none committed:
+The two censuses agree where they overlap (ternary 14–16 bodies, typed-local stores 7–11, indirect `new` 3,
+element store 1–2); the A1 body counts are lower because they cover 300 of 420 statements.
 
-- **Peeling.** After each program-level refusal, every site of that construct in a *copy* of acorn was rewritten
-  to something the path accepts (for example each RegExp literal to `(void 0)`), and the compile was repeated.
-  The site count of the rewrite is the size of the wall. The peeled copy is a measuring device only: it is not
-  acorn and nothing is claimed for it.
-- **Prefixes.** The peeled copy cut after N top-level statements, to get abort bodies and timings while the full
-  compile was too slow.
-- **Micro-probes.** One mechanism per 3–10 line program (each with a function value, as acorn has), compiled and
-  executed with no imports.
+### A. Program-level stops (the compile fails) — A1 peeling, in the order the file meets them
 
-Child S0 turns these into a committed tool, so that "the next wall moves" is a number, not a claim.
-
-### A. Program-level stops (the compile fails)
-
-In the order the unmodified module meets them. "Sites" is the static count in acorn.
-
-| # | Refusal on main | Construct | Sites | Covered by |
+| # | Refusal on main | Construct | Sites (static) | Owner |
 | --- | --- | --- | ---: | --- |
-| A1 | `type-resolution-unsupported: module binding astralIdentifierCodes has no exact typed storage: not-direct` | a top-level `var` of an ES module that does not hold a number or boolean | 77 of 100 declarators, 13 initializer kinds (object literal 16, member read 13, function expression 11, string 9, `+` 7, RegExp literal 6, array 4, `new RegExp` 3, identifier 3, `\|\|` 2, call 1, plus 2 numeric expressions) | [#7715](https://github.com/loopdive/js2/pull/7715) (open) admits array and string literals: 13 of 77. A local follow-up of that lane admits object literals. No issue. **Child S1** |
-| A2 | `presentation-unsupported: source unit, export ABI and actual function-space export must join exactly` (export list), `…complete synchronous numeric or Boolean function declarations are required` (`export function` of an untyped function) | exporting, or importing from another source, a binding that is not a typed numeric function | 1 export list, 22 names | refusal pinned in #7354 P; #7188 counts it; no issue lifts it. **Child S2** |
-| A3 | `regexp-constructor-unsupported: RegExp literal has no provider` | RegExp literal | 15 (6 top-level) | #7369 (in progress) |
-| A4 | `unknown-class-construction: unknown class "RegExp"` | `new RegExp(…)` | 5 (3 top-level) | #7369 |
-| A5 | `logical-value-unsupported: operator '\|\|' right operand of closure(dynamic,dynamic)->dynamic has no dynamic carrier` | `Object.hasOwn \|\| function…`, `Array.isArray \|\| function…` | 2 | a patch in another lane (coordination PR, 2026-12-02 21:49); no issue. **Child S4** owns the rule |
-| A6 | `operand-coercion-unsupported: proven dynamic binding 'hasOwn' initializer has no supported carrier` | `var f = (function…)`: a parenthesised function expression as initializer (unparenthesised compiles) | 4 | no issue. **Child S4** |
-| A7 | `body-shape-rejected: identifier "Symbol" is not in scope` | `if (typeof Symbol !== "undefined") pp[Symbol.iterator] = …` | 1 statement, 2 names | seen by another lane; no issue. **Child S8** |
+| A1 | `type-resolution-unsupported: module binding astralIdentifierCodes has no exact typed storage: not-direct` | a top-level `var` of an ES module that holds no number or boolean. Script form does not have this stop | 77 of 100 declarators, 13 initializer kinds; lead census: 75, cascading into 298 of 321 statements | #7685 (M2). [#7715](https://github.com/loopdive/js2/pull/7715) (another lane, open) admits array and string literals only: 13 of 77 |
+| A2 | `presentation-unsupported: source unit, export ABI and actual function-space export must join exactly`; for `export function` of an untyped function `…complete synchronous numeric or Boolean function declarations are required` | a binding that is not a typed numeric function is exported, or imported by another source | 1 export list, 22 names | #7685 (M2) |
+| A3 | `regexp-constructor-unsupported: RegExp literal has no provider` | RegExp literal as a value | 15 (6 top-level) | #7689 |
+| A4 | `unknown-class-construction: unknown class "RegExp"` | `new RegExp(…)` | 5 (3 top-level) | #7689 |
+| A5 | `logical-value-unsupported: operator '\|\|' right operand of closure(dynamic,dynamic)->dynamic has no dynamic carrier` | `Object.hasOwn \|\| (function…)`, `Array.isArray \|\| (function…)` | 2 | #7691 |
+| A6 | `operand-coercion-unsupported: proven dynamic binding 'hasOwn' initializer has no supported carrier` | the same two initializers once A5 is gone: a *parenthesised* function expression as a `var` initializer is refused, the unparenthesised one compiles | 2 | #7691 (not in the lead census: it is behind A5) |
+| A7 | `body-shape-rejected: identifier "Symbol" is not in scope` | `if (typeof Symbol !== "undefined") pp[Symbol.iterator] = …` at top level | 1 statement | #7691 |
 
-A1 is the only stop the *Script* form of the same text does not have: with the export list removed, the file goes
-straight to A3. A script `var` already gets an IR-owned home (`irOwnedScriptVarHome`,
-`src/ir/module-binding-script-var-home.ts`); an ES-module `var` is excluded there by one condition.
+After A3–A7 are peeled from the script form, the program-level stops end and the compile reaches emission.
 
-After A1–A7 are peeled the program-level stops end: the compile reaches emission.
+A2, measured with two-file programs (A1 probe): a typed numeric function imported by a typed driver compiles and
+runs (`run() = 2`); an untyped `export function` and an exported constructor are refused. Inside one Prepared
+program no dynamic value has to leave the binary, so M2 can keep the Wasm exports numeric and treat an import as
+a second name for the exporter's binding.
 
-### B. Abort bodies (the compile succeeds, the function traps when called)
+### B. Abort bodies (the compile succeeds; the function traps when called)
 
-Peeled copy, first 300 of 420 top-level statements (4,337 lines): 272 functions emitted, **32 abort bodies**
-(326 s). 4 of the 32 are artefacts of the probe (3 × a constructor declared after the cut, 1 × `.test` on a peeled
-RegExp) and are left out below.
+A1 prefix: peeled script, first 300 of 420 top-level statements (4,337 lines), 272 functions emitted, 32 abort
+bodies; 4 are artefacts of the probe (3 × a constructor declared after the cut, 1 × `.test` on a peeled RegExp).
+Lead census, whole script form: about 300 closure bodies, 49 fail.
 
-| # | Refusal | Bodies | Example | Covered by |
-| --- | --- | ---: | --- | --- |
-| B1 | `ternary branches have different types (string vs dynamic)`, `(f64 vs dynamic)`, `(dynamic vs dynamic<tag:0>)` … | 14 | `pp$8.parseTopLevel`, `pp$8.parseIfStatement` | #7354 notes the refusal; no issue. **Child S4** |
-| B2 | `assignment to "cur" (f64) got dynamic`, `(i32) got dynamic`, `(dynamic) got externref`, `compound assign RHS has no numeric carrier`, `local … bound as an unboxed f64` | 7 | `getLineInfo`, `isInAstralSet` | no issue. **Child S4** |
-| B3 | `only direct constructor names supported in slice 4` | 3 | `Parser.parse`: `new this(options, input)` | no issue. **Child S9** |
-| B4 | `element store on externref not in IR scope` | 2 | `getOptions`: `options[opt] = …` | **Child S5** |
-| B5 | `arguments object beyond arguments.length` | 1 | `Parser.extend` | #7681 (in progress); not on the parse path |
-| B6 | `identifier "toString" is not in scope` | 1 | `isArray` fallback: a script `var toString` read in a closure | probe-only (Script form); recheck under S1 |
+| # | Refusal | A1 (300 stmts) | Lead (all) | Example | Owner |
+| --- | --- | ---: | ---: | --- | --- |
+| B1 | `ternary branches have different types (string vs dynamic)`, `(f64 vs dynamic)`, `(dynamic vs dynamic<tag:0>)` … | 14 | 16 | `pp$8.parseTopLevel` | #7686 |
+| B2 | `assignment to "cur" (f64) got dynamic`, `(i32) got dynamic`, `(dynamic) got externref`, `compound assign RHS has no numeric carrier`, `local … bound as an unboxed f64` | 7 | 13, plus 18 implicit flows | `getLineInfo`, `isInAstralSet` | #7687 |
+| B3 | `only direct constructor names supported in slice 4`; `unknown class "X"` | 3 | 3 + 4 | `Parser.parse`: `new this(options, input)` | #7688 |
+| B4 | `element store on externref not in IR scope` | 2 | 1 | `getOptions`: `options[opt] = …` | P1 |
+| B5 | `arguments object beyond arguments.length` | 1 | 1 | `Parser.extend` (not on the parse path) | #7691, #7681 |
+| B6 | `identifier "toString" is not in scope` | 1 | 1 | the `isArray` fallback closure | #7691 |
+| B7 | `direct call to "parseInt" has no exact AST-site plan`; `identifier "BigInt" is not in scope` | micro-probe | — | `parseInt` 3 sites, `parseFloat` 1, `BigInt` 2 | P6 |
+| — | value-position prefix update 4, postfix 1, `+=` 2, labelled tail 1 | — | 8 | | #7690, #7691 |
 
-Micro-probes add, not yet visible in the prefix: `direct call to "parseInt" has no exact AST-site plan` (3 +
-1 `parseFloat` site) and `identifier "BigInt" is not in scope` (2 sites). **Child S8.**
+Each count is the *first* refusal of a body. A body that owns two walls shows only one; the count of bodies behind
+a fixed wall is known only after that child lands, which is why every child re-runs the census (P5).
 
-B1 and B2 are one mechanism (a value whose static carrier differs between the paths that reach it) and are
-21 of the 28 real abort bodies.
+### C. Run-time aborts (the function is lowered; one arm of a dynamic operation ends the program)
 
-### C. Run-time aborts (the function is lowered, one arm of a dynamic operation ends the program)
+Not visible to a compile-only census. The 300-statement prefix carries 3,993 abort sites in 224 functions; most
+are arms acorn never takes (1,560 × "`Object.prototype.valueOf` of a primitive whose wrapper the realm does not
+hold"), so the count is not a measure. What executes is. A1 probes, each compiled and run:
 
-The 300-statement prefix has 3,993 abort sites in 224 functions. Most are arms acorn never takes (for example
-1,560 × "`Object.prototype.valueOf` of a primitive whose wrapper the realm does not hold"), so the count is not a
-measure. What counts is what executes; that is found by running:
-
-| # | What ends the run | Micro-probe | Uses in acorn | Covered by |
+| # | What ends the run | Probe result | Uses in acorn (static) | Owner |
 | --- | --- | --- | ---: | --- |
-| C1 | first trap of the peeled prefix, in module init: `keywords[name] = new TokenType(…)` — "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold" | `d[k] = v` on `{}` with a run-time string key traps; a literal-keyed read `types[k]` passes | 21 computed-key writes | #7579 did computed keys for the held members; **Child S5** |
-| C2 | `s.length` of a dynamic string — "needs its own length and index properties"; `s.slice(…)`, `s.indexOf(…)`, `s[i]` trap; `s.charCodeAt(i)` and `String.fromCharCode` pass | 4 probes | `.length` 78 (strings and arrays), `.slice` 39, `.indexOf` 21, `.charAt` 6, `.replace` 6 | **Child S6** |
-| C3 | `a.push(x)`, `a.pop()` on an array literal trap in the dynamic method call; `a[0] = x`, `a.length` pass | 2 probes | `.push` 45, `.pop` 13 | **Child S7** |
-| C4 | `new this(…)` (B3) | 1 probe | 3 | **Child S9** |
+| C1 | the peeled prefix traps in module init at `keywords[name] = new TokenType(…)` (`kw`): "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold" | `d[k] = v` on `{}` with a run-time string key traps; a read `types[k]` of a present key passes | 21 computed-key writes | P1 |
+| C2 | `s.length` of a dynamic string: "member read 'length' of a string needs its own length and index properties" | `.length`, `.slice`, `.indexOf`, `s[i]` trap; `.charCodeAt`, `String.fromCharCode` pass | `.length` 78 (strings and arrays), `.slice` 39, `.indexOf` 21, `.charAt` 6, `.replace` 6 | P2 |
+| C3 | `a.push(x)` on an array literal traps in the dynamic method call | `push`, `pop` trap; `a[0] = x`, `a.length`, index read pass | `.push` 45, `.pop` 13 | P3 |
+| C4 | `new this(…)` | traps (B3's abort body) | 3 | #7688 |
 
-Passing already (each executed, zero imports): constructor functions with `this`, prototype methods assigned as
-`pp.m = function…`, statics on a function (`Parser.parse = …`), `Object.create(proto)`,
-`Object.defineProperties` with getters, `switch`, labelled `continue`, `for-in`, `throw new SyntaxError` with
-`try/catch` and `instanceof`, `fn.call`, string concatenation with numbers, bit flags, a module-level numeric
-array read by index.
+C1 is reached before acorn's first `parse` call: **with every compile wall fixed, M1 still stops in module init
+until P1 lands.** C2 and C3 are on the first lines of the tokenizer.
 
-More run-time walls will appear behind C1–C3; they can only be found by executing. Each child's acceptance
-re-runs the census and records the next one here.
+Passing already (each executed, zero imports): constructor functions with `this`; prototype methods assigned as
+`pp.m = function…`; statics on a function (`Parser.parse = …`); `Object.create(proto)`;
+`Object.defineProperties` with a getter; `switch`; labelled `continue`; `for-in`; `throw new SyntaxError` with
+`try/catch` and `instanceof`; `fn.call`; string concatenation with numbers; bit flags; a top-level numeric array
+read by index; a mixed-type ternary and `charCodeAt` on `this.input`.
 
-### D. Compile time
+More run-time stops will sit behind C1–C3. They are found only by running; the child that removes a stop records
+the next one here.
 
-Peeled copy, wall time of one compile, 8 GB heap limit:
+### D. Compile time — A1 prefixes
+
+Peeled script, wall time of one compile, 8 GB heap limit, 4 cores:
 
 | top-level statements | lines | functions emitted | seconds |
 | ---: | ---: | ---: | ---: |
@@ -128,179 +185,107 @@ Peeled copy, wall time of one compile, 8 GB heap limit:
 | 120 | 1,610 | 99 | 51 |
 | 200 | 3,096 | 188 | 107 |
 | 300 | 4,337 | 272 | 326 |
-| 420 (all) | 6,250 | FULL_FUNCS | FULL_SECONDS |
+| 420 (all) | 6,250 | — | not finished: stopped at 1,500 s (3.8 GB resident); an earlier run was stopped at 660 s |
 
-The growth is faster than linear from 200 statements on. #7380 targets "linear in program size" for the
-preparation proofs; nothing has measured a program of this size. **Child S10.**
+Seconds per function: 0.68, 0.52, 0.57, 1.20. **The whole script has not compiled once on this head**, so M1's
+criterion 1 cannot be measured yet without P4 or a longer run. The growth is faster than linear from 200 statements on. #7380
+targets "linear in program size" for the preparation proofs; no issue has measured a program of this size. Every
+child's measure-fix-measure loop pays this cost, so P4 is worth starting early.
 
-### What other lanes are doing on acorn (coordination PR #7526, 2026-12-02)
+### Other lanes on acorn (coordination PR #7526, 2026-12-02)
 
-- Module storage, one initializer kind per PR: #7715 (array, string), a local object-literal follow-up, then
-  RegExp storage. **S1 replaces this series with one rule; agree in #7526 before either side continues.**
-- #7369 native RegExp provider (A3, A4).
-- A patch for A5 and for `Object.hasOwn`; A7 seen.
-- A typed driver that compares the AST structurally and returns 1/0 (the shape S2 and S11 need).
+- Module storage one initializer kind per PR: #7715 (array, string), a local object-literal follow-up. #7685
+  makes these the general case; the two lanes agree in #7526 before either continues.
+- #7369 native RegExp provider: R1 (create, `test`, `lastIndex`) removes A3; R2 (`exec`, 10 uses in acorn, on
+  the tokenizer path) is parked there "until Prepared arrays reach main" and is needed for M1.
+- A patch for A5 and `Object.hasOwn`; a typed driver that compares the AST structurally (the M2 driver shape).
 
 ## Implementation Plan
 
-Ordered: the measuring tool, then the mechanisms many sites need in the order the compile meets them, then the
-narrow ones. S1–S3 gate everything (program-level stops). S4–S7 are independent of each other once S1 is in.
-Each child states its own `## Implementation Plan` before code; what follows is the target structure the
-umbrella commits each child to.
+Order for M1. The compile walls are dispatched; the run-time ones are not, and the first of them (P1) is met
+before any parsing starts.
 
-Child ids are not allocated yet: `claim-issue.mjs --allocate` could not scan open PRs from this session
-(its scan uses a GraphQL call this environment refuses) and reserves nothing in that state. The lead allocates
-the ids; the sections below become the children's files unchanged.
+1. **Dispatched, in parallel:** #7689, #7686, #7687, #7688, #7690, #7691.
+2. **P1, then P2 and P3** (below), in that order: it is the order execution meets them.
+3. **P4** as soon as a lane is free: it shortens every other lane's loop.
+4. **P5** when the first two compile walls are in, so the remaining children measure with one tool.
+5. **M2:** #7685 after M1.
 
-### S0 — wall census as a committed tool
+The proposed children's target structure (each becomes that child's plan once it has an id):
 
-- **Module:** `tests/dogfood/acorn-prepared-walls.mjs` (next to `acorn-probe.mjs`), launched through the existing
-  `tests/dogfood/run-dogfood-script.ts`. No compiler change.
-- **Does:** compiles the pinned module through the Prepared entry; prints the program-level refusal, or the abort
-  bodies grouped by refusal and the first run-time abort of a driver call; `--peel <name>` applies the named
-  rewrites of this issue to a copy so the walls behind a stop stay measurable; `--json` for the record.
-- **Reuses:** `setupAcorn`, `requiredPreparedFailure`, `requiredPreparedAbortBodies`,
-  `requiredPreparedAbortSites`. No second option set: the options come from one exported constant that S11 uses too.
-- **Quality criterion:** the rewrites are a table (name → AST predicate → replacement), one function applies them;
-  no per-wall branches in the driver.
-- **Acceptance:** reproduces tables A, B and D of this issue on the head it lands on.
+### P1 — computed keys on ordinary objects (C1, B4)
 
-### S1 — an ES-module `var` gets the IR-owned home (A1; 77 declarators)
+- **Module:** the keyed member operations of the dynamic object runtime under `src/ir/program/`, next to the
+  member read and write that #7579 added. The from-ast element-store arm only routes to it.
+- **Design:** `o[k]` and `o[k] = v` with a run-time string key are ordinary Get and Set over the receiver's
+  chain. Today a key the chain lacks aborts, because it "may name a built-in member the realm did not hold". The
+  answer becomes exact: a miss is a miss (read → `undefined`, write → own property); only a key that *equals the
+  name of an unheld built-in member* aborts, at that comparison.
+- **Reuses / removes:** the own-property table and chain walk of the literal-key operations. Removes the
+  "element store on externref" refusal in from-ast instead of special-casing it.
+- **Quality criterion:** literal-key and computed-key operations share one Get and one Set; no second property
+  table; from-ast gets shorter.
+- **Acceptance:** the probes `d[k] = v` on `{}`, `getOptions` (`for-in` + `options[opt] = …`),
+  `words(s)` (`o[a[i]] = true`) and `Object.create(null)` as a dictionary execute; the peeled prefix runs past
+  `kw(…)`; the next stop is recorded in table C.
 
-- **Module:** `src/ir/module-binding-script-var-home.ts` (`irOwnedScriptVarHome`) and its two callers'
-  conditions in `src/ir/module-bindings.ts` (`directTopLevelDeclaration`, `scriptVarHomeOf`).
-- **Design:** the home rule that scripts have — `typed` when the reads follow a numeric or boolean initializer,
-  otherwise `dynamic`, holding `undefined` until the initializer runs — applies to a private top-level `var` of
-  an ES module. A module `var` is simpler than a script one: it is no property of the global object, so the
-  realm-property half of the script rule does not apply. What the binding holds is decided at its stores, as for
-  scripts; the home does not look at the initializer's syntax.
-- **Reuses / removes:** reuses the script home and its reads proof. Removes the per-initializer admissions
-  (array and string provenance of #7715, the object follow-up): after S1 they are the general case. Exported
-  bindings stay refused here and are S2's.
-- **Quality criterion:** no list of initializer kinds anywhere in the storage decision; one predicate says
-  "IR-owned `var`" for both goals; `module-bindings.ts` (2,988 lines) does not grow.
-- **Acceptance:** the micro-probes `module-var-{array,string,object,undefined,fn,new}-used` compile and execute;
-  unmodified acorn moves from A1 to A2 or A3; the Script and numeric-module controls emit identical bytes.
+### P2 — strings as dynamic values (C2)
 
-### S2 — a dynamic binding crosses a module boundary (A2; 22 exported names)
-
-- **Module:** the export join of the Prepared presentation (`src/compiler/ir-program-presentation.ts` and the
-  export ABI rows it reads); import resolution in `src/ir/module-bindings.ts`.
-- **Design:** inside one Prepared program an exported binding is an ordinary binding with a second name: an
-  importer in the same program reads the exporter's home (S1) or calls its unit directly. No dynamic value has
-  to cross the Wasm boundary: the program's Wasm exports stay the typed numeric functions the ABI has today.
-  Exporting a dynamic function *from the binary* is not needed for acorn and stays refused.
-- **Reuses:** the typed cross-module call that works today (`driver-imports-number-fn-ts` probe: `run() = 2`),
-  S1's home.
-- **Quality criterion:** one resolution path for "a binding of another source of this program", used by imports
-  of functions and of variables alike; the Wasm-export refusal keeps its one site.
-- **Acceptance:** a two-file program (`lib.js` exporting an untyped function and a constructor, `main.ts`
-  exporting `run(): number`) compiles and returns the right number with zero imports; unmodified acorn plus a
-  driver moves past A2.
-
-### S3 — RegExp (A3, A4; 20 creation sites, `.test` 33, `.exec` 10, `.replace` 6)
-
-Existing #7369. This umbrella adds only the acceptance: acorn's 20 creation sites compile, and the census
-shows no RegExp refusal. `exec` (R2 there, parked) is on acorn's tokenizer path and is needed for goal 2.
-
-### S4 — one join rule for values of different carriers (B1, B2, A5, A6; 21 of 28 abort bodies)
-
-- **Module:** `src/ir/from-ast.ts` is where the refusals are raised (ternary at ~L13953; the local-assignment and
-  compound-assignment arms), but the rule belongs in its own module under `src/ir/` (from-ast is over 14,000
-  lines and must not grow).
-- **Design:** a single function answers "the carrier of a value that may come from carriers X and Y": equal →
-  that carrier; otherwise `dynamic`, with the existing boxing of each side. The ternary, `||` / `&&` (including a
-  closure operand, A5), a local assigned a value of another carrier (the local's carrier is the join over all its
-  stores, decided before the body is lowered), and compound assignment all ask it. A parenthesised expression is
-  transparent to every carrier question (A6).
-- **Reuses / removes:** the dynamic boxing the `||` arm already has for non-closure operands (#7354 L0a); removes
-  the per-operator "different types" refusals and the pairwise special cases next to them.
-- **Quality criterion:** one join function with one test table; each operator arm calls it and holds no carrier
-  comparison of its own; net line count of `from-ast.ts` goes down.
-- **Acceptance:** the 21 bodies of B1 and B2 are lowered (census); `ternary-mixed` and `local-retype` probes
-  execute; no test262 verdict changes on the current edition.
-
-### S5 — computed keys on ordinary objects (C1, B4; 21 computed writes; first startup trap)
-
-- **Module:** the keyed member operations of the dynamic object runtime (`src/ir/program/`, next to the member
-  read and write that #7579 added).
-- **Design:** `o[k]` and `o[k] = v` with a run-time string key resolve by ordinary Get and Set over the
-  receiver's chain. The abort "the chain lacks the key: it may name a built-in member the realm did not hold"
-  goes away by making the answer exact: a key the chain lacks is a miss (read → `undefined`, write → own
-  property), and the built-in members a program can reach by a computed key are held (or the read of an unheld
-  one aborts at *that* member, not at every miss).
-- **Reuses:** the own-property table and chain walk of the literal-key operations; the element-store arm for
-  arrays.
-- **Quality criterion:** literal-key and computed-key operations share one Get and one Set; the "externref"
-  element-store refusal in from-ast is deleted, not special-cased.
-- **Acceptance:** `dict-write-empty`, `options-loop`, `str-split-loop`, `object-create-null-dict` probes execute;
-  the peeled prefix runs past `kw(…)` in module init.
-
-### S6 — strings as dynamic values: `length`, index, `String.prototype` methods (C2)
-
-- **Module:** the string member arm of the dynamic member read and method call (`src/ir/program/`), the realm's
+- **Module:** the string arm of the dynamic member read and method call under `src/ir/program/`; the realm's
   `String.prototype`.
 - **Design:** a member read on a string primitive answers `length` and integer indices from the string itself and
-  everything else from `String.prototype`; a method call on a string dispatches to the native string routines the
-  typed string path already has (`charCodeAt` works today through that route).
-- **Reuses:** the native string routines; the method-call dispatcher that reaches `charCodeAt`.
+  everything else from `String.prototype`; a method call dispatches to the native string routine the typed path
+  already has (`charCodeAt` works today through that route).
+- **Reuses:** the native string routines and the dispatcher that reaches `charCodeAt`.
 - **Quality criterion:** one table from method name to native routine, shared by the typed and the dynamic call;
-  no per-method lowering arm.
-- **Acceptance:** `len-only`, `slice-only`, `str-slice-indexOf`, `str-index` probes execute; the methods acorn
-  uses (`slice`, `indexOf`, `lastIndexOf`, `charAt`, `charCodeAt`, `substr`, `split`, `replace`) are each covered
-  by one executed case.
+  adding a method is one row, not a lowering arm.
+- **Acceptance:** one executed case per method acorn uses (`slice`, `indexOf`, `lastIndexOf`, `charAt`,
+  `charCodeAt`, `substr`, `split`, `replace`), plus `length` and `s[i]`.
 
-### S7 — arrays as dynamic values: `Array.prototype` methods (C3)
+### P3 — arrays as dynamic values (C3)
 
-- **Module:** as S6, for the array receiver. #7716 (open) lowers `join`; this is the same dispatcher.
-- **Design / reuse:** the native array routines behind one name table; `push` and `pop` first (58 sites), then
-  what the census shows (`map` 1, `indexOf`, `slice` on arrays).
-- **Quality criterion:** S6 and S7 share the receiver dispatch; adding a method is one table row.
-- **Acceptance:** `push-only`, `array-push-pop`, `array-of-objects` probes execute.
+- **Module:** as P2, for the array receiver. [#7716](https://github.com/loopdive/js2/pull/7716) (open) lowers
+  `join` and is the same dispatcher.
+- **Design / reuse:** the native array routines behind the same name table; `push` and `pop` first (58 sites),
+  then whatever the census shows next.
+- **Quality criterion:** P2 and P3 share the receiver dispatch.
+- **Acceptance:** `push`, `pop` and an array of object literals read back through `a[a.length - 1].t` execute.
 
-### S8 — the built-in globals acorn names (A7, `parseInt` 3, `parseFloat` 1, `BigInt` 2)
+### P4 — compile time (D)
 
-Slices of #7350 (built-in globals as values), not a new mechanism: `typeof Symbol` and `Symbol.iterator` as a
-property key; `parseInt` / `parseFloat` as callable values; `typeof BigInt` answering `"undefined"` is a valid
-first step for acorn (it guards the use) only if the realm really has no `BigInt`, otherwise the value.
-- **Quality criterion:** each is one row in the realm's global table; no identifier is special-cased in from-ast.
-- **Acceptance:** acorn moves past A7 unpeeled; the `parseInt-parseFloat` and `bigint-guard` probes execute.
-
-### S9 — `new` on a callee that is not a plain name (B3; 3 bodies)
-
-- **Module:** the construct arm in `src/ir/from-ast.ts` (~L8256) and the dynamic construct operation it should
-  call.
-- **Design:** `new <expr>(…)` evaluates the callee as a value and uses the dynamic construct that
-  `new F(…)` on a function value already uses; the direct-name case stays the static fast path of the same arm.
-- **Quality criterion:** one construct arm; the "slice 4" refusal is deleted.
-- **Acceptance:** the `new-this` probe executes; `Parser.parse` is lowered.
-
-### S10 — compile time on a 6,000-line program (D)
-
-- **First step is a measurement, not a fix:** a CPU profile of the 300-statement prefix and of the full peeled
-  copy, attributed to phases (preparation, lowering, legalization, proofs, emission), recorded in the child.
-- **Then:** remove the super-linear term the profile names (#7354 Perf records "one O(module) audit per function
-  body"; #7380 is the standing work on the proofs). No budget is promised before the profile.
+- **First a measurement, not a fix:** a CPU profile of the 300-statement prefix and of the whole peeled script,
+  attributed to phases (preparation, lowering, legalization, proofs, emission), recorded in the child.
+- **Then:** remove the super-linear term the profile names (#7354 Perf notes "one O(module) audit per function
+  body"). No time budget is promised before the profile.
 - **Quality criterion:** the fix removes repeated work; it adds no cache keyed on mutable state.
-- **Acceptance:** the full acorn compile finishes in a recorded time on a 16 GB box, and time per function is
-  flat between the 200-statement and the full program (within 1.5×).
+- **Acceptance:** the whole script compiles in a recorded time on a 16 GB box, and seconds per function at 420
+  statements are within 1.5× of the value at 120.
 
-### S11 — acceptance: the dogfood corpus on the Prepared path
+### P5 — the M1 driver generator and the wall census as committed tools
 
-- **Module:** `tests/dogfood/acorn-harness.mjs` gains a Prepared mode beside its existing one; a typed driver
-  source that imports `parse`, parses a corpus file embedded as a string, and returns a structural comparison
-  result as a number (no AST crosses the Wasm boundary).
-- **Reuses:** `acorn-corpus.mjs`, `ast-diff.mjs` for the node-side oracle, S0's option constant.
-- **Quality criterion:** one harness with a mode flag, not a copy.
-- **Acceptance:** goals 1 and 2 of this issue.
+- **Module:** `tests/dogfood/acorn-prepared-walls.mjs` and `tests/dogfood/acorn-prepared-driver.mjs`, launched
+  through the existing `tests/dogfood/run-dogfood-script.ts`. No compiler change.
+- **Does:** builds the script form from `setupAcorn()`; generates the driver from the oracle AST; compiles; prints
+  the program-level refusal, or the abort bodies grouped by refusal, then runs and prints how the run ended.
+  `--peel <name>` applies a named rewrite to a copy, so the walls behind a stop stay measurable; `--json`.
+- **Reuses:** `setupAcorn`, `acorn-corpus.mjs`, `requiredPreparedFailure`, `requiredPreparedAbortBodies`,
+  `requiredPreparedAbortSites`.
+- **Quality criterion:** the rewrites are one table (name → AST predicate → replacement) applied by one function;
+  one exported option constant for every compile; no per-wall branch in the launcher.
+- **Acceptance:** reproduces tables A–D on the head it lands on; then carries M1's acceptance.
+
+### P6 — `parseInt`, `parseFloat`, `BigInt` (B7)
+
+Slices of #7350 (built-in globals as values), not a new mechanism: each is one row in the realm's global table
+and callable through the existing built-in call. No identifier is special-cased in from-ast.
+**Acceptance:** `parseInt(s, 16) + parseFloat("1.5")` executes; `typeof BigInt` answers what the realm has.
 
 ## Acceptance criteria
 
-- Goals 1 and 2 above, on unmodified pinned acorn.
-- No child lands with a regression of a test262 verdict on the current edition, and JS-host output stays
-  byte-identical.
-- Every child's PR records the census before and after (S0), with head and date.
+- M1 as defined above; then M2 on the unmodified file.
+- No child lands with a changed test262 verdict on the current edition; JS-host output stays byte-identical.
+- Every child's PR records the census before and after, with head and date.
 
 ## Not in scope
 
-The JS-host lane; the legacy AST path; exporting dynamic values out of the binary; acorn's performance.
+The JS-host lane; the legacy AST path; exporting dynamic values out of the binary; acorn's run-time speed.
