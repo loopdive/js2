@@ -27,11 +27,12 @@ const options = (): Test262CompileOptions =>
   }) as Test262CompileOptions;
 
 // (#7354 U) These programs compile without abort bodies: under them a refusal inside a function becomes that
-// function's abort body, and these cases are about the refusal's code.
+// function's abort body, and these cases are about the refusal's code. (#7689) The Prepared path builds every literal
+// its in-module engine compiles, wherever it stands, so the refused literal is one the engine does not compile.
 describe("#7364 — Prepared-path refusals instead of invariant crashes", () => {
   it.each([
-    ["a literal's .exec", 'var m = /a/.exec("a");'],
-    ["a literal's .source", "var s = /a/.source;"],
+    ["a literal's .exec", 'var m = /a{1000000}/.exec("a");'],
+    ["a literal's .source", "var s = /a{1000000}/.source;"],
   ])("refuses a RegExp literal without a provider: %s", async (_label, source) => {
     const result = await compile(source, options(), undefined, "refuse");
     expect(result.success).toBe(false);

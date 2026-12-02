@@ -21,7 +21,7 @@ afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 240_000;
 /** A construct the path refuses by name today; a slice that lowers it swaps this constant. */
-const UNLOWERABLE = "/a/";
+const UNLOWERABLE = "/a{1000000}/"; // (#7689) a pattern the in-module engine does not compile
 const REGEXP_REFUSAL = (unit: string) => `ir/from-ast: RegExp literal has no provider (${unit})`;
 
 /** `source` compiles, validates, and traps in the abort body of `name`, which its table lists. */

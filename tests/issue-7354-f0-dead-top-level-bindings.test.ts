@@ -136,7 +136,9 @@ const KEPT = [
     "var x = +(() => 1); var r = 1;",
     "closure must have a return type annotation",
   ],
-  ["its `+` converts a RegExp", "var x = +/a/; var r = 1;", "RegExp literal has no provider"],
+  // (#7689) `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype rows (its ToPrimitive
+  // has no provider yet); a literal the in-module engine does not compile still reaches the named refusal.
+  ["its `+` converts a RegExp", "var x = +/a{1000000}/; var r = 1;", "RegExp literal has no provider"],
   // A script `var valueOf = …` would make it a call.
   ["its `+` converts the global object", "var x = +globalThis; var r = 1;", 'identifier "globalThis"'],
   ["literal eval source names it", `${DEAD} eval("o");`, CLOSURE],

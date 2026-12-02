@@ -3,8 +3,8 @@
  * (#7364) The one rule for which static RegExp constructions a lane builds, asked by the selector before it claims
  * and by from-ast where it builds (the only gate on a producer without a selector, the Prepared path). A lane builds
  * a construction through the host constructor, or (#7106 lever R) through its in-module engine when the pattern
- * compiles there and the construction's consumer is one the IR lowers. Every question has an explicit answer: a lane
- * that does not answer a capability builds nothing with it.
+ * compiles there and, on a lane without the realm RegExp object, the construction's consumer is one the IR lowers.
+ * Every question has an explicit answer: a lane that does not answer a capability builds nothing with it.
  */
 import { ts } from "../ts-api.js";
 import type { IrBackendTargetCapability } from "./backend/legality.js";
@@ -26,9 +26,11 @@ export interface RegExpBuildAnswers {
 }
 
 /**
- * A static construction the in-module engine builds where the IR consumes it: the receiver of `.test(…)` /
- * `.exec(…)` (R1/R2), a discarded statement (which still throws an invalid pair's SyntaxError), or (R3) an operand
- * of `+`. A property read (`/a/.source`) or a binding has no lowering for it yet.
+ * A static construction the in-module engine builds. On a lane with the realm RegExp object (`native-regexp-object`,
+ * the Prepared path) a literal is an ordinary object carried as a dynamic value, which every position accepts.
+ * Elsewhere the engine builds only where the IR consumes the construction: the receiver of `.test(…)` / `.exec(…)`
+ * (R1/R2), a discarded statement (which still throws an invalid pair's SyntaxError), or (R3) an operand of `+`; a
+ * property read (`/a/.source`) or a binding has no lowering for it there.
  */
 export function nativeStaticRegExpBuilt(expr: ts.Expression, lane: RegExpBuildAnswers | undefined): boolean {
   const pair = staticRegExpPair(expr, (node) => lane?.isLibOnlyBinding?.(node) === true);
@@ -38,15 +40,8 @@ export function nativeStaticRegExpBuilt(expr: ts.Expression, lane: RegExpBuildAn
     lane.nativeRegExpCompiles?.(pair.pattern, pair.flags) !== true
   )
     return false;
+  if (lane.supportsBackendCapability?.("native-regexp-object") === true) return ts.isRegularExpressionLiteral(expr);
   const consumer = outermostParenthesized(expr).parent;
-  if (lane.supportsBackendCapability?.("native-regexp-object") === true)
-    return (
-      ts.isRegularExpressionLiteral(expr) &&
-      (ts.isExpressionStatement(consumer) ||
-        (ts.isVariableDeclaration(consumer) && consumer.initializer === outermostParenthesized(expr)) ||
-        (ts.isPropertyAccessExpression(consumer) && consumer.name.text === "test"))
-    );
-
   const methodReceiver =
     ts.isPropertyAccessExpression(consumer) &&
     ts.isCallExpression(consumer.parent) &&
