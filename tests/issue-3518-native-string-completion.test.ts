@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import {
@@ -6,6 +6,7 @@ import {
   fillNativeStringLiteralResources,
   requireNativeStringLiteral,
   requireCompletedNativeStringLiterals,
+  nativeStringLiteralReservationInventory,
 } from "../src/backend/wasmgc/resources/native-string-literals.js";
 
 function fixture(oversized = false) {
@@ -60,6 +61,36 @@ describe("native string producer completion", () => {
     binding.global.object.init = [];
     expect(() => tx.seal()).toThrow("altered completed global");
   });
+  it("authenticates all issued tokens, including private chunks, at completion", () => {
+    const { tx, pack } = fixture(true);
+    tx.freezeReservations();
+    fillNativeStringLiteralResources(tx, pack);
+    const inventory = nativeStringLiteralReservationInventory(tx, pack);
+    const checked = vi.spyOn(tx, "assertPhysicalIndexToken");
+    expect(requireCompletedNativeStringLiterals(tx, pack)).toBe(pack);
+    expect(new Set(checked.mock.calls.map(([token]) => token))).toEqual(
+      new Set([
+        ...pack.types,
+        ...inventory.globals.map(({ global }) => global),
+        ...inventory.functions.map((row) => row.function),
+      ]),
+    );
+  });
+
+  it.each(["reserving", "foreign", "forged"] as const)("refuses a %s index assertion", (kind) => {
+    const { tx, pack } = fixture();
+    const authentic = pack.types[0]!;
+    if (kind !== "reserving") {
+      tx.freezeReservations();
+      expect(tx.assertPhysicalIndexToken(authentic)).toBeUndefined();
+    }
+    const token = kind === "foreign" ? fixture().pack.types[0]! : kind === "forged" ? { ...authentic } : authentic;
+    expect(() => tx.assertPhysicalIndexToken(token)).toThrow(
+      kind === "reserving" ? "physical index requested in reserving" : "foreign or forged",
+    );
+    expect(tx.state).toBe("failed");
+  });
+
   it("rejects altered oversized literal bodies", () => {
     const { tx, pack } = fixture(true);
     tx.freezeReservations();
