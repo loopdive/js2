@@ -167,6 +167,11 @@ var out = s() + a[0] + b.length + String(b[3]);`,
     "a computed read of an absent name and a computed write of a new name",
     'var o = { a: 1 }, k = "b", p = {}, x = "x"; p[x] = 1; var out = String(o[k]) + String(p.x);',
   ],
+  // Already answered on main before #7692 (the for-in snapshot, #7377): this row used to pin an abort that no longer happens.
+  [
+    "for-in over a literal in a function",
+    'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
+  ],
 ];
 
 describe("#7579 — array literals and computed keys agree with node", () => {
@@ -206,10 +211,6 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     [
       "for-of over a literal in a function",
       "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
-    ],
-    [
-      "for-in over a literal in a function",
-      'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 

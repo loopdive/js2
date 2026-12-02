@@ -12,6 +12,7 @@
  * nothing when the key's values are known and name no writer.
  */
 import { ts } from "../ts-api.js";
+import { mayReadGlobalBindingWriter } from "../shared/intrinsic-prototype-writes.js";
 import {
   isLogicalAssignmentTarget,
   isStoreTarget,
@@ -195,7 +196,7 @@ function computedReadKey(node: ts.Node): ts.Expression | undefined {
  * keys are its operands' exact ones (`exactKey`); as a write of any key on any object, a key writer's other mention
  * (`var d = Object.defineProperty`, `o["assign"]`, `.call`), a `with` statement and any spelling of `Reflect`; and a
  * read by key (`o["define" + p]`, `var {[k]: d} = o`), weighed once the program's names are known
- * ({@link realmWrittenKeys}).
+ * ({@link realmMemberFacts}).
  */
 export function memberWrites(node: ts.Node, write: (write: MemberWrite) => void): void {
   const computedKey = computedReadKey(node);
@@ -272,17 +273,30 @@ function nameKeyValues(
 
 const namesWriter = (value: KeyValue): boolean => typeof value === "string" && isWriterName(value);
 
-/** Whether no computed read may read a key writer: each key's values are known under `rebound` and name no writer. */
-function computedReadsNameNoWriter(
+interface RealmMemberFacts {
+  readonly writtenKeys: ReadonlySet<string> | undefined;
+  readonly ambiguousGlobalReads: boolean;
+}
+
+const UNKNOWN_WRITES: RealmMemberFacts = { writtenKeys: undefined, ambiguousGlobalReads: true };
+
+/** A computed read must have known values that name neither an unseen writer nor a reflective global route. */
+function computedReadFacts(
   keys: readonly ts.Expression[],
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
-  rebound: ReadonlySet<string>,
-): boolean {
-  const names = nameKeyValues(bindings, rebound);
-  return keys.every((key) => {
+  writtenKeys: ReadonlySet<string>,
+): RealmMemberFacts {
+  const names = nameKeyValues(bindings, writtenKeys);
+  let ambiguousGlobalReads = false;
+  for (const key of keys) {
     const values = keyValues(key, names);
-    return values !== undefined && ![...values].some(namesWriter);
-  });
+    if (values === undefined) return UNKNOWN_WRITES;
+    for (const value of values) {
+      if (namesWriter(value)) return UNKNOWN_WRITES;
+      if (typeof value === "string" && mayReadGlobalBindingWriter(value)) ambiguousGlobalReads = true;
+    }
+  }
+  return { writtenKeys, ambiguousGlobalReads };
 }
 
 /**
@@ -308,14 +322,14 @@ function freshNames(bindings: ReadonlyMap<string, readonly NameBinding[]>): Map<
  * every write naming it as a key (or naming no key) reaches no realm object itself. A created value is fresh while
  * `Object.create` is the built-in: `createIsBuiltin` (every `Object` it is read off is pristine and never escapes)
  * and no reaching write names `create`. The largest such set is found by dropping names (and the created values)
- * until none is written. Then the computed reads write nothing or every key ({@link computedReadsNameNoWriter}, a name
+ * until none is written. Then the computed reads write nothing or every key ({@link computedReadFacts}, a name
  * those keys name being any value); they add no key, so the loop is not run again.
  */
-export function realmWrittenKeys(
+export function realmMemberFacts(
   writes: readonly MemberWrite[],
   bindings: ReadonlyMap<string, readonly NameBinding[]>,
   createIsBuiltin: boolean,
-): ReadonlySet<string> | undefined {
+): RealmMemberFacts {
   const stores = writes.filter((write): write is MemberStore => "receiver" in write);
   const computedKeys = writes.flatMap((write) => ("computedKey" in write ? [write.computedKey] : []));
   const fresh = freshNames(bindings);
@@ -329,13 +343,12 @@ export function realmWrittenKeys(
     const reaching = stores.filter(({ receiver }) => receiver === undefined || !holdsFresh(receiver));
     const keys = new Set<string>();
     for (const { key } of reaching) {
-      if (key === undefined) return undefined;
+      if (key === undefined) return UNKNOWN_WRITES;
       keys.add(key);
     }
     const rebound = [...fresh.keys()].filter((name) => keys.has(name));
     const createWritten = created && keys.has("create");
-    if (rebound.length === 0 && !createWritten)
-      return computedReadsNameNoWriter(computedKeys, bindings, keys) ? keys : undefined;
+    if (rebound.length === 0 && !createWritten) return computedReadFacts(computedKeys, bindings, keys);
     rebound.forEach((name) => fresh.delete(name));
     if (createWritten) created = false;
   }
