@@ -291,7 +291,6 @@ export function planNativeStringValuePhysical(
     fail("invalid representation options");
   const canonicalDemands = collectNativeStringValueDemands(demands.program, demands.projection);
   same(demands, canonicalDemands, "stale or mismatched demand census");
-  const regexpPrograms = demands.program.runtimeSupport?.regexpLiterals?.rows.map((row) => row.program);
   const realmLiterals =
     realmRequirements === undefined ? undefined : planNativeRealmLiterals(realmRequirements, options.utf8Storage);
   if (
@@ -299,6 +298,16 @@ export function planNativeStringValuePhysical(
     (realmRequirements.program !== demands.program || realmRequirements.projection !== demands.projection)
   )
     fail("foreign realm program/projection");
+  const regexpTable = demands.program.runtimeSupport?.regexpLiterals;
+  const objectUses = realmRequirements?.description.objectUses ?? [];
+  if (!regexpTable && objectUses.some(({ feature }) => feature === "js.object.create-regexp"))
+    fail("RegExp creation has no verified literal table");
+  // A refused source body can leave live brand tests and matching code without any constructor selector.
+  const regexpPrograms =
+    regexpTable?.rows.map((row) => row.program) ??
+    (objectUses.some(({ feature }) => feature === "js.object.is-regexp" || feature === "js.object.regexp-match")
+      ? []
+      : undefined);
   const executable = (occurrence: number) =>
     demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
   const invocationRequirements = nativeStringInvocationRequirements(demands, options.utf8Storage, expectedInvocation);

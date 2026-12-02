@@ -73,7 +73,6 @@ export function reserveNativeRegExpLiteralResources(
 ) {
   const selected = Object.freeze([...programs]);
   if (
-    selected.length === 0 ||
     selected.some(
       (program) =>
         !Object.isFrozen(program) ||
@@ -83,7 +82,7 @@ export function reserveNativeRegExpLiteralResources(
         program.classTable.length > REGEXP_I32_ARRAY_CHUNK,
     )
   )
-    throw new Error("native RegExp literal table requires a nonempty population of supported constant arrays");
+    throw new Error("native RegExp literal table requires supported constant arrays");
   const recipe = declareNativeRegExpLiteralResources(key, words.key, anyString.key, selected.length);
   const records = executeNativeResourceRecipe(
     tx,
