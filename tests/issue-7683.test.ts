@@ -9,11 +9,12 @@
  * same function evaluated as JavaScript.
  */
 import { describe, expect, it } from "vitest";
-import { countersOf } from "../src/ir/analysis/induction.js";
+import { countersOf, definitionsOf } from "../src/ir/analysis/induction.js";
 import { slotSsaOf, type SlotDef } from "../src/ir/analysis/slot-ssa.js";
 import {
   asBlockId,
   asValueId,
+  forEachInstrDeep,
   irVal,
   verifyIrFunction,
   type IrBinop,
@@ -92,6 +93,20 @@ const forLoop = (cond: IrInstr[], condValue: number, body: IrInstr[], update: Ir
   result: null,
   resultType: null,
 });
+
+const inTry = (body: IrInstr[]): IrInstr[] => [{ kind: "try", body, result: null, resultType: null } as IrInstr];
+/** A `switch` that keeps its discriminant in `discSlot`. */
+const switchOn = (discSlot: number, body: IrInstr[]): IrInstr =>
+  ({
+    kind: "switch",
+    disc: asValueId(90),
+    discSlot,
+    tests: [null],
+    bodies: [body],
+    breakLabel: 7 as IrLabelId,
+    result: null,
+    resultType: null,
+  }) as IrInstr;
 
 function fn(instrs: IrInstr[], slotCount = 1): IrFunction {
   return {
@@ -184,6 +199,41 @@ describe("#7683 SSA view over slots", () => {
     expect(reaching(f, 3)).toEqual({ kind: "unknown" });
   });
 
+  it("an inner loop has its own header merge, fed by the outer one", () => {
+    const inner = whileLoop([read(2)], 90, [num(3, 7), write(3)]);
+    const outer = { ...whileLoop([read(1)], 90, [inner]), loopLabel: 1 as IrLabelId } as IrInstr;
+    const f = fn([outer]);
+    const view = slotSsaOf(f)!.reaching;
+    const outerDef = view.get(asValueId(1))!;
+    const innerDef = view.get(asValueId(2))!;
+    expect(outerDef.kind === "merge" && outerDef.loop).toBe(outer);
+    expect(innerDef.kind === "merge" && innerDef.loop).toBe(inner);
+    expect(innerDef.kind === "merge" && innerDef.inputs[0]).toBe(outerDef);
+  });
+
+  it("a break out of a labeled block reaches the code after it, and code after a return is unreachable", () => {
+    const labeled = {
+      kind: "labeled.block",
+      label: LOOP,
+      body: [num(1, 5), write(1), ifStmt(90, [jump("break")]), num(2, 6), write(2)],
+      result: null,
+      resultType: null,
+    } as IrInstr;
+    const returned = { kind: "early.return", value: null, result: null, resultType: null } as IrInstr;
+    const f = fn([labeled, read(3), returned, read(4)]);
+    expect(leaves(reaching(f, 3))).toEqual(["write:1", "write:2"]);
+    expect(reaching(f, 4)).toEqual({ kind: "unknown" });
+  });
+
+  it("a jump out of an unmodelled instruction carries unknown for what that instruction writes", () => {
+    const f = fn([whileLoop([], 90, inTry([num(1, 5), write(1), jump("break")])), read(2)]);
+    expect(leaves(reaching(f, 2))).toContain("unknown");
+  });
+
+  it("a slot an instruction keeps its own state in reads as unknown", () => {
+    expect(reaching(fn([switchOn(0, [read(1)])]), 1)).toEqual({ kind: "unknown" });
+  });
+
   it("gives no view for a function whose slot state it cannot see", () => {
     const raw = { kind: "raw.wasm", ops: [], stackDelta: 0, result: null, resultType: null } as unknown as IrInstr;
     expect(slotSsaOf(fn([raw]))).toBeUndefined();
@@ -200,35 +250,44 @@ interface LoopShape {
   readonly delta?: number | "param";
   readonly postCond?: boolean;
   readonly after?: IrInstr[];
+  /** Puts the bound on the left of the comparison. */
+  readonly boundFirst?: boolean;
+  readonly wrapStep?: (step: IrInstr[]) => IrInstr[];
 }
 
 /** `s0 = init; while (s0 <relation> bound) { s0 = s0 <step> delta }` followed by `after`. */
 function counted(shape: LoopShape): IrFunction {
-  const {
-    init = 0,
-    relation = "f64.lt",
-    bound = 100,
-    step = "f64.add",
-    delta = 1,
-    postCond = false,
-    after = [],
-  } = shape;
+  const { init = 0, relation = "f64.lt", bound = 100, step = "f64.add", delta = 1, postCond = false } = shape;
   const boundId = bound === "param" ? 90 : 3;
   const deltaId = delta === "param" ? 90 : 6;
+  const compare = shape.boundFirst ? bin(4, relation, boundId, 2) : bin(4, relation, 2, boundId);
+  const stepInstrs = [read(5), ...(delta === "param" ? [] : [num(6, delta)]), bin(7, step, 5, deltaId), write(7)];
   return fn([
     num(1, init),
     write(1),
     whileLoop(
-      [read(2), ...(bound === "param" ? [] : [num(3, bound)]), bin(4, relation, 2, boundId)],
+      [read(2), ...(bound === "param" ? [] : [num(3, bound)]), compare],
       4,
-      [read(5), ...(delta === "param" ? [] : [num(6, delta)]), bin(7, step, 5, deltaId), write(7)],
+      shape.wrapStep ? shape.wrapStep(stepInstrs) : stepInstrs,
       postCond,
     ),
-    ...after,
+    ...(shape.after ?? []),
   ]);
 }
 
-const isCounter = (f: IrFunction): boolean => countersOf(f, slotSsaOf(f)!).has(0);
+/** `counted`, with the loop's bound replaced by a string length. */
+function countedToLength(relation: IrBinop, delta: number): IrFunction {
+  const f = counted({ relation, delta });
+  const length = { kind: "string.len", value: asValueId(91), result: asValueId(3), resultType: F64 } as IrInstr;
+  const instrs = f.blocks[0]!.instrs.map((instr) =>
+    instr.kind === "while.loop"
+      ? { ...instr, cond: instr.cond.map((nested) => (nested.result === length.result ? length : nested)) }
+      : instr,
+  );
+  return { ...f, blocks: [{ ...f.blocks[0]!, instrs }] };
+}
+
+const isCounter = (f: IrFunction): boolean => countersOf(f, slotSsaOf(f)!, definitionsOf(f)).has(0);
 
 describe("#7683 counter proof", () => {
   it("proves an increasing and a decreasing counter with a constant bound", () => {
@@ -236,6 +295,17 @@ describe("#7683 counter proof", () => {
     expect(isCounter(counted({ relation: "f64.le", delta: 2 }))).toBe(true);
     expect(isCounter(counted({ init: 10, relation: "f64.ge", bound: 0, step: "f64.sub" }))).toBe(true);
     expect(isCounter(counted({ init: 10, relation: "f64.gt", bound: 0, delta: -3 }))).toBe(true);
+  });
+
+  it("reads the comparison from either side", () => {
+    expect(isCounter(counted({ relation: "f64.gt", boundFirst: true }))).toBe(true);
+    expect(isCounter(counted({ relation: "f64.lt", boundFirst: true }))).toBe(false);
+  });
+
+  it("accepts a length as the bound of a unit step under `<` only", () => {
+    expect(isCounter(countedToLength("f64.lt", 1))).toBe(true);
+    expect(isCounter(countedToLength("f64.lt", 2))).toBe(false);
+    expect(isCounter(countedToLength("f64.le", 1))).toBe(false);
   });
 
   it.each<[string, LoopShape]>([
@@ -250,6 +320,14 @@ describe("#7683 counter proof", () => {
     ["a step away from the bound", { relation: "f64.lt", step: "f64.sub" }],
     ["a condition that is not an ordering", { relation: "f64.ne" }],
     ["a post-test loop", { postCond: true }],
+    ["a step inside an instruction the view does not model", { wrapStep: inTry }],
+    [
+      "a second step in the same iteration",
+      { wrapStep: (step) => [...step, read(20), num(21, 1), bin(22, "f64.add", 20, 21), write(22)] },
+    ],
+    // `-5 < 0` bounds the sum, but the step itself is not an int32 constant.
+    ["a step whose negated constant leaves int32", { init: -5, bound: 0, step: "f64.sub", delta: -2147483648 }],
+    ["a slot another instruction keeps its state in", { after: [switchOn(0, [])] }],
     ["another write that is not a constant", { after: [write(90)] }],
     // After the loop the read still reaches the header merge, but the condition has just failed.
     ["a step after the loop", { after: [read(10), num(11, 1), bin(12, "f64.add", 10, 11), write(12)] }],
@@ -268,6 +346,19 @@ describe("#7683 narrowing pass on IR", () => {
     const narrowed = narrowCounters(counted({}));
     expect(verifyIrFunction(narrowed)).toEqual([]);
     expect(narrowed.slots![0]!.type).toEqual({ kind: "i32" });
+    // The verifier does not compare a slot access with the slot's type, so it is asserted here.
+    const valueTypes = new Map<unknown, unknown>();
+    const accesses: IrInstr[] = [];
+    for (const instr of narrowed.blocks[0]!.instrs) {
+      forEachInstrDeep(instr, (nested) => {
+        if (nested.result !== null) valueTypes.set(nested.result, nested.resultType);
+        if (nested.kind === "slot.read" || nested.kind === "slot.write") accesses.push(nested);
+      });
+    }
+    expect(accesses.length).toBe(4);
+    for (const access of accesses) {
+      expect(access.kind === "slot.read" ? access.resultType : valueTypes.get(access.value)).toEqual(BOOL);
+    }
     const loop = narrowed.blocks[0]!.instrs.find((instr) => instr.kind === "while.loop")!;
     const ops = (buffer: readonly IrInstr[]) => buffer.flatMap((instr) => (instr.kind === "binary" ? [instr.op] : []));
     expect(loop.kind === "while.loop" && ops(loop.cond)).toEqual(["i32.lt_s"]);
@@ -306,6 +397,26 @@ describe("#7683 narrowing pass end to end (Prepared standalone)", () => {
       "a counter used in a division",
       "let s = 0; for (let i = 1; i < 5; i = i + 1) { s = s + 1 / i; } return s;",
       1 + 1 / 2 + 1 / 3 + 1 / 4,
+    ],
+    [
+      "a counter at the top of int32",
+      "let s = 0; for (let i = 2147483640; i < 2147483647; i = i + 1) { s = s + 1; } return s;",
+      7,
+    ],
+    [
+      "a counter at the bottom of int32",
+      "let s = 0; for (let i = -2147483640; i > -2147483648; i = i - 1) { s = s + 1; } return s;",
+      8,
+    ],
+    [
+      "a bound on the left and equality tests on the counter",
+      "let s = 0; for (let i = 0; 10 > i; i = i + 1) { if (i === 3) { s = s + 100; } if (3 !== i) { s = s + 1; } } return s;",
+      109,
+    ],
+    [
+      "a string length as the bound",
+      "const t: string = 'hello'; let s = 0; for (let i = 0; i < t.length; i = i + 1) { s = s + i; } return s;",
+      10,
     ],
   ])("%s computes what JavaScript computes, with an i32 counter", async (_name, body, expected) => {
     const { result, wat } = await runPrepared(`export function run(): number { ${body} }`);

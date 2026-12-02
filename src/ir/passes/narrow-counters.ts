@@ -11,11 +11,10 @@
 // The `f64` step and constants it replaces are left in place and die in the
 // following hygiene round.
 
-import { countersOf, int32Constant, type CounterWrites } from "../analysis/induction.js";
+import { countersOf, definitionsOf, int32Constant, type CounterWrite } from "../analysis/induction.js";
 import { slotSsaOf } from "../analysis/slot-ssa.js";
 import {
   asValueId,
-  forEachInstrDeep,
   mapNestedBuffers,
   type IrBinop,
   type IrFunction,
@@ -39,16 +38,12 @@ const I32_COMPARE: Partial<Record<IrBinop, IrBinop>> = {
 
 export function narrowCounters(fn: IrFunction): IrFunction {
   const ssa = slotSsaOf(fn);
-  const counters = ssa && countersOf(fn, ssa);
-  if (!counters || counters.size === 0) return fn;
+  if (!ssa) return fn;
+  const defs = definitionsOf(fn);
+  const counters = countersOf(fn, ssa, defs);
+  if (counters.size === 0) return fn;
 
   const block = fn.blocks[0]!;
-  const defs = new Map<IrValueId, IrInstr>();
-  for (const instr of block.instrs) {
-    forEachInstrDeep(instr, (nested) => {
-      if (nested.result !== null) defs.set(nested.result, nested);
-    });
-  }
   let valueCount = fn.valueCount;
   const fresh = (): IrValueId => asValueId(valueCount++);
   /** The `i32` value of each rewritten counter read, keyed by the read's original `f64` result. */
@@ -62,23 +57,22 @@ export function narrowCounters(fn: IrFunction): IrFunction {
     site: like.site,
   });
 
-  const rewriteWrite = (write: IrInstrSlotWrite, roles: CounterWrites): IrInstr[] => {
-    const role = roles.get(write)!;
-    if (typeof role === "number") {
-      const initial = constant(role, write);
+  const rewriteWrite = (write: IrInstrSlotWrite, role: CounterWrite): IrInstr[] => {
+    if ("initial" in role) {
+      const initial = constant(role.initial, write);
       return [initial, { ...write, value: initial.result }];
     }
-    const amount = constant(Math.abs(role.delta), write);
-    const sum: IrInstrBinary = {
+    const delta = constant(role.delta, write);
+    const sum: IrInstrBinary & { result: IrValueId } = {
       kind: "binary",
-      op: role.delta > 0 ? "i32.add" : "i32.sub",
+      op: "i32.add",
       lhs: narrowed.get(role.read)!,
-      rhs: amount.result,
+      rhs: delta.result,
       result: fresh(),
       resultType: I32,
       site: write.site,
     };
-    return [amount, sum, { ...write, value: sum.result! }];
+    return [delta, sum, { ...write, value: sum.result }];
   };
 
   /** `counter <cmp> integer constant` in either operand order, as an `i32` comparison. */
@@ -110,7 +104,7 @@ export function narrowCounters(fn: IrFunction): IrFunction {
         ];
       }
       if (instr.kind === "slot.write" && counters.has(instr.slotIndex)) {
-        return rewriteWrite(instr, counters.get(instr.slotIndex)!);
+        return rewriteWrite(instr, counters.get(instr.slotIndex)!.get(instr)!);
       }
       if (instr.kind === "binary") return rewriteCompare(instr) ?? [instr];
       return [mapNestedBuffers(instr, rewrite)];

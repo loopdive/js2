@@ -79,9 +79,7 @@ export function optimizePreparedIrProgramIr(
   const mono = monomorphize(
     {
       ...inlined,
-      functions: inlined.functions.map((fn) =>
-        validate(runHygienePassesIr(fn, allocations, controls.gvnMode, counters)),
-      ),
+      functions: inlined.functions.map((fn) => validate(hygiene(fn))),
     },
     allocations,
   );
@@ -111,16 +109,11 @@ export function optimizePreparedIrProgramIr(
     ...inlined,
     ...tagged.module,
     functions: tagged.module.functions.map((fn) => {
-      const optimized = runHygienePassesIr(fn, allocations, controls.gvnMode, counters);
+      const optimized = hygiene(fn);
       return validate(
         batch === "off"
           ? optimized
-          : runHygienePassesIr(
-              batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch)),
-              allocations,
-              controls.gvnMode,
-              counters,
-            ),
+          : hygiene(batchStringConcat(optimized, allocations, stringConcatManyArityCap(batch))),
       );
     }),
   };

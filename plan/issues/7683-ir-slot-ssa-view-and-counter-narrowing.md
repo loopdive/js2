@@ -52,56 +52,68 @@ foundation the unboxing and speculation children of #7682 ask.
 
 | Module | Concern | New or changed |
 | --- | --- | --- |
-| `src/ir/analysis/slot-ssa.ts` | For each `slot.read`, its reaching definition: one `slot.write` value, a merge at a loop header or `if` join, or the function-entry default. Pure; walks buffers through `forEachNestedBuffer`. | new |
-| `src/ir/analysis/induction.ts` | From the SSA view: which slot is a counter of which loop (one initial definition, one step `read ± integer constant`), and its integer range from the loop condition. Pure. | new |
-| `src/ir/passes/narrow-counters.ts` | Retypes a proven counter slot from `f64` to `i32` and rewrites its reads (`slot.read` + `f64.convert_i32_s`) and its step write (`i32.add`). | new |
+| `src/ir/analysis/slot-ssa.ts` | For each `slot.read`, its reaching definition: one `slot.write`, the function-entry default, a merge at a loop header or after a branch, or `unknown`. Pure. | new |
+| `src/ir/analysis/induction.ts` | From the SSA view: which `f64` slots always hold an int32, and the role of each of their writes (initial constant or step). Pure. | new |
+| `src/ir/passes/narrow-counters.ts` | Retypes a proven slot to `i32` and rewrites its reads (`slot.read` + `f64.convert_i32_s`), its writes (`i32.const`, `i32.add`) and its compares against an int32 constant. | new |
+| `src/ir/analysis/effects.ts` | `stateSlotsOf`: the slots an instruction keeps its own state in (`forof.*`, the `try` payload, the `switch` discriminant). `effectsOf` now reports all of them as written; before, it omitted the `try` and `switch` ones. | changed |
 | `src/ir/program-middleend-ir.ts` | Run the pass after the first hygiene round, before inlining, and repeat hygiene on a function it changed. | one call |
 
-The pass runs on the Prepared path only. The ordinary pipeline also serves the
-JS environment, whose output must stay byte-identical.
+The pass runs on the Prepared path only (`optimizePreparedIrProgramIr`). The
+ordinary pipeline, which also serves the JS environment, does not call it.
 
-Reused, not duplicated: the ADR-0018 traversal (`forEachNestedBuffer`,
-`mapNestedBuffers`), `dominanceOf` for the block level, and the read and write
-shapes `from-ast.ts` already emits for an `i32` slot (`readPromotedI32Slot`),
-so the lowerer needs no change.
+Reused, not duplicated:
+
+- `effectsOf` gives the slots a loop or an unmodelled instruction writes, and
+  says when a function touches slots it does not name (`allSlots`); the view
+  has no slot scan of its own.
+- `stateSlotsOf` is the one list of instruction-owned slots, asked by
+  `effectsOf` and by the counter proof.
+- `forEachInstrDeep` and `mapNestedBuffers` (the ADR-0018 traversal).
+- The read and write shapes `from-ast.ts` already emits for an `i32` slot, so
+  the lowerer needs no change.
 
 Removed duplicate: none in this PR. The syntax matcher stays until the next
 package retires it. The two do not agree everywhere, and the difference is a
 defect of the matcher (see "Finding" below), so an agreement test is not part
 of this PR.
 
-### Proof obligations for narrowing a slot
+### What is proven
 
-All must hold; otherwise the slot is left as it is.
+One invariant per slot: "the slot always holds an integer in int32 range". It
+is checked write by write; a slot with any other write is left as it is.
 
-1. Every definition reaching the loop header is either the initial value or
-   the step. The initial value is an integer constant in `i32` range and not
-   `-0`.
-2. The step is the only write inside the loop, executes at most once per
-   iteration, and is `read + c` or `read - c` with `c` a non-zero integer
-   constant.
-3. The loop condition bounds the counter before the step runs: `read < K` or
-   `read <= K` (mirrored for a decreasing counter), where `K` is an integer
-   constant, a `vec.len` or a `string.len`, such that `K + c` stays in `i32`
-   range.
-4. The view is exact for the slot: no write in a buffer kind the view does not
-   model. An unmodelled kind makes the view answer "unknown", never a guess.
+1. **Initial write.** Stores an integer constant in int32 range, not `-0`.
+   Several are allowed.
+2. **Step write.** Stores `read + c` or `read - c` (the read on the left), `c`
+   a non-zero int32 constant whose signed value also fits. The read's
+   reaching definition is the header merge of a loop, and the write sits in
+   that loop's body or update. Several are allowed, each proven by itself.
+3. **Bound.** That loop is not a post-test loop, and its condition compares
+   the same header merge (either operand order) with a finite constant such
+   that the bounded value plus `c` stays in int32 range, or, for `c = 1`
+   under `<`, with a `vec.len` or `string.len`.
+4. **Exactness.** A slot written inside `forof.*`, `try` or `switch`, or one
+   an instruction keeps its own state in, reads as `unknown` and is refused.
+   So is every slot of a function with several blocks, a suspension plan, or
+   an instruction that touches slots it does not name.
 
-A bound that is an unproven value (`i <= n` with `n` a parameter) fails
-obligation 3 and is left to the guarded-speculation package.
+Not narrowed, by design of this package: `i <= n` with `n` unproven (left to
+guarded speculation), a counter stepped inside `try` or `switch`, and
+`i = 1 + i` (constant on the left).
 
 ### Acceptance criteria
 
-- A counter with a constant bound gets the same storage, step and compare
-  whether it is written `i++` or `i = i + 1`, and the benchmark's outer loop
-  shows it in time (same command, before and after).
-- New unit tests for the view (straight line, `if` join, loop header, nested
-  loops, `break` and `continue`, unmodelled kind answers unknown), for the
-  counter analysis (each obligation has a refusing case) and for the pass
-  (runtime result equals JavaScript for increasing, decreasing, `<=`, step 2,
-  bound from `vec.len`).
+- A counter with a constant bound is stored as `i32` when written
+  `i = i + 1`, and the benchmark's outer loop shows it in time (same command,
+  before and after).
+- Unit tests for the view (straight line, branch join, loop header, nested
+  loops, `break`, `continue`, labeled block, return, unmodelled kind answers
+  unknown), for the proof (each obligation has a refusing case) and for the
+  pass (runtime result equals JavaScript for increasing, decreasing, `<=`,
+  step 2, both ends of int32, a length bound).
 - No verdict change on a loop-heavy test262 subset run on the IR path before
-  and after; the ordinary pipeline is not touched.
+  and after; output of the ordinary pipeline for the JS environment is
+  byte-identical.
 - Code quality: three new modules, one concern each, none over 300 lines, no
   function over the budget, no budget grant; none of them reads the
   TypeScript syntax tree.

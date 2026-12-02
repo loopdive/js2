@@ -10,12 +10,12 @@
 //
 // Precision is given up in one place only. `forof.*`, `try` and `switch` are
 // not modelled: every slot written inside one (including the slots the
-// instruction itself maintains) reads as `unknown` from there on. An unknown
-// is never a guess, so a consumer that needs a fact simply does not get one.
+// instruction keeps its own state in) reads as `unknown` inside it and after
+// it. An unknown is never a guess, so a consumer that needs a fact simply
+// does not get one.
 
 import {
   forEachInstrDeep,
-  forEachNestedBuffer,
   type IrFunction,
   type IrInstr,
   type IrInstrForLoop,
@@ -23,7 +23,8 @@ import {
   type IrInstrWhileLoop,
   type IrLabelId,
   type IrValueId,
-} from "../nodes.js";
+} from "../core/nodes.js";
+import { effectsOf } from "./effects.js";
 
 export type IrLoop = IrInstrWhileLoop | IrInstrForLoop;
 
@@ -52,17 +53,17 @@ interface Exits {
 
 /**
  * The SSA view of `fn`, or `undefined` when the function keeps slot state the
- * walk cannot see: several blocks, a suspension plan, or `raw.wasm` (which may
- * address locals by index).
+ * walk cannot see: several blocks, a suspension plan, or an instruction that
+ * touches slots it does not name (`raw.wasm`, generator ops).
  */
 export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
-  const slotCount = fn.slots?.length ?? 0;
-  if (fn.blocks.length !== 1 || fn.asyncPlan || fn.asyncRuntime || fn.generatorBufferSlot !== undefined) {
-    return undefined;
-  }
+  if (fn.blocks.length !== 1 || fn.asyncPlan) return undefined;
   const body = fn.blocks[0]!.instrs;
-  if (body.some((instr) => containsRawWasm(instr))) return undefined;
+  const effects = new Map<IrInstr, ReturnType<typeof effectsOf>>();
+  if (body.some((instr) => effectsOf(instr, effects).allSlots)) return undefined;
 
+  const slotCount = fn.slots?.length ?? 0;
+  const unknownState = (): SlotDef[] => new Array<SlotDef>(slotCount).fill(UNKNOWN);
   const reaching = new Map<IrValueId, SlotDef>();
   const exits = new Map<IrLabelId, Exits>();
   const exitsOf = (label: IrLabelId): Exits => {
@@ -70,91 +71,82 @@ export function slotSsaOf(fn: IrFunction): SlotSsa | undefined {
     if (!entry) exits.set(label, (entry = { break: [], continue: [] }));
     return entry;
   };
-  const takeExits = (label: IrLabelId | undefined, mode: keyof Exits): State[] => {
-    if (label === undefined) return [];
-    const states = exits.get(label)?.[mode] ?? [];
-    if (mode === "break") exits.delete(label);
-    return states;
-  };
+  const exitsTo = (label: IrLabelId | undefined, mode: keyof Exits): State[] =>
+    label === undefined ? [] : (exits.get(label)?.[mode] ?? []);
 
-  /** Walks `buffer` from `state` and returns the state after it. `opaque` freezes writes. */
-  const walk = (buffer: readonly IrInstr[], state: State, opaque: boolean): State => {
+  /** Walks `buffer` from `state`, which it owns, and returns the state after it. */
+  const walk = (buffer: readonly IrInstr[], state: State): State => {
     for (const instr of buffer) {
       switch (instr.kind) {
         case "slot.read":
           reaching.set(instr.result!, state ? state[instr.slotIndex]! : UNKNOWN);
           break;
         case "slot.write":
-          if (state && !opaque) state[instr.slotIndex] = { kind: "write", write: instr };
+          if (state) state[instr.slotIndex] = { kind: "write", write: instr };
           break;
         case "br.label":
-          exitsOf(instr.label)[instr.mode].push(state ? [...state] : null);
-          if (!opaque) state = null;
+          exitsOf(instr.label)[instr.mode].push(state);
+          state = null;
           break;
         case "early.return":
         case "throw":
-          if (!opaque) state = null;
+          state = null;
           break;
         case "if":
         case "if.stmt":
-          if (opaque) walkOpaque(instr, state);
-          else state = join([walk(instr.then, fork(state), false), walk(instr.else, fork(state), false)]);
+          state = join([walk(instr.then, fork(state)), walk(instr.else, fork(state))]);
           break;
         case "labeled.block":
-          if (opaque) walkOpaque(instr, state);
-          else state = join([walk(instr.body, state, false), ...takeExits(instr.label, "break")]);
+          state = join([walk(instr.body, state), ...exitsTo(instr.label, "break")]);
           break;
         case "while.loop":
         case "for.loop":
-          if (opaque) walkOpaque(instr, state);
-          else state = walkLoop(instr, state);
+          state = walkLoop(instr, state);
           break;
         default:
-          if (carriesBuffers(instr)) state = walkOpaque(instr, state);
+          // A plain instruction writes no slot and holds no jump, so this leaves `state` as it is.
+          state = walkUnmodelled(instr, state);
       }
     }
     return state;
   };
 
   const walkLoop = (loop: IrLoop, before: State): State => {
-    const header = before ? [...before] : unknownState(slotCount);
+    const header = before ? [...before] : unknownState();
     const merges = new Map<number, SlotDef[]>();
-    for (const slot of slotsWrittenIn(loop)) {
+    for (const slot of effectsOf(loop, effects).writeSlots) {
       const inputs = [header[slot]!];
       merges.set(slot, inputs);
       header[slot] = { kind: "merge", loop, inputs };
     }
-    const postTest = loop.kind === "while.loop" && loop.postCond === true;
     let afterCond: State;
     let back: State;
-    if (postTest) {
-      const afterBody = join([walk(loop.body, header, false), ...takeExits(loop.loopLabel, "continue")]);
-      afterCond = back = walk(loop.cond, afterBody, false);
+    if (loop.kind === "while.loop" && loop.postCond) {
+      const afterBody = join([walk(loop.body, header), ...exitsTo(loop.loopLabel, "continue")]);
+      afterCond = back = walk(loop.cond, afterBody);
     } else {
-      afterCond = walk(loop.cond, header, false);
-      const afterBody = join([walk(loop.body, fork(afterCond), false), ...takeExits(loop.loopLabel, "continue")]);
-      back = loop.kind === "for.loop" ? walk(loop.update, afterBody, false) : afterBody;
+      afterCond = walk(loop.cond, header);
+      const afterBody = join([walk(loop.body, fork(afterCond)), ...exitsTo(loop.loopLabel, "continue")]);
+      back = loop.kind === "for.loop" ? walk(loop.update, afterBody) : afterBody;
     }
     if (back) for (const [slot, inputs] of merges) inputs.push(back[slot]!);
-    const after = join([afterCond, ...takeExits(loop.loopLabel, "break")]);
+    const after = join([afterCond, ...exitsTo(loop.loopLabel, "break")]);
     return before ? after : null;
   };
 
-  /** An unmodelled instruction: what it writes becomes unknown, its reads are still recorded. */
-  const walkOpaque = (instr: IrInstr, state: State): State => {
-    const inside = state ? [...state] : unknownState(slotCount);
-    for (const slot of slotsWrittenIn(instr)) inside[slot] = UNKNOWN;
-    forEachNestedBuffer(instr, (buffer) => void walk(buffer, [...inside], true));
-    if (instr.kind === "switch") exits.delete(instr.breakLabel);
-    return state ? inside : null;
+  /** Everything `instr` writes becomes unknown; its reads and its jumps out see that frozen state. */
+  const walkUnmodelled = (instr: IrInstr, before: State): State => {
+    const frozen = before ? before : unknownState();
+    for (const slot of effectsOf(instr, effects).writeSlots) frozen[slot] = UNKNOWN;
+    forEachInstrDeep(instr, (nested) => {
+      if (nested.kind === "slot.read") reaching.set(nested.result!, frozen[nested.slotIndex]!);
+      else if (nested.kind === "br.label") exitsOf(nested.label)[nested.mode].push([...frozen]);
+    });
+    return before ? frozen : null;
   };
 
-  walk(body, new Array<SlotDef>(slotCount).fill(ENTRY), false);
+  walk(body, new Array<SlotDef>(slotCount).fill(ENTRY));
   return { reaching };
-}
-
-function unknownState(slotCount: number): SlotDef[] {
-  return new Array<SlotDef>(slotCount).fill(UNKNOWN);
 }
 
 function fork(state: State): State {
@@ -165,54 +157,8 @@ function fork(state: State): State {
 function join(states: readonly State[]): State {
   const live = states.filter((state): state is SlotDef[] => state !== null);
   if (live.length === 0) return null;
-  const first = live[0]!;
-  return first.map((def, slot) => {
+  return live[0]!.map((def, slot) => {
     const inputs = live.map((state) => state[slot]!);
     return inputs.every((input) => input === def) ? def : { kind: "merge", inputs };
   });
-}
-
-function carriesBuffers(instr: IrInstr): boolean {
-  let found = false;
-  forEachNestedBuffer(instr, () => {
-    found = true;
-  });
-  return found;
-}
-
-function containsRawWasm(instr: IrInstr): boolean {
-  let found = false;
-  forEachInstrDeep(instr, (nested) => {
-    found ||= nested.kind === "raw.wasm";
-  });
-  return found;
-}
-
-/** Every slot `instr` may write, through a `slot.write` or through a slot the instruction maintains itself. */
-function slotsWrittenIn(instr: IrInstr): Set<number> {
-  const slots = new Set<number>();
-  forEachInstrDeep(instr, (nested) => {
-    for (const slot of slotsMaintainedBy(nested)) slots.add(slot);
-  });
-  return slots;
-}
-
-/** The slots a single instruction writes without a nested `slot.write`. */
-export function slotsMaintainedBy(instr: IrInstr): readonly number[] {
-  switch (instr.kind) {
-    case "slot.write":
-      return [instr.slotIndex];
-    case "forof.vec":
-      return [instr.counterSlot, instr.lengthSlot, instr.vecSlot, instr.dataSlot, instr.elementSlot];
-    case "forof.iter":
-      return [instr.iterSlot, instr.resultSlot, instr.elementSlot];
-    case "forof.string":
-      return [instr.counterSlot, instr.lengthSlot, instr.strSlot, instr.elementSlot];
-    case "try":
-      return instr.catchClause && instr.catchClause.payloadSlot >= 0 ? [instr.catchClause.payloadSlot] : [];
-    case "switch":
-      return [instr.discSlot];
-    default:
-      return [];
-  }
 }
