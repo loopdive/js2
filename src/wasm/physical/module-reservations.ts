@@ -245,6 +245,7 @@ export class PhysicalModuleReservations {
   readonly #tokens = new Set<PhysicalReservation>();
   readonly #objects = new Set<object>();
   readonly #positions = new Map<PhysicalReservation, number>();
+  #batchImportOffsets!: Readonly<{ function: number; global: number; tag: number }>;
   readonly #records = new Map<PhysicalReservation, string>();
   readonly #typeRecords = new Map<TypeDef, { text: string; members: readonly TypeDef[] }>();
   readonly #arrays: { [K in PopulationKey]: PhysicalModuleStorage[K] };
@@ -755,6 +756,13 @@ export class PhysicalModuleReservations {
   freezeReservations(): void {
     // Indices are handed out from here on: the populations they count must be the registered ones.
     this.#closePhase("reserving");
+    const offsets = { function: 0, global: 0, tag: 0 };
+    for (const token of this.#tokens) {
+      if (token.kind === "function-import") offsets.function++;
+      else if (token.kind === "global-import") offsets.global++;
+      else if (token.kind === "tag-import") offsets.tag++;
+    }
+    this.#batchImportOffsets = offsets;
     this.#state = "filling";
   }
 
@@ -800,19 +808,15 @@ export class PhysicalModuleReservations {
       captured.push(descriptor.value);
     }
     // A Proxy descriptor trap can run during capture. Recheck the phase after it,
-    // then use private frozen tokens/positions without reading public arrays.
+    // then use private frozen layout offsets and positions without reading public arrays.
     if (this.#state !== "filling" && this.#state !== "sealed") this.#fail(`physical index requested in ${this.#state}`);
-    const offsets = { function: 0, global: 0, tag: 0 };
-    for (const token of this.#tokens) {
-      if (token.kind === "function-import") offsets.function++;
-      else if (token.kind === "global-import") offsets.global++;
-      else if (token.kind === "tag-import") offsets.tag++;
-    }
     const indices: number[] = [];
     for (const token of captured) {
       this.#owned(token);
       const offset =
-        token.kind === "function" || token.kind === "global" || token.kind === "tag" ? offsets[token.kind] : 0;
+        token.kind === "function" || token.kind === "global" || token.kind === "tag"
+          ? this.#batchImportOffsets[token.kind]
+          : 0;
       // The allocator admits no table/memory imports. Their positions, like
       // imported resources and flat type coordinates, are already final.
       indices.push(this.#positions.get(token)! + offset);
