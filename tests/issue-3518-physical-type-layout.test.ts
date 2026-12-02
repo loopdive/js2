@@ -15,6 +15,30 @@ const ref = (index: number): TypeDef => ({
 const plan = (types: TypeDef[], forced: ReadonlyArray<readonly [number, number]> = []) =>
   planPhysicalTypeSection(indexPhysicalTypes(types), forced);
 
+describe("physical reservation index spaces", () => {
+  it("uses separate frozen import offsets for batched function, global and tag indices", () => {
+    const tx = new PhysicalModuleReservations(createEmptyModule());
+    const signature = { params: [], results: [] };
+    const f0 = tx.reserveFunctionImport("import:f", "test", "f", signature);
+    const g0 = tx.reserveGlobalImport("import:g0", "test", "g0", { kind: "i32" }, false);
+    const g1 = tx.reserveGlobalImport("import:g1", "test", "g1", { kind: "i32" }, false);
+    const tags = ["t0", "t1", "t2"].map((name) =>
+      tx.reserveTag(`import:${name}`, signature, { kind: "import", module: "test", name }),
+    );
+    const fn = tx.reserveFunction("fn", "f", signature);
+    const global = tx.reserveGlobal("global", "g", { kind: "i32" }, false);
+    const tag = tx.reserveTag("tag", signature, { kind: "defined", name: "t" });
+    const batch = [fn, global, tag, f0, g0, g1, ...tags, fn];
+    const expected = [1, 2, 3, 0, 0, 1, 0, 1, 2, 1];
+    tx.freezeReservations();
+    expect(tx.physicalIndices(batch)).toEqual(expected);
+    tx.fillFunction(fn, { body: [], locals: [] });
+    tx.fillGlobal(global, [{ op: "i32.const", value: 0 }]);
+    tx.seal();
+    expect(tx.physicalIndices(batch)).toEqual(expected);
+  });
+});
+
 describe("physical type indexing and group identity", () => {
   it("retains exact definitions and distinguishes record, member and type coordinates", () => {
     const prefix = struct("prefix"),
