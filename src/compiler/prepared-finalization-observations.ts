@@ -79,10 +79,46 @@ export function observeModuleData(module: WasmModule): readonly DataObservation[
 function sameSequence(before: readonly unknown[], after: readonly unknown[]): boolean {
   return before.length === after.length && before.every((value, index) => Object.is(value, after[index]));
 }
+const { getOwnPropertyDescriptor: ownDescriptor, hasOwn } = Object;
+const getCandidate = Function.prototype.call.bind(Map.prototype.get) as (
+  candidates: Map<object, boolean>,
+  value: object,
+) => boolean | undefined;
+
+function includesObservedIdentity(rows: readonly DataObservation[], value: object): boolean {
+  for (let index = 0; index < rows.length; index++) if (rows[index]!.value === value) return true;
+  return false;
+}
+
+/** Index only observed identities that could be used as replacements at a widening slot. */
+export function observedWideningMembership(
+  original: readonly DataObservation[],
+  output: readonly DataObservation[],
+  widening: ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>>,
+): ((value: object) => boolean) | undefined {
+  if (!widening.size) return undefined;
+  const candidates = new Map<object, boolean>();
+  for (const [parent, slots] of widening)
+    for (const [key, type] of slots) {
+      // The parent is an actual detached clone; skip accessors without reading their property values.
+      const descriptor = ownDescriptor(parent, key);
+      if (!descriptor || !hasOwn(descriptor, "value")) continue;
+      const value: unknown = descriptor.value;
+      if (value !== type && value !== null && typeof value === "object") candidates.set(value, false);
+    }
+  if (candidates.size)
+    for (const rows of [original, output])
+      for (const { value } of rows) if (candidates.has(value)) candidates.set(value, true);
+  return (value) => {
+    const indexed = getCandidate(candidates, value);
+    // A reflective callback can change a slot after indexing. Check its actual value at verification time.
+    return indexed ?? (includesObservedIdentity(original, value) || includesObservedIdentity(output, value));
+  };
+}
 export function verifyDataObservation(
   observation: DataObservation,
   allowed?: ReadonlyMap<PropertyKey, ValType>,
-  known?: ReadonlySet<object>,
+  isObserved?: (value: object) => boolean,
   replacements?: Set<object>,
 ): void {
   const { value, offset, descriptorData } = observation;
@@ -114,7 +150,8 @@ export function verifyDataObservation(
         !sameSequence(Reflect.ownKeys(widened), ["kind", "typeIdx"])
       )
         finalizationFailure("output-changed");
-      if (known?.has(widened) || replacements?.has(widened)) finalizationFailure("output-changed");
+      if (widened === type || isObserved?.(widened) || replacements?.has(widened))
+        finalizationFailure("output-changed");
       replacements?.add(widened);
       const kind = Object.getOwnPropertyDescriptor(widened, "kind"),
         index = Object.getOwnPropertyDescriptor(widened, "typeIdx");
