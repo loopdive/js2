@@ -129,3 +129,27 @@ ends after `n` iterations. Seen in the emitted Wasm of `mixed/fibonacci` on
 main `45c5c0b7`. The IR proof refuses this loop (obligation 3). The retirement
 package removes the matcher; the guarded-speculation package gives this loop
 its `i32` version back behind a check of `n`.
+
+## Result
+
+Measured 2026-12-02 on the branch (main `45c5c0b7` plus this change), Node
+22.23.5, 4 cores.
+
+- **test262, IR path, standalone**: 1369 loop-heavy tests, same command before
+  and after (`TEST262_COMPILER_PATH=ir npx tsx scripts/run-test262-paths.mts
+  <paths> --standalone`; "before" swaps `program-middleend-ir.ts` and
+  `effects.ts` back to main). Both runs: 1269 pass, 87 fail, 13 compile error,
+  and the outputs are identical line for line.
+- **Ordinary pipeline**: 8 programs (loops with `try`, `switch`, `for…of`, and
+  the benchmark suites) compiled for the JS environment and for standalone
+  give the same binary hash before and after.
+- **Benchmark** (`mixed/fibonacci` written `i = i + 1`, Prepared standalone,
+  mean of 200 runs): 0.255 ms before, 0.212 ms after. The outer loop's counter
+  is `i32`; the inner `i <= n` loop is refused, as the plan says.
+- **Direct `eval`**: a loop variable that `eval` code can write is not kept in
+  a slot on the Prepared path, so the proof never sees it.
+
+Follow-ups, not in this PR: one shared `definitionsOf` for the passes that
+each build their own value-definition map; a verifier rule that a slot access
+has the slot's type (asserted in the test for now); retiring the syntax
+matcher.
