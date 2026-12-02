@@ -130,6 +130,8 @@ describe("fresh filled-function snapshots match the historical textual algorithm
     ["positive-zero", () => 0, () => -0],
     ["infinity-sign", () => Infinity, () => -Infinity],
     ["finite-to-infinity", () => 17, () => Infinity],
+    ["finite-to-NaN", () => 17, () => nan(0x7ff80000, 1)],
+    ["NaN-to-finite", () => nan(0x7ff80000, 1), () => 17],
     ["NaN-payload", () => nan(0x7ff80000, 1), () => nan(0x7ff80000, 2)],
     ["NaN-sign", () => nan(0x7ff80000, 1), () => nan(0xfff80000, 1)],
     ["bigint", () => 1n, () => 2n],
