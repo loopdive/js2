@@ -17,11 +17,13 @@
  * as dynamic, which only ever moves a value into the carrier, never out of it; the one exception is a binding's
  * own direct read inside the values it stores (`x = x + 1`): if every other value is typed, so is that one.
  */
+import type { TypeOracle } from "../checker/oracle.js";
 import { ts } from "../ts-api.js";
 import { isModuleInitVarList, isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
+import { heterogeneousAssignmentRetypesModuleBinding } from "./heterogeneous-module-bindings.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
 import { isHoistedVar } from "./function-hoisting.js";
@@ -46,7 +48,7 @@ export interface SourceDynamicProvenance {
  * `parameterIsDynamic` the parameter contract.
  */
 export function sourceDynamicProvenance(
-  checker: ts.TypeChecker,
+  { checker, oracle }: { readonly checker: ts.TypeChecker; readonly oracle?: TypeOracle },
   startupSources: readonly ts.SourceFile[],
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
@@ -68,6 +70,7 @@ export function sourceDynamicProvenance(
   // stored, and only a ToNumeric update (`++`, `-=`) is known to store a number.
   // (#7372 2a-3) An Annex B block function of the name stores a function object.
   const storesCarry = (declaration: ts.VariableDeclaration): boolean =>
+    heterogeneousAssignmentRetypesModuleBinding(oracle ?? checker, declaration) ||
     (ts.isIdentifier(declaration.name) &&
       annexBWritesScriptBinding(declaration.getSourceFile(), declaration.name.text)) ||
     (scriptVarWrites(checker, declaration)?.some((write) =>
