@@ -232,6 +232,7 @@ function lowerUnitOnce(
       [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
         (plan) => plan?.(call) === true,
       ) ||
+      resolver.preparedParseCall?.(call) !== undefined ||
       (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true),
   );
   return { lowered, functions };

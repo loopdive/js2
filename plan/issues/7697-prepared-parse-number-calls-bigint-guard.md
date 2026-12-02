@@ -14,6 +14,12 @@ area: ir, compiler
 goal: ir-full-coverage
 depends_on: []
 related: [7684, 7350, 7354, 7525]
+# 2026-12-02: src/ir/from-ast.ts +6: two import names (`lowerRealmParseCall`, `unprovidedGlobalDetail`), the
+# `preparedParseCall` member of `IrFromAstResolver` (the interface lives in this file) with its doc line, and the
+# two-line dispatch in `lowerPreparedConversionCall`. The lowering itself is in realm-static-call.ts and the
+# refusal text in identifier-read.ts; nothing here can move further out.
+loc-budget-allow:
+  - src/ir/from-ast.ts
 ---
 
 # #7697 — Prepared path: direct `parseInt` / `parseFloat` calls, and the BigInt guard

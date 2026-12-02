@@ -65,6 +65,7 @@ import {
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
 import { isUndeclaredInFile } from "../shared/ambient-intrinsics.js";
+import { isUnprovidedGlobal } from "./identifier-read.js";
 import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
@@ -477,7 +478,7 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: (node) => absentGlobal(checker, node),
+          unresolvedNameIsAbsent: (node) => absentGlobal(checker, node, globals.isPristineGlobal),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
@@ -570,13 +571,23 @@ function receiverBindings(
  * symbol, neither the program's nor the loaded TypeScript lib's (`globalThis` resolves to a symbol without
  * declarations). The lib stands in for the list of standard globals; it is not exactly that list (see #7354 "Slice T
  * result", known limits: a later-edition global it does not declare, DOM names it does). A
- * standard global this path does not provide yet (`Math`, `parseInt`, `Object`, …) is not absent: its `typeof`, like
- * every other read of it, refuses by name (an abort body inside a function under the test262 entry), never
- * "undefined" (node says `typeof Math === "object"`). A script's top-level `function Error() {}` is reported by the
- * checker as the lib declarations alone, hence the file check.
+ * standard global this path will provide but does not yet is not absent: its `typeof`, like every other read of it,
+ * refuses by name (an abort body inside a function under the test262 entry), never "undefined" (node says
+ * `typeof Math === "object"`). (#7697) One whose value kind does not exist in the IR (`isUnprovidedGlobal`: `BigInt`)
+ * is absent while pristine (no source declares or writes it): the realm has no such global, as a pre-ES2020 engine,
+ * so its `typeof` is "undefined"; any other read of it refuses by that name (`unprovidedGlobalDetail`). This diverges
+ * from node until the IR has a BigInt value. A script's top-level `function Error() {}` is reported by the checker as
+ * the lib declarations alone, hence the file check.
  */
-function absentGlobal(checker: ts.TypeChecker, node: ts.Identifier): boolean {
-  return isUndeclaredInFile(node) && checker.getSymbolAtLocation(node) === undefined;
+function absentGlobal(
+  checker: ts.TypeChecker,
+  node: ts.Identifier,
+  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+): boolean {
+  return (
+    (isUndeclaredInFile(node) && checker.getSymbolAtLocation(node) === undefined) ||
+    (isUnprovidedGlobal(node.text) && isPristineGlobal(node))
+  );
 }
 
 /**
@@ -603,9 +614,15 @@ function refuseImplicitDynamicFlows(
   converts: (call: ts.CallExpression) => boolean,
 ): void {
   const any = checker.getAnyType();
+  // (#7697) A call of an absent global types no argument: it refuses by name, or a `typeof` guard folds it away.
+  const absentCallee = (call: ts.CallExpression) =>
+    ts.isIdentifier(call.expression) && absentGlobal(checker, call.expression, globals.isPristineGlobal);
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
-    const converted = ts.isCallExpression(node.parent) && node.parent.expression !== node && converts(node.parent);
+    const converted =
+      ts.isCallExpression(node.parent) &&
+      node.parent.expression !== node &&
+      (converts(node.parent) || absentCallee(node.parent));
     const exempt = (e: ts.Expression) =>
       passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {

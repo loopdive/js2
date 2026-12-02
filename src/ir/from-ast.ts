@@ -126,6 +126,7 @@ import {
   constantMemberRead,
   lowerRealmConversionCall,
   lowerRealmMathCall,
+  lowerRealmParseCall,
   objectTagCallReceiver,
   realmToNumber,
   tryLowerRealmStaticCall,
@@ -487,6 +488,7 @@ import {
   classifyIdentifierRead,
   isGlobalUndefinedRead,
   unboundIdentifierDetail,
+  unprovidedGlobalDetail,
 } from "./identifier-read.js";
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
@@ -1059,6 +1061,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   preparedIsNaNCall?(call: ts.CallExpression): boolean;
   /** (#7350 B3a) Exact source-bound `Boolean` call: ToBoolean of the first argument. */
   preparedBooleanCall?(call: ts.CallExpression): boolean;
+  /** (#7697) Exact source-bound `parseInt` / `parseFloat` call: ToString of the first argument, then the parse. */
+  preparedParseCall?(call: ts.CallExpression): "parseInt" | "parseFloat" | undefined;
   /** Exact current ambient Object.create(null) source call; symbolic provider only. */
   preparedObjectCreateCall?(call: ts.CallExpression): "null" | undefined;
   /** Source-owned ordinary descriptor read; actual allocation provenance is revalidated downstream. */
@@ -5257,7 +5261,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);
       case "unresolved":
-        demoteToLegacy("body-shape-rejected", `ir/from-ast: ${unboundIdentifierDetail(expr, cx.checker, cx.funcName)}`);
+        demoteToLegacy("body-shape-rejected", `ir/from-ast: ${unboundIdentifierDetail(expr, cx)}`);
     }
     const p = read.binding;
     // Slice 6 part 2 (#1181): slot-bound identifier (let mutated across
@@ -7566,11 +7570,13 @@ function lowerPreparedNumberCall(expr: ts.CallExpression, cx: LowerCtx, absent =
   return result;
 }
 
-/** A source-bound conversion plan's call: `Number(v)`, (#7350 B3a) `Boolean(v)`, (#7354 T) `isNaN(v)`; else `null`. */
+/** A source-bound conversion plan's call: `Number`, `Boolean`, `isNaN`, (#7697) `parseInt`, `parseFloat`; else `null`. */
 function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | null {
   if (cx.resolver?.preparedNumberCall?.(expr) === true) return lowerPreparedNumberCall(expr, cx);
   if (cx.resolver?.preparedBooleanCall?.(expr) === true)
     return lowerRealmConversionCall(expr, functionObjectLoweringHost(cx), "Boolean");
+  const parse = cx.resolver?.preparedParseCall?.(expr);
+  if (parse) return lowerRealmParseCall(expr, functionObjectLoweringHost(cx), parse);
   return cx.resolver?.preparedIsNaNCall?.(expr) === true
     ? emitIsNaN(cx.builder, lowerPreparedNumberCall(expr, cx, NaN))
     : null;
@@ -7805,7 +7811,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (!direct) {
     demoteToLegacy(
       "call-graph-closure",
-      `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
+      `ir/from-ast: ${unprovidedGlobalDetail(expr.expression, cx.resolver) ?? `direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`}`,
     );
   }
   requireMatchingLoweringPlanOwner("direct call", direct.ownerUnitId, cx.ownerUnitId, cx.funcName);

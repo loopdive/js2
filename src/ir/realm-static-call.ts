@@ -10,10 +10,12 @@
  * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
  * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
- * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`).
+ * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
 import { ts } from "../ts-api.js";
-import { irRuntimeFuncRef } from "./callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
+import { coerceIrNumeric } from "./numeric-slot-coercion.js";
+import { coerceIrValueToExternref } from "./value-coercion.js";
 import { asVal, irDynamic, irVal, type IrValueId } from "./nodes.js";
 import {
   createsFunctionObjects,
@@ -163,6 +165,31 @@ export function lowerRealmConversionCall(
 }
 
 /**
+ * (#7697) A source-bound `parseInt(s, r)` / `parseFloat(s)` (`prepare-number-conversion.ts`): every argument evaluated
+ * in source order, then ToString of the first (absent, "undefined"), then for `parseInt` ToInt32 of the radix (absent,
+ * 0: no radix), then the realm's parse (`js.object.parse-int` / `parse-float`).
+ */
+export function lowerRealmParseCall(
+  call: ts.CallExpression,
+  host: FunctionObjectLoweringHost,
+  name: "parseInt" | "parseFloat",
+): IrValueId {
+  const b = host.builder;
+  const values = call.arguments.map((argument) => host.lowerExpression(argument));
+  const [string, radix] = call.arguments;
+  const text = string ? realmToString(values[0]!, string, host) : b.emitStringConst("undefined");
+  const f64 = irVal({ kind: "f64" });
+  const args = [coerceIrValueToExternref(b, text)];
+  if (name === "parseInt" && radix === undefined) args.push(b.emitConst({ kind: "f64", value: 0 }, f64));
+  else if (name === "parseInt") {
+    const int32 = coerceIrNumeric(b, realmToNumber(values[1]!, radix, host), irVal({ kind: "i32", int32: true }), true);
+    args.push(b.emitUnary("f64.convert_i32_s", int32!, f64));
+  }
+  const contract = name === "parseInt" ? "js.object.parse-int" : "js.object.parse-float";
+  return b.emitCall(irIntrinsicFuncRef(contract), args, f64)!;
+}
+
+/**
  * ToNumber of `value`, the evaluated `operand`, on the realm's lane: a number as it is, a Boolean inline, any other
  * operand as a carrier through the legalization.
  */
@@ -173,6 +200,14 @@ export function realmToNumber(value: IrValueId, operand: ts.Expression, host: Fu
   if (scalar?.kind === "i32" && scalar.boolean === true)
     return b.emitUnary("f64.convert_i32_s", value, irVal({ kind: "f64" }));
   return b.emitDynToNumber(dynamicStoreOperand(value, operand, host, "conversion operand"));
+}
+
+/** (#7697) ToString of `value`, the evaluated `operand`, on the realm's lane: a string as it is, any other operand as a
+ * carrier through the legalization (`dyn.to_string`, which throws a TypeError for a Symbol). */
+function realmToString(value: IrValueId, operand: ts.Expression, host: FunctionObjectLoweringHost): IrValueId {
+  const b = host.builder;
+  if (b.typeOf(value).kind === "string") return value;
+  return b.emitDynToString(dynamicStoreOperand(value, operand, host, "conversion operand"));
 }
 
 /** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */

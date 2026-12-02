@@ -136,16 +136,38 @@ function isTypeofOperand(expr: ts.Identifier): boolean {
   return ts.isTypeOfExpression(node.parent);
 }
 
+/** (#7697) The standard globals this path lacks by design, with why: their value kind does not exist in the IR. */
+const UNPROVIDED_GLOBALS: ReadonlyMap<string, string> = new Map([["BigInt", "the IR has no BigInt value (#7525)"]]);
+
+export function isUnprovidedGlobal(name: string): boolean {
+  return UNPROVIDED_GLOBALS.has(name);
+}
+
 /**
- * Why a read of `identifier` has no binding. (#7354 Fa) A closure reading a local of its enclosing function that
- * is declared after the closure is created names that: the hoisted binding exists in JavaScript, but the closure
- * captures only what is bound where it is created.
+ * (#7697) Why a read or call of `identifier` outside a `typeof` refuses, where it names a global this path lacks by
+ * design and the resolver states it absent (the name is pristine): else `undefined`.
+ */
+export function unprovidedGlobalDetail(
+  identifier: ts.Identifier,
+  resolver: Pick<IrFromAstResolver, "unresolvedNameIsAbsent"> | undefined,
+): string | undefined {
+  const why = UNPROVIDED_GLOBALS.get(identifier.text);
+  return why !== undefined && resolver?.unresolvedNameIsAbsent?.(identifier) === true
+    ? `"${identifier.text}" is not provided on this path: ${why}`
+    : undefined;
+}
+
+/**
+ * Why a read of `identifier` has no binding: (#7697) a global this path lacks by design names that. (#7354 Fa) A
+ * closure reading a local of its enclosing function that is declared after the closure is created names that: the
+ * hoisted binding exists in JavaScript, but the closure captures only what is bound where it is created.
  */
 export function unboundIdentifierDetail(
   identifier: ts.Identifier,
-  checker: ts.TypeChecker | undefined,
-  funcName: string,
+  { checker, funcName, resolver }: Pick<IdentifierReadContext<unknown>, "checker" | "funcName" | "resolver">,
 ): string {
+  const unprovided = unprovidedGlobalDetail(identifier, resolver);
+  if (unprovided !== undefined) return unprovided;
   const declaration = checker?.getSymbolAtLocation(identifier)?.valueDeclaration;
   const closure = ts.findAncestor(identifier, ts.isFunctionLike);
   const home = declaration && ts.isVariableDeclaration(declaration) && ts.findAncestor(declaration, ts.isFunctionLike);
