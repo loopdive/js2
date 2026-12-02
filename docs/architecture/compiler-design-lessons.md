@@ -471,7 +471,12 @@ Stated vendor-neutrally; each is a documented, reversed decision somewhere.
 
 ## What deliberately does NOT transfer (we are AOT and statically typed)
 
-Resist cargo-culting runtime machinery. None of these should be built:
+Resist cargo-culting runtime machinery. None of these should be built, with one
+exception decided on 2026-12-02
+([ADR-023](../adr/0023-loop-carried-ssa-and-guarded-speculation.md)): where a
+fact cannot be proven statically, a guard may assume it and fall back to the
+general path compiled into the same module. The rows on speculation and inline
+caches below describe the default for provable code, not that exception.
 
 | Runtime-only mechanism | Why it doesn't apply to us |
 |---|---|
