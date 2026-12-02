@@ -20,8 +20,8 @@ related: [7695, 7380, 7684]
 
 ## Problem (measured)
 
-Measured by the #7695 lane on 2026-12-02, `origin/main` `d93a7ae7`, Node 22.23.5, 4 cores (write-up:
-`plan/issues/7695-prepared-compile-time-superlinear.md`, term 1). Input: the first N top-level statements of acorn
+Measured by the #7695 lane on 2026-12-02, `origin/main` `d93a7ae7`, Node 22.23.5, 4 cores (write-up: the
+#7695 issue file on branch `claude/inspiring-gates-0vbz2g-7695`, term 1). Input: the first N top-level statements of acorn
 compiled through `src/test262/test262-prepared-entry.ts` (probe `.tmp/acorn-ir.mts`, scratch).
 
 `emitPreparedNativeStringLiteral` → `completedOwner` (`src/backend/wasmgc/program/native-string-values.ts`) costs
