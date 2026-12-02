@@ -483,6 +483,15 @@ export function lowerRealmIntrinsicRead(id: string, builder: IrFunctionBuilder):
   return builder.emitCall(irRuntimeFuncRef(realmIntrinsicHelper(id)), [], irDynamic(tag))!;
 }
 
+/** GetValue throws the intrinsic ReferenceError even when the source shadows its name. */
+export function lowerUnresolvableRead(name: string, builder: IrFunctionBuilder): IrValueId {
+  const ctor = lowerRealmIntrinsicRead("%ReferenceError%", builder);
+  const message = builder.emitBox(builder.emitStringConst(name + " is not defined"), irDynamic(JS_TAG_IDS.String));
+  const error = builder.emitDynConstruct(ctor, [message]);
+  builder.emitThrow(builder.emitCoerceToExternref(error));
+  return builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+}
+
 /**
  * (#7106 Stage 4) `f(…)` through a binding that holds a dynamic value (`func()` in assert.js's `assert.throws`): a
  * dynamic local or parameter, or a script `var`'s dynamic home (`scriptVar`, its declaration). No Reference base, so
