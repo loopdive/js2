@@ -45,6 +45,7 @@ import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
+  absentProgramGlobal,
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
@@ -64,7 +65,6 @@ import {
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
-import { isUndeclaredInFile } from "../shared/ambient-intrinsics.js";
 import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
@@ -477,7 +477,7 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: (node) => absentGlobal(checker, node),
+          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
@@ -563,20 +563,6 @@ function receiverBindings(
   };
   sourceFiles.forEach(visit);
   return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal };
-}
-
-/**
- * (#7354 Ty, T) `typeof X` answers "undefined" only for a name that nothing declares: the checker resolves it to no
- * symbol, neither the program's nor the loaded TypeScript lib's (`globalThis` resolves to a symbol without
- * declarations). The lib stands in for the list of standard globals; it is not exactly that list (see #7354 "Slice T
- * result", known limits: a later-edition global it does not declare, DOM names it does). A
- * standard global this path does not provide yet (`Math`, `parseInt`, `Object`, …) is not absent: its `typeof`, like
- * every other read of it, refuses by name (an abort body inside a function under the test262 entry), never
- * "undefined" (node says `typeof Math === "object"`). A script's top-level `function Error() {}` is reported by the
- * checker as the lib declarations alone, hence the file check.
- */
-function absentGlobal(checker: ts.TypeChecker, node: ts.Identifier): boolean {
-  return isUndeclaredInFile(node) && checker.getSymbolAtLocation(node) === undefined;
 }
 
 /**

@@ -8,6 +8,7 @@
 import ts from "typescript";
 import type { TypeOracle } from "../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
+import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
 import { checkerOracleOf } from "./module-bindings.js";
@@ -41,6 +42,7 @@ export type IdentifierRead<Binding> =
    * program's global environment: its `typeof` is "undefined" (§13.5.3, an unresolvable reference).
    */
   | { readonly kind: "absent-global" }
+  | { readonly kind: "unresolvable-read" }
   | { readonly kind: "unresolved" };
 
 interface IdentifierReadContext<Binding> extends FunctionValueLoweringPlans {
@@ -97,9 +99,11 @@ export function classifyIdentifierRead<Binding>(
     };
   if (isAmbientIntrinsicValueUse(expr, (node) => resolver?.isLibOnlyBinding?.(node) === true, resolver))
     return { kind: "ambient-intrinsic" };
-  return isTypeofOperand(expr) && resolver?.unresolvedNameIsAbsent?.(expr) === true
-    ? { kind: "absent-global" }
-    : { kind: "unresolved" };
+  if (resolver?.unresolvedNameIsAbsent?.(expr)) {
+    if (isTypeofOperand(expr)) return { kind: "absent-global" };
+    if (resolver.createsFunctionObjects?.()) return { kind: "unresolvable-read" };
+  }
+  return { kind: "unresolved" };
 }
 
 /**
@@ -131,8 +135,8 @@ export function absentGlobalTypeof<Binding>(
 }
 
 function isTypeofOperand(expr: ts.Identifier): boolean {
-  let node: ts.Node = expr;
-  while (ts.isParenthesizedExpression(node.parent)) node = node.parent;
+  let node: ts.Expression = expr;
+  while (ts.isExpression(node.parent) && skipOuterExpressions(node.parent) === expr) node = node.parent;
   return ts.isTypeOfExpression(node.parent);
 }
 
