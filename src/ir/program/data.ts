@@ -190,6 +190,7 @@ function isRecursiveIrClassShape(value: object): boolean {
  * equal tree (it is returned as is), and a walk asking whether it can still change has its answer.
  */
 const deeplyFrozen = new WeakSet<object>();
+const setRecordPrototype = Object.setPrototypeOf;
 
 export function isDeeplyFrozenPreparedIrValue(value: object): boolean {
   return deeplyFrozen.has(value);
@@ -220,7 +221,8 @@ function copyChildren(value: object, ancestors: Set<object>, activeCopies: Map<o
   if (prototype !== Object.prototype && prototype !== null) {
     invalidPreparedData(`prepared data contains unsupported mutable ${prototype?.constructor?.name ?? "object"}`);
   }
-  const copy = Object.create(null) as Record<PropertyKey, unknown>;
+  // Establish the null prototype before copying any fields while allowing compact layouts for small records.
+  const copy = setRecordPrototype({}, null) as Record<PropertyKey, unknown>;
   activeCopies.set(value, copy);
   for (const key of Reflect.ownKeys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
