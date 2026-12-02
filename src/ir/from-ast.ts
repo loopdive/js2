@@ -5367,11 +5367,11 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     if (deleted !== null) return deleted;
     demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
-  // Preserve operand effects; dynamic consumers need canonical undefined,
-  // while numeric consumers use its ToNumber result, NaN.
+  // Prepared consumers apply their own conversions to the JS value of void.
   if (ts.isVoidExpression(expr)) {
     lowerDiscardedExpression(expr.expression, cx);
-    if (hint.kind === "dynamic") return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    if (hint.kind === "dynamic" || functionObjects.onPreparedDynamicLane(cx.resolver))
+      return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
     return cx.builder.emitConst({ kind: "f64", value: NaN }, irVal({ kind: "f64" }));
   }
   demoteToLegacy(
