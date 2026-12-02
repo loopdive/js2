@@ -1,10 +1,11 @@
 {
   "id": "7533",
   "assignee": "ttraenkler/c-lead-s1",
-  "requested_by": "ttraenkler/c-lead-s1",
-  "status": "in-progress",
+  "requested_by": "noreply@anthropic.com",
+  "status": "released",
   "branch": "claude/7533-native-async-js-target",
   "claimed_at": "2026-11-26T12:51:35Z",
-  "updated_at": "2026-11-26T12:51:35Z",
-  "write_id": "11250-j4r1x716"
+  "updated_at": "2026-12-02T22:01:50Z",
+  "write_id": "6393-85r24etn",
+  "released_at": "2026-12-02T22:01:50Z"
 }
