@@ -773,10 +773,19 @@ export class PhysicalModuleReservations {
     this.#check(() => assertPhysicalResources(this.#module));
   }
 
-  /** Final raw index at this frozen layout; never hand .handle to ProgramAbiMap. */
-  physicalIndex(token: PhysicalReservation): number {
+  #requirePhysicalIndexToken(token: PhysicalReservation): void {
     if (this.#state !== "filling" && this.#state !== "sealed") this.#fail(`physical index requested in ${this.#state}`);
     this.#owned(token);
+  }
+
+  /** Authenticate a single index token without computing its physical position. */
+  assertPhysicalIndexToken(token: PhysicalReservation): void {
+    this.#requirePhysicalIndexToken(token);
+  }
+
+  /** Final raw index at this frozen layout; never hand .handle to ProgramAbiMap. */
+  physicalIndex(token: PhysicalReservation): number {
+    this.#requirePhysicalIndexToken(token);
     const position = this.#positions.get(token)!;
     switch (token.kind) {
       case "function":

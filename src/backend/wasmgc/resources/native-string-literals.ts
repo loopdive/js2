@@ -208,7 +208,7 @@ function authenticateTypes(tx: PhysicalModuleReservations, pack: NativeStringLit
   const owner = typeOwners.get(pack);
   if (!owner || owner.tx !== tx) throw new Error("native strings: foreign or forged type owner");
   if (tx.state === "reserving") for (const token of pack.types) tx.assertTypeReservation(token);
-  else tx.physicalIndices(pack.types);
+  else for (let index = 0; index < pack.types.length; index++) tx.assertPhysicalIndexToken(pack.types[index]!);
   return owner;
 }
 /** Read-only issued type-family check; does not consume its literal reservation phase. */
@@ -428,11 +428,9 @@ export function requireCompletedNativeStringLiterals(
 ): NativeStringLiteralReservations {
   const owner = authenticateLiteralOwner(tx, pack);
   if (!owner.filled) throw new Error("native strings: incomplete literal resources");
-  tx.physicalIndices([
-    ...pack.types,
-    ...owner.globals.map((row) => row.token),
-    ...owner.functions.map((row) => row.token),
-  ]);
+  for (let index = 0; index < owner.globals.length; index++) tx.assertPhysicalIndexToken(owner.globals[index]!.token);
+  for (let index = 0; index < owner.functions.length; index++)
+    tx.assertPhysicalIndexToken(owner.functions[index]!.token);
   return pack;
 }
 
