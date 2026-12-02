@@ -11,7 +11,11 @@ import {
   RE_FIELD_NSCRATCH,
   RE_FIELD_PROG,
 } from "../src/runtime/wasmgc/values/regexp-carrier-layouts.js";
-import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import {
+  compile,
+  requiredPreparedAbortBodies,
+  requiredPreparedEmission,
+} from "../src/test262/test262-prepared-entry.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 
@@ -194,4 +198,33 @@ it.each([
   expect(WebAssembly.Module.imports(wasm)).toEqual([]);
   const test = new WebAssembly.Instance(wasm).exports.test as () => number;
   expect(test()).toBe(42);
+});
+
+it("preserves the owned refusal when live RegExp code has no surviving literal", async () => {
+  const result = await compile(
+    'function mk(w){ return new RegExp(w.replace(/ /g, "|")); } var out = "" + mk("a b").test("a");',
+    {
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+      target: "standalone",
+      fileName: "regexp.js",
+      sourceMap: false,
+      optimize: false,
+      emitWat: true,
+      scriptGoal: true,
+      allowJs: true,
+      deferTopLevelInit: true,
+      skipSemanticDiagnostics: true,
+    },
+  );
+  expect(result.errors).toEqual([]);
+  expect(requiredPreparedEmission(result)).toBeDefined();
+  expect(requiredPreparedAbortBodies(result)).toEqual([
+    expect.objectContaining({ name: "mk", code: "unknown-class-construction" }),
+  ]);
+  expect(result.wat).toContain("(func $__regexp_create_matcher");
+  expect(result.wat).not.toContain("(global $__regexp_prog_");
+  const wasm = new WebAssembly.Module(new Uint8Array(result.binary));
+  expect(WebAssembly.Module.imports(wasm)).toEqual([]);
+  const initialize = new WebAssembly.Instance(wasm).exports.__module_init as () => void;
+  expect(() => initialize()).toThrow(WebAssembly.RuntimeError);
 });

@@ -8,7 +8,7 @@
 // - The constructor called through another value (a variable) is the dispatcher's built-in abort.
 // - The premise re-proof (`dynamic-error-constructors.ts`): a function's [[Prototype]] chain answers `false` to
 //   `instanceof` / `isPrototypeOf`, but `%Error%` (a NativeError constructor's [[Prototype]]) is the abort.
-// - A read of an undeclared name stays a refusal (no ReferenceError at GetValue: the lib is not the global list).
+// - Unproven global reads still refuse by name. A certified absent name throws at GetValue.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { abortsAtRunTime, agreesWithNode, gapText, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -56,9 +56,9 @@ describe("#7354 G1 — refusals by name", () => {
       'ir/from-ast: identifier "globalThis" is not in scope in <module-init>',
     ],
     [
-      "a read of an undeclared name",
-      "var x = undeclaredQ;",
-      'ir/from-ast: identifier "undeclaredQ" is not in scope in <module-init>',
+      "an unproven global read",
+      "var x = Iterator;",
+      'ir/from-ast: identifier "Iterator" is not in scope in <module-init>',
     ],
   ])(
     "refuses %s",
