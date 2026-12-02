@@ -182,7 +182,7 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
   // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
   it.each([
     ["a static's read", "var p = Number.isNaN;", "Number.isNaN is not reachable on this path yet (#7350 B3bc)"],
-    ["a static's call", "var p = String.fromCharCode(65);", "String.fromCharCode is not reachable on this path yet"],
+    ["a static's call", "var p = String.fromCodePoint(65);", "String.fromCodePoint is not reachable on this path yet"],
     ["a write of a key it lacks", "Number.isNaN = 1;", "Number.isNaN is not reachable on this path yet"],
     // An `Object` static whose target is the constructor and whose key is a constant: as visible as a member read.
     [

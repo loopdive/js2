@@ -305,7 +305,7 @@ completed steps 1-9, you are violating this protocol. Go back and do them.
 
 ## Cross-references
 
-- `CLAUDE.md` — team config, merge protocol, memory budget
+- `CLAUDE.md` (rules) and `docs/agent-handbook.md` — team config, merge protocol, memory budget
 - `plan/method/team-setup.md` — roster, capacity limits
 - `.claude/skills/dev-self-merge/SKILL.md` — what devs do after push
 - `.claude/skills/merge-wave/SKILL.md` — batched merges

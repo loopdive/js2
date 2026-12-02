@@ -645,7 +645,7 @@ That brings back the 102-shard legacy merge_group gate, promotion on push,
 the daily full IR run and the 8-hourly refresh. It leaves alone the alert-only, age-based
 staleness check (`baseline-floor-staleness-alert.yml`,
 `check-baseline-floor-staleness.mjs`), the auto-park changes and the
-scope script. Then edit the Cadence text in CLAUDE.md and this section by
+scope script. Then edit the Cadence text in `docs/agent-handbook.md` ("Test262") and this section by
 hand. Required-check names and baseline files are unchanged.
 
 ### Pushing to `main` from a workflow — the rebuild tax (#3915)

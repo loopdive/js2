@@ -17565,6 +17565,14 @@
       "nextBoundary": "Separate AST declaration capture and finalizer presentation from prepared-program output association before compiler-layer activation."
     },
     {
+      "path": "src/compiler/prepared-finalization-observations.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3525-prepared-presentation",
+      "nextBoundary": "Prepared finalization graph observation and verification; moves with ir-program-presentation.ts at compiler-layer activation."
+    },
+    {
       "path": "src/compiler/prepared-provider-census.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
