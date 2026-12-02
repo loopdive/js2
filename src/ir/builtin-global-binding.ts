@@ -12,6 +12,12 @@
  * the name still reads the built-in's.
  */
 import { ts } from "../ts-api.js";
+import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
+import {
+  sourceMayWriteBindingUnseen,
+  sourceMayWriteGlobalObject,
+  sourceMayWriteUnspelledMember,
+} from "../shared/intrinsic-prototype-writes.js";
 import { makeIrAmbientBindingPredicate } from "./module-bindings.js";
 import {
   isNonReferenceName,
@@ -22,11 +28,11 @@ import {
 import {
   memberWrites,
   objectCreateCallee,
-  realmWrittenKeys,
+  realmMemberFacts,
   type MemberWrite,
   type NameBinding,
 } from "./realm-member-writes.js";
-import { REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
+import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
@@ -211,6 +217,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
 
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
+  readonly absent: (identifier: ts.Identifier) => boolean;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
 }
 
@@ -229,9 +236,29 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const pristine = (identifier: ts.Identifier) => !bindings.has(identifier.text) && libOnly(identifier);
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
-  const writtenKeys = realmWrittenKeys(writes, bindings, createIsBuiltin);
+  const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
+  let globalsMayEscape: boolean | undefined;
   const facts: BuiltinGlobalFacts = {
     pristine,
+    absent: (identifier) => {
+      const name = identifier.text;
+      return (
+        !ambiguousGlobalReads &&
+        writtenKeys?.has("__proto__") === false &&
+        !bindings.has(name) &&
+        writtenKeys?.has(name) === false &&
+        !isProvidedGlobalName(name) &&
+        !REALM_GLOBAL_NAMES.has(name) &&
+        !OBJECT_PROTOTYPE_KEYS.has(name) &&
+        !Object.hasOwn(Object.prototype, name) &&
+        sourceFiles.includes(identifier.getSourceFile()) &&
+        checker.getSymbolAtLocation(identifier) === undefined &&
+        !(globalsMayEscape ??= sourceFiles.some(
+          (file) => sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file),
+        )) &&
+        !sourceFiles.some((file) => sourceMayWriteBindingUnseen(file, name))
+      );
+    },
     foldsBuiltinMember: (identifier) => {
       const member = identifier.parent;
       return (
@@ -245,6 +272,14 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   };
   programFacts.set(sourceFiles, facts);
   return facts;
+}
+
+/** Prove that a name cannot resolve anywhere in the closed source graph. */
+export function absentProgramGlobal(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+): (identifier: ts.Identifier) => boolean {
+  return builtinGlobalFacts(checker, sourceFiles).absent;
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */
