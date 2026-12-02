@@ -63,7 +63,12 @@ const LIST_LIMIT = 10_000;
 const STRING: IrType = Object.freeze({ kind: "string" });
 
 /** The caller-route callable `symbol` on `args`, into `result`. */
-const closureCall = (symbol: string, args: readonly IrValueId[], result: IrValueId, resultType = CARRIER): IrInstr => ({
+export const closureCall = (
+  symbol: string,
+  args: readonly IrValueId[],
+  result: IrValueId,
+  resultType = CARRIER,
+): IrInstr => ({
   kind: "call",
   target: irIntrinsicFuncRef(symbol),
   args,

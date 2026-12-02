@@ -182,7 +182,7 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
       "Number.isNaN is not reachable",
     ],
     // (#7354 L0a) Loose equality with a wrapper is IsLooselyEqual over the carrier now (dynamic-comparisons.ts).
-    ["a static of a constructor read", "var p = String.fromCharCode;", "String.fromCharCode is not reachable"],
+    ["a static of a constructor read", "var p = String.fromCodePoint;", "String.fromCodePoint is not reachable"],
     ["a constructor's prototype deleted", "var out = delete Number.prototype;", "Number.prototype is not reachable"],
   ])("refuses %s", async (_label, source, expected) => {
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);

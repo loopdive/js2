@@ -133,9 +133,9 @@ describe("#7354 Str2 — String(x) on the Prepared path", () => {
     await expectLikeNode((ok) => `var s = new String("a"); if ((typeof s === "object") !== ${ok}) throw 1;`);
   });
 
-  it("refuses String.fromCharCode by name", async () => {
-    expect(await refusal("var s = String.fromCharCode(65);")).toContain(
-      "String.fromCharCode is not reachable on this path yet (#7350 B3bc)",
+  it("refuses String.fromCodePoint by name", async () => {
+    expect(await refusal("var s = String.fromCodePoint(65);")).toContain(
+      "String.fromCodePoint is not reachable on this path yet (#7350 B3bc)",
     );
   });
 

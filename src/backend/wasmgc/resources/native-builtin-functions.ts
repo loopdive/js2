@@ -76,7 +76,10 @@ import {
   buildErrorCreateDefinition,
   type ErrorCreateOperands,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
-import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  NATIVE_ERROR_CONSTRUCTORS,
+  provesConstructorOwnMiss,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
 
@@ -540,6 +543,21 @@ function operands(
       algorithm: entry.algorithm.handle,
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
+    provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
+      if (!row.identityOnly) return [];
+      const keys = pack.requests.requirements.intrinsics.filter(
+        (member) =>
+          member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName),
+      );
+      return keys.length
+        ? [
+            {
+              singleton: tx.physicalIndex(pack.entries[index]!.singleton),
+              keys: keys.map(({ initialName }) => literal(initialName)),
+            },
+          ]
+        : [];
+    }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
     findOrdinary: dd.storageDependencies.lookup.findOwn.handle,

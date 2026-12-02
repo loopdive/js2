@@ -31,6 +31,12 @@ import type { PreparedWitExport, PreparedWitView } from "../wit-generator.js";
 import { releaseOwnedFunctions } from "../wasm/physical/owned-function-data.js";
 import { callableCarried, runtimeCensus, unjoinedSupport, type NativeSetupSlots } from "./prepared-provider-census.js";
 import { physicalCallableMatches } from "./prepared-physical-signature.js";
+import {
+  finalizationFailure,
+  observeModuleData,
+  verifyDataObservation,
+  type DataObservation,
+} from "./prepared-finalization-observations.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 
 export interface IrProgramPresentationRequest {
@@ -1222,18 +1228,6 @@ const detachedPresentations = new WeakMap<
   DetachedPresentation,
   { readonly plan: PhysicalSetupPlan; readonly original: readonly DataObservation[] }
 >();
-interface DataObservation {
-  readonly value: object;
-  readonly prototype: object | null;
-  readonly extensible: boolean;
-  readonly descriptors: ReadonlyMap<PropertyKey, PropertyDescriptor>;
-  readonly map?: readonly (readonly [unknown, unknown])[];
-  readonly set?: readonly unknown[];
-  readonly bytes?: Uint8Array;
-  readonly buffer?: ArrayBufferLike;
-  readonly byteOffset?: number;
-  readonly byteLength?: number;
-}
 interface FinalizationObservation {
   readonly presentation: DetachedPresentation;
   readonly plan: PhysicalSetupPlan;
@@ -1242,9 +1236,6 @@ interface FinalizationObservation {
   readonly widening: ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>>;
 }
 const finalizations = new WeakMap<PreparedPresentationFinalization, FinalizationObservation>();
-function finalizationFailure(code: string): never {
-  throw new Error(`prepared presentation finalization: ${code}`);
-}
 /** A finite data copy preserves graph identity and property descriptors, never invokes accessors. */
 function copyModuleData(module: WasmModule): WasmModule {
   const memo = new Map<object, object>();
@@ -1286,128 +1277,6 @@ function copyModuleData(module: WasmModule): WasmModule {
     return result;
   };
   return copy(module) as WasmModule;
-}
-function observeModuleData(module: WasmModule): readonly DataObservation[] {
-  const observations: DataObservation[] = [],
-    visited = new Set<object>();
-  const visit = (value: unknown): void => {
-    if (value === null || typeof value !== "object" || visited.has(value)) return;
-    visited.add(value);
-    const descriptors = new Map<PropertyKey, PropertyDescriptor>();
-    for (const key of Reflect.ownKeys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
-      if (!Object.hasOwn(descriptor, "value")) finalizationFailure("unsupported-accessor");
-      descriptors.set(key, { ...descriptor });
-      visit(descriptor.value);
-    }
-    const map = value instanceof Map ? [...Map.prototype.entries.call(value)] : undefined;
-    const set = value instanceof Set ? [...Set.prototype.values.call(value)] : undefined;
-    for (const [key, entry] of map ?? []) {
-      visit(key);
-      visit(entry);
-    }
-    for (const entry of set ?? []) visit(entry);
-    observations.push({
-      value,
-      prototype: Object.getPrototypeOf(value),
-      extensible: Object.isExtensible(value),
-      descriptors,
-      ...(map ? { map } : {}),
-      ...(set ? { set } : {}),
-      ...(value instanceof Uint8Array
-        ? {
-            bytes: new Uint8Array(value.buffer).slice(),
-            buffer: value.buffer,
-            byteOffset: value.byteOffset,
-            byteLength: value.byteLength,
-          }
-        : {}),
-    });
-  };
-  visit(module);
-  return observations;
-}
-function sameSequence(before: readonly unknown[], after: readonly unknown[]): boolean {
-  return before.length === after.length && before.every((value, index) => Object.is(value, after[index]));
-}
-function verifyDataObservation(
-  observation: DataObservation,
-  allowed?: ReadonlyMap<PropertyKey, ValType>,
-  known?: ReadonlySet<object>,
-  replacements?: Set<object>,
-): void {
-  const { value, descriptors } = observation;
-  if (
-    Object.getPrototypeOf(value) !== observation.prototype ||
-    Object.isExtensible(value) !== observation.extensible ||
-    !sameSequence([...descriptors.keys()], Reflect.ownKeys(value))
-  )
-    finalizationFailure("output-changed");
-  for (const [key, before] of descriptors) {
-    const after = Object.getOwnPropertyDescriptor(value, key)!;
-    if (
-      !Object.hasOwn(after, "value") ||
-      before.writable !== after.writable ||
-      before.enumerable !== after.enumerable ||
-      before.configurable !== after.configurable
-    )
-      finalizationFailure("output-changed");
-    const type = allowed?.get(key);
-    if (type?.kind === "ref") {
-      const widened: unknown = after.value;
-      if (
-        !widened ||
-        typeof widened !== "object" ||
-        Object.getPrototypeOf(widened) !== Object.prototype ||
-        !Object.isExtensible(widened) ||
-        !sameSequence(Reflect.ownKeys(widened), ["kind", "typeIdx"])
-      )
-        finalizationFailure("output-changed");
-      if (known?.has(widened) || replacements?.has(widened)) finalizationFailure("output-changed");
-      replacements?.add(widened);
-      const kind = Object.getOwnPropertyDescriptor(widened, "kind"),
-        index = Object.getOwnPropertyDescriptor(widened, "typeIdx");
-      if (
-        !kind ||
-        !index ||
-        !Object.hasOwn(kind, "value") ||
-        !Object.hasOwn(index, "value") ||
-        !kind.writable ||
-        !kind.enumerable ||
-        !kind.configurable ||
-        !index.writable ||
-        !index.enumerable ||
-        !index.configurable ||
-        kind.value !== "ref_null" ||
-        index.value !== type.typeIdx
-      )
-        finalizationFailure("output-changed");
-    } else if (!Object.is(before.value, after.value)) finalizationFailure("output-changed");
-  }
-  if (
-    observation.map &&
-    (!(value instanceof Map) ||
-      value.size !== observation.map.length ||
-      observation.map.some(([key, entry], index) => {
-        const current = [...Map.prototype.entries.call(value)][index]!;
-        return !Object.is(key, current[0]) || !Object.is(entry, current[1]);
-      }))
-  )
-    finalizationFailure("output-changed");
-  if (
-    observation.set &&
-    (!(value instanceof Set) || !sameSequence(observation.set, [...Set.prototype.values.call(value)]))
-  )
-    finalizationFailure("output-changed");
-  if (
-    observation.bytes &&
-    (!(value instanceof Uint8Array) ||
-      value.buffer !== observation.buffer ||
-      value.byteOffset !== observation.byteOffset ||
-      value.byteLength !== observation.byteLength ||
-      !sameSequence([...observation.bytes], [...new Uint8Array(value.buffer)]))
-  )
-    finalizationFailure("output-changed");
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {
   const result = new Map<object, Map<PropertyKey, ValType>>();

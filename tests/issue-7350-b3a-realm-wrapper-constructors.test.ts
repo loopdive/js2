@@ -17,7 +17,13 @@ import { prepareConversionResolvers } from "../src/frontend/builtins/prepare-num
 import { pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
 import { ts } from "../src/frontend/typescript.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
-import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -94,11 +100,66 @@ describe("#7350 B3a — String, Number and Boolean are the realm's", () => {
     );
 });
 
+describe("#7350 — inherited reads on partial realm constructors", () => {
+  it(
+    "walks the prototype and checks an inherited name for own presence",
+    () =>
+      agreesWithNode(
+        `function lookup(key) { return String[key]; }
+var out = String(String.hasOwnProperty("length") && !String.hasOwnProperty("hasOwnProperty") &&
+  lookup("hasOwnProperty") === Object.prototype.hasOwnProperty);` + CALLS,
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
+  it(
+    "reads a changed prototype method",
+    () =>
+      agreesWithNode(
+        `Object.prototype.hasOwnProperty = function () { return 83; };
+var out = String(String.hasOwnProperty("length"));` + CALLS,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  it(
+    "prefers an own property added at a computed key",
+    () =>
+      agreesWithNode(
+        `function define(key) { Object.defineProperty(String, key, {value: 83}); }
+function descriptor(key) { return Object.getOwnPropertyDescriptor(String, key); }
+var key = "hasOwnProperty";
+var absent = descriptor(key) === undefined;
+define(key);
+var out = String(absent && descriptor(key).value === 83 && String.hasOwnProperty === 83);` + CALLS,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      ),
+    SLOW,
+  );
+
+  it(
+    "still refuses an actual omitted own property",
+    async () => {
+      expect(await refusal("var out = String.fromCodePoint;", runnerOptions())).toContain(
+        "String.fromCodePoint is not reachable on this path yet",
+      );
+    },
+    SLOW,
+  );
+});
+
 describe("#7350 B3a — what the identity rows lack refuses by name or aborts", () => {
   // A static read off the pristine constructor: the receiver is the realm's read, so the missing key is known.
   it.each([
     ["a static's read", "var p = Number.isNaN;", "Number.isNaN is not reachable on this path yet (#7350 B3bc)"],
-    ["a static's call", "var p = String.fromCharCode(65);", "String.fromCharCode is not reachable on this path yet"],
+    ["a static's call", "var p = String.fromCodePoint(65);", "String.fromCodePoint is not reachable on this path yet"],
     // (#7350 slice 1) The statement is an expando, which no longer makes `Boolean` non-pristine: the key refuses.
     ["a write of a key it lacks", "Boolean.prototype = 1;", "Boolean.prototype is not reachable on this path yet"],
     // An `Object` static whose target is the constructor and whose key is a constant: as visible as a member read.

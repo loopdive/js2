@@ -25,6 +25,7 @@ import {
   OBJECT_FAMILY_ROOT_KEYS,
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
+  provesConstructorOwnMiss,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
@@ -168,8 +169,8 @@ function boxedOperandOf(definitions: ReadonlyMap<IrValueId, IrInstr>, value: IrV
  * The access's constant key, if it has one: a once-boxed string, or (#7352) a once-boxed number constant as its
  * canonical string (Number::toString, the compiler's own, as the program's ToString of a computed number key), which
  * is then the key the access reads. (#7350 B3a) A key the receiver, a pristine realm constructor the catalog models
- * only as an identity (`String.from`), does not own refuses by name: the realm lacks it, and the kernel would abort the
- * access at run time.
+ * only as an identity, has not modelled refuses by name unless the catalog proves that a read can walk past its own
+ * properties.
  */
 function constantKey(
   b: MemberAccessBuilders,
@@ -181,8 +182,10 @@ function constantKey(
   const name = constantKeyOf(b.definitions, site.key) ?? canonical;
   if (name === undefined) return undefined;
   const ctor = realmConstructorOf(site.recv, b.definitions);
-  const miss = ctor === undefined ? undefined : identityOnlyKeyRefusal(ctor, name);
-  if (miss !== undefined) gap(miss);
+  if (ctor !== undefined && !(site.instr.kind === "dyn.member_get" && provesConstructorOwnMiss(ctor.id, name))) {
+    const miss = identityOnlyKeyRefusal(ctor, name);
+    if (miss !== undefined) gap(miss);
+  }
   if (canonical === undefined) return { name, prelude: [], key: site.key };
   const [text, key] = [b.fresh(), b.fresh()];
   return { name, prelude: [b.text(name, text), carried(text, key)], key };

@@ -17,7 +17,7 @@ fork PRs continue to use `ubuntu-latest`.
 | Safety margin | ~2 GB |
 | **Parallel runners** | **4** |
 
-Each test262 shard's measured peak is ~4 GB (see `CLAUDE.md`, memory budget).
+Each test262 shard's measured peak is ~4 GB (see `docs/agent-handbook.md`, memory budget).
 The base M4 has 4 performance + 6 efficiency cores, so each runner gets ~2.5
 cores — plenty for shard work which uses `TEST262_WORKERS=3` internally.
 
