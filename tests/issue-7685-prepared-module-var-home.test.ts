@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7685 (a) — an ES module's top-level `var` and function declarations on the Prepared whole-program path get the
+// home a script's get (`irOwnedScriptVarHome`, `functionDeclarationsReadAsValues`): bindings of the module
+// environment, hoisted and `undefined` before their initializer. node runs each body as strict function code, which
+// shares those semantics (a `var` is no global-object property, top-level `this` is `undefined`).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { abortBodies, agreesWithNode, preparedOptions, refusal } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const moduleOptions = () => ({ ...preparedOptions(), fileName: "test.mjs" });
+const strictOut = (body: string): string => String(new Function(`"use strict";\n${body}\nreturn out;`)());
+const agreesAsModule = (body: string) => agreesWithNode(body, true, moduleOptions(), strictOut);
+
+describe("#7685 module top-level var and function bindings on the Prepared path", () => {
+  it("reads and writes an object held by a module var", async () => {
+    await agreesAsModule(`var o = { x: 1 }; var y = o.x; var a = { x: 1 }; a.x = 2; var out = String(y) + a.x;`);
+  });
+
+  it("stores into a module var from a hoisted function, which reads it as undefined before its initializer", async () => {
+    await agreesAsModule(`
+      var u; function set() { u = 5; } set();
+      function read() { return typeof v; } var before = read(); var v = 1;
+      var out = String(u) + before + typeof v;`);
+  });
+
+  it("keeps one binding for a repeated var", async () => {
+    await agreesAsModule(`var x = 1; var x = 2; function f() { return x; } var out = String(f());`);
+  });
+
+  it("reads a function declaration as a value with one identity", async () => {
+    await agreesAsModule(
+      `function g() { return 1; } var h = g; var q = h(); var out = String(q) + (h === g) + typeof g;`,
+    );
+  });
+
+  it("binds the vars of a top-level for head and its body", async () => {
+    await agreesAsModule(`
+      var s = 0, last = 0;
+      for (var i = 0, list = [1, 2]; i < list.length; i++) { var v = list[i]; s += v; last = v; }
+      var out = String(s) + i + list.length + last;`);
+  });
+
+  it("holds a private array literal: hoisted value, identity, alias writes, same-spelling locals", async () => {
+    await agreesAsModule(`
+      function kind() { return typeof xs; } var before = kind();
+      var xs = [1, 2, 3]; var alias = xs; alias[0] = 9; alias[3] = 4;
+      function local() { var xs = [7]; return xs[0]; }
+      var out = before + xs[0] + xs.length + (alias === xs) + local();`);
+  });
+
+  it("holds a private string literal: reassignment, concatenation, same-spelling locals", async () => {
+    await agreesAsModule(`
+      var s = "ab"; function local() { var s = "local"; return s; }
+      var t = s + "c"; s = s + "d";
+      var out = t + s + local();`);
+  });
+
+  it("refuses a dynamic value returned from an unannotated exported function by name, as an annotated one", async () => {
+    const flow = "f: a dynamic value flows into number without a conversion (ReturnStatement)";
+    expect(await abortBodies(`var o = { x: 1 }; export function f() { return o.x; }`, moduleOptions())).toEqual([flow]);
+    expect(
+      await abortBodies(`var o = { x: 1 }; export function f(): number { return o.x; }`, {
+        ...moduleOptions(),
+        fileName: "test.ts",
+      }),
+    ).toEqual([flow]);
+  });
+
+  it("refuses an exported homed var at the export join", async () => {
+    expect(await refusal(`var version = "8.1"; export { version };`, moduleOptions())).toContain(
+      "primitive source binding, global ABI slot and physical export must join exactly",
+    );
+  });
+
+  it("refuses a module's top-level this by name instead of reading the global object", async () => {
+    expect(await refusal(`var t = typeof this;`, moduleOptions())).toContain(
+      "'this' reference outside an instance method body",
+    );
+  });
+});

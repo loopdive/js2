@@ -4279,9 +4279,9 @@ function compileMultiIrOverlaySource(
 /**
  * (#7105) The carrier of a SCRIPT-goal top-level `var`'s `__mod_<name>` slot
  * (`IrScriptVarHome`) when the IR may share that slot as the binding's sole
- * home. Legacy allocates it for scripts exactly as for modules, and a plain
- * read or write is `global.get`/`global.set` on it. A runtime-eval consumer
- * widens every script `var` to `externref` (`registerReassignedFunctionGlobals`),
+ * home; a plain read or write is `global.get`/`global.set` on it. (#7685) An ES-module `var`'s slot is shared under
+ * #2949's scalar rule instead, not as a home: `undefined`. A runtime-eval consumer widens every script `var` to
+ * `externref` (`registerReassignedFunctionGlobals`),
  * the `dynamic` home; the pull decodes what eval writes back, and the IR's
  * dynamic read decodes eval-built values (#7106 A2b). Two script-only arms
  * move the binding's home away from the slot, and each answers `undefined`:
@@ -4314,7 +4314,7 @@ export function scriptVarHome(
 }
 
 function scriptVarHomeSlot(ctx: CodegenContext, declaration: IrModuleBindingDeclaration) {
-  if (!ts.isIdentifier(declaration.name)) return undefined;
+  if (!ts.isIdentifier(declaration.name) || ts.isExternalModule(declaration.getSourceFile())) return undefined;
   const name = declaration.name.text;
   if (ctx.runtimeEvalBoundaryPlan === undefined || ctx.sloppyImplicitGlobals === undefined) return undefined;
   if (ctx.sloppyImplicitGlobals.has(name)) return undefined;

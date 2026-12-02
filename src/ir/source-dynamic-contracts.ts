@@ -609,7 +609,7 @@ function refuseImplicitDynamicFlows(
     const exempt = (e: ts.Expression) =>
       passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
-      const contextual = checker.getContextualType(node);
+      const contextual = checker.getContextualType(node) ?? typedInferredResult(checker, policy, node, carries);
       if (contextual !== undefined && contextual !== any && !landsInCarrier(node, checker, policy, carries))
         throw ownRefusal(
           new IrUnsupportedError(
@@ -623,6 +623,25 @@ function refuseImplicitDynamicFlows(
     ts.forEachChild(node, visit);
   };
   roots.forEach(visit);
+}
+
+/**
+ * (#7685) The result a returned `value` flows into where the checker gives it no contextual type: an unannotated plain
+ * function declaration without a dynamic result contract (an `export`ed one keeps the checker's: `dynamicLane`) takes
+ * the type it infers, so a dynamic value returned there crosses into that type as into an annotated one.
+ */
+function typedInferredResult(checker: ts.TypeChecker, policy: SourcePolicy, value: ts.Expression, carries: Carries) {
+  const fn = ts.isReturnStatement(value.parent) ? ts.findAncestor(value.parent, ts.isFunctionLike) : undefined;
+  if (
+    fn === undefined ||
+    !ts.isFunctionDeclaration(fn) ||
+    fn.type !== undefined ||
+    fn.asteriskToken !== undefined ||
+    fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) ||
+    sourceDynamicResult(checker, policy, fn, carries) !== undefined
+  )
+    return undefined;
+  return checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!);
 }
 
 /**

@@ -29,9 +29,12 @@ export function bindEntryThis(
   scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
 }
 
-/** Whether `node` is a `this` of script code: outside every function and class. */
+/**
+ * Whether `node` is a `this` of script code: outside every function and class. (#7685) An ES module's top-level `this`
+ * is `undefined` (§16.2.1.6.4: the module environment binds none), never the global object.
+ */
 export function isScriptThis(node: ts.Node): boolean {
-  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  if (node.kind !== ts.SyntaxKind.ThisKeyword || ts.isExternalModule(node.getSourceFile())) return false;
   for (let parent = node.parent; !ts.isSourceFile(parent); parent = parent.parent)
     if (ts.isFunctionLike(parent) || ts.isClassLike(parent)) return false;
   return true;

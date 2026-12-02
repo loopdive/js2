@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 V) The IR's own home for a SCRIPT `var`, for a pipeline with no legacy
- * slot to share (the Prepared whole-program path). Codegen's `scriptVarHome`
+ * (#7354 V) The IR's own home for a top-level `var`, for a pipeline with no
+ * legacy slot to share (the Prepared whole-program path). (#7685) An ES
+ * module's `var` gets the same home: it is a binding of the module environment
+ * record, hoisted and `undefined` before its initializer like a script's (only
+ * a script's also makes a global-object property). Codegen's `scriptVarHome`
  * names the carrier of the `__mod_<name>` slot legacy allocated; here the IR
  * allocates the global itself, so the home follows from the checker type and
  * the binding's uses alone, in the same `IrScriptVarHome` vocabulary the
@@ -11,7 +14,7 @@
  * its initializer (`scriptVarReadsFollowInitializer`), since an `f64` or `i32`
  * global cannot hold the hoisted `undefined`, and whose stored values are all
  * typed. (#7354 H) Where the lane has the dynamic carrier, every other
- * top-level script `var` gets the `dynamic` home: the carrier holds `undefined`
+ * top-level `var` gets the `dynamic` home: the carrier holds `undefined`
  * before the initializer runs, so it needs no reads proof, and a value the
  * carrier cannot hold yet is refused at its store, not here. A string home
  * needs the presentation's string policies (#7354 Str).
@@ -29,10 +32,11 @@ import { IrUnsupportedError } from "./outcomes.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
 
 /**
- * The `scriptVarHome` resolver option of a pipeline whose IR owns every script `var`'s storage, over the
+ * The `scriptVarHome` resolver option of a pipeline whose IR owns every top-level `var`'s storage, over the
  * program's `startupSources`: every source but its literal dynamic-code sources (#7363 A3, #7487). Every script of a
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
- * file to be the program's only startup source: a read in a script that runs first would otherwise go unseen. The
+ * file to be the program's only startup source: a read in another script or module that runs first
+ * would otherwise go unseen. The
  * dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own globals, so a
  * script that runs first would read the carrier's null. A dynamic-code source breaks neither rule. A called eval
  * source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
@@ -52,10 +56,9 @@ export function irOwnedScriptVarHome(
   const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
   return (declaration) => {
     if (!isNamedVariableDeclaration(declaration)) return undefined;
-    // A script `var` only: the resolver asks for nothing else, but the dynamic provenance asks for every
-    // top-level variable, and a lexical or ES-module global is typed by the resolver.
-    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0 || ts.isExternalModule(declaration.getSourceFile()))
-      return undefined;
+    // A `var` only: the resolver asks for nothing else, but the dynamic provenance asks for every top-level
+    // variable, and a lexical global is typed by the resolver.
+    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0) return undefined;
     // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
     // declaration: a script var sharing its name with a function declaration has no sound home.
     if (moduleDeclares(declaration.getSourceFile(), declaration.name.text, true))
@@ -79,15 +82,27 @@ export function irOwnedScriptVarHome(
     // never the dynamic one. A store of a value the checker types `any` into it is then refused by the resolver's
     // retype rule ("unsupported"), which names the binding.
     const annotated = declaration.type !== undefined && type !== checker.getAnyType();
+    // (#7685) A module with an `export`ed function declaration is a typed program: the declaration keeps the checker's
+    // numeric contract and returns the module's scalar `var`s as numbers, so each keeps the typed slot the #2949 rule
+    // gave it before module `var`s had homes, reads proof or not. A read before its initializer answers the slot's
+    // zero, the gap that rule already has.
     if (
       (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
-      scriptVarReadsFollowInitializer(checker, declaration) &&
+      (exportsTypedFunction(declaration.getSourceFile()) || scriptVarReadsFollowInitializer(checker, declaration)) &&
       (annotated || !storesDynamic?.(declaration))
     )
       return "typed";
     // (#7372) A `var` nested in top-level code has the same global; its reads never follow a proven initializer.
     return storesDynamic && !annotated ? "dynamic" : undefined;
   };
+}
+
+function exportsTypedFunction(sourceFile: ts.SourceFile): boolean {
+  return sourceFile.statements.some(
+    (statement) =>
+      ts.isFunctionDeclaration(statement) &&
+      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword),
+  );
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {
