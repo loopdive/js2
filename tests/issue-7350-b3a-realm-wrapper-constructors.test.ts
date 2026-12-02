@@ -100,6 +100,29 @@ describe("#7350 B3a — String, Number and Boolean are the realm's", () => {
     );
 });
 
+describe("#7350 — direct mutation of non-configurable constructor prototypes", () => {
+  it.each([
+    [
+      "sloppy returns the assignment value and false for deletion",
+      `var effects = 0;
+function next() { effects++; return 7; }
+var assigned = (Boolean.prototype = next());
+var deleted = delete Number["prototype"];
+var out = String(assigned) + "|" + String(deleted) + "|" + String(effects);`,
+    ],
+    [
+      "strict throws TypeError, after evaluating the RHS",
+      `"use strict";
+var effects = 0;
+function next() { effects++; return 7; }
+var writeError = false, deleteError = false;
+try { String["prototype"] = next(); } catch (e) { writeError = e instanceof TypeError; }
+try { delete Array.prototype; } catch (e) { deleteError = e instanceof TypeError; }
+var out = String(writeError) + "|" + String(deleteError) + "|" + String(effects);`,
+    ],
+  ])("%s", (_name, body) => agreesWithNode(body + CALLS, true, runnerOptions()), SLOW);
+});
+
 describe("#7350 — inherited reads on partial realm constructors", () => {
   it(
     "walks the prototype and checks an inherited name for own presence",
@@ -160,8 +183,7 @@ describe("#7350 B3a — what the identity rows lack refuses by name or aborts", 
   it.each([
     ["a static's read", "var p = Number.isNaN;", "Number.isNaN is not reachable on this path yet (#7350 B3bc)"],
     ["a static's call", "var p = String.fromCodePoint(65);", "String.fromCodePoint is not reachable on this path yet"],
-    // (#7350 slice 1) The statement is an expando, which no longer makes `Boolean` non-pristine: the key refuses.
-    ["a write of a key it lacks", "Boolean.prototype = 1;", "Boolean.prototype is not reachable on this path yet"],
+    ["a write of a key it lacks", "Number.isNaN = 1;", "Number.isNaN is not reachable on this path yet"],
     // An `Object` static whose target is the constructor and whose key is a constant: as visible as a member read.
     [
       "Object.defineProperty(Number, 'zz', …)",
