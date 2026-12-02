@@ -3,6 +3,13 @@ import { expect, it } from "vitest";
 import { reserveNativeRegExpLiteralResources } from "../src/backend/wasmgc/resources/native-regexp-literals.js";
 import { reserveNativeStaticRegExpVm } from "../src/backend/wasmgc/resources/native-regexp-vm.js";
 import { emitBinary } from "../src/emit/binary.js";
+import { forEachInstrDeep } from "../src/ir/core/nodes.js";
+import { subscribePreparedIrProgram } from "../src/ir/program-observation.js";
+import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
+import {
+  assertRegExpLiteralSupport,
+  assertVerifiedRegExpLiteralTable,
+} from "../src/ir/program/regexp-literal-support.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { compileRegExpLiteralTable } from "../src/regexp-compiler/literal-table.js";
 import {
@@ -227,4 +234,74 @@ it("preserves the owned refusal when live RegExp code has no surviving literal",
   expect(WebAssembly.Module.imports(wasm)).toEqual([]);
   const initialize = new WebAssembly.Instance(wasm).exports.__module_init as () => void;
   expect(() => initialize()).toThrow(WebAssembly.RuntimeError);
+});
+
+it.each([
+  ["returned literal", "function k() { var r = /a/; return r; } k();", 0],
+  ["discarded literal", "function k() { /a/; return 1; } k();", 0],
+  [
+    "with native radix formatting",
+    'function k() { /a/; return 1; } function f(){ if (new Number(255).toString(16) !== "ff") throw 10; } k(); f();',
+    1,
+  ],
+])("validates inlined RegExp selectors for a %s", async (_label, source, formatterCount) => {
+  let prepared: PreparedIrProgram | undefined;
+  const unsubscribe = subscribePreparedIrProgram(({ phase, program }) => {
+    if (phase === "prepared") prepared = program;
+  });
+  const result = await compile(
+    source,
+    {
+      wholeProgram: { kind: "prepared-program-required", version: 1 },
+      target: "standalone",
+      fileName: "regexp.js",
+      sourceMap: false,
+      optimize: false,
+      emitWat: false,
+      scriptGoal: true,
+      allowJs: true,
+      deferTopLevelInit: true,
+      skipSemanticDiagnostics: true,
+    },
+    undefined,
+    "refuse",
+  ).finally(unsubscribe);
+  expect(result.errors).toEqual([]);
+  expect(requiredPreparedEmission(result)).toBeDefined();
+  const program = prepared!;
+  const table = program.runtimeSupport?.regexpLiterals;
+  expect(table?.selectors).toEqual([0]);
+  expect(program.runtimeSupport?.batches).toHaveLength(formatterCount);
+  let liveCalls = 0;
+  for (const fn of program.ir.functions)
+    for (const block of fn.blocks)
+      for (const root of block.instrs)
+        forEachInstrDeep(root, (instr) => {
+          if (
+            instr.kind === "call" &&
+            instr.target.binding.kind === "intrinsic" &&
+            instr.target.binding.symbol === "js.object.create-regexp"
+          )
+            liveCalls++;
+        });
+  expect(liveCalls).toBe(2);
+
+  const wasm = new WebAssembly.Module(new Uint8Array(result.binary));
+  expect(WebAssembly.Module.imports(wasm)).toEqual([]);
+  const initialize = new WebAssembly.Instance(wasm).exports.__module_init as () => void;
+  expect(initialize).not.toThrow();
+
+  expect(() => assertRegExpLiteralSupport(program.ir.functions, table!)).toThrow("stale constructor occurrences");
+  expect(() => assertRegExpLiteralSupport([], table!, "optimized")).toThrow("stale constructor occurrences");
+  expect(() => assertRegExpLiteralSupport(program.ir.functions, { ...table!, rows: [] }, "optimized")).toThrow(
+    "selector outside the literal table",
+  );
+  expect(() => assertVerifiedRegExpLiteralTable({ ...table! })).toThrow("unverified bytecode table");
+});
+
+it("allows optimization to remove all constructor uses before the table is issued", () => {
+  const table = compileRegExpLiteralTable([{ pattern: "a", flags: "" }]);
+  if (table.kind !== "compiled") throw new Error(table.detail);
+  expect(() => assertRegExpLiteralSupport([], table, "optimized")).not.toThrow();
+  expect(() => assertRegExpLiteralSupport([], table)).toThrow("stale constructor occurrences");
 });

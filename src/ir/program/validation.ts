@@ -240,7 +240,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
   assertPreparedSourceMap(program);
   if (Object.hasOwn(program, "runtimeSupport") && program.runtimeSupport === undefined)
     invalid("runtime support must be absent rather than own-property undefined");
-  assertIrRuntimeSupport(program, program.runtimeSupport);
+  assertIrRuntimeSupport(program, program.runtimeSupport, "optimized");
   assertVerifiedRegExpLiteralTable(program.runtimeSupport?.regexpLiterals);
   assertPreparedIrSemanticRuntimeSeparation(program);
   assertPreparedIrProgramAllocations(program);

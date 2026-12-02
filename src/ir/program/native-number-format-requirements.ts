@@ -141,7 +141,7 @@ export function deriveNativeNumberFormatRequirements(
 ): NativeNumberFormatRequirements | undefined {
   const { program, projection, integerBeforeScratch } = input;
   const census = collectNativeStringValueDemands(program, projection);
-  assertIrRuntimeSupport(program, program.runtimeSupport);
+  assertIrRuntimeSupport(program, program.runtimeSupport, "optimized");
   const calls: NativeNumberFormatCallUse[] = [];
   const entryOf = numberFormatEntries(program.inventory);
   for (const occurrence of census.occurrences) {
