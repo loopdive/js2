@@ -43,6 +43,12 @@ var out = a.length + "|" + b.length + "|" + b[0] + b[1] + "|" + String(a[0]) + "
   + "|" + b["1"];`,
   ],
   [
+    "Array call and construction keep heterogeneous element values",
+    `var a = Array(undefined, 1, null, 3), b = new Array(null, null, null);
+var out = a.length + "|" + String(a[0]) + "|" + a[1] + "|" + String(a[2]) + "|" + a[3]
+  + "|" + b.length + "|" + String(b[2]);`,
+  ],
+  [
     "writes: an index past length grows it, a length write truncates",
     `var a = new Array(2); a[0] = "p"; a[5] = "q";
 var out = a.length + a[0] + a[5] + String(a[3]); a.length = 1; out += a.length + String(a[5]);`,
@@ -91,7 +97,7 @@ try { var a = Array(); a.length = 4294967296; } catch (e) { out += e.name; }`,
 
 describe("#7352 — Array as a realm value agrees with node", () => {
   it.each(VALUES)("%s (at module level)", async (_label, body) => agrees(body), SLOW);
-  it.each(VALUES.slice(0, 4))("%s (inside a function)", async (_label, body) => agrees(inFunction(body)), SLOW);
+  it.each(VALUES.slice(0, 5))("%s (inside a function)", async (_label, body) => agrees(inFunction(body)), SLOW);
   it(
     "enumerates array keys in for-in order",
     () => agrees('var f = function (a) { var s = ""; for (var p in a) s += p; return s; }; var out = f(Array(1, 2));'),
