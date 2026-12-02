@@ -60,6 +60,8 @@ import {
   buildDescriptorDefineDefinition,
   buildDescriptorsDefineDefinition,
   buildOwnDescriptorDefinition,
+  buildSetIntegrityDefinition,
+  buildTestIntegrityDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
@@ -88,7 +90,11 @@ import {
   buildErrorToStringDefinition,
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
-import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
+import {
+  nativePartialOwnKeyReceivers,
+  nativeRealmOwnPropertyNamesDefinition,
+  type NativeRealmArrays,
+} from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
@@ -180,6 +186,15 @@ function objectStaticOperands(
     undefinedValue: [{ op: "global.get", index: d.undefinedGlobal }, { op: "extern.convert_any" }],
     key,
     typeError: (message) => builtinTypeError(d, key(message)),
+  };
+}
+function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
+  const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
+  return {
+    ...objectStaticOperands(dependencies, tx),
+    initializer: d.initializer,
+    sameValue: d.sameValue,
+    incompleteTargets: nativePartialOwnKeyReceivers(d, "all"),
   };
 }
 const RECORD_SIGNATURES = {
@@ -375,6 +390,31 @@ const ROWS = {
     literals: DESCRIPTOR_RECORD_LITERALS,
     body: (dependencies, tx, helpers) =>
       buildDescriptorsDefineDefinition(objectStaticOperands(dependencies, tx), helpers!.toPropertyDescriptor),
+  },
+  "js.object.is-extensible": { binds: ({ kernel }) => kernel.functions.isExtensible },
+  "js.object.prevent-extensions": { binds: ({ kernel }) => kernel.functions.preventExtensions },
+  "js.object.set-integrity": {
+    signature: { params: [EXTERNREF, I32], results: [EXTERNREF] },
+    literals: ["Cannot freeze object", "Cannot seal object"],
+    body: (dependencies, tx) => {
+      const operands = objectIntegrityOperands(dependencies, tx);
+      const { functions } = dependencies.kernel;
+      return buildSetIntegrityDefinition({
+        ...operands,
+        preventExtensions: functions.preventExtensions.handle,
+        defineAttributes: functions.defineAttributes.handle,
+        cannotFreeze: operands.typeError("Cannot freeze object"),
+        cannotSeal: operands.typeError("Cannot seal object"),
+      });
+    },
+  },
+  "js.object.test-integrity": {
+    signature: { params: [EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) =>
+      buildTestIntegrityDefinition({
+        ...objectIntegrityOperands(dependencies, tx),
+        isExtensible: dependencies.kernel.functions.isExtensible.handle,
+      }),
   },
   "js.object.own-descriptor": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },

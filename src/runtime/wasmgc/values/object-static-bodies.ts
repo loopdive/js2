@@ -157,3 +157,115 @@ export function buildOwnDescriptorDefinition(
     ],
   };
 }
+
+interface OwnKeyCompleteness {
+  readonly incompleteTargets: readonly (readonly Instr[])[];
+  readonly initializer: FuncHandle;
+  readonly sameValue: FuncHandle;
+}
+
+function requireCompleteOwnKeys(d: OwnKeyCompleteness, object: number): Instr[] {
+  if (!d.incompleteTargets.length) return [];
+  return [
+    call(d.initializer),
+    ...d.incompleteTargets.flatMap((target): Instr[] => [
+      get(object),
+      ...target,
+      call(d.sameValue),
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+    ]),
+  ];
+}
+
+type IntegrityOperands = OwnKeyWalkOperands & OwnKeyCompleteness;
+
+const INTEGRITY_OBJECT = 0;
+const INTEGRITY_FROZEN = 1;
+const INTEGRITY_KEYS = { keys: 2, index: 3, key: 4, word: 5 } as const;
+const INTEGRITY_LOCALS: SourceObjectDefinition["locals"] = [
+  { name: "keys", type: EXTERNREF },
+  { name: "index", type: { kind: "i32" } },
+  { name: "key", type: EXTERNREF },
+  { name: "attributes", type: { kind: "i32" } },
+];
+
+/** TestIntegrityLevel needs only extensibility and own descriptor attributes. */
+export function buildTestIntegrityDefinition(
+  d: IntegrityOperands & { readonly isExtensible: FuncHandle },
+): SourceObjectDefinition {
+  const object = [get(INTEGRITY_OBJECT)];
+  const returnFalse: Instr = { op: "if", blockType: { kind: "empty" }, then: [n(0), { op: "return" }] };
+  return {
+    locals: [...INTEGRITY_LOCALS],
+    body: [
+      ...object,
+      call(d.isExtensible),
+      returnFalse,
+      ...requireCompleteOwnKeys(d, INTEGRITY_OBJECT),
+      ...eachOwnKey(d, object, INTEGRITY_KEYS, [
+        get(INTEGRITY_KEYS.word),
+        n(flags.configurable | flags.writable),
+        n(flags.configurable),
+        get(INTEGRITY_FROZEN),
+        { op: "select" },
+        { op: "i32.and" },
+        returnFalse,
+      ]),
+      n(1),
+    ],
+  };
+}
+
+interface SetIntegrityOperands extends IntegrityOperands {
+  readonly preventExtensions: FuncHandle;
+  readonly defineAttributes: FuncHandle;
+  readonly defineData: FuncHandle;
+  readonly cannotFreeze: readonly Instr[];
+  readonly cannotSeal: readonly Instr[];
+}
+
+/** SetIntegrityLevel. Virtual string indices already have frozen attributes. */
+export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObjectDefinition {
+  const object = INTEGRITY_OBJECT;
+  const { key, word } = INTEGRITY_KEYS;
+  const visit: Instr[] = [
+    get(INTEGRITY_FROZEN),
+    get(word),
+    n(flags.accessor),
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: EXTERNREF },
+      then: [
+        get(object),
+        get(key),
+        { op: "ref.null.extern" },
+        { op: "f64.const", value: flags.configurableSpecified | flags.writableSpecified },
+        call(d.defineData),
+      ],
+      else: [get(object), get(key), { op: "f64.const", value: flags.configurableSpecified }, call(d.defineAttributes)],
+    },
+    { op: "drop" },
+  ];
+  return {
+    locals: [...INTEGRITY_LOCALS],
+    body: [
+      ...requireCompleteOwnKeys(d, object),
+      get(object),
+      call(d.preventExtensions),
+      { op: "i32.eqz" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          get(INTEGRITY_FROZEN),
+          { op: "if", blockType: { kind: "empty" }, then: [...d.cannotFreeze], else: [...d.cannotSeal] },
+        ],
+      },
+      ...eachOwnKey(d, [get(object)], INTEGRITY_KEYS, visit),
+      get(object),
+    ],
+  };
+}

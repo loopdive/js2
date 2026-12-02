@@ -8,11 +8,11 @@
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { F64 } from "./dynamic-value-types.js";
+import { BOOLEAN, F64 } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
+import { booleanConst, CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
@@ -187,6 +187,50 @@ function objectStatic(
         },
         result,
       );
+    case "freeze":
+    case "seal":
+      return byKind(
+        first,
+        (r) => b.selectorCall("js.object.set-integrity", [first], Number(name === "freeze"), r),
+        (_kind, r) => [carried(first, r)],
+        result,
+      );
+    case "preventExtensions": {
+      const unchanged: Arm = (r) => [carried(first, r)];
+      return byKind(
+        first,
+        (r) => {
+          const success = b.fresh();
+          return [
+            realmCall("js.object.prevent-extensions", [first], success),
+            b.branch(success, unchanged, (s) => throwing("Cannot prevent extensions", s), r, CARRIER),
+          ];
+        },
+        (_kind, r) => unchanged(r),
+        result,
+      );
+    }
+    case "isExtensible":
+    case "isFrozen":
+    case "isSealed": {
+      const predicate = b.fresh();
+      const extensible = name === "isExtensible";
+      const test = (r: IrValueId) =>
+        extensible
+          ? [realmCall("js.object.is-extensible", [first], r)]
+          : b.selectorCall("js.object.test-integrity", [first], Number(name === "isFrozen"), r);
+      return [
+        ...b.kindChain(
+          instr,
+          first,
+          predicate,
+          (kind, r) => (served(kind) ? test(r) : [booleanConst(!extensible, r)]),
+          b.kinds.kindsOf(first),
+          BOOLEAN,
+        ),
+        b.intrinsic(instr, "js.boolean.box", [predicate], result),
+      ];
+    }
     case "create":
       // The prototype must be an object or null: an ordinary object links (a function is no ordinary object, which the
       // realm's creation takes: the abort), `null` ends the chain.
