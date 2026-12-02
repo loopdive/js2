@@ -16,7 +16,7 @@ goal: ir-full-coverage
 depends_on: []
 related: [7684, 7354]
 loc-budget-allow:
-  # 2026-12-02: +12, the carrier-join dispatch at the one call site every conditional shares
+  # 2026-12-02: +7, the carrier-join dispatch at the one call site every conditional shares
   # (lowerConditionalBranches); the join logic itself lives in conditional-carrier-join.ts.
   - src/ir/from-ast.ts
 ---
