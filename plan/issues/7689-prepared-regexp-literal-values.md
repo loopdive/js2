@@ -13,6 +13,10 @@ goal: ir-full-coverage
 parent: 7684
 depends_on: [7369]
 related: [7684, 7369, 7354]
+# 2026-12-02: +1 line in addsAsObject, so the object lane's `+` operand proof answers "dynamic" for a RegExp literal
+# instead of the ordinary pipeline's `$NativeRegExp` carrier (review round 1, item 4); no smaller form exists.
+loc-budget-allow:
+  - src/ir/from-ast.ts
 ---
 
 # #7689 — A RegExp literal as a value in every expression position (acorn slice S1)
@@ -49,7 +53,9 @@ entry, each probe run against node (`.tmp/re-run.mts`, `.tmp/re-run2.mts`; not c
    (`program-source-units.ts`, `lowerUnitOnce`), and a fix in the realm (a storage for an empty table) edits
    files #7722 is still changing. This slice makes the crash rarer (fewer refused literals) and does not claim it.
 
-Not in this issue, measured on the same head (see "Split" below): `.exec` aborts at run time, `.source` and
+Not in this issue, measured on the same head (see "Split" below): a top-level `/a/.exec("a")` is a named build
+refusal (`dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared
+intrinsic`), `.source` and
 `"" + re` trap in the realm's `unavailable` rows, every `new RegExp(…)` is refused, and
 `String.prototype.replace / split / match / slice / charAt / substr / lastIndexOf` have no provider even for
 string arguments (the realm serves only `trim`, `indexOf` and `charCodeAt`).
@@ -70,7 +76,8 @@ string arguments (the realm serves only `trim`, `indexOf` and `charCodeAt`).
 
 | Concern | Module | Change |
 | --- | --- | --- |
-| Admission | `src/ir/regexp-literal-admission.ts`, `nativeStaticRegExpBuilt` | On a lane that answers `native-regexp-object`, a literal the engine compiles is built wherever it stands: the consumer test of that branch is removed, not extended. The module comment says so. `from-ast.ts` and `select.ts` are untouched: `planRegExpLiteral` stays the one rule. |
+| Admission | `src/ir/regexp-literal-admission.ts`, `nativeStaticRegExpBuilt` | On a lane that answers `native-regexp-object`, a literal the engine compiles is built wherever it stands: the consumer test of that branch is removed, not extended. The literal-kind test comes first, so a static `new RegExp("a")` is not compiled there (the realm's literal table holds literals only). The module comment says so. `planRegExpLiteral` stays the one rule. |
+| Other callers of the rule | `src/ir/from-ast.ts` | `lowerNewExpression` (`nativeStaticRegExpBuilt`): the literal-kind test keeps `new RegExp("a")` out on the object lane. `additiveOperandProof` answers `"regexp"` (the `$NativeRegExp` carrier, ordinary pipeline only) after `addsAsCarrier`; `addsAsObject` now counts a literal whose plan is `"ordinary"` as a realm object, so the object lane answers `"dynamic"` there. |
 
 - **Reuses.** #7722's realm object, literal table, `create-regexp` rewrite and `test` rung, all unchanged. The
   value flows through the ordinary dynamic carrier (`irDynamic()`), which every position already accepts.
@@ -79,8 +86,8 @@ string arguments (the realm serves only `trim`, `indexOf` and `charCodeAt`).
 
 ### Code-quality acceptance
 
-- `nativeStaticRegExpBuilt` gets shorter (the three-position test goes); no new branch in `from-ast.ts`,
-  `select.ts` or `lower-generic.ts`; `src/` does not grow.
+- `nativeStaticRegExpBuilt` loses the three-position test; no new branch in `select.ts` or `lower-generic.ts`;
+  `from-ast.ts` gains only the `addsAsObject` term.
 - No `loc-budget-allow` or `func-budget-allow` grant.
 
 ### Correctness acceptance
@@ -98,50 +105,63 @@ string arguments (the realm serves only `trim`, `indexOf` and `charCodeAt`).
 
 ## Result
 
-Measured 2026-12-02 on base `9e07963b` (#7722 merged into this lane), standalone, strict Prepared entry.
+Measured 2026-12-02 on the lane head `b7e7507a` (the repaired #7722 head `7b371b5b` merged into this lane), standalone,
+strict Prepared entry.
 
-**Change.** `nativeStaticRegExpBuilt` answers a `native-regexp-object` lane with `ts.isRegularExpressionLiteral(expr)`;
-the three-position test is gone. `src/`: +8 / −13 lines (one file). No grant.
+**Change.**
+- `nativeStaticRegExpBuilt` answers a `native-regexp-object` lane by the literal-kind test, asked first, then the engine
+  compile; the three-position test is gone. `planRegExpLiteral` shares the lane question (`realmRegExpLane`).
+- `addsAsObject` (`from-ast.ts`) counts a literal planned `"ordinary"` as a realm object, so the object lane's `+`
+  operand proof answers `"dynamic"`, not the ordinary pipeline's `"regexp"` carrier.
+- `src/` against `7b371b5b`: `regexp-literal-admission.ts` +16 / −14, `from-ast.ts` +2 / −1. The one `from-ast.ts`
+  line is granted above (`loc-budget-allow`).
 
-**Blocker found (not fixed here, #7722's defect): a compiler invariant throw now reachable through `return /a/`.**
-`function k() { return /a/; } k();` throws `PreparedIrProgramInvariantError: regexp literal support: stale constructor
-occurrences` (`src/ir/program/regexp-literal-support.ts`). The literal table and its `create-regexp` calls are fixed by
-`realizeRegExpLiteralCalls` before `optimizePreparedIrProgramIr`; the check afterwards reads the optimized functions,
-where the call of a function whose result is discarded no longer holds the matching occurrence. The base throws the same
-for positions it already admitted (`function k() { var r = /a/; return r; } k();`, `function k() { /a/; return 1; } k();`);
-this slice adds `return` to the shapes that reach it. Proving-program row 73 is exactly this program.
+**Known compiler throw (#7722's defect, not fixed here, another lane owns the file).**
+`function k() { return /a/; } k();` and `function k(){ return [/a/]; } var x = k();` throw
+`PreparedIrProgramInvariantError: regexp literal support: stale constructor occurrences`
+(`src/ir/program/regexp-literal-support.ts`). Cause: the occurrence-list check runs after the middle end. Inlining `k`
+into module-init duplicates the `create-regexp` call, so the selectors are `[0, 0]` and the literal table is `[0]`. A
+discarded result is not needed to reach it (`var x = k()` does). The test262 runner's options reach it too. A trailing
+use of `out` avoids it only because it prevents that inlining shape. Positions the base already admitted reach it
+too (`function k() { var r = /a/; return r; } k();`). `tests/issue-7689-prepared-regexp-values.test.ts` holds both
+programs as `it.fails`, so the rows flip when the defect is fixed.
 
 **acorn 8.16.0** (`planRegExpLiteral` with the Prepared lane's answers): 15 of 15 literals admitted (base: 8 of 15).
 
 **Tests** (`npx vitest run <file> --maxWorkers=1`, head):
 
-| File | Head | Base |
-| --- | --- | --- |
-| `tests/issue-7689-prepared-regexp-values.test.ts` (new) | 3/3 | — |
-| `tests/issue-7354-h-script-var-dynamic-home.test.ts` | 57/57 | 58/58 |
-| `tests/issue-7364-prepared-named-refusals.test.ts` | 9/9 | 9/9 |
-| `tests/issue-7354-f0-dead-top-level-bindings.test.ts` | 89/89 | 89/89 |
-| `tests/issue-7354-u-abort-bodies.test.ts` | 36/40 | 34/40 |
-| `tests/issue-7369-native-regexp-vm.test.ts` | 4/4 | 4/4 |
+| File | Head |
+| --- | --- |
+| `tests/issue-7689-prepared-regexp-values.test.ts` (new) | 7/7 (2 of them `it.fails`) |
+| `tests/issue-7354-u-abort-bodies.test.ts` | 40/40 |
+| `tests/issue-7364-prepared-named-refusals.test.ts` | 9/9 |
+| `tests/issue-7354-f0-dead-top-level-bindings.test.ts` | 89/89 |
+| `tests/issue-7354-h-script-var-dynamic-home.test.ts` | 57/57 |
+| `tests/issue-7369-native-regexp-vm.test.ts` | 5/5 |
+| `tests/issue-3791-ir-native-regexp-test.test.ts` | 9/9 |
 
-The four `u-abort-bodies` failures are on the base too and untouched: two `delete v[v]` rows (the legalization refusal
-they expect no longer occurs) and two rows whose `var r = /a/;` #7722 already admits.
+`tests/issue-7106-regexp-literal-host-free.test.ts` fails 3 of 4 on `origin/main` `1eb1cc19` too, and on the lane
+head with or without this change. It is unrelated and untouched.
 
 **Moved expectations.**
-- `u-abort-bodies`: `UNLOWERABLE` is now `/a{1000000}/`, which the in-module engine does not compile (repeat too large),
-  so every row keeps its named refusal. `/a/` builds in a `return`. This also fixes two base failures of the file.
-- `7364-prepared-named-refusals`: `/a/.exec` and `/a/.source` build now; the refused literal is `/a{1000000}/`.
+- `ENGINE_REFUSED_REGEXP` (`/a{1001}/`, past the engine's repeat cap of 1000; `tests/helpers/prepared-node-agreement.ts`)
+  is the literal that still refuses by name. The four files that need it all use it.
+- `u-abort-bodies`: `UNLOWERABLE` is that constant, including the two flow-rule rows that hard-coded `var r = /a/;`.
+  The three `delete v[v]` rows were already red on `origin/main` `1eb1cc19`: #7471 lowers `delete`, so no legalization
+  refusal occurs. They now use `'a' in v`, which still refuses in the legalization (`__extern_has`).
+- `7364-prepared-named-refusals`: one row refuses `ENGINE_REFUSED_REGEXP.exec`. `/a/.exec("a")` is pinned as its named
+  build refusal (`js.closure.call:1 … has no Prepared intrinsic`).
 - `f0-dead-top-level-bindings`: `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype
-  rows; the row keeps its refusal with `+/a{1000000}/`.
-- `h-script-var-dynamic-home`: the `return /a/` refusal row is dropped; the returned literal is covered by the new test.
+  rows; the row keeps its refusal with `ENGINE_REFUSED_REGEXP`.
+- `h-script-var-dynamic-home`: the `return /a/` refusal row is dropped, with a pointer to the new test.
+- New test: `"" + /a/` and `/a/.source` are pinned as unnamed run-time traps (`abortsAtRunTime`).
 
-**Bytes.** `npm run -s check:prepared-bytes`, base vs head: 803 of 804 rows identical. Row 73
-(`function k() { return /a/; } k();`, newly admitted literal) moves from `bytes` (`k` an abort body) to the compiler
-throw above. `byte-diff-corpus` not run: this checkout has no `test262/test`. Only `src/ir/program-source-units.ts`
-(the Prepared lane) answers `native-regexp-object`; `supportsIrBackendTargetCapability` answers it `false`, so the
-ordinary pipeline cannot reach the changed branch.
+**Bytes.** `npm run -s check:prepared-bytes`, base (`b7e7507a` with the admission file of `7b371b5b`) vs head: 803 of
+804 rows identical. Row 73 (`function k() { return /a/; } k();`, a newly admitted literal) moves from `bytes` (`k` an
+abort body) to the known throw. `byte-diff-corpus` was not run because this checkout has no `test262/test`. Only
+`src/ir/program-source-units.ts` (the Prepared lane) answers `native-regexp-object`, and
+`supportsIrBackendTargetCapability` answers it `false`. So the ordinary pipeline does not reach the changed branches.
 
-**Gates** (head): loc-budget, func-budget, coercion-sites, oracle-ratchet, dead-exports, compiler-boundaries, typecheck
-pass. With `LOC_GATE_BASE=origin/main` (`1eb1cc19`) two gates fail identically on the base, in a file this change does
-not touch (#7722's growth): loc-budget `src/ir/from-ast.ts: 16968 > 16953 (+15)`, func-budget
-`src/ir/from-ast.ts::lowerCall: 301 (> 300, +1)`.
+**Gates** (head): loc-budget, func-budget, coercion-sites, oracle-ratchet, dead-exports, compiler-boundaries and
+typecheck pass. With `LOC_GATE_BASE=origin/main` (`1eb1cc19`), loc-budget passes with the grant (from-ast.ts
+16953 → 16954), and func-budget passes.

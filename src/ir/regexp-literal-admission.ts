@@ -25,14 +25,21 @@ export interface RegExpBuildAnswers {
   isLibOnlyBinding?(node: ts.Identifier): boolean;
 }
 
+/** Whether the lane has the realm RegExp object (`native-regexp-object`, the Prepared path). */
+const realmRegExpLane = (lane: RegExpBuildAnswers | undefined): boolean =>
+  lane?.supportsBackendCapability?.("native-regexp-object") === true;
+
 /**
- * A static construction the in-module engine builds. On a lane with the realm RegExp object (`native-regexp-object`,
- * the Prepared path) a literal is an ordinary object carried as a dynamic value, which every position accepts.
- * Elsewhere the engine builds only where the IR consumes the construction: the receiver of `.test(…)` / `.exec(…)`
- * (R1/R2), a discarded statement (which still throws an invalid pair's SyntaxError), or (R3) an operand of `+`; a
- * property read (`/a/.source`) or a binding has no lowering for it there.
+ * A static construction the in-module engine builds. On a lane with the realm RegExp object a literal is an ordinary
+ * object carried as a dynamic value, which every position accepts; a static `new RegExp("a")` is not built there,
+ * because the realm's literal table holds literals only (the constructor is #7369's follow-up). Elsewhere the engine
+ * builds only where the IR consumes the construction: the receiver of `.test(…)` / `.exec(…)` (R1/R2), a discarded
+ * statement (which still throws an invalid pair's SyntaxError), or (R3) an operand of `+`; a property read
+ * (`/a/.source`) or a binding has no lowering for it there.
  */
 export function nativeStaticRegExpBuilt(expr: ts.Expression, lane: RegExpBuildAnswers | undefined): boolean {
+  const realmObject = realmRegExpLane(lane);
+  if (realmObject && !ts.isRegularExpressionLiteral(expr)) return false;
   const pair = staticRegExpPair(expr, (node) => lane?.isLibOnlyBinding?.(node) === true);
   if (
     pair === undefined ||
@@ -40,7 +47,7 @@ export function nativeStaticRegExpBuilt(expr: ts.Expression, lane: RegExpBuildAn
     lane.nativeRegExpCompiles?.(pair.pattern, pair.flags) !== true
   )
     return false;
-  if (lane.supportsBackendCapability?.("native-regexp-object") === true) return ts.isRegularExpressionLiteral(expr);
+  if (realmObject) return true;
   const consumer = outermostParenthesized(expr).parent;
   const methodReceiver =
     ts.isPropertyAccessExpression(consumer) &&
@@ -60,7 +67,7 @@ export function hostRegExpBuilt(lane: RegExpBuildAnswers | undefined): boolean {
 export function planRegExpLiteral(expr: ts.Expression, lane: RegExpBuildAnswers | undefined) {
   if (hostRegExpBuilt(lane)) return "extern";
   if (!nativeStaticRegExpBuilt(expr, lane)) return undefined;
-  return lane?.supportsBackendCapability?.("native-regexp-object") === true ? "ordinary" : "extern";
+  return realmRegExpLane(lane) ? "ordinary" : "extern";
 }
 
 export function regExpLiteralBuilt(expr: ts.Expression, lane: RegExpBuildAnswers | undefined): boolean {

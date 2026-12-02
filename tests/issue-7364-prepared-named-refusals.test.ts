@@ -13,6 +13,7 @@ import { lowerFunctionAstToIr, planIrCompilation } from "../src/ir/index.js";
 import { IrInvariantError, IrUnsupportedError } from "../src/ir/outcomes.js";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { ENGINE_REFUSED_REGEXP } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -30,14 +31,20 @@ const options = (): Test262CompileOptions =>
 // function's abort body, and these cases are about the refusal's code. (#7689) The Prepared path builds every literal
 // its in-module engine compiles, wherever it stands, so the refused literal is one the engine does not compile.
 describe("#7364 — Prepared-path refusals instead of invariant crashes", () => {
-  it.each([
-    ["a literal's .exec", 'var m = /a{1000000}/.exec("a");'],
-    ["a literal's .source", "var s = /a{1000000}/.source;"],
-  ])("refuses a RegExp literal without a provider: %s", async (_label, source) => {
-    const result = await compile(source, options(), undefined, "refuse");
+  it("refuses a RegExp literal without a provider", async () => {
+    const result = await compile(`var m = ${ENGINE_REFUSED_REGEXP}.exec("a");`, options(), undefined, "refuse");
     expect(result.success).toBe(false);
     expect(result.errors.map((error) => [error.code, error.message])).toEqual([
       ["regexp-constructor-unsupported", expect.stringContaining("RegExp literal has no provider")],
+    ]);
+  });
+
+  // (#7689) The literal builds; `RegExp.prototype.exec` is not a realm function yet (#7369 R2).
+  it("refuses a built literal's .exec by the call's name", async () => {
+    const result = await compile('var m = /a/.exec("a");', options(), undefined, "refuse");
+    expect(result.success).toBe(false);
+    expect(result.errors.map((error) => error.message)).toEqual([
+      "dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic",
     ]);
   });
 });
