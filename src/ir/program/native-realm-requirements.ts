@@ -18,6 +18,7 @@ import {
   modelledRow,
   realmMethodId,
   type NativeRealmIntrinsic,
+  type NativeRealmProperty,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_TO_STRING_ID,
@@ -199,7 +200,8 @@ interface HeldFamily {
  * (#7561) The contracts whose key may be computed at run time (`hasOwnProperty`, `getOwnPropertyDescriptor`,
  * `defineProperty` take it through ToPropertyKey). Every other key-taking contract has a constant key, or reads only
  * enumerable keys, which no wrapper prototype member is (tests/issue-7561-wrappers.test.ts lists them), or (#7579) is
- * a member access with a computed key, whose miss on a member name is the run-time abort (`computedAccess`).
+ * a member access with a computed key, whose chain miss on a member the realm left out is the run-time abort
+ * ((#7692) `js.object.unheld`, `computedAccess`).
  */
 export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.has-own",
@@ -377,20 +379,55 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * every realm is a function value only where the realm holds it (`intrinsics`, as P1's methods and `Object`'s statics).
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
-  const held = description.catalog.intrinsics.flatMap((row) =>
+  const { rows, holds } = heldRows(description);
+  return rows.map((row) => {
+    const properties = row.properties.filter(holds);
+    return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
+  });
+}
+/** The catalog rows the realm `description` holds, as far as a realm models each, and whether it holds a value. */
+function heldRows(description: NativeRealmDescription) {
+  const rows = description.catalog.intrinsics.flatMap((row) =>
     row.heldWith === undefined || description.intrinsics.includes(row.heldWith) ? [modelledRow(row)] : [],
   );
   const values = new Set([...description.catalog.bootstrap, ...description.intrinsics]);
   const ids = new Set(
-    held.flatMap(({ id, heldWith, callable }) =>
+    rows.flatMap(({ id, heldWith, callable }) =>
       callable !== undefined && heldWith === undefined && !values.has(id) ? [] : [id],
     ),
   );
-  return held.map((row) => {
-    const properties = row.properties.filter(
-      (property) => property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id),
-    );
-    return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
+  const holds = (property: NativeRealmProperty): boolean =>
+    property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
+  return { rows, holds };
+}
+/** (#7692) A string key of a held built-in object that its realm left out, and whether it blocks an inherited write. */
+export interface UnheldMember {
+  readonly key: string;
+  readonly blocksWrite: boolean;
+}
+/**
+ * (#7692) By held built-in object, the string keys the catalog gives it that the realm `description` left out: a
+ * computed key a receiver's chain lacks may name one (`js.object.unheld`). They are the row's keys but those of the
+ * data properties whose value the realm holds (`holds`): `heldCatalogRows` keeps every property of a row every realm
+ * holds (the root, Function.prototype), so its rows cannot answer this. An accessor counts as left out, since the
+ * kernel seeds one only where a key can name it (`familyProperties`), and a seeded one is found on the chain before
+ * this list is read. An identity-only row is omitted: an own miss in one aborts in the kernel. A key blocks an
+ * inherited write where OrdinarySet would not create a property on the receiver (§10.1.9.2): an accessor's or a
+ * read-only data property's.
+ */
+export function unheldMembers(
+  description: NativeRealmDescription,
+): readonly { readonly id: string; readonly members: readonly UnheldMember[] }[] {
+  const { rows, holds } = heldRows(description);
+  return rows.flatMap(({ id, identityOnly, properties }) => {
+    const members = identityOnly
+      ? []
+      : properties.flatMap((property) =>
+          property.key.kind === "string" && (property.kind === "accessor" || !holds(property))
+            ? [{ key: property.key.value, blocksWrite: property.kind === "accessor" || !property.writable }]
+            : [],
+        );
+    return members.length === 0 ? [] : [{ id, members }];
   });
 }
 function calculate(

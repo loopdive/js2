@@ -100,25 +100,41 @@ export function findInStorage(
         call(d.findOrdinary),
       ];
 }
+/**
+ * Whether a listed (object, key) pair is the one in the locals `subject` and `key`: where `subject` is the object
+ * `object` pushes, `matched` (which takes an i32) after each SameValue of `key` and one of `keys`. (#7692) Shared by the
+ * proven own misses and the realm's unheld members.
+ */
+export const testListedPair = (
+  sameValue: FuncHandle,
+  subject: number,
+  object: readonly Instr[],
+  key: number,
+  keys: readonly (readonly Instr[])[],
+  matched: readonly Instr[],
+): Instr[] => [
+  get(subject),
+  ...structuredClone(object),
+  call(sameValue),
+  {
+    op: "if",
+    blockType: empty,
+    then: keys.flatMap((listed): Instr[] => [
+      get(key),
+      ...structuredClone(listed),
+      call(sameValue),
+      ...structuredClone(matched),
+    ]),
+  },
+];
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
   if (!d.provenOwnMisses.length) return abortIfIdentityOnly(d, storage);
-  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
-    get(0),
-    { op: "global.get", index: singleton },
-    { op: "extern.convert_any" },
-    call(d.sameValue),
-    {
-      op: "if",
-      blockType: empty,
-      then: keys.flatMap((key): Instr[] => [
-        get(1),
-        ...structuredClone(key),
-        call(d.sameValue),
-        { op: "br_if", depth: 1 },
-      ]),
-    },
-  ]);
+  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }) =>
+    testListedPair(d.sameValue, 0, [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }], 1, keys, [
+      { op: "br_if", depth: 1 },
+    ]),
+  );
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
     { op: "block", blockType: empty, body: [...proven, { op: "unreachable" }] },
   ]);

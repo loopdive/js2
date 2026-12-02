@@ -66,9 +66,8 @@ export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuil
   readonly errors: boolean;
   /** (#7561) The wrapper kinds whose prototype the program can obtain (`ProgramObjects.wrappers`). */
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
-  /** (#7579) The program's ToString and ToNumber, and the kinds a computed key's arm narrows. */
+  /** (#7579) The program's ToString, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
-  readonly toNumber: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
   readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
   /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
@@ -521,9 +520,11 @@ function ordinaryMemberDelete(
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
- * key is written to): a string key the receiver's chain lacks is the run-time abort, but for a canonical numeric
- * string (ToString(ToNumber(key)) is key), which no built-in member is named, and which a read answers as absent and
- * a write creates. A key the chain holds is answered exactly, and a primitive's string is never a member's name.
+ * key is written to). (#7692) Where the receiver's chain lacks a string key, the realm answers whether it names such a
+ * member of a built-in object on that chain (`js.object.unheld`; for a write, only one that would stop the write from
+ * creating the receiver's own property): then the access is the run-time abort, else the key is absent (a read
+ * answers `undefined`, a write creates it). A key the chain holds is answered exactly, and a primitive's string is
+ * never a member's name.
  */
 function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?: boolean): Access {
   const { instr, recv } = site;
@@ -558,18 +559,19 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         ? [realmCall("js.object.get", [recv, key, recv], s)]
         : putValue(b, write, key, `Cannot assign to read only property of ${receiver}`, s, throwTypeError);
     };
-    /** A string key: answered where the chain holds it, else where it is canonical numeric, else the abort. */
+    /** A string key: answered where the chain holds it or names no member the realm left out, else the abort. */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
-      const found = b.fresh();
-      const absent = (t: IrValueId) =>
-        canonicalNumeric(
-          b,
-          instr,
-          key,
+      const [found, unheld] = [b.fresh(), b.fresh()];
+      const absent = (t: IrValueId) => [
+        ...b.selectorCall("js.object.unheld", [recv, key], Number(write !== undefined), unheld),
+        b.branch(
+          unheld,
+          (u) => abort(UNPINNED_KEY, u),
           (u) => (deleting || write !== undefined ? access(key, u) : [unread(u)]),
           t,
           resultType,
-        );
+        ),
+      ];
       const readOrWrite = (t: IrValueId) => {
         if (receiver !== "function") return access(key, t);
         const [text, argumentsKey, same] = [b.fresh(), b.fresh(), b.fresh()];
@@ -663,36 +665,6 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
   };
 }
 
-/** The (#7486) reason of {@link canonicalNumeric}'s run-time abort. */
+/** The (#7486) reason of a computed key's run-time abort where it names a member the realm left out (#7692). */
 const UNPINNED_KEY =
   "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold";
-
-/** `then` where the string `key` is a canonical numeric string (ToString(ToNumber(key)) is key), else the abort. */
-function canonicalNumeric(
-  b: MemberAccessBuilders,
-  instr: IrInstr,
-  key: IrValueId,
-  then: (result: IrValueId) => IrInstr[],
-  result: IrValueId,
-  resultType: IrType,
-): IrInstr[] {
-  const [number, boxed, text, round, same] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-  b.kinds.learn(boxed, ["number"]);
-  return [
-    ...b.toNumber(instr, key, number),
-    b.intrinsic(instr, "js.number.box", [number], boxed),
-    ...b.stringOf(instr, boxed, text),
-    carried(text, round),
-    b.intrinsic(instr, "js.value.strict_eq", [round, key], same),
-    b.branch(
-      same,
-      then,
-      (s) =>
-        resultType === BOOLEAN
-          ? [...b.abort(instr, UNPINNED_KEY, b.fresh()), booleanConst(false, s)]
-          : b.abort(instr, UNPINNED_KEY, s),
-      result,
-      resultType,
-    ),
-  ];
-}

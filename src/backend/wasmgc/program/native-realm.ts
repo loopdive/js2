@@ -10,6 +10,7 @@ import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
   raisesRangeError,
+  unheldMembers,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
@@ -561,6 +562,7 @@ function reserveKernelResources(
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
     ...(date ? { date } : {}),
+    unheld: unheldMembers(pack.requirements.description),
   });
   return {
     equality,

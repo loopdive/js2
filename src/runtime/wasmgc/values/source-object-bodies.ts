@@ -10,10 +10,14 @@ import {
   abortWhereFixed,
   buildAccessorCall,
   findInStorage,
+  testListedPair,
   type AccessorCallOperands,
 } from "./builtin-function-property-bodies.js";
 import { kernelGetInto } from "./kernel-get-body.js";
-import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
+import {
+  buildBuiltinFunctionParentStep,
+  type BuiltinFunctionPrototypeOperands,
+} from "./builtin-function-prototype-bodies.js";
 
 export interface SourceObjectDefinition {
   readonly locals: LocalDef[];
@@ -286,6 +290,70 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
       { op: "local.get", index: 2 },
       { op: "i32.const", value: 1 },
       { op: "i32.eq" },
+    ],
+  };
+}
+
+/** (#7692) A held built-in object (the instructions pushing it) and keys the realm left out of it. */
+export interface UnheldKeys {
+  readonly object: readonly Instr[];
+  readonly keys: readonly (readonly Instr[])[];
+  readonly blocksWrite: boolean;
+}
+
+/**
+ * (#7692) `js.object.unheld(object, key, write) -> i32`: whether `key`, which the object's chain lacks, names a member
+ * the realm left out of a built-in object on that chain (`unheld`), walked with the kernel's [[GetPrototypeOf]] step.
+ * For a write (`write` 1) past the receiver only a key that blocks an inherited write counts: OrdinarySet creates the
+ * receiver's own property for any other. A link the kernel cannot follow aborts.
+ */
+export function buildSourceObjectUnheldDefinition(
+  d: BuiltinFunctionPrototypeOperands,
+  unheld: readonly UnheldKeys[],
+): SourceObjectDefinition {
+  const [cursor, next, every] = [3, 4, 5];
+  const found: Instr[] = [
+    { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
+  ];
+  const abort: Instr[] = [{ op: "unreachable" }];
+  return {
+    locals: [
+      { name: "cursor", type: { kind: "externref" } },
+      { name: "next", type: { kind: "externref" } },
+      { name: "every", type: { kind: "i32" } },
+    ],
+    body: [
+      { op: "local.get", index: 0 },
+      { op: "local.set", index: cursor },
+      { op: "i32.const", value: 1 },
+      { op: "local.set", index: every },
+      {
+        op: "loop",
+        blockType: { kind: "empty" },
+        body: [
+          ...unheld.flatMap(({ object, keys, blocksWrite }) =>
+            testListedPair(
+              d.sameValue,
+              cursor,
+              object,
+              1,
+              keys,
+              blocksWrite ? found : [{ op: "local.get", index: every }, { op: "i32.and" }, ...found],
+            ),
+          ),
+          ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
+          { op: "local.get", index: next },
+          { op: "ref.is_null" },
+          { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+          { op: "local.get", index: next },
+          { op: "local.set", index: cursor },
+          { op: "local.get", index: 2 },
+          { op: "i32.eqz" },
+          { op: "local.set", index: every },
+          { op: "br", depth: 0 },
+        ],
+      },
+      { op: "unreachable" },
     ],
   };
 }

@@ -3,6 +3,7 @@ import { REALM_ARRAY_LITERALS } from "../../../runtime/wasmgc/values/realm-array
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  unheldMembers,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
@@ -37,13 +38,18 @@ export function planNativeRealmLiterals(
   const heldIds = new Set(heldRows.map((row) => row.id));
   const unheldMember = (property: NativeRealmProperty): boolean =>
     property.kind === "data" && property.value.kind === "intrinsic" && !heldIds.has(property.value.id);
+  const features = requirements.description.objectUses.map((use) => use.feature);
   const texts = [
     ...new Set([
       "TypeError",
       "Value is not callable",
       ...NATIVE_BUILTIN_FUNCTION_LITERALS,
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
-      ...nativeSourceObjectLiterals(requirements.description.objectUses.map((use) => use.feature)),
+      ...nativeSourceObjectLiterals(features),
+      // (#7692) The keys the realm left out, where the program asks whether a key names one.
+      ...(features.includes("js.object.unheld")
+        ? unheldMembers(requirements.description).flatMap(({ members }) => members.map(({ key }) => key))
+        : []),
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
