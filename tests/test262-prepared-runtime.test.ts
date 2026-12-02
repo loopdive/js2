@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import {
   instantiatePreparedArtifact,
+  preparedRuntimeExecutionJobObservation,
   preparedRuntimeExecutionObservation,
 } from "../src/test262/test262-prepared-runtime.js";
 
@@ -34,6 +35,14 @@ describe("Test262 same-artifact prepared execution", () => {
     expect(observation?.base.units.original.length).toBeGreaterThan(0);
     expect(observation?.base.units.emitted.length).toBeGreaterThan(0);
     expect(observation?.base.units.physical).toEqual(observation?.base.units.emitted);
+    expect(preparedRuntimeExecutionObservation(execution)?.actualBinary).toBe("NOT_CHECKED");
+    expect(preparedRuntimeExecutionObservation(execution)?.actualImports).toBe("NOT_CHECKED");
+    expect(preparedRuntimeExecutionJobObservation(result, execution)).toEqual({
+      ...observation,
+      binaryBytes: result.binary.byteLength,
+      success: true,
+      errors: [],
+    });
     expect(preparedRuntimeExecutionObservation(execution, result.binary.slice(), execution.imports)).toBeUndefined();
     expect(preparedRuntimeExecutionObservation(execution, result.binary, { ...execution.imports })).toBeUndefined();
   });
@@ -74,7 +83,10 @@ describe("Test262 same-artifact prepared execution", () => {
     const result = await artifact();
     const execution = instantiatePreparedArtifact(result);
     result.binary[0] ^= 1;
+    expect(preparedRuntimeExecutionJobObservation(result, execution)).toBeUndefined();
     expect(preparedRuntimeExecutionObservation(execution, result.binary, execution.imports)).toBeUndefined();
+    result.binary[0] ^= 1;
+    expect(preparedRuntimeExecutionJobObservation(result, execution)).toBeUndefined();
     expect(() => instantiatePreparedArtifact(result)).toThrow(/genuine final compiler artifact/);
   });
 
@@ -110,5 +122,18 @@ describe("Test262 same-artifact prepared execution", () => {
     const second = await artifact();
     const execution = instantiatePreparedArtifact(first);
     expect(preparedRuntimeExecutionObservation(execution, second.binary, execution.imports)).toBeUndefined();
+    Object.defineProperty(second, "binary", {
+      get() {
+        throw new Error("must not read foreign result");
+      },
+    });
+    const impostor = {
+      get imports() {
+        throw new Error("must not read foreign execution");
+      },
+    };
+    expect(preparedRuntimeExecutionJobObservation(second, execution)).toBeUndefined();
+    expect(preparedRuntimeExecutionJobObservation(first, impostor)).toBeUndefined();
+    expect(preparedRuntimeExecutionJobObservation(first, execution)).toBeDefined();
   });
 });
