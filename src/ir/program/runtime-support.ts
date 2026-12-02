@@ -10,6 +10,8 @@ import { irCallableBindingKey } from "../core/callable-bindings.js";
 import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
+import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
+import { assertRegExpLiteralSupport } from "./regexp-literal-support.js";
 
 export type IrFormatterKernelRole = "new" | "get" | "set" | "fin" | "trap";
 
@@ -66,6 +68,7 @@ export interface IrNumberFormatRadixSupport {
 export interface IrRuntimeSupport {
   readonly schema: "ir-runtime-support-v1";
   readonly batches: readonly IrNumberFormatRadixSupport[];
+  readonly regexpLiterals?: CompiledRegExpLiteralTable;
 }
 
 function invalidSupport(detail: string): never {
@@ -169,14 +172,24 @@ export function assertIrRuntimeSupport(
   support: IrRuntimeSupport | undefined,
 ): void {
   const demanded = irNumberFormatDemandOwners(input.ir.functions, input.inventory);
-  if (demanded.length === 0) {
-    if (support !== undefined) invalidSupport("support supplied without primary demand");
+  if (support === undefined) {
+    if (demanded.length) invalidSupport("missing demanded formatter support");
     return;
   }
-  if (!support) invalidSupport("missing demanded formatter support");
-  exactSupportKeys(support, ["schema", "batches"], "support");
-  if (support.schema !== "ir-runtime-support-v1" || !Array.isArray(support.batches) || support.batches.length !== 1)
+  const regexps = support.regexpLiterals;
+  if (Object.hasOwn(support, "regexpLiterals") && !regexps) invalidSupport("missing RegExp support table");
+  exactSupportKeys(support, ["schema", "batches", ...(regexps ? ["regexpLiterals"] : [])], "support");
+  if (
+    support.schema !== "ir-runtime-support-v1" ||
+    !Array.isArray(support.batches) ||
+    support.batches.length !== (demanded.length ? 1 : 0)
+  )
     invalidSupport("invalid support schema or batch population");
+  if (regexps) assertRegExpLiteralSupport(input.ir.functions, regexps);
+  if (demanded.length === 0) {
+    if (!regexps) invalidSupport("support supplied without primary demand");
+    return;
+  }
   const batch = support.batches[0];
   exactSupportKeys(
     batch,

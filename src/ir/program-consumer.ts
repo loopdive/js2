@@ -232,17 +232,14 @@ function canonicalOptions(options: PreparedIrBackendOptions): PreparedIrBackendO
   return Object.freeze(options.linear === undefined ? base : { ...base, linear: Object.freeze({ ...options.linear }) });
 }
 
-// ---------------------------------------------------------------------------
-// Acceptance
-// ---------------------------------------------------------------------------
-
-/** Retain the actual canonical preparation, never a caller-supplied body clone. */
+/** Retain the canonical formatter preparation. */
 function prepareNativeNumberFormat(
   program: PreparedIrProgram,
   options: PreparedIrBackendOptions,
   projection: PreparedIrProgramRuntimeProjection,
 ): AcceptedNativeNumberFormat | undefined {
-  if (options.backend !== "wasmgc" || options.target !== "standalone" || !program.runtimeSupport) return undefined;
+  if (options.backend !== "wasmgc" || options.target !== "standalone" || !program.runtimeSupport?.batches.length)
+    return undefined;
   const integerBeforeScratch = options.numberFormat?.integerBeforeScratch;
   if (typeof integerBeforeScratch !== "boolean")
     programInvariant("invalid-prepared-data", "formatter support requires its resolved integer policy");

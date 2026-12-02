@@ -12,7 +12,10 @@ import { matchRegExpCarrierCall, staticRegExpPair } from "../shared/regexp-stati
 import { outermostParenthesized } from "../shared/binding-writes.js";
 
 /** What a lane builds a static RegExp with: its in-module engine, or the host constructor. */
-export type RegExpBuildCapability = Extract<IrBackendTargetCapability, "native-regexp" | "host-regexp-constructor">;
+export type RegExpBuildCapability = Extract<
+  IrBackendTargetCapability,
+  "native-regexp" | "native-regexp-object" | "host-regexp-constructor"
+>;
 
 /** The lane's answers; an unanswered question (absent, or not `true`) builds nothing. */
 export interface RegExpBuildAnswers {
@@ -36,6 +39,14 @@ export function nativeStaticRegExpBuilt(expr: ts.Expression, lane: RegExpBuildAn
   )
     return false;
   const consumer = outermostParenthesized(expr).parent;
+  if (lane.supportsBackendCapability?.("native-regexp-object") === true)
+    return (
+      ts.isRegularExpressionLiteral(expr) &&
+      (ts.isExpressionStatement(consumer) ||
+        (ts.isVariableDeclaration(consumer) && consumer.initializer === outermostParenthesized(expr)) ||
+        (ts.isPropertyAccessExpression(consumer) && consumer.name.text === "test"))
+    );
+
   const methodReceiver =
     ts.isPropertyAccessExpression(consumer) &&
     ts.isCallExpression(consumer.parent) &&
@@ -50,7 +61,13 @@ export function hostRegExpBuilt(lane: RegExpBuildAnswers | undefined): boolean {
   return lane?.supportsBackendCapability?.("host-regexp-constructor") === true;
 }
 
-/** A `/pattern/flags` literal the lane builds: through the host constructor, or its in-module engine. */
+/** The shared admission and representation decision for a literal. */
+export function planRegExpLiteral(expr: ts.Expression, lane: RegExpBuildAnswers | undefined) {
+  if (hostRegExpBuilt(lane)) return "extern";
+  if (!nativeStaticRegExpBuilt(expr, lane)) return undefined;
+  return lane?.supportsBackendCapability?.("native-regexp-object") === true ? "ordinary" : "extern";
+}
+
 export function regExpLiteralBuilt(expr: ts.Expression, lane: RegExpBuildAnswers | undefined): boolean {
-  return hostRegExpBuilt(lane) || nativeStaticRegExpBuilt(expr, lane);
+  return planRegExpLiteral(expr, lane) !== undefined;
 }
