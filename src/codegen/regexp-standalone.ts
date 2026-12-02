@@ -54,17 +54,7 @@ import {
   regexI32ArrayType,
 } from "./native-regex.js";
 import { buildIndexedAnchoredLiteralAltProgram } from "./regex-anchored-alt-index.js";
-import {
-  type CompiledRegex,
-  RE_FLAG_D,
-  RE_FLAG_G,
-  RE_FLAG_I,
-  RE_FLAG_M,
-  RE_FLAG_S,
-  RE_FLAG_U,
-  RE_FLAG_V,
-  RE_FLAG_Y,
-} from "../regexp-compiler/bytecode.js";
+import type { CompiledRegex } from "../regexp-compiler/bytecode.js";
 import { compilePattern } from "../regexp-compiler/compile.js";
 import {
   compileStaticRegExpPair,
@@ -81,8 +71,7 @@ import {
   type NativeProtoBuiltinGlue,
 } from "./native-proto.js";
 import { emitReceiverBrandCheck } from "./receiver-brand.js";
-import type { InnerResult } from "./shared.js";
-import { compileExpression } from "./shared.js";
+import { compileExpression, type InnerResult } from "./shared.js";
 import { buildThrowJsErrorInstrs, emitThrowTypeError } from "./js-errors.js"; // (#4439) pairs the poison with its guard
 import { compileStringLiteral } from "./string-ops.js";
 import { tryCompileCoercedStringMatch, tryCompileCoercedStringSearch } from "./string-search-value.js";
@@ -99,7 +88,18 @@ import { emitRegExpProtoToStringBody } from "./regexp-proto-to-string.js";
 import { emitBuiltinConstructorIdentity } from "./builtin-static-globals.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { addFuncType, registerStructType } from "./registry/types.js";
-import { REGEX_ANCHORED_LITERAL_ALTS_MARKER, ReOp } from "../runtime/contracts/regexp-bytecode.js";
+import {
+  REGEX_ANCHORED_LITERAL_ALTS_MARKER,
+  ReOp,
+  RE_FLAG_D,
+  RE_FLAG_G,
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+  RE_FLAG_U,
+  RE_FLAG_V,
+  RE_FLAG_Y,
+} from "../runtime/contracts/regexp-bytecode.js";
 import {
   buildNativeRegExpType,
   NATIVE_REGEXP_STRUCT_NAME,
