@@ -37,12 +37,17 @@ entry, each probe run against node (`.tmp/re-run.mts`, `.tmp/re-run2.mts`; not c
    - The value itself needs nothing new. With the position test removed, these agree with node: a literal passed
      as an argument, stored in and read from a property (`this.keywords = /…/`), returned, picked by `?:`, held
      in an array or an object literal, captured by a closure, compared with `null`.
-2. **The compiler throws** `native source objects: missing RegExp storage` when a program calls `.test(…)` and
-   every one of its RegExp literals sits in a function whose body became a run-time abort. The legalization
-   holds the RegExp family from the source text (`source-plain-objects.ts`: any literal token), so it writes the
-   `RegExp.prototype.test` rung with `js.object.is-regexp`; the realm reserves the RegExp storage only for a
-   non-empty literal table (`native-realm.ts`). Reproducer:
+2. **Found on the way, not fixed here: the compiler throws** `native source objects: missing RegExp storage`
+   when a program calls `.test(…)` and every one of its RegExp literals sits in a function whose body became a
+   run-time abort (the census mode). The legalization holds the RegExp family from the source text
+   (`source-plain-objects.ts`: any literal token), so it writes the `RegExp.prototype.test` rung with
+   `js.object.is-regexp`; the realm reserves the RegExp storage only for a non-empty literal table
+   (`native-realm.ts`). Reproducer:
    `function mk(w){ return new RegExp(w.replace(/ /g, "|")); } var out = "" + mk("a b").test("a");`
+   It is a defect of #7722's own two decisions and is reported to its owner (coordination PR #7526). The family
+   cannot be decided from the lowered IR at legalization time, because legalization runs per unit
+   (`program-source-units.ts`, `lowerUnitOnce`), and a fix in the realm (a storage for an empty table) edits
+   files #7722 is still changing. This slice makes the crash rarer (fewer refused literals) and does not claim it.
 
 Not in this issue, measured on the same head (see "Split" below): `.exec` aborts at run time, `.source` and
 `"" + re` trap in the realm's `unavailable` rows, every `new RegExp(…)` is refused, and
@@ -66,26 +71,16 @@ string arguments (the realm serves only `trim`, `indexOf` and `charCodeAt`).
 | Concern | Module | Change |
 | --- | --- | --- |
 | Admission | `src/ir/regexp-literal-admission.ts`, `nativeStaticRegExpBuilt` | On a lane that answers `native-regexp-object`, a literal the engine compiles is built wherever it stands: the consumer test of that branch is removed, not extended. The module comment says so. `from-ast.ts` and `select.ts` are untouched: `planRegExpLiteral` stays the one rule. |
-| Family fact | `src/ir/program/regexp-literal-support.ts` | One exported walk, `regExpLiteralUses(functions)`, returns the `extern.regex` instructions without a provider, with their function. `realizeRegExpLiteralCalls` (`program-prepare-ir.ts`) calls it in place of its inline loop. |
-| Legalization input | `src/ir/source-dynamic-contracts.ts`, the `legalize` callback | The program it hands to `legalizeSourceDynamicValues` holds the `regexp` family only when `regExpLiteralUses(functions)` is non-empty: a RegExp can exist only where a creation survived lowering. This is #7369's "the family is held when the table is non-empty". No realm change: storage and rung then agree by construction. |
 
-- **Reuses.** #7722's realm object, table, `create-regexp` rewrite and `test` rung, unchanged. The `extern.regex`
-  walk already written in `realizeRegExpLiteralCalls`.
-- **Duplicate removed.** The inline collection loop in `realizeRegExpLiteralCalls` becomes the shared walk; no
-  second walk is written for the family fact.
+- **Reuses.** #7722's realm object, literal table, `create-regexp` rewrite and `test` rung, all unchanged. The
+  value flows through the ordinary dynamic carrier (`irDynamic()`), which every position already accepts.
+- **Duplicate removed.** None exists to remove; the change deletes a position test instead of adding one.
 - **No new file, no new contract, no new capability, no realm body.**
-
-### Why not the realm
-
-The alternative for problem 2, a RegExp storage reserved without a table (an empty matcher constructor) or an
-`is-regexp` that answers `false`, adds a branch for a program that cannot create a RegExp. Deciding the family
-from what the IR holds removes the case instead.
 
 ### Code-quality acceptance
 
 - `nativeStaticRegExpBuilt` gets shorter (the three-position test goes); no new branch in `from-ast.ts`,
-  `select.ts` or `lower-generic.ts`.
-- Exactly one walk over `extern.regex` instructions in `src/ir/`.
+  `select.ts` or `lower-generic.ts`; `src/` does not grow.
 - No `loc-budget-allow` or `func-budget-allow` grant.
 
 ### Correctness acceptance
@@ -94,7 +89,6 @@ from what the IR holds removes the case instead.
   group): a literal as an argument, a property and assignment right-hand side, a return value, a `?:` arm, an
   array element, an object-literal value, a closure capture, a `null` comparison; `mk() === mk()` is `false`
   (each evaluation creates an object) and each object has its own `lastIndex`.
-- The crash reproducer compiles; its `mk` is a run-time abort and nothing throws in the compiler.
 - acorn: `planRegExpLiteral` admits 15 of 15 literals (8 before).
 - Refusal texts that move, and why, are listed in the Result. A literal the engine cannot compile stays the
   named build refusal.
