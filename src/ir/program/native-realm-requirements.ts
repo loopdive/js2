@@ -3,6 +3,8 @@ import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   DATE_ID,
   DATE_PROTOTYPE_ID,
+  REGEXP_ID,
+  REGEXP_PROTOTYPE_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
@@ -164,7 +166,7 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
  * reserve its constructor and, where the Error family is held, pin %RangeError%.
  */
 export const raisesRangeError = (uses: readonly Use[]): boolean =>
-  uses.some((use) => use.feature === "js.object.create-range-error");
+  uses.some((use) => use.feature === "js.object.create-range-error" || use.feature === "js.object.regexp-match");
 /** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
 const CHAIN_FEATURES: ReadonlySet<string> = new Set(["js.object.get", "js.object.set", "js.object.has"]);
@@ -320,6 +322,18 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     ]),
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
+  },
+  {
+    members: familyIntrinsics(["RegExp"]),
+    contracts: new Set(["js.object.create-regexp", "js.object.is-regexp", "js.object.regexp-match"]),
+    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
+    pinned: pinnedMembers([
+      {
+        name: "RegExp",
+        creates: (use) => use.feature === "js.object.create-regexp",
+        always: ["exec"],
+      },
+    ]),
   },
   {
     members: [MATH_ID, MATH_POW_ID],

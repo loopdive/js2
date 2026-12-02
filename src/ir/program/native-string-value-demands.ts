@@ -17,6 +17,7 @@ import { irValueTypes } from "../analysis/value-types.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { PreparedIrProgram, PreparedIrProgramRuntimeProjection } from "./prepared-contracts.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
+import { assertVerifiedRegExpLiteralTable } from "./regexp-literal-support.js";
 import { isIssuedTypedIrProgram, settledChecks } from "./settled-verdict.js";
 
 export type NativeStringValuePresence<T> = { readonly present: false } | { readonly present: true; readonly value: T };
@@ -145,6 +146,7 @@ function buildInventory(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
 ): NativeStringValueDemands {
+  assertVerifiedRegExpLiteralTable(program.runtimeSupport?.regexpLiterals);
   if (program.schema !== "prepared-ir-program-v1") fail("program schema is not prepared-ir-program-v1");
   if (program.sealed !== true) fail("program is not sealed");
   if (program.reconciliation !== "complete") fail("program reconciliation is not complete");

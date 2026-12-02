@@ -169,7 +169,7 @@ export function deriveNativeNumberFormatRequirements(
     );
   }
   if (calls.length === 0) {
-    if (program.runtimeSupport !== undefined) fail("support remains without formatter calls");
+    if (program.runtimeSupport?.batches.length) fail("support remains without formatter calls");
     return undefined;
   }
   if (typeof integerBeforeScratch !== "boolean") fail("formatter option must be explicitly resolved");
