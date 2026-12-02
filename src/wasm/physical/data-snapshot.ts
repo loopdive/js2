@@ -16,9 +16,10 @@ export type PhysicalDataSnapshot =
   | string
   | bigint
   | boolean
+  | number
   | undefined
   | null
-  | { readonly kind: "number"; readonly high: number; readonly low: number }
+  | { readonly kind: "nan"; readonly high: number; readonly low: number }
   | {
       readonly kind: "object";
       readonly tag: string;
@@ -26,10 +27,12 @@ export type PhysicalDataSnapshot =
       readonly fields: readonly PhysicalDataSnapshot[];
     };
 
+const isNumberNaN = Number.isNaN;
+
 /** Immutable expected data only. Never retain live objects or a successful-validation cache. */
 export function capturePhysicalDataSnapshot(data: unknown): PhysicalDataSnapshot {
-  const active = new Set<object>(),
-    numberBits = new DataView(new ArrayBuffer(8));
+  const active = new Set<object>();
+  let nanBits: DataView | undefined;
   const capture = (value: unknown): PhysicalDataSnapshot => {
     if (value === null || value === undefined) return value;
     switch (typeof value) {
@@ -37,13 +40,12 @@ export function capturePhysicalDataSnapshot(data: unknown): PhysicalDataSnapshot
       case "boolean":
       case "bigint":
         return value;
-      case "number":
-        numberBits.setFloat64(0, value, true);
-        return Object.freeze({
-          kind: "number",
-          high: numberBits.getUint32(4, true),
-          low: numberBits.getUint32(0, true),
-        });
+      case "number": {
+        if (!isNumberNaN(value)) return value;
+        const bits = (nanBits ??= new DataView(new ArrayBuffer(8)));
+        bits.setFloat64(0, value, true);
+        return Object.freeze({ kind: "nan", high: bits.getUint32(4, true), low: bits.getUint32(0, true) });
+      }
       case "object": {
         if (active.has(value)) throw new Error("cyclic physical descriptor");
         active.add(value);
@@ -68,8 +70,8 @@ export function capturePhysicalDataSnapshot(data: unknown): PhysicalDataSnapshot
 
 /** Walk every live child, even after mismatch: later getters/errors/cycles retain their original precedence. */
 export function matchesPhysicalDataSnapshot(data: unknown, expected: PhysicalDataSnapshot): boolean {
-  const active = new Set<object>(),
-    numberBits = new DataView(new ArrayBuffer(8));
+  const active = new Set<object>();
+  let nanBits: DataView | undefined;
   const matches = (value: unknown, snapshot: PhysicalDataSnapshot): boolean => {
     if (value === null || value === undefined) return value === snapshot;
     switch (typeof value) {
@@ -78,16 +80,12 @@ export function matchesPhysicalDataSnapshot(data: unknown, expected: PhysicalDat
       case "bigint":
         return value === snapshot;
       case "number": {
-        numberBits.setFloat64(0, value, true);
-        const high = numberBits.getUint32(4, true),
-          low = numberBits.getUint32(0, true);
-        return (
-          typeof snapshot === "object" &&
-          snapshot !== null &&
-          snapshot.kind === "number" &&
-          snapshot.high === high &&
-          snapshot.low === low
-        );
+        // Signed zeros are numerically equal but have distinct snapshots.
+        if (!isNumberNaN(value)) return value === snapshot && (value !== 0 || 1 / value === 1 / snapshot);
+        if (typeof snapshot !== "object" || snapshot === null || snapshot.kind !== "nan") return false;
+        const bits = (nanBits ??= new DataView(new ArrayBuffer(8)));
+        bits.setFloat64(0, value, true);
+        return snapshot.high === bits.getUint32(4, true) && snapshot.low === bits.getUint32(0, true);
       }
       case "object": {
         if (active.has(value)) throw new Error("cyclic physical descriptor");
