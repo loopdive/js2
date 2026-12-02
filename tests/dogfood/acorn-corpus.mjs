@@ -30,19 +30,19 @@
 //
 // Pure tooling — fixes no compiler bug.
 
-import { readFileSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { performance } from "node:perf_hooks";
 
 import { compile } from "../../src/index.ts";
 import { wrapExports } from "../../src/runtime.ts";
+import { corpusInputs } from "./acorn-corpus-inputs.mjs";
 import { setupAcorn } from "./setup-acorn.mjs";
 import { diffAst } from "./ast-diff.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
-export const CORPUS_DIR = join(HERE, "corpus");
 const REPORT_PATH = join(HERE, "report", "acorn-corpus.json");
 
 const MAX_DIVERGENCES = 100000; // UNCAPPED on purpose — see header.
@@ -113,23 +113,12 @@ function gapSignature(d) {
 // ---------------------------------------------------------------------------
 // Input assembly
 // ---------------------------------------------------------------------------
-export function sourceTypeFor(name) {
-  return /\.module\.js$/.test(name) ? "module" : "script";
-}
-
 function loadInputs({ includeAcornSelf, entryModulePath }) {
   const inputs = [];
 
   // 1. focused per-feature snippets
-  for (const f of readdirSync(CORPUS_DIR)
-    .filter((f) => f.endsWith(".js"))
-    .sort()) {
-    inputs.push({
-      name: `corpus/${f}`,
-      group: "feature",
-      src: readFileSync(join(CORPUS_DIR, f), "utf-8"),
-      opts: { ecmaVersion: 2025, sourceType: sourceTypeFor(f) },
-    });
+  for (const { name, source, options } of corpusInputs()) {
+    inputs.push({ name, group: "feature", src: source, opts: options });
   }
 
   // 2. real native-messaging files

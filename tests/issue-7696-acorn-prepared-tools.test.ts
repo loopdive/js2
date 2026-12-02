@@ -3,15 +3,9 @@
 // compile itself is opt-in work (`pnpm run dogfood:acorn-prepared`): it takes minutes.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { corpusInputs } from "./dogfood/acorn-corpus-inputs.mjs";
 import { generateDriver, locateFailingCheck, pinnedAcorn, scriptForm } from "./dogfood/acorn-prepared-driver.mjs";
-import {
-  BASE_INPUTS,
-  census,
-  corpusInputs,
-  leadingStatements,
-  peel,
-  refusalFamily,
-} from "./dogfood/acorn-prepared-walls.mjs";
+import { BASE_INPUTS, census, leadingStatements, peel, refusalFamily } from "./dogfood/acorn-prepared-walls.mjs";
 
 const acorn = await pinnedAcorn();
 

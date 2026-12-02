@@ -19,8 +19,6 @@
 //   --break           append one check the oracle fails: the run must then end in a throw
 //   --locate          when the run fails, recompile with fewer checks until the failing one is named
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { performance } from "node:perf_hooks";
 import { pathToFileURL } from "node:url";
@@ -32,7 +30,7 @@ import {
   requiredPreparedFailure,
   requiredPreparedFrontendFailure,
 } from "../../src/test262/test262-prepared-entry.ts";
-import { CORPUS_DIR, sourceTypeFor } from "./acorn-corpus.mjs";
+import { corpusInputs } from "./acorn-corpus-inputs.mjs";
 import { generateDriver, locateFailingCheck, pinnedAcorn } from "./acorn-prepared-driver.mjs";
 
 /** The one option set every acorn compile on the Prepared path uses. */
@@ -49,18 +47,6 @@ export const BASE_INPUTS = Object.freeze([
   { name: "valid", source: "let x = 1", options: { ecmaVersion: 2022 } },
   { name: "invalid", source: "let x = ;", options: { ecmaVersion: 2022 } },
 ]);
-
-/** The corpus files, with the options `acorn-corpus.mjs` gives the oracle for each. */
-export function corpusInputs() {
-  return readdirSync(CORPUS_DIR)
-    .filter((file) => file.endsWith(".js"))
-    .sort()
-    .map((file) => ({
-      name: `corpus/${file}`,
-      source: readFileSync(join(CORPUS_DIR, file), "utf8"),
-      options: { ecmaVersion: 2025, sourceType: sourceTypeFor(file) },
-    }));
-}
 
 const isNewRegExp = (node) =>
   ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "RegExp";
@@ -216,8 +202,9 @@ async function main() {
   const peeled = peel(acorn.script, values.peel ? values.peel.split(",") : []);
   const inputs = [...BASE_INPUTS, ...(values.corpus ? corpusInputs() : [])];
   const driver = (limit) => generateDriver(acorn.oracle, inputs, { limit, breakCheck: values.break });
-  const { checks } = driver();
-  const source = prefix === undefined ? peeled.text + driver().source : leadingStatements(peeled.text, prefix);
+  const whole = driver();
+  const { checks } = whole;
+  const source = prefix === undefined ? peeled.text + whole.source : leadingStatements(peeled.text, prefix);
   const program = {
     version: acorn.version,
     lines: source.split("\n").length,

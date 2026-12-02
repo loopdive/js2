@@ -46,8 +46,8 @@ Two modules under `tests/dogfood/`, next to the existing acorn harnesses; one sc
     an uncaught `throw <n>` reaches the host as an opaque `WebAssembly.Exception`.
 - `acorn-prepared-walls.mjs` — the census and its CLI.
   - `PREPARED_OPTIONS`: the one option set #7684 pins for every acorn compile on this path.
-  - `BASE_INPUTS` (one valid, one invalid program) and `corpusInputs()` (the 20 corpus files with the options
-    `acorn-corpus.mjs` gives the oracle; its `sourceTypeFor` and `CORPUS_DIR` are now exported and reused).
+  - `BASE_INPUTS` (one valid, one invalid program). The 20 corpus files come from `acorn-corpus-inputs.mjs`,
+    which now holds the one listing of the corpus and its per-file options; `acorn-corpus.mjs` reads it too.
   - `PEELS`: one table, name → node rewrite, for the program-level refusals that hide the walls behind them;
     `peel()` is the one function that applies a row. A row is deleted when its wall is fixed.
   - `census(source)`: the program-level refusal, or the abort bodies grouped by refusal family, the abort-site
