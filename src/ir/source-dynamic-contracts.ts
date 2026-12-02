@@ -601,6 +601,7 @@ function refuseImplicitDynamicFlows(
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
   converts: (call: ts.CallExpression) => boolean,
+  carrierReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
   const any = checker.getAnyType();
   const visit = (node: ts.Node): void => {
@@ -610,7 +611,11 @@ function refuseImplicitDynamicFlows(
       passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node);
-      if (contextual !== undefined && contextual !== any && !landsInCarrier(node, checker, policy, carries))
+      if (
+        contextual !== undefined &&
+        contextual !== any &&
+        !landsInCarrier(node, checker, policy, carries, carrierReturns)
+      )
         throw ownRefusal(
           new IrUnsupportedError(
             "type-resolution-unsupported",
@@ -666,12 +671,23 @@ function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carri
  * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
  * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
  * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
- * function's returned value have no contextual type, since no JSDoc tag is parsed on this lane.
+ * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
+ * For a return, use its lowered source signature to check where the value lands.
  */
-function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: SourcePolicy, carries: Carries) {
+function landsInCarrier(
+  value: ts.Expression,
+  checker: ts.TypeChecker,
+  policy: SourcePolicy,
+  carries: Carries,
+  carrierReturns: ReadonlySet<ts.SignatureDeclaration>,
+) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
+  if (ts.isReturnStatement(parent)) {
+    const owner = ts.findAncestor(parent, ts.isFunctionLike);
+    return owner !== undefined && carrierReturns.has(owner);
+  }
   if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
@@ -739,8 +755,18 @@ function legalizeSourceDynamicValues(
     owned(fn, () => legalizeDynamicValues(fn, allocations, program, (reason) => owners.abortSite(fn, reason))),
   );
   if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
-  if (legalized.some((fn, index) => fn !== retargeted[index]))
-    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts);
+  if (legalized.some((fn, index) => fn !== retargeted[index])) {
+    // The logical result still names the carrier before legalization lowers it to its physical representation.
+    const carrierReturns = new Set<ts.SignatureDeclaration>();
+    for (const fn of retargeted) {
+      if (fn.resultTypes.length !== 1 || fn.resultTypes[0]?.kind !== "dynamic") continue;
+      const owner = owners.declarationOf(fn.unitId);
+      if (!owner || !ts.isFunctionLike(owner)) continue;
+      const annotation = syntacticAnnotation(owner);
+      if (!annotation || annotatedAny(checker, annotation)) carrierReturns.add(owner);
+    }
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, carrierReturns);
+  }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
 }
