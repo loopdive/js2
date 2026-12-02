@@ -3,15 +3,8 @@
 // compile itself is opt-in work (`pnpm run dogfood:acorn-prepared`): it takes minutes.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { generateDriver, pinnedAcorn, scriptForm } from "./acorn-prepared-driver.mjs";
-import {
-  DEFAULT_INPUT,
-  PARSE_OPTIONS,
-  census,
-  leadingStatements,
-  peel,
-  refusalFamily,
-} from "./acorn-prepared-walls.mjs";
+import { generateDriver, locateFailingCheck, pinnedAcorn, scriptForm } from "./acorn-prepared-driver.mjs";
+import { BASE_INPUTS, census, corpusInputs, leadingStatements, peel, refusalFamily } from "./acorn-prepared-walls.mjs";
 
 const acorn = await pinnedAcorn();
 
@@ -32,28 +25,61 @@ describe("acorn M1 driver (#7696)", () => {
     expect(() => scriptForm("export var a = 1;")).toThrow(/one export list/);
   });
 
-  it("generates checks the Script form of acorn satisfies in Node", () => {
-    const { source, checks } = generateDriver(acorn.oracle, DEFAULT_INPUT, PARSE_OPTIONS);
+  it("checks every field of a valid and an invalid input, and acorn in Node satisfies them", () => {
+    const { source, checks } = generateDriver(acorn.oracle, BASE_INPUTS);
     expect(checks).toContainEqual({
+      input: "valid",
       path: "ast.body[0].declarations[0].id.name",
       expected: '"x"',
     });
-    expect(checks).toContainEqual({ path: "ast.body.length", expected: "1" });
+    expect(checks).toContainEqual({
+      input: "valid",
+      path: "ast.end",
+      expected: "9",
+    });
+    expect(checks).toContainEqual({
+      input: "valid",
+      path: "error",
+      expected: "null",
+    });
+    expect(checks).toContainEqual({
+      input: "invalid",
+      path: "error.message",
+      expected: '"Unexpected token (1:8)"',
+    });
+    expect(checks).toContainEqual({
+      input: "invalid",
+      path: "error.pos",
+      expected: "8",
+    });
     expect(runInNode(source)).toBe("completed");
   });
 
-  it("fails on the broken check, by its number", () => {
-    const { source, checks } = generateDriver(acorn.oracle, DEFAULT_INPUT, PARSE_OPTIONS, { breakCheck: true });
-    expect(runInNode(source)).toBe(checks.length);
+  it("covers the corpus with the oracle's options for each file", () => {
+    const inputs = corpusInputs();
+    expect(inputs).toHaveLength(20);
+    expect(inputs.filter(({ options }) => options.sourceType === "module")).toHaveLength(3);
+    const { source, checks } = generateDriver(acorn.oracle, inputs);
+    expect(checks.filter(({ path }) => path === "error").every(({ expected }) => expected === "null")).toBe(true);
+    expect(checks).toContainEqual(
+      expect.objectContaining({
+        input: "corpus/regex.js",
+        path: expect.stringMatching(/regex\.pattern$/),
+      }),
+    );
+    expect(checks.some(({ path }) => /\.regex$|\.value\.source$/.test(path))).toBe(false);
+    expect(runInNode(source)).toBe("completed");
   });
 
-  it("skips a RegExp value and keeps its pattern", () => {
-    const { checks } = generateDriver(acorn.oracle, "/a+/g", PARSE_OPTIONS);
-    expect(checks.some(({ path }) => path.endsWith(".value"))).toBe(false);
-    expect(checks).toContainEqual({
-      path: "ast.body[0].expression.regex.pattern",
-      expected: '"a+"',
+  it("fails on the broken check, by its number, and bisects to it", async () => {
+    const broken = generateDriver(acorn.oracle, BASE_INPUTS, {
+      breakCheck: true,
     });
+    expect(runInNode(broken.source)).toBe(broken.checks.length);
+    const completes = async (limit: number) =>
+      runInNode(generateDriver(acorn.oracle, BASE_INPUTS, { limit, breakCheck: true }).source) === "completed";
+    expect(await locateFailingCheck(completes, broken.checks.length)).toBe(broken.checks.length);
+    expect(await locateFailingCheck(async () => false, 5)).toBe(0);
   });
 });
 

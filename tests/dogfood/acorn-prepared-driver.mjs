@@ -43,12 +43,13 @@ export async function pinnedAcorn() {
 const memberPath = (path, key) => (typeof key === "number" ? `${path}[${key}]` : `${path}.${key}`);
 
 /**
- * The checks of one AST value, depth first in property order. A RegExp or bigint `value` is skipped: the node's
- * `regex` and `bigint` fields carry the same information as strings.
+ * The checks of one value, depth first in property order: every own field of every node, positions included. The
+ * value rules are those of `ast-diff.mjs`: a RegExp or BigInt `value` is not compared itself, because the node's
+ * `regex` and `bigint` fields carry it as strings.
  */
 function* checksOf(value, path) {
-  if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    yield { path, expected: JSON.stringify(value) };
+  if (value === null || ["string", "number", "boolean", "undefined"].includes(typeof value)) {
+    yield { path, expected: value === undefined ? "void 0" : JSON.stringify(value) };
   } else if (Array.isArray(value)) {
     yield { path: `${path}.length`, expected: String(value.length) };
     for (let index = 0; index < value.length; index++) yield* checksOf(value[index], memberPath(path, index));
@@ -57,14 +58,52 @@ function* checksOf(value, path) {
   }
 }
 
+/** What `parse` did with an input: its AST, or the fields of the SyntaxError `raise` threw. */
+function outcomeOf(oracle, { source, options }) {
+  try {
+    return { ast: oracle.parse(source, options), error: null };
+  } catch (error) {
+    const { name, message, pos, loc, raisedAt } = error;
+    return { ast: null, error: { name, message, pos, loc: { ...loc }, raisedAt } };
+  }
+}
+
 /**
- * The driver for `input`: `checks[n - 1]` is what `throw n` reports. `breakCheck` appends one check the oracle's AST
- * fails, so a caller can show that a completed run is not an empty one.
+ * The driver for `inputs` (`{ name, source, options }` each, a valid or an invalid program): `checks[n - 1]` is what
+ * `throw n` reports. `limit` keeps only the first checks, which is how a caller bisects to the failing one;
+ * `breakCheck` appends a check the oracle fails, to show that a completed run is not an empty one.
  */
-export function generateDriver(oracle, input, parseOptions, { breakCheck = false } = {}) {
-  const checks = [...checksOf(oracle.parse(input, parseOptions), "ast")];
-  if (breakCheck) checks.push({ path: "ast.type", expected: JSON.stringify("not a Program") });
-  const lines = checks.map(({ path, expected }, index) => `if (${path} !== ${expected}) throw ${index + 1};`);
-  const call = `var ast = parse(${JSON.stringify(input)}, ${JSON.stringify(parseOptions)});`;
-  return { source: `${call}\n${lines.join("\n")}\n`, checks };
+export function generateDriver(oracle, inputs, { limit = Infinity, breakCheck = false } = {}) {
+  const checks = [];
+  const lines = ["var ast, error;"];
+  const emit = (input, check) => {
+    if (checks.push({ input: input.name, ...check }) <= limit)
+      lines.push(`if (${check.path} !== ${check.expected}) throw ${checks.length};`);
+  };
+  for (const input of inputs) {
+    const call = `parse(${JSON.stringify(input.source)}, ${JSON.stringify(input.options)})`;
+    lines.push(`ast = null; error = null; try { ast = ${call}; } catch (thrown) { error = thrown; }`);
+    const outcome = outcomeOf(oracle, input);
+    for (const check of checksOf(outcome.ast, "ast")) emit(input, check);
+    for (const check of checksOf(outcome.error, "error")) emit(input, check);
+  }
+  if (breakCheck) emit(inputs[0], { path: "typeof parse", expected: JSON.stringify("not a function") });
+  return { source: `${lines.join("\n")}\n`, checks };
+}
+
+/**
+ * The first check (1-based) whose presence makes the run fail, or 0 when the run fails with no check at all.
+ * `completes(limit)` runs the program with the first `limit` checks. A run cannot name the check it threw: an
+ * uncaught `throw <n>` reaches the host as an opaque `WebAssembly.Exception`.
+ */
+export async function locateFailingCheck(completes, total) {
+  if (!(await completes(0))) return 0;
+  let passing = 0;
+  let failing = total;
+  while (failing - passing > 1) {
+    const middle = (passing + failing) >> 1;
+    if (await completes(middle)) passing = middle;
+    else failing = middle;
+  }
+  return failing;
 }
