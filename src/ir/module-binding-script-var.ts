@@ -42,7 +42,7 @@ export function scriptVarWrites(
 ): readonly IdentifierWrite[] | undefined {
   const { name } = declaration;
   if (!ts.isIdentifier(name) || hasDynamicScope(declaration.getSourceFile())) return undefined;
-  return identifierWrites(checker, name);
+  return preparedBindingWrites(checker, name);
 }
 
 /**
@@ -51,7 +51,7 @@ export function scriptVarWrites(
  * script writes a script binding of its name when it is evaluated.
  */
 export function preparedBindingRewritten(checker: ts.TypeChecker, name: ts.Identifier): boolean {
-  const writes = identifierWrites(checker, name);
+  const writes = preparedBindingWrites(checker, name);
   return (
     writes === undefined ||
     writes.some((write) => write.target !== name) ||
@@ -68,9 +68,14 @@ function isScriptBindingName(name: ts.Identifier): boolean {
 
 /**
  * The identifier writes of the binding `name` declares, in its own file (`binding-write-index.ts`), or `undefined`
- * when the checker binds no symbol to the name (inside `with`): its writes are then unknown.
+ * when the checker binds no symbol to the name (inside `with`): its writes are then unknown. Unlike
+ * {@link scriptVarWrites} it does not decline under `with` / direct `eval`: on the Prepared path those refuse at
+ * their own site (module doc).
  */
-function identifierWrites(checker: ts.TypeChecker, name: ts.Identifier): readonly IdentifierWrite[] | undefined {
+export function preparedBindingWrites(
+  checker: ts.TypeChecker,
+  name: ts.Identifier,
+): readonly IdentifierWrite[] | undefined {
   const binding = checker.getSymbolAtLocation(name);
   return binding && bindingWrites(checker, [name.getSourceFile()], binding);
 }
