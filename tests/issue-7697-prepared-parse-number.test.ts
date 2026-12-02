@@ -32,6 +32,35 @@ add(pi(null, 36)); add(pi1(undefined)); add(pi1(true)); add(pi1({ toString: func
 add(parseInt());`);
   }, 120_000);
 
+  it("parseInt: white space, the 0X prefix and radix conversions agree with node", async () => {
+    await agreesWithNode(`${SHOW}
+function pi(s, r) { return parseInt(s, r); }
+add(pi("\\u00A0\\uFEFF\\u2028 12", 10)); add(pi("\\u180E12", 10)); add(pi("0X1F")); add(pi("-0X1f", 16));
+add(pi("12", NaN)); add(pi("12", Infinity)); add(pi("12", -Infinity)); add(pi("12", -8)); add(pi("12", 36.9));
+add(pi("11", { valueOf: function () { return 2; } })); add(pi("11", null)); add(pi("11", true));
+add(pi("9007199254740993")); add(pi("18446744073709551616"));`);
+  }, 120_000);
+
+  it("keeps a program's own parseInt, and refuses the call forms without a plan by name", async () => {
+    await agreesWithNode(`function own(s) { var parseInt = function (v) { return "mine:" + v; }; return parseInt(s); }
+function param(parseFloat, s) { return parseFloat(s); }
+var out = own("7") + ":" + param(function (v) { return "p:" + v; }, "8");`);
+    expect(
+      await abortBodies(
+        `function spread(a) { return parseInt(...a); }\nfunction value() { return parseInt; }\nvar out = "x";`,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        'spread: ir/from-ast: direct call to "parseInt" has no exact AST-site plan in spread',
+        'value: ir/from-ast: identifier "parseInt" is not in scope in value',
+      ]),
+    );
+  }, 120_000);
+
+  // Known limits of the shared native bodies (parse-number-bodies.ts, also the ordinary standalone pipeline's), not
+  // asserted here: parseInt accumulates in f64, so a decimal string of 19 or more digits can be off by one ulp
+  // ("9223372036854775807"); parseFloat("2.5e-324") is 0 where node says 5e-324.
+
   it("parseFloat: decimal literal prefixes agree with node", async () => {
     await agreesWithNode(`${SHOW}
 function pf(v) { return parseFloat(v); }

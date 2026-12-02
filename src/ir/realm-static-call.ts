@@ -164,20 +164,24 @@ export function lowerRealmConversionCall(
   return not(not(b.emitDynTruthy(carried)));
 }
 
+export type RealmParseName = "parseInt" | "parseFloat";
+
 /**
  * (#7697) A source-bound `parseInt(s, r)` / `parseFloat(s)` (`prepare-number-conversion.ts`): every argument evaluated
  * in source order, then ToString of the first (absent, "undefined"), then for `parseInt` ToInt32 of the radix (absent,
- * 0: no radix), then the realm's parse (`js.object.parse-int` / `parse-float`).
+ * 0: no radix), then the realm's parse (`js.object.parse-int` / `parse-float`). `toStringOf` is `String(v)`'s conversion
+ * of an evaluated operand (from-ast's).
  */
 export function lowerRealmParseCall(
   call: ts.CallExpression,
   host: FunctionObjectLoweringHost,
-  name: "parseInt" | "parseFloat",
+  name: RealmParseName,
+  toStringOf: (value: IrValueId, operand: ts.Expression) => IrValueId,
 ): IrValueId {
   const b = host.builder;
   const values = call.arguments.map((argument) => host.lowerExpression(argument));
   const [string, radix] = call.arguments;
-  const text = string ? realmToString(values[0]!, string, host) : b.emitStringConst("undefined");
+  const text = string ? toStringOf(values[0]!, string) : b.emitStringConst("undefined");
   const f64 = irVal({ kind: "f64" });
   const args = [coerceIrValueToExternref(b, text)];
   if (name === "parseInt" && radix === undefined) args.push(b.emitConst({ kind: "f64", value: 0 }, f64));
@@ -200,14 +204,6 @@ export function realmToNumber(value: IrValueId, operand: ts.Expression, host: Fu
   if (scalar?.kind === "i32" && scalar.boolean === true)
     return b.emitUnary("f64.convert_i32_s", value, irVal({ kind: "f64" }));
   return b.emitDynToNumber(dynamicStoreOperand(value, operand, host, "conversion operand"));
-}
-
-/** (#7697) ToString of `value`, the evaluated `operand`, on the realm's lane: a string as it is, any other operand as a
- * carrier through the legalization (`dyn.to_string`, which throws a TypeError for a Symbol). */
-function realmToString(value: IrValueId, operand: ts.Expression, host: FunctionObjectLoweringHost): IrValueId {
-  const b = host.builder;
-  if (b.typeOf(value).kind === "string") return value;
-  return b.emitDynToString(dynamicStoreOperand(value, operand, host, "conversion operand"));
 }
 
 /** The two answers of `builtin-global-binding.ts` a realm call asks: the name is pristine; `X.k` folds. */

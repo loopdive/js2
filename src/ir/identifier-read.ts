@@ -136,24 +136,19 @@ function isTypeofOperand(expr: ts.Identifier): boolean {
   return ts.isTypeOfExpression(node.parent);
 }
 
-/** (#7697) The standard globals this path lacks by design, with why: their value kind does not exist in the IR. */
-const UNPROVIDED_GLOBALS: ReadonlyMap<string, string> = new Map([["BigInt", "the IR has no BigInt value (#7525)"]]);
-
-export function isUnprovidedGlobal(name: string): boolean {
-  return UNPROVIDED_GLOBALS.has(name);
-}
+/** (#7697) `BigInt`, the standard global this path lacks by design: the IR has no BigInt value (#7525). */
+export const isUnprovidedGlobal = (name: string): boolean => name === "BigInt";
 
 /**
- * (#7697) Why a read or call of `identifier` outside a `typeof` refuses, where it names a global this path lacks by
- * design and the resolver states it absent (the name is pristine): else `undefined`.
+ * (#7697) Why a read or call of `identifier` outside a `typeof` refuses, where it names that global and the resolver
+ * states it absent (the name is pristine): else `undefined`.
  */
 export function unprovidedGlobalDetail(
   identifier: ts.Identifier,
   resolver: Pick<IrFromAstResolver, "unresolvedNameIsAbsent"> | undefined,
 ): string | undefined {
-  const why = UNPROVIDED_GLOBALS.get(identifier.text);
-  return why !== undefined && resolver?.unresolvedNameIsAbsent?.(identifier) === true
-    ? `"${identifier.text}" is not provided on this path: ${why}`
+  return isUnprovidedGlobal(identifier.text) && resolver?.unresolvedNameIsAbsent?.(identifier) === true
+    ? `"${identifier.text}" is not provided on this path: the IR has no BigInt value (#7525)`
     : undefined;
 }
 

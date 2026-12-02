@@ -14,10 +14,11 @@ area: ir, compiler
 goal: ir-full-coverage
 depends_on: []
 related: [7684, 7350, 7354, 7525]
-# 2026-12-02: src/ir/from-ast.ts +6: two import names (`lowerRealmParseCall`, `unprovidedGlobalDetail`), the
-# `preparedParseCall` member of `IrFromAstResolver` (the interface lives in this file) with its doc line, and the
-# two-line dispatch in `lowerPreparedConversionCall`. The lowering itself is in realm-static-call.ts and the
-# refusal text in identifier-read.ts; nothing here can move further out.
+# 2026-12-02: src/ir/from-ast.ts +13: three import names, the `preparedParseCall` member of `IrFromAstResolver`
+# (the interface lives in this file) with its doc line, the dispatch in `lowerPreparedConversionCall`, and the
+# split of `lowerToStringOperand` into lower + `toStringOfOperand` so the parse call shares `String(v)`'s
+# conversion instead of a second one (review finding 3). The lowering itself is in realm-static-call.ts and the
+# refusal text in identifier-read.ts.
 loc-budget-allow:
   - src/ir/from-ast.ts
 ---
@@ -73,8 +74,8 @@ Details the implementation must get right:
   ToNumber(radix). An object's `toString` runs before the radix's `valueOf`.
 - **Radix is ToInt32**, not a saturating truncation: `parseInt("ff", 4294967312)` is 255. The body truncates with
   `i32.trunc_sat_f64_s`, so the IR converts first (reuse the IR's existing ToInt32 lowering; do not write one).
-- **ToString** is the lane's existing `dyn.to_string` route (`lowerToStringOperand`'s rule); a Symbol argument throws
-  a TypeError as that route already does.
+- **ToString** is `String(v)`'s conversion of an evaluated operand, shared with it (`toStringOfOperand`, the second
+  half of `lowerToStringOperand`).
 - **No change** to `ambient-global-function-call.ts` (the ordinary pipeline's typed arm) and none to
   `PREPARED_LANE_CAPABILITIES`: that capability names legacy's provider, which this lane does not have.
 
@@ -125,6 +126,60 @@ strings (#7693); BigInt values; the ordinary pipeline.
    budget grant expected (any grant is justified here, dated).
 5. Related existing tests pass; an expectation changes only where the refusal correctly moved, listed in the PR.
 
-## Result
+## Result (2026-12-02, branch head on main `1eb1cc19`)
 
-(filled at PR time)
+Landed as planned, with these differences:
+
+- `src/ir/from-ast.ts` grows by 13 lines, not "the dispatch only": the review asked for one ToString conversion, so
+  `lowerToStringOperand` is split into lower + `toStringOfOperand` (convert an evaluated value), which the parse call
+  takes as a callback. Grant in the frontmatter.
+- `flattenStringParam` (new, `string-flatten-bodies.ts`) replaces the same four-instruction prelude in
+  `string-trim-body.ts`, `string-number-bodies.ts`, `json-bodies.ts` and `string-exotic-bodies.ts`, and serves the two
+  new rows. `to-primitive-method-bodies.ts` has the prelude over local 1, not the parameter, and keeps it.
+- The flow rule (`refuseImplicitDynamicFlows`) exempts the argument of a call of the unprovided global: the lib types
+  `BigInt(v)`'s parameter, and without the exemption acorn's guard refused its whole function before the fold ran.
+
+Measured (probe and tests on this branch):
+
+| source | before (main `d93a7ae7`) | after |
+| --- | --- | --- |
+| `parseInt(s, 8)`, `parseFloat(v)` in a function, dynamic operands | abort body | agrees with node |
+| top-level `parseInt("17", 8)` | compile refusal | agrees with node |
+| `typeof BigInt` | refusal, "not in scope" | `"undefined"` |
+| `typeof BigInt !== "undefined" ? BigInt(s) : null` | abort body | `null` |
+| `BigInt(s)` unguarded | abort body, "no exact AST-site plan" | abort body, `"BigInt" is not provided on this path: the IR has no BigInt value (#7525)` |
+
+- `tests/issue-7697-prepared-parse-number.test.ts`: 9 tests pass. `tests/issue-7354-t-truthiness-null.test.ts`: the
+  row that pinned the `parseInt` refusal is removed, because that refusal is what this issue retires.
+- `check:prepared-bytes`: 803 of 804 proving programs identical to base; row 583
+  (`function stringToNumber(v) { return parseInt(v); }`) differs because it now lowers.
+- `tests/issue-6969-parse-number-tostring.test.ts`: the same 8 parseFloat rows fail on the base checkout and on this
+  branch (ordinary pipeline, known since #7350 B2c-1).
+
+Known limits, all in the shared native bodies (`parse-number-bodies.ts`, the ordinary standalone pipeline has them
+too) and newly reachable on this path; they need their own issue:
+
+- `parseInt` accumulates in f64, so a decimal string of 19 or more digits can be one ulp off
+  (`parseInt("9223372036854775807")`); 16- and 20-digit probes agree.
+- `parseFloat("2.5e-324")` is 0 where node gives 5e-324 (rounding at the smallest subnormal).
+
+Not served, by design or by another lane: `if` / `&&` forms of the BigInt guard still refuse their function (only the
+`?:` fold exists, as for any absent global); `new BigInt(x)` keeps its `unknown class` refusal; `parseInt` as a value,
+with a spread argument or as `parseInt?.()` refuses by name (B2b).
+
+### Adversarial review (fresh agent, on `217adbc5`): "not met, 6 findings to fix or rebut" — all addressed
+
+| # | finding | outcome |
+| --- | --- | --- |
+| 1, 2 | long-digit `parseInt`, `parseFloat("2.5e-324")` wrong in the shared body | not fixed here (changing the body changes the ordinary pipeline's bytes); documented above and in the test file, follow-up issue requested from the lead |
+| 3 | second ToString helper (`realmToString`) | fixed: deleted, shares `toStringOfOperand` |
+| 4 | `flattenStringParam` had two users, copies remained | fixed: three more copies folded |
+| 5 | one-entry Map plus two functions for one name | fixed: one predicate, one reason string |
+| 6 | `absentCallee` exempted every absent callee | fixed: only the unprovided global |
+| 7 | `preparedParseCall` answers a name, siblings a boolean | rebutted: `preparedObjectCreateCall` is the precedent for a discriminant, and one plan keeps one dispatch; the union is one exported type on the IR side now |
+| 8 | refusal detail lacks `in <func>` | rebutted: the reason is not about the function, and the abort-body listing prefixes the unit |
+| 9 | radix round trip i32 → f64, unused `arg` local in the bodies | rebutted: both come from reusing B2c-1's body interface unchanged, which keeps the ordinary pipeline's bytes |
+| 10 | test gaps | added: white space, `0X`, radix NaN / ±Infinity / negative / object, a program's own `parseInt`, the refusals by name. The plan's Symbol claim is dropped: a program naming `Symbol` refuses earlier on this path |
+
+Verified sound by the reviewer's probes (about 190 cases against node): ToInt32 of the radix, evaluation and
+conversion order, manifest index alignment, the scanner dependency, no program that ran before answers differently.

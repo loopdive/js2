@@ -586,8 +586,13 @@ function absentGlobal(
 ): boolean {
   return (
     (isUndeclaredInFile(node) && checker.getSymbolAtLocation(node) === undefined) ||
-    (isUnprovidedGlobal(node.text) && isPristineGlobal(node))
+    unprovidedGlobal(node, isPristineGlobal)
   );
+}
+
+/** (#7697) `node` names the global this path lacks by design, and no source declares or writes it. */
+function unprovidedGlobal(node: ts.Identifier, isPristineGlobal: (identifier: ts.Identifier) => boolean): boolean {
+  return isUnprovidedGlobal(node.text) && isPristineGlobal(node);
 }
 
 /**
@@ -614,9 +619,10 @@ function refuseImplicitDynamicFlows(
   converts: (call: ts.CallExpression) => boolean,
 ): void {
   const any = checker.getAnyType();
-  // (#7697) A call of an absent global types no argument: it refuses by name, or a `typeof` guard folds it away.
+  // (#7697) The lib types `BigInt(v)`'s argument, but the call never converts: it refuses by name, or a `typeof`
+  // guard folds it away.
   const absentCallee = (call: ts.CallExpression) =>
-    ts.isIdentifier(call.expression) && absentGlobal(checker, call.expression, globals.isPristineGlobal);
+    ts.isIdentifier(call.expression) && unprovidedGlobal(call.expression, globals.isPristineGlobal);
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
     const converted =
