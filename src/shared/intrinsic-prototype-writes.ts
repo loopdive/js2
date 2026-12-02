@@ -98,6 +98,11 @@ const REFLECTIVE_NAMES: ReadonlySet<string> = new Set([
   "Reflect",
 ]);
 
+/** A computed read of this name may expose an unseen global binding writer. */
+export function mayReadGlobalBindingWriter(name: string): boolean {
+  return DYNAMIC_CODE_NAMES.has(name) || REFLECTIVE_NAMES.has(name) || GLOBAL_OBJECT_NAMES.has(name);
+}
+
 const cache = new WeakMap<ts.SourceFile, PrototypeUse>();
 
 export function sourceWritesPrototype(sourceFile: ts.SourceFile, intrinsic: PatchableIntrinsic): boolean {
