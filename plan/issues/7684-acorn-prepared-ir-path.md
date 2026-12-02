@@ -292,7 +292,8 @@ The target structure this umbrella commits these children to (each child's own p
   how the run ended, bisecting to the failing check. `--peel <name>` applies a named rewrite to a copy, so the
   walls behind a stop stay measurable; `--json`.
 - **Reuses:** `setupAcorn`, the corpus and option choice of `acorn-corpus.mjs`, the value rules of `ast-diff.mjs`,
-  the child-process heap handling of `acorn-standalone-compile.mjs` (extended, not copied),
+  the launch pattern of `acorn-standalone-compile.mjs` (its own process with a raised heap limit; that file itself
+  compiles the module form with exported canaries, which this path refuses, so it is not extended),
   `requiredPreparedFailure`, `requiredPreparedAbortBodies`, `requiredPreparedAbortSites`.
 - **Quality criterion:** the rewrites are one table (name → node rewrite) applied by one function; one exported
   option constant for every compile; no per-wall branch in the launcher.
