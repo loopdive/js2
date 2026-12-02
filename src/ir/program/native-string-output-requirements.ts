@@ -16,7 +16,11 @@ import {
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
 import { STRING_CONCAT_MANY_NATIVE_ARITY, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
-import { collectNativeStringValueDemands, type NativeStringValueDemands } from "./native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  indexNativeStringValueOwners,
+  type NativeStringValueDemands,
+} from "./native-string-value-demands.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import { assertPreparedIrProgramPopulation } from "./population.js";
@@ -349,9 +353,10 @@ function calculate(
   authenticateCensus(demands);
   const selections = new Map<number, NativeStringOutputUse>();
   const types = new Map<IrFunction, ReadonlyMap<IrValueId, IrType>>();
+  const { owners } = indexNativeStringValueOwners(demands);
   for (const [index, occurrence] of demands.occurrences.entries()) {
     const buffer = demands.buffers[occurrence.bufferIndex]!;
-    const owner = demands.owners.find((candidate) => candidate.unitId === buffer.ownerUnitId)!;
+    const owner = owners.get(buffer.ownerUnitId)!;
     const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
     const selected = selectUse(demands, index, () => {
       let found = types.get(fn);

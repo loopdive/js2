@@ -11,6 +11,7 @@ import {
 } from "../core/closure-invocation-callables.js";
 import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
+import { indexNativeStringValueOwners, type NativeStringValueOwner } from "./native-string-value-demands.js";
 import { collectNativePromiseSourceCensus, type NativePromiseSourceCensus } from "./native-promise-inventory.js";
 import { freezePreparedIrValue } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
@@ -133,13 +134,14 @@ function dispatchPartition(source: NativeSourceClosureRequirements): {
   readonly gaps: NativeInvocationRequirements["gaps"][number][];
 } {
   const result = { dispatchable: [] as IrUnitId[], gaps: [] as NativeInvocationRequirements["gaps"][number][] };
+  const { owners } = indexNativeStringValueOwners(source.demands);
   for (const { unitId } of source.units)
-    if (dispatchable(source, unitId)) result.dispatchable.push(unitId);
+    if (dispatchable(owners.get(unitId))) result.dispatchable.push(unitId);
     else result.gaps.push({ unitId, detail: `callable ${unitId} is not dispatchable through a dynamic value` });
   return result;
 }
-function dispatchable(source: NativeSourceClosureRequirements, unitId: IrUnitId): boolean {
-  const closure = source.demands.owners.find((owner) => owner.unitId === unitId)?.projectedFunction.closureSubtype;
+function dispatchable(owner: NativeStringValueOwner | undefined): boolean {
+  const closure = owner?.projectedFunction.closureSubtype;
   const { signature, parameters } = closure ?? {};
   return (
     !!signature &&
@@ -240,7 +242,8 @@ function calculate(
       fail("detached keyed Get result proof");
     gaps.push(...objectResults.gaps.map((row) => ({ unitId: row.unitId, detail: row.detail })));
   }
-  const { demands } = source;
+  const { demands } = source,
+    index = indexNativeStringValueOwners(demands);
   const typeMaps = new Map<IrUnitId, ReturnType<typeof nativeAsyncCallableValueTypes>>();
   const definitions = new Map<IrUnitId, Map<IrValueId, IrInstr>>();
   let realmAccessors = false;
@@ -257,7 +260,7 @@ function calculate(
     const unitId = buffer.ownerUnitId;
     let types = typeMaps.get(unitId);
     if (!types) {
-      const fn = demands.owners.find((owner) => owner.unitId === unitId)?.projectedFunction;
+      const fn = index.owners.get(unitId)?.projectedFunction;
       if (!fn) fail("invocation occurrence has no actual selected owner");
       typeMaps.set(unitId, (types = nativeAsyncCallableValueTypes(fn)));
     }
@@ -291,9 +294,10 @@ function calculate(
     let defs = definitions.get(unitId);
     if (!defs) {
       defs = new Map();
-      for (const candidate of demands.occurrences) {
+      for (const candidateOccurrence of index.occurrences.get(unitId)!) {
+        const candidate = demands.occurrences[candidateOccurrence]!;
         const region = demands.buffers[candidate.bufferIndex]!;
-        if (region.view === "projection" && region.ownerUnitId === unitId && candidate.instruction.result !== null)
+        if (region.view === "projection" && candidate.instruction.result !== null)
           defs.set(candidate.instruction.result, candidate.instruction);
       }
       definitions.set(unitId, defs);
@@ -326,8 +330,7 @@ function calculate(
         unitId,
         detail: `callable ${liftedUnitId} argument ${argument} needs an undefined-preserving value carrier; non-default f64 omission/undefined is unsupported`,
       });
-    const fn = demands.owners.find((owner) => owner.unitId === liftedUnitId)?.projectedFunction;
-    const metadata = fn?.closureSubtype;
+    const metadata = index.owners.get(liftedUnitId)?.projectedFunction.closureSubtype;
     if (
       !metadata?.parameters ||
       metadata.parameters.kind !== "fixed" ||

@@ -5,7 +5,7 @@ import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import { preparedAllocationSites } from "./prepared-allocations.js";
 import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
-import type { NativeStringValueDemands } from "./native-string-value-demands.js";
+import { indexNativeStringValueOwners, type NativeStringValueDemands } from "./native-string-value-demands.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 
@@ -81,6 +81,7 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
       fn.resultTypes.forEach((type) => visitType(type, owner.unitId));
       fn.closureSubtype?.captureFieldTypes.forEach((type) => visitType(type, owner.unitId));
     }
+  const ownerRows = indexNativeStringValueOwners(demands).owners;
   for (const [index, occurrence] of demands.occurrences.entries()) {
     const region = demands.buffers[occurrence.bufferIndex];
     if (!region || region.instructions[occurrence.instructionIndex] !== occurrence.instruction)
@@ -97,7 +98,7 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
       invalid("allocation lacks its exact canonical registry row");
     same(row.site.type, instruction.resultType, "allocation registry type differs from its actual occurrence");
     // Each view has its own exact definitions; do not resolve program operands through projection SSA IDs.
-    const owner = demands.owners.find((candidate) => candidate.unitId === region.ownerUnitId);
+    const owner = ownerRows.get(region.ownerUnitId);
     if (!owner) invalid("allocation has no actual owner");
     const fn = region.view === "program" ? owner.programFunction : owner.projectedFunction;
     let types = typeMaps.get(fn);
