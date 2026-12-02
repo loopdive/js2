@@ -4,8 +4,6 @@ import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model
 import {
   RE_FIELD_CLASS_TABLE,
   RE_FIELD_FLAGS,
-  RE_FIELD_LASTINDEX,
-  RE_FIELD_LASTINDEX_RAW_PRESENT,
   RE_FIELD_NGROUPS,
   RE_FIELD_NSCRATCH,
   RE_FIELD_PROG,
@@ -22,7 +20,7 @@ function field(local: number, typeIdx: TypeHandle, fieldIdx: number): Instr[] {
 }
 
 /** The VM capture array includes two slots per group and the progress-guard scratch slots. */
-export function regExpSlotCount(regexp: number, carrier: TypeHandle): Instr[] {
+function regExpSlotCount(regexp: number, carrier: TypeHandle): Instr[] {
   return [
     ...field(regexp, carrier, RE_FIELD_NGROUPS),
     int(2),
@@ -32,38 +30,7 @@ export function regExpSlotCount(regexp: number, carrier: TypeHandle): Instr[] {
   ];
 }
 
-/** Select the raw lastIndex (after caller-owned ToNumber) or its numeric slot. */
-export function regExpLastIndexNumber(regexp: number, carrier: TypeHandle, rawToNumber: Instr[]): Instr[] {
-  return [
-    ...field(regexp, carrier, RE_FIELD_LASTINDEX_RAW_PRESENT),
-    {
-      op: "if",
-      blockType: { kind: "val", type: f64 },
-      then: rawToNumber,
-      else: field(regexp, carrier, RE_FIELD_LASTINDEX),
-    },
-  ];
-}
-
-/** Write through the standalone matcher's inline lastIndex storage. */
-export function storeNativeRegExpLastIndex(
-  regexp: number,
-  carrier: TypeHandle,
-  value: readonly Instr[],
-  guard: readonly Instr[],
-): Instr[] {
-  return [
-    ...guard,
-    get(regexp),
-    ...value,
-    { op: "struct.set", typeIdx: carrier, fieldIdx: RE_FIELD_LASTINDEX },
-    get(regexp),
-    int(0),
-    { op: "struct.set", typeIdx: carrier, fieldIdx: RE_FIELD_LASTINDEX_RAW_PRESENT },
-  ];
-}
-
-export interface RegExpLastIndexAccess {
+interface RegExpLastIndexAccess {
   /** Read and coerce the receiver's lastIndex to Number. */
   read(): readonly Instr[];
   /** Store the next index, throwing if the write is rejected. */
