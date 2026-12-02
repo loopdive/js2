@@ -1,10 +1,11 @@
 {
   "id": "7549",
   "assignee": "ttraenkler/c-lead-s1",
-  "requested_by": "ttraenkler/c-lead-s1",
-  "status": "in-progress",
+  "requested_by": "noreply@anthropic.com",
+  "status": "released",
   "branch": "claude/7549-empty-async-body",
   "claimed_at": "2026-11-26T13:56:25Z",
-  "updated_at": "2026-11-26T13:56:25Z",
-  "write_id": "1424-tg9f081k"
+  "updated_at": "2026-12-02T22:01:59Z",
+  "write_id": "6584-646m248e",
+  "released_at": "2026-12-02T22:01:59Z"
 }
