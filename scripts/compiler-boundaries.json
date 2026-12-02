@@ -491,9 +491,16 @@
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
-        "src/runtime/wasmgc/values/regexp-search-body.ts"
+        "src/runtime/wasmgc/values/regexp-search-body.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts"
       ],
-      "minModules": 103
+      "minModules": 110
     },
     {
       "id": "standalone-platform",
@@ -1920,9 +1927,16 @@
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
-        "src/runtime/wasmgc/values/regexp-search-body.ts"
+        "src/runtime/wasmgc/values/regexp-search-body.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts"
       ],
-      "minModules": 4
+      "minModules": 11
     },
     {
       "layer": "regexp-compiler",
@@ -1962,6 +1976,30 @@
     }
   ],
   "moves": [
+    {
+      "from": "src/codegen/regex-runtime/dsl.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/core.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/parse.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/emit.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/unicode.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/env.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts"
+    },
     {
       "from": "src/interp/function-source-text.ts",
       "to": "src/shared/contracts/function-source-text.ts"
@@ -16336,7 +16374,7 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/regex-runtime/core.ts",
+      "path": "src/codegen/regex-runtime/property-table.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -16344,44 +16382,39 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/regex-runtime/dsl.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
-      "path": "src/codegen/regex-runtime/emit.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
-      "path": "src/codegen/regex-runtime/env.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
-      "path": "src/codegen/regex-runtime/parse.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
-      "path": "src/codegen/regex-runtime/unicode.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
+      "state": "clean",
+      "layer": "native-runtime"
     },
     {
       "path": "src/codegen/regexp-accessor-get-arm.ts",

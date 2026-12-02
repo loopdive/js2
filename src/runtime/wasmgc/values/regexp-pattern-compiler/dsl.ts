@@ -2,7 +2,7 @@
 /**
  * #6677 — a small structured builder for hand-authored Wasm helper bodies.
  *
- * The runtime RegExp compiler (`regex-runtime/*`) is a few dozen Wasm helper
+ * The run-time RegExp compiler (this directory) is a few dozen Wasm helper
  * functions written as `Instr[]`. Writing those with raw `br` depths is the
  * classic source of silent mis-targeted branches: every enclosing `if` shifts
  * the depth. This module lets a body name its `block`/`loop` targets instead
@@ -10,7 +10,7 @@
  * function is finalized. It adds nothing to the emitted Wasm — the output is
  * ordinary `Instr[]`.
  */
-import type { BlockType, Instr, ValType } from "../../ir/types.js";
+import type { BlockType, Instr, ValType } from "../../../../wasm/model/instructions.js";
 
 /** A value-producing (or statement) instruction sequence. */
 export type X = Instr[];
