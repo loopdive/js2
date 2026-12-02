@@ -103,7 +103,8 @@ program because a realm compile is slow):
 - prefix vs postfix value, on a number and on a numeric string; `-=`, `+=` number and string, as an argument, in a
   `var` initialiser, in a condition, as a `for` update, as a comma operand;
 - evaluation counts: receiver call once, key expression once, getter once and setter once;
-- the retained refusals still refuse by name (optional chain, `**=`);
+- the retained refusals still refuse by name (`**=`, `&&=`; an optional-chain target is a syntax error, so it has
+  no program);
 - the ordinary pipeline is unchanged for one of the shapes (same result as before).
 
 ### Acceptance criteria
@@ -120,3 +121,20 @@ program because a realm compile is slow):
    all operators; no new function over the func budget and `lowerBinary` (at its budget, 341 lines) does not grow;
    `from-ast.ts` net growth small enough to justify in one dated `loc-budget-allow` line; no `any`, no defensive
    branch for a case the callers exclude; comments say why, not what.
+
+## Implementation notes
+
+- One read-modify-write: `lowerDynamicMemberCompound` returns the step's `UpdatedValues` (`undefined` off the
+  `dynamicCompoundMemberWrites` lane, a check both call sites repeated before).
+- `lowerPropertyCompound` / `lowerElementCompound` return `UpdatedValues` in source Number space (the typed property
+  arm returns the step's operands, not an int32/uint32 field's stored form); `lowerMemberCompound` picks one by
+  target kind.
+- One dispatch per form, shared by statement and value position: `lowerUpdateTarget` (`++`/`--` of an identifier or
+  a member) and `lowerCompoundTarget` (`op=`). `lowerStatementMutation` tests their result; `lowerValueUpdate` and
+  `lowerCompoundAssignmentValue` add the Prepared-lane gate and read the value. `lowerBinary` does not grow.
+- `lowerForUpdateExpr` keeps its comma arm and otherwise calls `lowerStatementMutation`, deleting its copy of the
+  identifier arms; a member mutation in a `for` update now lowers as a statement.
+- `o.x **= v` as a value now refuses with the statement form's text (`dynamic compound **= of … has no carrier`)
+  instead of `binary operator '**=' is capability-deferred`; the logical assignments keep the latter.
+- Not this issue's, seen in review: a computed key that is an object has its `toString` run by both the
+  `dyn.member_get` and the `dyn.member_set` of one compound (#7354 O7 behaviour, statement position included).
