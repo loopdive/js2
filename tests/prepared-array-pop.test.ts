@@ -65,3 +65,23 @@ it("rejects null and String receivers with the intrinsic TypeError", () =>
     try { pop.call("x"); } catch (e) { out += String(e instanceof TypeError); }
     try { pop.call(new String("")); } catch (e) { out += String(e instanceof TypeError); }
   `));
+
+it("boxes primitive receivers of borrowed pop and exposes the correct object to inherited setters", () =>
+  agrees(`
+    var pop = Array.prototype.pop;
+    var out = String(pop.call(false)) + ":" + String(pop.call(42));
+    var seen;
+    var writes = "";
+    Object.defineProperty(Object.prototype, "length", {
+      get: function () { return 0; },
+      set: function (length) { writes += String(length); seen = this; },
+      configurable: true
+    });
+    pop.call(false);
+    var boolean = seen;
+    pop.call(42);
+    var number = seen;
+    delete Object.prototype.length;
+    out += ":" + writes + ":" + Object.prototype.toString.call(boolean) + ":" + String(boolean.valueOf())
+      + ":" + Object.prototype.toString.call(number) + ":" + String(number.valueOf());
+  `));
