@@ -103,4 +103,27 @@ the shapes of all six acorn sites compile and run with node's answer
 (`tests/issue-7688-prepared-construct-callees.test.ts`). A whole-acorn census after the change was not run
 here: the compile stops at the first refusal of another lane.
 
-RESULT_EVIDENCE
+Evidence, all run 2026-12-02 on this branch against origin/main d93a7ae7:
+
+- `npm run check:prepared-bytes` (804 proving programs): output identical to base.
+- `scripts/byte-diff-corpus.mts --corpus sample` (ordinary pipeline, default and wasi): IDENTICAL, 0 of 2731
+  rows differ, 2226 identical binaries.
+- Source gates (LOC against HEAD and against origin/main, function budget, coercion sites, oracle ratchet,
+  dead exports, compiler boundaries, typecheck): pass. `src/ir/from-ast.ts` shrinks by 4 lines.
+- Tests: the new file (9) and `tests/issue-7354-c2-constructors.test.ts` (19) pass. Seven other Prepared test
+  files that declare a lib-named script var were run (437 tests): 4 fail, and the same 4 fail on base.
+- `tests/issue-7487-prepared-literal-function.test.ts`: 11 fail on base, 13 on this branch (the two moved
+  expectations above).
+
+Adversarial review (fresh context, given the diff and the plan): first verdict "quality goal not met, no
+wrong-answer bug found". Findings and what was done:
+
+1. The resolver copied the declaration-candidates idiom and fixed only the merged half of the lib-name
+   problem. Fixed: it now calls `bindingDeclarationCandidates`, which also resolves `var print` / `var name`.
+2. `lowerDynamicConstruct` did not box its callee as its sibling does, so `new function(){…}` refused.
+   Fixed with `concreteIntoDynamic`; rows added.
+3. Evidence missing from this section. Added above.
+4. Comments (a moved comment describing code further down, an incomplete doc edit, a history comment in a
+   test). Fixed.
+5. Test gaps (callee read before arguments, comma and parenthesized callees). Rows added. Not added: a test
+   that other lanes keep the slice-4 refusal; the byte-identical ordinary corpus stands for it.
