@@ -1,9 +1,31 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { ValType, WasmModule } from "../ir/types.js";
 
+interface DescriptorShape {
+  readonly prototype: object | null;
+  readonly extensible: boolean;
+  readonly keys: readonly PropertyKey[];
+  readonly flags: readonly number[];
+}
+
+interface ShapeNode {
+  readonly edges: Map<PropertyKey | number | boolean, ShapeNode>;
+  shape?: DescriptorShape;
+}
+
+function shapeEdge(node: ShapeNode, part: PropertyKey | number | boolean): ShapeNode {
+  let edge = node.edges.get(part);
+  if (!edge) {
+    edge = { edges: new Map() };
+    node.edges.set(part, edge);
+  }
+  return edge;
+}
+
 export interface DataObservation {
   readonly value: object;
-  /** At offset: prototype, extensibility, key count, then key/value/flags in own-key order. */
+  readonly shape: DescriptorShape;
+  /** Property values at offset in own-key order. */
   readonly descriptorData: readonly unknown[];
   readonly offset: number;
   readonly map?: readonly (readonly [unknown, unknown])[];
@@ -20,6 +42,8 @@ export function finalizationFailure(code: string): never {
 
 // Bound growth of shared backing stores; an oversized object gets its own block.
 const DESCRIPTOR_BLOCK_SLOTS = 4096;
+// Small records repeat throughout emitted IR. Keep large objects out of the shape trie.
+const MAX_INTERNED_SHAPE_KEYS = 8;
 
 function descriptorFlags({ writable, enumerable, configurable }: PropertyDescriptor): number {
   return Number(writable === true) | (Number(enumerable === true) << 1) | (Number(configurable === true) << 2);
@@ -27,24 +51,23 @@ function descriptorFlags({ writable, enumerable, configurable }: PropertyDescrip
 export function observeModuleData(module: WasmModule): readonly DataObservation[] {
   const observations: DataObservation[] = [],
     visited = new Set<object>();
+  const shapes = new Map<object | null, ShapeNode>();
   let block: unknown[] = [];
   const visit = (value: unknown): void => {
     if (value === null || typeof value !== "object" || visited.has(value)) return;
     visited.add(value);
     const keys = Reflect.ownKeys(value);
-    const width = 3 + keys.length * 3;
-    if (block.length + width > DESCRIPTOR_BLOCK_SLOTS) block = [];
+    const flags: number[] = [];
+    if (block.length + keys.length > DESCRIPTOR_BLOCK_SLOTS) block = [];
     const descriptorData = block,
       offset = block.length;
-    block.length += width;
+    block.length += keys.length;
     for (let index = 0; index < keys.length; index++) {
-      const slot = offset + 3 + index * 3,
-        key = keys[index]!;
+      const key = keys[index]!;
       const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
       if (!Object.hasOwn(descriptor, "value")) finalizationFailure("unsupported-accessor");
-      descriptorData[slot] = key;
-      descriptorData[slot + 1] = descriptor.value;
-      descriptorData[slot + 2] = descriptorFlags(descriptor);
+      descriptorData[offset + index] = descriptor.value;
+      flags.push(descriptorFlags(descriptor));
       visit(descriptor.value);
     }
     const map = value instanceof Map ? [...Map.prototype.entries.call(value)] : undefined;
@@ -54,13 +77,26 @@ export function observeModuleData(module: WasmModule): readonly DataObservation[
       visit(entry);
     }
     for (const entry of set ?? []) visit(entry);
-    descriptorData[offset] = Object.getPrototypeOf(value);
-    descriptorData[offset + 1] = Object.isExtensible(value);
-    descriptorData[offset + 2] = keys.length;
+    const prototype: object | null = Object.getPrototypeOf(value);
+    const extensible = Object.isExtensible(value);
+    let shape: DescriptorShape;
+    if (keys.length <= MAX_INTERNED_SHAPE_KEYS) {
+      let root = shapes.get(prototype);
+      if (!root) {
+        root = { edges: new Map() };
+        shapes.set(prototype, root);
+      }
+      let node = shapeEdge(root, extensible);
+      for (let index = 0; index < keys.length; index++) node = shapeEdge(shapeEdge(node, keys[index]!), flags[index]!);
+      shape = node.shape ??= { prototype, extensible, keys, flags };
+    } else {
+      shape = { prototype, extensible, keys, flags };
+    }
     observations.push({
       value,
       offset,
       descriptorData,
+      shape,
       ...(map ? { map } : {}),
       ...(set ? { set } : {}),
       ...(value instanceof Uint8Array
@@ -121,23 +157,15 @@ export function verifyDataObservation(
   isObserved?: (value: object) => boolean,
   replacements?: Set<object>,
 ): void {
-  const { value, offset, descriptorData } = observation;
-  if (
-    Object.getPrototypeOf(value) !== descriptorData[offset] ||
-    Object.isExtensible(value) !== descriptorData[offset + 1]
-  )
+  const { value, offset, descriptorData, shape } = observation;
+  if (Object.getPrototypeOf(value) !== shape.prototype || Object.isExtensible(value) !== shape.extensible)
     finalizationFailure("output-changed");
   const keys = Reflect.ownKeys(value);
-  if (
-    keys.length !== descriptorData[offset + 2] ||
-    keys.some((key, index) => key !== descriptorData[offset + 3 + index * 3])
-  )
-    finalizationFailure("output-changed");
+  if (!sameSequence(keys, shape.keys)) finalizationFailure("output-changed");
   for (let index = 0; index < keys.length; index++) {
-    const key = keys[index]!,
-      slot = offset + 3 + index * 3;
+    const key = keys[index]!;
     const after = Object.getOwnPropertyDescriptor(value, key)!;
-    if (!Object.hasOwn(after, "value") || descriptorFlags(after) !== descriptorData[slot + 2])
+    if (!Object.hasOwn(after, "value") || descriptorFlags(after) !== shape.flags[index])
       finalizationFailure("output-changed");
     const type = allowed?.get(key);
     if (type?.kind === "ref") {
@@ -166,7 +194,7 @@ export function verifyDataObservation(
         index.value !== type.typeIdx
       )
         finalizationFailure("output-changed");
-    } else if (!Object.is(descriptorData[slot + 1], after.value)) finalizationFailure("output-changed");
+    } else if (!Object.is(descriptorData[offset + index], after.value)) finalizationFailure("output-changed");
   }
   if (
     observation.map &&
