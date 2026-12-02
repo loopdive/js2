@@ -19,7 +19,8 @@
  * names.
  */
 import { ts } from "../ts-api.js";
-import { isNonReferenceName } from "../shared/binding-writes.js";
+import { isNonReferenceName, skipOuterExpressions } from "../shared/binding-writes.js";
+import { everyYieldedValue } from "./analysis/carrier-expression.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
 import {
   nativeObjectStaticCall,
@@ -80,6 +81,7 @@ export function programObjects(
   let namesPow = false;
   let readsString = false;
   let namesFromCharCode = false;
+  let valueOfPresenceKeys: Set<ts.Node> | undefined;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
@@ -123,6 +125,19 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
+      const keys: ts.Node[] = [];
+      const knownValueOf = everyYieldedValue(node.left, (operand) => {
+        const key = skipOuterExpressions(operand);
+        if (!ts.isStringLiteralLike(key) || key.text !== "valueOf") return false;
+        keys.push(key);
+        return true;
+      });
+      if (knownValueOf) {
+        realmFamilies.add("object");
+        for (const key of keys) (valueOfPresenceKeys ??= new Set()).add(key);
+      }
+    }
     readsString ||= ctor?.name === "String";
     if (
       ts.isIdentifier(node) &&
@@ -167,7 +182,8 @@ export function programObjects(
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
-      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
+      if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node))
+        methodValues.add(node.text);
     }
     ts.forEachChild(node, visit);
   };

@@ -171,6 +171,16 @@ function pairOperations(
     same(row.region, original.region, "property operation region changed across projection");
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
+    if (row.feature === "js.object.has-resolved") {
+      const hasValueOfKey = (call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): boolean => {
+        const key = nativeValueOriginal(call.args[1]!, definitions, () =>
+          fail("cyclic resolved presence key"),
+        )?.instruction;
+        return key?.kind === "string.const" && key.value === "valueOf";
+      };
+      if (!hasValueOfKey(original.call, semanticDefs) || !hasValueOfKey(row.call, projectedDefs))
+        fail("resolved HasProperty needs its exact valueOf key");
+    }
     if (row.feature.startsWith("js.object.define-")) {
       const originalMask = mask(original.call, semanticDefs),
         projectedMask = mask(row.call, projectedDefs);
