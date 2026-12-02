@@ -508,7 +508,7 @@ export function assertNativeStringValueReservationInput(input: NativeStringValue
 }
 function assertStringValueRowTokens(tx: PhysicalModuleReservations, rows: Owner["rows"]): void {
   // The privately frozen rows include the canonical string types, so the phase check always runs.
-  for (const row of rows) tx.assertPhysicalIndexToken(row.reservation);
+  for (let index = 0; index < rows.length; index++) tx.assertPhysicalIndexToken(rows[index]!.reservation);
 }
 function ownerFor(tx: PhysicalModuleReservations, pack: NativeStringValueReservations) {
   const owner = owners.get(pack);
