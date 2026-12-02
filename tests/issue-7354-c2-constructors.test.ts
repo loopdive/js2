@@ -59,15 +59,10 @@ describe("#7354 C2 — new", () => {
     SLOW,
   );
 
-  it.each([
-    [
-      "a spread argument",
-      "function F(){} var xs = [1]; new F(...xs);",
+  it("refuses a spread argument", async () => {
+    expect(await refusal("function F(){} var xs = [1]; new F(...xs);")).toContain(
       "dynamic construct spread argument escaped selection",
-    ],
-    ["a member callee", "var a = {b: function(){}}; new a.b();", "only direct constructor names supported in slice 4"],
-  ])("refuses %s", async (_label, source, reason) => {
-    expect(await refusal(source)).toContain(reason);
+    );
   });
 
   // (#7354 G1) A built-in constructor the realm holds runs (tests/issue-7354-g1-*); inside a function too.

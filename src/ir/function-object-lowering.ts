@@ -353,12 +353,12 @@ export function dynamicStoreOperand(
 }
 
 /**
- * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order as a dynamic
- * value, then `dyn.construct`, which the Prepared legalization (`dynamic-function-operations.ts`) or the ordinary
- * pipeline's resolver lowers. A spread argument refuses.
+ * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order, each a dynamic
+ * value (a concrete one boxed), then `dyn.construct`, which the Prepared legalization
+ * (`dynamic-function-operations.ts`) or the ordinary pipeline's resolver lowers. A spread argument refuses.
  */
 export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  const callee = cx.lowerExpression(expr.expression);
+  const callee = concreteIntoDynamic(cx.lowerExpression(expr.expression), expr.expression, cx);
   if (cx.builder.typeOf(callee).kind !== "dynamic") {
     throw new IrUnsupportedError(
       "constructor-resolution-unsupported",
