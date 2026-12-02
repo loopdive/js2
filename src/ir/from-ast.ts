@@ -3047,7 +3047,7 @@ interface BlockFunctionBinding {
 
 type HoistedVarBinding = Extract<ScopeBinding, { kind: "local" | "slot" }>;
 
-type ScopeBinding =
+export type ScopeBinding =
   | {
       kind: "local";
       value: IrValueId;
@@ -11228,6 +11228,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`,
     );
   }
+  if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
   const head = forInHead(stmt, cx);
 
   const receiver = forInReceiver(stmt.expression, cx);
@@ -11364,7 +11365,7 @@ function forInHead(
         cx.checker &&
         hoisting.isHoistedVar(declaration!, cx.checker) &&
         binding &&
-        isDynamicForInBinding(binding)
+        hoisting.isDynamicForInBinding(binding)
       )
         return { name, target: { kind: "scope", binding } };
       throw new IrUnsupportedError(
@@ -11386,7 +11387,7 @@ function forInHead(
   if (
     target.kind === "scope" &&
     target.binding.kind !== "moduleGlobal" &&
-    !(cx.unselected && cx.moduleBindings === undefined && isDynamicForInBinding(target.binding))
+    !(cx.unselected && cx.moduleBindings === undefined && hoisting.isDynamicForInBinding(target.binding))
   )
     throw new IrUnsupportedError(
       "body-shape-rejected",
@@ -11394,12 +11395,6 @@ function forInHead(
       `ir/from-ast: for-in head "${init.text}" is not a script var (${cx.funcName})`,
     );
   return { name: init, target };
-}
-
-function isDynamicForInBinding(binding: ScopeBinding): boolean {
-  return binding.kind === "slot"
-    ? !binding.i32Storage && (binding.asType ?? binding.type).kind === "dynamic"
-    : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
 // ---------------------------------------------------------------------------
