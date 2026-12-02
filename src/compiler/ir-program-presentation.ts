@@ -33,6 +33,7 @@ import { callableCarried, runtimeCensus, unjoinedSupport, type NativeSetupSlots 
 import { physicalCallableMatches } from "./prepared-physical-signature.js";
 import {
   finalizationFailure,
+  observedWideningMembership,
   observeModuleData,
   verifyDataObservation,
   type DataObservation,
@@ -1370,10 +1371,10 @@ export function completePreparedPresentationFinalization(
   } catch {
     finalizationFailure("original-changed");
   }
-  const known = new Set([...observation.original, ...observation.output].map((row) => row.value)),
-    replacements = new Set<object>();
+  const isObserved = observedWideningMembership(observation.original, observation.output, observation.widening);
+  const replacements = new Set<object>();
   for (const row of observation.output)
-    verifyDataObservation(row, observation.widening.get(row.value), known, replacements);
+    verifyDataObservation(row, observation.widening.get(row.value), isObserved, replacements);
   if (emittedPhysicalSetupPlan(observation.presentation.emission) !== observation.plan)
     finalizationFailure("original-changed");
   return Object.freeze({
