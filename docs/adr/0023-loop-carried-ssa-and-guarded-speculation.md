@@ -1,7 +1,7 @@
 # ADR-0023: Loop-carried SSA and guarded speculation in the IR
 
-Status: Accepted (project-lead decision, 2026-12-02). Work packages are listed
-below; none is implemented yet.
+Status: Accepted (project-lead decision, 2026-12-02). No work package is
+implemented yet.
 
 Amends [ADR-0018](./0018-structured-ir-nested-buffers.md) (lifts its freeze on
 SSA for loop-carried values) and the "does not transfer" table in
@@ -11,7 +11,14 @@ SSA for loop-carried values) and the "does not transfer" table in
 ## Context
 
 The goal is code as fast as an optimizing JIT produces, on the standalone
-targets. Three properties of the IR stand in the way today.
+targets. The yardstick set by the project lead is Acorn: compiled Acorn parses
+as fast as Acorn in V8's optimizing tier, or faster. Today it is 14 times
+slower (104.6 ms against 7.5 ms per parse of its own 226 KB bundle,
+`benchmarks/results/npm-compat-perf.json`, committed 2026-12-02, ordinary
+pipeline). The program, its baseline profile and its order of work are in
+[#7682](../../plan/issues/7682-acorn-at-v8-optimizing-tier-speed-on-the-ir-path.md).
+
+Three properties of the IR stand in the way today.
 
 **1. Loop variables are not SSA values.** Under ADR-0018 a loop is a nested
 instruction buffer and its carried state lives in mutable slots
@@ -101,17 +108,12 @@ shape, a call target) may be assumed, under these rules:
 
 ## Work packages
 
-Each becomes one issue with its own implementation plan and one PR, in this
-order. The IR code-quality rule applies to all of them.
-
-| # | Package | First measurable effect |
-| - | ------- | ----------------------- |
-| 1 | SSA view over slots, plus IR induction-variable and range analysis deciding `i32` counter storage | the `i = i + 1` row above matches the `i++` row |
-| 2 | Retire the syntax-matching numeric proofs in the IR onto package 1 | no behaviour change; less code |
-| 3 | Materialize single-definition slots and loop parameters; loop-invariant code motion | array loops, once they run on the Prepared path |
-| 4 | Inlining of callees with nested buffers and early returns | `fib` called from `run` in the benchmark above |
-| 5 | Specialization of callees that use their parameters | polymorphic numeric helpers |
-| 6 | Guarded speculation: first use is a counter whose bound is not provably in `i32` range (`i <= n`), with the `f64` loop as the general path | design issue first |
+The packages, their order and the measurement each is ranked by are kept in
+[#7682](../../plan/issues/7682-acorn-at-v8-optimizing-tier-speed-on-the-ir-path.md).
+The first is
+[#7683](../../plan/issues/7683-ir-slot-ssa-view-and-counter-narrowing.md): the
+SSA view over slots with counter narrowing as its first user. The IR
+code-quality rule applies to all of them.
 
 ## Consequences
 
