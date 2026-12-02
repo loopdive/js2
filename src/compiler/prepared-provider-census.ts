@@ -30,7 +30,7 @@ import {
 } from "./prepared-formatter-census.js";
 import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
-import { canonicalProvider, preparedIrDataMismatch } from "../ir/program/data.js";
+import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
 import { collectNativeStringValueDemands } from "../ir/program/native-string-value-demands.js";
 import {
@@ -305,6 +305,48 @@ const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
   "js.string.concat": ["output", "concat"],
 };
+
+function ownDataValue(value: object, key: PropertyKey): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
+}
+
+/** Index only plain dense arrays of own strings. A length prefix keeps arbitrary literal keys distinct. */
+function denseStringRoleKey(role: unknown): string | undefined {
+  if (!Array.isArray(role) || Object.getPrototypeOf(role) !== Array.prototype) return undefined;
+  const keys = Reflect.ownKeys(role);
+  const length = ownDataValue(role, "length");
+  if (length !== keys.length - 1 || keys[length] !== "length") return undefined;
+  let encoded = "";
+  for (let index = 0; index < length; index++) {
+    const key = String(index);
+    if (keys[index] !== key) return undefined;
+    const part = ownDataValue(role, key);
+    if (typeof part !== "string") return undefined;
+    encoded += `${part.length}:${part}`;
+  }
+  return encoded;
+}
+
+function stringRoleLookup(slots: readonly NativeSlot[]): (role: readonly string[]) => readonly NativeSlot[] {
+  const compareRole = (rows: readonly NativeSlot[], role: readonly string[]) =>
+    rows.filter((slot) => preparedIrDataMismatch(slot.declaration.role, role) === undefined);
+  const byRole = new Map<string, NativeSlot[]>();
+  for (const slot of slots) {
+    const declaration = slot.declaration;
+    // Only the accepted plan's frozen data can be indexed across lookups.
+    if (!isDeeplyFrozenPreparedIrValue(declaration)) return (role) => compareRole(slots, role);
+    const key = denseStringRoleKey(ownDataValue(declaration, "role"));
+    if (key === undefined) return (role) => compareRole(slots, role);
+    const matches = byRole.get(key);
+    if (matches) matches.push(slot);
+    else byRole.set(key, [slot]);
+  }
+  return (role) => {
+    const key = denseStringRoleKey(role);
+    return compareRole(key === undefined ? slots : (byRole.get(key) ?? []), role);
+  };
+}
 /**
  * The literal storage joins the executable `string.const` occurrences one to one: each literal use is one of them
  * (none twice, none missing), its cache key is the one that occurrence's own value and encoding select, and that key
@@ -369,8 +411,7 @@ function stringProvidersJoin(
     )
   )
     return false;
-  const roled = (role: readonly string[]) =>
-    slots.filter((slot) => preparedIrDataMismatch(slot.declaration.role, role) === undefined);
+  const roled = stringRoleLookup(slots);
   const owners = providers.flatMap(({ feature }) => roled(STRING_PROVIDER_ROLES[feature] ?? []));
   if (!slots.every((slot) => slot.binding.reference.binding.kind !== "intrinsic" || owners.includes(slot)))
     return false;
