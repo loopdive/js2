@@ -228,7 +228,8 @@ interface LiteralOwner {
   readonly typePack: NativeStringLiteralTypeReservations;
   readonly inventory: NativeStringLiteralReservationInventory;
   readonly utf8Storage: boolean;
-  readonly bindings: ReadonlyMap<string, NativeStringLiteralBinding>;
+  readonly requestedByKey: ReadonlyMap<string, NativeStringLiteralBinding>;
+  readonly firstByText: ReadonlyMap<string, NativeStringLiteralBinding>;
   readonly globals: readonly { readonly cacheKey: string; readonly token: GlobalReservation; readonly init: Instr[] }[];
   readonly functions: readonly {
     readonly token: FunctionReservation;
@@ -338,7 +339,14 @@ export function reserveNativeStringLiteralResources(
       Object.freeze({ kind: "callable", text: row.chunks.join(""), function: token, representation: "gc" }),
     );
   }
-  const literals = recipe.requests.map(({ cacheKey }) => cache.get(cacheKey)!);
+  const requestedByKey = new Map<string, NativeStringLiteralBinding>();
+  const firstByText = new Map<string, NativeStringLiteralBinding>();
+  const literals = recipe.requests.map(({ cacheKey }) => {
+    const binding = cache.get(cacheKey)!;
+    requestedByKey.set(cacheKey, binding);
+    if (!firstByText.has(binding.text)) firstByText.set(binding.text, binding);
+    return binding;
+  });
   const pack = Object.freeze({ layout, types: Object.freeze(types), literals: Object.freeze(literals) });
   const inventory = Object.freeze({
     typePack,
@@ -357,7 +365,8 @@ export function reserveNativeStringLiteralResources(
     typePack,
     inventory,
     utf8Storage: typePack.utf8Storage,
-    bindings: cache,
+    requestedByKey,
+    firstByText,
     globals,
     functions,
     filled: false,
@@ -388,11 +397,12 @@ export function requireNativeStringLiteral(
   encoding?: StringEncoding,
 ): NativeStringLiteralBinding {
   const owner = authenticateLiteralOwner(tx, pack);
-  const selected =
+  const binding =
     encoding === undefined
-      ? undefined
-      : owner.bindings.get(planNativeStringLiteral(pack.layout, owner.utf8Storage, text, encoding).key);
-  const binding = pack.literals.find((row) => (encoding === undefined ? row.text === text : row === selected));
+      ? owner.firstByText.get(text)
+      : owner.requestedByKey.get(
+          selectNativeStringLiteral(owner.utf8Storage, pack.layout.utf8StrTypeIdx >= 0, text, encoding).key,
+        );
   if (!binding) throw new Error(`native strings: missing literal ${JSON.stringify(text)}`);
   return binding;
 }
