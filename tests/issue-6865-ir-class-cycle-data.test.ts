@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { IR_CLASS_SHAPE_CELL, type IrClassShape, type IrType } from "../src/ir/core/types.js";
-import { freezePreparedIrValue, freezePreparedIrRuntimeValue } from "../src/ir/program/data.js";
+import { freezePreparedIrValue, freezePreparedIrRuntimeValue, preparedIrDataMismatch } from "../src/ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../src/ir/program/errors.js";
 import { buildCodecFixture } from "./helpers/ir-whole-program-codec-fixture.js";
 
@@ -49,4 +49,21 @@ describe.each(apis)("IR class-cycle own DATA (%s)", (name, freeze) => {
     if (name === "in-place") expect(result).toBe(original);
     else expect(result).not.toBe(original);
   });
+});
+
+it("compares each distinct pair when a recursive expected node matches multiple records", () => {
+  const cyclic = () => {
+    const node: { value: number; next?: object } = { value: 1 };
+    node.next = node;
+    return node;
+  };
+  const shared = cyclic(),
+    first = cyclic(),
+    second = cyclic();
+  const expected = { first: shared, second: shared, repeated: shared };
+  const actual = { first, second, repeated: second };
+
+  expect(preparedIrDataMismatch(expected, actual)).toBeUndefined();
+  second.value = 2;
+  expect(preparedIrDataMismatch(expected, actual)).toBe("$root.second.value");
 });
