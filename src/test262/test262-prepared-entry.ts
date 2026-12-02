@@ -177,8 +177,35 @@ interface DataRow {
   readonly bytes?: Uint8Array;
   readonly buffer?: ArrayBufferLike;
   readonly byteOffset?: number;
-  readonly indexFlags?: Uint8Array;
 }
+
+const byteArrayPrototype = Uint8Array.prototype;
+const typedArrayPrototype: object = Object.getPrototypeOf(byteArrayPrototype);
+const isBinaryView = ArrayBuffer.isView;
+function typedArrayGetter<T>(key: PropertyKey): (view: object) => T {
+  return Function.prototype.call.bind(Object.getOwnPropertyDescriptor(typedArrayPrototype, key)!.get!);
+}
+const typedArrayTag = typedArrayGetter<string | undefined>(Symbol.toStringTag);
+const typedArrayBuffer = typedArrayGetter<ArrayBufferLike>("buffer");
+const typedArrayOffset = typedArrayGetter<number>("byteOffset");
+const typedArrayLength = typedArrayGetter<number>("length");
+const arrayBufferMode = Function.prototype.call.bind(
+  (Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable") ??
+    Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength"))!.get!,
+) as (buffer: ArrayBufferLike) => boolean | number;
+
+function fixedBinaryBuffer(view: object): ArrayBufferLike {
+  const buffer = typedArrayBuffer(view);
+  try {
+    if (arrayBufferMode(buffer) !== true) return buffer;
+  } catch {
+    // Shared buffers do not have the ordinary ArrayBuffer slots.
+  }
+  return invalidRequest("unsupported binary buffer");
+}
+// Creating the intrinsic iterator validates attachment and bounds without reading bytes or metadata.
+const validateTypedArray = Function.prototype.call.bind(byteArrayPrototype.values) as (view: object) => void;
+
 /** Result metadata only, never frontend/Program/provider certification. */
 function observeResult(value: object): readonly DataRow[] {
   const rows: DataRow[] = [];
@@ -191,30 +218,28 @@ function observeResult(value: object): readonly DataRow[] {
     if (seen.has(item)) return;
     seen.add(item);
     const prototype = Object.getPrototypeOf(item);
-    if (item instanceof Uint8Array) {
-      if (prototype !== Uint8Array.prototype) invalidRequest("unsupported binary prototype");
-      const bytes = new Uint8Array(item);
+    if (isBinaryView(item) || prototype === byteArrayPrototype) {
+      if (prototype !== byteArrayPrototype || typedArrayTag(item) !== "Uint8Array")
+        invalidRequest("unsupported binary prototype or brand");
+      const buffer = fixedBinaryBuffer(item);
+      const length = typedArrayLength(item);
+      // A genuine in-bounds typed array has a dense ordered prefix of own data indices with fixed flags.
+      const keys = Reflect.ownKeys(item);
+      if (keys.length < length) invalidRequest("binary index population incomplete");
       const fields: (readonly [PropertyKey, PropertyDescriptor])[] = [];
-      const indexFlags = new Uint8Array(bytes.length);
-      let index = 0;
-      for (const key of Reflect.ownKeys(item)) {
-        const descriptor = ownData(item, key);
-        if (typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)) {
-          if (Number(key) !== index || index >= bytes.length || !Object.is(descriptor.value, bytes[index]))
-            invalidRequest("binary index population differs");
-          indexFlags[index++] = descriptorFlags(descriptor);
-        } else fields.push([key, descriptor]);
+      for (let index = length; index < keys.length; index++) {
+        const key = keys[index]!;
+        if (typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)) invalidRequest("binary index population differs");
+        fields.push([key, ownData(item, key)]);
       }
-      if (index !== bytes.length) invalidRequest("binary index population incomplete");
       rows.push({
         object: item,
         prototype,
         extensible: Object.isExtensible(item),
         fields,
-        bytes,
-        buffer: item.buffer,
-        byteOffset: item.byteOffset,
-        indexFlags,
+        bytes: new Uint8Array(item as Uint8Array),
+        buffer,
+        byteOffset: typedArrayOffset(item),
       });
       return;
     }
@@ -227,38 +252,25 @@ function observeResult(value: object): readonly DataRow[] {
   visit(value);
   return rows;
 }
-function descriptorFlags(descriptor: PropertyDescriptor): number {
-  return (
-    (descriptor.writable === true ? 1 : 0) |
-    (descriptor.enumerable === true ? 2 : 0) |
-    (descriptor.configurable === true ? 4 : 0)
-  );
-}
 function unchanged(rows: readonly DataRow[]): boolean {
   for (const row of rows) {
     if (Object.getPrototypeOf(row.object) !== row.prototype || Object.isExtensible(row.object) !== row.extensible)
       return false;
-    const keys: PropertyKey[] = [];
-    let index = 0;
-    for (const key of Reflect.ownKeys(row.object)) {
-      if (row.bytes && typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)) {
-        const descriptor = Object.getOwnPropertyDescriptor(row.object, key);
-        if (
-          Number(key) !== index ||
-          index >= row.bytes.length ||
-          !descriptor ||
-          !Object.hasOwn(descriptor, "value") ||
-          !Object.is(descriptor.value, row.bytes[index]) ||
-          descriptorFlags(descriptor) !== row.indexFlags![index]
-        )
-          return false;
-        index++;
-      } else keys.push(key);
+    const length = row.bytes ? typedArrayLength(row.bytes) : 0;
+    if (row.bytes) {
+      validateTypedArray(row.object);
+      if (
+        typedArrayBuffer(row.object) !== row.buffer ||
+        typedArrayOffset(row.object) !== row.byteOffset ||
+        typedArrayLength(row.object) !== length
+      )
+        return false;
     }
-    if ((row.bytes && index !== row.bytes.length) || keys.length !== row.fields.length) return false;
-    for (let index = 0; index < keys.length; index++) {
+    const keys = Reflect.ownKeys(row.object);
+    if (keys.length !== length + row.fields.length) return false;
+    for (let index = 0; index < row.fields.length; index++) {
       const [key, previous] = row.fields[index]!;
-      if (keys[index] !== key) return false;
+      if (keys[length + index] !== key) return false;
       const current = Object.getOwnPropertyDescriptor(row.object, key);
       if (
         !current ||
@@ -271,10 +283,8 @@ function unchanged(rows: readonly DataRow[]): boolean {
         return false;
     }
     if (row.bytes) {
-      const bytes = row.object as Uint8Array;
-      if (bytes.buffer !== row.buffer || bytes.byteOffset !== row.byteOffset || bytes.length !== row.bytes.length)
-        return false;
-      for (let index = 0; index < row.bytes.length; index++) if (bytes[index] !== row.bytes[index]) return false;
+      const view = row.object as Uint8Array;
+      for (let index = 0; index < length; index++) if (view[index] !== row.bytes[index]) return false;
     }
   }
   return true;

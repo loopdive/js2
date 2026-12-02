@@ -365,6 +365,18 @@ describe("Test262 strict prepared entry", () => {
     expect(requiredPreparedEmission(result)).toBeUndefined();
   });
 
+  it.each(["hidden", Symbol("hidden")])(
+    "retires an observation when adding the non-enumerable binary key %s",
+    async (key) => {
+      const result = await compile("export function value(): number { return 1; }", options());
+      expect(requiredPreparedFinalArtifactObservation(result)).toBeDefined();
+      Object.defineProperty(result.binary, key, { value: 1, configurable: true });
+      expect(requiredPreparedFinalArtifactObservation(result)).toBeUndefined();
+      expect(Reflect.deleteProperty(result.binary, key)).toBe(true);
+      expect(requiredPreparedEmission(result)).toBeUndefined();
+    },
+  );
+
   it("does not evaluate a newly installed binary accessor while rejecting mutation", async () => {
     const result = await compile("export function value(): number { return 1; }", options());
     let reads = 0;
