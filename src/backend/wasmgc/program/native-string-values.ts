@@ -555,6 +555,10 @@ export function assertNativeStringValueReservationInput(input: NativeStringValue
     );
   } else if (input.valueRequirements !== undefined) fail("unexpected native value requirements for literals mode");
 }
+function assertStringValueRowTokens(tx: PhysicalModuleReservations, rows: Owner["rows"]): void {
+  // The privately frozen rows include the canonical string types, so the phase check always runs.
+  for (let index = 0; index < rows.length; index++) tx.assertPhysicalIndexToken(rows[index]!.reservation);
+}
 function ownerFor(tx: PhysicalModuleReservations, pack: NativeStringValueReservations) {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign or copied string value pack");
@@ -571,7 +575,7 @@ function ownerFor(tx: PhysicalModuleReservations, pack: NativeStringValueReserva
     requireNativeStringNumberReservations(tx, pack.number.scanner, owner.input.valueRequirements!, pack.strings);
   if (tx.state === "reserving") {
     for (const row of owner.rows) if (row.space === "type") tx.assertTypeReservation(row.reservation);
-  } else tx.physicalIndices(owner.rows.map((row) => row.reservation));
+  } else assertStringValueRowTokens(tx, owner.rows);
   return owner;
 }
 
@@ -836,7 +840,7 @@ function completedOwner(tx: PhysicalModuleReservations, pack: NativeStringValueR
         pack.number.dependencies,
       );
   }
-  tx.physicalIndices(owner.rows.map((row) => row.reservation));
+  assertStringValueRowTokens(tx, owner.rows);
   return owner;
 }
 export function emitPreparedNativeStringLiteral(
