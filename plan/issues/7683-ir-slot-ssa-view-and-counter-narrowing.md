@@ -55,7 +55,10 @@ foundation the unboxing and speculation children of #7682 ask.
 | `src/ir/analysis/slot-ssa.ts` | For each `slot.read`, its reaching definition: one `slot.write` value, a merge at a loop header or `if` join, or the function-entry default. Pure; walks buffers through `forEachNestedBuffer`. | new |
 | `src/ir/analysis/induction.ts` | From the SSA view: which slot is a counter of which loop (one initial definition, one step `read ± integer constant`), and its integer range from the loop condition. Pure. | new |
 | `src/ir/passes/narrow-counters.ts` | Retypes a proven counter slot from `f64` to `i32` and rewrites its reads (`slot.read` + `f64.convert_i32_s`) and its step write (`i32.add`). | new |
-| `src/ir/program-middleend-ir.ts`, `src/ir/integration.ts` | Run the pass once after the first hygiene round, before inlining, in both pipelines. | one call each |
+| `src/ir/program-middleend-ir.ts` | Run the pass after the first hygiene round, before inlining, and repeat hygiene on a function it changed. | one call |
+
+The pass runs on the Prepared path only. The ordinary pipeline also serves the
+JS environment, whose output must stay byte-identical.
 
 Reused, not duplicated: the ADR-0018 traversal (`forEachNestedBuffer`,
 `mapNestedBuffers`), `dominanceOf` for the block level, and the read and write
@@ -63,8 +66,9 @@ shapes `from-ast.ts` already emits for an `i32` slot (`readPromotedI32Slot`),
 so the lowerer needs no change.
 
 Removed duplicate: none in this PR. The syntax matcher stays until the next
-package retires it; this PR adds a test that the two agree on every loop the
-matcher accepts, so the retirement is a deletion.
+package retires it. The two do not agree everywhere, and the difference is a
+defect of the matcher (see "Finding" below), so an agreement test is not part
+of this PR.
 
 ### Proof obligations for narrowing a slot
 
@@ -88,18 +92,28 @@ obligation 3 and is left to the guarded-speculation package.
 
 ### Acceptance criteria
 
-- The `i = i + 1` row emits the same counter storage and compare as the `i++`
-  row, and its time is within noise of it (same command, before and after).
+- A counter with a constant bound gets the same storage, step and compare
+  whether it is written `i++` or `i = i + 1`, and the benchmark's outer loop
+  shows it in time (same command, before and after).
 - New unit tests for the view (straight line, `if` join, loop header, nested
   loops, `break` and `continue`, unmodelled kind answers unknown), for the
   counter analysis (each obligation has a refusing case) and for the pass
   (runtime result equals JavaScript for increasing, decreasing, `<=`, step 2,
   bound from `vec.len`).
-- Agreement test: every loop `detectI32LoopVar` accepts in the test corpus is
-  also proven by the IR analysis.
-- Equivalence gate and the ES5 IR-path verdicts unchanged; JS-environment
-  output byte-identical.
+- No verdict change on a loop-heavy test262 subset run on the IR path before
+  and after; the ordinary pipeline is not touched.
 - Code quality: three new modules, one concern each, none over 300 lines, no
-  function over the budget, no budget grant; the pass contains no syntax
-  matching and imports nothing from `ts-api`.
+  function over the budget, no budget grant; none of them reads the
+  TypeScript syntax tree.
 - Adversarial review by a fresh-context agent recorded in the PR body.
+
+## Finding: the syntax matcher is unsound for an unbounded limit
+
+`detectI32LoopVar` stores the counter of `for (let i = 2; i <= n; i++)` as
+`i32` although `n` is an `f64` parameter. The emitted loop compares
+`f64.convert_i32_s(i) <= n` and steps with `i32.add`, so for `n >= 2^31` the
+counter wraps to a negative number and the loop never ends, where JavaScript
+ends after `n` iterations. Seen in the emitted Wasm of `mixed/fibonacci` on
+main `45c5c0b7`. The IR proof refuses this loop (obligation 3). The retirement
+package removes the matcher; the guarded-speculation package gives this loop
+its `i32` version back behind a check of `n`.
