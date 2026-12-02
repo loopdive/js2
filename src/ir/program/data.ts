@@ -113,54 +113,63 @@ export function preparedIrFrozenCollectionMembers(value: object): readonly unkno
 
 /** Exact data comparison for replay/projection evidence, including recursive layouts and collection entries. */
 export function preparedIrDataMismatch(left: unknown, right: unknown): string | undefined {
-  const visited = new WeakMap<object, WeakSet<object>>();
-  const compare = (expected: unknown, actual: unknown, path: string): string | undefined => {
-    if (typeof expected === "function" || typeof actual === "function") return `${path} (executable function)`;
+  const firstPair = new WeakMap<object, object>();
+  let extraPairs: WeakMap<object, WeakSet<object>> | undefined;
+  const compare = (expected: unknown, actual: unknown): string | undefined => {
+    if (typeof expected === "function" || typeof actual === "function") return " (executable function)";
     if (expected === null || actual === null || typeof expected !== "object" || typeof actual !== "object") {
-      return Object.is(expected, actual) ? undefined : path;
+      return Object.is(expected, actual) ? undefined : "";
     }
     // Deeply frozen prepared data holds only data, so it equals itself without a walk.
     if (expected === actual && deeplyFrozen.has(expected)) return undefined;
-    const prior = visited.get(expected);
-    if (prior?.has(actual)) return undefined;
-    if (prior) prior.add(actual);
-    else visited.set(expected, new WeakSet([actual]));
+    const first = firstPair.get(expected);
+    if (first === actual) return undefined;
+    if (first === undefined) firstPair.set(expected, actual);
+    else {
+      const pairs = (extraPairs ??= new WeakMap());
+      const extra = pairs.get(expected);
+      if (extra?.has(actual)) return undefined;
+      if (extra) extra.add(actual);
+      else pairs.set(expected, new WeakSet([actual]));
+    }
     const expectedMap = FrozenMap.branded(expected) || expected instanceof Map;
     const actualMap = FrozenMap.branded(actual) || actual instanceof Map;
     if (expectedMap || actualMap) {
-      if (!expectedMap || !actualMap) return `${path} (map kind)`;
-      return compare([...expected], [...actual], `${path}.entries`);
+      if (!expectedMap || !actualMap) return " (map kind)";
+      const mismatch = compare([...expected], [...actual]);
+      return mismatch === undefined ? undefined : ".entries" + mismatch;
     }
     const expectedSet = FrozenSet.branded(expected) || expected instanceof Set;
     const actualSet = FrozenSet.branded(actual) || actual instanceof Set;
     if (expectedSet || actualSet) {
-      if (!expectedSet || !actualSet) return `${path} (set kind)`;
-      return compare([...expected], [...actual], `${path}.values`);
+      if (!expectedSet || !actualSet) return " (set kind)";
+      const mismatch = compare([...expected], [...actual]);
+      return mismatch === undefined ? undefined : ".values" + mismatch;
     }
-    if (Array.isArray(expected) !== Array.isArray(actual)) return `${path} (array kind)`;
+    if (Array.isArray(expected) !== Array.isArray(actual)) return " (array kind)";
     for (const value of [expected, actual]) {
       const prototype = Object.getPrototypeOf(value);
       if (
         hasNativeCollectionState(value) ||
         (!Array.isArray(value) && prototype !== null && prototype !== Object.prototype)
       ) {
-        return `${path} (non-data object)`;
+        return " (non-data object)";
       }
     }
     const expectedKeys = Reflect.ownKeys(expected);
     const actualKeys = Reflect.ownKeys(actual);
-    if (expectedKeys.length !== actualKeys.length) return `${path} (field population)`;
+    if (expectedKeys.length !== actualKeys.length) return " (field population)";
     for (const key of expectedKeys) {
       const before = Object.getOwnPropertyDescriptor(expected, key);
       const after = Object.getOwnPropertyDescriptor(actual, key);
-      const field = `${path}.${String(key)}`;
-      if (!before || !after || !("value" in before) || !("value" in after)) return field;
-      const mismatch = compare(before.value, after.value, field);
-      if (mismatch !== undefined) return mismatch;
+      if (!before || !after || !("value" in before) || !("value" in after)) return "." + String(key);
+      const mismatch = compare(before.value, after.value);
+      if (mismatch !== undefined) return "." + String(key) + mismatch;
     }
     return undefined;
   };
-  return compare(left, right, "$root");
+  const mismatch = compare(left, right);
+  return mismatch === undefined ? undefined : "$root" + mismatch;
 }
 
 export function invalidPreparedData(detail: string): never {
