@@ -67,6 +67,7 @@ import { syntacticAnnotation } from "./select-expression-structure.js";
 import { isUndeclaredInFile } from "../shared/ambient-intrinsics.js";
 import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
+import { stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
@@ -278,7 +279,8 @@ function staticFunctionValue(
   startupSources: readonly ts.SourceFile[],
   declaration: ts.VariableDeclaration,
 ): boolean {
-  const { name, initializer } = declaration;
+  const { name } = declaration;
+  const initializer = declaration.initializer && stripParens(declaration.initializer);
   if (
     startupSources.length !== 1 ||
     !initializer ||
