@@ -3,21 +3,13 @@
 // (#7697) The Prepared path's direct `parseInt` / `parseFloat` calls, served by the realm, and its BigInt guard. The
 // operands are function parameters, so nothing folds at compile time.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  abortBodies,
-  abortsAtRunTime,
-  agreesWithNode,
-  runPrepared,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { abortBodies, agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SHOW = `function show(v) { return v === 0 && 1 / v < 0 ? "-0" : String(v); }
 var out = "";
 function add(v) { out = out + show(v) + ","; }`;
-
-const BIGINT_REASON = 'ir/from-ast: "BigInt" is not provided on this path: the IR has no BigInt value (#7525)';
 
 describe("#7697 parseInt / parseFloat on the Prepared path", () => {
   it("parseInt: radix forms and input shapes agree with node", async () => {
@@ -89,7 +81,8 @@ var out = readInt("17") + ":" + readRadixNumber("1f", 16) + ":" + readNumber("1.
 
 describe("#7697 BigInt is absent on the Prepared path", () => {
   // A deliberate divergence from node (which has BigInt): the IR has no BigInt value, so this path's realm has no
-  // `BigInt` global, as a pre-ES2020 engine. `typeof BigInt` is "undefined" and acorn's guard takes its null arm.
+  // `BigInt` global, as a pre-ES2020 engine. `typeof BigInt` is "undefined", acorn's guard takes its null arm, and
+  // any other read or call throws `ReferenceError: BigInt is not defined`.
   it('answers typeof BigInt with "undefined" and folds the guard to null', async () => {
     const source = `function g(str) { return typeof BigInt !== "undefined" ? BigInt(str) : null; }
 var out = typeof BigInt + ":" + g("12");
@@ -98,13 +91,17 @@ if (out !== "undefined:null") throw 1;`;
     expect(await runPrepared(source.replace('"undefined:null"', '"function:12"'))).toBe("threw");
   }, 120_000);
 
-  it("refuses a call or read of BigInt outside typeof by name", async () => {
-    await abortsAtRunTime(`function h(s) { return BigInt(s); }\nvar out = h("1");`);
-    expect(
-      await abortBodies(
-        `function h(s) { return BigInt(s); }\nfunction r() { var b = BigInt; return typeof b; }\nvar out = "x";`,
-      ),
-    ).toEqual(expect.arrayContaining([`h: ${BIGINT_REASON}`, `r: ${BIGINT_REASON}`]));
+  it("throws a ReferenceError for a call or read of BigInt, and serves the if / && guards", async () => {
+    const source = `function h(s) { return BigInt(s); }
+function r() { var b = BigInt; return typeof b; }
+function g(s) { if (typeof BigInt !== "undefined") return BigInt(s); return null; }
+function k(s) { return typeof BigInt === "function" && BigInt(s); }
+function caught(f) { try { f("1"); return "none"; } catch (e) { return (e instanceof ReferenceError) + ":" + e.message; } }
+var out = caught(h) + "," + caught(r) + "," + g("1") + "," + k("1");
+if (out !== "true:BigInt is not defined,true:BigInt is not defined,null,false") throw 1;`;
+    expect(await abortBodies(source)).toEqual([]);
+    expect(await runPrepared(source)).toBe("returned");
+    expect(await runPrepared(source.replace("null,false", "1,1"))).toBe("threw");
   }, 120_000);
 
   it("leaves a program's own BigInt untouched", async () => {

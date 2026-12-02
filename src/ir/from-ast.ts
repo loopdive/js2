@@ -489,7 +489,6 @@ import {
   classifyIdentifierRead,
   isGlobalUndefinedRead,
   unboundIdentifierDetail,
-  unprovidedGlobalDetail,
 } from "./identifier-read.js";
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
@@ -5261,8 +5260,10 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       }
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);
+      case "unresolvable-read":
+        return functionObjects.lowerUnresolvableRead(expr.text, cx.builder);
       case "unresolved":
-        demoteToLegacy("body-shape-rejected", `ir/from-ast: ${unboundIdentifierDetail(expr, cx)}`);
+        demoteToLegacy("body-shape-rejected", `ir/from-ast: ${unboundIdentifierDetail(expr, cx.checker, cx.funcName)}`);
     }
     const p = read.binding;
     // Slice 6 part 2 (#1181): slot-bound identifier (let mutated across
@@ -7735,10 +7736,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (globalFunction !== null) return globalFunction;
   const builtinProtoDescriptor = lowerBuiltinProtoMember(expr, cx.builder, builtinProtoMemberLane(cx)); // (#7294)
   if (builtinProtoDescriptor !== null) return builtinProtoDescriptor;
-  // Slice 4 (#1169d): method call — `<recv>.<methodName>(args)`. The
-  // receiver must lower to an IrType.class; the method must exist on
-  // the class shape and be non-void (slice 4 only handles methods with
-  // a returning result in expression position).
+  // Member calls use their existing source-bound plan.
   if (ts.isPropertyAccessExpression(expr.expression)) {
     const r = lowerMethodCallWithSourcePlan(expr, cx);
     if (r === null) {
@@ -7813,9 +7811,11 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
 
   const direct = cx.directCalls?.get(expr);
   if (!direct) {
+    if (classifyIdentifierRead(expr.expression, cx).kind === "unresolvable-read")
+      return functionObjects.lowerUnresolvableRead(calleeName, cx.builder);
     demoteToLegacy(
       "call-graph-closure",
-      `ir/from-ast: ${unprovidedGlobalDetail(expr.expression, cx.resolver) ?? `direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`}`,
+      `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
     );
   }
   requireMatchingLoweringPlanOwner("direct call", direct.ownerUnitId, cx.ownerUnitId, cx.funcName);
@@ -14672,8 +14672,11 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
 function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
+  const canThrowUnresolvable = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
-    binding: (node) => bindingHoldsDynamic(node, cx),
+    binding: (node) =>
+      bindingHoldsDynamic(node, cx) ||
+      (canThrowUnresolvable && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
     call: (call) => {
       if (ts.isIdentifier(call.expression)) {
         // (#7106 Stage 4) A call THROUGH a dynamic binding (`format(actual)`)
@@ -15532,25 +15535,6 @@ function typeOfValue(v: IrValueId, cx: LowerCtx): IrType {
   return cx.builder.typeOf(v);
 }
 
-/**
- * Compile-time fold for `expr === null` / `expr !== null` / `expr == null` /
- * `expr != null` when the non-null operand has a non-nullable IR type.
- *
- * Slice 1 (#1169a) has no nullable IR types yet (no `nullable union`,
- * no `boxed-null`), so any operand we can lower is provably non-null:
- *   - `expr === null`  → `false`
- *   - `expr !== null`  → `true`
- *
- * The non-null operand IS lowered (rather than skipped) so its side
- * effects are preserved; the IR DCE pass strips the unused value when
- * the producing instructions are pure. If the operand's IR type is
- * `boxed` (deferred to a later slice), we return `null` so the fold
- * doesn't fire and the caller's standard binary path throws cleanly,
- * letting the function fall back to legacy.
- *
- * Returns `null` when this isn't a `null`-compare (so the caller
- * proceeds with the normal lowering).
- */
 /**
  * (#2856 C3) Lower a STRICT undefined-compare — `<expr> !== undefined` /
  * `<expr> === undefined` (`undefined` as a free identifier, not shadowed),

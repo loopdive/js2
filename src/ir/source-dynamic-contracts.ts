@@ -45,6 +45,7 @@ import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
+  absentProgramGlobal,
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
@@ -64,7 +65,6 @@ import {
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
-import { isUndeclaredInFile } from "../shared/ambient-intrinsics.js";
 import { isUnprovidedGlobal } from "./identifier-read.js";
 import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
@@ -420,6 +420,9 @@ export function programDynamicContracts(
     readonly checker: ts.TypeChecker;
     readonly policy: SourcePolicy;
     readonly codeStrictness?: (node: ts.Node) => boolean;
+    readonly inventoryOptions?: {
+      readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+    };
   },
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
@@ -463,9 +466,11 @@ export function programDynamicContracts(
     startupSources,
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
+    input.inventoryOptions?.resolvedDependencies,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
+  const absent = absentProgramGlobal(checker, sourceFiles);
   return {
     ...provenance,
     functionDeclarationValues,
@@ -478,7 +483,7 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: (node) => absentGlobal(checker, node, globals.isPristineGlobal),
+          unresolvedNameIsAbsent: (node) => absent(node) || unprovidedGlobal(node, globals.isPristineGlobal),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
@@ -567,30 +572,12 @@ function receiverBindings(
 }
 
 /**
- * (#7354 Ty, T) `typeof X` answers "undefined" only for a name that nothing declares: the checker resolves it to no
- * symbol, neither the program's nor the loaded TypeScript lib's (`globalThis` resolves to a symbol without
- * declarations). The lib stands in for the list of standard globals; it is not exactly that list (see #7354 "Slice T
- * result", known limits: a later-edition global it does not declare, DOM names it does). A
- * standard global this path will provide but does not yet is not absent: its `typeof`, like every other read of it,
- * refuses by name (an abort body inside a function under the test262 entry), never "undefined" (node says
- * `typeof Math === "object"`). (#7697) One whose value kind does not exist in the IR (`isUnprovidedGlobal`: `BigInt`)
- * is absent while pristine (no source declares or writes it): the realm has no such global, as a pre-ES2020 engine,
- * so its `typeof` is "undefined"; any other read of it refuses by that name (`unprovidedGlobalDetail`). This diverges
- * from node until the IR has a BigInt value. A script's top-level `function Error() {}` is reported by the checker as
- * the lib declarations alone, hence the file check.
+ * (#7697) `node` names the standard global this path lacks by design (`isUnprovidedGlobal`: `BigInt`, whose value kind
+ * does not exist in the IR), and no source declares or writes it. The realm has no such global, as a pre-ES2020
+ * engine: it is absent like a name nothing declares, so its `typeof` is "undefined" and any other read or call of it
+ * throws a ReferenceError. This diverges from node until the IR has a BigInt value. A standard global this path will
+ * provide but does not yet is not absent: every read of it, `typeof` included, refuses by name.
  */
-function absentGlobal(
-  checker: ts.TypeChecker,
-  node: ts.Identifier,
-  isPristineGlobal: (identifier: ts.Identifier) => boolean,
-): boolean {
-  return (
-    (isUndeclaredInFile(node) && checker.getSymbolAtLocation(node) === undefined) ||
-    unprovidedGlobal(node, isPristineGlobal)
-  );
-}
-
-/** (#7697) `node` names the global this path lacks by design, and no source declares or writes it. */
 function unprovidedGlobal(node: ts.Identifier, isPristineGlobal: (identifier: ts.Identifier) => boolean): boolean {
   return isUnprovidedGlobal(node.text) && isPristineGlobal(node);
 }
@@ -617,10 +604,10 @@ function refuseImplicitDynamicFlows(
   aborted: RefusalOwners["aborted"],
   globals: RealmGlobals,
   converts: (call: ts.CallExpression) => boolean,
+  carrierReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
   const any = checker.getAnyType();
-  // (#7697) The lib types `BigInt(v)`'s argument, but the call never converts: it refuses by name, or a `typeof`
-  // guard folds it away.
+  // (#7697) The lib types `BigInt(v)`'s argument, but the call never converts: it throws a ReferenceError.
   const absentCallee = (call: ts.CallExpression) =>
     ts.isIdentifier(call.expression) && unprovidedGlobal(call.expression, globals.isPristineGlobal);
   const visit = (node: ts.Node): void => {
@@ -633,7 +620,11 @@ function refuseImplicitDynamicFlows(
       passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
       const contextual = checker.getContextualType(node);
-      if (contextual !== undefined && contextual !== any && !landsInCarrier(node, checker, policy, carries))
+      if (
+        contextual !== undefined &&
+        contextual !== any &&
+        !landsInCarrier(node, checker, policy, carries, carrierReturns)
+      )
         throw ownRefusal(
           new IrUnsupportedError(
             "type-resolution-unsupported",
@@ -689,12 +680,23 @@ function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carri
  * binding that may hold it, or an argument for a parameter whose contract is dynamic (the checker types an
  * unannotated parameter from its default). A syntactically annotated binding, parameter or result never holds the
  * dynamic value, so the flow into it stays checked; (#7667) an unannotated binding's initializer and an unannotated
- * function's returned value have no contextual type, since no JSDoc tag is parsed on this lane.
+ * function's returned value generally have no contextual type, since no JSDoc tag is parsed on this lane.
+ * For a return, use its lowered source signature to check where the value lands.
  */
-function landsInCarrier(value: ts.Expression, checker: ts.TypeChecker, policy: SourcePolicy, carries: Carries) {
+function landsInCarrier(
+  value: ts.Expression,
+  checker: ts.TypeChecker,
+  policy: SourcePolicy,
+  carries: Carries,
+  carrierReturns: ReadonlySet<ts.SignatureDeclaration>,
+) {
   const { parent } = value;
   if (ts.isBinaryExpression(parent))
     return parent.right === value && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && carries(parent.left);
+  if (ts.isReturnStatement(parent)) {
+    const owner = ts.findAncestor(parent, ts.isFunctionLike);
+    return owner !== undefined && carrierReturns.has(owner);
+  }
   if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
@@ -762,8 +764,18 @@ function legalizeSourceDynamicValues(
     owned(fn, () => legalizeDynamicValues(fn, allocations, program, (reason) => owners.abortSite(fn, reason))),
   );
   if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
-  if (legalized.some((fn, index) => fn !== retargeted[index]))
-    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts);
+  if (legalized.some((fn, index) => fn !== retargeted[index])) {
+    // The logical result still names the carrier before legalization lowers it to its physical representation.
+    const carrierReturns = new Set<ts.SignatureDeclaration>();
+    for (const fn of retargeted) {
+      if (fn.resultTypes.length !== 1 || fn.resultTypes[0]?.kind !== "dynamic") continue;
+      const owner = owners.declarationOf(fn.unitId);
+      if (!owner || !ts.isFunctionLike(owner)) continue;
+      const annotation = syntacticAnnotation(owner);
+      if (!annotation || annotatedAny(checker, annotation)) carrierReturns.add(owner);
+    }
+    refuseImplicitDynamicFlows(checker, policy, roots, carries, owners.aborted, globals, converts, carrierReturns);
+  }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
 }

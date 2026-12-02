@@ -14,11 +14,10 @@ area: ir, compiler
 goal: ir-full-coverage
 depends_on: []
 related: [7684, 7350, 7354, 7525]
-# 2026-12-02: src/ir/from-ast.ts +13: three import names, the `preparedParseCall` member of `IrFromAstResolver`
+# 2026-12-02: src/ir/from-ast.ts +12: two import names, the `preparedParseCall` member of `IrFromAstResolver`
 # (the interface lives in this file) with its doc line, the dispatch in `lowerPreparedConversionCall`, and the
 # split of `lowerToStringOperand` into lower + `toStringOfOperand` so the parse call shares `String(v)`'s
-# conversion instead of a second one (review finding 3). The lowering itself is in realm-static-call.ts and the
-# refusal text in identifier-read.ts.
+# conversion instead of a second one (review finding 3). The lowering itself is in realm-static-call.ts.
 loc-budget-allow:
   - src/ir/from-ast.ts
 ---
@@ -126,11 +125,17 @@ strings (#7693); BigInt values; the ordinary pipeline.
    budget grant expected (any grant is justified here, dated).
 5. Related existing tests pass; an expectation changes only where the refusal correctly moved, listed in the PR.
 
-## Result (2026-12-02, branch head on main `1eb1cc19`)
+## Result (2026-12-03, branch merged with main `d61e7403`)
 
 Landed as planned, with these differences:
 
-- `src/ir/from-ast.ts` grows by 13 lines, not "the dispatch only": the review asked for one ToString conversion, so
+- **BigInt outside `typeof` throws a ReferenceError instead of refusing by name.** Main `d61e7403` (#7586) moved
+  the absent-name rule to `builtin-global-binding.ts` and gave a read or call of an absent name a real
+  `ReferenceError: X is not defined`. Merged onto it, `BigInt` is absent like any undeclared name: `BigInt(s)` and
+  `var b = BigInt` throw `ReferenceError: BigInt is not defined`, what an engine without BigInt does, and the `if` and
+  `&&` guard forms work as well as `?:`. The plan's named-refusal helper had no reachable caller left and is removed
+  (no change to `identifier-read.ts` beyond the one predicate, none to the two `from-ast.ts` refusal sites).
+- `src/ir/from-ast.ts` grows by 12 lines, not "the dispatch only": the review asked for one ToString conversion, so
   `lowerToStringOperand` is split into lower + `toStringOfOperand` (convert an evaluated value), which the parse call
   takes as a callback. Grant in the frontmatter.
 - `flattenStringParam` (new, `string-flatten-bodies.ts`) replaces the same four-instruction prelude in
@@ -147,7 +152,8 @@ Measured (probe and tests on this branch):
 | top-level `parseInt("17", 8)` | compile refusal | agrees with node |
 | `typeof BigInt` | refusal, "not in scope" | `"undefined"` |
 | `typeof BigInt !== "undefined" ? BigInt(s) : null` | abort body | `null` |
-| `BigInt(s)` unguarded | abort body, "no exact AST-site plan" | abort body, `"BigInt" is not provided on this path: the IR has no BigInt value (#7525)` |
+| `BigInt(s)` unguarded, `var b = BigInt` | abort body | `ReferenceError: BigInt is not defined` |
+| `if (typeof BigInt !== "undefined") return BigInt(s);`, `typeof BigInt === "function" && BigInt(s)` | abort body | the guard's other arm |
 
 - `tests/issue-7697-prepared-parse-number.test.ts`: 9 tests pass. `tests/issue-7354-t-truthiness-null.test.ts`: the
   row that pinned the `parseInt` refusal is removed, because that refusal is what this issue retires.
@@ -163,8 +169,7 @@ too) and newly reachable on this path; they need their own issue:
   (`parseInt("9223372036854775807")`); 16- and 20-digit probes agree.
 - `parseFloat("2.5e-324")` is 0 where node gives 5e-324 (rounding at the smallest subnormal).
 
-Not served, by design or by another lane: `if` / `&&` forms of the BigInt guard still refuse their function (only the
-`?:` fold exists, as for any absent global); `new BigInt(x)` keeps its `unknown class` refusal; `parseInt` as a value,
+Not served, by design or by another lane: `new BigInt(x)` keeps its `unknown class` refusal; `parseInt` as a value,
 with a spread argument or as `parseInt?.()` refuses by name (B2b).
 
 ### Adversarial review (fresh agent, on `217adbc5`): "not met, 6 findings to fix or rebut" — all addressed
@@ -174,10 +179,10 @@ with a spread argument or as `parseInt?.()` refuses by name (B2b).
 | 1, 2 | long-digit `parseInt`, `parseFloat("2.5e-324")` wrong in the shared body | not fixed here (changing the body changes the ordinary pipeline's bytes); documented above and in the test file, follow-up issue requested from the lead |
 | 3 | second ToString helper (`realmToString`) | fixed: deleted, shares `toStringOfOperand` |
 | 4 | `flattenStringParam` had two users, copies remained | fixed: three more copies folded |
-| 5 | one-entry Map plus two functions for one name | fixed: one predicate, one reason string |
+| 5 | one-entry Map plus two functions for one name | fixed: one predicate; the detail helper is gone after the merge |
 | 6 | `absentCallee` exempted every absent callee | fixed: only the unprovided global |
 | 7 | `preparedParseCall` answers a name, siblings a boolean | rebutted: `preparedObjectCreateCall` is the precedent for a discriminant, and one plan keeps one dispatch; the union is one exported type on the IR side now |
-| 8 | refusal detail lacks `in <func>` | rebutted: the reason is not about the function, and the abort-body listing prefixes the unit |
+| 8 | refusal detail lacks `in <func>` | moot: no refusal detail remains |
 | 9 | radix round trip i32 → f64, unused `arg` local in the bodies | rebutted: both come from reusing B2c-1's body interface unchanged, which keeps the ordinary pipeline's bytes |
 | 10 | test gaps | added: white space, `0X`, radix NaN / ±Infinity / negative / object, a program's own `parseInt`, the refusals by name. The plan's Symbol claim is dropped: a program naming `Symbol` refuses earlier on this path |
 
