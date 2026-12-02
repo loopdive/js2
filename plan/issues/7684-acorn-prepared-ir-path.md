@@ -13,7 +13,7 @@ task_type: implementation
 area: ir, compiler
 goal: ir-full-coverage
 depends_on: [7369]
-related: [7354, 7349, 7350, 7352, 7369, 7380, 7579, 7609, 7681, 7685, 7686, 7687, 7688, 7689, 7690, 7691, 7692, 7693, 7694, 7695, 7696, 7697, 1710, 1712]
+related: [7354, 7349, 7350, 7352, 7369, 7380, 7579, 7609, 7681, 7685, 7686, 7687, 7688, 7689, 7690, 7691, 7692, 7693, 7694, 7695, 7696, 7697, 7698, 7699, 7700, 1710, 1712]
 assignee: "ttraenkler/a1"
 ---
 
@@ -25,71 +25,90 @@ in the children; each child writes its own `## Implementation Plan`.
 ## Goal and milestones
 
 Pinned acorn 8.16.0 (`tests/dogfood/fixtures/acorn-8.16.0.tgz`, entry `package/dist/acorn.mjs`, 6,266 lines)
-compiles through `compile` of `src/test262/test262-prepared-entry.ts` with
-`wholeProgram: { kind: "prepared-program-required", version: 1 }`, `target: "standalone"`, and the binary parses
-real input with zero imports.
+compiles through `compile` of `src/test262/test262-prepared-entry.ts`, and the binary parses real input with zero
+imports. Every compile that counts toward this issue uses exactly this option set (exported once, as
+`PREPARED_OPTIONS`, by #7696's tool; a pass under other options is not a pass):
 
-- **M1 — script form** (lead decision, 2026-12-02). The dist file with only its last line (`export { … }`)
-  removed, followed by a script driver. A script `var` already has an IR-owned home, so M1 needs neither module
-  storage nor an export ABI.
-- **M2 — module form.** The unmodified file, imported by a typed driver source. Needs
-  #7685.
+```js
+{ fileName: "acorn.js", target: "standalone", skipSemanticDiagnostics: true, allowJs: true,
+  wholeProgram: { kind: "prepared-program-required", version: 1 } }
+```
+
+- **M1 — script form** (lead decision, 2026-12-02). The dist file with only its export list removed, followed by
+  a script driver. A script `var` already has an IR-owned home, so M1 needs neither module storage nor an export
+  ABI.
+- **M2 — module form.** The unmodified file, imported by a typed driver source that imports `parse` and exports
+  one numeric function. Needs #7685. Acceptance: M1's criteria 2–5, with the checks inside that function.
 
 ### The M1 driver and acceptance
 
-The program is `acorn.script.js + driver`, one Script source. No AST crosses the Wasm boundary: the driver is
+The program is `acorn script form + driver`, one Script source. No AST crosses the Wasm boundary: the driver is
 generated on the Node side from the oracle's AST (node-acorn on the same pinned tarball) as a list of checks, and
 the binary's only observable result is whether it completes.
 
 ```js
-// driver for the input "let x = 1" (generated; one `throw <n>` per checked field)
+// driver for the input "let x = 1" (generated; excerpt)
 var ast = parse("let x = 1", { ecmaVersion: 2022 });
 if (ast.type !== "Program") throw 1;
-if (ast.body.length !== 1) throw 2;
-if (ast.body[0].type !== "VariableDeclaration") throw 3;
-if (ast.body[0].kind !== "let") throw 4;
-if (ast.body[0].declarations[0].id.name !== "x") throw 5;
-if (ast.body[0].declarations[0].init.value !== 1) throw 6;
-if (ast.end !== 9) throw 7;
+if (ast.start !== 0) throw 2;
+if (ast.end !== 9) throw 3;
+if (ast.body.length !== 1) throw 4;
+if (ast.body[0].type !== "VariableDeclaration") throw 5;
+// … one check per own field of every node …
 ```
+
+What the generator checks:
+
+- **Every own field of every node**, positions included (`start`, `end`, and `loc` / `range` when the options ask
+  for them), `raw`, `value`, `sourceType`; for an array its `length` and every element.
+- With the value rules of `tests/dogfood/ast-diff.mjs` (the #1712 comparison): a RegExp `value` through
+  `regex.pattern` and `regex.flags`, a BigInt by its string (`bigint`).
+- **An invalid input** per run: the driver wraps `parse` in `try/catch` and checks the thrown `SyntaxError`'s
+  `pos`, `loc.line`, `loc.column` and `message` against the oracle's. `raise` is a path valid inputs never run.
+- **The oracle's own options per corpus file**: `sourceType: "module"` for the three `*.module.js` files, as
+  `acorn-corpus.mjs` chooses them.
 
 M1 is met when, on one recorded head:
 
-1. the compile succeeds and `requiredPreparedAbortBodies` is empty for every function the run enters (an *abort
-   body* is a function the path could not lower and replaced with a run-time abort);
+1. the compile succeeds with **zero abort bodies** (an *abort body* is a function the path could not lower and
+   replaced with a run-time abort), or each remaining one is named in the record with the reason it is off the
+   parse path (today that would be `Parser.extend`, B5);
 2. `new WebAssembly.Instance(module, {})` completes: no trap, no uncaught throw, zero imports;
-3. a deliberately wrong check (`throw` on a field the oracle has) makes the same program fail, so a pass is not
-   an empty run;
-4. the same holds for the generated drivers of the files in `tests/dogfood/corpus`.
+3. with one deliberately wrong check appended, the same program fails, so a pass is not an empty run;
+4. the invalid-input driver completes;
+5. 2–4 hold for the generated drivers of all 20 files in `tests/dogfood/corpus`.
 
-The generator and the launcher are child #7696; until it lands, criterion 1–3 with the hand-written driver above is
-the working target every child measures against.
+An uncaught `throw <n>` reaches the host as an opaque `WebAssembly.Exception`, so a failing run does not name its
+check. #7696's tool names it by bisecting: it regenerates the driver with a prefix of the checks.
 
 ## Children
 
-Dispatched by the lead on 2026-12-02; each lane plans and implements its own issue.
+Each lane plans and implements its own issue. Critical path of M1, in the order a run meets the stops:
+**#7695** (nothing can be measured on the whole file without it) → compile walls → **#7692** → **#7693**,
+**#7694** → **#7369 R2 `exec`**, which needs #7694's arrays.
 
 | Child | Mechanism | Walls it owns (tables below) | Milestone |
 | --- | --- | --- | --- |
-| #7689 on #7369 | RegExp as a value: literal, `new RegExp(string)`, `.test`, `.exec` | A3, A4 | M1 |
+| #7695 | compile time on a 6,000-line program | D | M1, **first** |
+| #7689 (S1 literal as a value; S4 `new RegExp(string)` as #7698 / #7699) on #7369 | RegExp as a value, `.test` | A3, A4 | M1 |
+| #7369 R2 (another lane) | `exec`: 10 uses, on the tokenizer path. Parked there "until Prepared arrays reach main": **depends on #7694** | — | M1 |
 | #7686 | a conditional whose arms have different carriers joins on the dynamic carrier | B1 | M1 |
 | #7687 | a local's storage is the join over all its stores; implicit dynamic → typed flows | B2 | M1 |
 | #7688 | ES5 constructor functions, `new` on a callee that is not a plain name | B3, C4 | M1 |
-| #7690 | update and compound assignment in value position | lead census | M1 |
-| #7691 | tail: labelled-statement tail, indexed `arguments`, `Object.hasOwn` / `Object.keys`, `\|\|` with a closure operand, `toString` / `Symbol` scope | A5, A6, A7, B5, B6 | M1 |
-| #7685 | ES-module `var` gets the script-var home; export ABI | A1, A2 | M2 |
-
-Found by executing, which the per-statement census cannot see. Ids allocated by the lead on 2026-12-02; #7696 is
-this lane's, the others are dispatched:
-
-| Child | Mechanism | Walls | Milestone |
-| --- | --- | --- | --- |
+| #7690 | update and compound assignment in value position (prefix 4, postfix 1, `+=` 2) | lead census | M1 |
+| #7691 | tail: labelled-statement tail, `Object.hasOwn`, `\|\|` with a closure operand, a parenthesised initializer, `toString` / `Symbol` scope, the abort body of `Parser.extend` | A5, A6, A7, B5, B6 | M1 |
 | #7692 | computed keys on ordinary objects | C1, B4 | M1, **first run-time stop** |
 | #7693 | strings as dynamic values: `length`, index, `String.prototype` methods | C2 | M1 |
+| #7700 | the string arms that take or return a RegExp or an array: `replace`, `split`, `match` | C2 | M1 |
 | #7694 | arrays as dynamic values: `Array.prototype` methods | C3 | M1 |
-| #7695 | compile time on a 6,000-line program | D | M1 |
-| #7696 | the M1 driver generator and the wall census as committed dogfood tools | — | M1 |
 | #7697 | `parseInt`, `parseFloat`, `BigInt` as built-in global values (slices of #7350) | B7 | M1 |
+| #7696 | the M1 driver generator and the wall census as committed dogfood tools (this lane) | — | M1 |
+| #7685 | ES-module `var` gets the script-var home; export ABI | A1, A2 | M2 |
+
+Ownership notes: B5 (`arguments[i]`) is #7691's to make harmless for M1; the general indexed `arguments` object
+stays #7681. A6 is a parenthesis bug, not a missing carrier: the fix belongs where a carrier is chosen for an
+initializer (skip `ParenthesizedExpression` for every initializer), not in an arm for function expressions.
+`.length` (78 uses) is answered by the receiver dispatch #7693 and #7694 share; on an array it passes today.
 
 ## Wall map
 
@@ -141,10 +160,11 @@ Lead census, whole script form: about 300 closure bodies, 49 fail.
 | B2 | `assignment to "cur" (f64) got dynamic`, `(i32) got dynamic`, `(dynamic) got externref`, `compound assign RHS has no numeric carrier`, `local … bound as an unboxed f64` | 7 | 13, plus 18 implicit flows | `getLineInfo`, `isInAstralSet` | #7687 |
 | B3 | `only direct constructor names supported in slice 4`; `unknown class "X"` | 3 | 3 + 4 | `Parser.parse`: `new this(options, input)` | #7688 |
 | B4 | `element store on externref not in IR scope` | 2 | 1 | `getOptions`: `options[opt] = …` | #7692 |
-| B5 | `arguments object beyond arguments.length` | 1 | 1 | `Parser.extend` (not on the parse path) | #7691, #7681 |
+| B5 | `arguments object beyond arguments.length` | 1 | 1 | `Parser.extend` (not on the parse path) | #7691 (general mechanism: #7681) |
 | B6 | `identifier "toString" is not in scope` | 1 | 1 | the `isArray` fallback closure | #7691 |
 | B7 | `direct call to "parseInt" has no exact AST-site plan`; `identifier "BigInt" is not in scope` | micro-probe | — | `parseInt` 3 sites, `parseFloat` 1, `BigInt` 2 | #7697 |
-| — | value-position prefix update 4, postfix 1, `+=` 2, labelled tail 1 | — | 8 | | #7690, #7691 |
+| — | value-position prefix update 4, postfix 1, `+=` 2 | — | 7 | | #7690 |
+| — | labelled-statement tail | — | 1 | | #7691 |
 
 Each count is the *first* refusal of a body. A body that owns two walls shows only one; the count of bodies behind
 a fixed wall is known only after that child lands, which is why every child re-runs the census (#7696).
@@ -195,19 +215,22 @@ child's measure-fix-measure loop pays this cost, so #7695 is worth starting earl
 
 - Module storage one initializer kind per PR: #7715 (array, string), a local object-literal follow-up. #7685
   makes these the general case; the two lanes agree in #7526 before either continues.
-- #7369 native RegExp provider: R1 (create, `test`, `lastIndex`) removes A3; R2 (`exec`, 10 uses in acorn, on
-  the tokenizer path) is parked there "until Prepared arrays reach main" and is needed for M1.
+- #7369 native RegExp provider: R1 (create, `test`, `lastIndex`) removes A3; R2 (`exec`) is that lane's and waits
+  for #7694 (see Children).
 - A patch for A5 and `Object.hasOwn`; a typed driver that compares the AST structurally (the M2 driver shape).
 
 ## Implementation Plan
 
-Order for M1. The compile walls are dispatched; the run-time ones are not, and the first of them (#7692) is met
-before any parsing starts.
+Order for M1:
 
-1. **Dispatched, in parallel:** #7689, #7686, #7687, #7688, #7690, #7691.
-2. **#7692, then #7693 and #7694** (below), in that order: it is the order execution meets them.
-3. **#7695** as soon as a lane is free: it shortens every other lane's loop.
-4. **#7696** when the first two compile walls are in, so the remaining children measure with one tool.
+1. **#7695 and the compile walls, in parallel** (#7689, #7686, #7687, #7688, #7690, #7691, #7697). #7695 is on
+   the critical path: until the whole script compiles, criterion 1 cannot be measured and every child's
+   before/after census is a prefix.
+2. **#7692, then #7693 / #7700 and #7694**: the order execution meets them. #7692 is met in module init, before
+   any parsing.
+3. **#7369 R2 `exec`** once #7694's arrays are on main.
+4. **#7696** now: every lane measures with one tool and one option set. Its census supersedes the lead census
+   and this lane's uncommitted probes; a later re-plan cites only its output.
 5. **M2:** #7685 after M1.
 
 The target structure this umbrella commits these children to (each child's own plan refines it):
@@ -262,16 +285,19 @@ The target structure this umbrella commits these children to (each child's own p
 
 ### #7696 — the M1 driver generator and the wall census as committed tools
 
-- **Module:** `tests/dogfood/acorn-prepared-walls.mjs` and `tests/dogfood/acorn-prepared-driver.mjs`, launched
-  through the existing `tests/dogfood/run-dogfood-script.ts`. No compiler change.
-- **Does:** builds the script form from `setupAcorn()`; generates the driver from the oracle AST; compiles; prints
-  the program-level refusal, or the abort bodies grouped by refusal, then runs and prints how the run ended.
-  `--peel <name>` applies a named rewrite to a copy, so the walls behind a stop stay measurable; `--json`.
-- **Reuses:** `setupAcorn`, `acorn-corpus.mjs`, `requiredPreparedFailure`, `requiredPreparedAbortBodies`,
-  `requiredPreparedAbortSites`.
-- **Quality criterion:** the rewrites are one table (name → AST predicate → replacement) applied by one function;
-  one exported option constant for every compile; no per-wall branch in the launcher.
-- **Acceptance:** reproduces tables A–D on the head it lands on; then carries M1's acceptance.
+- **Module:** `tests/dogfood/acorn-prepared-driver.mjs` (script form, driver generation; no compiler import) and
+  `tests/dogfood/acorn-prepared-walls.mjs` (census and CLI). No compiler change.
+- **Does:** builds the script form from `setupAcorn()`; generates the driver from the oracle AST as M1 defines
+  it; compiles; prints the program-level refusal, or the abort bodies grouped by refusal, then runs and prints
+  how the run ended, bisecting to the failing check. `--peel <name>` applies a named rewrite to a copy, so the
+  walls behind a stop stay measurable; `--json`.
+- **Reuses:** `setupAcorn`, the corpus and option choice of `acorn-corpus.mjs`, the value rules of `ast-diff.mjs`,
+  the child-process heap handling of `acorn-standalone-compile.mjs` (extended, not copied),
+  `requiredPreparedFailure`, `requiredPreparedAbortBodies`, `requiredPreparedAbortSites`.
+- **Quality criterion:** the rewrites are one table (name → node rewrite) applied by one function; one exported
+  option constant for every compile; no per-wall branch in the launcher.
+- **Acceptance:** reproduces tables A–D on the head it lands on and from then on replaces them as the source of
+  this issue's numbers; then carries M1's acceptance.
 
 ### #7697 — `parseInt`, `parseFloat`, `BigInt` (B7)
 
