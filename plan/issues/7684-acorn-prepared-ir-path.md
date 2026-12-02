@@ -13,7 +13,7 @@ task_type: implementation
 area: ir, compiler
 goal: ir-full-coverage
 depends_on: [7369]
-related: [7354, 7349, 7350, 7352, 7369, 7380, 7579, 7609, 7681, 7685, 7686, 7687, 7688, 7689, 7690, 7691, 1710, 1712]
+related: [7354, 7349, 7350, 7352, 7369, 7380, 7579, 7609, 7681, 7685, 7686, 7687, 7688, 7689, 7690, 7691, 7692, 7693, 7694, 7695, 7696, 7697, 1710, 1712]
 assignee: "ttraenkler/a1"
 ---
 
@@ -62,7 +62,7 @@ M1 is met when, on one recorded head:
    an empty run;
 4. the same holds for the generated drivers of the files in `tests/dogfood/corpus`.
 
-The generator and the launcher are child P5; until it lands, criterion 1–3 with the hand-written driver above is
+The generator and the launcher are child #7696; until it lands, criterion 1–3 with the hand-written driver above is
 the working target every child measures against.
 
 ## Children
@@ -79,18 +79,17 @@ Dispatched by the lead on 2026-12-02; each lane plans and implements its own iss
 | #7691 | tail: labelled-statement tail, indexed `arguments`, `Object.hasOwn` / `Object.keys`, `\|\|` with a closure operand, `toString` / `Symbol` scope | A5, A6, A7, B5, B6 | M1 |
 | #7685 | ES-module `var` gets the script-var home; export ABI | A1, A2 | M2 |
 
-Proposed, not yet dispatched (found by executing, which the per-statement census cannot see; ids to be allocated
-by the lead — `claim-issue.mjs --allocate` reserves nothing from this session, because its open-PR scan uses a
-GraphQL call this environment refuses):
+Found by executing, which the per-statement census cannot see. Ids allocated by the lead on 2026-12-02; #7696 is
+this lane's, the others are dispatched:
 
-| Proposed | Mechanism | Walls | Milestone |
+| Child | Mechanism | Walls | Milestone |
 | --- | --- | --- | --- |
-| P1 | computed keys on ordinary objects | C1, B4 | M1, **first run-time stop** |
-| P2 | strings as dynamic values: `length`, index, `String.prototype` methods | C2 | M1 |
-| P3 | arrays as dynamic values: `Array.prototype` methods | C3 | M1 |
-| P4 | compile time on a 6,000-line program | D | M1 |
-| P5 | the M1 driver generator and the wall census as committed dogfood tools | — | M1 |
-| P6 | `parseInt`, `parseFloat`, `BigInt` as built-in global values (slices of #7350) | B7 | M1 |
+| #7692 | computed keys on ordinary objects | C1, B4 | M1, **first run-time stop** |
+| #7693 | strings as dynamic values: `length`, index, `String.prototype` methods | C2 | M1 |
+| #7694 | arrays as dynamic values: `Array.prototype` methods | C3 | M1 |
+| #7695 | compile time on a 6,000-line program | D | M1 |
+| #7696 | the M1 driver generator and the wall census as committed dogfood tools | — | M1 |
+| #7697 | `parseInt`, `parseFloat`, `BigInt` as built-in global values (slices of #7350) | B7 | M1 |
 
 ## Wall map
 
@@ -141,14 +140,14 @@ Lead census, whole script form: about 300 closure bodies, 49 fail.
 | B1 | `ternary branches have different types (string vs dynamic)`, `(f64 vs dynamic)`, `(dynamic vs dynamic<tag:0>)` … | 14 | 16 | `pp$8.parseTopLevel` | #7686 |
 | B2 | `assignment to "cur" (f64) got dynamic`, `(i32) got dynamic`, `(dynamic) got externref`, `compound assign RHS has no numeric carrier`, `local … bound as an unboxed f64` | 7 | 13, plus 18 implicit flows | `getLineInfo`, `isInAstralSet` | #7687 |
 | B3 | `only direct constructor names supported in slice 4`; `unknown class "X"` | 3 | 3 + 4 | `Parser.parse`: `new this(options, input)` | #7688 |
-| B4 | `element store on externref not in IR scope` | 2 | 1 | `getOptions`: `options[opt] = …` | P1 |
+| B4 | `element store on externref not in IR scope` | 2 | 1 | `getOptions`: `options[opt] = …` | #7692 |
 | B5 | `arguments object beyond arguments.length` | 1 | 1 | `Parser.extend` (not on the parse path) | #7691, #7681 |
 | B6 | `identifier "toString" is not in scope` | 1 | 1 | the `isArray` fallback closure | #7691 |
-| B7 | `direct call to "parseInt" has no exact AST-site plan`; `identifier "BigInt" is not in scope` | micro-probe | — | `parseInt` 3 sites, `parseFloat` 1, `BigInt` 2 | P6 |
+| B7 | `direct call to "parseInt" has no exact AST-site plan`; `identifier "BigInt" is not in scope` | micro-probe | — | `parseInt` 3 sites, `parseFloat` 1, `BigInt` 2 | #7697 |
 | — | value-position prefix update 4, postfix 1, `+=` 2, labelled tail 1 | — | 8 | | #7690, #7691 |
 
 Each count is the *first* refusal of a body. A body that owns two walls shows only one; the count of bodies behind
-a fixed wall is known only after that child lands, which is why every child re-runs the census (P5).
+a fixed wall is known only after that child lands, which is why every child re-runs the census (#7696).
 
 ### C. Run-time aborts (the function is lowered; one arm of a dynamic operation ends the program)
 
@@ -158,13 +157,13 @@ hold"), so the count is not a measure. What executes is. A1 probes, each compile
 
 | # | What ends the run | Probe result | Uses in acorn (static) | Owner |
 | --- | --- | --- | ---: | --- |
-| C1 | the peeled prefix traps in module init at `keywords[name] = new TokenType(…)` (`kw`): "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold" | `d[k] = v` on `{}` with a run-time string key traps; a read `types[k]` of a present key passes | 21 computed-key writes | P1 |
-| C2 | `s.length` of a dynamic string: "member read 'length' of a string needs its own length and index properties" | `.length`, `.slice`, `.indexOf`, `s[i]` trap; `.charCodeAt`, `String.fromCharCode` pass | `.length` 78 (strings and arrays), `.slice` 39, `.indexOf` 21, `.charAt` 6, `.replace` 6 | P2 |
-| C3 | `a.push(x)` on an array literal traps in the dynamic method call | `push`, `pop` trap; `a[0] = x`, `a.length`, index read pass | `.push` 45, `.pop` 13 | P3 |
+| C1 | the peeled prefix traps in module init at `keywords[name] = new TokenType(…)` (`kw`): "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold" | `d[k] = v` on `{}` with a run-time string key traps; a read `types[k]` of a present key passes | 21 computed-key writes | #7692 |
+| C2 | `s.length` of a dynamic string: "member read 'length' of a string needs its own length and index properties" | `.length`, `.slice`, `.indexOf`, `s[i]` trap; `.charCodeAt`, `String.fromCharCode` pass | `.length` 78 (strings and arrays), `.slice` 39, `.indexOf` 21, `.charAt` 6, `.replace` 6 | #7693 |
+| C3 | `a.push(x)` on an array literal traps in the dynamic method call | `push`, `pop` trap; `a[0] = x`, `a.length`, index read pass | `.push` 45, `.pop` 13 | #7694 |
 | C4 | `new this(…)` | traps (B3's abort body) | 3 | #7688 |
 
 C1 is reached before acorn's first `parse` call: **with every compile wall fixed, M1 still stops in module init
-until P1 lands.** C2 and C3 are on the first lines of the tokenizer.
+until #7692 lands.** C2 and C3 are on the first lines of the tokenizer.
 
 Passing already (each executed, zero imports): constructor functions with `this`; prototype methods assigned as
 `pp.m = function…`; statics on a function (`Parser.parse = …`); `Object.create(proto)`;
@@ -188,9 +187,9 @@ Peeled script, wall time of one compile, 8 GB heap limit, 4 cores:
 | 420 (all) | 6,250 | — | not finished: stopped at 1,500 s (3.8 GB resident); an earlier run was stopped at 660 s |
 
 Seconds per function: 0.68, 0.52, 0.57, 1.20. **The whole script has not compiled once on this head**, so M1's
-criterion 1 cannot be measured yet without P4 or a longer run. The growth is faster than linear from 200 statements on. #7380
+criterion 1 cannot be measured yet without #7695 or a longer run. The growth is faster than linear from 200 statements on. #7380
 targets "linear in program size" for the preparation proofs; no issue has measured a program of this size. Every
-child's measure-fix-measure loop pays this cost, so P4 is worth starting early.
+child's measure-fix-measure loop pays this cost, so #7695 is worth starting early.
 
 ### Other lanes on acorn (coordination PR #7526, 2026-12-02)
 
@@ -202,18 +201,18 @@ child's measure-fix-measure loop pays this cost, so P4 is worth starting early.
 
 ## Implementation Plan
 
-Order for M1. The compile walls are dispatched; the run-time ones are not, and the first of them (P1) is met
+Order for M1. The compile walls are dispatched; the run-time ones are not, and the first of them (#7692) is met
 before any parsing starts.
 
 1. **Dispatched, in parallel:** #7689, #7686, #7687, #7688, #7690, #7691.
-2. **P1, then P2 and P3** (below), in that order: it is the order execution meets them.
-3. **P4** as soon as a lane is free: it shortens every other lane's loop.
-4. **P5** when the first two compile walls are in, so the remaining children measure with one tool.
+2. **#7692, then #7693 and #7694** (below), in that order: it is the order execution meets them.
+3. **#7695** as soon as a lane is free: it shortens every other lane's loop.
+4. **#7696** when the first two compile walls are in, so the remaining children measure with one tool.
 5. **M2:** #7685 after M1.
 
-The proposed children's target structure (each becomes that child's plan once it has an id):
+The target structure this umbrella commits these children to (each child's own plan refines it):
 
-### P1 — computed keys on ordinary objects (C1, B4)
+### #7692 — computed keys on ordinary objects (C1, B4)
 
 - **Module:** the keyed member operations of the dynamic object runtime under `src/ir/program/`, next to the
   member read and write that #7579 added. The from-ast element-store arm only routes to it.
@@ -229,7 +228,7 @@ The proposed children's target structure (each becomes that child's plan once it
   `words(s)` (`o[a[i]] = true`) and `Object.create(null)` as a dictionary execute; the peeled prefix runs past
   `kw(…)`; the next stop is recorded in table C.
 
-### P2 — strings as dynamic values (C2)
+### #7693 — strings as dynamic values (C2)
 
 - **Module:** the string arm of the dynamic member read and method call under `src/ir/program/`; the realm's
   `String.prototype`.
@@ -242,16 +241,16 @@ The proposed children's target structure (each becomes that child's plan once it
 - **Acceptance:** one executed case per method acorn uses (`slice`, `indexOf`, `lastIndexOf`, `charAt`,
   `charCodeAt`, `substr`, `split`, `replace`), plus `length` and `s[i]`.
 
-### P3 — arrays as dynamic values (C3)
+### #7694 — arrays as dynamic values (C3)
 
-- **Module:** as P2, for the array receiver. [#7716](https://github.com/loopdive/js2/pull/7716) (open) lowers
+- **Module:** as #7693, for the array receiver. [#7716](https://github.com/loopdive/js2/pull/7716) (open) lowers
   `join` and is the same dispatcher.
 - **Design / reuse:** the native array routines behind the same name table; `push` and `pop` first (58 sites),
   then whatever the census shows next.
-- **Quality criterion:** P2 and P3 share the receiver dispatch.
+- **Quality criterion:** #7693 and #7694 share the receiver dispatch.
 - **Acceptance:** `push`, `pop` and an array of object literals read back through `a[a.length - 1].t` execute.
 
-### P4 — compile time (D)
+### #7695 — compile time (D)
 
 - **First a measurement, not a fix:** a CPU profile of the 300-statement prefix and of the whole peeled script,
   attributed to phases (preparation, lowering, legalization, proofs, emission), recorded in the child.
@@ -261,7 +260,7 @@ The proposed children's target structure (each becomes that child's plan once it
 - **Acceptance:** the whole script compiles in a recorded time on a 16 GB box, and seconds per function at 420
   statements are within 1.5× of the value at 120.
 
-### P5 — the M1 driver generator and the wall census as committed tools
+### #7696 — the M1 driver generator and the wall census as committed tools
 
 - **Module:** `tests/dogfood/acorn-prepared-walls.mjs` and `tests/dogfood/acorn-prepared-driver.mjs`, launched
   through the existing `tests/dogfood/run-dogfood-script.ts`. No compiler change.
@@ -274,7 +273,7 @@ The proposed children's target structure (each becomes that child's plan once it
   one exported option constant for every compile; no per-wall branch in the launcher.
 - **Acceptance:** reproduces tables A–D on the head it lands on; then carries M1's acceptance.
 
-### P6 — `parseInt`, `parseFloat`, `BigInt` (B7)
+### #7697 — `parseInt`, `parseFloat`, `BigInt` (B7)
 
 Slices of #7350 (built-in globals as values), not a new mechanism: each is one row in the realm's global table
 and callable through the existing built-in call. No identifier is special-cased in from-ast.
