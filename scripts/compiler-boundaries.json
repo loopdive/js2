@@ -17732,7 +17732,27 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/ir/program/dynamic-array-like.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-index-of.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-index-loop.ts",
       "state": "clean",
       "layer": "ir-program"
     },

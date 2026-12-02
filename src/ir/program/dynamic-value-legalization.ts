@@ -164,13 +164,13 @@ export function legalizeDynamicValues(
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
-  const objectStatics = { ...builders, stringOf, toNumber, program, definitions };
   const slots = [...(fn.slots ?? [])];
-  const argumentIndexSlot = () => {
+  const indexSlot = (name: string) => {
     const index = slots.length;
-    slots.push({ index, name: "fromCharCodeIndex", type: { kind: "f64" } });
+    slots.push({ index, name, type: { kind: "f64" } });
     return index;
   };
+  const objectStatics = { ...builders, stringOf, toNumber, program, definitions, indexSlot };
   const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
     switch (ctor.family) {
       case "error":
@@ -331,7 +331,7 @@ export function legalizeDynamicValues(
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
-        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr, argumentIndexSlot);
+        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
         if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);

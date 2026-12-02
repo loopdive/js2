@@ -178,8 +178,8 @@ export function programObjects(
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
-  // Borrowed pop boxes Boolean and Number receivers, which can escape through an inherited length accessor.
-  if (methodValues.has(BUILTIN_RUNG_NAMES.arrayPop) && realmFamilies.has("array")) {
+  // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
+  if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
   }

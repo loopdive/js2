@@ -13,6 +13,14 @@ export const CARRIER: IrType = Object.freeze({ kind: "val", val: Object.freeze({
 /** The JS Number, unboxed. */
 export const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 
+/** The constant Number `value` into `result`. */
+export const numberConst = (value: number, result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "f64", value },
+  result,
+  resultType: F64,
+});
+
 /** The native string. */
 export const STRING: IrType = Object.freeze({ kind: "string" });
 

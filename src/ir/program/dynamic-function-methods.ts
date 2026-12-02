@@ -36,7 +36,7 @@ import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -75,30 +75,24 @@ export const closureCall = (
   result,
   resultType,
 });
-const number = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result,
-  resultType: F64,
-});
 
 /** Element `index` of the argument vector `vector` (`undefined` past its end). */
 export function argumentOf(b: ObjectStaticBuilders, vector: IrValueId, index: number) {
   const [position, value] = [b.fresh(), b.fresh()];
-  return { value, instrs: [number(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
+  return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
 }
 
 /** max(0, `value`) into `result` (NaN gives 0). */
-function nonNegative(b: ObjectStaticBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
+export function nonNegative(b: ObjectStaticBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
   const [zero, positive] = [b.fresh(), b.fresh()];
   return [
-    number(0, zero),
+    numberConst(0, zero),
     { kind: "binary", op: "f64.gt", lhs: value, rhs: zero, result: positive, resultType: BOOLEAN },
     b.branch(
       positive,
       // `value + 0` is `value` itself for a positive value: the arm's own copy of it.
       (r) => [{ kind: "binary", op: "f64.add", lhs: value, rhs: zero, result: r, resultType: F64 }],
-      (r) => [number(0, r)],
+      (r) => [numberConst(0, r)],
       result,
       F64,
     ),
@@ -156,7 +150,7 @@ function call(b: ObjectStaticBuilders, { instr, receiver, values, vector }: Call
     const [bound, cond] = [b.fresh(), b.fresh()];
     return {
       instrs: [
-        number(passed + 1, bound),
+        numberConst(passed + 1, bound),
         { kind: "binary", op: "f64.le", lhs: count, rhs: bound, result: cond, resultType: BOOLEAN },
       ],
       cond,
@@ -192,7 +186,7 @@ function boundCall(b: ObjectStaticBuilders, record: IrValueId, { vector }: Calle
   return [
     ...target.instrs,
     ...thisArg.instrs,
-    number(2, start),
+    numberConst(2, start),
     closureCall(IR_CLOSURE_ARGUMENTS, [record, start, vector], list),
     closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [target.value, thisArg.value, list], result),
   ];
@@ -240,13 +234,13 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
   };
   const none: Arm = (r) => {
     const zero = b.fresh();
-    return [number(0, zero), ...callWith(zero, r)];
+    return [numberConst(0, zero), ...callWith(zero, r)];
   };
   const arrayLike: Arm = (r) => {
     const [count, limit, short] = Array.from({ length: 3 }, b.fresh);
     return [
       ...readArrayLikeLength(b, instr, argArray, count),
-      number(LIST_LIMIT, limit),
+      numberConst(LIST_LIMIT, limit),
       { kind: "binary", op: "f64.le", lhs: count, rhs: limit, result: short, resultType: BOOLEAN },
       b.branch(
         short,
@@ -307,7 +301,7 @@ function boundLength(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValue
   const [value, has, count, one, after, bound] = Array.from({ length: 6 }, b.fresh);
   const length = getNamed(b, receiver, "length", value);
   const remaining = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "number") return [number(0, r)];
+    if (kind !== "number") return [numberConst(0, r)];
     const [target, whole, left] = [b.fresh(), b.fresh(), b.fresh()];
     return [
       b.intrinsic(instr, "js.number.unbox", [value], target),
@@ -319,14 +313,14 @@ function boundLength(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValue
   return [
     ...length.instrs,
     closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
-    number(1, one),
+    numberConst(1, one),
     { kind: "binary", op: "f64.sub", lhs: count, rhs: one, result: after, resultType: F64 },
     ...nonNegative(b, after, bound),
     ...b.selectorCall("js.object.has-own", [receiver, length.key], 0, has),
     b.branch(
       has,
       (r) => [length.get, ...b.kindChain(instr, value, r, remaining, b.kinds.kindsOf(value), F64)],
-      (r) => [number(0, r)],
+      (r) => [numberConst(0, r)],
       result,
       F64,
     ),

@@ -11,7 +11,6 @@
  */
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
-  ARRAY_POP_METHOD,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
@@ -26,6 +25,7 @@ import {
   REALM_BRAND,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   NATIVE_STRING_PROTOTYPE_ALGORITHMS,
+  NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
@@ -298,7 +298,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   math: "pow",
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
-  arrayPop: ARRAY_POP_METHOD,
+  array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   statics: HELD_OBJECT_STATICS,
 } as const);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());

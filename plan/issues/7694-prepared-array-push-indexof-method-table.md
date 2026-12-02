@@ -112,6 +112,35 @@ Target structure, mirroring how String.prototype algorithms are already listed
   (`scripts/byte-diff-corpus.mts --corpus sample`).
 - All source-ratchet gates green with CI's base.
 
+## Implementation notes (2026-12-02)
+
+- **Table.** `NATIVE_ARRAY_PROTOTYPE_ALGORITHMS` → `BUILTIN_RUNG_NAMES.array` →
+  `ARRAY_ALGORITHMS`; `heldBuiltinRungs` maps it like the String table. The
+  wrapper reservation asks whether any name of the table is read as a value.
+- **Shared steps** (`dynamic-array-like.ts`): `arrayLikeReceiver` (ToObject,
+  nullish TypeError, unheld-wrapper abort; a String or String object answers the
+  caller's `onString`: the TypeError for pop/push via `stringMutation`, the
+  named abort for indexOf, whose answer would need the String's index
+  properties the realm lacks), `lengthOfArrayLike`, `indexKey`, `setOrThrow`,
+  `deleteOrThrow`, `setLength`. pop now uses them and keeps only its own steps.
+- **Loops.** Legalized code already loops: `String.fromCharCode` ran a
+  `while.loop` over a function slot. That loop is now `indexLoop`
+  (`dynamic-index-loop.ts`), used by fromCharCode, by push's argument vector
+  and by indexOf (with an early exit that leaves the slot at the found index).
+  The slot allocator moved from a `dynamicBuiltinCall` parameter onto the
+  legalization's builders (`indexSlot(name)`), so a rung can ask for one.
+  fromCharCode's instruction sequence and value numbering are unchanged.
+- **push through `call`/`apply`** reads the caller's argument vector: its count
+  bounds the length check, and `indexLoop` Sets each element. No abort needed.
+- **Cleanup.** `numberConst` in the leaf `dynamic-value-types.ts` replaces the
+  four private `number` helpers of the files touched here.
+- **Known gap.** push on a String *object* with arguments throws before it
+  defines the new index property; the spec defines it first and then throws on
+  `length`. Only a program that catches the error and inspects the String
+  object sees the difference.
+- **Measured.** `check:prepared-bytes` is identical to the base (all 804 rows).
+  `byte-diff-corpus --corpus sample` was not run: no test262 checkout here.
+
 ## Follow-ups (not in this PR)
 
 - `map` (1 call in acorn, needs callback invocation and array creation).

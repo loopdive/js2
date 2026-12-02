@@ -33,6 +33,8 @@ export type ObjectStaticBuilders = ChainBuilders & {
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
+  /** A fresh f64 slot of the function being legalized, named `name`: the index of a loop (`dynamic-index-loop.ts`). */
+  readonly indexSlot: (name: string) => number;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
 type Arm = (result: IrValueId) => IrInstr[];
