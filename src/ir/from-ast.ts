@@ -45,6 +45,7 @@ import {
 import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
 import * as functionObjects from "./function-object-lowering.js";
+import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./select-expression-structure.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -13781,14 +13782,7 @@ function lowerCarrierConditional(expr: ts.ConditionalExpression, cx: LowerCtx): 
         lowerDiscardedExpression(peeled.expression, armCx);
         return armCx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
       }
-      const value = lowerExpr(arm, armCx, irDynamic());
-      const type = cx.builder.typeOf(value);
-      if (type.kind === "dynamic") return value;
-      const boxed = boxConcreteToDynamic(value, type, arm, armCx);
-      if (boxed === null) {
-        demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: conditional arm has no carrier in ${cx.funcName}`);
-      }
-      return boxed;
+      return lowerExpr(arm, armCx, irDynamic());
     },
     () => irDynamic(),
   );
@@ -13843,7 +13837,20 @@ function lowerConditionalBranches(
   const elseBody = cx.builder.collectBodyInstrs(() => {
     whenFalse = lowerArm(expr.whenFalse, elseCx, ttype);
   });
-  const joined = resultType(ttype, cx.builder.typeOf(whenFalse));
+  const ftype = cx.builder.typeOf(whenFalse);
+  const joined =
+    functionObjects.onPreparedDynamicLane(cx.resolver) && joinsOnCarrier(ttype, ftype)
+      ? irDynamic()
+      : resultType(ttype, ftype);
+  if (joined.kind === "dynamic")
+    [whenTrue, whenFalse] = [
+      [thenBody, whenTrue, expr.whenTrue, thenCx] as const,
+      [elseBody, whenFalse, expr.whenFalse, elseCx] as const,
+    ].map(
+      ([body, value, arm, armCx]) =>
+        armOnCarrier(cx.builder, { body, value, box: (v, t) => boxConcreteToDynamic(v, t, arm, armCx) }) ??
+        demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: conditional arm has no carrier in ${cx.funcName}`),
+    ) as [IrValueId, IrValueId];
   joinScopeStringEncodingFacts(cx.scope, [thenCx.scope, elseCx.scope]);
   return cx.builder.emitIfElse({
     cond,
