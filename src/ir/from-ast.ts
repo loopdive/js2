@@ -8252,6 +8252,19 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   // (#7106 lever R) A host-free lane builds a static `new RegExp(…)` in-module, as it builds a literal.
   if (nativeStaticRegExpBuilt(expr, cx.resolver)) return lowerRegExpLiteral(expr, cx);
   if (!ts.isIdentifier(expr.expression)) {
+    const member = peelParensExpr(expr.expression);
+    if (
+      functionObjects.onPreparedDynamicLane(cx.resolver) &&
+      (ts.isElementAccessExpression(member) ||
+        (ts.isPropertyAccessExpression(member) && ts.isIdentifier(member.name))) &&
+      !ts.isOptionalChain(member) &&
+      member.expression.kind !== ts.SyntaxKind.SuperKeyword
+    ) {
+      const host = functionObjectLoweringHost(cx);
+      const value = host.lowerExpression(expr.expression);
+      const callee = functionObjects.concreteIntoDynamic(value, expr.expression, host);
+      return functionObjects.lowerDynamicConstruct(expr, host, callee);
+    }
     demoteToLegacy(
       "unknown-class-construction",
       `ir/from-ast: only direct constructor names supported in slice 4 (${cx.funcName})`,
