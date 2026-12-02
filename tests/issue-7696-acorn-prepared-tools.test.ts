@@ -3,8 +3,15 @@
 // compile itself is opt-in work (`pnpm run dogfood:acorn-prepared`): it takes minutes.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { generateDriver, locateFailingCheck, pinnedAcorn, scriptForm } from "./acorn-prepared-driver.mjs";
-import { BASE_INPUTS, census, corpusInputs, leadingStatements, peel, refusalFamily } from "./acorn-prepared-walls.mjs";
+import { generateDriver, locateFailingCheck, pinnedAcorn, scriptForm } from "./dogfood/acorn-prepared-driver.mjs";
+import {
+  BASE_INPUTS,
+  census,
+  corpusInputs,
+  leadingStatements,
+  peel,
+  refusalFamily,
+} from "./dogfood/acorn-prepared-walls.mjs";
 
 const acorn = await pinnedAcorn();
 
@@ -71,6 +78,18 @@ describe("acorn M1 driver (#7696)", () => {
     expect(runInNode(source)).toBe("completed");
   });
 
+  it("writes a non-finite number as an expression, not as null", () => {
+    const { source, checks } = generateDriver(acorn.oracle, [
+      { name: "huge", source: "1e400", options: { ecmaVersion: 2022 } },
+    ]);
+    expect(checks).toContainEqual({
+      input: "huge",
+      path: "ast.body[0].expression.value",
+      expected: "(1/0)",
+    });
+    expect(runInNode(source)).toBe("completed");
+  });
+
   it("fails on the broken check, by its number, and bisects to it", async () => {
     const broken = generateDriver(acorn.oracle, BASE_INPUTS, {
       breakCheck: true,
@@ -115,6 +134,17 @@ describe("acorn wall census (#7696)", () => {
       }),
     );
   });
+
+  it("names a refusal of the path and a syntax error", async () => {
+    expect(await census("var re = /a/;\nre;\n")).toMatchObject({
+      compiled: false,
+      refusal: { code: "regexp-constructor-unsupported" },
+    });
+    expect(await census("var = ;\n")).toMatchObject({
+      compiled: false,
+      refusal: { code: "frontend-syntax", errors: expect.any(Number) },
+    });
+  }, 120_000);
 
   it("reports a compiled program's abort bodies and how its run ends", async () => {
     const done = await census("function f(a) { return a + 1; }\nif (f(1) !== 2) throw 1;\n");

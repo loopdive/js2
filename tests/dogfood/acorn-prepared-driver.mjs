@@ -42,14 +42,24 @@ export async function pinnedAcorn() {
 
 const memberPath = (path, key) => (typeof key === "number" ? `${path}[${key}]` : `${path}.${key}`);
 
+/** A primitive as source text. `JSON.stringify` would print a non-finite number (`1e400`) as `null`. */
+function literal(value) {
+  if (value === undefined) return "void 0";
+  if (typeof value === "number" && !Number.isFinite(value)) return value > 0 ? "(1/0)" : "(-1/0)";
+  return JSON.stringify(value);
+}
+
 /**
- * The checks of one value, depth first in property order: every own field of every node, positions included. The
- * value rules are those of `ast-diff.mjs`: a RegExp or BigInt `value` is not compared itself, because the node's
- * `regex` and `bigint` fields carry it as strings.
+ * The checks of one value, depth first in property order: every own field the oracle's node has, positions and
+ * `undefined`-valued fields included. The value rules are those of `ast-diff.mjs`: a RegExp or BigInt `value` is not
+ * compared itself, because the node's `regex` and `bigint` fields carry it as strings.
+ *
+ * Unlike `ast-diff.mjs`, a field the compiled parser adds to a node goes unseen: seeing it needs the node's key list
+ * inside the binary (`Object.keys`), which would make the driver depend on one more mechanism than acorn does.
  */
 function* checksOf(value, path) {
   if (value === null || ["string", "number", "boolean", "undefined"].includes(typeof value)) {
-    yield { path, expected: value === undefined ? "void 0" : JSON.stringify(value) };
+    yield { path, expected: literal(value) };
   } else if (Array.isArray(value)) {
     yield { path: `${path}.length`, expected: String(value.length) };
     for (let index = 0; index < value.length; index++) yield* checksOf(value[index], memberPath(path, index));

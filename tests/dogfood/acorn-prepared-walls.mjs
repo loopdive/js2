@@ -30,6 +30,7 @@ import {
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
   requiredPreparedFailure,
+  requiredPreparedFrontendFailure,
 } from "../../src/test262/test262-prepared-entry.ts";
 import { CORPUS_DIR, sourceTypeFor } from "./acorn-corpus.mjs";
 import { generateDriver, locateFailingCheck, pinnedAcorn } from "./acorn-prepared-driver.mjs";
@@ -145,20 +146,25 @@ export function runStandalone(binary) {
   }
 }
 
+/**
+ * Why a compile failed. A located refusal of the path names itself; every other kind (a syntax or early error, a
+ * failed output, an export the presentation cannot make) is named by its kind and described by the first compile
+ * error, with the number of errors.
+ */
+function refusalOf(result) {
+  const failure = requiredPreparedFailure(result);
+  if (failure?.kind === "unsupported") return { code: failure.failure.code, detail: failure.failure.detail };
+  const frontend = requiredPreparedFrontendFailure(result);
+  const code = frontend ? `frontend-${frontend.phase}` : failure.kind;
+  return { code, detail: result.errors[0].message, errors: result.errors.length };
+}
+
 /** Compile `source` on the Prepared path and report every level it stops at. */
 export async function census(source) {
   const started = performance.now();
   const result = await compile(source, PREPARED_OPTIONS);
   const seconds = Math.round((performance.now() - started) / 100) / 10;
-  if (!result.success) {
-    const failure = requiredPreparedFailure(result);
-    const refusal = failure?.failure ?? failure ?? result.errors[0];
-    return {
-      seconds,
-      compiled: false,
-      refusal: { code: refusal.code ?? refusal.kind, detail: refusal.detail ?? refusal.message },
-    };
-  }
+  if (!result.success) return { seconds, compiled: false, refusal: refusalOf(result) };
   const abortBodies = requiredPreparedAbortBodies(result) ?? [];
   const abortSites = requiredPreparedAbortSites(result) ?? [];
   return {
@@ -201,23 +207,25 @@ async function main() {
       json: { type: "boolean", default: false },
     },
   });
+  const prefix = values.statements === undefined ? undefined : Number(values.statements);
+  if (prefix !== undefined && !(Number.isInteger(prefix) && prefix > 0))
+    throw new Error(`--statements takes a positive integer, got "${values.statements}"`);
+  if (prefix !== undefined && (values.corpus || values.break || values.locate))
+    throw new Error("--statements drops the driver, so it cannot be combined with --corpus, --break or --locate");
   const acorn = await pinnedAcorn();
   const peeled = peel(acorn.script, values.peel ? values.peel.split(",") : []);
   const inputs = [...BASE_INPUTS, ...(values.corpus ? corpusInputs() : [])];
   const driver = (limit) => generateDriver(acorn.oracle, inputs, { limit, breakCheck: values.break });
   const { checks } = driver();
-  const source =
-    values.statements === undefined
-      ? peeled.text + driver().source
-      : leadingStatements(peeled.text, Number(values.statements));
+  const source = prefix === undefined ? peeled.text + driver().source : leadingStatements(peeled.text, prefix);
   const program = {
     version: acorn.version,
     lines: source.split("\n").length,
     peels: peeled.sites,
-    checks: checks.length,
+    checks: prefix === undefined ? checks.length : 0,
   };
   const report = { program, census: await census(source) };
-  if (values.locate && values.statements === undefined && report.census.run?.completed === false) {
+  if (values.locate && report.census.run?.completed === false) {
     const completes = async (limit) => (await census(peeled.text + driver(limit).source)).run?.completed === true;
     const failing = await locateFailingCheck(completes, checks.length);
     report.failingCheck =

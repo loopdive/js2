@@ -65,7 +65,7 @@ does not import the compiler, so its tests need no compile.
 ## Acceptance criteria
 
 - [x] The generated driver for a valid and an invalid input, and for the 20 corpus files, completes when the
-      Script form is run by Node itself (`tests/dogfood/acorn-prepared.test.ts`).
+      Script form is run by Node itself (`tests/issue-7696-acorn-prepared-tools.test.ts`).
 - [x] With `breakCheck` the run throws the broken check's number, and `locateFailingCheck` finds that number.
 - [x] The peel table finds the site counts #7684 records: RegExp literal 15, `new RegExp` 5, `||` + function 2,
       `Symbol` guard 1.
@@ -82,6 +82,17 @@ Measured 2026-12-02 on `origin/main` `d93a7ae7f5`, Node 22.23.5, `pnpm run dogfo
 | `--peel regexp-literal,new-regexp,or-function,symbol-guard --statements 60` | compiled in 25.4 s, 417,581 bytes, 0 imports; 6 abort bodies; 592 abort sites; run ends `unreachable` in `kw` (module init) |
 
 The last row equals #7684's 60-statement row (same byte count, bodies, sites and stop).
+
+The test is a root test (`tests/issue-7696-acorn-prepared-tools.test.ts`), so the issue-tests job and the
+pre-push hook run it; a test under `tests/dogfood/` is picked up by neither. Its only compiles are three programs
+of one or two lines.
+
+Known limit of the checks: a field the compiled parser *adds* to a node is not seen (`ast-diff.mjs` reports it as
+`extra-field`). Seeing it needs `Object.keys` inside the binary, one more mechanism than acorn itself uses; add
+a key-count check per node when M1 runs.
+
+Bookkeeping: #7696 is listed in neither `plan/log/dependency-graph.md` nor `plan/issues/backlog/backlog.md`
+(checked 2026-12-02), so neither changes.
 
 Not done here: the whole peeled Script was not compiled (it did not finish in 1,500 s; #7695), so `--locate` and
 the corpus driver are tested against acorn in Node and on a small compile, not on a compiled acorn. The corpus
