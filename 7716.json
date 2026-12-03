@@ -1,11 +1,10 @@
 {
   "id": "7716",
-  "assignee": "",
-  "requested_by": "ttraenkler/c-lead-7710",
-  "status": "reserved",
-  "branch": "",
-  "reserved_at": "2026-12-03T02:28:57Z",
-  "updated_at": "2026-12-03T02:28:57Z",
-  "write_id": "6772-8sqzyf4c",
-  "pr_scan": "off"
+  "assignee": "ttraenkler/L7716",
+  "requested_by": "ttraenkler/L7716",
+  "status": "in-progress",
+  "branch": "claude/inspiring-gates-0vbz2g-7716",
+  "claimed_at": "2026-12-03T02:30:29Z",
+  "updated_at": "2026-12-03T02:30:29Z",
+  "write_id": "8545-nabo0838"
 }
