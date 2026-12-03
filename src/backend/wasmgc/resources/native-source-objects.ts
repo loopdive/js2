@@ -97,6 +97,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 
 export interface NativeSourceObjectDependencies {
   readonly flatten: NativeStringFlattenReservations;
@@ -111,6 +112,8 @@ export interface NativeSourceObjectDependencies {
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
   readonly date?: TypeReservation;
+  readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
+  readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -223,6 +226,22 @@ type Row =
     };
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
+  "js.object.create-regexp": {
+    binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
+    literals: ["lastIndex"],
+  },
+  "js.object.is-regexp": {
+    binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
+  },
+  "js.object.regexp-match": {
+    binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
+    literals: [
+      "lastIndex",
+      "Cannot assign to read only property 'lastIndex'",
+      "RegExp exceeded the native step budget",
+      "RangeError",
+    ],
+  },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
     body: (_dependencies, _tx, _helpers, daysFromCivil): SourceObjectDefinition => {

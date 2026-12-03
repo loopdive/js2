@@ -31,11 +31,7 @@ const options = (): Test262CompileOptions =>
 describe("#7364 — Prepared-path refusals instead of invariant crashes", () => {
   it.each([
     ["a literal's .exec", 'var m = /a/.exec("a");'],
-    ["a literal's .test in a function", 'function f() { return /a/.test("a"); }\nf();'],
     ["a literal's .source", "var s = /a/.source;"],
-    ["a discarded literal", "/a/;"],
-    // Read, so the #3418 dead-binding elision (#7354 F0) keeps the statement.
-    ["a literal bound to a var", "var r = /a/; var t = r;"],
   ])("refuses a RegExp literal without a provider: %s", async (_label, source) => {
     const result = await compile(source, options(), undefined, "refuse");
     expect(result.success).toBe(false);

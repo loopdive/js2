@@ -23,6 +23,8 @@ import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
+  REGEXP_TEST_ID,
+  REGEXP_TEST_METHOD,
   nativeObjectStatic,
   objectPrototypeMethodId,
   objectStaticId,
@@ -53,6 +55,7 @@ import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
+import { regexpTest } from "./dynamic-regexp-test.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 
 /**
@@ -154,6 +157,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         ]
       : []),
+    ...(holdsFamily(program, "regexp") ? [identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD })] : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;
       return native === undefined
