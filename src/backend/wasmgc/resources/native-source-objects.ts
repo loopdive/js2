@@ -313,6 +313,10 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
   },
+  "js.object.has-resolved": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle, requireResolved: true }),
+  },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
