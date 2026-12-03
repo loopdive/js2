@@ -53,6 +53,10 @@ const MODULE: readonly (readonly [string, string])[] = [
     'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
   ],
   [
+    "joins a literal and a fresh list of array names",
+    'var out = [1, 2].join("-") + ":" + Object.getOwnPropertyNames([1]).join();',
+  ],
+  [
     "computed misses on ordinary and null-prototype objects, with live inherited accessors",
     `var trace = "";
 function read(object, key) { return object[key]; }
@@ -202,9 +206,9 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ["loose equality with a literal", "var out = String([] == 0);"],
     [
       "an object key whose string names a member the realm did not materialise",
-      'var key = { toString: function () { return "join"; } }; var out = typeof [][key];',
+      'var key = { toString: function () { return "reverse"; } }; var out = typeof [][key];',
     ],
-    ["a method call on a literal", 'var out = [1, 2].join("-");'],
+    ["a computed read of a member the realm did not materialise", 'var k = "reverse"; var out = typeof [][k];'],
     [
       "a computed read of a member the realm did not materialise in an inherited builtin prototype",
       'var o = Object.create(Array.prototype); var k = "sort"; var out = typeof o[k];',
@@ -223,7 +227,6 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       "a computed key where a String object may be",
       'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
     ],
-    ["Object.getOwnPropertyNames of an array", "var out = Object.getOwnPropertyNames([1]).join();"],
     ["arguments", "var f = function () { return arguments[0]; }; var out = String(f(3));"],
     [
       "for-of over a literal in a function",
