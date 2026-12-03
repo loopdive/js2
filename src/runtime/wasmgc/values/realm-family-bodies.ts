@@ -69,6 +69,8 @@ export interface RealmFamilyOperands {
     readonly properties: readonly RealmFamilyProperty[];
     /** (#7609) The catalog models only the object's identity (the global object). */
     readonly identityOnly?: true;
+    /** (#7739) With `identityOnly`: the function that aborts, its name naming this object (`abortUnmodelledKey`). */
+    readonly unmodelledAbort?: FuncHandle;
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];
