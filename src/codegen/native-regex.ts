@@ -214,6 +214,7 @@ export function ensureRegexRun(ctx: CodegenContext): number {
     stackPoolGlobalIdx,
     capsDummyGlobalIdx,
     reuseFrames: regexFrameReuseEnabled(),
+    typedLocalJoins: false,
     // (#2723) Host-free targets: a linear-safe program hands the search to the linear PikeVM.
     linearSafeFuncIdx: ensureRegexLinearSafe(ctx, { ensureFrameTypes, regexI32ArrayType, emitClassMatch }),
     stepCapThrow: capThrow,
