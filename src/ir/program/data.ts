@@ -4,11 +4,30 @@ import { IR_CLASS_SHAPE_CELL } from "../core/types.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
+import { isFrozenDataNode } from "../../shared/contracts/settled-verdict.js";
 
-class FrozenMap<K, V> implements ReadonlyMap<K, V> {
+/**
+ * The one fact a frozen collection's shape cannot show: whether its members are deeply frozen prepared data. Only the
+ * two producers that establish it set it (`copyChildren` over copied members, `freezePreparedIrRuntimeValue` after its
+ * walk froze them); a `preparedIrReadonlyMap` of live members keeps it false.
+ */
+class FrozenCollection {
+  #membersFrozen = false;
+
+  static settleMembers<T extends FrozenCollection>(collection: T): T {
+    collection.#membersFrozen = true;
+    return collection;
+  }
+  static membersFrozen(collection: FrozenCollection): boolean {
+    return collection.#membersFrozen;
+  }
+}
+
+class FrozenMap<K, V> extends FrozenCollection implements ReadonlyMap<K, V> {
   readonly #map: Map<K, V>;
 
   constructor(entries: Iterable<readonly [K, V]>) {
+    super();
     this.#map = new Map(entries);
     Object.freeze(this);
   }
@@ -47,10 +66,11 @@ class FrozenMap<K, V> implements ReadonlyMap<K, V> {
   }
 }
 
-class FrozenSet<T> implements ReadonlySet<T> {
+class FrozenSet<T> extends FrozenCollection implements ReadonlySet<T> {
   readonly #set: Set<T>;
 
   constructor(values: Iterable<T>) {
+    super();
     this.#set = new Set(values);
     Object.freeze(this);
   }
@@ -86,6 +106,10 @@ class FrozenSet<T> implements ReadonlySet<T> {
   }
 }
 
+Object.freeze(FrozenCollection.prototype);
+
+Object.freeze(FrozenCollection);
+
 Object.freeze(FrozenMap.prototype);
 
 Object.freeze(FrozenMap);
@@ -99,16 +123,22 @@ export function preparedIrReadonlyMap<K, V>(entries: Iterable<readonly [K, V]>):
 }
 
 /**
- * The keys and values of a genuine frozen collection (private brand and exact prototype), or undefined for anything
- * else. Its private storage never changes after construction; a borrowed prototype proves nothing.
+ * Which genuine frozen collection `value` is (private brand and exact prototype), or undefined for anything else. Its
+ * private storage never changes after construction; a borrowed prototype proves nothing. Brand + exact prototype
+ * suffice: the constructor freezes `this` before anyone holds it, so no own key can exist.
  */
-export function preparedIrFrozenCollectionMembers(value: object): readonly unknown[] | undefined {
+function genuineFrozenCollection(value: object): "map" | "set" | undefined {
   const prototype = Object.getPrototypeOf(value);
-  const map = FrozenMap.branded(value) && prototype === FrozenMap.prototype;
-  const set = FrozenSet.branded(value) && prototype === FrozenSet.prototype;
-  // Brand + exact prototype suffice: the constructor freezes `this` before anyone holds it, so no own key can exist.
-  if (!map && !set) return undefined;
-  return map ? [...(value as ReadonlyMap<unknown, unknown>)].flat() : [...(value as ReadonlySet<unknown>)];
+  if (FrozenMap.branded(value) && prototype === FrozenMap.prototype) return "map";
+  if (FrozenSet.branded(value) && prototype === FrozenSet.prototype) return "set";
+  return undefined;
+}
+
+/** The keys and values of a genuine frozen collection, or undefined for anything else. */
+export function preparedIrFrozenCollectionMembers(value: object): readonly unknown[] | undefined {
+  const kind = genuineFrozenCollection(value);
+  if (kind === undefined) return undefined;
+  return kind === "map" ? [...(value as ReadonlyMap<unknown, unknown>)].flat() : [...(value as ReadonlySet<unknown>)];
 }
 
 /** Exact data comparison for replay/projection evidence, including recursive layouts and collection entries. */
@@ -196,20 +226,18 @@ function isRecursiveIrClassShape(value: object): boolean {
 const setRecordPrototype = Object.setPrototypeOf;
 
 /**
- * Whether `value` is deeply frozen prepared data: a frozen array or plain record, or a genuine frozen collection. Its
- * producer froze it bottom-up (this module's copies and `freezePreparedIrRuntimeValue` freeze every child before its
- * parent), so the frozen root stands for the whole tree and is passed on by reference, never copied or walked again
- * (#7704: no table of such roots). With the self-checks on (#7380) no root is taken on trust: every reader copies or
- * walks, so compiler data altered under a frozen wrapper is still caught.
+ * Whether `value` is deeply frozen prepared data, read from the value itself (#7704: no table): a frozen array or plain
+ * record, or a genuine frozen collection whose members were settled. Every producer of prepared data must freeze
+ * bottom-up, children before their parent; on that constraint the root stands for its tree and is passed on by
+ * reference, never copied or walked again. So with the self-checks off a nested function, accessor or cycle under such
+ * a root is not refused and `preparedIrDataMismatch(x, x)` does not walk: the trust #7380 grants the compiler's own
+ * data. With the self-checks on no root is trusted: every reader copies or walks, which re-proves the constraint.
  */
 export function isDeeplyFrozenPreparedIrValue(value: object): boolean {
-  if (preparedValidationEnabled() || !Object.isFrozen(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return (
-    prototype === null ||
-    prototype === (Array.isArray(value) ? Array.prototype : Object.prototype) ||
-    preparedIrFrozenCollectionMembers(value) !== undefined
-  );
+  if (preparedValidationEnabled()) return false;
+  return genuineFrozenCollection(value)
+    ? FrozenCollection.membersFrozen(value as FrozenCollection)
+    : isFrozenDataNode(value);
 }
 
 function immutableCopy(value: unknown, ancestors: Set<object>, activeCopies: Map<object, unknown>): unknown {
@@ -228,9 +256,10 @@ function immutableCopy(value: unknown, ancestors: Set<object>, activeCopies: Map
 
 function copyChildren(value: object, ancestors: Set<object>, activeCopies: Map<object, unknown>): object {
   const copyItem = (item: unknown) => immutableCopy(item, ancestors, activeCopies);
+  const { settleMembers } = FrozenCollection;
   if (FrozenMap.branded(value) || value instanceof Map)
-    return preparedIrReadonlyMap([...value].map(([key, item]) => [copyItem(key), copyItem(item)] as const));
-  if (FrozenSet.branded(value) || value instanceof Set) return new FrozenSet([...value].map(copyItem));
+    return settleMembers(new FrozenMap([...value].map(([key, item]) => [copyItem(key), copyItem(item)] as const)));
+  if (FrozenSet.branded(value) || value instanceof Set) return settleMembers(new FrozenSet([...value].map(copyItem)));
   if (Array.isArray(value)) return Object.freeze(value.map(copyItem));
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) {
@@ -336,6 +365,9 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
     visited.add(item);
   };
   freeze(value);
+  // Only after the whole walk: a refusal part-way, or a cycle back to an ancestor, leaves members still unfrozen.
+  for (const item of visited)
+    if (FrozenMap.branded(item) || FrozenSet.branded(item)) FrozenCollection.settleMembers(item);
   return value;
 }
 

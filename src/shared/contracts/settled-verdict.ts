@@ -4,15 +4,30 @@
 // every use: a check that is a pure function of input which can no longer change keeps its verdict.
 //
 // A leaf of its own, as `dynamic-operator-helpers.ts` is: the IR's requirement checks and the WasmGC backend's reservation
-// checks both settle through it, and the backend may not import an IR module for that. The one IR fact it needs —
-// which objects are genuine frozen collections, and which are already known to be deeply frozen — are the caller's
-// (`preparedIrFrozenCollectionMembers`, `isDeeplyFrozenPreparedIrValue`, IR program data), bound once per side with
-// `preparedIrSettledVerdicts`.
+// checks both settle through it, and the backend may not import an IR module for that. The two IR facts it needs —
+// which objects are genuine frozen collections, and which roots the IR's producers froze bottom-up as prepared data —
+// are the caller's (`preparedIrFrozenCollectionMembers`, `isDeeplyFrozenPreparedIrValue`, IR program data), bound once
+// per side with `preparedIrSettledVerdicts`. The node shape both sides read is `isFrozenDataNode`, here.
 
 /** The keys and values of a genuine frozen collection, or undefined for any other object. */
 export type FrozenCollectionMembers = (value: object) => readonly unknown[] | undefined;
-/** Whether the IR already knows `value` to be deeply frozen prepared data (a permanent fact). */
+/**
+ * Whether `value` is the root of deeply frozen prepared data by its producer's construction (frozen bottom-up), so its
+ * members need no walk. Freezing cannot be undone, so a true answer holds for the value's lifetime.
+ */
 export type DeeplyFrozen = (value: object) => boolean;
+
+/**
+ * Whether no own field of `value` can change and a field it lacks resolves only through `Object.prototype` /
+ * `Array.prototype` (or nothing): a frozen plain record or array. Its members are the caller's to check.
+ */
+export function isFrozenDataNode(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value);
+  return (
+    Object.isFrozen(value) &&
+    (prototype === null || prototype === (Array.isArray(value) ? Array.prototype : Object.prototype))
+  );
+}
 
 /**
  * The own properties (key, value, getter, setter) of `Object.prototype` and `Array.prototype`, the two shared
@@ -110,12 +125,7 @@ export function preparedIrSettledVerdicts(
       visited.add(item);
       const members = collectionMembers(item);
       if (members) return members.every(immutable);
-      const prototype = Object.getPrototypeOf(item);
-      if (
-        !Object.isFrozen(item) ||
-        (prototype !== (Array.isArray(item) ? Array.prototype : Object.prototype) && prototype !== null)
-      )
-        return false;
+      if (!isFrozenDataNode(item)) return false;
       return Reflect.ownKeys(item).every((key) => {
         const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
         return "value" in descriptor && immutable(descriptor.value);

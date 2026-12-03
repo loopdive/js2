@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7704 — deeply frozen prepared data is read from the value, not from a table of every frozen object. With the
+// self-checks off a frozen data root is trusted and passed by reference; a frozen collection is trusted only when its
+// members were settled by a producer. With them on, nothing is trusted.
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  freezePreparedIrRuntimeValue,
+  freezePreparedIrValue,
+  isDeeplyFrozenPreparedIrValue,
+  preparedIrDataMismatch,
+  preparedIrReadonlyMap,
+} from "../src/ir/program/data.js";
+import { isImmutablePreparedIrValue } from "../src/ir/program/settled-verdict.js";
+import { preparedValidationEnabled, setPreparedValidation } from "../src/shared/contracts/prepared-validation.js";
+
+const validationAtStart = preparedValidationEnabled();
+afterEach(() => setPreparedValidation(validationAtStart));
+
+describe("#7704 deeply frozen prepared data, self-checks off", () => {
+  it("returns a copy it produced by identity on a second call", () => {
+    setPreparedValidation(false);
+    const copy = freezePreparedIrValue({ rows: [{ name: "a" }], keys: new Map([["k", { v: 1 }]]) });
+    expect(isDeeplyFrozenPreparedIrValue(copy as object)).toBe(true);
+    expect(freezePreparedIrValue(copy)).toBe(copy);
+    const keys = (copy as { keys: ReadonlyMap<string, unknown> }).keys;
+    expect(isDeeplyFrozenPreparedIrValue(keys)).toBe(true);
+    expect(freezePreparedIrValue(keys)).toBe(keys);
+  });
+
+  it("does not trust a frozen map built over a live member, and copies it", () => {
+    setPreparedValidation(false);
+    const live = { value: 1 };
+    const map = preparedIrReadonlyMap([["k", live]]);
+    expect(Object.isFrozen(map)).toBe(true);
+    expect(isDeeplyFrozenPreparedIrValue(map)).toBe(false);
+    expect(isImmutablePreparedIrValue(map)).toBe(false);
+    const copy = freezePreparedIrValue(map) as ReadonlyMap<string, { value: number }>;
+    expect(copy).not.toBe(map);
+    expect(copy.get("k")).not.toBe(live);
+    expect(Object.isFrozen(copy.get("k"))).toBe(true);
+    live.value = 2;
+    expect(copy.get("k")!.value).toBe(1);
+  });
+
+  it("copies a frozen array of an unfrozen record deeply under an unfrozen root", () => {
+    setPreparedValidation(false);
+    const record = { value: 1 };
+    const rows = Object.freeze([record]);
+    const copy = freezePreparedIrValue({ rows }) as { rows: readonly { value: number }[] };
+    // The frozen array is trusted as its producer's promise; this one broke it, so its record is shared.
+    expect(copy.rows).toBe(rows);
+    const unfrozenRows = [record];
+    const deep = freezePreparedIrValue({ rows: unfrozenRows }) as { rows: readonly { value: number }[] };
+    expect(deep.rows).not.toBe(unfrozenRows);
+    expect(deep.rows[0]).not.toBe(record);
+    expect(Object.isFrozen(deep.rows[0])).toBe(true);
+  });
+
+  it("freezes the children of an already-frozen top object and settles its collections", () => {
+    setPreparedValidation(false);
+    const child = { value: 1 };
+    const members = preparedIrReadonlyMap([["k", { nested: [1] }]]);
+    const top = Object.freeze({ child, members });
+    expect(freezePreparedIrRuntimeValue(top)).toBe(top);
+    expect(Object.isFrozen(child)).toBe(true);
+    expect(Object.isFrozen(members.get("k"))).toBe(true);
+    expect(isDeeplyFrozenPreparedIrValue(members)).toBe(true);
+  });
+});
+
+describe("#7704 deeply frozen prepared data, self-checks on", () => {
+  it("trusts no root and still returns an equal value", () => {
+    setPreparedValidation(true);
+    const copy = freezePreparedIrValue({ rows: [{ name: "a" }] });
+    expect(isDeeplyFrozenPreparedIrValue(copy as object)).toBe(false);
+    const again = freezePreparedIrValue(copy);
+    expect(again).not.toBe(copy);
+    expect(preparedIrDataMismatch(again, copy)).toBeUndefined();
+  });
+});
