@@ -42,8 +42,8 @@ import { moduleDeclares } from "./select-planned-closure-operands.js";
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
  * file to be the program's only startup source: a read in another script or module that runs first would otherwise
  * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own
- * globals, so a script that runs first would read the carrier's null. (#7715) A leaf module's private `var` meets
- * both in a program of several sources (`ownsStartup`). A dynamic-code source breaks neither rule. A called eval
+ * globals, so a script that runs first would read the carrier's null. (#7715, #7685) A dependency-free module's
+ * private bindings and Prepared's internal exports meet both rules (`ownsStartup`). A called eval
  * source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
  * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
  * see only the declaring file), so neither stores a hoisted `undefined`, owns a binding asked about here or writes
@@ -58,10 +58,15 @@ export function irOwnedScriptVarHome(
   startupSources: readonly ts.SourceFile[],
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
+  entrySource?: ts.SourceFile,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
   const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
-  // (#7715) A leaf module's private `var` is as unseen as a sole source's: only the module's own code spells it, and
-  // its initializer runs before any importer can call back into it.
+  const internalSources =
+    storesDynamic && entrySource && startupSources.length > 1 && entryExportsOnlyLocalBindings(checker, entrySource)
+      ? new Set(startupSources.filter((source) => source !== entrySource))
+      : undefined;
+  // (#7715) A leaf's initializer runs before any importer can call back into it. Internal importers read the same
+  // source-owned slot, including for exported bindings. A public forwarding boundary still uses the existing ABI.
   const ownsStartup = (declaration: NamedVariableDeclaration): boolean => {
     const source = declaration.getSourceFile();
     const binding = checker.getSymbolAtLocation(declaration.name);
@@ -69,7 +74,7 @@ export function irOwnedScriptVarHome(
       source === soleSource ||
       (isLeafModule(source, resolvedDependencies) &&
         binding !== undefined &&
-        !sourceModuleExportsSymbol(source, binding, checker))
+        (internalSources?.has(source) || !sourceModuleExportsSymbol(source, binding, checker)))
     );
   };
   return (declaration) => {
@@ -110,6 +115,21 @@ export function irOwnedScriptVarHome(
     // (#7372) A `var` nested in top-level code has the same global; its reads never follow a proven initializer.
     return storesDynamic && !annotated ? "dynamic" : undefined;
   };
+}
+
+/** Exclude forwarding until the public ABI can join imports and re-exports to their source-owned homes (#7685 b). */
+function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.SourceFile): boolean {
+  const module = checker.getSymbolAtLocation(entry);
+  if (!module) return false;
+  try {
+    return checker.getExportsOfModule(module).every((exported) => {
+      const target = (exported.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(exported) : exported;
+      const declarations = target.declarations ?? [];
+      return declarations.length > 0 && declarations.every((declaration) => declaration.getSourceFile() === entry);
+    });
+  } catch {
+    return false;
+  }
 }
 
 /** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
