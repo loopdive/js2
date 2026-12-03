@@ -37,6 +37,7 @@ import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import { countedLoop, type LoopConstants } from "./slot-instrs.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -65,6 +66,24 @@ const LIST_LIMIT = 10_000;
 export function argumentOf(b: ObjectStaticBuilders, vector: IrValueId, index: number) {
   const [position, value] = [b.fresh(), b.fresh()];
   return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
+}
+
+/** The number of elements of the argument vector `vector`, into `result`. */
+export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
+  closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
+
+/** {@link countedLoop} over the built-in caller's argument `vector` of `count` elements: `body` gets each element. */
+export function forEachArgument(
+  b: ObjectStaticBuilders,
+  vector: IrValueId,
+  count: IrValueId,
+  slot: number,
+  body: (argument: IrValueId, index: IrValueId, constants: LoopConstants) => IrInstr[],
+): IrInstr[] {
+  return countedLoop(b, count, slot, (index, constants) => {
+    const argument = b.fresh();
+    return [closureCall(IR_CLOSURE_ARGUMENT, [vector, index], argument), ...body(argument, index, constants)];
+  });
 }
 
 /** `then` where the call's `this` is callable, else a TypeError, into `result` (IsCallable(func), `apply`'s and `bind`'s step 2). */

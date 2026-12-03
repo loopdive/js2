@@ -162,7 +162,7 @@ import {
   matchArrayPrototypeBorrowCall,
 } from "./array-prototype-borrow-call.js";
 import { REGEXP_CARRIER_METHODS } from "./regexp-runtime-contract.js";
-import { nativeStaticRegExpBuilt, regExpLiteralBuilt, type RegExpBuildCapability } from "./regexp-literal-admission.js";
+import { nativeStaticRegExpBuilt, planRegExpLiteral, type RegExpBuildCapability } from "./regexp-literal-admission.js";
 import {
   matchRegExpCarrierCall,
   type RegExpCarrierCall,
@@ -494,7 +494,7 @@ import {
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
-import { bindEntryThis, lowerThis } from "./this-binding.js";
+import { bindEntryThis, lowerThis, type TopLevelThisPlan } from "./this-binding.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -808,8 +808,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
     readonly get: IrFuncRef;
     readonly has: IrFuncRef;
   } | null;
-  /** (#7609) The `this` expression reads the realm's global object (`this-binding.ts`). */
-  globalObjectThis?(expr: ts.Expression): boolean;
+  /** (#7609) The source's top-level `this` binding. */
+  topLevelThis?: TopLevelThisPlan;
   /**
    * (#7377) The script-var model of a module-init unit (`ScriptVarModel`): which `var` lists declare script vars
    * the unit writes in place. Every resolver that lowers a module-init unit names its pipeline's model; without
@@ -1095,7 +1095,7 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   /** (#7354 F1b) Closures are function values with properties (`function-object-lowering.ts`). */
   createsFunctionObjects?(): boolean;
-  holdsMathObject?(): boolean;
+  heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   isPristineBuiltinGlobal?(identifier: ts.Identifier): boolean; // (#7354 O1) `builtin-global-binding.ts`
   foldsBuiltinMember?(identifier: ts.Identifier): boolean; // (#7350) `builtin-global-binding.ts`, `X.k` folds
   /** (#7354 C2) A function expression's code strictness, and the strictness it binds its own `this` with, if any. */
@@ -5356,16 +5356,16 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     if (hostDateSnapshot !== undefined) return hostDateSnapshot;
     return lowerNewExpression(expr, cx);
   }
-  // Slice 10 (#1169i): `/pattern/flags` lowers to `extern.regex`, built by the host constructor or the in-module
-  // engine. (#7364) The selector refuses a literal neither builds; a producer without one meets that rule here.
+  // (#7364) Lowering uses the same literal plan as selection.
   if (expr.kind === ts.SyntaxKind.RegularExpressionLiteral) {
-    if (!regExpLiteralBuilt(expr, cx.resolver))
+    const plan = planRegExpLiteral(expr, cx.resolver);
+    if (plan === undefined)
       refuseUnselected(
         cx.unselected,
         "regexp-constructor-unsupported",
         `ir/from-ast: RegExp literal has no provider (${cx.funcName})`,
       );
-    return lowerRegExpLiteral(expr, cx);
+    return lowerRegExpLiteral(expr, cx, plan === "ordinary" ? irDynamic() : undefined);
   }
   // (#7106, #7471) `delete <expr>`: a declared binding or a non-reference
   // answers a constant (`lowerReferencelessDelete`); a member of a dynamic
@@ -5731,11 +5731,11 @@ function regExpPairOf(expr: ts.Expression, cx: LowerCtx): { pattern: string; fla
  * produce `RegExp("...", null)` at runtime, which JS rejects as
  * `TypeError: Invalid flags 'null'`.
  */
-function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx): IrValueId {
+function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, type?: IrType): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
-    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx));
+    return withNodeSourceSite(cx, expr, () => lowerRegExpLiteral(expr, cx, type));
   const { pattern, flags } = regExpPairOf(expr, cx)!;
-  return cx.builder.emitRegExpLiteral(pattern, flags);
+  return cx.builder.emitRegExpLiteral(pattern, flags, type);
 }
 
 /**
@@ -14702,7 +14702,8 @@ function addsAsCarrier(operand: ts.Expression, cx: LowerCtx): boolean {
 }
 
 function addsAsObject(operand: ts.Expression, cx: LowerCtx): boolean {
-  return isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
+  const realmRegExp = planRegExpLiteral(peelParensExpr(operand), cx.resolver) === "ordinary"; // (#7689) an object
+  return realmRegExp || isPreparedObjectLiteral(operand, cx) || primitiveWrapperConstruction(operand, cx) !== undefined;
 }
 
 /**

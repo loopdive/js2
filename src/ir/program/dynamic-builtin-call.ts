@@ -8,12 +8,13 @@
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
 import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
   CALL_ARGUMENTS,
+  argumentCount,
   argumentOf,
   functionMethodRungs,
   type CallerCall,
@@ -89,7 +90,7 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
 function fromCharCode(b: FunctionMethodBuilders, instr: Call, vector: IrValueId, result: IrValueId): IrInstr[] {
   const [count, buffer, zero] = [b.fresh(), b.fresh(), b.fresh()];
   return [
-    closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
+    argumentCount(vector, count),
     realmCall("js.object.string-buffer", [count], buffer),
     numberConst(0, zero),
     ...indexLoop(b, "fromCharCode index", zero, count, (index) => {

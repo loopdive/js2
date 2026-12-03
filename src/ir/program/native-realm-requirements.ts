@@ -3,10 +3,10 @@ import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   DATE_ID,
   DATE_PROTOTYPE_ID,
+  REGEXP_ID,
+  REGEXP_PROTOTYPE_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
-  MATH_ID,
-  MATH_POW_ID,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -24,11 +24,13 @@ import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   OBJECT_PROTOTYPE_ID,
+  REALM_OBJECT_ROWS,
   objectPrototypeMethodId,
   objectStaticId,
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
+import { REGEXP_MATCH_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
@@ -159,12 +161,14 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
   PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
     uses.some((use) => ids.includes(intrinsicOf(use) ?? "") || names.includes(use.constantKey ?? "")) ? ids : [],
   );
+/** The contracts that can raise a RangeError: its creation, and (#7715) a match past the VM's step budget. */
+const RANGE_ERROR_FEATURES: ReadonlySet<string> = new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]);
 /**
  * (#7350 B3e) Whether the program raises a RangeError (`js.object.create-range-error`): only then does the realm
  * reserve its constructor and, where the Error family is held, pin %RangeError%.
  */
 export const raisesRangeError = (uses: readonly Use[]): boolean =>
-  uses.some((use) => use.feature === "js.object.create-range-error");
+  uses.some((use) => RANGE_ERROR_FEATURES.has(use.feature));
 /** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
 const CHAIN_FEATURES: ReadonlySet<string> = new Set(["js.object.get", "js.object.set", "js.object.has"]);
@@ -221,9 +225,15 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
+/** The contracts that create an array: ArrayCreate, a list of own names and (#7715) a RegExp match result. */
+const ARRAY_CREATING: ReadonlySet<string> = new Set([
+  "js.object.create-array",
+  "js.object.own-names",
+  "js.object.regexp-exec",
+]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
-  creates: (use) => use.feature === "js.object.create-array" || use.feature === "js.object.own-names",
+  creates: (use) => ARRAY_CREATING.has(use.feature),
   always: [],
 };
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
@@ -305,7 +315,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
-    contracts: new Set(["js.object.create-array", "js.object.own-names"]),
+    contracts: ARRAY_CREATING,
     base: ["%Array%", IS_ARRAY_ID],
     pinned: pinnedMembers([ARRAY_PROTOTYPE]),
     throws: ["%RangeError%"],
@@ -322,10 +332,22 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
   {
-    members: [MATH_ID, MATH_POW_ID],
-    contracts: new Set(),
-    base: [MATH_ID, MATH_POW_ID],
+    members: familyIntrinsics(["RegExp"]),
+    contracts: new Set(["js.object.create-regexp", "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
+    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
+    pinned: pinnedMembers([
+      {
+        name: "RegExp",
+        creates: (use) => use.feature === "js.object.create-regexp",
+        always: ["exec"],
+      },
+    ]),
   },
+  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone.
+  ...REALM_OBJECT_ROWS.map(({ name }): HeldFamily => {
+    const members = familyIntrinsics([name]);
+    return { members, contracts: new Set(), base: members };
+  }),
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {

@@ -23,10 +23,15 @@ import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
+  REGEXP_EXEC_ID,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_ID,
+  REGEXP_TEST_METHOD,
   nativeObjectStatic,
   objectPrototypeMethodId,
   objectStaticId,
   realmMethodId,
+  REALM_OBJECT_ROWS,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
 import {
@@ -46,15 +51,17 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { consoleWrite } from "./dynamic-console.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 
@@ -71,6 +78,14 @@ export interface BuiltinRung {
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+/**
+ * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow` and (#7709) the console's
+ * output methods. A method without one has no rung: a call of it is the run-time abort.
+ */
+const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
+  [realmMethodId("Math", "pow"), mathPow],
+  ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
+]);
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
@@ -138,9 +153,13 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         ]
       : []),
-    ...(holdsFamily(program, "math")
-      ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
-      : []),
+    ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
+      object.methods.flatMap((name) => {
+        const id = realmMethodId(object.name, name);
+        const algorithm = REALM_OBJECT_ALGORITHMS.get(id);
+        return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
+      }),
+    ),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
         ({ ids, test }): BuiltinRung => ({
@@ -157,6 +176,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ...BUILTIN_RUNG_NAMES.array.map((name) =>
             identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
           ),
+        ]
+      : []),
+    ...(holdsFamily(program, "regexp")
+      ? [
+          identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
+          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
