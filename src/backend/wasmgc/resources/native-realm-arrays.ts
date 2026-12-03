@@ -130,7 +130,11 @@ export function nativeRealmOwnPropertyNamesDefinition(
 ): ReturnType<typeof buildOwnPropertyNamesDefinition> {
   if (!arrays?.indexKey) throw new Error("native realm arrays: own property names requires the index formatter");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  const hasUnheldNames = (id: string, held: readonly { readonly key: string }[], callable: boolean): boolean => {
+  const hasUnheldNames = (
+    id: string,
+    held: readonly { readonly key: string | number }[],
+    callable: boolean,
+  ): boolean => {
     const catalog = NATIVE_REALM_CATALOG.intrinsics.find(
       (row) =>
         row.id === id || (NATIVE_REALM_CATALOG.bootstrap.includes(row.id) && row.callable?.implementation === id),

@@ -43,7 +43,7 @@ export type NativeBuiltinPropertyValue =
   | { readonly kind: "accessor"; readonly get: string; readonly set: string };
 /** (#7354 G1) A non-enumerable property the kernel seeds on an entry's bag or on a realm object. */
 export interface NativeBuiltinProperty {
-  readonly key: string;
+  readonly key: string | number;
   readonly value: NativeBuiltinPropertyValue;
   readonly writable: boolean;
   readonly configurable: boolean;

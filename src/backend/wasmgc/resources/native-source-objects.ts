@@ -105,6 +105,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import { reserveJsonParser, fillJsonParser, INVALID_JSON } from "./native-json-parse.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
@@ -178,6 +179,7 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: Helpers,
   daysFromCivil?: FuncHandle,
+  jsonParse?: FuncHandle,
 ) => SourceObjectDefinition;
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
@@ -320,6 +322,18 @@ const ROWS = {
         nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
         flatten.flatten.handle,
       ),
+  },
+  "js.object.json-parse": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    formatsIndexKeys: true,
+    literals: [INVALID_JSON],
+    body: (_d, _tx, _helpers, _date, parser) => {
+      if (parser === undefined) throw new Error("JSON.parse: missing native parser");
+      return {
+        locals: [],
+        body: [{ op: "local.get", index: 0 }, { op: "call", funcIdx: parser }, { op: "extern.convert_any" }],
+      };
+    },
   },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
@@ -626,6 +640,7 @@ export interface NativeSourceObjectReservations {
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly daysFromCivil?: FunctionReservation;
+  readonly json?: ReturnType<typeof reserveJsonParser>;
   /** The record helpers, when a served adapter reads descriptors. */
   readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
   readonly dependencies: NativeSourceObjectDependencies;
@@ -681,6 +696,7 @@ export function reserveNativeSourceObjectResources(
     tx,
     helpers,
     daysFromCivil,
+    json: features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -688,15 +704,20 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
+export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
+  const { json } = requireOwner(tx, pack);
+  return json ? [json.cursor] : [];
+}
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
 export function nativeSourceObjectReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
-  const { helpers, daysFromCivil } = requireOwner(tx, pack);
+  const { helpers, daysFromCivil, json } = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
     ...(daysFromCivil ? [daysFromCivil] : []),
+    ...(json ? Object.values(json.f) : []),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ];
 }
@@ -719,10 +740,15 @@ export function fillNativeSourceObjectResources(
       buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
     );
   }
+  if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
   if (owner.daysFromCivil) tx.fillFunction(owner.daysFromCivil, buildDateDaysFromCivil());
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle));
+    if (adapter)
+      tx.fillFunction(
+        token,
+        adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle, owner.json?.f.text.handle),
+      );
   }
   owner.filled = true;
 }
@@ -734,10 +760,12 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
+  if (owner.json) tx.physicalIndex(owner.json.cursor);
   const { helpers } = owner;
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
+    ...(owner.json ? Object.values(owner.json.f) : []),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);

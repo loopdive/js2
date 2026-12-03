@@ -161,6 +161,7 @@ import {
   reserveNativeSourceObjectResources,
   fillNativeSourceObjectResources,
   nativeSourceObjectReservationInventory,
+  nativeSourceObjectTypes,
   requireCompletedNativeSourceObjects,
   nativeSourceObjectsFormatIndexKeys,
   type NativeSourceObjectFeature,
@@ -657,6 +658,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeObjectLayoutReservationInventory(tx, k.layouts, k.layoutPlan),
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
+    ...nativeSourceObjectTypes(tx, k.sourceObjects),
     ...(k.date ? [k.date] : []),
   ];
   const globals: GlobalReservation[] = [

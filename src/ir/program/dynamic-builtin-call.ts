@@ -7,7 +7,11 @@
  * algorithms a method call writes at its site); any other built-in is the run-time abort, as it was before the caller
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
-import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import {
+  realmMethodId,
+  STRING_FROM_CHAR_CODE,
+  STRING_FROM_CHAR_CODE_ID,
+} from "../../runtime/contracts/native-realm-catalog.js";
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
@@ -31,6 +35,10 @@ const BUILTIN_ARGUMENTS = 3;
 const valueRungs = (program: LegalizationProgram): BuiltinRung[] =>
   heldBuiltinRungs(program).filter((rung) => heldAsValue(program, rung));
 
+const JSON_PARSE_ID = realmMethodId("JSON", "parse");
+const holdsJsonParse = (p: LegalizationProgram): boolean =>
+  p.objects.realmFamilies.has("json") && p.objects.methodValues.has("parse");
+
 const holdsFromCharCode = (program: LegalizationProgram): boolean =>
   program.objects.realmFamilies.has("wrapper") && program.objects.methodValues.has(STRING_FROM_CHAR_CODE);
 
@@ -43,6 +51,7 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
   ...[...functionMethodRungs(program).filter((rung) => heldAsValue(program, rung)), ...valueRungs(program)].flatMap(
     (rung) => rung.ids,
   ),
+  ...(holdsJsonParse(program) ? [JSON_PARSE_ID] : []),
   ...(holdsFromCharCode(program) ? [STRING_FROM_CHAR_CODE_ID] : []),
 ];
 
@@ -61,6 +70,29 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
     argumentVector: vector,
   };
   const tests = [...functionMethodRungs(b.program), ...valueRungs(b.program)].map((rung) => () => rung.test(b, call));
+  if (holdsJsonParse(b.program)) {
+    tests.unshift(() =>
+      identityTest(b, instr, JSON_PARSE_ID, callee, (result) => {
+        const [text, boxedText, parsed] = [b.fresh(), b.fresh(), b.fresh()];
+        return [
+          ...b.stringOf(instr, args[0]!, text),
+          carried(text, boxedText),
+          realmCall("js.object.json-parse", [boxedText], parsed),
+          ...b.kindChain(
+            instr,
+            args[1]!,
+            result,
+            (kind, r) =>
+              kind === "function"
+                ? b.abort(instr, "JSON.parse with callable reviver requires InternalizeJSONProperty", r)
+                : [carried(parsed, r)],
+            b.kinds.kindsOf(args[1]!),
+            CARRIER,
+          ),
+        ];
+      }),
+    );
+  }
   const fixed = (r: IrValueId): IrInstr[] => [
     ...(tests.length === 0 ? [] : reads.flatMap((read) => read.instrs)),
     ...builtinMethodChain(

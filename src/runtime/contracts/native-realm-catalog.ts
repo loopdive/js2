@@ -7,7 +7,7 @@ import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/co
  */
 export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
-  | { readonly kind: "symbol"; readonly value: "Symbol.hasInstance" };
+  | { readonly kind: "symbol"; readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" };
 export type NativeRealmPropertyValue =
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "string"; readonly value: string }
@@ -274,6 +274,16 @@ const functionMethods: readonly Method[] = [
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 
+export const JSON_ID = "%JSON%";
+// The namespace owns real callable identities. Their codec algorithms are resolved separately.
+const jsonMethods: readonly Method[] = [
+  ["parse", 2, ["ToString", "ParseJSON", "InternalizeJSONProperty"]],
+  ["stringify", 3, ["SerializeJSONProperty"]],
+  ["rawJSON", 1, ["ToString", "ParseJSON"]],
+  ["isRawJSON", 1, []],
+];
+export const JSON_METHOD_IDS = jsonMethods.map(([name]) => realmMethodId("JSON", name));
+
 export const MATH_ID = "%Math%";
 export const MATH_POW_ID = realmMethodId("Math", "pow");
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
@@ -311,7 +321,7 @@ export const GLOBAL_OBJECT_ID = "%GlobalObject%";
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
   heldWith: GLOBAL_OBJECT_ID,
-  identityOnly: [],
+  identityOnly: ["JSON"],
   aliases: [GLOBAL_OBJECT_ID],
   prototype: objectPrototype,
   extensible: true,
@@ -319,7 +329,7 @@ const globalObjectRow: NativeRealmIntrinsic = {
   constructible: false,
   normativeOptional: false,
   legacy: false,
-  properties: [],
+  properties: [reference("JSON", JSON_ID)],
 };
 /**
  * (#7354 G1) §20.5.1-20.5.3, §20.5.6: a constructor (length 1, own `prototype` read only; a NativeError's
@@ -569,6 +579,8 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   MATH_POW_ID,
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
+  JSON_ID,
+  ...JSON_METHOD_IDS,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -902,6 +914,25 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     globalObjectRow,
     ...arrayRows(),
     ...dateRows(),
+    {
+      id: JSON_ID,
+      heldWith: JSON_ID,
+      aliases: [JSON_ID, "JSON"],
+      prototype: objectPrototype,
+      extensible: true,
+      immutablePrototype: false,
+      constructible: false,
+      normativeOptional: false,
+      legacy: false,
+      properties: [
+        ...methodProperties("JSON", jsonMethods),
+        {
+          ...data("", { kind: "string", value: "JSON" }, false),
+          key: { kind: "symbol", value: "Symbol.toStringTag" },
+        },
+      ],
+    },
+    ...members("JSON", jsonMethods).map((row) => ({ ...row, heldWith: JSON_ID })),
     {
       id: MATH_ID,
       heldWith: MATH_ID,

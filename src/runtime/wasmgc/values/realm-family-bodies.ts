@@ -25,7 +25,7 @@ import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-functi
  * whose halves are realm entries.
  */
 export interface RealmFamilyProperty {
-  readonly key: string;
+  readonly key: string | number;
   readonly value:
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
@@ -43,6 +43,7 @@ export interface RealmFamilyOperands {
   /** (#7489) The kernel's accessor define `(object, key, getter, setter, word) -> object`. */
   readonly defineAccessorBody: FuncHandle;
   readonly boxNumber: FuncHandle;
+  readonly boxFamilySymbol?: FuncHandle;
   /** A realm string literal as an externref. */
   readonly text: (value: string) => Instr[];
   readonly entries: readonly {
@@ -140,12 +141,20 @@ function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
   }
 }
 
+function symbolKey(box: FuncHandle | undefined, id: number): Instr[] {
+  if (box === undefined) throw new Error("realm family: symbol key needs the native symbol carrier");
+  return [
+    { op: "i32.const", value: id },
+    { op: "call", funcIdx: box },
+  ];
+}
+
 /** Define `property` on the storage `target` leaves. */
 function define(d: RealmFamilyOperands, target: readonly Instr[], property: RealmFamilyProperty): Instr[] {
   const accessor = property.value.kind === "accessor";
   return [
     ...target,
-    ...d.text(property.key),
+    ...(typeof property.key === "string" ? d.text(property.key) : symbolKey(d.boxFamilySymbol, property.key)),
     ...value(d, property),
     { op: "f64.const", value: accessor ? accessorWord(property) : word(property) },
     { op: "call", funcIdx: accessor ? d.defineAccessorBody : d.defineDataBody },
