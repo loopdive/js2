@@ -207,7 +207,14 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
       "const n: number = id(1); return n;",
       "local 'n' annotated as f64 but initializer is dynamic",
     ],
-    ["an assignment to a typed local", "", "let n = 0; n = id(1); return n;", 'assignment to "n" (f64) got dynamic'],
+    // (#7687) An unannotated local stored the dynamic value lives on the carrier; the annotated result is the typed
+    // position now.
+    [
+      "a typed result through a local stored into",
+      "",
+      "let n = 0; n = id(1); return n;",
+      flow("number", "ReturnStatement"),
+    ],
     [
       "a typed local through a conditional",
       "",
