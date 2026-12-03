@@ -13,7 +13,7 @@ task_type: refactor
 area: runtime, compiler
 goal: ir-full-coverage
 depends_on: []
-related: [7684, 7697, 7525, 7732]
+related: [7684, 7697, 7525, 7732, 7741]
 ---
 
 # Exact BigInt parse and format as shared runtime builders
@@ -69,10 +69,46 @@ Move instruction builders only. This is no behaviour change and no new Wasm.
 3. **No consumer in the native realm yet.** #7732 adds the realm rows that call these builders. Every export of
    the new files has its legacy caller, so `check:dead-exports` holds.
 
-**Reuses:** the existing pure scanner pieces and `string-to-bigint-body.ts`, the layout constants in
-`bigint-carrier-layouts.ts` (`WIDE_FIELD_SIGN`/`MAG`), and `string-layouts.ts` for the `$NativeString` shape.
-**Removes:** nothing duplicated. It makes the bodies shareable, so #7732 does not write a second exact
-parser or formatter.
+**Revised structure (2026-12-03, after the adversarial review of `f2d34c91`).** The first cut exported the whole
+`__bigint_ctor_carrier` body (legacy's param-0 ABI, fixed slots 1..16, the `__bigint_ctor` i64 on the stack, and the
+wide pass-through / non-string dispatch). It is split now:
+
+- `bigint-wide-parse-body.ts` holds only the scan: `buildExactBigIntFromStringLocals` /
+  `buildExactBigIntFromStringBody`, layout-parameterised by a `base` slot, like `buildStringToBigIntLocals` /
+  `buildStringToBigIntBody`. It reads a flat `$NativeString` local and the value's low 64 bits from a local.
+- Validation stays the caller's job. A validating limb scan would emit different instructions, and legacy's bytes
+  must not move. The native realm (#7732) validates with the existing `buildStringToBigIntBody` (its `onInvalid`
+  throws, its i64 is the low 64 bits), then runs this scan: two passes, no second validator.
+- The `__bigint_ctor_carrier` operand dispatch moved back to `src/codegen/bigint-wide-parse.ts`.
+- The formatters are `build…Definition`s over `NativeStringLayout` and `BigIntCarrierTypes`. The wide one is split
+  into the zero-limb trim, the division step and the shared string tail.
+
+**Reuses:**
+
+- `BigIntCarrierTypes` (`bigint-carrier-body.ts`) and `NativeStringLayout` (`string-layouts.ts`) as the type records.
+- `WIDE_FIELD_SIGN`/`MAG` (`bigint-carrier-layouts.ts`) and `buildStringToBigIntBody` as the realm's validator.
+
+**Adds:**
+
+- `string-layouts.ts`: `NATIVE_STR_FIELD_LEN`/`OFF`/`DATA`. No `$NativeString` field constants existed before; about
+  70 runtime sites still use bare field numbers.
+- `string-layouts.ts`: `nativeStringBoundsInstrs`, the `data/start/end` load of a flat string.
+- `emit-idioms.ts`: `whileLoopInstrs`.
+- `bigint-primitive-bodies.ts`: `boxBigIntInstrs`.
+- `string-whitespace.ts`: `skipLeadingWhitespace`.
+- `codegen/native-strings-shared.ts`: `nativeStringLayoutOf(ctx)`.
+
+**Removes these duplicates:**
+
+- the flat-string bounds load (`string-to-bigint-body.ts` and the limb scan);
+- the leading-whitespace loop (`trimStringBounds` and the limb scan);
+- the `block { loop }` nest (`counterLoopInstrs`, both formatters, the limb scan, `trimStringBounds`, the i64
+  scanner's digit loop);
+- the narrow-carrier box (`buildBoxBigIntBody` and the limb scan);
+- the formatters' cursor write, digit char and `$NativeString` tail;
+- the `NativeStringLayout` literal in `registry/imports.ts`.
+
+The two StringToBigInt scanners are not folded. See #7741.
 
 ## Acceptance criteria
 
@@ -94,49 +130,74 @@ parser or formatter.
 
 ## Result
 
-Measured 2026-12-03 on branch head over base `35620698` (main `bd05368b` plus the plan commit). The base tree was a
-file copy of `src/` with the three codegen files taken from `HEAD`.
+Measured 2026-12-03 on the revised head, against base `35620698` (main `bd05368b` plus the plan commit). The base
+tree is a file copy of `src/` with every touched file taken from `35620698`.
 
 ### Exported builders
 
-- `buildBigIntCtorCarrierRescan(types: ScanTypes, flatten: FuncHandle): { locals: LocalDef[]; body: Instr[] }` in
-  `src/runtime/wasmgc/values/bigint-wide-parse-body.ts`, with
-  `ScanTypes = { str, data, limbs, wide, narrow, anyStr: TypeHandle }`. The body expects the operand's validated low
-  64 bits (i64) on the stack and param 0 the `externref` operand; the caller prepends its validating call. The
-  locals are slots 1..16; a caller's own locals go after them.
-- `buildI64ToStringRadixBody(types: BigIntStringTypes): { locals; body }` and
-  `buildWideBigIntToStringRadixBody(types: WideBigIntStringTypes): { locals; body }` in
-  `src/runtime/wasmgc/values/bigint-to-string-bodies.ts`, with `BigIntStringTypes = { nativeStr, data }` and
-  `WideBigIntStringTypes = BigIntStringTypes & { wide, limbs }`.
+`src/runtime/wasmgc/values/bigint-wide-parse-body.ts`:
 
-The two formatters' copies of "write a char at the cursor" and "digit to char code" became one helper each
-(`writeAtCursor`, `digitChar`) in the new file; the emitted instructions are unchanged.
+- `buildExactBigIntFromStringLocals(layout: NativeStringLayout, carriers: BigIntCarrierTypes): LocalDef[]`: the 13
+  scan slots, in order, from `base`.
+- `buildExactBigIntFromStringBody(layout, carriers, flatLocal, low64Local, base): Instr[]`.
+  - On entry: `flatLocal` holds a flat `$NativeString` that is a valid StringIntegerLiteral; `low64Local` holds its
+    value wrapped to i64; the slots from `base` hold their zero defaults.
+  - It is a function tail with result `externref`: it `return`s the narrow carrier, or leaves the wide carrier on
+    the stack at the end.
+
+`src/runtime/wasmgc/values/bigint-to-string-bodies.ts`:
+
+- `buildI64ToStringRadixDefinition(layout: NativeStringLayout): { locals: LocalDef[]; body: Instr[] }`:
+  `(i64 value, i32 radix) -> externref`.
+- `buildWideBigIntToStringRadixDefinition(layout: NativeStringLayout, carriers: BigIntCarrierTypes): { locals; body }`:
+  `(anyref value, i32 radix) -> externref`; the value must already be known to be a `$BigIntWide`.
 
 ### Bytes
 
 | Check | Result |
 |---|---|
-| `.tmp/bigint-bytes.mts`, standalone, `.ts` and `.js` entries: wide `BigInt("0b1" + "0".repeat(128))`, wide `.toString(16)`, `(255n).toString(2)`, `String(BigInt(x))`, and all of them in one module (all three helpers present in the binary) | 10/10 sha256 identical |
+| `.tmp/bigint-bytes.mts`, standalone, `.ts` and `.js` entries: wide `BigInt("0b1" + "0".repeat(128))`, wide `.toString(16)`, `(255n).toString(2)`, `String(BigInt(x))`, `Number`/`trim`/`parseFloat`/`BigInt` of one dynamic string, and all of them in one module (all three helpers are in the binary) | 12/12 sha256 identical |
 | `npm run -s check:prepared-bytes` (804 rows, base vs head) | identical |
-| `byte-diff-corpus.mts --corpus sample` (2,744 compiles; default and wasi; test262 input from a shallow clone of tc39/test262 HEAD, the submodule was not checked out) | IDENTICAL: 2,222 identical binaries, 522 compile errors equal on both, 0 differ, 0 crash, 0 order-dependent |
+| `byte-diff-corpus.mts --corpus sample` (2,744 compiles on default and wasi; test262 from a shallow clone of tc39/test262 HEAD, because the submodule was not checked out) | IDENTICAL: 2,222 identical binaries, 522 compile errors equal on both, 0 differ, 0 crash, 0 order-dependent |
 
 ### Tests
 
-`npm test -- tests/issue-6656*.test.ts tests/issue-6642*.test.ts tests/issue-1644*.test.ts`: 11 files, 70 tests
-pass.
+- `npm test -- tests/issue-6656*.test.ts tests/issue-6642*.test.ts tests/issue-1644*.test.ts`: 11 files, 70 tests
+  pass.
+- The suites that import the touched shared modules pass: `tests/issue-3105.test.ts`, `issue-3518-native-bigint-primitive-bodies`,
+  `issue-3518-native-resource-declarations`, `issue-3518-native-string-utf8-rope` and `issue-3518-symbolic-support-ref`
+  (5 files, 138 tests).
 
 ### Line counts
 
 | File | Before | After |
 |---|---|---|
-| `src/codegen/bigint-wide-parse.ts` | 400 | 71 |
-| `src/codegen/bigint-format-native.ts` | 168 | 57 |
-| `src/codegen/bigint-wide.ts` | 939 | 755 |
-| `src/runtime/wasmgc/values/bigint-wide-parse-body.ts` | new | 349 |
-| `src/runtime/wasmgc/values/bigint-to-string-bodies.ts` | new | 324 |
+| `src/codegen/bigint-wide-parse.ts` | 400 | 106 |
+| `src/codegen/bigint-format-native.ts` | 168 | 55 |
+| `src/codegen/bigint-wide.ts` | 939 | 752 |
+| `src/runtime/wasmgc/values/bigint-wide-parse-body.ts` | new | 333 |
+| `src/runtime/wasmgc/values/bigint-to-string-bodies.ts` | new | 272 |
+| `src/runtime/wasmgc/values/string-to-bigint-body.ts` | 318 | 297 |
+| `src/runtime/wasmgc/values/string-whitespace.ts` | 41 | 65 |
+| `src/runtime/wasmgc/values/string-layouts.ts` | 199 | 228 |
+| `src/runtime/wasmgc/values/emit-idioms.ts` | 68 | 69 |
+| `src/runtime/wasmgc/values/bigint-primitive-bodies.ts` | 21 | 30 |
+| `src/codegen/native-strings-shared.ts` | 179 | 193 |
+| `src/codegen/registry/imports.ts` | 1894 | 1887 |
 
 ### Gates
 
-loc (merge-base and `LOC_GATE_BASE=bd05368b`), func (both bases), coercion, oracle-ratchet, dead-exports,
-compiler-boundaries inventory (`inventoryValid: true`, no errors), typecheck, lint and prettier pass. No budget
-grant.
+All pass, with no budget grant:
+
+- loc and func budgets, against the merge base and with `LOC_GATE_BASE=bd05368b`;
+- coercion-sites, oracle-ratchet and dead-exports;
+- compiler-boundaries inventory (`inventoryValid: true`, no errors);
+- typecheck, lint and prettier.
+
+`scripts/compiler-boundaries.json` lists the two new files as `native-runtime`. It also records the remaining
+boundary of `bigint-wide-parse.ts` and `bigint-format-native.ts`.
+
+## Follow-up
+
+The two StringToBigInt scanners are not folded, because folding changes legacy bytes. That work is filed as
+[#7741](7741-one-string-to-bigint-scanner.md), a backlog item.

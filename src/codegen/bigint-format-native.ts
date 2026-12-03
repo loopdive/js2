@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import type { Instr, ValType, WasmFunction } from "../ir/types.js";
-import { buildI64ToStringRadixBody } from "../runtime/wasmgc/values/bigint-to-string-bodies.js";
+import { buildI64ToStringRadixDefinition } from "../runtime/wasmgc/values/bigint-to-string-bodies.js";
 import type { CodegenContext } from "./context/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { ensureNativeStringHelpers } from "./native-strings.js";
+import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { addFuncType } from "./registry/types.js";
 
 function pushFunction(
@@ -31,10 +32,7 @@ export function emitNativeBigIntFormat(ctx: CodegenContext, which: ReadonlySet<s
 
   let radixIdx = ctx.funcMap.get("bigint_toString_radix");
   if (radixIdx === undefined) {
-    const { locals, body } = buildI64ToStringRadixBody({
-      nativeStr: ctx.nativeStrTypeIdx,
-      data: ctx.nativeStrDataTypeIdx,
-    });
+    const { locals, body } = buildI64ToStringRadixDefinition(nativeStringLayoutOf(ctx));
     const typeIdx = addFuncType(ctx, [i64, i32], [extern]);
     radixIdx = pushFunction(ctx, "bigint_toString_radix", typeIdx, locals, body);
   }

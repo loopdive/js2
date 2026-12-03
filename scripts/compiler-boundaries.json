@@ -4001,7 +4001,7 @@
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "nextBoundary": "The i64 radix formatter body moved to runtime/wasmgc/values/bigint-to-string-bodies.ts (#7731). What remains is context-bound function registration of bigint_toString_radix and the bigint_toString thunk; move it with an issued native string dependency."
     },
     {
       "path": "src/codegen/bigint-host-literal.ts",
@@ -15999,7 +15999,7 @@
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "nextBoundary": "The exact limb scan moved to runtime/wasmgc/values/bigint-wide-parse-body.ts (#7731). What remains is the __bigint_ctor_carrier operand dispatch over the context-bound __bigint_ctor, __str_flatten and carrier type lookups, and its function registration; move it with an issued native BigInt/string dependency."
     },
     {
       "path": "src/codegen/bigint-wide.ts",

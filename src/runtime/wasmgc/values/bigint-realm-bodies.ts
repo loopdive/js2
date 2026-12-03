@@ -5,22 +5,22 @@
  * narrow carrier, and the format of a carrier in a radix. Each composes the shared exact builders; none parses or
  * formats a second time.
  */
-import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
-import { buildBigIntCtorCarrierRescan } from "./bigint-wide-parse-body.js";
-import { buildI64ToStringRadixBody, buildWideBigIntToStringRadixBody } from "./bigint-to-string-bodies.js";
+import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
+import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
+import { buildExactBigIntFromStringBody, buildExactBigIntFromStringLocals } from "./bigint-wide-parse-body.js";
+import { buildI64ToStringRadixDefinition, buildWideBigIntToStringRadixDefinition } from "./bigint-to-string-bodies.js";
 import { buildStringToBigIntBody, buildStringToBigIntLocals } from "./string-to-bigint-body.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
-/** The realm's BigInt carrier types. */
-export interface BigIntCarrierTypes {
-  readonly narrow: TypeHandle;
-  readonly wide: TypeHandle;
-  readonly limbs: TypeHandle;
-}
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
-/** The operand in an anyref local, as the validating scan reads it (the rescan's own slot 1). */
+// Locals of `bigint-from-string` (param 0 is the native string): the operand, the validated low 64 bits, the
+// validator's slots (its flat string first), then the exact scan's.
 const OPERAND = 1;
+const LOW64 = 2;
+const VALIDATOR = 3;
+const VALIDATOR_FLAT = VALIDATOR;
 
 /** `(externref) -> externref`: the exact canonical carrier of the native string param 0, or null. */
 export function buildBigIntFromStringDefinition(
@@ -28,26 +28,22 @@ export function buildBigIntFromStringDefinition(
   flatten: FuncHandle,
   carriers: BigIntCarrierTypes,
 ): Definition {
-  const rescan = buildBigIntCtorCarrierRescan(
-    {
-      str: layout.nativeStrTypeIdx,
-      data: layout.nativeStrDataTypeIdx,
-      limbs: carriers.limbs,
-      wide: carriers.wide,
-      narrow: carriers.narrow,
-      anyStr: layout.anyStrTypeIdx,
-    },
-    flatten,
-  );
+  const validator = buildStringToBigIntLocals(layout);
   const invalid: Instr[] = [{ op: "ref.null.extern" }, { op: "return" }];
   return {
-    locals: [...rescan.locals, ...buildStringToBigIntLocals(layout)],
+    locals: [
+      { name: "operand", type: { kind: "anyref" } },
+      { name: "low64", type: { kind: "i64" } },
+      ...validator,
+      ...buildExactBigIntFromStringLocals(layout, carriers),
+    ],
     body: [
       { op: "local.get", index: 0 },
       { op: "any.convert_extern" },
       { op: "local.set", index: OPERAND },
-      ...buildStringToBigIntBody(layout, flatten, OPERAND, 1 + rescan.locals.length, invalid),
-      ...rescan.body,
+      ...buildStringToBigIntBody(layout, flatten, OPERAND, VALIDATOR, invalid),
+      { op: "local.set", index: LOW64 },
+      ...buildExactBigIntFromStringBody(layout, carriers, VALIDATOR_FLAT, LOW64, VALIDATOR + validator.length),
     ],
   };
 }
@@ -55,25 +51,20 @@ export function buildBigIntFromStringDefinition(
 /** `(f64) -> externref`: the narrow carrier of param 0, an integral number of magnitude below 2^63. */
 export function buildBigIntFromNumberDefinition(carriers: BigIntCarrierTypes): Definition {
   return {
-    locals: [],
+    locals: [{ name: "low64", type: { kind: "i64" } }],
     body: [
       { op: "local.get", index: 0 },
       { op: "i64.trunc_sat_f64_s" },
-      { op: "struct.new", typeIdx: carriers.narrow },
-      { op: "extern.convert_any" },
+      { op: "local.set", index: 1 },
+      ...boxBigIntInstrs(carriers.narrow, 1),
     ],
   };
 }
 
 /** The two formatters `buildBigIntToStringDefinition` dispatches to: `(i64, i32)` and `(anyref, i32)` to externref. */
 export const bigIntFormatterDefinitions = (layout: NativeStringLayout, carriers: BigIntCarrierTypes) => ({
-  narrow: buildI64ToStringRadixBody({ nativeStr: layout.nativeStrTypeIdx, data: layout.nativeStrDataTypeIdx }),
-  wide: buildWideBigIntToStringRadixBody({
-    nativeStr: layout.nativeStrTypeIdx,
-    data: layout.nativeStrDataTypeIdx,
-    wide: carriers.wide,
-    limbs: carriers.limbs,
-  }),
+  narrow: buildI64ToStringRadixDefinition(layout),
+  wide: buildWideBigIntToStringRadixDefinition(layout, carriers),
 });
 
 /** `(externref, f64) -> externref`: the format of the carrier param 0 in the radix param 1 (an integer 2–36). */
