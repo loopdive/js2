@@ -11,7 +11,7 @@ import { numberFormatEntries, numberFormatRadixSupportDeclarations } from "./for
 import type { IrUnitInventory } from "../../shared/contracts/ir-unit-inventory.js";
 import type { TypedIrProgramInput } from "./input-contracts.js";
 import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
-import { assertRegExpLiteralSupport } from "./regexp-literal-support.js";
+import { assertRegExpLiteralSupport, type RegExpLiteralValidationPhase } from "./regexp-literal-support.js";
 
 export type IrFormatterKernelRole = "new" | "get" | "set" | "fin" | "trap";
 
@@ -170,6 +170,7 @@ function exactSupportKeys(value: unknown, keys: readonly string[], label: string
 export function assertIrRuntimeSupport(
   input: Pick<TypedIrProgramInput, "inventory" | "ir" | "derivedUnits" | "allocations">,
   support: IrRuntimeSupport | undefined,
+  regexpPhase: RegExpLiteralValidationPhase = "source",
 ): void {
   const demanded = irNumberFormatDemandOwners(input.ir.functions, input.inventory);
   if (support === undefined) {
@@ -185,7 +186,7 @@ export function assertIrRuntimeSupport(
     support.batches.length !== (demanded.length ? 1 : 0)
   )
     invalidSupport("invalid support schema or batch population");
-  if (regexps) assertRegExpLiteralSupport(input.ir.functions, regexps);
+  if (regexps) assertRegExpLiteralSupport(input.ir.functions, regexps, regexpPhase);
   if (demanded.length === 0) {
     if (!regexps) invalidSupport("support supplied without primary demand");
     return;

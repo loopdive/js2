@@ -112,7 +112,11 @@ export function prepareTypedIrProgram(
       batches: finalSource.runtimeSupport.batches.map((batch) => ({ ...batch, demandOwners })),
     };
   }
-  assertIrRuntimeSupport({ ...finalSource, allocations: allocations.snapshot() }, finalSource.runtimeSupport);
+  assertIrRuntimeSupport(
+    { ...finalSource, allocations: allocations.snapshot() },
+    finalSource.runtimeSupport,
+    "optimized",
+  );
   analyzeIrRuntimeSupportAllocations(finalSource.runtimeSupport, allocations, resolved.controls);
   const finalRuntime = prepareIrProgramRuntimeCallables(finalSource);
   if (finalRuntime.kind !== "prepared") return finalRuntime;
@@ -136,7 +140,7 @@ export function prepareTypedIrProgram(
     const canonical = compileRegExpLiteralTable(table.selectors.map((selector) => table.rows[selector]!));
     if (preparedIrDataMismatch(canonical, table) !== undefined)
       throw new PreparedIrProgramInvariantError("invalid-prepared-data", "regexp literal support: stale literal table");
-    recordVerifiedRegExpLiteralTable(table);
+    recordVerifiedRegExpLiteralTable(table, semantic.ir.functions);
   }
   const runtime: PreparedIrProgramRuntimeProjection[] = [];
   const demands = new Map(semantic.ir.functions.map((fn) => [fn.unitId, irProgramRuntimeDemands(fn)]));
