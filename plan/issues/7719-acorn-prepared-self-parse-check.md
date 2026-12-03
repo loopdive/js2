@@ -40,11 +40,11 @@ name the first refusal or abort, which the census of #7696 already reports.
 
 | Concern | Module | Change |
 | --- | --- | --- |
-| Digest | `tests/dogfood/acorn-prepared-driver.mjs` | `AST_DIGEST`: the source text of one dependency-free function `__astDigest(value)` → `{ count, hash }`. It walks a value with the same rules as `checksOf` (fields in property order, positions included, a RegExp `value` skipped because `regex` carries it, `undefined` distinct from `null`) and folds a tag per value kind, each key, and each primitive's string form into a 32-bit FNV-1a (bitwise ops and `charCodeAt` only: no `Math.imul`, no `JSON.stringify`, nothing the Prepared path may not serve). The oracle side evaluates the **same text** (`new Function`) on node-acorn's AST, so the two sides cannot disagree by implementation. |
-| Driver | same file, `generateDriver` | One new option, `digest`. With it, the checks of a valid input are its root fields except `body`, `body.length`, and per top-level statement `ast.body[i]` two checks (`count`, `hash` of `__astDigest(ast.body[i])`); the error checks are unchanged (they are few). `AST_DIGEST` is emitted once when any check uses it. The check list keeps its shape, so `limit`, `breakCheck` and `locateFailingCheck` work unchanged, and a failing check names the first diverging top-level statement. |
-| Self-parse input | `tests/dogfood/acorn-prepared-walls.mjs` | `selfParseInput(form)`: acorn's pinned dist text as the input, `{ ecmaVersion: 2025, sourceType: "module" }`. |
+| Digest | `tests/dogfood/acorn-prepared-driver.mjs` | `AST_DIGEST`: the source text of one dependency-free function `__astDigest(value)` → `{ count, hash }`. It walks a value like `checksOf` (fields in property order, positions included, `undefined` distinct from `null`), except that a literal's `value` is skipped, key included, whenever its `regex` or `bigint` field carries it (a side without RegExp or BigInt sets it to `null`), and folds a tag per value kind, each key, and each primitive's string form into a 32-bit FNV-1a (bitwise ops and `charCodeAt` only: no `Math.imul`, no `JSON.stringify`, nothing the Prepared path may not serve). The oracle side evaluates the **same text** (`new Function`) on node-acorn's AST, so the two sides cannot disagree by implementation. |
+| Driver | same file, `generateDriver` | One new option, `digest`. With it, the checks of a valid input are its root fields except `body`, `body.length`, and per top-level statement `ast.body[i]` two checks (`count`, `hash` of `__astDigest(ast.body[i])`); the error checks are unchanged (they are few). `AST_DIGEST` is emitted once whenever `digest` is on (harmless when no input is valid). The check list keeps its shape, so `limit`, `breakCheck` and `locateFailingCheck` work unchanged, and a failing check names the first diverging top-level statement. |
+| Self-parse input | `tests/dogfood/acorn-prepared-walls.mjs` | `selfParseInput(acorn)`: acorn's pinned dist text as the input, `{ ecmaVersion: 2025, sourceType: "module" }`. |
 | Program form | same file | The compiled program is acorn in `form` (`"script"` = `scriptForm`, today, M1; `"module"` = the dist text with its export list, M2, once #7714 lands) plus the driver. One parameter, threaded through `main()` as `--form`; M2 is a one-word switch. |
-| CLI | same file, `main()` | `--self-parse` adds the self-parse input; `--digest` turns the digest on (implied by `--self-parse`). |
+| CLI | same file, `main()` | `--self-parse` adds the self-parse input. The digest is the default for every input set (lead decision 2026-12-03: the integration lane measured the per-field corpus driver, 4,798 checks, at 755 s / 11.4 MB / 10.5 GB RSS against 179 s / 3.7 MB); `--fields` opts into per-field checks to narrow a mismatch. `--locate` narrows a failing `digest[i]` check to its field by bisecting that one input's per-field driver. |
 | Test | `tests/dogfood/acorn-prepared.test.ts` | Pure cases (no compile): the digest driver for `BASE_INPUTS`, the corpus and the self-parse completes when Node runs the Script form; `breakCheck` throws its number and `locateFailingCheck` finds it; a one-character change in an input's oracle AST changes its statement's hash. One env-gated case (`ACORN_PREPARED=1`): compile acorn + the corpus digest driver on the Prepared path; on failure the assertion message is the census line naming the program-level refusal, the first abort-body family, or the run's trap and frames. |
 
 Reuses: `scriptForm`, `pinnedAcorn`, `checksOf`'s value rules, `generateDriver`'s check list, `locateFailingCheck`,
@@ -62,16 +62,14 @@ Reuses: `scriptForm`, `pinnedAcorn`, `checksOf`'s value rules, `generateDriver`'
 
 ## Result
 
-Measured 2026-12-03 on branch head `ef179fd7` (main `c091df9b` plus the plan commit), this box (4 cores).
+Measured 2026-12-03 on the fix commit's tree (branch `248981bf` plus the review fixes; main `c091df9b`), this box
+(4 cores). Every CLI row runs in the digest default.
 
-| Program | Checks | Outcome |
+| Command | Checks | Outcome |
 | --- | --- | --- |
-| Self-parse input alone (`--digest`) | 850 (4 root fields, `body.length`, 2 × 422 statements, `error`); driver 296 KB | Node: completes |
-| Base inputs + 20 corpus files, field by field (#7696) | 4,798 | — |
-| Base inputs + 20 corpus files, `--digest` | 373 | Node: completes |
-| `pnpm run dogfood:acorn-prepared --self-parse` (base + self-parse) | 865; 7,591 program lines | REFUSED after 15.4 s compile (29 s wall): `regexp-constructor-unsupported: ir/from-ast: RegExp literal has no provider (<module-init>)` |
-| `ACORN_PREPARED=1 npm test -- tests/dogfood/acorn-prepared.test.ts` (base + corpus, digest) | 373 | Fails in 17.5 s: `refused: regexp-constructor-unsupported: ir/from-ast: RegExp literal has no provider (<module-init>)` |
+| `pnpm run dogfood:acorn-prepared --self-parse` (base + self-parse) | 865 (850 of them the self-parse's: 4 root fields, `body.length`, 2 × 422 statements, `error`); 7,591 program lines | REFUSED after 15.5 s compile (19 s wall): `regexp-constructor-unsupported: ir/from-ast: RegExp literal has no provider (<module-init>)` |
+| `pnpm run dogfood:acorn-prepared --corpus` (base + 20 corpus files) | 373 (4,798 with `--fields`, #7696); 6,815 program lines | REFUSED after 9 s compile (12.5 s wall), same refusal |
+| `ACORN_PREPARED=1 npm test -- tests/dogfood/acorn-prepared.test.ts` (base + corpus) | 373 | Fails: `REFUSED after 17.1 s — regexp-constructor-unsupported: ir/from-ast: RegExp literal has no provider (<module-init>)` |
 
-The digest skips a RegExp `value` by its node's `regex` field rather than by `instanceof RegExp`, so the compiled
-side needs no RegExp global; it differs from `checksOf` only when acorn sets `value: null` for a regex the host
-cannot build, which neither side's digest then compares.
+Node runs the digest driver for the base inputs, the corpus and the self-parse to completion (the pure test case).
+`--locate`'s per-field narrowing is not exercised yet: no run gets past the refusal.

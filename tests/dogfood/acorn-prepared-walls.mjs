@@ -13,14 +13,16 @@
 // fixed. A peeled program is a measuring device: it is not acorn, and its run proves nothing about acorn.
 //
 // Invoke:  pnpm run dogfood:acorn-prepared [--form script|module] [--peel <name>[,<name>…]] [--statements <n>]
-//                                          [--corpus] [--self-parse] [--digest] [--break] [--locate] [--json]
+//                                          [--corpus] [--self-parse] [--fields] [--break] [--locate] [--json]
 //   --form <f>        acorn as a Script (`script`, M1, the default) or as its dist module (`module`, M2, #7714)
 //   --statements <n>  keep the first n top-level statements of acorn and drop the driver (compile-time scaling)
 //   --corpus          also parse the files of tests/dogfood/corpus, each with the oracle's options for it
-//   --self-parse      also parse acorn's own dist file (#7719); implies --digest
-//   --digest          check each top-level statement of a valid input by its digest, not field by field
+//   --self-parse      also parse acorn's own dist file (#7719)
+//   --fields          check a valid input field by field instead of one digest per top-level statement (#7719);
+//                     it multiplies the checks (the corpus: 373 → 4,798) and the compile, so use it to narrow only
 //   --break           append one check the oracle fails: the run must then end in a throw
-//   --locate          when the run fails, recompile with fewer checks until the failing one is named
+//   --locate          when the run fails, recompile with fewer checks until the failing one is named; a failing
+//                     digest check is then narrowed to its field by the per-field driver of its one input
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -70,7 +72,7 @@ export function selfParseInput(acorn) {
 }
 
 /** The compiled program's acorn: `script` for M1, `module` (the dist text with its export list) for M2. */
-function programForm(acorn, form) {
+export function programForm(acorn, form) {
   if (form !== "script" && form !== "module") throw new Error(`unknown form "${form}"; known: script, module`);
   return acorn[form];
 }
@@ -188,20 +190,38 @@ export async function census(source) {
   };
 }
 
+/** A census in one line: the program-level refusal, else the abort-body families, else how the run ended. */
+export function summary(found) {
+  if (!found.compiled) return `REFUSED after ${found.seconds} s — ${found.refusal.code}: ${found.refusal.detail}`;
+  const { abortBodies } = found;
+  if (abortBodies.count > 0)
+    return `abort bodies: ${abortBodies.families.map(({ family, count }) => `${count}× ${family}`).join("; ")}`;
+  return runLine(found.run);
+}
+
+const runLine = (run) => (run.completed ? "run: completed" : `run: ${run.error} at ${run.frames.join(" < ")}`);
+
 function print(report) {
   const { program, census: found } = report;
   console.log(
     `acorn ${program.version}, ${program.lines} lines, ${program.checks} checks, peels: ${JSON.stringify(program.peels)}`,
   );
-  if (!found.compiled)
-    return console.log(`REFUSED after ${found.seconds} s — ${found.refusal.code}: ${found.refusal.detail}`);
-  console.log(`compiled in ${found.seconds} s, ${found.binaryBytes} bytes, ${found.run.imports} imports`);
-  console.log(`abort bodies: ${found.abortBodies.count}`);
-  for (const { family, count } of found.abortBodies.families) console.log(`${String(count).padStart(5)}  ${family}`);
-  console.log(`abort sites: ${found.abortSites.count} (arms of dynamic operations; most are never taken)`);
-  const { run } = found;
-  console.log(run.completed ? "run: completed" : `run: ${run.error}\n     at ${run.frames.join(" < ")}`);
+  if (found.compiled) {
+    console.log(`compiled in ${found.seconds} s, ${found.binaryBytes} bytes, ${found.run.imports} imports`);
+    console.log(`abort sites: ${found.abortSites.count} (arms of dynamic operations; most are never taken)`);
+  }
+  console.log(summary(found));
+  if (found.compiled && found.abortBodies.count > 0) console.log(runLine(found.run));
   if (report.failingCheck) console.log(`failing check: ${JSON.stringify(report.failingCheck)}`);
+  if (report.failingField) console.log(`failing field: ${JSON.stringify(report.failingField)}`);
+}
+
+/** The check of `driver(limit)` that fails `acornText` plus the driver, found by bisecting over recompiles. */
+async function failingCheckOf(acornText, driver) {
+  const { checks } = driver();
+  const completes = async (limit) => (await census(acornText + driver(limit).source)).run?.completed === true;
+  const failing = await locateFailingCheck(completes, checks.length);
+  return failing === 0 ? "the run fails before any check" : { number: failing, ...checks[failing - 1] };
 }
 
 async function main() {
@@ -212,7 +232,7 @@ async function main() {
       statements: { type: "string" },
       corpus: { type: "boolean", default: false },
       "self-parse": { type: "boolean", default: false },
-      digest: { type: "boolean", default: false },
+      fields: { type: "boolean", default: false },
       break: { type: "boolean", default: false },
       locate: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
@@ -225,8 +245,8 @@ async function main() {
     ...(values.corpus ? corpusInputs() : []),
     ...(values["self-parse"] ? [selfParseInput(acorn)] : []),
   ];
-  const digest = values.digest || values["self-parse"];
-  const driver = (limit) => generateDriver(acorn.oracle, inputs, { limit, breakCheck: values.break, digest });
+  const driver = (limit) =>
+    generateDriver(acorn.oracle, inputs, { limit, breakCheck: values.break, digest: !values.fields });
   const { checks } = driver();
   const source =
     values.statements === undefined
@@ -240,10 +260,14 @@ async function main() {
   };
   const report = { program, census: await census(source) };
   if (values.locate && values.statements === undefined && report.census.run?.completed === false) {
-    const completes = async (limit) => (await census(peeled.text + driver(limit).source)).run?.completed === true;
-    const failing = await locateFailingCheck(completes, checks.length);
-    report.failingCheck =
-      failing === 0 ? "the run fails before any check" : { number: failing, ...checks[failing - 1] };
+    report.failingCheck = await failingCheckOf(peeled.text, driver);
+    // A digest check names a statement; its input's per-field driver names the field.
+    if (report.failingCheck.path?.startsWith("digest[")) {
+      const [input] = inputs.filter(({ name }) => name === report.failingCheck.input);
+      report.failingField = await failingCheckOf(peeled.text, (limit) =>
+        generateDriver(acorn.oracle, [input], { limit }),
+      );
+    }
   }
   if (values.json) console.log(JSON.stringify(report, null, 1));
   else print(report);

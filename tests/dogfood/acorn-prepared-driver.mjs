@@ -61,12 +61,15 @@ function* checksOf(value, path) {
 }
 
 /**
- * The source text of `__astDigest(value)`: `{ count, hash }` of a value walked with the rules of `checksOf`, `count`
- * the values folded and `hash` their 32-bit FNV-1a. Each value folds a tag of its kind, so `null`, `undefined` and the
- * primitives stay distinct, and strings, keys and lengths fold length-prefixed, so no two walks share a fold. A
- * RegExp `value` is recognised by its node's `regex` field, not by `instanceof RegExp`, so the compiled side needs no
- * RegExp. The text uses only what the Prepared path serves: no `Math.imul`, so the FNV prime 2^24 + 2^8 + 0x93
- * multiplies as two shifts and a product below 2^53. Node evaluates this same text: the sides share one digest.
+ * The source text of `__astDigest(value)`: `{ count, hash }` of a value walked like `checksOf` walks it, `count` the
+ * values folded and `hash` their 32-bit FNV-1a. A `count` mismatch means the tree's shape differs; a mismatch of
+ * `hash` alone means a value differs. Each value folds a tag of its kind, so `null`, `undefined` and the primitives
+ * stay distinct, and strings, keys and lengths fold length-prefixed, so no two walks share a fold. Numbers fold through
+ * number-to-string, so a hash mismatch can come from the runtime's number formatting, not only from the parse.
+ * A literal's `value` is skipped, key included, when its `regex` or `bigint` field carries it: a side without RegExp
+ * or BigInt sets it to `null`, and recognising it by field needs no RegExp or BigInt on the compiled side. The text
+ * uses only what the Prepared path serves: no `Math.imul`, so the FNV prime 2^24 + 2^8 + 0x93 multiplies as two
+ * shifts and a product below 2^53. Node evaluates this same text: the sides share one digest.
  */
 export const AST_DIGEST = `function __astDigest(root) {
   var count = 0, hash = 0x811c9dc5;
@@ -89,7 +92,7 @@ export const AST_DIGEST = `function __astDigest(root) {
       fold("o");
       var keys = Object.keys(value);
       for (var k = 0; k < keys.length; k++) {
-        if (keys[k] === "value" && value.regex !== undefined) continue;
+        if (keys[k] === "value" && (value.regex !== undefined || value.bigint !== undefined)) continue;
         fold("k" + keys[k].length + ":" + keys[k]);
         walk(value[keys[k]]);
       }
@@ -101,7 +104,8 @@ export const AST_DIGEST = `function __astDigest(root) {
   return { count: count, hash: hash };
 }`;
 
-const astDigest = new Function(`${AST_DIGEST}\nreturn __astDigest;`)();
+/** `__astDigest` evaluated in Node. */
+export const astDigest = new Function(`${AST_DIGEST}\nreturn __astDigest;`)();
 
 /**
  * The digest checks of a parsed program: its root fields except `body`, `body.length`, and per top-level statement
