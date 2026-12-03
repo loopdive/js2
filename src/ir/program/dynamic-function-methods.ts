@@ -115,6 +115,24 @@ function getNamed(b: ObjectStaticBuilders, object: IrValueId, name: string, resu
   };
 }
 
+/** Read and coerce `length` once. The caller applies its limit to this nonnegative integral value. */
+export function readArrayLikeLength(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [value, converted, whole] = Array.from({ length: 3 }, b.fresh);
+  const length = getNamed(b, object, "length", value);
+  return [
+    ...length.instrs,
+    length.get,
+    ...b.toNumber(instr, value, converted),
+    { kind: "unary", op: "f64.trunc", rand: converted, result: whole, resultType: F64 },
+    ...nonNegative(b, whole, result),
+  ];
+}
+
 /** `then` where the call's `this` is callable, else a TypeError, into `result` (IsCallable(func), `apply`'s and `bind`'s step 2). */
 function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, result: IrValueId): IrInstr[] {
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
@@ -225,14 +243,9 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
     return [number(0, zero), ...callWith(zero, r)];
   };
   const arrayLike: Arm = (r) => {
-    const [value, converted, whole, count, limit, short] = Array.from({ length: 6 }, b.fresh);
-    const length = getNamed(b, argArray, "length", value);
+    const [count, limit, short] = Array.from({ length: 3 }, b.fresh);
     return [
-      ...length.instrs,
-      length.get,
-      ...b.toNumber(instr, value, converted),
-      { kind: "unary", op: "f64.trunc", rand: converted, result: whole, resultType: F64 },
-      ...nonNegative(b, whole, count),
+      ...readArrayLikeLength(b, instr, argArray, count),
       number(LIST_LIMIT, limit),
       { kind: "binary", op: "f64.le", lhs: count, rhs: limit, result: short, resultType: BOOLEAN },
       b.branch(
