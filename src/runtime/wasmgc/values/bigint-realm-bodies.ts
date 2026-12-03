@@ -9,18 +9,16 @@ import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructio
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
 import { buildExactBigIntFromStringBody, buildExactBigIntFromStringLocals } from "./bigint-wide-parse-body.js";
-import { buildI64ToStringRadixDefinition, buildWideBigIntToStringRadixDefinition } from "./bigint-to-string-bodies.js";
 import { buildStringToBigIntBody, buildStringToBigIntLocals } from "./string-to-bigint-body.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 type Definition = { readonly locals: LocalDef[]; readonly body: Instr[] };
 
 // Locals of `bigint-from-string` (param 0 is the native string): the operand, the validated low 64 bits, the
-// validator's slots (its flat string first), then the exact scan's.
+// validator's slots (its flat string first, which the exact scan reads), then the exact scan's.
 const OPERAND = 1;
 const LOW64 = 2;
 const VALIDATOR = 3;
-const VALIDATOR_FLAT = VALIDATOR;
 
 /** `(externref) -> externref`: the exact canonical carrier of the native string param 0, or null. */
 export function buildBigIntFromStringDefinition(
@@ -43,7 +41,7 @@ export function buildBigIntFromStringDefinition(
       { op: "local.set", index: OPERAND },
       ...buildStringToBigIntBody(layout, flatten, OPERAND, VALIDATOR, invalid),
       { op: "local.set", index: LOW64 },
-      ...buildExactBigIntFromStringBody(layout, carriers, VALIDATOR_FLAT, LOW64, VALIDATOR + validator.length),
+      ...buildExactBigIntFromStringBody(layout, carriers, VALIDATOR, LOW64, VALIDATOR + validator.length),
     ],
   };
 }
@@ -61,13 +59,10 @@ export function buildBigIntFromNumberDefinition(carriers: BigIntCarrierTypes): D
   };
 }
 
-/** The two formatters `buildBigIntToStringDefinition` dispatches to: `(i64, i32)` and `(anyref, i32)` to externref. */
-export const bigIntFormatterDefinitions = (layout: NativeStringLayout, carriers: BigIntCarrierTypes) => ({
-  narrow: buildI64ToStringRadixDefinition(layout),
-  wide: buildWideBigIntToStringRadixDefinition(layout, carriers),
-});
-
-/** `(externref, f64) -> externref`: the format of the carrier param 0 in the radix param 1 (an integer 2–36). */
+/**
+ * `(externref, f64) -> externref`: the format of the carrier param 0 in the radix param 1 (an integer 2–36), by the
+ * narrow `(i64, i32)` and the wide `(anyref, i32)` formatter.
+ */
 export function buildBigIntToStringDefinition(
   carriers: BigIntCarrierTypes,
   formatters: { readonly narrow: FuncHandle; readonly wide: FuncHandle },

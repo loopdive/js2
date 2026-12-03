@@ -23,7 +23,10 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
-  bigIntFormatterDefinitions,
+  buildI64ToStringRadixDefinition,
+  buildWideBigIntToStringRadixDefinition,
+} from "../../../runtime/wasmgc/values/bigint-to-string-bodies.js";
+import {
   buildBigIntFromNumberDefinition,
   buildBigIntFromStringDefinition,
   buildBigIntToStringDefinition,
@@ -300,21 +303,30 @@ const ROWS = {
         bigIntCarriers(bigints),
       ),
   },
+  "js.object.is-bigint": { binds: ({ bigints }) => bigints.isBigInt },
   "js.object.bigint-from-number": {
     signature: { params: [F64], results: [EXTERNREF] },
     body: ({ bigints }) => buildBigIntFromNumberDefinition(bigIntCarriers(bigints)),
   },
   "js.object.bigint-to-string": {
     signature: { params: [EXTERNREF, F64], results: [EXTERNREF] },
-    own: (["narrow", "wide"] as const).map((carrier) => ({
-      name: "bigint-format-" + carrier,
-      signature: { params: [carrier === "narrow" ? I64 : ANYREF, I32], results: [EXTERNREF] },
-      body: ({ kernel, bigints }: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) =>
-        bigIntFormatterDefinitions(
-          nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-          bigIntCarriers(bigints),
-        )[carrier],
-    })),
+    own: [
+      {
+        name: "bigint-format-narrow",
+        signature: { params: [I64, I32], results: [EXTERNREF] },
+        body: ({ kernel }, tx) =>
+          buildI64ToStringRadixDefinition(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+      },
+      {
+        name: "bigint-format-wide",
+        signature: { params: [ANYREF, I32], results: [EXTERNREF] },
+        body: ({ kernel, bigints }, tx) =>
+          buildWideBigIntToStringRadixDefinition(
+            nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+            bigIntCarriers(bigints),
+          ),
+      },
+    ],
     body: ({ bigints }, _tx, _helpers, [narrow, wide]) =>
       buildBigIntToStringDefinition(bigIntCarriers(bigints), { narrow: narrow!, wide: wide! }),
   },

@@ -17,7 +17,6 @@ import type {
 import type { IrInstrIntrinsic } from "../../../ir/core/nodes.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import { buildObjectSameValueBody } from "../../../runtime/wasmgc/values/object-same-value-body.js";
-import { buildTypeofBigIntBody } from "../../../runtime/wasmgc/values/bigint-primitive-bodies.js";
 import type { NativeBigIntReservations } from "./native-bigint.js";
 import { buildStringCompareDefinition } from "../../../runtime/wasmgc/values/string-compare-body.js";
 import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
@@ -70,8 +69,6 @@ export interface NativeDynamicValueSelection {
   readonly unsupported: boolean;
   /** (#7486) The run-time abort that records its site's id in the exported global `__js_value_unsupported_site`. */
   readonly unsupportedAt: boolean;
-  /** (#7732) `typeof v === "bigint"`. */
-  readonly isBigInt: boolean;
   /** (#7732) The realm's BigInt carriers can reach the carrier: strict equality and ToBoolean take their arms. */
   readonly bigInts: boolean;
 }
@@ -104,7 +101,6 @@ export function selectNativeDynamicValues(
     isFunction: has("js.value.is_function"),
     unsupported: has("js.value.unsupported"),
     unsupportedAt: has("js.value.unsupported_at"),
-    isBigInt: has("js.value.is_bigint"),
     bigInts: bigIntsCarried && (has("js.value.strict_eq") || has("js.value.to_boolean")),
   };
   return Object.values(selection).some(Boolean) ? selection : undefined;
@@ -124,7 +120,6 @@ const ROWS = [
   ["isFunction", "typeof-function", "__typeof_function", { params: [EXTERNREF], results: [I32] }],
   ["unsupported", "unsupported", "__js_value_unsupported", { params: [], results: ["any-string"] }],
   ["unsupportedAt", "unsupported-at", "__js_value_unsupported_at", { params: [I32], results: ["any-string"] }],
-  ["isBigInt", "typeof-bigint", "__js_is_bigint", { params: [EXTERNREF], results: [I32] }],
 ] as const;
 /** (#7486) The global the site-naming abort stores its site's id in, exported under its name; -1 until a trap. */
 export const UNSUPPORTED_SITE = "__js_value_unsupported_site";
@@ -179,7 +174,6 @@ export interface NativeDynamicValueReservations {
   readonly unsupported?: FunctionReservation;
   readonly unsupportedAt?: FunctionReservation;
   readonly unsupportedSite?: GlobalReservation;
-  readonly isBigInt?: FunctionReservation;
 }
 /**
  * The issued string resources the dynamic value's string operations call: the layout and the flatten, which
@@ -276,7 +270,7 @@ export function reserveNativeDynamicValueResources(
 
 /**
  * `closureRoot` is the source closures' wrapper root, when the program has a closure; (#7732) `bigints` the realm's
- * BigInt carriers, which the BigInt test, strict equality's BigInt arm and ToBoolean's read.
+ * BigInt carriers, which strict equality's BigInt arm and ToBoolean's read.
  */
 export function fillNativeDynamicValueResources(
   tx: PhysicalModuleReservations,
@@ -363,12 +357,6 @@ export function fillNativeDynamicValueResources(
     tx.fillFunction(pack.isFunction, {
       locals: [],
       body: closureRoot ? buildClosureRootTest(0, tx.physicalIndex(closureRoot)) : [{ op: "i32.const", value: 0 }],
-    });
-  // (#7732) A BigInt is a realm carrier: a program without a realm holds none.
-  if (pack.isBigInt)
-    tx.fillFunction(pack.isBigInt, {
-      locals: [],
-      body: bigints ? buildTypeofBigIntBody(bigints.type.typeIndex) : [{ op: "i32.const", value: 0 }],
     });
   if (pack.unsupported) tx.fillFunction(pack.unsupported, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.unsupportedAt) {

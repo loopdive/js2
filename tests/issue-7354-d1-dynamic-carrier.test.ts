@@ -370,7 +370,6 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
       isFunction: false,
       unsupported: false,
       unsupportedAt: false,
-      isBigInt: false,
       bigInts: false,
     });
   });

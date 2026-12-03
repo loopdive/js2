@@ -335,7 +335,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // member access reads through; `BigInt(s)`'s SyntaxError is the Error family's where that is held.
   {
     members: familyIntrinsics(["BigInt"]),
-    contracts: new Set(["js.object.bigint-from-string", "js.object.bigint-from-number", "js.object.bigint-to-string"]),
+    contracts: new Set([
+      "js.object.bigint-from-string",
+      "js.object.bigint-from-number",
+      "js.object.bigint-to-string",
+      "js.object.is-bigint",
+    ]),
     base: familyIntrinsics(["BigInt"]),
     throws: ["%SyntaxError%"],
   },
