@@ -3,7 +3,7 @@ id: 7689
 title: "Prepared path: a RegExp literal is an ordinary value in every expression position"
 status: in-progress
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 priority: high
 feasibility: easy
 reasoning_effort: high
@@ -116,15 +116,14 @@ strict Prepared entry.
 - `src/` against `7b371b5b`: `regexp-literal-admission.ts` +16 / −14, `from-ast.ts` +2 / −1. The one `from-ast.ts`
   line is granted above (`loc-budget-allow`).
 
-**Known compiler throw (#7722's defect, not fixed here, another lane owns the file).**
-`function k() { return /a/; } k();` and `function k(){ return [/a/]; } var x = k();` throw
-`PreparedIrProgramInvariantError: regexp literal support: stale constructor occurrences`
-(`src/ir/program/regexp-literal-support.ts`). Cause: the occurrence-list check runs after the middle end. Inlining `k`
-into module-init duplicates the `create-regexp` call, so the selectors are `[0, 0]` and the literal table is `[0]`. A
-discarded result is not needed to reach it (`var x = k()` does). The test262 runner's options reach it too. A trailing
-use of `out` avoids it only because it prevents that inlining shape. Positions the base already admitted reach it
-too (`function k() { var r = /a/; return r; } k();`). `tests/issue-7689-prepared-regexp-values.test.ts` holds both
-programs as `it.fails`, so the rows flip when the defect is fixed.
+**Compiler throw found on the way, fixed in #7722.** On #7722 heads `b5dfedbe` and `7b371b5b`,
+`function k() { var r = /a/; return r; } k();` threw `PreparedIrProgramInvariantError: regexp literal support: stale
+constructor occurrences`, and with this change so did `function k() { return /a/; } k();` (row 73 of the proving
+programs). Cause: the occurrence-list check ran after the middle end, which inlines `k` into the top level and copies
+its `create-regexp` call (selectors `[0, 0]` against a table of `[0]`). Reported on #7526; #7722 head `418b7646`
+validates selectors across optimization. Re-measured 2026-12-03 on this lane with `418b7646` merged: the five
+reproducers compile (`.tmp/stale.mts`), and `tests/issue-7689-prepared-regexp-values.test.ts` holds two of them as
+ordinary rows that must compile and return.
 
 **acorn 8.16.0** (`planRegExpLiteral` with the Prepared lane's answers): 15 of 15 literals admitted (base: 8 of 15).
 
@@ -132,7 +131,7 @@ programs as `it.fails`, so the rows flip when the defect is fixed.
 
 | File | Head |
 | --- | --- |
-| `tests/issue-7689-prepared-regexp-values.test.ts` (new) | 7/7 (2 of them `it.fails`) |
+| `tests/issue-7689-prepared-regexp-values.test.ts` (new) | 7/7 |
 | `tests/issue-7354-u-abort-bodies.test.ts` | 40/40 |
 | `tests/issue-7364-prepared-named-refusals.test.ts` | 9/9 |
 | `tests/issue-7354-f0-dead-top-level-bindings.test.ts` | 89/89 |
@@ -156,9 +155,10 @@ head with or without this change. It is unrelated and untouched.
 - `h-script-var-dynamic-home`: the `return /a/` refusal row is dropped, with a pointer to the new test.
 - New test: `"" + /a/` and `/a/.source` are pinned as unnamed run-time traps (`abortsAtRunTime`).
 
-**Bytes.** `npm run -s check:prepared-bytes`, base (`b7e7507a` with the admission file of `7b371b5b`) vs head: 803 of
-804 rows identical. Row 73 (`function k() { return /a/; } k();`, a newly admitted literal) moves from `bytes` (`k` an
-abort body) to the known throw. `byte-diff-corpus` was not run because this checkout has no `test262/test`. Only
+**Bytes.** `npm run -s check:prepared-bytes`, re-measured 2026-12-03: a `git archive` of #7722 head `418b7646` vs this
+lane with it merged: 803 of
+804 rows identical. Row 73 (`function k() { return /a/; } k();`, a newly admitted literal) is the one that differs:
+on the base `k` is an abort body, on the head it creates the RegExp. `byte-diff-corpus` was not run because this checkout has no `test262/test`. Only
 `src/ir/program-source-units.ts` (the Prepared lane) answers `native-regexp-object`, and
 `supportsIrBackendTargetCapability` answers it `false`. So the ordinary pipeline does not reach the changed branches.
 

@@ -59,9 +59,9 @@ it.each([
   ["/a/.source", "var s = /a/.source;"],
 ])("%s builds and traps in the realm's unavailable row", async (_, source) => abortsAtRunTime(source), SLOW);
 
-// #7722's defect: the literal table is fixed before the middle end, which inlines `k` and duplicates its
-// `create-regexp` call, so `compile()` throws "regexp literal support: stale constructor occurrences".
-it.fails.each([["function k() { return /a/; } k();"], ["function k(){ return [/a/]; } var x = k();"]])(
+// The middle end inlines `k` into the top level and so copies its `create-regexp` call: the literal table must
+// survive a copied occurrence (#7722 threw "stale constructor occurrences" here until its validator repair).
+it.each([["function k() { return /a/; } k();"], ["function k(){ return [/a/]; } var x = k();"]])(
   "%s compiles and returns",
   async (source) => expect(await runPrepared(source)).toBe("returned"),
   SLOW,
