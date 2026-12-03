@@ -15,6 +15,7 @@
  * path), the home is mutable and untagged, and a call of the name reads it: the call planner plans no direct call of a
  * reassigned declaration (`imported-functions.ts`).
  */
+import { readsAmbientThisGlobal } from "../shared/body-references-own-this.js";
 import { ts } from "../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
 import { irSourceGlobalRef } from "./abi-bindings.js";
@@ -57,40 +58,36 @@ export function enclosingFunctionBody(node: ts.Node): ts.Node | undefined {
 }
 
 /**
- * The top-level function declarations of a program with one startup source that some identifier of that source reads
- * as a value, or that an Annex B block function writes, in source order. A call's callee is no value read: a call
- * stays the declaration's direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
- * its `prototype` included.
+ * A startup declaration needs a function value when the program reads that
+ * value or needs the dispatcher's receiver binding for a call of its name.
+ * The startup script owns the home even when a certified dynamic source uses it.
  */
-export function functionDeclarationsReadAsValues(
+export function functionDeclarationsNeedingValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
+  sourceFiles: readonly ts.SourceFile[],
 ): readonly ts.FunctionDeclaration[] {
   const source = startupSources[0]!;
-  // An ES module's declarations are no global bindings; an export names the unit (the export join's question).
+  // An ES module's declarations are not script global bindings.
   if (startupSources.length !== 1 || ts.isExternalModule(source)) return [];
-  const read = new Set<ts.Declaration>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && readsValue(node)) {
+  const values = new Set<ts.FunctionDeclaration>();
+  const visit = (node: ts.Node, startup: boolean): void => {
+    if (ts.isIdentifier(node) && !(ts.isFunctionDeclaration(node.parent) && node.parent.name === node)) {
       const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-      if (declaration) read.add(declaration);
+      if (declaration && ts.isFunctionDeclaration(declaration) && declaration.parent === source) {
+        const direct = ts.isCallExpression(node.parent) && node.parent.expression === node;
+        if (direct ? readsAmbientThisGlobal(declaration) : startup) values.add(declaration);
+      }
     }
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, (child) => visit(child, startup));
   };
-  visit(source);
-  // (#7372 2a-3) An Annex B block function of its name writes the binding: calls of the name then read the home.
+  sourceFiles.forEach((file) => visit(file, file === source));
+  // A script's Annex B block function can write the same binding.
   return source.statements.filter(
     (statement): statement is ts.FunctionDeclaration =>
       ts.isFunctionDeclaration(statement) &&
-      (read.has(statement) || (statement.name !== undefined && annexBWritesScriptBinding(source, statement.name.text))),
-  );
-}
-
-function readsValue(identifier: ts.Identifier): boolean {
-  const { parent } = identifier;
-  return !(
-    (ts.isFunctionDeclaration(parent) && parent.name === identifier) ||
-    (ts.isCallExpression(parent) && parent.expression === identifier)
+      (values.has(statement) ||
+        (statement.name !== undefined && annexBWritesScriptBinding(source, statement.name.text))),
   );
 }
 

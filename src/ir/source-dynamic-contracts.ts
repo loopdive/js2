@@ -29,6 +29,7 @@
  */
 import { primitiveRealmStringMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
+import { NATIVE_WRAPPER_CONSTRUCTORS } from "../runtime/contracts/native-realm-catalog.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
 import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
@@ -70,7 +71,7 @@ import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.
 import { stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
-import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
+import { functionDeclarationsNeedingValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
 import { readsOwnArgumentsLength } from "./analysis/ast-scope.js";
@@ -442,7 +443,9 @@ export function programDynamicContracts(
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   // (#7354 F1b) A function object's `name` is a native string.
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
-  const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, startupSources) : [];
+  const functionDeclarationValues = functionObjects
+    ? functionDeclarationsNeedingValues(checker, startupSources, sourceFiles)
+    : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
   const globals: RealmGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
@@ -457,11 +460,11 @@ export function programDynamicContracts(
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
-  const objects = builtinCaller ? { ...source, functions: true } : source;
+  const functions = builtinCaller || source.functions;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
-      objects.functions &&
+      functions &&
       functionCodeStrict !== undefined &&
       !ts.isSourceFile(code) &&
       readsAmbientThisGlobal(code)
@@ -469,6 +472,9 @@ export function programDynamicContracts(
       : { functionCodeStrict };
   };
   const receivers = receiverBindings(sourceFiles, codeStrictness);
+  const objects = receivers.coercesReceiver
+    ? { ...source, functions, present: true, globalObject: true, wrappers: new Set(NATIVE_WRAPPER_CONSTRUCTORS) }
+    : { ...source, functions };
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
@@ -550,8 +556,8 @@ export function programDynamicContracts(
  * One pass over every non-arrow function-like. (#7354 C2) `closuresBindReceivers`: some function expression binds its
  * own `this` from the dispatcher's receiver (`ambientThisStrict`, defined only where functions are values). (#7363
  * A4) `ambientThisMayBeGlobal`: some function that is not known strict reads its ambient `this` and lets it escape.
- * That one is judged from the code's own strictness, whether or not functions are values: a sloppy plain call gives
- * the global object too, and only the run-time trap in sloppy `dyn.current_this` stops it today (#7503).
+ * That one uses the code's strictness independently of function values and protects global alias analysis.
+ * `coercesReceiver` records whether sloppy `dyn.current_this` can produce the global object and wrappers.
  */
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],
@@ -560,14 +566,17 @@ function receiverBindings(
   readonly closuresBindReceivers: boolean;
   readonly closuresReadArgumentsLength: boolean;
   readonly ambientThisMayBeGlobal: boolean;
+  readonly coercesReceiver: boolean;
 } {
   let closuresBindReceivers = false;
   let closuresReadArgumentsLength = false;
   let ambientThisMayBeGlobal = false;
+  let coercesReceiver = false;
   const visit = (node: ts.Node): void => {
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
       closuresReadArgumentsLength ||= readsOwnArgumentsLength(node);
+      coercesReceiver ||= ambientThisStrict === false;
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
         functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
@@ -575,7 +584,7 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal };
+  return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal, coercesReceiver };
 }
 
 /**

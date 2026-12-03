@@ -204,12 +204,24 @@ function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | und
 const primitiveBase = (b: MemberAccessBuilders, kind: CarrierKind): string | undefined =>
   heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
-/** (#7561) An array-index key on an object that may be a String object, whose index properties the realm lacks. */
-const stringObjectIndex = (b: MemberAccessBuilders, name: string): boolean =>
-  b.wrappers.has("String") && isArrayIndexKey(name);
-/** The (#7486) reason of that access's run-time abort. */
-const stringObjectIndexReason = (operation: string) =>
-  `${operation} of an object that may be a String object: needs its index properties`;
+/** (#7561) An object with virtual String indices needs property support the realm lacks. */
+function guardStringIndices(
+  b: MemberAccessBuilders,
+  { instr, recv, key }: MemberSite,
+  { operation, resultType }: Pick<Access, "operation" | "resultType">,
+  name: string | undefined,
+  ordinary: (result: IrValueId) => IrInstr[],
+  abort: Abort,
+  result: IrValueId,
+): IrInstr[] {
+  if (!b.wrappers.has("String") || (name !== undefined && !isArrayIndexKey(name))) return ordinary(result);
+  const indexed = b.fresh();
+  const reason = `${operation} of an object that may be a String object: needs its index properties`;
+  return [
+    ...stringObjectHasIndices(b, instr, recv, indexed, resultType === BOOLEAN ? undefined : key),
+    b.branch(indexed, (r) => abort(reason, r), ordinary, result, resultType),
+  ];
+}
 
 /**
  * The access a receiver of one of `kinds` cannot have, and what the realm lacks for it: "member read 'toFixed' of a
@@ -340,9 +352,15 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
     object: (r, abort) =>
-      stringObjectIndex(b, name)
-        ? abort(stringObjectIndexReason(access.operation), r)
-        : objectRead(instr.recv, "object", r, abort),
+      guardStringIndices(
+        b,
+        memberSite(instr),
+        access,
+        name,
+        (s) => objectRead(instr.recv, "object", s, abort),
+        abort,
+        r,
+      ),
     function: (r, _throwTypeError, abort) =>
       accessFunctionArguments(
         b,
@@ -440,9 +458,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot set properties of ${kind} (setting '${name}')`, r),
     unread,
     object: (r, abort, throwTypeError) =>
-      stringObjectIndex(b, name)
-        ? abort(stringObjectIndexReason(access.operation), r)
-        : put("object", r, throwTypeError),
+      guardStringIndices(b, memberSite(instr), access, name, (s) => put("object", s, throwTypeError), abort, r),
     function: (r, throwTypeError, abort) =>
       accessFunctionArguments(b, instr.recv, name, r, (s) => put("function", s, throwTypeError), abort),
     primitive: (kind, r, throwTypeError) => {
@@ -490,9 +506,7 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     nullish: (_kind, r, throwTypeError) => throwTypeError("Cannot convert undefined or null to object", r),
     unread: (r) => booleanConst(false, r),
     object: (r, abort, throwTypeError) =>
-      stringObjectIndex(b, name)
-        ? abort(stringObjectIndexReason(access.operation), r)
-        : remove("object", r, throwTypeError),
+      guardStringIndices(b, site, access, name, (s) => remove("object", s, throwTypeError), abort, r),
     function: (r, throwTypeError) => remove("function", r, throwTypeError),
     primitive: (_kind, r) => [booleanConst(true, r)],
   };
@@ -547,6 +561,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     b.kinds.learn(key, [kind]);
     return [carried(site.key, key), key];
   };
+  const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
   const keyed = (
     receiver: "object" | "function",
     r: IrValueId,
@@ -604,8 +619,12 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         b.branch(known, readOrWrite, absent, s, resultType),
       ];
     };
+    const withKey = (key: IrValueId, lookup: (out: IrValueId) => IrInstr[]): IrInstr[] =>
+      receiver === "function"
+        ? lookup(r)
+        : guardStringIndices(b, { ...site, key }, { operation, resultType }, undefined, lookup, abort, r);
     const kinds = b.kindsOf(site.key);
-    if (kinds.length === 1 && kinds[0] === "string") return named(site.key, r);
+    if (kinds.length === 1 && kinds[0] === "string") return withKey(site.key, (out) => named(site.key, out));
 
     // Strings and object coercions can produce any name. Other primitives use the direct access path.
     const namedKinds = kinds.filter(
@@ -613,22 +632,25 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     );
     const [text, key] = [b.fresh(), b.fresh()];
     const conversion = [...b.stringOf(instr, site.key, text), carried(text, key)];
-    if (namedKinds.length === kinds.length) return [...conversion, ...named(key, r)];
-    if (namedKinds.length === 0) return [...conversion, ...access(key, r)];
-    const lookup = b.fresh();
     return [
       ...conversion,
-      ...b.anyKind(instr, namedKinds, site.key, lookup),
-      b.branch(
-        lookup,
-        (out) => named(key, out),
-        (out) => access(key, out),
-        r,
-        resultType,
-      ),
+      ...withKey(key, (out) => {
+        if (namedKinds.length === kinds.length) return named(key, out);
+        if (namedKinds.length === 0) return access(key, out);
+        const lookup = b.fresh();
+        return [
+          ...b.anyKind(instr, namedKinds, site.key, lookup),
+          b.branch(
+            lookup,
+            (s) => named(key, s),
+            (s) => access(key, s),
+            out,
+            resultType,
+          ),
+        ];
+      }),
     ];
   };
-  const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
   return {
     operation,
     resultType,
@@ -658,15 +680,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
     unread,
-    object: (r, abort, throwTypeError) => {
-      const ordinary = (s: IrValueId) => keyed("object", s, throwTypeError, abort);
-      if (!b.wrappers.has("String")) return ordinary(r);
-      const indexed = b.fresh();
-      return [
-        ...stringObjectHasIndices(b, instr, recv, indexed),
-        b.branch(indexed, (s) => abort(stringObjectIndexReason(operation), s), ordinary, r, resultType),
-      ];
-    },
+    object: (r, abort, throwTypeError) => keyed("object", r, throwTypeError, abort),
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
     primitive: (kind, r, _throw) =>
       deleting
