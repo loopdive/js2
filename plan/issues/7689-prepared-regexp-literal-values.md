@@ -1,7 +1,8 @@
 ---
 id: 7689
 title: "Prepared path: a RegExp literal is an ordinary value in every expression position"
-status: in-progress
+status: done
+completed: 2026-12-03
 created: 2026-12-02
 updated: 2026-12-03
 priority: high
@@ -64,10 +65,10 @@ string arguments (the realm serves only `trim`, `indexOf` and `charCodeAt`).
 
 | Slice | Content | State |
 | --- | --- | --- |
-| S1 | this issue | in progress |
-| S2 | `RegExp.prototype.exec` with the match array (`index`, `input`, captures) = #7369 R2; acorn calls it 12 times | next, own issue, unless the #7369 owner takes it |
-| S3 | a RegExp argument of `String.prototype.replace / split / match` (acorn: 6 + 1 + 1 sites); needs the String.prototype provider for those methods first, which is not RegExp work | own issue |
-| S4 | `new RegExp(str, flags)` over run-time strings (acorn L279 `wordsRegexp`, L5831); needs the run-time pattern compiler (`src/codegen/regex-runtime/`, about 3,200 lines) as pure builders | own issue, large |
+| S1 | this issue | done |
+| S2 | `RegExp.prototype.exec` with the match array (`index`, `input`, captures) = #7369 R2; acorn calls it 12 times | dropped: the #7369 owner has it (#7526, 2026-12-02) |
+| S3 | a RegExp argument of `String.prototype.replace / split / match` (acorn: 6 + 1 + 1 sites); needs the String.prototype provider for those methods first, which is not RegExp work | parked behind lane #7693 (String.prototype provider) |
+| S4 | `new RegExp(str, flags)` over run-time strings (acorn L279 `wordsRegexp`, L5831); needs the run-time pattern compiler (`src/codegen/regex-runtime/`, about 3,200 lines) as pure builders | #7698 (context-free compiler), then #7699 (lowering) |
 | — | `new RegExp` over strings with static provenance (acorn L42, L43, L243), module storage of a literal, `source` and flags | #7369 owner and Session B (coordination PR #7526, 2026-12-02) |
 
 ## Implementation Plan
