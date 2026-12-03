@@ -60,10 +60,20 @@ describe("#7354 L0c — function declarations inside functions", () => {
     await abortsAtRunTime(source, runnerOptions());
   });
 
-  it("ends at the run-time abort where a declaration shares a parameter's name", async () => {
-    await abortsAtRunTime(
-      "function t(g) { function g() { return 2; } return typeof g; }\nvar r = t(1);",
-      runnerOptions(),
-    );
+  it.each([
+    [
+      "initializes the parameter binding before the first statement",
+      "function t(g) { function capture() { return g; } return capture()(); function g() { return 1; } function g() { return 2; } }\nvar out = String(t(9));",
+    ],
+    [
+      "shares the initialized binding with mapped arguments",
+      "function t(g) { var same = g === arguments[0]; arguments[0] = 5; return same && g === 5; function g() {} }\nvar out = String(t(9));",
+    ],
+    [
+      "retains the incoming value in strict arguments",
+      'function t(g) { "use strict"; return arguments[0] === 9 && typeof g === "function"; function g() {} }\nvar out = String(t(9));',
+    ],
+  ])("%s", async (_label, source) => {
+    await agrees(source);
   });
 });

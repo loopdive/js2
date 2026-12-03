@@ -249,7 +249,7 @@ const copy = (
 
 /**
  * `arguments(vector, from, tail) -> vector`: a new argument vector of `vector`'s elements from `from` (clamped to its
- * length) followed by `tail`'s.
+ * length) followed by `tail`'s (null: none).
  */
 export function buildArgumentsDefinition(vector: ArgumentVectorLayout): Definition {
   const [data, length, start, tailData, tailLength, out] = [3, 4, 5, 6, 7, 8];
@@ -275,7 +275,15 @@ export function buildArgumentsDefinition(vector: ArgumentVectorLayout): Definiti
       { op: "i32.lt_u" },
       { op: "select" },
       { op: "local.set", index: start },
-      ...unpack(vector, 2, tailData, tailLength),
+      get(2),
+      { op: "ref.is_null" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        // No elements: `array.copy` still needs a non-null source, and the head's array serves without allocating.
+        then: [get(data), { op: "local.set", index: tailData }],
+        else: unpack(vector, 2, tailData, tailLength),
+      },
       ...head(),
       get(tailLength),
       { op: "i32.add" },
