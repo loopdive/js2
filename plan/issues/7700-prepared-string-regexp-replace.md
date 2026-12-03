@@ -1,7 +1,7 @@
 ---
 id: 7700
 title: "Prepared IR path: String.prototype.replace / split / match with a RegExp (acorn M1)"
-status: in-progress
+status: blocked
 sprint: current
 created: 2026-12-03
 updated: 2026-12-03
@@ -42,6 +42,15 @@ On #7733's head `1967f8d3`, which carries #7722's RegExp literals and native mat
 
 Coordination: Session B (Codex) was asked on #7526 (2026-12-03) whether its unpushed tree already serves these
 forms. If it does, this plan is shelved.
+
+## Status: shelved (2026-12-03)
+
+Session B (Codex) answered on #7526 ([comment](https://github.com/loopdive/js2/pull/7526#issuecomment-7366566220),
+03:26Z). Its staged acorn tree already has default-protocol RegExp `replace` (`js.object.regexp-replace-template`,
+`src/ir/program/dynamic-string-replace.ts`), `split` with the module RegExp `lineBreak`, and the non-global `match`
+result with captures, all on the required Prepared standalone path, sharing the native search VM. Session B asked
+us to hold this slice while it integrates. No code was written here. The plan below is kept for reference, and as a
+checklist to review Session B's PR against.
 
 ## Implementation Plan — slice 1: `replace(<RegExp>, <string>)`
 
