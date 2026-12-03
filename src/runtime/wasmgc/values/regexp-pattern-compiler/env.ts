@@ -12,13 +12,14 @@
  * `child` is the first operand / first list element, `next` the following
  * sibling in the parent's list (CAT parts, ALT options). Character-class
  * ranges live in a separate growable pool of `[lo, hi]` pairs.
+ *
+ * Nothing here reads a compile context: the module that links the compiler
+ * supplies the type, tag and function indices and receives each finished
+ * helper through {@link RxEnv.define}, so the legacy emitter and a Prepared
+ * realm register the same functions.
  */
-import type { Instr, ValType } from "../../ir/types.js";
-import type { CodegenContext } from "../context/types.js";
-import { mintDefinedFunc, pushDefinedFunc } from "../func-space.js";
-import { regexI32ArrayType } from "../native-regex.js";
-import { addFuncType } from "../registry/types.js";
-import { ensureExnTag } from "../registry/physical-imports.js";
+import type { FuncHandle, Instr, LocalDef, TypeHandle, ValType } from "../../../../wasm/model/instructions.js";
+import type { StructTypeDef } from "../../../../wasm/model/module-records.js";
 import { Locals, add, c, get, mul, resolveLabels, type X } from "./dsl.js";
 
 // ---- state struct fields -------------------------------------------------
@@ -94,102 +95,104 @@ export const ERR_SYNTAX = 2;
 /** Largest `{n,m}` bound the emitter expands (matches compile.ts). */
 export const MAX_REPEAT = 1000;
 
-export type RxFnName =
-  | "grow"
-  | "node"
-  | "emit"
-  | "range"
-  | "peek"
-  | "peekAt"
-  | "scanGroups"
-  | "parseName"
-  | "nameIndex"
-  | "parseAlt"
-  | "parseTerm"
-  | "parseAtom"
-  | "parseGroup"
-  | "parseEscape"
-  | "escapeUnit"
-  | "legacyOctal"
-  | "hex"
-  | "readCp"
-  | "braceQuant"
-  | "parseClass"
-  | "classAtom"
-  | "foldRange"
-  | "shorthand"
-  | "property"
-  | "propMask"
-  | "gcRanges"
-  | "sortMerge"
-  | "complementFrom"
-  | "classNode"
-  | "uChar"
-  | "emitNode"
-  | "emitList"
-  | "emitAlt"
-  | "emitStar"
-  | "emitOpt"
-  | "emitPlus"
-  | "emitRep"
-  | "emitChar"
-  | "emitClear"
-  | "canEmpty"
-  | "capVisit"
-  | "classOffset"
-  | "drain";
+/**
+ * Every helper function, in the order the linking module reserves their
+ * indices: the order is part of the emitted module, so it does not change.
+ */
+export const RX_FN_NAMES = [
+  "grow",
+  "node",
+  "emit",
+  "range",
+  "peek",
+  "peekAt",
+  "scanGroups",
+  "parseName",
+  "nameIndex",
+  "parseAlt",
+  "parseTerm",
+  "parseAtom",
+  "parseGroup",
+  "parseEscape",
+  "escapeUnit",
+  "legacyOctal",
+  "hex",
+  "readCp",
+  "braceQuant",
+  "parseClass",
+  "classAtom",
+  "foldRange",
+  "shorthand",
+  "property",
+  "propMask",
+  "gcRanges",
+  "sortMerge",
+  "complementFrom",
+  "classNode",
+  "uChar",
+  "emitNode",
+  "emitList",
+  "emitAlt",
+  "emitStar",
+  "emitOpt",
+  "emitPlus",
+  "emitRep",
+  "emitChar",
+  "emitClear",
+  "canEmpty",
+  "capVisit",
+  "classOffset",
+  "drain",
+] as const;
+
+export type RxFnName = (typeof RX_FN_NAMES)[number];
+
+/** A finished helper function, ready to register under its reserved index. */
+export interface RxFnDefinition {
+  readonly name: string;
+  readonly params: ValType[];
+  readonly results: ValType[];
+  readonly locals: LocalDef[];
+  readonly body: Instr[];
+}
 
 export interface RxEnv {
-  readonly ctx: CodegenContext;
   /** `$__RxState` struct type. */
-  readonly st: number;
+  readonly st: TypeHandle;
   /** Growable `i32` array type (shared with the VM's program arrays). */
-  readonly arr: number;
+  readonly arr: TypeHandle;
   /** Native string code-unit array type. */
-  readonly sdata: number;
+  readonly sdata: TypeHandle;
   readonly tag: number;
-  readonly fn: Record<RxFnName, number>;
-  /** Whether the General_Category span table is linked into this module. */
-  readonly withProps: boolean;
+  readonly fn: Record<RxFnName, FuncHandle>;
+  /**
+   * The General_Category span table (`start << 5 | category`, sorted), or
+   * `null` when the module does not link it and `\p{…}` refuses.
+   */
+  readonly propertySpans: readonly number[] | null;
+  /** Registers helper `fn` at `this.fn[fn]`. */
+  readonly define: (fn: RxFnName, definition: RxFnDefinition) => void;
 }
 
-export const stRef = (E: RxEnv): ValType => ({ kind: "ref", typeIdx: E.st });
+const stRef = (E: RxEnv): ValType => ({ kind: "ref", typeIdx: E.st });
 export const arrRef = (E: RxEnv): ValType => ({ kind: "ref", typeIdx: E.arr });
 
-/** Ensure the `$__RxState` struct and return its type index. */
-export function ensureRxStateType(ctx: CodegenContext): number {
-  const name = "__RxState";
-  const existing = ctx.structMap.get(name);
-  if (existing !== undefined) return existing;
-  const arr = regexI32ArrayType(ctx);
-  const fields = Array.from({ length: STATE_FIELD_COUNT }, (_, i) => ({
-    name: `f${i}`,
-    type: (i === F_SRC
-      ? { kind: "ref", typeIdx: ctx.nativeStrDataTypeIdx }
-      : ARR_FIELDS.has(i)
-        ? { kind: "ref", typeIdx: arr }
-        : { kind: "i32" }) as ValType,
-    mutable: true,
-  }));
-  const typeIdx = ctx.mod.types.length;
-  ctx.mod.types.push({ kind: "struct", name, fields });
-  ctx.structMap.set(name, typeIdx);
-  ctx.typeIdxToStructName.set(typeIdx, name);
-  ctx.structFields.set(name, fields);
-  return typeIdx;
-}
+export const RX_STATE_STRUCT_NAME = "__RxState";
 
-export function makeRxEnv(ctx: CodegenContext, fnNames: readonly RxFnName[], withProps: boolean): RxEnv {
-  const fn = {} as Record<RxFnName, number>;
-  for (const name of fnNames) fn[name] = mintDefinedFunc(ctx);
+/** The `$__RxState` struct: every field mutable, refs per {@link ARR_FIELDS}. */
+export function buildRxStateType(i32ArrayTypeIdx: TypeHandle, stringDataTypeIdx: TypeHandle): StructTypeDef {
   return {
-    ctx,
-    st: ensureRxStateType(ctx),
-    arr: regexI32ArrayType(ctx),
-    sdata: ctx.nativeStrDataTypeIdx,
-    tag: ensureExnTag(ctx),
-    fn,
-    withProps,
+    kind: "struct",
+    name: RX_STATE_STRUCT_NAME,
+    fields: Array.from({ length: STATE_FIELD_COUNT }, (_, i) => ({
+      name: `f${i}`,
+      type: (i === F_SRC
+        ? { kind: "ref", typeIdx: stringDataTypeIdx }
+        : ARR_FIELDS.has(i)
+          ? { kind: "ref", typeIdx: i32ArrayTypeIdx }
+          : { kind: "i32" }) as ValType,
+      mutable: true,
+    })),
   };
 }
 
@@ -217,13 +220,7 @@ export function defineRxFn(
     def.type.kind === "i32" ? [...c(0), { op: "local.set", index: params.length + i } as Instr] : [],
   );
   const body = resolveLabels([...zeroInit, ...built]);
-  pushDefinedFunc(E.ctx, E.fn[name], {
-    name: `__rx_${name}`,
-    typeIdx: addFuncType(E.ctx, params, results),
-    locals: L.defs,
-    body,
-    exported: false,
-  });
+  E.define(name, { name: `__rx_${name}`, params, results, locals: L.defs, body });
 }
 
 // ---- accessors -----------------------------------------------------------

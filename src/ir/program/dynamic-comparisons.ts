@@ -28,10 +28,21 @@ const pair = (values: readonly IrValueId[]): Pair => [values[0]!, values[1]!];
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];
 const BIGINT: readonly CarrierKind[] = ["bigint"];
+const NUMBER: readonly CarrierKind[] = ["number"];
+
+const numberEqual = (lhs: IrValueId, rhs: IrValueId, result: IrValueId, resultType: IrType): IrInstr => ({
+  kind: "binary",
+  op: "f64.eq",
+  lhs,
+  rhs,
+  result,
+  resultType,
+});
 
 export function comparisonBuilders(
   builders: ChainBuilders,
   { toNumber, primitivesOf }: ReturnType<typeof conversionBuilders>,
+  boxedNumber: (value: IrValueId) => IrValueId | undefined,
 ) {
   const { admitted, intrinsic, fresh, holds, branch } = builders;
   /**
@@ -70,7 +81,7 @@ export function comparisonBuilders(
   };
   /** `then` where the test holds, `else_` where not: one arm when the kinds decide it, a branch otherwise. */
   const choose = (
-    test: ReturnType<typeof operandsHold>,
+    test: ReturnType<ChainBuilders["holds"]>,
     then: (r: IrValueId) => IrInstr[],
     else_: (r: IrValueId) => IrInstr[],
     result: IrValueId,
@@ -122,6 +133,26 @@ export function comparisonBuilders(
     return [...instrs, ...textOrNumber(instr, values, compare, order, result, type)];
   };
 
+  /** Compare a number box's original value, guarding any operand still on the carrier. */
+  const strictEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
+    const [left, right] = operands.map(boxedNumber);
+    if (left === undefined && right === undefined) return [intrinsic(instr, "js.value.strict_eq", operands, result)];
+    const type = instr.resultType!;
+    if (left !== undefined && right !== undefined) return [numberEqual(left, right, result, type)];
+    const number = left ?? right!;
+    const carrier = left === undefined ? operands[0] : operands[1];
+    return choose(
+      holds(instr, carrier, NUMBER),
+      (r) => {
+        const unboxed = fresh();
+        return [intrinsic(instr, "js.number.unbox", [carrier], unboxed), numberEqual(number, unboxed, r, type)];
+      },
+      (r) => [booleanConst(false, r)],
+      result,
+      type,
+    );
+  };
+
   /**
    * `l == r` of two once-evaluated carrier operands into `result`. `undefined` and `null` equal each other and nothing
    * else, without a conversion; two objects are equal only as the same object, without a conversion; otherwise the
@@ -144,7 +175,7 @@ export function comparisonBuilders(
       // Two strings, or (#7732) two BigInts.
       const equalStrings = (s: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", values, s)];
       const equalNumbers = (numbers: readonly IrValueId[], s: IrValueId): IrInstr[] => [
-        { kind: "binary", op: "f64.eq", lhs: numbers[0]!, rhs: numbers[1]!, result: s, resultType: type },
+        numberEqual(numbers[0]!, numbers[1]!, s, type),
       ];
       return [
         ...instrs,
@@ -172,5 +203,5 @@ export function comparisonBuilders(
       type,
     );
   };
-  return { relational, looseEquality };
+  return { relational, strictEquality, looseEquality };
 }
