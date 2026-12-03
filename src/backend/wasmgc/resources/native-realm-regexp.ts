@@ -1,13 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  REALM_BRAND,
-  REGEXP_PROTOTYPE_ID,
-  REGEXP_PROTOTYPE_SOURCE,
-  REGEXP_SOURCE_GETTER_ID,
-} from "../../../runtime/contracts/native-realm-catalog.js";
-import { RE_FIELD_SOURCE } from "../../../runtime/wasmgc/values/regexp-carrier-layouts.js";
-import { buildRegExpAccessorBody } from "../../../runtime/wasmgc/values/regexp-accessor-bodies.js";
-import type { BuiltinFunctionPropertyOperands } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
+import { REALM_BRAND } from "../../../runtime/contracts/native-realm-catalog.js";
 import { asOrdinaryObject } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { createOpenObjectSubtypeDeclaration } from "../../../runtime/wasmgc/values/object-layouts.js";
 import {
@@ -16,7 +8,6 @@ import {
 } from "../../../runtime/wasmgc/values/ordinary-object-storage-bodies.js";
 import { DESCRIPTOR_WORD } from "../../../shared/contracts/descriptor-word.js";
 import {
-  builtinFailure,
   builtinTypeError,
   builtinUndefined,
   type BuiltinFunctionBodyOperands,
@@ -403,45 +394,5 @@ export function reserveNativeRealmRegExpMatch(
     globals: vm.globals,
     types: vm.types,
     functions: Object.freeze([...vm.functions, setProperty, ...(match ? [match] : []), ...(exec ? [exec] : [])]),
-  });
-}
-
-/**
- * (#7739) %RegExp.prototype%'s `source` getter `__realm_regexp_source(this)`, the algorithm its kernel entry calls
- * (`NativeBuiltinFunctionDependencies.algorithms`). A realm RegExp's matcher holds EscapeRegExpPattern's text, a
- * literal's from the compile-time table and a constructed one's from the run-time escape, so the getter reads it.
- */
-export function reserveNativeRealmRegExpAccessors(tx: PhysicalModuleReservations, key: string) {
-  const EXT = { kind: "externref" } as const;
-  const source = tx.reserveFunction(key + ":source", "__realm_regexp_source", { params: [EXT], results: [EXT] });
-  /** `regexp`: where the realm creates RegExp objects, their resources. */
-  function fill(
-    kernel: BuiltinFunctionPropertyOperands,
-    regexp?: Pick<ReturnType<typeof reserveNativeRealmRegExpResources>, "carrier" | "matcher">,
-  ): void {
-    tx.fillFunction(
-      source,
-      buildRegExpAccessorBody({
-        ...(regexp && {
-          regexp: {
-            carrierTypeIdx: regexp.carrier.typeIndex,
-            read: [
-              { op: "struct.get", typeIdx: regexp.carrier.typeIndex, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
-              { op: "struct.get", typeIdx: regexp.matcher.typeIndex, fieldIdx: RE_FIELD_SOURCE },
-              { op: "extern.convert_any" },
-            ],
-          },
-        }),
-        prototype: kernel.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID)!.global,
-        sameValue: kernel.sameValue,
-        prototypeAnswer: kernel.text(REGEXP_PROTOTYPE_SOURCE),
-        incompatible: builtinFailure(kernel),
-      }),
-    );
-  }
-  return Object.freeze({
-    algorithms: Object.freeze({ [REGEXP_SOURCE_GETTER_ID]: source }),
-    functions: Object.freeze([source]),
-    fill,
   });
 }

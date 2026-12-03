@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7739 — on the Prepared path `RegExp.prototype.source` is a getter-only accessor of the realm's %RegExp.prototype%:
-// a realm RegExp answers its matcher's source, which is EscapeRegExpPattern's text for a literal (compile time) and a
-// constructed RegExp (run time) alike; %RegExp.prototype% answers "(?:)"; any other receiver throws a TypeError. Each
+// #7739 — on the Prepared path %RegExp.prototype%'s getter-only accessors are the realm's: `source` answers a realm
+// RegExp's matcher source, which is EscapeRegExpPattern's text for a literal (compile time) and a constructed RegExp
+// (run time) alike, and "(?:)" for %RegExp.prototype%; each flag getter answers its flag's bit, and `undefined` for
+// %RegExp.prototype%; `flags` reads the eight flag getters through [[Get]]; any other receiver throws a TypeError. Each
 // compile takes seconds to tens of seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
 import { agreesWithNode, throwsAsNode } from "./helpers/prepared-node-agreement.js";
@@ -46,5 +47,39 @@ it(
 try { out += Object.create(RegExp.prototype).source; } catch (e) { out += e instanceof TypeError; }`);
     await throwsAsNode(`Object.create(/a/).source;`);
   },
+  SLOW,
+);
+
+it(
+  "every flag getter, flags and lastIndex agree with node, on realm RegExps and the prototype",
+  async () =>
+    agreesWithNode(`var r = /a/g;
+var out = r.flags + "|" + r.global + "|" + (r.flags !== "g" || r.global !== true) + r.lastIndex;
+var v = "unicodeSets"; // a computed key: the type check's lib predates \`unicodeSets\`
+var all = new RegExp("a", "dgimsuy");
+out += "|" + all.flags + all.hasIndices + all.global + all.ignoreCase + all.multiline + all.dotAll + all.unicode;
+out += all[v] + all.sticky;
+var none = /b/;
+out += "|" + none.flags + none.hasIndices + none.global + none.ignoreCase + none.multiline + none.dotAll + none.unicode;
+out += none[v] + none.sticky;
+out += "|" + RegExp.prototype.flags + RegExp.prototype.global + RegExp.prototype.sticky + RegExp.prototype.hasIndices;
+var t;
+try { t = Object.create(/a/).global; } catch (e) { t = e instanceof TypeError; }
+out += "|" + t;`),
+  SLOW,
+);
+
+it(
+  "flags reads the flag getters through [[Get]], and acorn's lineBreak source agrees with node",
+  async () =>
+    agreesWithNode(`var r = /a/gi;
+Object.defineProperty(r, "global", { value: 0 });
+Object.defineProperty(r, "sticky", { get: function () { return "yes"; } });
+var out = r.flags;
+var t;
+try { t = Object.create(/a/g).flags; } catch (e) { t = e instanceof TypeError; }
+out += "|" + t;
+var lineBreak = /\\r\\n?|\\n|\\u2028|\\u2029/;
+out += "|" + lineBreak.source.length + new RegExp(lineBreak.source, "g").flags;`),
   SLOW,
 );

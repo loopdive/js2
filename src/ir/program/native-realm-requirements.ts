@@ -5,7 +5,7 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
-  REGEXP_SOURCE_GETTER_ID,
+  REGEXP_GETTER_IDS,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
@@ -349,11 +349,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
-  // (#7739) The prototype's `source` getter comes with it: the prototype's modelled keys are static.
+  // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {
-    members: [...familyIntrinsics(["RegExp"]), REGEXP_SOURCE_GETTER_ID],
+    members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS],
     contracts: new Set([...REGEXP_CREATING, "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
-    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, REGEXP_SOURCE_GETTER_ID],
+    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
     pinned: pinnedMembers([
       {
         name: "RegExp",

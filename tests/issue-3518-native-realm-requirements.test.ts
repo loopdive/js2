@@ -121,7 +121,16 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%RegExp%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
-      // (#7739) RegExp.prototype.source, a getter-only accessor
+      // (#7739) RegExp.prototype's getter-only accessors
+      "%get RegExp.prototype.flags%",
+      "%get RegExp.prototype.hasIndices%",
+      "%get RegExp.prototype.global%",
+      "%get RegExp.prototype.ignoreCase%",
+      "%get RegExp.prototype.multiline%",
+      "%get RegExp.prototype.dotAll%",
+      "%get RegExp.prototype.unicode%",
+      "%get RegExp.prototype.unicodeSets%",
+      "%get RegExp.prototype.sticky%",
       "%get RegExp.prototype.source%",
     ]);
     for (const row of rows) {

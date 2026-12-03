@@ -1,16 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
   DATE_PROTOTYPE_ID,
+  REGEXP_ACCESSORS,
   REGEXP_PROTOTYPE_ID,
-  REGEXP_SOURCE_GETTER_ID,
+  regexpGetterId,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
-import {
-  reserveNativeRealmRegExpAccessors,
-  reserveNativeRealmRegExpMatch,
-  reserveNativeRealmRegExpResources,
-} from "../resources/native-realm-regexp.js";
+import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
+import { reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
 import { builtinThrow, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
@@ -539,8 +537,11 @@ function reserveKernelResources(
         )
       : undefined;
   // (#7739) The getters of %RegExp.prototype% the realm holds, which the kernel's entries call.
-  const regexpAccessors = pack.requirements.description.intrinsics.includes(REGEXP_SOURCE_GETTER_ID)
-    ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors")
+  const heldAccessors = REGEXP_ACCESSORS.filter((name) =>
+    pack.requirements.description.intrinsics.includes(regexpGetterId(name)),
+  );
+  const regexpAccessors = heldAccessors.length
+    ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
@@ -821,7 +822,12 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
           .functions[1]!,
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
-    k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), k.regexp);
+    k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
+      get: k.kernel.functions.get.handle,
+      values: pack.strings.number!.values.types,
+      layout: pack.strings.number!.flatten.stringPack.layout,
+      ...(k.regexp ? { regexp: k.regexp } : {}),
+    });
     fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
   } catch (error) {

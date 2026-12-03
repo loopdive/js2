@@ -8,7 +8,7 @@ import {
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import {
   REGEXP_PROTOTYPE_SOURCE,
-  REGEXP_SOURCE_GETTER_ID,
+  regexpGetterId,
   type NativeRealmProperty,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
@@ -51,7 +51,7 @@ export function planNativeRealmLiterals(
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
-      ...(heldIds.has(REGEXP_SOURCE_GETTER_ID) ? [REGEXP_PROTOTYPE_SOURCE] : []),
+      ...(heldIds.has(regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldRows.flatMap((row) => [
         ...(row.callable ? [row.callable.initialName] : []),
