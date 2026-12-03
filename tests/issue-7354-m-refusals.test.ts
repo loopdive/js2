@@ -158,7 +158,6 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
     ],
-    ["G45: in", "function f(v){ return 'a' in v; } f({a:1});", gapText("__extern_has")],
     // (#7354 O1) Object.defineProperty and its three siblings run (tests/issue-7354-o1-*); a static the catalog does
     // not mark native stays refused: (#7574) `Object` is a value, whose identity row lacks the static.
     [
@@ -175,3 +174,9 @@ describe("#7354 M1 — refusals that stay", () => {
     expect(await refusal(source)).toContain(reason);
   });
 });
+
+it(
+  "answers G45: in through ordinary property lookup",
+  () => agreesWithNode("function f(v){ return 'a' in v; } var out = String(f({a:1})) + String(f({}));"),
+  180_000,
+);
