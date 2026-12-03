@@ -178,10 +178,26 @@ Target structure, mirroring how String.prototype algorithms are already listed
   `delete g[1]`) is the abort "member delete '1' of an object that may be a
   String object", so the HasProperty-before-Get case with a deleting getter is
   not in the tests.
+- **join (#7716) is in the table** since the merge of main (2026-12-03): the
+  fourth name of `NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`, with no constant, rung
+  name or rung of its own. It now reuses `lengthOfArrayLike`, `indexKey`,
+  `typeErrorAnswer` and `numberConst`; `check:prepared-bytes` is identical to
+  the post-merge base. Through the table, the wrapper reservation now also
+  fires when `join` is read as a value (a borrowed join on a Boolean or Number
+  receiver boxes instead of aborting). The index loop uses main's general
+  `slot(name, type)` allocator in place of `indexSlot`.
+- **Realm catalog test.** `tests/issue-3518-native-realm-requirements.test.ts`
+  lacked `%String.fromCharCode%`, `%String.prototype.charCodeAt%` and
+  `%String.prototype.indexOf%` on main `d61e7403` (fixed on main since); this
+  lane adds the four Array.prototype ids.
 
 ## Follow-ups (not in this PR)
 
 - `map` (1 call in acorn, needs callback invocation and array creation).
-- `join` is PR #7716; when it lands after this one its rung moves into the table.
+- join's receiver (`unlessStringObject`, a String primitive converted rather
+  than the String arm of `arrayLikeReceiver`) and its two-slot loop (output and
+  index) keep #7716's shape: moving them onto `arrayLikeReceiver` and
+  `indexLoop` changes the emitted instructions, so it needs its own measured
+  change.
 - `slice`, `lastIndexOf`, `concat`, `forEach`, `some`, `includes`: no array
   receiver in acorn today; one name plus one algorithm each when needed.
