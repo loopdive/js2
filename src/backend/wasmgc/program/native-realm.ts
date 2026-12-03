@@ -373,7 +373,7 @@ function beginRealm(
   });
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
-    { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) },
+    { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf, requirements.description.scriptProperties) },
     {
       arguments: substrate.arguments,
       argumentPlan: substrate.argumentPlan,

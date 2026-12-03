@@ -51,6 +51,7 @@ export function sourceDynamicProvenance(
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
@@ -102,6 +103,7 @@ export function sourceDynamicProvenance(
     dynamicCarrier && (rewrittenStringLocal(checker, declaration) || isHoistedVar(declaration, checker));
 
   const bindingCarries = (node: ts.Identifier, self: ts.VariableDeclaration | undefined): boolean => {
+    if (readsScriptVarProperty?.(node)) return true;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     if (declaration === undefined) return true;
     if (declaration === self) return false;

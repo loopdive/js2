@@ -134,6 +134,8 @@ function lowerUnitOnce(
     sourceClosureInvocation: (expression) => lowering.closureInvocations.get(expression),
     sourceClosureCallableParameter: (node) => lowering.closureCallableParameters.has(node),
     resolveModuleBinding: resolveBinding,
+    ownsScriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+    readsScriptVarProperty: dynamicContracts.scriptVarProperties?.resolves,
     scriptVarModel: () => "with-for-in-heads",
     // (#7363) This script's: a called eval source makes none, so a call of it never remakes a function object.
     moduleInitFunctionValues: () =>
