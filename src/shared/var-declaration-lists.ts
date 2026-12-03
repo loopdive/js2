@@ -24,9 +24,7 @@ export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean 
  * - `"statement-and-for-heads"`: `var` statements and `for (;;)` heads (legacy, the ordinary selector and the
  *   ordinary integration);
  * - `"with-for-in-heads"`: also a `for (var k in o)` head with one identifier declaration and no initializer (the
- *   Prepared producer, whose for-in lowering writes each key into that script var); (#7685) its IR owns every
- *   top-level `var`'s storage, so an ES module's nested lists bind module-init globals too
- *   (`isModuleInitGlobalDeclaration`).
+ *   Prepared producer, whose for-in lowering writes each key into that script var).
  *
  * The two answer alike on every list that is not a for-in head. No caller has a default: each names its model.
  */

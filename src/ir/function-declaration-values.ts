@@ -86,7 +86,10 @@ export function functionDeclarationsReadAsValues(
   );
 }
 
-/** An export specifier (`export { f }`) is no read either: it names the unit, the export join's question. */
+/**
+ * Whether `identifier` reads its binding's value: not the declaration's own name, not a call's callee (the direct
+ * call), and not an export specifier (`export { f }` names the unit, the export join's question).
+ */
 function readsValue(identifier: ts.Identifier): boolean {
   const { parent } = identifier;
   return !(

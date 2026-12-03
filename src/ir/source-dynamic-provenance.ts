@@ -105,10 +105,10 @@ export function sourceDynamicProvenance(
     if (ts.isParameter(declaration))
       return ts.isFunctionDeclaration(declaration.parent) && parameterIsDynamic(declaration.parent, declaration);
     if (!ts.isVariableDeclaration(declaration)) return true;
-    // A top-level declaration's storage is a global, whose home the classifier names: only a script `var` of the
-    // program can have the dynamic home (a lexical, ES-module or ambient global is typed by its declaration, and
-    // the resolver refuses a dynamic store into it). (#7372) So is a script `var` nested in top-level code. Any
-    // other variable is a local.
+    // A top-level declaration's storage is a global, whose home the classifier names: only a `var` of the program's
+    // startup source can have the dynamic home (a lexical or ambient global is typed by its declaration, and the
+    // resolver refuses a dynamic store into it). (#7372) So is a `var` nested in top-level code. Any other variable
+    // is a local.
     if (isTopLevelStatementDeclaration(declaration) || isModuleInitVarList(declaration.parent, "with-for-in-heads"))
       return scriptVarHome(declaration) === "dynamic";
     return localCarries(declaration);

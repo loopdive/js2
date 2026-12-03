@@ -151,19 +151,14 @@ export function carrierLeafReads(
 }
 
 /**
- * Whether `declaration` binds a module-init global: a top-level `VariableStatement`'s own name, in a script or an
- * ES module, or (#7106 S5, L, L2) in a script a leaf, a `for` head's or a nested `var`'s name of a list `model`
- * models; (#7685) under the Prepared producer's model in an ES module too, whose IR owns the module's storage (legacy's
- * `__mod_*` slot of a module leaf is not one the ordinary pipeline's IR may share). The resolver, the startup plan and
- * the Prepared producer all ask this one rule.
+ * Whether `declaration` binds a module-init global: a top-level `VariableStatement`'s own name, or (#7106 S5, L, L2)
+ * a leaf, a `for` head's or a nested `var`'s name of a list `model` models, in a script or (#7685) an ES module (a
+ * module's is a binding of its environment record, hoisted like a script's). The resolver, the startup plan and the
+ * Prepared producer all ask this one rule.
  */
 export function isModuleInitGlobalDeclaration(
   declaration: ts.VariableDeclaration | ts.BindingElement,
   model: ScriptVarModel,
 ): boolean {
-  if (isTopLevelStatementDeclaration(declaration)) return true;
-  return (
-    (model === "with-for-in-heads" || !ts.isExternalModule(declaration.getSourceFile())) &&
-    isModuleInitVarList(bindingDeclarationList(declaration), model)
-  );
+  return isTopLevelStatementDeclaration(declaration) || isModuleInitVarList(bindingDeclarationList(declaration), model);
 }

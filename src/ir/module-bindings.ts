@@ -40,7 +40,7 @@ import {
   moduleBindingDeclarationOrder,
   moduleBindingLexicalFlags as lexicalFlags,
 } from "./module-init-vars.js";
-import type { ScriptVarModel } from "../shared/var-declaration-lists.js";
+import { isTopLevelStatementDeclaration, type ScriptVarModel } from "../shared/var-declaration-lists.js";
 import {
   IrPlanningIdentityInvariantError,
   requireIrPlanningOwnerUnitId,
@@ -1136,17 +1136,18 @@ function directTopLevelDeclaration(
   if (candidates.length === 0) return undefined;
   if (lexicalFlags(declaration) !== 0) return declaration;
 
-  // #2949 Acorn follow-up — a unique top-level `var` in an ES module has one
-  // checker identity and one legacy `__mod_*` slot, so scalar reads/writes can
-  // share that slot with IR just like `let`. Reject scripts and merged/repeated
-  // declarations: their hoisting/global-alias rules are wider than this exact
-  // source-owned capability.
-  //
-  // (#7105) …and a `var` the pipeline's classifier gives a home (a script's, or
+  // (#7105) A `var` the pipeline's classifier gives a home (a script's, or
   // (#7685) on the Prepared path a module's) is that home, repeated or not (see
-  // `IrModuleBindingResolverOptions.scriptVarHome`). A script `var` has no other.
+  // `IrModuleBindingResolverOptions.scriptVarHome`).
+  //
+  // #2949 Acorn follow-up — without a home, only a unique `var` of an ES
+  // module's own top-level statement binds: it has one checker identity and
+  // one `__mod_*` slot, so scalar reads/writes can share that slot with IR
+  // just like `let`. A script's, a nested or a merged/repeated one has
+  // hoisting/global-alias rules wider than that capability.
   const home = scriptVarHomeOf(declaration, scriptVar);
-  if (home === undefined && !ts.isExternalModule(sourceFile)) return undefined;
+  if (home === undefined && !(ts.isExternalModule(sourceFile) && isTopLevelStatementDeclaration(declaration)))
+    return undefined;
   const declaredType = checker.getTypeAtLocation(declaration.name);
   if (
     home !== "dynamic" &&

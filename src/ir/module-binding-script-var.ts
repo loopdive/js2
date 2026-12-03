@@ -159,15 +159,29 @@ function runsBeforeLaterTopLevelCode(declaration: ts.VariableDeclaration): boole
 /**
  * Whether code before `statementEnd` may call the hoisted function `fn`: the global object escapes (a computed
  * member of it may be `fn`), or its name is spelled (a reference, a member name, a string) outside `fn` anywhere
- * but where `placedAfter` the statement.
+ * but where `placedAfter` the statement. (#7685) A spelling inside an `export`ed hoisted function that is itself
+ * not callable before the statement runs no earlier than that function does (`via` holds the chain asked so far;
+ * a cycle counts as callable). Only an exported one is followed: the same rule for every hoisted function would
+ * retype script `var`s, which is its own change.
  */
-function callableBefore(fn: ts.FunctionDeclaration, statementEnd: number): boolean {
+function callableBefore(
+  fn: ts.FunctionDeclaration,
+  statementEnd: number,
+  via: ReadonlySet<ts.FunctionDeclaration> = new Set(),
+): boolean {
   const sourceFile = fn.getSourceFile();
   // Nameless only as a module's `export default function () {}`, which an importer in a cycle runs first.
-  if (fn.name === undefined || sourceMayWriteGlobalObject(sourceFile)) return true;
-  return spellingsOf(sourceFile, fn.name.text).some(
-    (node) => !isDescendantOf(node, fn) && !placedAfter(node, statementEnd, isHoistedFunction),
-  );
+  if (fn.name === undefined || via.has(fn) || sourceMayWriteGlobalObject(sourceFile)) return true;
+  const chain = new Set(via).add(fn);
+  return spellingsOf(sourceFile, fn.name.text).some((node) => {
+    if (isDescendantOf(node, fn) || placedAfter(node, statementEnd, isHoistedFunction)) return false;
+    const caller = ts.findAncestor(node.parent, isHoistedFunction);
+    return !(caller !== undefined && isExported(caller) && !callableBefore(caller, statementEnd, chain));
+  });
+}
+
+function isExported(fn: ts.FunctionDeclaration): boolean {
+  return fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
 }
 
 const spellingIndexCache = new WeakMap<ts.SourceFile, ReadonlyMap<string, readonly ts.Node[]>>();

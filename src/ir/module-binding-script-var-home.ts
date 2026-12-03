@@ -35,9 +35,8 @@ import { moduleDeclares } from "./select-planned-closure-operands.js";
  * The `scriptVarHome` resolver option of a pipeline whose IR owns every top-level `var`'s storage, over the
  * program's `startupSources`: every source but its literal dynamic-code sources (#7363 A3, #7487). Every script of a
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
- * file to be the program's only startup source: a read in another script or module that runs first
- * would otherwise go unseen. The
- * dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own globals, so a
+ * file to be the program's only startup source: a read in another script or module that runs first would otherwise
+ * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own globals, so a
  * script that runs first would read the carrier's null. A dynamic-code source breaks neither rule. A called eval
  * source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
  * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
@@ -60,14 +59,15 @@ export function irOwnedScriptVarHome(
     // variable, and a lexical global is typed by the resolver.
     if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0) return undefined;
     // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
-    // declaration: a script var sharing its name with a function declaration has no sound home.
+    // declaration: a var sharing its name with a function declaration has no sound home.
     if (moduleDeclares(declaration.getSourceFile(), declaration.name.text, true))
       throw new IrUnsupportedError(
         "type-resolution-unsupported",
         "build",
         `script var ${declaration.name.text} shares its binding with a function declaration`,
       );
-    // A script `var` of a non-writable global value property never stores.
+    // A script `var` of a non-writable global value property never stores; a module's of that name keeps the
+    // resolver's scalar rule.
     if (declaration.getSourceFile() !== soleSource || GLOBAL_CONSTANTS.has(declaration.name.text)) return undefined;
     // (#7372 1b) A repeated `var` is one binding: the home is its first declarator's (the resolver's canonical one),
     // each later one a write. A JS property declaration on the binding (`o.p = v`, `Object.defineProperty(o, …)`)
@@ -82,27 +82,15 @@ export function irOwnedScriptVarHome(
     // never the dynamic one. A store of a value the checker types `any` into it is then refused by the resolver's
     // retype rule ("unsupported"), which names the binding.
     const annotated = declaration.type !== undefined && type !== checker.getAnyType();
-    // (#7685) A module with an `export`ed function declaration is a typed program: the declaration keeps the checker's
-    // numeric contract and returns the module's scalar `var`s as numbers, so each keeps the typed slot the #2949 rule
-    // gave it before module `var`s had homes, reads proof or not. A read before its initializer answers the slot's
-    // zero, the gap that rule already has.
     if (
       (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0 &&
-      (exportsTypedFunction(declaration.getSourceFile()) || scriptVarReadsFollowInitializer(checker, declaration)) &&
+      scriptVarReadsFollowInitializer(checker, declaration) &&
       (annotated || !storesDynamic?.(declaration))
     )
       return "typed";
     // (#7372) A `var` nested in top-level code has the same global; its reads never follow a proven initializer.
     return storesDynamic && !annotated ? "dynamic" : undefined;
   };
-}
-
-function exportsTypedFunction(sourceFile: ts.SourceFile): boolean {
-  return sourceFile.statements.some(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword),
-  );
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {

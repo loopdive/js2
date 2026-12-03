@@ -5,12 +5,16 @@
 // environment, hoisted and `undefined` before their initializer. node runs each body as strict function code, which
 // shares those semantics (a `var` is no global-object property, top-level `this` is `undefined`).
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { compileMulti } from "../src/test262/test262-prepared-entry.js";
 import { abortBodies, agreesWithNode, preparedOptions, refusal } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const moduleOptions = () => ({ ...preparedOptions(), fileName: "test.mjs" });
-const strictOut = (body: string): string => String(new Function(`"use strict";\n${body}\nreturn out;`)());
+// node's answer comes from the body as strict function code, which cannot hold an `export`: none changes a value.
+const withoutExports = (body: string) => body.replace(/export \{[^}]*\};?|export (?=function)/g, "");
+const strictOut = (body: string): string =>
+  String(new Function(`"use strict";\n${withoutExports(body)}\nreturn out;`)());
 const agreesAsModule = (body: string) => agreesWithNode(body, true, moduleOptions(), strictOut);
 
 describe("#7685 module top-level var and function bindings on the Prepared path", () => {
@@ -40,6 +44,52 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
       var s = 0, last = 0;
       for (var i = 0, list = [1, 2]; i < list.length; i++) { var v = list[i]; s += v; last = v; }
       var out = String(s) + i + list.length + last;`);
+  });
+
+  it("binds a for-in head's var and a block's var read before the block runs", async () => {
+    await agreesAsModule(`
+      var o = { a: 1, b: 2 }; var ks = ""; for (var k in o) { ks += k; }
+      function r() { return typeof w; } var b = r(); if (b === "undefined") { var w = "s"; }
+      var out = ks + k + b + w;`);
+  });
+
+  it("keeps a function declaration that is both exported by name and read as a value", async () => {
+    await agreesAsModule(`function g() { return 1; } export { g }; var h = g; var out = String(h === g) + h();`);
+  });
+
+  it("reads a scalar var as undefined before its initializer whatever the module exports", async () => {
+    await agreesAsModule(`
+      function read() { return typeof v; } var before = read(); var v = 1;
+      function r() { return b; } var e = r(); var b = true;
+      export function k() { return 1; }
+      var out = before + e;`);
+  });
+
+  it("keeps a scalar var typed when only an exported function's callee reads it", async () => {
+    // Nothing in the module calls `main`, so `f` cannot run before `x`'s initializer: `main` returns a number.
+    const source = `export function main() { return f(); }\nfunction f() { return x; }\nvar x = 1;`;
+    expect(await abortBodies(source, moduleOptions())).toEqual([]);
+    expect(
+      await abortBodies(
+        `export function main() { return f(); }\nvar early = main();\n${source.split("\n")[1]}\nvar x = 1;`,
+        moduleOptions(),
+      ),
+    ).toEqual(["main: a dynamic value flows into number without a conversion (ReturnStatement)"]);
+  });
+
+  it("refuses a nested var of a module that is not the program's only source", async () => {
+    const result = await compileMulti(
+      {
+        "entry.ts": `import { d } from "./dep"; export function f(): number { return d(); }`,
+        "dep.ts": `var e = 1; if (e === 1) { var w = 5; } export function d(): number { return e + w; }`,
+      },
+      "entry.ts",
+      { ...preparedOptions(), fileName: undefined },
+    );
+    expect(result.success).toBe(false);
+    expect(result.errors.map((error) => error.message).join("\n")).toContain(
+      "module binding w has no exact typed storage: not-direct",
+    );
   });
 
   it("holds a private array literal: hoisted value, identity, alias writes, same-spelling locals", async () => {
