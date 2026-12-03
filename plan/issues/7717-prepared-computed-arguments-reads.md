@@ -93,6 +93,30 @@ Take the extras vector before emitDynArgumentsLength (it clears __extra_args). D
 - A nested declaration keeps its asymmetric rule (literal reads "indexed", computed "other"): both shapes abort in
   the lifted closure, which builds no frame; the rule keeps each one's pre-#7717 output.
 
+## Release review fixes (2026-12-03)
+
+- **Over-arity call to a callee whose body is its abort** (`k(4, 5)` where `k` reads `arguments['1']`, or a nested
+  declaration's read makes `k` abort) failed the whole compile with "physical setup cannot be materialized … intrinsic
+  callable js.closure.publish-extras:1 … the plan cannot reserve". Cause, older than this issue (the literal-extras
+  case failed the same way on main): `planNativeSourceClosureRequirements`
+  (`src/ir/program/native-source-closure-requirements.ts`) builds the invocation requirements of a program without
+  source closures only when it holds a count-protocol call, and its list named `arguments-length` and `publish-argc`
+  but not `publish-extras`. A kept callee's own `arguments-length` read satisfied it; an aborted callee leaves only
+  the caller's `publish-extras`, so nothing reserved it. Fix: `publish-extras` joins the list. The publication is the
+  call site's, emitted whatever the callee does, so reserving it with the call (not the callee's reader) is the right
+  owner; refusing at the call site instead would need the callee's selection outcome at the caller's lowering, which
+  the lowering does not have. Every program this changes failed to compile before, so no existing output changes. The
+  four review repros and the pre-existing literal case now compile, each callee to its run-time abort.
+- `arguments-object.ts` split by concern: the entry frame and `arguments.length` stay (128 lines); element reads
+  (`plannedArgumentRead`, `indexedArgumentAccess`, the computed arm and their helpers) move to
+  `arguments-element-read.ts` (217 lines), which imports the frame.
+- The entry sequence (frame, then `count = emitDynArgumentsLength`) stays at its two callers: a declaration reads the
+  count only after its binding-pattern parameter preamble, so taking it inside `functionArgumentsFrame` would reorder
+  instructions of existing output. The ordering contract is stated at `functionArgumentsFrame` instead.
+- Verified: the three test files 82/82 (`issue-7717` gains the demoted-callee rows); `check:ir-fallbacks` OK; vs
+  merge-base `c091df9b`, `byte-diff-corpus --corpus sample` IDENTICAL (2226) and `check:prepared-bytes` 804/804 rows
+  identical.
+
 ## Result (2026-12-03)
 
 - Shape A (acorn `Parser.extend` as a method) and shape B (declaration called
@@ -104,7 +128,7 @@ Take the extras vector before emitDynArgumentsLength (it clears __extra_args). D
   for an evaluated key, intended), `arguments-object` pass; `check:ir-fallbacks` OK.
 - Bytes vs origin/main `c091df9b`: `byte-diff-corpus --corpus sample` IDENTICAL
   (2226); `check:prepared-bytes` 804/804 rows identical.
-- `arguments-object.ts` 327 lines (plan target ≤ 290 not met; gates pass, no grant).
+- `arguments-object.ts` 327 lines at first review; split by the release review (below).
 - Found, unrelated (fails on main too): `a[i|0]` on a plain array after a loop
   throws PreparedIrProgramInvariantError "i32.trunc_sat_f64_s operand must be f64,
   got externref".
@@ -114,6 +138,12 @@ Take the extras vector before emitDynArgumentsLength (it clears __extra_args). D
 `arguments` as a value (`Array.prototype.slice.call(arguments)`,
 `f.apply(this, arguments)`, `g(arguments)`): 6 test262 ES5 files and common in
 libraries. To be filed with its own id when taken.
+
+A nested declaration builds no arguments frame (it is lifted as a closure): the
+`nested` term in `argumentsUsePlan`'s post-walk rule exists only to keep each
+nested shape's pre-#7717 output, and goes away once a nested declaration builds
+a frame. The publish-extras reservation gap for an aborted callee (literal or
+computed extras) is fixed here (release review fixes above).
 
 ## Acceptance
 

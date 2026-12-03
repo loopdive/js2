@@ -372,6 +372,7 @@ import {
 } from "./wrapper-construction.js";
 import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import * as argumentObject from "./arguments-object.js";
+import * as argumentElement from "./arguments-element-read.js";
 import {
   isPatternDeclaration,
   planElementReads,
@@ -2335,18 +2336,17 @@ function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): v
  * wins. Answers the declarations, whose statements need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const { declarations, parameters } = hoisting.functionEntry(body, cx.resolver);
-  if (declarations.some((d) => parameters.has(d.name!.text)))
+  const { declarations, parameters, names, overlapsNonSimpleParameters } = hoisting.functionEntry(
+    body,
+    cx.resolver,
+    cx.checker!,
+  );
+  if (overlapsNonSimpleParameters)
     demoteToLegacy(
       "body-shape-rejected",
-      `ir/from-ast: function declaration shares a parameter's name in ${cx.funcName}`,
+      `ir/from-ast: function declaration overlaps a non-simple parameter list in ${cx.funcName}`,
     );
-  const names = new Map([
-    ...hoisting.hoistedBodyNames(body, cx.checker!),
-    ...declarations.map((d) => [d.name!.text, "cell"] as const),
-  ]);
   for (const [name, storage] of names) {
-    if (parameters.has(name)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
@@ -6909,7 +6909,7 @@ function lowerIndexedArgument(
   const boxed = (e: ts.Expression) =>
     functionObjects.concreteIntoDynamic(lowerExpr(e, cx, irDynamic()), e, functionObjectLoweringHost(cx));
   const rhs = operation === "delete" ? undefined : operation;
-  return argumentObject.indexedArgumentAccess(
+  return argumentElement.indexedArgumentAccess(
     access,
     cx,
     {
@@ -15576,7 +15576,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof.
   if (
     ts.isElementAccessExpression(other) &&
-    argumentObject.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
+    argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
     !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))
