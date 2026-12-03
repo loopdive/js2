@@ -23,7 +23,7 @@
  */
 import { ts } from "../ts-api.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../shared/binding-writes.js";
-import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
+import { isAmbientThis } from "./this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
@@ -135,6 +135,7 @@ export function sourceDynamicProvenance(
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    // A name without a declaration (`arguments`, an absent global) is the dynamic value, on both questions.
     if (declaration === undefined) return true;
     // An untyped or `any` parameter is checker `any` (above); a syntactically annotated one is typed by its
     // annotation, and the flow rule checks every argument against it. (#7354 W2) A JSDoc-tagged one is not: the
@@ -162,7 +163,8 @@ export function sourceDynamicProvenance(
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
-    // Nothing else is evidence: whatever the checker types, from-ast may lower it typed.
+    // Otherwise only a member of a dynamic receiver is evidence: any other value from-ast may lower typed, whatever
+    // the checker types it.
     if (question === "evident") return readsDynamicReceiver(node);
     if (ts.isCallExpression(node)) return callCarries(node);
     // (#7350 B3a) A constant a realm constructor holds (`Number.MAX_VALUE`) is folded to its number.
@@ -217,16 +219,6 @@ export function sourceDynamicProvenance(
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-heads") && locals.storage(declaration).carrier,
   };
-}
-
-/**
- * The `this` of a function that is no class member, which this lane binds through `dyn.current_this`: the dynamic
- * receiver. An arrow function inherits it.
- */
-function isAmbientThis(node: ts.Expression): boolean {
-  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
-  const binder = ts.findAncestor(node, (ancestor) => isReceiverBindingFunction(ancestor) || ts.isClassLike(ancestor));
-  return binder !== undefined && (ts.isFunctionExpression(binder) || ts.isFunctionDeclaration(binder));
 }
 
 /**
