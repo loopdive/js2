@@ -45,6 +45,7 @@ import {
 import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
 import * as functionObjects from "./function-object-lowering.js";
+import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./select-expression-structure.js";
@@ -147,7 +148,6 @@ import {
 import { irDynamicMethodCallHelperName, irDynamicMethodCallNeedsWrapper } from "./dynamic-method-call-names.js";
 import { isUnderscoreStripReplace } from "./dynamic-string-parser-shape.js";
 import {
-  carrierOperand,
   comparisonTakesCarrier,
   emitStringRelational,
   relOperandToF64,
@@ -4543,14 +4543,12 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   if (dynamicHomeClosure) {
     value = functionObjects.functionObjectDynamicValue(value, d.initializer, functionObjectLoweringHost(cx));
   } else if (widenDynamic) {
-    value = functionObjects.storedCarrierValue(value, d.initializer, functionObjectLoweringHost(cx));
-    if (cx.builder.typeOf(value).kind !== "dynamic") {
-      throw new IrUnsupportedError(
+    value =
+      carrierOperand(value, d.initializer, functionObjectLoweringHost(cx)) ??
+      demoteToLegacy(
         "operand-coercion-unsupported",
-        "build",
         `ir/from-ast: proven dynamic binding '${name}' initializer has no supported carrier (${cx.funcName})`,
       );
-    }
   }
   const inferred = cx.builder.typeOf(value);
   validateVectorInitializer(declaredVector, inferred, name, isConst, moduleBinding, cx);
@@ -15400,14 +15398,13 @@ function logicalOperandCarrier(
   opName: string,
   cx: LowerCtx,
 ): IrValueId {
-  const boxed = functionObjects.storedCarrierValue(value, operand, functionObjectLoweringHost(cx));
-  if (cx.builder.typeOf(boxed).kind !== "dynamic") {
+  return (
+    carrierOperand(value, operand, functionObjectLoweringHost(cx)) ??
     demoteToLegacy(
       "logical-value-unsupported",
       `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier in ${cx.funcName}`,
-    );
-  }
-  return boxed;
+    )
+  );
 }
 
 function checkerProvesExactNumericExponentOperand(expr: ts.Expression, cx: LowerCtx): boolean {

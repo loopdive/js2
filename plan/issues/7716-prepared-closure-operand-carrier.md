@@ -13,7 +13,7 @@ task_type: implementation
 area: ir
 goal: ir-full-coverage
 depends_on: []
-related: [7684, 7710, 7354, 7349]
+related: [7684, 7710, 7354, 7349, 7718]
 ---
 
 # #7716 — A closure operand on the carrier takes its function value
@@ -60,20 +60,24 @@ a dynamic module slot (`boxForDynamicModuleStorage`) already use it. These sites
 - **`?:` dropped (2026-12-03):** the conditional arm join (`armOnCarrier`) belongs to lane L7701 (#7686/#7725 stack),
   so this slice leaves it alone. `g ? g : function () {…}` still refuses there ("conditional arm has no carrier").
 - **Duplicate removed:** two hand-rolled "box onto the carrier" choices become the one shared rule, so a future
-  carrier kind is added in one place.
-- **Out of scope:** any other `boxConcreteToDynamic` call site (call arguments, binary operands, …). Those are listed in
-  the PR as candidates, with no change.
+  carrier kind is added in one place. Review (2026-12-03) found that the "box, then check dynamic" test was also
+  written out in `dynamicStoreOperand` and in `carrierOperand` (in `dynamic-comparison-lowering.ts`). `carrierOperand`
+  now lives next to `storedCarrierValue` in `function-object-lowering.ts`. Both new sites, `dynamicStoreOperand`, the
+  comparison and `+` paths, and `switch-dispatch.ts` all use it.
+- **Out of scope:** the other `boxConcreteToDynamic` call sites (call arguments, assignments, …). Filed as #7718.
 - **Byte identity:** off the function-object lane, `storedCarrierValue` is `boxConcrete` = `boxConcreteToDynamic`, so
   ordinary pipeline and gc bytes cannot change. On the Prepared lane, only operands that refused before change: a
   closure, or (via `concreteIntoDynamic`) a raw externref. Expect `check:prepared-bytes` to be identical (its corpus
   compiles only successful programs).
 
 **Code-quality acceptance:** no new helper or duplicate predicate. Each of the two sites is one call to the shared
-rule plus its existing refusal. Net LOC in `src/` is about zero (an estimate).
+rule plus its existing refusal. Net LOC in `src/` falls (measured: −11).
 
 ## Acceptance
 
-- The acorn-shaped repro (with #7710's `Object.hasOwn`), the `&&` row and the dynamic-var row compile with zero abort bodies and agree with node:
+- The acorn-shaped repro compiles once #7710's `Object.hasOwn` is on main (checked with both branches combined). The
+  test uses an object member in place of `Object.hasOwn` so it runs on main alone. The `&&` row, a closure on the left
+  of `||` and the dynamic-var row also compile with zero abort bodies and agree with node:
   `tests/issue-7716-closure-operand-carrier.test.ts` (`agreesWithNode`).
 - Tests cover:
   - `||` with the fallback taken and not taken;
