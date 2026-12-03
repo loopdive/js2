@@ -2,21 +2,14 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
-import { readArrayLikeLength } from "./dynamic-array-like.js";
+import { indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
-import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
+import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 import { unlessStringObject } from "./own-property-guards.js";
 
 const statement = { result: null, resultType: null };
-const number = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result,
-  resultType: F64,
-});
 const read = (slotIndex: number, result: IrValueId, resultType = F64): IrInstr => ({
   kind: "slot.read",
   slotIndex,
@@ -47,12 +40,7 @@ export function arrayJoin(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
     object,
     (kind, r) => {
       const converted = toObjectOf(b, receiver, kind, r);
-      if (!converted)
-        return typeErrorThen(
-          { ...b, carrier: CARRIER },
-          "Cannot convert undefined or null to object",
-          b.intrinsic(instr, "js.value.undefined", [], r),
-        );
+      if (!converted) return typeErrorAnswer(b, instr, TO_OBJECT, r);
       if (converted.wrapper && !b.program.objects.wrappers.has(converted.wrapper))
         return b.abort(instr, "Array.prototype.join receiver needs an unheld primitive wrapper", r);
       return converted.instrs;
@@ -72,11 +60,8 @@ function joinElements(
   separator: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const [unbounded, max, length, separatorText, zero, one, empty, initial] = Array.from({ length: 8 }, b.fresh);
-  const [current, more, index, nonfirst, indexText, key, element, elementText, next] = Array.from(
-    { length: 9 },
-    b.fresh,
-  );
+  const [length, separatorText, zero, one, empty, initial] = Array.from({ length: 6 }, b.fresh);
+  const [current, more, index, nonfirst, key, element, elementText, next] = Array.from({ length: 8 }, b.fresh);
   const output = b.slot("join output", { kind: "externref" });
   const i = b.slot("join index", { kind: "f64" });
   const append = (text: IrValueId): IrInstr[] => {
@@ -100,12 +85,10 @@ function joinElements(
   };
   const absent = b.holds(instr, element, ["undefined", "null"]);
   return [
-    ...readArrayLikeLength(b, instr, object, unbounded),
-    number(Number.MAX_SAFE_INTEGER, max),
-    b.intrinsic(instr, "math.min", [unbounded, max], length),
+    ...lengthOfArrayLike(b, instr, object, length),
     ...separatorConversion(),
-    number(0, zero),
-    number(1, one),
+    numberConst(0, zero),
+    numberConst(1, one),
     b.text("", empty),
     carried(empty, initial),
     write(output, initial),
@@ -121,8 +104,7 @@ function joinElements(
         read(i, index),
         { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
         when(nonfirst, append(separatorText)),
-        { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: indexText, resultType: STRING },
-        carried(indexText, key),
+        ...indexKey(b, index, key),
         realmCall("js.object.get", [object, key, object], element),
         ...absent.instrs,
         when(absent.cond, [], [...b.stringOf(instr, element, elementText), ...append(elementText)]),
