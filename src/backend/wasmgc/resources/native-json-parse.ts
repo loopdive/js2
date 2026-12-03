@@ -1,4 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  decimalMulAdd,
+  decimalCompare,
+  decimalSubtract,
+  decimalRounded,
+  decimalFromSpan,
+} from "../../../runtime/wasmgc/values/decimal-to-binary64.js";
 import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
 import { buildJsonParseBodies, createJsonParseCursorType } from "../../../runtime/wasmgc/values/json-parse-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
@@ -12,7 +19,6 @@ import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 const extern: ValType = { kind: "externref" },
   any: ValType = { kind: "anyref" },
   i32: ValType = { kind: "i32" };
-export const INVALID_JSON = "Invalid JSON text";
 const DATA =
   flags.writableSpecified |
   flags.enumerableSpecified |
@@ -34,6 +40,24 @@ export function reserveJsonParser(
   const fn = (name: string, params: ValType[], results: ValType[]) =>
     tx.reserveFunction(key + name, key + name, { params, results });
   const cursor = tx.reserveType(key + "cursor", createJsonParseCursorType(strings.nativeStrDataTypeIdx));
+  const limbs = tx.reserveType(key + "decimal-limbs", {
+    kind: "array",
+    name: "$DecimalMagnitude",
+    element: i32,
+    mutable: true,
+  });
+  const magnitude: ValType = { kind: "ref", typeIdx: limbs.typeIndex };
+  const decimal = {
+    mulAdd: fn("decimal-mul-add", [magnitude, i32, i32], []),
+    compare: fn("decimal-compare", [magnitude, magnitude], [i32]),
+    subtract: fn("decimal-subtract", [magnitude, magnitude], []),
+    rounded: fn("decimal-rounded", [magnitude, magnitude, i32], [{ kind: "i64" }]),
+    fromSpan: fn(
+      "decimal-from-span",
+      [{ kind: "ref", typeIdx: strings.nativeStrDataTypeIdx }, i32, i32],
+      [{ kind: "f64" }],
+    ),
+  };
   const f = {
     value: fn("value", [any], [any]),
     string: fn("string", [any], [{ kind: "ref", typeIdx: strings.nativeStrTypeIdx }]),
@@ -43,7 +67,7 @@ export function reserveJsonParser(
     define: fn("define", [extern, extern, extern], []),
     append: fn("append", [extern, extern, i32], []),
   };
-  return { cursor, f };
+  return { cursor, f, decimal, limbs };
 }
 
 export function fillJsonParser(
@@ -57,7 +81,20 @@ export function fillJsonParser(
   if (!arrays?.indexKey || !kernel.errorCreate)
     throw new Error("JSON.parse requires the realm's Array and SyntaxError");
   const createError = kernel.errorCreate.handle;
-  const { f } = p;
+  const { f, decimal } = p;
+  const bindings = {
+    limbs: p.limbs.typeIndex,
+    chars: strings.nativeStrDataTypeIdx,
+    mulAdd: decimal.mulAdd.handle,
+    compare: decimal.compare.handle,
+    subtract: decimal.subtract.handle,
+    rounded: decimal.rounded.handle,
+  };
+  tx.fillFunction(decimal.mulAdd, decimalMulAdd(bindings.limbs));
+  tx.fillFunction(decimal.compare, decimalCompare(bindings.limbs));
+  tx.fillFunction(decimal.subtract, decimalSubtract(bindings.limbs));
+  tx.fillFunction(decimal.rounded, decimalRounded(bindings));
+  tx.fillFunction(decimal.fromSpan, decimalFromSpan(bindings));
   const bodies = buildJsonParseBodies({
     jsonPTypeIdx: p.cursor.typeIndex,
     strDataTypeIdx: strings.nativeStrDataTypeIdx,
@@ -70,12 +107,13 @@ export function fillJsonParser(
     createArray: f.array.handle,
     appendElement: f.append.handle,
     indexedAppend: true,
-    numberFromText: deps.scanner.toNumber.handle,
+    checkSimpleEscapes: true,
+    numberFromSpan: decimal.fromSpan.handle,
     flattenIdx: flatten.flatten.handle,
     valueFuncIdx: f.value.handle,
     strParseFuncIdx: f.string.handle,
-    throwSyntaxError: () => [
-      ...k.text(INVALID_JSON),
+    throwSyntaxError: (message) => [
+      ...k.text(message),
       { op: "i32.const", value: NATIVE_ERROR_CONSTRUCTORS.indexOf("SyntaxError") },
       call(createError),
       { op: "throw", tagIdx: k.exceptionTag },

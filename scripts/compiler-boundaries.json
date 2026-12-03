@@ -388,6 +388,8 @@
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
+        "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/decimal-to-binary64.ts",
         "src/runtime/wasmgc/values/json-parse-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
         "src/runtime/wasmgc/values/number-bodies.ts",
@@ -2535,6 +2537,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/json-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-errors.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/decimal-to-binary64.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

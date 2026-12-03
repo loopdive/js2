@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -105,7 +106,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
-import { reserveJsonParser, fillJsonParser, INVALID_JSON } from "./native-json-parse.js";
+import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
@@ -326,7 +327,7 @@ const ROWS = {
   "js.object.json-parse": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     formatsIndexKeys: true,
-    literals: [INVALID_JSON],
+    literals: Object.values(JSON_PARSE_ERRORS),
     body: (_d, _tx, _helpers, _date, parser) => {
       if (parser === undefined) throw new Error("JSON.parse: missing native parser");
       return {
@@ -706,7 +707,7 @@ export function reserveNativeSourceObjectResources(
 
 export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
   const { json } = requireOwner(tx, pack);
-  return json ? [json.cursor] : [];
+  return json ? [json.cursor, json.limbs] : [];
 }
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
 export function nativeSourceObjectReservationInventory(
@@ -717,7 +718,7 @@ export function nativeSourceObjectReservationInventory(
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
     ...(daysFromCivil ? [daysFromCivil] : []),
-    ...(json ? Object.values(json.f) : []),
+    ...(json ? [...Object.values(json.f), ...Object.values(json.decimal)] : []),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ];
 }
@@ -760,12 +761,15 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
-  if (owner.json) tx.physicalIndex(owner.json.cursor);
+  if (owner.json) {
+    tx.physicalIndex(owner.json.cursor);
+    tx.physicalIndex(owner.json.limbs);
+  }
   const { helpers } = owner;
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
-    ...(owner.json ? Object.values(owner.json.f) : []),
+    ...(owner.json ? [...Object.values(owner.json.f), ...Object.values(owner.json.decimal)] : []),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);

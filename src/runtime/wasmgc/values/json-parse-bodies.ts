@@ -4,6 +4,8 @@
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { StructTypeDef } from "../../../wasm/model/module-records.js";
 
+import { JSON_PARSE_ERRORS, literalEscape } from "./json-parse-errors.js";
+
 /** Only instruction operands mention this private cursor. The recursive functions share it through anyref. */
 export function createJsonParseCursorType(strDataTypeIdx: number): StructTypeDef {
   return {
@@ -29,8 +31,9 @@ export interface JsonParseBindings {
   readonly appendElement: number;
   /** A callback taking the new own index after (array, value). */
   readonly indexedAppend?: boolean;
-  /** Converts a validated numeric token with the active realm’s StringToNumber scanner. */
-  readonly numberFromText?: number;
+  readonly checkSimpleEscapes?: boolean;
+  /** Converts the validated half-open UTF-16 span into a binary64 value. */
+  readonly numberFromSpan?: number;
   readonly flattenIdx: number;
   readonly valueFuncIdx: number;
   readonly strParseFuncIdx: number;
@@ -172,13 +175,13 @@ function valueCursor(b: JsonParseBindings) {
         { op: "local.get", index: V_POS },
         { op: "local.get", index: V_END },
         { op: "i32.ge_s" },
-        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected end of JSON input") },
+        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
         { op: "local.get", index: V_DATA },
         { op: "local.get", index: V_POS },
         { op: "array.get_u", typeIdx: strDataTypeIdx },
         { op: "i32.const", value: word.charCodeAt(k) },
         { op: "i32.ne" },
-        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected token in JSON") },
+        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.token) },
         { op: "local.get", index: V_POS },
         { op: "i32.const", value: 1 },
         { op: "i32.add" },
@@ -236,7 +239,7 @@ function valueCursor(b: JsonParseBindings) {
     { op: "local.get", index: V_POS },
     { op: "local.get", index: V_END },
     { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected end of JSON input") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
     // (2) first integer char must be a digit.
     ...loadC, // V_C = data[V_POS]
     { op: "local.get", index: V_C },
@@ -246,7 +249,7 @@ function valueCursor(b: JsonParseBindings) {
     { op: "i32.const", value: 57 },
     { op: "i32.gt_s" },
     { op: "i32.or" }, // not a digit
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected token in JSON") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.token) },
     // (3) leading zero followed by another digit → SyntaxError. V_C still holds
     //     data[V_POS] from the loadC above.
     { op: "local.get", index: V_C },
@@ -275,7 +278,7 @@ function valueCursor(b: JsonParseBindings) {
         { op: "i32.const", value: 57 },
         { op: "i32.le_s" },
         { op: "i32.and" }, // next char is a digit
-        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected number in JSON") },
+        { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.number) },
       ],
     },
   ];
@@ -289,7 +292,7 @@ function valueCursor(b: JsonParseBindings) {
     { op: "local.get", index: V_POS },
     { op: "local.get", index: V_END },
     { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected end of JSON input") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
     ...loadC, // V_C = data[V_POS]
     { op: "local.get", index: V_C },
     { op: "i32.const", value: 48 },
@@ -298,7 +301,7 @@ function valueCursor(b: JsonParseBindings) {
     { op: "i32.const", value: 57 },
     { op: "i32.gt_s" },
     { op: "i32.or" }, // not a digit
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected token in JSON") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.token) },
   ];
 
   // number parser (cursor at '-'/digit) → f64 in V_NUM; advances V_POS.
@@ -509,10 +512,9 @@ function scaleLegacyNumber(): Instr[] {
 }
 
 function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>): Instr[] {
-  const { strTypeIdx } = b;
   const { loadC, cEqV, integerStartGuard, digitRequiredGuard } = cursor;
   return [
-    ...(b.numberFromText === undefined
+    ...(b.numberFromSpan === undefined
       ? []
       : [
           { op: "local.get" as const, index: V_POS },
@@ -648,17 +650,13 @@ function parseNumber(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
       ],
     },
     ...numberExponent(b, cursor),
-    ...(b.numberFromText === undefined
+    ...(b.numberFromSpan === undefined
       ? scaleLegacyNumber()
       : [
-          { op: "local.get" as const, index: V_POS },
-          { op: "local.get" as const, index: V_START },
-          { op: "i32.sub" as const },
-          { op: "local.get" as const, index: V_START },
           { op: "local.get" as const, index: V_DATA },
-          { op: "struct.new" as const, typeIdx: strTypeIdx },
-          { op: "extern.convert_any" as const },
-          { op: "call" as const, funcIdx: b.numberFromText },
+          { op: "local.get" as const, index: V_START },
+          { op: "local.get" as const, index: V_POS },
+          { op: "call" as const, funcIdx: b.numberFromSpan },
           { op: "local.set" as const, index: V_NUM },
         ]),
   ];
@@ -680,7 +678,7 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
     { op: "local.get", index: V_POS },
     { op: "local.get", index: V_END },
     { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected end of JSON input") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
     ...loadC,
     ...cEqV(125), // '}'
     {
@@ -711,7 +709,7 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                 ...loadPos,
                 ...skipWsV,
                 ...storePos,
-                ...expectChar(58, "Expected ':' after property name in JSON"),
+                ...expectChar(58, JSON_PARSE_ERRORS.colon),
                 ...storePos,
                 // val = __json_parse_value(p)
                 { op: "local.get", index: V_P },
@@ -733,7 +731,7 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                 {
                   op: "if",
                   blockType: { kind: "empty" },
-                  then: throwSyntaxError("Unexpected end of JSON input"),
+                  then: throwSyntaxError(JSON_PARSE_ERRORS.end),
                 },
                 ...loadC,
                 ...cEqV(44), // ','
@@ -762,7 +760,7 @@ function parseObject(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor
                     { op: "br", depth: 2 }, // break member loop
                   ],
                 },
-                ...throwSyntaxError("Expected ',' or '}' after property value in JSON"),
+                ...throwSyntaxError(JSON_PARSE_ERRORS.objectSeparator),
               ],
             },
           ],
@@ -793,7 +791,7 @@ function parseArray(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: throwSyntaxError("Unexpected end of JSON input"),
+      then: throwSyntaxError(JSON_PARSE_ERRORS.end),
     },
     ...loadC,
     ...cEqV(93), // ']'
@@ -842,7 +840,7 @@ function parseArray(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
                 {
                   op: "if",
                   blockType: { kind: "empty" },
-                  then: throwSyntaxError("Unexpected end of JSON input"),
+                  then: throwSyntaxError(JSON_PARSE_ERRORS.end),
                 },
                 ...loadC,
                 ...cEqV(44), // ','
@@ -871,7 +869,7 @@ function parseArray(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
                     { op: "br", depth: 2 }, // break element loop
                   ],
                 },
-                ...throwSyntaxError("Expected ',' or ']' after array element in JSON"),
+                ...throwSyntaxError(JSON_PARSE_ERRORS.arraySeparator),
               ],
             },
           ],
@@ -901,7 +899,7 @@ function parseValue(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
     { op: "local.get", index: V_POS },
     { op: "local.get", index: V_END },
     { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected end of JSON input") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
     ...loadC,
     ...storePos,
     // '{' → object
@@ -963,7 +961,7 @@ function parseValue(b: JsonParseBindings, cursor: ReturnType<typeof valueCursor>
                               op: "if",
                               blockType: { kind: "val", type: anyref },
                               then: [...parseNumberV, ...storePos, ...boxF64AnyFromLocal(V_NUM)],
-                              else: throwSyntaxError("Unexpected token in JSON"),
+                              else: throwSyntaxError(JSON_PARSE_ERRORS.token),
                             },
                           ],
                         },
@@ -1010,7 +1008,7 @@ function stringCursor(b: JsonParseBindings) {
     { op: "local.get", index: S_POS },
     { op: "local.get", index: S_END },
     { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected end of JSON input") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
     ...sLoadC,
     // §25.5.1 HexDigit strictness: c must be 0-9 (48-57), A-F (65-70) or a-f
     // (97-102). A non-hex byte (e.g. the `"` in a short `\u005"` escape, or the
@@ -1040,7 +1038,7 @@ function stringCursor(b: JsonParseBindings) {
     { op: "i32.and" },
     { op: "i32.or" },
     { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Bad Unicode escape in JSON") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.unicode) },
     { op: "local.get", index: S_HEX },
     { op: "i32.const", value: 4 },
     { op: "i32.shl" },
@@ -1091,12 +1089,12 @@ function parseString(b: JsonParseBindings, strings: ReturnType<typeof stringCurs
     { op: "local.get", index: S_POS },
     { op: "local.get", index: S_END },
     { op: "i32.ge_s" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected end of JSON input") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.end) },
     ...sLoadC,
     { op: "local.get", index: S_C },
     { op: "i32.const", value: 34 },
     { op: "i32.ne" },
-    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unexpected token in JSON") },
+    { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.token) },
     ...sAdvance,
     { op: "local.get", index: S_POS },
     { op: "local.set", index: S_START },
@@ -1114,7 +1112,7 @@ function parseString(b: JsonParseBindings, strings: ReturnType<typeof stringCurs
             { op: "local.get", index: S_SCAN },
             { op: "local.get", index: S_END },
             { op: "i32.ge_s" },
-            { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError("Unterminated string in JSON") },
+            { op: "if", blockType: { kind: "empty" }, then: throwSyntaxError(JSON_PARSE_ERRORS.unterminated) },
             { op: "local.get", index: S_DATA },
             { op: "local.get", index: S_SCAN },
             { op: "array.get_u", typeIdx: strDataTypeIdx },
@@ -1183,7 +1181,7 @@ function parseString(b: JsonParseBindings, strings: ReturnType<typeof stringCurs
                 {
                   op: "if",
                   blockType: { kind: "empty" },
-                  then: throwSyntaxError("Unterminated string in JSON"),
+                  then: throwSyntaxError(JSON_PARSE_ERRORS.unterminated),
                 },
                 ...sLoadC,
                 { op: "local.get", index: S_C },
@@ -1263,7 +1261,9 @@ function parseString(b: JsonParseBindings, strings: ReturnType<typeof stringCurs
                                         op: "if",
                                         blockType: { kind: "val", type: i32 },
                                         then: [{ op: "i32.const", value: 9 }],
-                                        else: [{ op: "local.get", index: S_C }],
+                                        else: b.checkSimpleEscapes
+                                          ? literalEscape(b, S_C)
+                                          : [{ op: "local.get", index: S_C }],
                                       },
                                     ],
                                   },
@@ -1289,7 +1289,7 @@ function parseString(b: JsonParseBindings, strings: ReturnType<typeof stringCurs
                 {
                   op: "if",
                   blockType: { kind: "empty" },
-                  then: throwSyntaxError("Bad control character in string literal in JSON"),
+                  then: throwSyntaxError(JSON_PARSE_ERRORS.control),
                 },
                 ...sEmit([{ op: "local.get", index: S_C }]),
                 ...sAdvance,
@@ -1400,7 +1400,7 @@ function parseText(b: JsonParseBindings): Instr[] {
     {
       op: "if",
       blockType: { kind: "empty" },
-      then: throwSyntaxError("Unexpected non-whitespace character after JSON"),
+      then: throwSyntaxError(JSON_PARSE_ERRORS.trailing),
     },
     { op: "local.get", index: T_RESULT },
   ];
@@ -1432,7 +1432,7 @@ export function buildJsonParseBodies(b: JsonParseBindings): {
         { count: 1, type: i32 }, // V_EXP
         { count: 1, type: i32 }, // V_EXPSIGN
         { count: 1, type: i32 }, // V_EXPMAG
-        ...(b.indexedAppend || b.numberFromText !== undefined
+        ...(b.indexedAppend || b.numberFromSpan !== undefined
           ? [
               { count: 1, type: i32 },
               { count: 1, type: i32 },

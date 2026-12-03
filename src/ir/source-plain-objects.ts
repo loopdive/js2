@@ -137,6 +137,10 @@ export function programObjects(
             ? parent.argumentExpression.text
             : undefined;
       if (!ts.isTypeOfExpression(parent) && (member === undefined || member === "parse")) {
+        // The text determines the result. A parsed Array or ordinary Object can expose
+        // its prototype even when the source has no literal or constructor of that family.
+        realmFamilies.add("array");
+        realmFamilies.add("object");
         methodValues.add("parse");
         functions = true;
         present = true;
