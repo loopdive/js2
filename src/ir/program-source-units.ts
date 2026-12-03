@@ -9,6 +9,7 @@ import {
   type IrBackendTargetProfile,
 } from "./backend/legality.js";
 import { ts } from "../ts-api.js";
+import { staticRegExpPairEngineCompiles } from "../regexp-compiler/static-pair.js";
 import type { BlockFunctionHomes } from "./annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../frontend/boolean-return-boundary.js";
 import { checkerAny, checkerScalar, type ProgramDynamicContracts } from "./source-dynamic-contracts.js";
@@ -232,7 +233,11 @@ function lowerUnitOnce(
       [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
         (plan) => plan?.(call) === true,
       ) ||
-      (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true),
+      resolver.preparedParseCall?.(call) !== undefined ||
+      (ts.isIdentifier(call.expression) &&
+        (resolver.isAmbientStringBinding?.(call.expression) === true ||
+          // (#7697) A call of an absent name throws a ReferenceError, whatever the lib types its parameters (`BigInt(v)`).
+          resolver.unresolvedNameIsAbsent?.(call.expression) === true)),
   );
   return { lowered, functions };
 }
@@ -274,7 +279,11 @@ function prepareSourceBuiltinResolvers(
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.
           supportsBackendCapability: (capability: IrBackendTargetCapability) =>
-            PREPARED_LANE_CAPABILITIES.has(capability) && supportsIrBackendTargetCapability(PREPARED_LANE, capability),
+            (input.policy.stringConst?.storage === "native" &&
+              (capability === "native-regexp" || capability === "native-regexp-object")) ||
+            (PREPARED_LANE_CAPABILITIES.has(capability) &&
+              supportsIrBackendTargetCapability(PREPARED_LANE, capability)),
+          nativeRegExpCompiles: staticRegExpPairEngineCompiles,
           ...bigIntOperandOption(input.checker, true), // (#7525) refuse it by name
         }
       : {}),

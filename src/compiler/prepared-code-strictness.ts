@@ -6,9 +6,24 @@
  * that encloses it.
  */
 import type { ts } from "../ts-api.js";
+import type { CompileOptions } from "../index.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 
 /** `inferModuleStrictArguments` is the compile option: whether a top-level `import`/`export` makes code strict. */
 export function preparedCodeStrictness(inferModuleStrictArguments: boolean | undefined): (node: ts.Node) => boolean {
   return (node) => isStrictContext(node, inferModuleStrictArguments);
+}
+
+/** An explicit entry goal and code strictness are separate: a strict Script still has a global `this`. */
+export function preparedSourceOptions({
+  scriptGoal,
+  inferModuleStrictArguments,
+}: Pick<CompileOptions, "scriptGoal" | "inferModuleStrictArguments">) {
+  const entrySourceGoal: "script" | "module" | undefined =
+    scriptGoal === true || inferModuleStrictArguments === false
+      ? "script"
+      : inferModuleStrictArguments === true
+        ? "module"
+        : undefined;
+  return { entrySourceGoal, codeStrictness: preparedCodeStrictness(inferModuleStrictArguments) };
 }

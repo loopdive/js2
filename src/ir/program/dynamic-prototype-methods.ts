@@ -23,6 +23,10 @@ import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
+  REGEXP_EXEC_ID,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_ID,
+  REGEXP_TEST_METHOD,
   nativeObjectStatic,
   objectPrototypeMethodId,
   objectStaticId,
@@ -50,10 +54,12 @@ import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
+import { arrayPop } from "./dynamic-array-pop.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -152,6 +158,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayJoin), arrayJoin, {
             name: BUILTIN_RUNG_NAMES.arrayJoin,
           }),
+          identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayPop), arrayPop, {
+            name: BUILTIN_RUNG_NAMES.arrayPop,
+          }),
+        ]
+      : []),
+    ...(holdsFamily(program, "regexp")
+      ? [
+          identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
+          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {

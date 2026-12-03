@@ -49,7 +49,7 @@ import {
 import { freezePreparedIrValue, PreparedIrProgramInvariantError, type PreparedIrBackendOptions } from "./ir/program.js";
 import type { IrWholeProgramPreparationInput } from "./ir/program-preparation.js";
 import { preparedNumberFormatOptions, preparedPresentationPolicy } from "./compiler/prepared-provider-census.js";
-import { preparedCodeStrictness } from "./compiler/prepared-code-strictness.js";
+import { preparedSourceOptions } from "./compiler/prepared-code-strictness.js";
 import { buildHostImportInventory, summarizeHostImportInventory } from "./host-import-policy.js";
 import { buildCapabilityRequirements, validatePlatformCapabilityRequirements } from "./capability-registry.js";
 import { createJavaScriptAdapterManifest } from "./adapter-manifest.js";
@@ -1210,7 +1210,7 @@ export function runPreparedIrPipelinePresentation(
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
       deferTopLevelInit: options.deferTopLevelInit === true,
-      codeStrictness: preparedCodeStrictness(options.inferModuleStrictArguments),
+      ...preparedSourceOptions(options),
       unlowerableBodies,
       literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
     },
