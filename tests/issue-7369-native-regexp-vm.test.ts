@@ -225,8 +225,9 @@ it("preserves the owned refusal when live RegExp code has no surviving literal",
   );
   expect(result.errors).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
+  // (#7699) `new RegExp(…)` lowers; the call of `replace` (#7700) is what still makes `mk` the abort body.
   expect(requiredPreparedAbortBodies(result)).toEqual([
-    expect.objectContaining({ name: "mk", code: "unknown-class-construction" }),
+    expect.objectContaining({ name: "mk", code: "type-resolution-unsupported" }),
   ]);
   expect(result.wat).toContain("(func $__regexp_create_matcher");
   expect(result.wat).not.toContain("(global $__regexp_prog_");
