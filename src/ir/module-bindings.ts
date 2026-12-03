@@ -969,6 +969,7 @@ export interface IrModuleBindingResolverOptions {
    * excluded (the pre-#7105 rule).
    */
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
+  readonly preparedModuleLiteralVars?: ReadonlySet<ts.VariableDeclaration>;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
 }
@@ -2459,20 +2460,9 @@ export function makeIrLegacyModuleBindingResolver(
     if (!valueKind && lexical && isNativeMapStorageType(declaredType, checker, options)) {
       valueKind = { kind: "native-map", className: "Map" } as const;
     }
-    // (#3523 R4-M1) A `string` module binding. ONE kind for both string
-    // backends: the physical carrier is the backend's choice (`externref` vs
-    // `(ref null $AnyString)`), and `resolveModuleBindingGlobal` resolves the
-    // ACTIVE one against the slot legacy actually allocated.
-    //
-    // `let`/`const` only, deliberately excluding `var` (a script `var` in the
-    // native-string slot binds through `scriptVarReferenceKind` above). Every legacy arm that
-    // widens a module slot away from the checker-inferred type for a
-    // STRING-typed declaration is `var`-specific — a `with`-body hoisted
-    // binding that may never be written, and a `var` whose pre-initialization
-    // `undefined` is observed — and both widen to `externref`, which on the
-    // native lane is NOT the string carrier. That disagreement is only
-    // reportable as a hard Program ABI invariant, never as a demote, so the
-    // arm is excluded by construction rather than re-derived here.
+    // (#3523 R4-M1) Lexical strings use one value kind and the actual backend's allocated string carrier.
+    // Script var homes are resolved above. Compatibility vars that can be read before their initializer can
+    // instead widen to externref, so treating them as lexical strings would break the Program ABI.
     if (!valueKind && lexical && isModuleStringStorageType(declaredType, checker)) {
       valueKind = { kind: "string" } as const;
     }
@@ -2783,13 +2773,22 @@ export function makeIrModuleBindingResolver(
     }
     return { declaration, mutable: true, valueKind: { kind: "dynamic" } };
   };
+  const preparedModuleLiteralBinding = (node: ts.Identifier): IrLegacyModuleBindingIdentity | undefined => {
+    const vars = options.preparedModuleLiteralVars;
+    if (!vars?.size) return undefined;
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    return declaration && ts.isVariableDeclaration(declaration) && vars.has(declaration)
+      ? { declaration, mutable: true, valueKind: { kind: "dynamic" } }
+      : undefined;
+  };
   const inspectDirectBinding = (node: ts.Identifier, writeValue?: ts.Expression): IrModuleBindingInspection => {
     const ownerUnitId = ownerAt(node);
     const inspected = legacy.inspectDirectBinding(node, writeValue);
     const identity =
       inspected.kind === "supported"
         ? inspected.identity
-        : nestedAccessorDynamicBinding(ownerUnitId, node, inspected, writeValue);
+        : (preparedModuleLiteralBinding(node) ??
+          nestedAccessorDynamicBinding(ownerUnitId, node, inspected, writeValue));
     if (identity) {
       return { kind: "supported", identity: { ...identity, ownerUnitId, ...bindingIdentity(identity) } };
     }
@@ -2809,7 +2808,7 @@ export function makeIrModuleBindingResolver(
     inspectDirectBinding,
     isDirectModuleBinding(node: ts.Identifier): boolean {
       ownerAt(node);
-      return legacy.isDirectModuleBinding(node);
+      return preparedModuleLiteralBinding(node) !== undefined || legacy.isDirectModuleBinding(node);
     },
     isAmbientBinding(node: ts.Identifier): boolean {
       ownerAt(node);
