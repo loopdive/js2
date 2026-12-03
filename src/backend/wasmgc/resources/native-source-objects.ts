@@ -247,6 +247,34 @@ function toBooleanDefinition(
     }),
   };
 }
+function asciiCursorBody(kind: "methods" | "switch"): Body {
+  return (dependencies, tx) => {
+    const { kernel, flatten, asciiMethodBag } = dependencies;
+    const source = nativeBuiltinFunctionOperands(tx, kernel);
+    const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
+    const id = realmMethodId("String.prototype", "charCodeAt");
+    const mode =
+      kind === "switch"
+        ? ({ kind } as const)
+        : asciiMethodBag
+          ? ({ kind, methodBag: tx.physicalIndex(asciiMethodBag) } as const)
+          : undefined;
+    if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
+      return { locals: [], body: [{ op: "i32.const", value: 0 }] };
+    return buildAdvanceAsciiPrefixDefinition(
+      {
+        kernel: source,
+        strings: flatten.stringPack.layout,
+        stringPrototype: stringPrototype.global,
+        charCodeAt: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle,
+        charCodeAtKey: literalKey(tx, dependencies)("charCodeAt"),
+        flatten: flatten.flatten.handle,
+      },
+      mode,
+    );
+  };
+}
+
 /**
  * An adapter (the contract signature it reserves, its body over the realm's packs and the helpers it calls) or a
  * bound realm function.
@@ -320,23 +348,12 @@ const ROWS = {
       results: [I32],
     },
     literals: ["charCodeAt"],
-    body: (dependencies, tx) => {
-      const { kernel, flatten, asciiMethodBag } = dependencies;
-      const source = nativeBuiltinFunctionOperands(tx, kernel);
-      const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
-      const id = realmMethodId("String.prototype", "charCodeAt");
-      if (!asciiMethodBag || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
-        return { locals: [], body: [{ op: "i32.const", value: 0 }] };
-      return buildAdvanceAsciiPrefixDefinition({
-        kernel: source,
-        strings: flatten.stringPack.layout,
-        methodBag: tx.physicalIndex(asciiMethodBag),
-        stringPrototype: stringPrototype.global,
-        charCodeAt: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle,
-        charCodeAtKey: literalKey(tx, dependencies)("charCodeAt"),
-        flatten: flatten.flatten.handle,
-      });
-    },
+    body: asciiCursorBody("methods"),
+  },
+  "js.object.ascii-switch-exit": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32, I32, I32, I32, I32], results: [I32] },
+    literals: ["charCodeAt"],
+    body: asciiCursorBody("switch"),
   },
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
