@@ -41,7 +41,7 @@ import { numberToStringRadix, type RadixArgument } from "./number-to-string-radi
 export interface BuiltinMethodTest {
   readonly instrs: IrInstr[];
   readonly cond: IrValueId;
-  readonly answer: (result: IrValueId) => IrInstr[];
+  readonly answer: Arm;
 }
 
 /** The legalization's builders the tests are written with: the chains and the program's ToString. */

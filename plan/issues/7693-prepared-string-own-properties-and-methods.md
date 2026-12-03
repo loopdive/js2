@@ -250,16 +250,22 @@ Follow-ups:
 
 - **1 (blocking, fixed):** `s.length = v` on a string aborted ("prototype chain holds the key") once the program spelled
   `.slice` and the other new names, which hold String.prototype (String.prototype owns a `length`). `constantWrite`'s
-  primitive arm now answers a string's own key (`isStringOwnKey`) before the held-prototype lookup, as the read arm
-  does: a sloppy write is ignored, a strict one throws a TypeError. Test rows for both modes; both fail without the fix.
+  primitive arm now answers a string's `length` before the held-prototype lookup: a sloppy write is ignored, a strict
+  one throws a TypeError ("Cannot assign to read only property 'length' of string"; V8 also names the string). Test
+  rows for both modes; both fail without the fix. An index key is not short-cut: a string may not own it (past its
+  length), and then a setter on the chain runs, so the lookup and its abort stay (a test row pins the abort).
+  A computed-key write to a string (`s[k] = v`) stays the run-time abort, as before.
 - **7 (blocking, fixed):** `tests/issue-3518-native-realm-requirements.test.ts` lists the five new String rows.
 - **2 (fixed):** one `Abort`, exported from `dynamic-member-reads.ts`.
 - **3 / Q8 (fixed):** one `Arm`, exported from `dynamic-value-chains.ts`, replaces the 7 private copies; the chain's own
-  `branch` and `disjunction` take it too.
+  `branch` and `disjunction`, `MemberAccessBuilders.branch` and the other spelled-out arms in the files this PR touches
+  take it too. Files the PR does not touch still spell the shape inline (`ordinary-to-primitive.ts`,
+  `dynamic-comparisons.ts`, …): a type-only sweep there is left to a change that touches them.
 - **4 (fixed):** `primitiveRead` takes the `PropertyGet` record, as `objectRead` does.
 - **5 (fixed):** the accessor is gone; the field is `ProgramObjects.mayHoldStringObjects`, documented where it is
   declared.
 - **6 (fixed):** `flatStringParams` names the frame's parameters and locals and answers each slot's index (`slots`);
-  the index-of, lastIndexOf and substring bodies read named slots, no literal local index remains. Bytes unchanged.
+  the index-of, lastIndexOf and substring bodies read named slots, no literal local index remains. The string
+  parameters are typed as frame parameter names. Bytes unchanged.
 - Merge of main: #7750 (a dynamic string's `length`) conflicted in the constant read's primitive arm; this PR's
   own-key read already answers `length`, so the branch's side is kept and #7750's test still passes.

@@ -38,7 +38,7 @@ import {
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
-import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 import { isStringOwnKey, STRING_OWN_KEYS, stringConstantRead, stringNumberRead } from "./string-own-properties.js";
 import { heldPrototype, objectRead, primitiveBase, primitiveRead, type Abort } from "./dynamic-member-reads.js";
 
@@ -76,13 +76,7 @@ export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuil
   readonly root: boolean;
   /** (#7557) The program can obtain `Function.prototype` (it holds the Function family). */
   readonly functionPrototype: boolean;
-  readonly branch: (
-    cond: IrValueId,
-    then: (result: IrValueId) => IrInstr[],
-    else_: (result: IrValueId) => IrInstr[],
-    result: IrValueId,
-    resultType?: IrType,
-  ) => IrInstr;
+  readonly branch: (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType?: IrType) => IrInstr;
   readonly kindChain: (
     instr: IrInstr,
     value: IrValueId,
@@ -394,10 +388,16 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
     function: (r, throwTypeError, abort) =>
       accessFunctionArguments(b, instr.recv, name, r, (s) => put("function", s, throwTypeError), abort),
     primitive: (kind, r, throwTypeError) => {
-      const absent = (s: IrValueId) =>
-        instr.sloppy === true ? [unread(s)] : throwTypeError(`Cannot create property '${name}' on ${kind}`, s);
-      // (#7693) A string's own keys are read-only data properties, which shadow any its prototype chain holds.
-      const prototype = isStringOwnKey(kind, name) ? undefined : primitiveBase(b, kind);
+      const refused =
+        (message: string): Arm =>
+        (s) =>
+          instr.sloppy === true ? [unread(s)] : throwTypeError(message, s);
+      const absent = refused(`Cannot create property '${name}' on ${kind}`);
+      // (#7693) Every string owns a read-only `length`, which shadows String.prototype's. An index key it may not own
+      // (past its length) goes on to the chain.
+      if (kind === "string" && name === "length")
+        return refused(`Cannot assign to read only property 'length' of string`)(r);
+      const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
       // (#7561) A key on the held prototype's chain may be a setter or read only (#7350 B3b-2): the run-time abort.
       const [base, found] = [b.fresh(), b.fresh()];
@@ -644,7 +644,7 @@ function canonicalNumeric(
   b: MemberAccessBuilders,
   instr: IrInstr,
   key: IrValueId,
-  then: (result: IrValueId) => IrInstr[],
+  then: Arm,
   result: IrValueId,
   resultType: IrType,
 ): IrInstr[] {

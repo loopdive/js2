@@ -176,6 +176,18 @@ var out = String(at("abc", -1)) + at("abc", 1.5) + at("abc", 1) + at("abc", 7) +
 
 describe("#7693 — out of scope stays the run-time abort", () => {
   it(
+    "an index write past a string's length, with a setter on String.prototype",
+    () =>
+      abortsAtRunTime(
+        `Object.defineProperty(String.prototype, "5", { set: function (v) {} });
+function w(s) { s[5] = 1; return s.slice(1); }
+var r = w("abc");`,
+        runnerOptions(),
+        "member write '5' of a string whose prototype chain holds the key",
+      ),
+    SLOW,
+  );
+  it(
     "a computed string key on a string",
     () =>
       abortsAtRunTime(

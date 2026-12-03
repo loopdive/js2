@@ -38,7 +38,7 @@ interface Frame<P extends string, L extends string> {
 export function flatStringParams<const P extends string, const L extends string>(
   flatType: number,
   flattenHandle: number,
-  names: readonly string[],
+  names: readonly P[],
   frame: Frame<P, L>,
   carrierStringType?: number,
 ): {
