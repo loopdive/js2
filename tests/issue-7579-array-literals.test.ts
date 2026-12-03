@@ -49,6 +49,14 @@ var out = a[i] + "|" + a.length + "|" + a[3] + String(a[5]) + "|" + b[0] + b[1] 
 
 const MODULE: readonly (readonly [string, string])[] = [
   [
+    "enumerates a literal in function-local for-in order",
+    'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
+  ],
+  [
+    "joins a literal and a fresh list of array names",
+    'var out = [1, 2].join("-") + ":" + Object.getOwnPropertyNames([1]).join();',
+  ],
+  [
     "computed object keys coerce once each for reads, writes and deletes",
     `var calls = 0;
 var objectKey = { toString: function () { calls++; return "answer"; } };
@@ -178,10 +186,9 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ["loose equality with a literal", "var out = String([] == 0);"],
     [
       "an object key whose string names a member the realm did not materialise",
-      'var key = { toString: function () { return "join"; } }; var out = typeof [][key];',
+      'var key = { toString: function () { return "reverse"; } }; var out = typeof [][key];',
     ],
-    ["a method call on a literal", 'var out = [1, 2].join("-");'],
-    ["a computed read of a member the realm did not materialise", 'var k = "join"; var out = typeof [][k];'],
+    ["a computed read of a member the realm did not materialise", 'var k = "reverse"; var out = typeof [][k];'],
     ["a computed read of an absent name", 'var o = { a: 1 }, k = "b"; var out = String(o[k]);'],
     ["a computed write of a new name", 'var o = {}, k = "x"; o[k] = 1; var out = String(o.x);'],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
@@ -196,7 +203,6 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       "a computed key where a String object may be",
       'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
     ],
-    ["Object.getOwnPropertyNames of an array", "var out = Object.getOwnPropertyNames([1]).join();"],
     ["arguments", "var f = function () { return arguments[0]; }; var out = String(f(3));"],
     [
       "for-of over a literal in a function",
@@ -204,12 +210,8 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
-  // (#7693) A string's own index keys, and (#7673) a function-local for-in, each the run-time abort here before.
+  // (#7693) A string's own index keys, the run-time abort here before.
   it.each([
-    [
-      "for-in over a literal in a function",
-      'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
-    ],
     ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
     ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
