@@ -82,13 +82,13 @@ out += show(and(5, 7)) + "," + show(and(0, 7)) + "," + show(and(5, "c"));`;
 // A member of the ambient `this` and the result of a call through it are dynamic whatever the checker types them
 // (acorn's `useStrict = this.strictDirective(this.end)`, `chunkStart = this.pos`).
 const THIS_MEMBERS = `${SHOW}
-function P() { this.end = 3; this.pos = 0; }
-P.prototype.sd = function (e) { return e > 2; };
+function P(pos, verdict) { this.end = 3; this.pos = pos; this.verdict = verdict; this.x = { k: pos }; }
+P.prototype.sd = function (e) { return this.verdict === undefined ? e > 2 : this.verdict; };
 P.prototype.body = function () { var useStrict = false; useStrict = this.sd(this.end); return useStrict; };
-P.prototype.rs = function () {
-  var n = 0, chunkStart = this.pos + 1; this.pos += 2; n += this.pos - chunkStart; chunkStart = this.pos; return n + chunkStart;
-};
-out += show(new P().body()) + "," + show(new P().rs());`;
+P.prototype.rs = function () { var chunkStart = 0; chunkStart = this.pos; return chunkStart; };
+P.prototype.viaLocal = function () { var s = this.x; var viaS = 0; viaS = s.k; return viaS; };
+var runs = [new P(0), new P("p", "yes"), new P(undefined, 0), new P({ k: 1 }, null)];
+for (var i = 0; i < runs.length; i++) out += show(runs[i].body()) + "," + show(runs[i].rs()) + "," + show(runs[i].viaLocal()) + ";";`;
 
 // More local shapes: a `let`, a local a closure stores into, `+=` on a widened local, a chain of three, a local created
 // by a call of a function without a result (`Void`).
@@ -214,6 +214,14 @@ describe("#7687 a local's storage is the join of its stores", () => {
     },
     120_000,
   );
+
+  it("widens a local stored a member of this, a call through this, or a member of such a local", async () => {
+    expect(await slots(THIS_MEMBERS, ["useStrict", "chunkStart", "viaS"])).toEqual([
+      "useStrict:externref",
+      "chunkStart:externref",
+      "viaS:externref",
+    ]);
+  }, 120_000);
 
   it("a syntactically annotated local stored a dynamic value still refuses by name", async () => {
     const message = await refusal(
