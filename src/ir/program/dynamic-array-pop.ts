@@ -7,6 +7,7 @@ import { readArrayLikeLength } from "./dynamic-function-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeError, typeErrorThen } from "./dynamic-realm-calls.js";
+import { mayHoldStringObjects } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 
@@ -53,7 +54,7 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
     CARRIER,
   );
   const pop = (r: IrValueId) => popObject(b, instr, object, r);
-  if (!b.program.objects.wrappers.has("String")) return [...toObject, ...pop(result)];
+  if (!mayHoldStringObjects(b.program.objects)) return [...toObject, ...pop(result)];
   const [absent, data, string] = [b.fresh(), b.fresh(), b.fresh()];
   return [
     ...toObject,

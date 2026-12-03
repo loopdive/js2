@@ -220,3 +220,28 @@ Changed expectations in existing tests: `tests/issue-7350-b3b0-wrapper-catalog.t
 Follow-ups (out of scope, still the run-time abort): a computed string key on a string receiver (`s["length"]`, a
 `for-in` key); `hasOwnProperty` / `in` / `delete` of a string's own keys and a String object's index keys (#7350 B3c);
 `replace` / `split` with a string pattern.
+
+## Adversarial review before the PR (2026-12-03, lane L7716 finishing L7693's branch)
+
+A fresh-context review of the diff against the plan gave the verdict *quality goal not met*. Fixed:
+
+- **B1 (bug):** the `in` operator's index-key miss still asked `wrappers.has("String")`, which means String.prototype
+  is held, instead of asking whether a String object can exist. So `(5 in o)` aborted in any program that spells
+  `.slice` (also `.trim` and the other names). Fixed through one predicate, `mayHoldStringObjects`
+  (`dynamic-value-kinds.ts`), which every site now uses: `in`, borrowed `pop`, the own-property guard and both member
+  access arms (Q1). A test row covers it.
+- **Q2:** one `isStringOwnKey(kind, name)` for both the read and the delete arm.
+- **Q3:** the string bodies' scratch locals come after the declared frame (`flatStringParams`, new
+  `string-flat-params.ts`); no hand-counted index remains. Emitted bodies are byte-identical.
+- **Q4:** the flatten helpers moved out of the equality body.
+- **Q5:** `objectRead` takes a record.
+- **Q6:** one realm call per method row.
+- **Q7:** the argument kind is renamed `"bound"`.
+
+Follow-ups, not filed as issues yet:
+
+- **Q8:** `type Arm = (result: IrValueId) => IrInstr[]` is declared privately in 7 files under `src/ir/program/`.
+  Export one copy from `dynamic-value-chains.ts`.
+- **Q9:** the Prepared native-string plan refuses the IR's `string.char_at`
+  (`native-string-output-requirements.ts`), so the one-unit read is a substring with `unitEnd`. Binding a Prepared
+  `char_at` provider is its own change.

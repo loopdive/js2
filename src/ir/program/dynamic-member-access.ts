@@ -25,8 +25,13 @@ import {
   provesConstructorOwnMiss,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  article,
+  mayHoldStringObjects,
+  type CarrierKind,
+  type ProgramObjects,
+} from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
   accessFunctionArguments,
@@ -40,7 +45,7 @@ import {
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
 import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
-import { isStringOwnKey, stringConstantRead, stringNumberRead } from "./string-own-properties.js";
+import { isStringOwnKey, STRING_OWN_KEYS, stringConstantRead, stringNumberRead } from "./string-own-properties.js";
 import { heldPrototype, objectRead, primitiveBase, primitiveRead } from "./dynamic-member-reads.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
@@ -63,10 +68,11 @@ export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuil
   readonly realmIntrinsic: (id: string, result: IrValueId) => IrInstr[];
   /** (#7354 G1) A value may be an error: the program holds the Error family (`holdsFamily`). */
   readonly errors: boolean;
-  /** (#7561) The wrapper kinds whose prototype the program can obtain (`ProgramObjects.wrappers`). */
-  readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
-  /** (#7693) The program can make a String object (`ProgramObjects.stringObjects`). */
-  readonly stringObjects: boolean;
+  /**
+   * What the program's source allows its objects: (#7561) the wrapper prototypes it can obtain, and (#7693) whether it
+   * may hold a String object.
+   */
+  readonly objects: ProgramObjects;
   /** (#7579) The program's ToString and ToNumber, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
   readonly toNumber: Conversion;
@@ -193,7 +199,8 @@ function constantKey(
 }
 
 /** (#7561) An array-index key on an object that may be a String object, whose index properties the realm lacks. */
-const stringObjectIndex = (b: MemberAccessBuilders, name: string): boolean => b.stringObjects && isArrayIndexKey(name);
+const stringObjectIndex = (b: MemberAccessBuilders, name: string): boolean =>
+  mayHoldStringObjects(b.objects) && isArrayIndexKey(name);
 /** The (#7486) reason of that access's run-time abort. */
 const stringObjectIndexReason = (operation: string) =>
   `${operation} of an object that may be a String object: needs its index properties`;
@@ -272,7 +279,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "date" ||
     ctor?.family === "object" ||
     ctor?.family === "function" ||
-    (ctor?.family === "wrapper" && b.wrappers.has(ctor.name));
+    (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
   // (#7354 P1) A method the realm's Object.prototype holds: an object's or a function's read finds it through the
   // realm's [[Get]]; a primitive's wrapper prototype lacks it, and no program can change one (M1), so its read answers
@@ -294,8 +301,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
           ? "Function.prototype's properties"
           : undefined;
-      // (#7693) A string's own keys (its `length`) shadow String.prototype's.
-      if (MEMBER_ACCESS_ARM[kind] !== "primitive" || (kind === "string" && isStringOwnKey(name))) return undefined;
+      if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
       return reachable.has(name) && heldPrototype(b, kind) === undefined
         ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
@@ -306,7 +312,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     object: (r, abort) =>
       stringObjectIndex(b, name)
         ? abort(stringObjectIndexReason(access.operation), r)
-        : objectRead(b, instr.recv, instr.recv, instr.key, "object", name, r, abort),
+        : objectRead(b, { recv: instr.recv, key: instr.key, kind: "object", name }, r, abort),
     function: (r, _throwTypeError, abort) =>
       accessFunctionArguments(
         b,
@@ -436,8 +442,8 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     missing: (kind) =>
       kind === "function" && name === "arguments"
         ? "a sloppy function's own arguments object"
-        : kind === "string" && isStringOwnKey(name)
-          ? "its own length and index properties"
+        : isStringOwnKey(kind, name)
+          ? STRING_OWN_KEYS
           : undefined,
     nullish: (_kind, r, throwTypeError) => throwTypeError("Cannot convert undefined or null to object", r),
     unread: (r) => booleanConst(false, r),
@@ -609,7 +615,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     unread,
     object: (r, abort, throwTypeError) => {
       const ordinary = (s: IrValueId) => keyed("object", s, throwTypeError, abort);
-      if (!b.stringObjects) return ordinary(r);
+      if (!mayHoldStringObjects(b.objects)) return ordinary(r);
       const indexed = b.fresh();
       return [
         ...stringObjectHasIndices(b, instr, recv, indexed),

@@ -21,8 +21,11 @@ type Argument =
   | "string"
   /** ToIntegerOrInfinity; absent (and `undefined`, whose ToNumber is NaN), 0. */
   | "position"
-  /** An end or a count: ToIntegerOrInfinity; absent or `undefined`, +∞, which the length then bounds. */
-  | "end"
+  /**
+   * A bound, substring's and slice's end or substr's count: ToIntegerOrInfinity; absent or `undefined`, +∞, which the
+   * length then bounds.
+   */
+  | "bound"
   /** §22.1.3.11 steps 4–6: ToNumber, and a NaN (absent and `undefined` too) is +∞. */
   | "last";
 
@@ -41,7 +44,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
   charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
   // §22.1.3.25: the callable clamps both positions and orders them.
-  substring: { args: ["position", "end"], native: "js.object.string-substring", answer: "string" },
+  substring: { args: ["position", "bound"], native: "js.object.string-substring", answer: "string" },
   // §22.1.3.2: empty where the position is no index.
   charAt: {
     args: ["position"],
@@ -51,7 +54,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   },
   // §22.1.3.22: empty where the end precedes the start.
   slice: {
-    args: ["position", "end"],
+    args: ["position", "bound"],
     native: "js.object.string-substring",
     answer: "string",
     operands: (p, [start, end], length) => {
@@ -61,7 +64,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   },
   // §B.2.2.1: at most `count` units from the start, none for a negative count.
   substr: {
-    args: ["position", "end"],
+    args: ["position", "bound"],
     native: "js.object.string-substring",
     answer: "string",
     operands: (p, [start, count], length) => {
@@ -86,9 +89,9 @@ export function stringMethod(
     const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
     // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
     const operands = method.operands?.(p, args, p.length(text)) ?? args;
-    if (method.answer === "string") return [...body, realmCall(method.native, [ref, ...operands], r)];
-    const answer = b.fresh();
+    const answer = method.answer === "string" ? r : b.fresh();
     body.push(realmCall(method.native, [ref, ...operands], answer));
+    if (method.answer === "string") return body;
     const number = method.answer === "index" ? p.asNumber(answer) : answer;
     return [...body, b.intrinsic(call.instr, "js.number.box", [number], r)];
   };

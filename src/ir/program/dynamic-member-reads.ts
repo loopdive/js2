@@ -22,7 +22,7 @@ type Abort = (reason: string, result: IrValueId) => IrInstr[];
 /** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
 export function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  return wrapper !== undefined && b.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
+  return wrapper !== undefined && b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
 }
 
 /**
@@ -32,24 +32,26 @@ export function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): strin
 export const primitiveBase = (b: MemberAccessBuilders, kind: CarrierKind): string | undefined =>
   heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
+/** A [[Get]] of `key` with `recv`, a value of `kind`, as the receiver. */
+interface PropertyGet {
+  readonly recv: IrValueId;
+  readonly key: IrValueId;
+  readonly kind: CarrierKind;
+  /** The key's constant; (#7693) a computed canonical numeric key has none, and names no built-in member. */
+  readonly name: string | undefined;
+  /** The object the lookup starts on, where it is not `recv` itself (a primitive's realm object). */
+  readonly base?: IrValueId;
+}
+
 /**
- * (#7354 C2) [[Get]] of the access's key on the chain from `base`: a key Object.prototype holds is found by
+ * (#7354 C2) [[Get]] of the access's key on the chain from its base: a key Object.prototype holds is found by
  * `js.object.has` only on the object's own or source-built chain, which [[Get]] answers exactly; a miss means the
  * answer is Object.prototype's, which the realm lacks ((#7354 P1) but for the methods it holds, which [[Get]] finds
  * there, and (#7574) the keys the root holds where the program can obtain it, which the pin rule holds for every
- * constant key that names one). `name` is the key's constant; (#7693) a computed canonical numeric key has none, and
- * names no built-in member.
+ * constant key that names one).
  */
-export function objectRead(
-  b: MemberAccessBuilders,
-  base: IrValueId,
-  recv: IrValueId,
-  key: IrValueId,
-  kind: CarrierKind,
-  name: string | undefined,
-  r: IrValueId,
-  abort: Abort,
-): IrInstr[] {
+export function objectRead(b: MemberAccessBuilders, access: PropertyGet, r: IrValueId, abort: Abort): IrInstr[] {
+  const { recv, key, kind, name, base = recv } = access;
   const get = (s: IrValueId) => [realmCall("js.object.get", [base, key, recv], s)];
   if (name === undefined || !BUILTIN_REACHABLE_KEYS.object.has(name) || (b.root && OBJECT_FAMILY_ROOT_KEYS.has(name)))
     return get(r);
@@ -82,6 +84,6 @@ export function primitiveRead(
   const base = b.fresh();
   return [
     ...b.realmIntrinsic(prototype, base),
-    ...objectRead(b, base, recv, key, kind, name, r, (why, s) => b.abort(instr, why, s)),
+    ...objectRead(b, { base, recv, key, kind, name }, r, (why, s) => b.abort(instr, why, s)),
   ];
 }

@@ -16,7 +16,13 @@ import { BOOLEAN, CARRIER, booleanConst, carried, type ChainBuilders } from "./d
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  article,
+  mayHoldStringObjects,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 
 const HELPER_PREFIX = "__ir_object_static:";
 /** The front end's helper symbol for `Object.<name>`. */
@@ -72,7 +78,7 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
     const safeMiss =
       known !== undefined &&
       !isRealmCatalogKey(known) &&
-      !(b.program.objects.wrappers.has("String") && isArrayIndexKey(known));
+      !(mayHoldStringObjects(b.program.objects) && isArrayIndexKey(known));
     const [text, key, found] = [b.fresh(), b.fresh(), b.fresh()];
     const query = [
       ...(known === undefined ? toPropertyKey(b, instr, operand, text) : [b.text(known, text)]),

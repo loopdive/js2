@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
-import { castFlatReads, flatStringParams } from "./string-equality-body.js";
+import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 /** Reverse UTF-16 search over two native strings from an integer position (§22.1.3.11 StringLastIndexOf). */
@@ -11,8 +11,25 @@ export function buildStringLastIndexOfDefinition(
 ): { locals: LocalDef[]; body: Instr[] } {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx } = layout;
   const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
-  // The scratch locals follow the 3 parameters and 8 locals.
-  const params = flatStringParams(strTypeIdx, flattenHandle, ["haystack", "needle"], 11, carrierStringType);
+  const params = flatStringParams(
+    strTypeIdx,
+    flattenHandle,
+    ["haystack", "needle"],
+    {
+      params: 3,
+      locals: [
+        { name: "hLen", type: { kind: "i32" } },
+        { name: "nLen", type: { kind: "i32" } },
+        { name: "i", type: { kind: "i32" } },
+        { name: "j", type: { kind: "i32" } },
+        { name: "hData", type: strDataRef },
+        { name: "nData", type: strDataRef },
+        { name: "hOff", type: { kind: "i32" } },
+        { name: "nOff", type: { kind: "i32" } },
+      ],
+    },
+    carrierStringType,
+  );
   const [haystack, needle] = params.sources;
   // params: haystack(0), needle(1), fromIndex(2)
   // locals: hLen(3), nLen(4), i(5), j(6), hData(7), nData(8), hOff(9), nOff(10)
@@ -147,17 +164,7 @@ export function buildStringLastIndexOfDefinition(
     { op: "i32.const", value: -1 },
   ];
   return {
-    locals: [
-      { name: "hLen", type: { kind: "i32" } },
-      { name: "nLen", type: { kind: "i32" } },
-      { name: "i", type: { kind: "i32" } },
-      { name: "j", type: { kind: "i32" } },
-      { name: "hData", type: strDataRef },
-      { name: "nData", type: strDataRef },
-      { name: "hOff", type: { kind: "i32" } },
-      { name: "nOff", type: { kind: "i32" } },
-      ...params.locals,
-    ],
+    locals: params.locals,
     body: [...params.preamble, ...castFlatReads(body, strTypeIdx)],
   };
 }

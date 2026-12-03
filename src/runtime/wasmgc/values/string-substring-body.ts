@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
-import { castFlatReads, flatStringParams } from "./string-equality-body.js";
+import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 /**
@@ -13,8 +13,19 @@ export function buildStringSubstringDefinition(
   carrierStringType?: number,
 ): { locals: LocalDef[]; body: Instr[] } {
   const strTypeIdx = layout.nativeStrTypeIdx;
-  // The scratch locals follow the 3 parameters and 2 locals.
-  const params = flatStringParams(strTypeIdx, flattenHandle, ["source"], 5, carrierStringType);
+  const params = flatStringParams(
+    strTypeIdx,
+    flattenHandle,
+    ["source"],
+    {
+      params: 3,
+      locals: [
+        { name: "sOff", type: { kind: "i32" } },
+        { name: "sLen", type: { kind: "i32" } },
+      ],
+    },
+    carrierStringType,
+  );
   const s = params.sources[0]!;
   // params: s(0), start(1), end(2); locals: sOff(3), sLen(4)
   const body: Instr[] = [
@@ -87,7 +98,7 @@ export function buildStringSubstringDefinition(
     ...(carrierStringType === undefined ? [] : [{ op: "extern.convert_any" } as const]),
   ];
   return {
-    locals: [{ name: "sOff", type: { kind: "i32" } }, { name: "sLen", type: { kind: "i32" } }, ...params.locals],
+    locals: params.locals,
     body: [...params.preamble, ...castFlatReads(body, strTypeIdx)],
   };
 }

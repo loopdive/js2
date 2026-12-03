@@ -179,10 +179,7 @@ export interface ProgramObjects {
   readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
-  /**
-   * (#7693) Whether the program can make a String object, whose index keys are virtual (#7350 B3c): it obtains String's
-   * wrappers, not only (#7661) String.prototype for the methods the realm runs, which make none.
-   */
+  /** (#7693) Read through {@link mayHoldStringObjects}. */
   readonly stringObjects: boolean;
   readonly staticValues: ReadonlySet<string>;
   /**
@@ -205,6 +202,13 @@ export interface ProgramObjects {
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
 }
+
+/**
+ * (#7693) Whether a value of the program may be a String object, whose index keys are virtual (#7350 B3c): it obtains
+ * String's wrappers. Holding String.prototype (`wrappers.has("String")`) does not tell: (#7661) the String methods the
+ * realm runs hold it and make none.
+ */
+export const mayHoldStringObjects = (objects: ProgramObjects): boolean => objects.stringObjects;
 
 /**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers

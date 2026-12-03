@@ -132,6 +132,11 @@ var o = id({ 0: "a", 1: "b" }); var k = id(1);
 o[0] = "w"; o[k] = "v";
 var out = o[0] + o[1] + "abca".lastIndexOf("a");`,
     ],
+    [
+      "an `in` of an index key the object lacks beside .slice()",
+      `function f(o) { return (5 in o) + "|" + (0 in o) + "|" + "abc".slice(1); }
+var out = f({ 0: "z" });`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
