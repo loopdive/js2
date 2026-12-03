@@ -216,6 +216,14 @@ export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | 
   objects.realmFamilies.has("regexp") && objects.regexpUnbuiltMatchParts.size === 0;
 
 /**
+ * (#7700) Whether the realm's `replace` may answer in a program with these objects: it holds RegExp and its literals
+ * name no group, whose `$<name>` the realm does not build. It includes {@link holdsRegExpExec}.
+ */
+export const holdsRegExpReplace = (
+  objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">,
+): boolean => objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("groups");
+
+/**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
  * (`dynamic-builtin-call.ts`), so the caller exists: the source spells a Function.prototype method held by name (every
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a

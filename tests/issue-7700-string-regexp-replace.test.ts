@@ -151,6 +151,12 @@ it(
       deferred(),
       "String.prototype.replace in a program whose RegExp literals may name a group",
     );
+    // (#7699) A constructed pattern that may name a group: the realm's construction answers no RegExp for it.
+    await abortsAtRunTime(
+      `var named = new RegExp("(?<x>a)"); var out = "aa".replace(/a/g, "b");`,
+      deferred(),
+      "RegExp whose exec or replace result may need groups or indices (a d flag or a \`(?<\` in the pattern)",
+    );
     // RegExp.prototype.exec replaced through the prototype: RegExpExec would call it. Node runs this in a fresh realm,
     // so this worker's RegExp.prototype stays intact.
     await abortsAtRunTime(

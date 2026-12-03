@@ -12,6 +12,10 @@
 import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
 import type { FuncHandle, Instr, TypeHandle } from "../../../../wasm/model/instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
+import { defineCoreHelpers } from "./core.js";
+import { defineEmitter } from "./emit.js";
+import { defineParser } from "./parse.js";
+import { defineUnicodeProperties } from "./unicode.js";
 import {
   Locals,
   add,
@@ -74,6 +78,14 @@ export interface RegExpPatternCompilerDriverOperands {
   throwSyntax: Instr[];
   /** Applied to the new carrier on the stack, leaving it there (the JS host's #6978 registration, or nothing). */
   afterCreate: Instr[];
+}
+
+/** Hand every helper the driver calls to `E.define`, in the order both linking modules register them. */
+export function defineRegExpPatternCompilerHelpers(E: RxEnv): void {
+  defineCoreHelpers(E);
+  defineParser(E);
+  defineUnicodeProperties(E);
+  defineEmitter(E);
 }
 
 export function buildRegExpPatternCompilerDriverBody(

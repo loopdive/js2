@@ -126,6 +126,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
   "js.object.create-regexp": declaration("js.object.create-regexp", [I32], [EXTERNAL]),
+  // (#7699) RegExpAlloc and RegExpInitialize of a pattern and flags already converted to strings: the realm RegExp, a
+  // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
+  "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.is-regexp": declaration("js.object.is-regexp", [EXTERNAL], [BOOLEAN]),
   // (#7700) Whether a RegExp is global, from its matcher, or -1 where an own property may shadow its flags.
   "js.object.regexp-global": declaration("js.object.regexp-global", [EXTERNAL], [I32]),

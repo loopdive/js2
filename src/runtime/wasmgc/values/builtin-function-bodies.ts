@@ -93,12 +93,20 @@ const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
 export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }
-/** Throw a TypeError carrying `message` (an externref string) on the kernel's exception tag. */
+/** Throw the error `create` builds from `message` (an externref string) on the kernel's exception tag. */
+export function builtinThrow(
+  d: Pick<BuiltinFunctionBodyOperands, "exceptionTag">,
+  create: FuncHandle,
+  message: readonly Instr[],
+): Instr[] {
+  return [...structuredClone(message), call(create), { op: "throw", tagIdx: d.exceptionTag }];
+}
+/** {@link builtinThrow} of a TypeError. */
 export function builtinTypeError(
   d: Pick<BuiltinFunctionBodyOperands, "typeError" | "exceptionTag">,
   message: readonly Instr[],
 ): Instr[] {
-  return [...structuredClone(message), call(d.typeError), { op: "throw", tagIdx: d.exceptionTag }];
+  return builtinThrow(d, d.typeError, message);
 }
 export function builtinFailure(d: BuiltinFunctionBodyOperands, ordinal = 0): Instr[] {
   return builtinTypeError(d, d.errors[ordinal]!);
