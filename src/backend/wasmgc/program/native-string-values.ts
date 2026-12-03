@@ -17,7 +17,7 @@ import {
 import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
-import { REGEXP_MATCH_CONTRACTS } from "../../../ir/runtime/contracts/manifest.js";
+import { REGEXP_MATCH_CONTRACTS } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   collectNativeStringValueDemands,
   nativeStringsReachCarrier,
