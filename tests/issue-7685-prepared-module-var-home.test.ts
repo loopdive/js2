@@ -86,6 +86,22 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
     ).toEqual(["main: a dynamic value flows into number without a conversion (ReturnStatement)"]);
   });
 
+  it("answers the reads proof once per helper, not once per call path", async () => {
+    // 4 helpers per layer, 12 layers, each calling every helper of the layer below: 4^12 call paths to `x`'s reader.
+    const layer = (depth: number) =>
+      [0, 1, 2, 3]
+        .map((n) => {
+          const callees = depth === 0 ? "x" : [0, 1, 2, 3].map((m) => `h${depth - 1}_${m}()`).join(" + ");
+          return `function h${depth}_${n}() { return ${callees}; }`;
+        })
+        .join("\n");
+    const layers = Array.from({ length: 12 }, (_, depth) => layer(depth)).join("\n");
+    const source = `var x = 1;\n${layers}\nexport function main() { return h11_0(); }`;
+    const started = performance.now();
+    expect(await abortBodies(source, moduleOptions())).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
   it("homes a leaf module's nested var and refuses an importing module's", async () => {
     const leaf = `function r() { return typeof w; } var e = r(); if (e !== "undefined") throw 2; else { var w = 5; }
       export function d() { return Number(w); }`;

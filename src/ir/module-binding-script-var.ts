@@ -140,10 +140,11 @@ export function scriptVarReadsFollowInitializer(
     // An unresolved name (inside `with`, the checker binds none) may be this binding.
     return symbol === binding || symbol === undefined;
   };
+  const callable = new Map<ts.FunctionDeclaration, boolean>();
   return spellingsOf(sourceFile, name.text).every((node) => {
     if (!ts.isIdentifier(node) || !isRead(node)) return true;
     const fn = ts.findAncestor(node.parent, isHoistedFunction);
-    return fn ? !callableBefore(fn, statementEnd) : node.pos >= statementEnd;
+    return fn ? !callableBefore(fn, statementEnd, callable) : node.pos >= statementEnd;
   });
 }
 
@@ -161,24 +162,33 @@ function runsBeforeLaterTopLevelCode(declaration: ts.VariableDeclaration): boole
  * Whether code before `statementEnd` may call the hoisted function `fn`: the global object escapes (a computed
  * member of it may be `fn`), or its name is spelled (a reference, a member name, a string) outside `fn` anywhere
  * but where `placedAfter` the statement. (#7685) In an ES module a spelling inside another hoisted function that is
- * itself not callable before the statement runs no earlier than that function does (`via` holds the chain asked so
- * far; a cycle counts as callable). The step is as sound for a script, where it would give 48 of the 804 proving
- * programs a typed home (measured 2026-12-03): that retyping is its own change (#7712).
+ * itself not callable before the statement runs no earlier than that function does. The step is as sound for a
+ * script, where it retypes script `var`s: that is its own change (#7712).
+ *
+ * `callable` holds this query's answers for the one statement, so a helper graph is walked once per function and not
+ * once per call path. A function is entered as callable while it is being answered, which makes a cycle callable; an
+ * answer that read such an entry is only ever more callable than the truth.
  */
 function callableBefore(
   fn: ts.FunctionDeclaration,
   statementEnd: number,
-  via: ReadonlySet<ts.FunctionDeclaration> = new Set(),
+  callable: Map<ts.FunctionDeclaration, boolean>,
 ): boolean {
+  const known = callable.get(fn);
+  if (known !== undefined) return known;
+  callable.set(fn, true);
   const sourceFile = fn.getSourceFile();
   // Nameless only as a module's `export default function () {}`, which an importer in a cycle runs first.
-  if (fn.name === undefined || via.has(fn) || sourceMayWriteGlobalObject(sourceFile)) return true;
-  const chain = new Set(via).add(fn);
-  return spellingsOf(sourceFile, fn.name.text).some((node) => {
-    if (isDescendantOf(node, fn) || placedAfter(node, statementEnd, isHoistedFunction)) return false;
-    const caller = ts.isExternalModule(sourceFile) ? ts.findAncestor(node.parent, isHoistedFunction) : undefined;
-    return caller === undefined || callableBefore(caller, statementEnd, chain);
-  });
+  const answer =
+    fn.name === undefined ||
+    sourceMayWriteGlobalObject(sourceFile) ||
+    spellingsOf(sourceFile, fn.name.text).some((node) => {
+      if (isDescendantOf(node, fn) || placedAfter(node, statementEnd, isHoistedFunction)) return false;
+      const caller = ts.isExternalModule(sourceFile) ? ts.findAncestor(node.parent, isHoistedFunction) : undefined;
+      return caller === undefined || callableBefore(caller, statementEnd, callable);
+    });
+  callable.set(fn, answer);
+  return answer;
 }
 
 const spellingIndexCache = new WeakMap<ts.SourceFile, ReadonlyMap<string, readonly ts.Node[]>>();

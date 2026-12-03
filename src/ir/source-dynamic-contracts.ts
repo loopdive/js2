@@ -150,9 +150,17 @@ function hostPromiseFulfillment(checker: ts.TypeChecker, type: ts.Type): ts.Type
  */
 function dynamicLane(policy: SourcePolicy, declaration: ts.FunctionDeclaration | undefined): DynamicLane {
   if (policy.backend !== "wasmgc") return undefined;
-  const has = (kind: ts.SyntaxKind) => declaration?.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
-  if (has(ts.SyntaxKind.AsyncKeyword)) return policy.target === "host" ? "host-async" : undefined;
-  return policy.target === "standalone" && !has(ts.SyntaxKind.ExportKeyword) ? "native" : undefined;
+  if (hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return policy.target === "host" ? "host-async" : undefined;
+  return policy.target === "standalone" && !hasModifier(declaration, ts.SyntaxKind.ExportKeyword)
+    ? "native"
+    : undefined;
+}
+
+function hasModifier(
+  node: { readonly modifiers?: ts.NodeArray<ts.ModifierLike> } | undefined,
+  kind: ts.SyntaxKind,
+): boolean {
+  return node?.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
 }
 
 /**
@@ -250,7 +258,7 @@ function sourceDynamicClosureSignature(
       dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
     expression.type !== undefined ||
     expression.asteriskToken !== undefined ||
-    expression.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) ||
+    hasModifier(expression, ts.SyntaxKind.AsyncKeyword) ||
     expression.parameters.some(
       (parameter) =>
         parameter.type !== undefined ||
@@ -630,7 +638,7 @@ function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type 
   return fn !== undefined &&
     ts.isFunctionDeclaration(fn) &&
     fn.asteriskToken === undefined &&
-    !fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
+    !hasModifier(fn, ts.SyntaxKind.AsyncKeyword)
     ? checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!)
     : undefined;
 }
