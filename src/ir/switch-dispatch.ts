@@ -11,8 +11,7 @@ import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { demoteToLegacy, IrUnsupportedError } from "./outcomes.js";
-import { carrierOperand } from "./dynamic-comparison-lowering.js";
-import { onPreparedDynamicLane, type FunctionObjectLoweringHost } from "./function-object-lowering.js";
+import { carrierOperand, onPreparedDynamicLane, type FunctionObjectLoweringHost } from "./function-object-lowering.js";
 import { stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
 
 const I32 = irVal({ kind: "i32" });
