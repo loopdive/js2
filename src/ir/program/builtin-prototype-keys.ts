@@ -14,6 +14,7 @@ import {
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   ARRAY_JOIN_METHOD,
+  ARRAY_POP_METHOD,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
   NATIVE_OBJECT_PROTOTYPE_METHODS,
@@ -334,6 +335,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   arrayJoin: ARRAY_JOIN_METHOD,
+  arrayPop: ARRAY_POP_METHOD,
   statics: HELD_OBJECT_STATICS,
 } as const);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
