@@ -481,7 +481,7 @@ function ordinaryMemberDelete(
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
- * key is written to): a string key the receiver's chain lacks is the run-time abort, but for a canonical numeric
+ * key is written to): a string key the receiver's chain lacks needs a proof of absence, but for a canonical numeric
  * string (ToString(ToNumber(key)) is key), which no built-in member is named, and which a read answers as absent and
  * a write creates. A key the chain holds is answered exactly, and a primitive's string is never a member's name.
  */
@@ -518,9 +518,9 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         ? [realmCall("js.object.get", [recv, key, recv], s)]
         : putValue(b, write, key, `Cannot assign to read only property of ${receiver}`, s, throwTypeError);
     };
-    /** A string key: answered where the chain holds it, else where it is canonical numeric, else the abort. */
+    /** A string key with a known lookup, or a canonical numeric miss. */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
-      const found = b.fresh();
+      const known = b.fresh();
       const absent = (t: IrValueId) =>
         canonicalNumeric(
           b,
@@ -550,7 +550,10 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
           ),
         ];
       };
-      return [realmCall("js.object.has", [recv, key], found), b.branch(found, readOrWrite, absent, s, resultType)];
+      return [
+        realmCall("js.object.computed-known", [recv, key], known),
+        b.branch(known, readOrWrite, absent, s, resultType),
+      ];
     };
     const kinds = b.kindsOf(site.key);
     if (kinds.length === 1 && kinds[0] === "string") return named(site.key, r);

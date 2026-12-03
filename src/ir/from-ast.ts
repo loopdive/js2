@@ -494,7 +494,7 @@ import {
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
-import { bindEntryThis, lowerThis } from "./this-binding.js";
+import { bindEntryThis, lowerThis, type TopLevelThisPlan } from "./this-binding.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -808,8 +808,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
     readonly get: IrFuncRef;
     readonly has: IrFuncRef;
   } | null;
-  /** (#7609) The `this` expression reads the realm's global object (`this-binding.ts`). */
-  globalObjectThis?(expr: ts.Expression): boolean;
+  /** (#7609) The source's top-level `this` binding. */
+  topLevelThis?: TopLevelThisPlan;
   /**
    * (#7377) The script-var model of a module-init unit (`ScriptVarModel`): which `var` lists declare script vars
    * the unit writes in place. Every resolver that lowers a module-init unit names its pipeline's model; without
@@ -2335,18 +2335,17 @@ function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): v
  * wins. Answers the declarations, whose statements need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const { declarations, parameters } = hoisting.functionEntry(body, cx.resolver);
-  if (declarations.some((d) => parameters.has(d.name!.text)))
+  const { declarations, parameters, names, overlapsNonSimpleParameters } = hoisting.functionEntry(
+    body,
+    cx.resolver,
+    cx.checker!,
+  );
+  if (overlapsNonSimpleParameters)
     demoteToLegacy(
       "body-shape-rejected",
-      `ir/from-ast: function declaration shares a parameter's name in ${cx.funcName}`,
+      `ir/from-ast: function declaration overlaps a non-simple parameter list in ${cx.funcName}`,
     );
-  const names = new Map([
-    ...hoisting.hoistedBodyNames(body, cx.checker!),
-    ...declarations.map((d) => [d.name!.text, "cell"] as const),
-  ]);
   for (const [name, storage] of names) {
-    if (parameters.has(name)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
