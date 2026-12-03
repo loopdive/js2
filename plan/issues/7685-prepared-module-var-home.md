@@ -229,51 +229,72 @@ keep the existing `unmapped-wit-export` refusal).
 
 ### (a), PR 1
 
-Measured on the branch merged with `origin/main` 4a72c98d, 2026-12-03 (base = that commit in a second checkout).
+Measured on the branch merged with `origin/main` 63877b0e, 2026-12-03; base = that commit in a second checkout.
 
 What changed:
 
-- `src/ir/module-binding-script-var-home.ts`: the classifier homes a module `var` (exclusion deleted).
-- `src/ir/module-bindings.ts` (net -2 lines): `scriptVarHomeOf` asks only the classifier; the repeated-`var` and
-  JS-property rules key on "has a home"; without a home only a module's own top-level statement `var` keeps the #2949
-  scalar rule (a nested one is refused by name).
+- `src/ir/module-binding-script-var-home.ts`: the classifier homes a `var` of the program's only startup source,
+  script or module, and (#7715's population, by rule) a leaf module's private `var` in a program of several sources.
+- `src/ir/module-bindings.ts` (net -8 lines): `scriptVarHomeOf` asks only the classifier; the repeated-`var` and
+  JS-property rules key on "has a home"; without a home only a module's own top-level statement `var` keeps the
+  #2949 scalar rule. #7715's `preparedModuleLiteralVars` option and resolver arm are deleted.
+- `src/ir/source-dynamic-provenance.ts` (-70 lines): #7715's literal-var walk is deleted.
 - `src/codegen/index.ts`: the ordinary pipeline's classifier answers `undefined` for a module `var`, so its output
   does not change.
-- `src/ir/function-declaration-values.ts`: module declarations read as values get their home; an export specifier is
-  not a value read.
-- `src/ir/module-init-vars.ts`: `isModuleInitGlobalDeclaration` no longer tests the source kind.
-- `src/ir/module-binding-script-var.ts`: the typed home's reads proof follows a spelling inside an `export`ed hoisted
-  function that is itself not callable before the initializer. Needed so that the typed program
-  `export function main(): number { return f(); } function f() { return x; } var x = 1;` keeps its typed `x` (it ran
-  on base through the #2949 rule; with a dynamic home `main` trapped). The general rule for every hoisted function
-  would retype script `var`s and is left out on purpose.
+- `src/ir/function-declaration-values.ts`: module declarations read as values get their home; an export specifier
+  is not a value read.
+- `src/ir/module-init-vars.ts`: a module's nested `var` lists bind under the Prepared producer's model only.
+- `src/ir/module-binding-script-var.ts`: in an ES module the typed home's reads proof follows a spelling inside a
+  hoisted function that is itself not callable before the initializer.
 - `src/ir/source-dynamic-contracts.ts`: an unannotated function declaration's returned dynamic value is checked
-  against its inferred result through main's #7714 `carrierReturns` mechanism (refusal by name instead of the
-  invariant crash).
+  against its inferred result through #7714's `carrierReturns` (a named abort body instead of the invariant crash).
 - `src/ir/this-binding.ts`: a module's top-level `this` is not the global object (refused by name today).
 
 Numbers:
 
-- `acorn.mjs` first refusal: `module binding astralIdentifierCodes ... not-direct` (base) → `RegExp literal has no
-  provider` (head; sibling lane #7689).
+- `acorn.mjs` first refusal: `module binding astralIdentifierCodes ... not-direct` (base d93a7ae7) →
+  `RegExp literal has no provider` (head; sibling lane #7689).
 - `npm run -s check:prepared-bytes`: 804 of 804 programs identical to base.
-- Ordinary pipeline, 15 module sources (nested and repeated vars, patterns, function values, acorn.mjs) × `.ts`/`.mjs`
-  × gc, standalone, wasi: 90 of 90 outcomes identical to base.
+- `scripts/byte-diff-corpus.mts --corpus sample`: IDENTICAL, 2226 binaries, 0 rows differ.
+- `scripts/byte-diff-corpus.mts --corpus prepared`: not finished when this was committed; the PR body carries the result.
+- Ordinary pipeline, module sources (nested and repeated vars, patterns, function values, regex and string static
+  plans, acorn.mjs) on gc, standalone and wasi: 112 of 112 outcomes identical to base.
 - test262, module-flagged files on the Prepared path (`scripts/ir-census/prepared-census.mts --harness real`, 832
   files): pass 6 → 28, no pass → not-pass; 10 files go from compile error to a run-time abort (`unreachable`).
-- BYTE_DIFF_CORPORA
-- Existing suites (issue-2856, 3520, 3523, 5289, 7470, 7106 script-var homes; 79 files): the same 83 tests fail on
-  base and on head (measured before the merge of main, on 7a3af37d); no expectation was changed.
+- Existing suites (issue-2856, 3520, 3523, 3525, 5289, 7470, 7106, 7354 h/vg/fa/h2/g1, 7372, #7714's and #7715's
+  tests; 116 files): the same 117 tests fail on base and on head; no expectation was changed.
+
+Deviations from the plan, each deliberate:
+
+- The reads-proof step is limited to ES modules by an explicit source-kind test. It is as sound for a script, where
+  it gives 48 of the 804 proving programs a typed home (`check:prepared-bytes`, 2026-12-03): that changes script-form
+  output, which this lane does not touch. Follow-up issue to be allocated by the lead (the allocator's open-PR scan
+  failed in this session).
+- `isModuleInitGlobalDeclaration` distinguishes the pipelines by the `ScriptVarModel` value, as plan step 4 allows:
+  without it the ordinary pipeline's static regex/string plans changed bytes for a module's nested `var`.
+- Typed-lane dynamic return: an abort body of the function (the path's convention under the test262 entry), a
+  build refusal when compiled without abort bodies; not a second check.
+
+Behaviour that changed against base on purpose: a module program whose numeric `var` is read before its initializer
+returned the slot's zero on base; it now has the dynamic home, and an `export`ed typed function returning it is an
+abort body by name.
 
 Not observable, so not tested: "no global-object property". Module code is strict and `globalThis` is not in scope
 on this path, so a module cannot reach the global object; the refusal of top-level `this` is tested instead.
 
-Known limits carried over from base, not introduced here: a module whose vars are all numeric and that has no home
-(a program of several sources) still reads the #2949 slot's zero before the initializer.
+Left open: a function declaration read as a value in a leaf module of a multi-source program is still refused
+(`functionDeclarationsReadAsValues` needs one startup source), now by the identifier's name.
 
-Fold of #7715: still open when this PR was written; whichever lands second removes `preparedModuleLiteralVars`.
+Adversarial reviews (fresh context, diff + plan only):
 
-Adversarial review (fresh context, diff + plan only), round 1: "quality goal NOT met", two correctness bugs. Fixed:
-the multi-source nested-`var` miscompile (now a named refusal, tested), the `exportsTypedFunction` heuristic (deleted;
-replaced by the reads-proof step above), the model-as-pipeline proxy in `isModuleInitGlobalDeclaration` (deleted),
-the duplicate of #7714's return check (reduced to supplying the inferred type), stale comments, test gaps.
+- Round 1: "quality goal NOT met", two correctness bugs. Fixed: the multi-source nested-`var` miscompile; the
+  `exportsTypedFunction` heuristic (deleted); the duplicate of #7714's return check (reduced to supplying the
+  inferred type); stale comments; test gaps.
+- Round 2: "quality goal NOT met", two correctness bugs. Fixed: ordinary-pipeline bytes for a module's nested
+  regex/string `var` (probes identical again); typed modules with private helper chains that ran on base and
+  trapped (reads proof follows every hoisted caller in a module; tested); the third copy of the export-membership
+  helper (reuses `sourceModuleExportsSymbol`); stale comments. Rebutted: the refusal text "script var … shares its
+  binding" is pinned by two script-lane tests and stays; the sole-source exported `var` keeps its home (no importer
+  exists) and is refused at the export join until (b). No wrong-value miscompile and no invariant crash was found in
+  about 100 module probes.
+- No third round was run on the round-2 fixes.
