@@ -389,7 +389,38 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       ];
     },
   };
-  return memberAccess(b, memberSite(instr), access, result);
+  const site = memberSite(instr);
+  const kinds = b.kindsOf(instr.recv);
+  const index = isArrayIndexKey(name);
+  // Use one Get only when every possible base takes that same operation. The old String object index guard and
+  // the function arguments check remain part of the fallback, as do reads that require a per-kind refusal.
+  if (
+    !BUILTIN_REACHABLE_KEYS.object.has(name) &&
+    kinds.length >= 3 &&
+    kinds.includes("object") &&
+    name !== "arguments" &&
+    !(index && b.wrappers.has("String")) &&
+    !(kinds.includes("string") && (name === "length" || index)) &&
+    kinds.every(
+      (kind) =>
+        !access.missing(kind) && (MEMBER_ACCESS_ARM[kind] !== "primitive" || primitiveBase(b, kind) !== undefined),
+    )
+  ) {
+    const [ordinary, base] = [b.fresh(), b.fresh()];
+    const sameReceiver = (r: IrValueId) => [carried(instr.recv, r)];
+    const chooseBase: Access = {
+      ...access,
+      object: sameReceiver,
+      function: sameReceiver,
+      primitive: (kind, r) => b.realmIntrinsic(primitiveBase(b, kind)!, r),
+    };
+    return [
+      realmCall("js.object.is-ordinary-carrier", [instr.recv], ordinary),
+      b.branch(ordinary, sameReceiver, (r) => memberAccess(b, site, chooseBase, r), base, b.carrier),
+      realmCall("js.object.get", [base, instr.key, instr.recv], result),
+    ];
+  }
+  return memberAccess(b, site, access, result);
 }
 
 /**
