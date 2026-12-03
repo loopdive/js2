@@ -1,9 +1,10 @@
 ---
 id: 7702
 title: "Prepared path: a string emit re-authenticates the whole native string pack (remove, per #7380 step 5b)"
-status: in-progress
+status: done
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
+completed: 2026-12-03
 priority: high
 feasibility: medium
 reasoning_effort: high
