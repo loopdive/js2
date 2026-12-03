@@ -13,20 +13,23 @@
 export type FrozenCollectionMembers = (value: object) => readonly unknown[] | undefined;
 /**
  * Whether `value` is the root of deeply frozen prepared data by its producer's construction (frozen bottom-up), so its
- * members need no walk. Freezing cannot be undone, so a true answer holds for the value's lifetime.
+ * members need no walk. Freezing cannot be undone, so a true answer stays true while the answering side's switches
+ * (the IR's `JS2WASM_VALIDATE_PREPARED`) are unchanged.
  */
 export type DeeplyFrozen = (value: object) => boolean;
 
+/** Whether a field `value` lacks resolves only through `Object.prototype` / `Array.prototype` (or nothing). */
+export function hasDataPrototype(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === null || prototype === (Array.isArray(value) ? Array.prototype : Object.prototype);
+}
+
 /**
- * Whether no own field of `value` can change and a field it lacks resolves only through `Object.prototype` /
- * `Array.prototype` (or nothing): a frozen plain record or array. Its members are the caller's to check.
+ * Whether no own field of `value` can change and it has a data prototype (`hasDataPrototype`): a frozen plain record or
+ * array. Its members are the caller's to check.
  */
 export function isFrozenDataNode(value: object): boolean {
-  const prototype = Object.getPrototypeOf(value);
-  return (
-    Object.isFrozen(value) &&
-    (prototype === null || prototype === (Array.isArray(value) ? Array.prototype : Object.prototype))
-  );
+  return Object.isFrozen(value) && hasDataPrototype(value);
 }
 
 /**

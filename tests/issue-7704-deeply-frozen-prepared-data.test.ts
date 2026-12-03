@@ -43,7 +43,7 @@ describe("#7704 deeply frozen prepared data, self-checks off", () => {
     expect(copy.get("k")!.value).toBe(1);
   });
 
-  it("copies a frozen array of an unfrozen record deeply under an unfrozen root", () => {
+  it("shares a frozen array under an unfrozen root, and copies an unfrozen one deeply", () => {
     setPreparedValidation(false);
     const record = { value: 1 };
     const rows = Object.freeze([record]);
@@ -66,6 +66,28 @@ describe("#7704 deeply frozen prepared data, self-checks off", () => {
     expect(Object.isFrozen(child)).toBe(true);
     expect(Object.isFrozen(members.get("k"))).toBe(true);
     expect(isDeeplyFrozenPreparedIrValue(members)).toBe(true);
+  });
+
+  it("settles no collection when the walk refuses part-way", () => {
+    setPreparedValidation(false);
+    const inner = preparedIrReadonlyMap([["deep", { when: new Date(0) }]]);
+    const outer = preparedIrReadonlyMap([["inner", inner]]);
+    expect(() => freezePreparedIrRuntimeValue({ outer })).toThrow("mutable or executable context state");
+    expect(isDeeplyFrozenPreparedIrValue(outer)).toBe(false);
+    expect(isDeeplyFrozenPreparedIrValue(inner)).toBe(false);
+  });
+});
+
+describe("#7704 an array with a foreign prototype is never vouched for", () => {
+  class Rows extends Array<number> {}
+  it.each([false, true])("self-checks %s", (validation) => {
+    setPreparedValidation(validation);
+    const rows = Rows.from([1]);
+    const members = preparedIrReadonlyMap([["rows", rows]]);
+    freezePreparedIrRuntimeValue(Object.freeze({ members }));
+    expect(Object.isFrozen(rows)).toBe(true);
+    expect(isDeeplyFrozenPreparedIrValue(members)).toBe(false);
+    expect(isImmutablePreparedIrValue(members)).toBe(false);
   });
 });
 

@@ -1,9 +1,10 @@
 ---
 id: 7704
 title: "Prepared path: remove the deeplyFrozen WeakSet cliff (one entry per frozen prepared object)"
-status: in-progress
+status: done
 created: 2026-12-02
 updated: 2026-12-03
+completed: 2026-12-03
 priority: high
 feasibility: hard
 reasoning_effort: max
@@ -47,8 +48,8 @@ calls), `declareNativeStringOutputResources` (10,739) and `numberFormatRadixSupp
 Direction (lead, binding): not a memo or a cleverer cache, but the #7380 step 5d removal: data hygiene is category b,
 "freezing stays once, where the program is produced", prepared data is passed on by reference.
 
-**Target module**: `src/ir/program/data.ts`; the node-shape rule moves to the shared leaf
-`src/shared/contracts/settled-verdict.ts` (`isFrozenDataNode`), which both sides already use.
+**Target module**: `src/ir/program/data.ts`; the data-node prototype rule lives in the shared leaf
+`src/shared/contracts/settled-verdict.ts` (`hasDataPrototype`, `isFrozenDataNode`), which both sides already use.
 
 **What replaces the table**: the fact the table recorded becomes a property of the data.
 
@@ -56,26 +57,36 @@ Direction (lead, binding): not a memo or a cleverer cache, but the #7380 step 5d
   is the root of deeply frozen data. Every producer of prepared data must freeze bottom-up, children before their
   parent: `copyChildren` does, `freezePreparedIrRuntimeValue` does.
 - A genuine `FrozenMap` / `FrozenSet` (private brand and exact prototype) carries one private bit, `#membersFrozen`
-  on their shared base `FrozenCollection`, set only by the two producers that establish it: `copyChildren` after it
-  built the collection from copied members, and `freezePreparedIrRuntimeValue` after its whole walk froze them. A
-  `preparedIrReadonlyMap` of live members keeps the bit false, is not trusted, and is copied, as on base. This is one
-  bit on each collection, not a table: an O(1) read, where reading the members (`[...map].flat()`) was O(size).
+  on their shared base `FrozenCollection`. It is set through a module-local function bound in the class's static
+  block (not a class property, so not reachable through `.constructor`), only by the two producers that establish it:
+  `copyChildren`, whose members are copies or roots already deeply frozen, and `freezePreparedIrRuntimeValue` after
+  its whole walk froze the members and found only data nodes. A `preparedIrReadonlyMap` of live members keeps the bit
+  false, is not trusted, and is copied, as on base. One bit on each collection, not a table: an O(1) read, where
+  reading the members (`[...map].flat()`) was O(size).
 - `isDeeplyFrozenPreparedIrValue(value)` keeps its name and its readers (`immutableCopy`, the identity shortcut of
   `preparedIrDataMismatch`, the settled verdicts in `src/ir/program/settled-verdict.ts`, the census role index).
 
 **What it removes**:
 
 - `const deeplyFrozen = new WeakSet<object>()` and its two `add` sites;
-- the `settledShapes` bookkeeping of `freezePreparedIrRuntimeValue` (it only decided which visited objects to add);
+- the per-object part of `freezePreparedIrRuntimeValue`'s `settledShapes` bookkeeping; what remains is one flag per
+  call (`dataNodesOnly`): an array with a foreign prototype is frozen as data but keeps every collection of that walk
+  unsettled, as the old flag kept it out of the table;
 - the `nativeCollectionBrand.cache` write in `copyChildren` (the cache stays, filled only by the validation-only probe
   in `hasNativeCollectionState`);
-- the second copy of the node-shape rule: `isImmutable` in the shared leaf and the predicate both call
-  `isFrozenDataNode`; `preparedIrFrozenCollectionMembers` and the predicate both call `genuineFrozenCollection`.
+- duplicate shape tests: the record/array prototype rule is written once (`hasDataPrototype`), used by
+  `isFrozenDataNode`, by the settled verdicts' `isImmutable`, by `copyChildren`, and by `isNonDataObject` (the one
+  refusal test of the comparison and the in-place freezer, which accept an array whatever its prototype). The
+  collection brand + exact prototype test is written once (`genuineFrozenCollection`), used by
+  `preparedIrFrozenCollectionMembers` and the predicate. The `FrozenMap.branded(x) || x instanceof Map` tests in the
+  copy and the comparison stay: they accept a native `Map`/`Set` as input, a different question.
 
-`freezePreparedIrRuntimeValue` is the in-place freezer: it no longer stops at already-frozen objects (some producers,
-e.g. `prepareWholeProgramRuntimeManifest`, freeze a root shallowly and rely on this walk to freeze the children; the
-N=60 probe saw two such roots), only at objects it visited in the same call. Its walk is linear per call (155k nodes at
-N=60 against 129k table queries before).
+`freezePreparedIrRuntimeValue` is the in-place freezer: it stops at objects visited in the same call and at settled
+collections, but not at frozen records or arrays, because some producers (e.g. `prepareWholeProgramRuntimeManifest`)
+freeze a root shallowly and rely on this walk to freeze the children (the N=60 probe saw two such roots). Known cost:
+each call walks every record and array it reaches (155k nodes at N=60 in total; 20 calls over one frozen root of 200k
+records take 3.4 s). Its callers today walk small values (source sites, source maps, one formatter body) or run once
+per runtime policy (`projection.runtime`, the codec's regenerated runtime), so this is linear in the program.
 
 **Producers fixed to freeze bottom-up** (F3 of review round 1): `freezePlan` in `src/ir/program/abi.ts` left the
 callable `signature` record unfrozen inside a frozen intent; the three `borrowing` records in
@@ -98,12 +109,13 @@ The instrumented N=60 run (below) is the evidence for that class on the measured
 
 **Trusted, stated** (validation off): for a frozen data-shaped root, a nested function, accessor or cycle is no longer
 refused and `preparedIrDataMismatch(x, x)` no longer walks. A Proxy over a frozen record, and a frozen array with holes
-or extra named properties, also pass by reference; no in-tree producer makes either. That is the trust #7380 grants
-the compiler's own data; validation on re-proves it. Evidence that no producer on the measured path breaks the
-bottom-up rule: an instrumented N=60 run compared the table's answer with the shape answer at every query; every
-query where only the shape said "deeply frozen" was confirmed deep by a full walk at the copy, compare and
-settled-verdict sites (1.2 M + 0.17 M + 1.0 M queries, 0 shallow); the only shallow roots were the two inside
-`freezePreparedIrRuntimeValue`'s own walk, which it still descends into.
+or extra named properties, also pass by reference; no in-tree producer makes either. A collection forged with
+`Reflect.construct(m.constructor, [entries], Object)` is out of scope (#7380: no blocking on forged in-memory
+objects). That is the trust #7380 grants the compiler's own data; validation on re-proves it. Evidence that no
+producer on the measured path breaks the bottom-up rule: an instrumented N=60 run compared the table's answer with the
+shape answer at every query; every query where only the shape said "deeply frozen" was confirmed deep by a full walk
+at the copy, compare and settled-verdict sites (1.2 M + 0.17 M + 1.0 M queries, 0 shallow); the only shallow roots
+were the two inside `freezePreparedIrRuntimeValue`'s own walk, which it still descends into.
 
 **With the self-checks on** (`JS2WASM_VALIDATE_PREPARED=1`, tests and CI) `isDeeplyFrozenPreparedIrValue` answers
 false for every value: no root is taken on trust, `immutableCopy` copies, `preparedIrDataMismatch` walks, the settled
@@ -121,46 +133,52 @@ then, in production the settle decisions at `native-string-output-requirements.t
 `checkUnlessSettled` at use) and `native-value-resources.ts` (same pair) are unconditional: their inputs are frozen
 roots (`Object.freeze([...])` of prepared data), so they settle at issue.
 
-**Tests**: none leave. New: `tests/issue-7704-deeply-frozen-prepared-data.test.ts` (validation off inside the test,
+**Tests**: none leave. New: `tests/issue-7704-deeply-frozen-prepared-data.test.ts` (the switch set inside each test,
 restored in `afterEach`): a produced copy is returned by identity; a `preparedIrReadonlyMap` of a live member is not
-trusted and is copied; a frozen array under an unfrozen root is trusted (shared) while an unfrozen one is copied
-deeply; `freezePreparedIrRuntimeValue` freezes the children of a frozen top object and settles its map; with
-validation on nothing is trusted and the copy is equal.
+trusted and is copied; a frozen array under an unfrozen root is shared while an unfrozen one is copied deeply;
+`freezePreparedIrRuntimeValue` freezes the children of a frozen top object and settles its map; a refusal part-way
+(a `Date` deep inside) leaves every collection on the path unsettled; an array-subclass member keeps its map
+unsettled and not immutable, with the switch off and on; with validation on nothing is trusted and the copy is equal.
 
-**Code-quality acceptance**: no new module, no new collection; one shape rule, one collection brand rule.
+**Code-quality acceptance**: no new module, no new collection, no per-object state beyond one bit per frozen
+collection; one record/array prototype rule and one collection brand rule (the native `Map`/`Set` input tests are a
+different question and stay).
 
-## Result (2026-12-03, base `4a72c98d`)
+## Result (2026-12-03, final head)
 
-`src/ir/program/data.ts` +17/−22; no other src file. Acorn probe (`.tmp/acorn-ir.mts`, validation off; the box was
-shared, load 9–16, so wall times are noisy):
+Changed (against `origin/main`): `src/ir/program/data.ts` +83/−52, `src/shared/contracts/settled-verdict.ts` +24/−11,
+`src/ir/prepared-component-dependencies.ts` +5/−5, `src/ir/program/abi.ts` +2/−2, `src/compiler/prepared-provider-census.ts`
++2/−1, `src/shared/contracts/prepared-validation.ts` +2/−0, new test +103.
 
-| N | base | head | sha1 (both) |
-| ---: | ---: | ---: | --- |
-| 200 | 139.7 s wall, 122 s user, peak 2.39 GB | 174.3 s wall (load 13), 117 s user, peak 2.38 GB | `5f63db74cb0f` |
-| 300 | 371–428 s (#7695 lane, 2026-12-02); this lane's base run was OOM-killed | 251.7 s wall, 225 s user, peak 4.33 GB | `247196953771` |
+Base = this branch's changed `src/` files replaced by `origin/main`'s, everything else equal (file-copy A/B). Acorn
+probe `.tmp/acorn-ir.mts`, validation off, shared box:
 
-- `check:prepared-bytes` (804 rows): identical to base, with validation off and with it on.
-- Tests (validation on, batches of ≤4 files): every file importing `data.ts`, the settled verdicts or the census
-  passes, except failures that are identical on base (`issue-3518-native-number-format-resources` 3,
+| run | N | base | head | sha1 (both) |
+| --- | ---: | ---: | ---: | --- |
+| first commit, base `4a72c98d` | 200 | 139.7 s, peak 2.39 GB | 174.3 s (load 13), peak 2.38 GB | `5f63db74cb0f` |
+| first commit, base `4a72c98d` | 300 | 371–428 s (#7695 lane, 2026-12-02); own base run OOM-killed | 251.7 s, peak 4.33 GB | `247196953771` |
+| round 2, final | 200 | 107.8 s, peak 2.48 GB | 89.3 s, peak 2.08 GB (load 5) | `5f63db74cb0f` |
+
+- `check:prepared-bytes` (804 rows): identical to base with validation off and with it on (every round).
+- `isDeeplyFrozenPreparedIrValue` on a 200k-entry settled `FrozenMap`, 200 queries: 0.09 ms; 20
+  `freezePreparedIrRuntimeValue` calls over it: 0.2 ms.
+- Tests (validation on, batches of ≤4 files): the 21 files that import `data.ts`, the settled verdicts or the census,
+  plus the new one, pass except failures identical on base (`issue-3518-native-number-format-resources` 3,
   `issue-3518-program-codec-replay` 5, `issue-3518-checked-delay-combinator-reservations` 4,
   `issue-3518-typed-program-source-free` 4). `issue-6915-linear-owned-ascii-append-copy-kernel` stops at a missing
   evidence environment variable (`JS2WASM_APPEND_EXPECTED_PROVENANCE`); not run on base.
 - No table remains: `deeplyFrozen` is gone, and `nativeCollectionBrand.cache` is written only by the validation-only
-  probe.
+  probe. N=300 was not re-measured after the review rounds.
 
-## Review round 1 (2026-12-03): fixes, measured at the merged base `origin/main` + this branch
+## Review
 
-Findings F1–F8 of the review are addressed above (collection bit: F1/F2; producers and scan: F3; trust stated: F4,
-F8; new test, switch header, census: F5; stale comments in `settled-verdict.ts` and the census: F6; one shape rule:
-F7). Base = this branch's changed `src/` files replaced by `origin/main`'s (file-copy A/B).
-
-- `isDeeplyFrozenPreparedIrValue` on a 200k-entry settled `FrozenMap`, 200 queries: 0.07 ms (reviewer's probe on the
-  previous commit: 11.3 s).
-- `check:prepared-bytes` (804 rows): identical to base with validation off and with it on.
-- Acorn N=200, validation off: sha1 `5f63db74cb0f` on base and head. Base 110.6 s, peak 2.45 GB; head 94.6 s / 98.4 s,
-  peak 2.85 GB / 2.58 GB (two runs, load 4–6; the peak RSS spread between runs is as large as the difference).
-- Tests (validation on, batches of ≤4): the 21 files plus the new one pass, except the failures identical on base
-  listed under Result.
+- **Round 1 (2026-12-03)**: correctness MET on the production path as sampled, quality NOT MET. F1 (O(size) collection
+  test), F2 (unsettled collections trusted), F3 (producers freezing only the top), F5 (tests, switch header, census),
+  F6 (stale comments), F7 (shape rule twice) fixed; F4 and F8 documented under "Trusted, stated" and "Removed with
+  #7380 5b".
+- **Round 2 (2026-12-03)**: NOT MET for R2-2 (a collection settled over an array with a foreign prototype), R2-1 (the
+  setter reachable via `.constructor`), R2-3 (the prototype rule still inline three times; acceptance overstated) and
+  R2-4 (tests); all fixed, with R2-5 (stop at settled collections; remaining walk cost stated) and the R2-6 nits.
 
 ## Acceptance
 
