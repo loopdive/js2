@@ -165,6 +165,7 @@ import {
   fillNativeSourceObjectResources,
   nativeSourceObjectReservationInventory,
   requireCompletedNativeSourceObjects,
+  nativeSourceObjectsFormatIndexKeys,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
 
@@ -475,11 +476,7 @@ function reserveKernelResources(
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
   // (#7715) A RegExp match Array's elements are keyed by index like an own-names list's.
   const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(
-        tx,
-        key,
-        features.includes("js.object.own-names") || features.includes("js.object.regexp-exec"),
-      )
+    ? reserveNativeRealmArrays(tx, key, nativeSourceObjectsFormatIndexKeys(features))
     : undefined;
   const layoutRequirements = {
       key: key + ":objects",

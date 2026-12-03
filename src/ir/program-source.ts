@@ -1506,7 +1506,7 @@ function prepareSourceGlobals(
       diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
       if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name))
         unsupported("whole-program binding pattern requires the existing destructuring producer");
-      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` is a global in a script
+      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` binds only where the model says
       const inspected = moduleResolver.inspectDirectBinding(declaration.name);
       if (inspected.kind !== "supported")
         unsupported(`module binding ${declaration.name.text} has no exact typed storage: ${inspected.kind}`);
@@ -1604,7 +1604,6 @@ export function prepareIrProgramSources(
         allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         scriptVarHome: dynamicContracts.scriptVarHome,
-        preparedModuleLiteralVars: dynamicContracts.moduleLiteralVars,
         scriptVarModel: "with-for-in-heads",
       },
       identity,
