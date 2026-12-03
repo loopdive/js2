@@ -4542,16 +4542,15 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   const closure = value;
   if (dynamicHomeClosure) {
     value = functionObjects.functionObjectDynamicValue(value, d.initializer, functionObjectLoweringHost(cx));
-  } else if (widenDynamic && cx.builder.typeOf(value).kind !== "dynamic") {
-    const boxed = boxConcreteToDynamic(value, cx.builder.typeOf(value), d.initializer, cx);
-    if (boxed === null) {
+  } else if (widenDynamic) {
+    value = functionObjects.storedCarrierValue(value, d.initializer, functionObjectLoweringHost(cx));
+    if (cx.builder.typeOf(value).kind !== "dynamic") {
       throw new IrUnsupportedError(
         "operand-coercion-unsupported",
         "build",
         `ir/from-ast: proven dynamic binding '${name}' initializer has no supported carrier (${cx.funcName})`,
       );
     }
-    value = boxed;
   }
   const inferred = cx.builder.typeOf(value);
   validateVectorInitializer(declaredVector, inferred, name, isConst, moduleBinding, cx);
@@ -15401,13 +15400,11 @@ function logicalOperandCarrier(
   opName: string,
   cx: LowerCtx,
 ): IrValueId {
-  const type = cx.builder.typeOf(value);
-  if (type.kind === "dynamic") return value;
-  const boxed = boxConcreteToDynamic(value, type, operand, cx);
-  if (boxed === null) {
+  const boxed = functionObjects.storedCarrierValue(value, operand, functionObjectLoweringHost(cx));
+  if (cx.builder.typeOf(boxed).kind !== "dynamic") {
     demoteToLegacy(
       "logical-value-unsupported",
-      `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(type)} has no dynamic carrier in ${cx.funcName}`,
+      `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier in ${cx.funcName}`,
     );
   }
   return boxed;

@@ -1,6 +1,6 @@
 ---
 id: 7716
-title: "Prepared IR path: a closure operand of ||, &&, ?: or a dynamic var initializer takes its function value"
+title: "Prepared IR path: a closure operand of || / && or a dynamic var initializer takes its function value"
 status: in-progress
 sprint: current
 created: 2026-12-03
@@ -44,19 +44,22 @@ strings, numbers, Booleans and Prepared object literals but not a closure. The s
 dynamic carrier" already exists and covers closures: `storedCarrierValue` (`src/ir/function-object-lowering.ts`). Where
 closures are function objects (`createsFunctionObjects`), it takes a closure's function value
 (`functionObjectDynamicValue`); elsewhere it is `boxConcrete`, which is `boxConcreteToDynamic` itself. Assignments into
-a dynamic module slot (`boxForDynamicModuleStorage`) already use it. These three sites predate it.
+a dynamic module slot (`boxForDynamicModuleStorage`) already use it. These sites predate it. This slice takes the
+`||` / `&&` join and the var initializer (`?:`: see below).
 
 ## Implementation Plan
 
 - **Module:** `src/ir/from-ast.ts`. No new file, no new helper.
-- **Reuse:** each of the three sites calls `functionObjects.storedCarrierValue(value, operand,
+- **Reuse:** each of the two sites calls `functionObjects.storedCarrierValue(value, operand,
   functionObjectLoweringHost(cx))` in place of `boxConcreteToDynamic`, and keeps its own refusal for a value that is
   still not dynamic afterwards:
   1. `logicalOperandCarrier` (the `&&` / `||` mixed join);
-  2. the conditional's `armOnCarrier` box (`lowerConditional…`, the joined-on-carrier arms);
-  3. the `widenDynamic` initializer box in the variable-declaration lowering. The `dynamicHomeClosure` branch above it
-     becomes the same call if that subsumes it without changing bytes; otherwise it stays.
-- **Duplicate removed:** three hand-rolled "box onto the carrier" choices become the one shared rule, so a future
+  2. the `widenDynamic` initializer box in `lowerVariableDeclaration`. The `dynamicHomeClosure` branch above it stays:
+     it calls `functionObjectDynamicValue` on every lane, which `storedCarrierValue` does not off the function-object
+     lane, so folding it could change ordinary-pipeline bytes.
+- **`?:` dropped (2026-12-03):** the conditional arm join (`armOnCarrier`) belongs to lane L7701 (#7686/#7725 stack),
+  so this slice leaves it alone. `g ? g : function () {…}` still refuses there ("conditional arm has no carrier").
+- **Duplicate removed:** two hand-rolled "box onto the carrier" choices become the one shared rule, so a future
   carrier kind is added in one place.
 - **Out of scope:** any other `boxConcreteToDynamic` call site (call arguments, binary operands, …). Those are listed in
   the PR as candidates, with no change.
@@ -65,17 +68,16 @@ a dynamic module slot (`boxForDynamicModuleStorage`) already use it. These three
   closure, or (via `concreteIntoDynamic`) a raw externref. Expect `check:prepared-bytes` to be identical (its corpus
   compiles only successful programs).
 
-**Code-quality acceptance:** no new helper or duplicate predicate. Each of the three sites is one call to the shared
+**Code-quality acceptance:** no new helper or duplicate predicate. Each of the two sites is one call to the shared
 rule plus its existing refusal. Net LOC in `src/` is about zero (an estimate).
 
 ## Acceptance
 
-- The acorn-shaped repro and the three table rows compile with zero abort bodies and agree with node:
+- The acorn-shaped repro (with #7710's `Object.hasOwn`), the `&&` row and the dynamic-var row compile with zero abort bodies and agree with node:
   `tests/issue-7716-closure-operand-carrier.test.ts` (`agreesWithNode`).
 - Tests cover:
   - `||` with the fallback taken and not taken;
   - `&&`;
-  - `?:` with each arm a closure;
   - the dynamic `var` initializer;
   - calling the result;
   - `typeof` the result.
