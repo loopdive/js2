@@ -280,10 +280,8 @@ export function buildArgumentsDefinition(vector: ArgumentVectorLayout): Definiti
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [
-          { op: "array.new_fixed", typeIdx: vector.objVecArrTypeIdx, length: 0 },
-          { op: "local.set", index: tailData },
-        ],
+        // No elements: `array.copy` still needs a non-null source, and the head's array serves without allocating.
+        then: [get(data), { op: "local.set", index: tailData }],
         else: unpack(vector, 2, tailData, tailLength),
       },
       ...head(),

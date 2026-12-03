@@ -2,8 +2,8 @@
 //
 // #7560 — `Function.prototype.bind` on the Prepared path, a rung of the realm's built-in caller (#7557): a bound
 // function is a function object whose calls reach the caller. `new` and `instanceof` of a bound function, the bodies
-// of `Array.prototype` methods the realm lacks (`reverse`) stay the run-time abort. `apply` is tests/issue-7560-apply.test.ts; `call` bound
-// with more than three arguments is tests/issue-7711-function-call-arity.test.ts.
+// of `Array.prototype` methods the realm lacks (`reverse`) stay the run-time abort. `apply` is
+// tests/issue-7560-apply.test.ts; `call` bound to a function is also tests/issue-7711-function-call-arity.test.ts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.

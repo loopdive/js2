@@ -59,7 +59,6 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call, argum
     radix: { value: args[0]! },
     detached: true,
     argumentVector: vector,
-    vector,
   };
   const tests = [...functionMethodRungs(b.program), ...valueRungs(b.program)].map((rung) => () => rung.test(b, call));
   const fixed = (r: IrValueId): IrInstr[] => [

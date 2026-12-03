@@ -40,10 +40,8 @@ export type FunctionMethodBuilders = ObjectStaticBuilders & {
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
 type Arm = (result: IrValueId) => IrInstr[];
-/** The caller's call: a {@link BuiltinCall} with its argument vector. */
-export interface CallerCall extends BuiltinCall {
-  readonly vector: IrValueId;
-}
+/** The caller's call: a {@link BuiltinCall} that always has its argument vector. */
+export type CallerCall = BuiltinCall & { readonly argumentVector: IrValueId };
 /** A rung only the caller tests (`BuiltinRung`, over a {@link CallerCall}). */
 export type CallerRung = Pick<BuiltinRung, "name" | "ids"> & {
   readonly test: (b: FunctionMethodBuilders, call: CallerCall) => BuiltinMethodTest;
@@ -148,7 +146,9 @@ function callSpliced(
   b: ObjectStaticBuilders,
   callee: IrValueId,
   thisArg: IrValueId,
-  [head, from, tail]: [IrValueId, number, IrValueId],
+  head: IrValueId,
+  from: number,
+  tail: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
   const [start, list] = [b.fresh(), b.fresh()];
@@ -160,11 +160,15 @@ function callSpliced(
 }
 
 /** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */
-function call(b: ObjectStaticBuilders, { receiver, args, vector }: CallerCall, result: IrValueId): IrInstr[] {
+function call(
+  b: ObjectStaticBuilders,
+  { receiver, args, argumentVector: vector }: CallerCall,
+  result: IrValueId,
+): IrInstr[] {
   const none = b.fresh();
   return [
     { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
-    ...callSpliced(b, receiver, args[0]!, [vector, 1, none], result),
+    ...callSpliced(b, receiver, args[0]!, vector, 1, none, result),
   ];
 }
 
@@ -172,12 +176,17 @@ function call(b: ObjectStaticBuilders, { receiver, args, vector }: CallerCall, r
  * A bound function's [[Call]] (§10.4.1.1): Call of its target with its bound `this` and its bound arguments followed
  * by the call's (`vector`'s). `record` is `[target, boundThis, ...boundArgs]`.
  */
-function boundCall(b: ObjectStaticBuilders, record: IrValueId, { vector }: CallerCall, result: IrValueId): IrInstr[] {
+function boundCall(
+  b: ObjectStaticBuilders,
+  record: IrValueId,
+  { argumentVector: vector }: CallerCall,
+  result: IrValueId,
+): IrInstr[] {
   const [target, thisArg] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
   return [
     ...target.instrs,
     ...thisArg.instrs,
-    ...callSpliced(b, target.value, thisArg.value, [record, 2, vector], result),
+    ...callSpliced(b, target.value, thisArg.value, record, 2, vector, result),
   ];
 }
 
@@ -186,7 +195,10 @@ function boundCall(b: ObjectStaticBuilders, record: IrValueId, { vector }: Calle
  * the program passes one), the array-like as `this` and the index as its one argument answers
  * Get(this, ToString(index)).
  */
-function listElementTest(b: ObjectStaticBuilders, { instr, callee, receiver, vector }: CallerCall): BuiltinMethodTest {
+function listElementTest(
+  b: ObjectStaticBuilders,
+  { instr, callee, receiver, argumentVector: vector }: CallerCall,
+): BuiltinMethodTest {
   const cond = b.fresh();
   return {
     instrs: [{ kind: "unary", op: "ref.is_null", rand: callee, result: cond, resultType: BOOLEAN }],
@@ -265,7 +277,7 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
  * `caller`).
  */
 function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrInstr[] {
-  const { vector } = call;
+  const { argumentVector: vector } = call;
   const create: Arm = (r) => {
     const [bound, length, name, nameValue, no] = Array.from({ length: 5 }, b.fresh);
     return [
