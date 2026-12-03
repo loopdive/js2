@@ -163,8 +163,12 @@ function buildOwnerIndex(demands: NativeStringValueDemands): NativeStringValueOw
       owners.set(owner.unitId, owner);
       occurrences.set(owner.unitId, []);
     }
-  for (const [occurrence, row] of demands.occurrences.entries())
-    occurrences.get(demands.buffers[row.bufferIndex]!.ownerUnitId)!.push(occurrence);
+  // A row with no buffer or no owner row is left out, so the caller that meets it fails with its own message.
+  for (const [occurrence, row] of demands.occurrences.entries()) {
+    const unitId = demands.buffers[row.bufferIndex]?.ownerUnitId;
+    if (unitId !== undefined) occurrences.get(unitId)?.push(occurrence);
+  }
+  for (const list of occurrences.values()) Object.freeze(list);
   return Object.freeze({ owners, occurrences });
 }
 
@@ -323,12 +327,12 @@ function buildInventory(
  * (the box of a string into a dynamic value, a thrown string) is a `coerce.to_externref` of a string-typed value.
  */
 export function nativeStringsReachCarrier(demands: NativeStringValueDemands): boolean {
-  const { owners } = indexNativeStringValueOwners(demands);
+  const index = indexNativeStringValueOwners(demands);
   const types = new Map<IrUnitId, ReturnType<typeof irValueTypes>>();
   return demands.occurrences.some((row) => {
     const buffer = demands.buffers[row.bufferIndex]!;
     if (buffer.view !== "projection" || row.instruction.kind !== "coerce.to_externref") return false;
-    const owner = owners.get(buffer.ownerUnitId)!;
+    const owner = index.owners.get(buffer.ownerUnitId)!;
     if (!types.has(owner.unitId)) types.set(owner.unitId, irValueTypes(owner.projectedFunction));
     return types.get(owner.unitId)!.get(row.instruction.value)?.kind === "string";
   });

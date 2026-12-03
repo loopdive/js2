@@ -18,10 +18,8 @@ import {
 } from "../../../ir/program/runtime-abi-identity.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { PreparedIrProgramInvariantError } from "../../../ir/program/errors.js";
-import {
-  indexNativeStringValueOwners,
-  type NativeStringValueDemands,
-} from "../../../ir/program/native-string-value-demands.js";
+import type { NativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
+import { booleanGetterUse } from "../../../ir/program/native-getter-invocation-requirements.js";
 import {
   assertNativeInvocationRequirementsIssued,
   type NativeInvocationRequirements,
@@ -77,10 +75,7 @@ export function selectNativeBooleans(
         gap: { occurrence: row.occurrence, detail: "native Boolean extraction needs its exact keyed Get result proof" },
       };
   }
-  const getterOwners = invocation && indexNativeStringValueOwners(invocation.source.demands).owners;
-  const getterBox = invocation?.getterUses.find((use) =>
-    objectResultIsBoolean(getterOwners!.get(use.liftedUnitId)?.projectedFunction.closureSubtype?.signature.returnType),
-  );
+  const getterBox = invocation && booleanGetterUse(invocation);
   if (getterBox && demands.projection.prepared.manifest.policy.booleanBoundary.box !== "native")
     return {
       gap: {

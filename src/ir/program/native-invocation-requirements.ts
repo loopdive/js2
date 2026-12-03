@@ -135,9 +135,9 @@ function dispatchPartition(source: NativeSourceClosureRequirements): {
   readonly gaps: NativeInvocationRequirements["gaps"][number][];
 } {
   const result = { dispatchable: [] as IrUnitId[], gaps: [] as NativeInvocationRequirements["gaps"][number][] };
-  const { owners } = indexNativeStringValueOwners(source.demands);
+  const index = indexNativeStringValueOwners(source.demands);
   for (const { unitId } of source.units)
-    if (dispatchable(owners.get(unitId))) result.dispatchable.push(unitId);
+    if (dispatchable(index.owners.get(unitId))) result.dispatchable.push(unitId);
     else result.gaps.push({ unitId, detail: `callable ${unitId} is not dispatchable through a dynamic value` });
   return result;
 }
@@ -432,11 +432,12 @@ export function planNativeInvocationRequirements(
 }
 
 function needsObjectResultProof(source: NativeSourceClosureRequirements): boolean {
+  const index = indexNativeStringValueOwners(source.demands);
   for (const owner of source.demands.owners) {
     const types = nativeAsyncCallableValueTypes(owner.projectedFunction);
-    for (const row of source.demands.occurrences) {
-      const buffer = source.demands.buffers[row.bufferIndex]!;
-      if (buffer.ownerUnitId !== owner.unitId || buffer.view !== "projection") continue;
+    for (const occurrence of index.occurrences.get(owner.unitId)!) {
+      const row = source.demands.occurrences[occurrence]!;
+      if (source.demands.buffers[row.bufferIndex]!.view !== "projection") continue;
       const instruction = row.instruction;
       if (
         instruction.kind === "call" &&

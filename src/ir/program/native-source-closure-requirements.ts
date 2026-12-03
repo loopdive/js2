@@ -132,8 +132,8 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
       units.push({ unitId: owner.unitId, shapeId: shape(fn.closureSubtype, owner.unitId) });
     }
   }
-  const { owners } = indexNativeStringValueOwners(demands);
-  for (const [index, occurrence] of demands.occurrences.entries()) {
+  const index = indexNativeStringValueOwners(demands);
+  for (const [position, occurrence] of demands.occurrences.entries()) {
     const buffer = demands.buffers[occurrence.bufferIndex];
     if (!buffer || buffer.instructions[occurrence.instructionIndex] !== occurrence.instruction)
       invalid("detached occurrence coordinate");
@@ -142,7 +142,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
     if (instruction.kind !== "closure.new") continue;
     if (instruction.liftedFunc.binding.kind !== "unit") invalid("source allocation does not refer to a lifted unit");
     const liftedUnitId = instruction.liftedFunc.binding.unitId;
-    const lifted = owners.get(liftedUnitId)?.projectedFunction;
+    const lifted = index.owners.get(liftedUnitId)?.projectedFunction;
     if (!lifted?.closureSubtype) invalid("source allocation lacks its actual lifted closure body");
     same(lifted.closureSubtype.signature, instruction.signature, "allocation/lifted signature mismatch");
     same(lifted.closureSubtype.captureFieldTypes, instruction.captureFieldTypes, "allocation/lifted capture mismatch");
@@ -178,7 +178,7 @@ function calculate(demands: NativeStringValueDemands): Omit<NativeSourceClosureR
         });
     } else logicalSites.set(logicalKey, association);
     allocations.push({
-      occurrence: index,
+      occurrence: position,
       shapeId,
       liftedUnitId,
       ownerUnitId: buffer.ownerUnitId,

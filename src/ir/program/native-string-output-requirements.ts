@@ -353,12 +353,12 @@ function calculate(
   authenticateCensus(demands);
   const selections = new Map<number, NativeStringOutputUse>();
   const types = new Map<IrFunction, ReadonlyMap<IrValueId, IrType>>();
-  const { owners } = indexNativeStringValueOwners(demands);
-  for (const [index, occurrence] of demands.occurrences.entries()) {
+  const index = indexNativeStringValueOwners(demands);
+  for (const [position, occurrence] of demands.occurrences.entries()) {
     const buffer = demands.buffers[occurrence.bufferIndex]!;
-    const owner = owners.get(buffer.ownerUnitId)!;
+    const owner = index.owners.get(buffer.ownerUnitId)!;
     const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
-    const selected = selectUse(demands, index, () => {
+    const selected = selectUse(demands, position, () => {
       let found = types.get(fn);
       if (!found) {
         found = nativeAsyncCallableValueTypes(fn);
@@ -367,7 +367,7 @@ function calculate(
       return found;
     });
     if (selected?.kind === "unsupported" || selected?.kind === "invariant") return selected;
-    if (selected) selections.set(index, selected);
+    if (selected) selections.set(position, selected);
   }
   reconcileViews(demands, selections);
   const uses = [...selections.values()].filter((use) => {

@@ -81,8 +81,8 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
       fn.resultTypes.forEach((type) => visitType(type, owner.unitId));
       fn.closureSubtype?.captureFieldTypes.forEach((type) => visitType(type, owner.unitId));
     }
-  const ownerRows = indexNativeStringValueOwners(demands).owners;
-  for (const [index, occurrence] of demands.occurrences.entries()) {
+  const index = indexNativeStringValueOwners(demands);
+  for (const [position, occurrence] of demands.occurrences.entries()) {
     const region = demands.buffers[occurrence.bufferIndex];
     if (!region || region.instructions[occurrence.instructionIndex] !== occurrence.instruction)
       invalid("detached instruction occurrence");
@@ -98,7 +98,7 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
       invalid("allocation lacks its exact canonical registry row");
     same(row.site.type, instruction.resultType, "allocation registry type differs from its actual occurrence");
     // Each view has its own exact definitions; do not resolve program operands through projection SSA IDs.
-    const owner = ownerRows.get(region.ownerUnitId);
+    const owner = index.owners.get(region.ownerUnitId);
     if (!owner) invalid("allocation has no actual owner");
     const fn = region.view === "program" ? owner.programFunction : owner.projectedFunction;
     let types = typeMaps.get(fn);
@@ -128,7 +128,7 @@ export function collectNativeRefCellRequirements(demands: NativeStringValueDeman
       });
     else logical.set(key, { refCellId, value: instruction.value });
     refCellAllocations.push({
-      occurrence: index,
+      occurrence: position,
       ownerUnitId: region.ownerUnitId,
       rawAllocationId: instruction.alloc,
       allocationId: allocation.id,
