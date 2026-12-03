@@ -73,7 +73,7 @@ var b = BigInt(id("1"));
 var o = { valueOf: function () { return BigInt("5"); } };
 var t = { toString: function () { return BigInt("6"); } };
 var out = [id(b).hasOwnProperty("x"), Object.prototype.propertyIsEnumerable.call(id(b), "y"),
-  String(id(t)), "" + id(t), id(o) == id(BigInt("5")), id(o) + "x"].join(",");`);
+  Object.hasOwn(id(b), "toString"), String(id(t)), "" + id(t), id(o) == id(BigInt("5")), id(o) + "x"].join(",");`);
   }, 120_000);
 
   it.each([
