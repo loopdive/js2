@@ -260,3 +260,13 @@ Net −68 lines across the changed source files.
 
 The two StringToBigInt scanners are not folded, because folding changes legacy bytes. That work is filed as
 [#7741](7741-one-string-to-bigint-scanner.md), a backlog item.
+
+### Merge-queue fix (2026-12-03)
+
+The first merge-queue run of PR #7770 failed the import-cycles ratchet: the largest SCC grew from 703 to 704 files.
+`codegen/bigint-wide-parse.ts` had joined the cycle through a new value import of `wideTypes` from `bigint-wide.ts`.
+The pre-push hook does not run this ratchet.
+
+Fix: `wideTypes` moved unchanged into a new leaf module, `src/codegen/bigint-carrier-types.ts`, which has only
+type-only imports. Both callers now import it from there. `node scripts/check-import-cycles.mjs` reports the largest
+SCC back at 703 files.

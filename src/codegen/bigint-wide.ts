@@ -57,7 +57,6 @@ import {
   WIDE_FIELD_VALUE,
 } from "../runtime/wasmgc/values/bigint-carrier-layouts.js";
 import {
-  type BigIntCarrierTypes,
   buildBigIntCarrierCompareDefinition,
   buildBigIntCarrierEqualityDefinition,
 } from "../runtime/wasmgc/values/bigint-carrier-body.js";
@@ -73,6 +72,7 @@ import { ensureNativeStringHelpers } from "./native-strings.js";
 import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { addFuncType } from "./registry/types.js";
 import { addUnionImports } from "./registry/imports.js";
+import { wideTypes } from "./bigint-carrier-types.js";
 
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
@@ -92,13 +92,6 @@ export function registerWideBigIntTypes(ctx: CodegenContext, bigIntStructIdx: nu
   ctx.mod.types.push(buildWideBigIntType(bigIntStructIdx, limbsIdx));
   ctx.nativeBigIntLimbsTypeIdx = limbsIdx;
   ctx.nativeBigIntWideTypeIdx = wideIdx;
-}
-
-export function wideTypes(ctx: CodegenContext): BigIntCarrierTypes | undefined {
-  const wide = ctx.nativeBigIntWideTypeIdx;
-  const limbs = ctx.nativeBigIntLimbsTypeIdx;
-  if (wide === undefined || limbs === undefined || ctx.nativeBigIntTypeIdx < 0) return undefined;
-  return { wide, limbs, narrow: ctx.nativeBigIntTypeIdx };
 }
 
 // ── compile-time evaluation ────────────────────────────────────────────────
