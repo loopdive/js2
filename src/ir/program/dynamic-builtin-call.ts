@@ -47,7 +47,7 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
 ];
 
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
-export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call, argumentIndexSlot: () => number): IrInstr[] {
+export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrInstr[] {
   const [callee, receiver, vector] = instr.args as [IrValueId, IrValueId, IrValueId];
   const reads = Array.from({ length: BUILTIN_ARGUMENTS }, (_, index) => argumentOf(b, vector, index));
   const args = reads.map((read) => read.value);
@@ -76,7 +76,7 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call, argum
     [
       () =>
         identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) =>
-          fromCharCode(b, instr, vector, r, argumentIndexSlot()),
+          fromCharCode(b, instr, vector, r, b.slot("fromCharCodeIndex", { kind: "f64" })),
         ),
     ],
     fixed,

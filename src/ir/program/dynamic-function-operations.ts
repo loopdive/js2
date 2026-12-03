@@ -10,14 +10,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
   IR_CLOSURE_RECEIVER,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { closureCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
@@ -65,13 +64,7 @@ function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrI
  */
 export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
   const receiver = instr.strict ? instr.result! : b.fresh();
-  const read: IrInstr = {
-    kind: "call",
-    target: irIntrinsicFuncRef(IR_CLOSURE_RECEIVER),
-    args: [],
-    result: receiver,
-    resultType: CARRIER,
-  };
+  const read = closureCall(IR_CLOSURE_RECEIVER, [], receiver);
   if (instr.strict) return [read];
   b.kinds.learn(instr.result!, b.objects);
   const { instrs, cond } = b.holds(instr, receiver, b.objects);
@@ -96,25 +89,11 @@ export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
  */
 export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
   if (instr.kind === "dyn.arguments_length")
-    return [
-      {
-        kind: "call",
-        target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENTS_LENGTH),
-        args: [],
-        result: instr.result,
-        resultType: instr.resultType,
-      },
-    ];
+    return [closureCall(IR_CLOSURE_ARGUMENTS_LENGTH, [], instr.result, instr.resultType)];
   const count = b.fresh();
   return [
     { kind: "const", value: { kind: "i32", value: instr.count }, result: count, resultType: I32 },
-    {
-      kind: "call",
-      target: irIntrinsicFuncRef(IR_CLOSURE_PUBLISH_ARGC),
-      args: [count],
-      result: null,
-      resultType: null,
-    },
+    closureCall(IR_CLOSURE_PUBLISH_ARGC, [count], null, null),
   ];
 }
 
