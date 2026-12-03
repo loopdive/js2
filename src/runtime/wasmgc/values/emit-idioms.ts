@@ -15,7 +15,7 @@
 // (`scripts/prove-emit-identity.mjs`). They are per-backend by design: the
 // WasmGC and linear backends stay separate (#1527).
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 
 /**
  * Counted forward loop: `for (; i < bound; i += step) { body }`.
@@ -79,4 +79,21 @@ export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
  */
 export function blockLoop(body: Instr[]): Instr {
   return { op: "block", blockType: { kind: "empty" }, body: [{ op: "loop", blockType: { kind: "empty" }, body }] };
+}
+
+/**
+ * The locals of one ordered table: `locals` lists the definitions in table
+ * order, and `at[key]` is each one's local index, counting from `base`. One
+ * table keeps a body's slot indices and its declared locals from drifting apart.
+ */
+export function localSlotTable<K extends string>(
+  base: number,
+  table: { readonly [P in K]: LocalDef },
+): { readonly at: Readonly<Record<K, number>>; readonly locals: LocalDef[] } {
+  const keys = Object.keys(table) as K[];
+  const at = {} as Record<K, number>;
+  keys.forEach((key, offset) => {
+    at[key] = base + offset;
+  });
+  return { at, locals: keys.map((key) => table[key]) };
 }

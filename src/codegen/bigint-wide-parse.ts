@@ -22,7 +22,7 @@ import {
   buildExactBigIntFromStringBody,
   buildExactBigIntFromStringLocals,
 } from "../runtime/wasmgc/values/bigint-wide-parse-body.js";
-import { wideTypes } from "./bigint-wide.js";
+import { wideTypes } from "./bigint-carrier-types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { nativeStringLayoutOf } from "./native-strings-shared.js";
@@ -67,11 +67,12 @@ function ensureBigIntCtorCarrier(ctx: CodegenContext): number | undefined {
   }
   const layout = nativeStringLayoutOf(ctx);
   const get = (index: number): Instr => ({ op: "local.get", index });
+  const set = (index: number): Instr => ({ op: "local.set", index });
   const body: Instr[] = [
     // Validation, every error, and the low 64 bits.
     get(0),
     { op: "call", funcIdx: ctor },
-    { op: "local.set", index: LO },
+    set(LO),
     get(0),
     { op: "any.convert_extern" },
     { op: "local.tee", index: ANY },
@@ -84,7 +85,7 @@ function ensureBigIntCtorCarrier(ctx: CodegenContext): number | undefined {
     get(ANY),
     { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
     { op: "call", funcIdx: flatten },
-    { op: "local.set", index: FLAT },
+    set(FLAT),
     ...buildExactBigIntFromStringBody(layout, carriers, FLAT, LO, SCAN_BASE),
   ];
 

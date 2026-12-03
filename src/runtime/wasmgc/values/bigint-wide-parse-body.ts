@@ -14,20 +14,37 @@
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
-import { whileLoopInstrs } from "./emit-idioms.js";
+import { counterLoopInstrs, localSlotTable, whileLoopInstrs } from "./emit-idioms.js";
 import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
 import { C_LC_B, C_LC_O, C_LC_X, C_MINUS, C_PLUS, C_ZERO, emitDigitValue } from "./string-number-grammar.js";
 import { skipLeadingWhitespace } from "./string-whitespace.js";
 
-/** The scan's own local slots, in order from the caller's `base` (see `buildExactBigIntFromStringLocals`). */
-const SCAN_SLOTS = ["DATA", "I", "END", "C", "RADIX", "DIG", "LIMBS", "USED", "K", "CARRY", "T", "NEG", "OUT"] as const;
-type ScanSlot = (typeof SCAN_SLOTS)[number];
+/** The scan's own locals, in slot order from the caller's `base`. */
+function scanSlots(layout: NativeStringLayout, carriers: BigIntCarrierTypes, base: number) {
+  const i32: ValType = { kind: "i32" };
+  const i64: ValType = { kind: "i64" };
+  return localSlotTable(base, {
+    DATA: { name: "data", type: { kind: "ref_null", typeIdx: layout.nativeStrDataTypeIdx } },
+    I: { name: "i", type: i32 },
+    END: { name: "end", type: i32 },
+    C: { name: "c", type: i32 },
+    RADIX: { name: "radix", type: i32 },
+    DIG: { name: "dig", type: i32 },
+    LIMBS: { name: "limbs", type: { kind: "ref_null", typeIdx: carriers.limbs } },
+    USED: { name: "used", type: i32 },
+    K: { name: "k", type: i32 },
+    CARRY: { name: "carry", type: i64 },
+    T: { name: "t", type: i64 },
+    NEG: { name: "neg", type: i32 },
+    OUT: { name: "out", type: { kind: "ref_null", typeIdx: carriers.limbs } },
+  });
+}
 
 interface Scan {
   readonly layout: NativeStringLayout;
   readonly carriers: BigIntCarrierTypes;
   /** Absolute local indices: the caller's low-64-bits local and the scan's own slots. */
-  readonly at: Readonly<Record<ScanSlot | "LO", number>>;
+  readonly at: ReturnType<typeof scanSlots>["at"] & { readonly LO: number };
 }
 
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -120,71 +137,70 @@ function accumulateDigits(s: Scan): Instr[] {
     { op: "i32.add" },
     { op: "array.new_default", typeIdx: limbs },
     set(LIMBS),
-    ...whileLoopInstrs([
-      get(I),
-      get(END),
-      { op: "i32.ge_s" },
-      { op: "br_if", depth: 1 },
-      ...charAt(s, 0),
-      set(C),
-      ...emitDigitValue(C, DIG),
-      get(DIG),
-      i32c(0),
-      { op: "i32.lt_s" },
-      get(DIG),
-      get(RADIX),
-      { op: "i32.ge_s" },
-      { op: "i32.or" },
-      { op: "br_if", depth: 1 },
-      get(DIG),
-      { op: "i64.extend_i32_u" },
-      set(CARRY),
-      i32c(0),
-      set(K),
-      ...whileLoopInstrs([
-        get(K),
-        get(USED),
-        { op: "i32.ge_u" },
-        { op: "br_if", depth: 1 },
-        get(LIMBS),
-        get(K),
-        { op: "array.get", typeIdx: limbs },
-        { op: "i64.extend_i32_u" },
+    ...counterLoopInstrs({
+      i: I,
+      bound: [get(END)],
+      body: [
+        ...charAt(s, 0),
+        set(C),
+        ...emitDigitValue(C, DIG),
+        get(DIG),
+        i32c(0),
+        { op: "i32.lt_s" },
+        get(DIG),
         get(RADIX),
+        { op: "i32.ge_s" },
+        { op: "i32.or" },
+        { op: "br_if", depth: 1 },
+        get(DIG),
         { op: "i64.extend_i32_u" },
-        { op: "i64.mul" },
-        get(CARRY),
-        { op: "i64.add" },
-        set(T),
-        get(LIMBS),
-        get(K),
-        get(T),
-        { op: "i32.wrap_i64" },
-        { op: "array.set", typeIdx: limbs },
-        get(T),
-        { op: "i64.const", value: 32n },
-        { op: "i64.shr_u" },
         set(CARRY),
-        ...inc(K, 1),
-      ]),
-      // radix <= 16, so the carry out of the top limb fits in one new limb.
-      get(CARRY),
-      { op: "i64.eqz" },
-      { op: "i32.eqz" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: [
-          get(LIMBS),
+        i32c(0),
+        set(K),
+        ...whileLoopInstrs([
+          get(K),
           get(USED),
+          { op: "i32.ge_u" },
+          { op: "br_if", depth: 1 },
+          get(LIMBS),
+          get(K),
+          { op: "array.get", typeIdx: limbs },
+          { op: "i64.extend_i32_u" },
+          get(RADIX),
+          { op: "i64.extend_i32_u" },
+          { op: "i64.mul" },
           get(CARRY),
+          { op: "i64.add" },
+          set(T),
+          get(LIMBS),
+          get(K),
+          get(T),
           { op: "i32.wrap_i64" },
           { op: "array.set", typeIdx: limbs },
-          ...inc(USED, 1),
-        ],
-      },
-      ...inc(I, 1),
-    ]),
+          get(T),
+          { op: "i64.const", value: 32n },
+          { op: "i64.shr_u" },
+          set(CARRY),
+          ...inc(K, 1),
+        ]),
+        // radix <= 16, so the carry out of the top limb fits in one new limb.
+        get(CARRY),
+        { op: "i64.eqz" },
+        { op: "i32.eqz" },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            get(LIMBS),
+            get(USED),
+            get(CARRY),
+            { op: "i32.wrap_i64" },
+            { op: "array.set", typeIdx: limbs },
+            ...inc(USED, 1),
+          ],
+        },
+      ],
+    }),
   ];
 }
 
@@ -245,23 +261,7 @@ function buildResult(s: Scan): Instr[] {
 
 /** The locals `buildExactBigIntFromStringBody` assumes, in order, starting at `base`. */
 export function buildExactBigIntFromStringLocals(layout: NativeStringLayout, carriers: BigIntCarrierTypes): LocalDef[] {
-  const i32: ValType = { kind: "i32" };
-  const i64: ValType = { kind: "i64" };
-  return [
-    { name: "data", type: { kind: "ref_null", typeIdx: layout.nativeStrDataTypeIdx } },
-    { name: "i", type: i32 },
-    { name: "end", type: i32 },
-    { name: "c", type: i32 },
-    { name: "radix", type: i32 },
-    { name: "dig", type: i32 },
-    { name: "limbs", type: { kind: "ref_null", typeIdx: carriers.limbs } },
-    { name: "used", type: i32 },
-    { name: "k", type: i32 },
-    { name: "carry", type: i64 },
-    { name: "t", type: i64 },
-    { name: "neg", type: i32 },
-    { name: "out", type: { kind: "ref_null", typeIdx: carriers.limbs } },
-  ];
+  return scanSlots(layout, carriers, 0).locals;
 }
 
 /**
@@ -279,8 +279,7 @@ export function buildExactBigIntFromStringBody(
   low64Local: number,
   base: number,
 ): Instr[] {
-  const own = Object.fromEntries(SCAN_SLOTS.map((slot, offset) => [slot, base + offset])) as Record<ScanSlot, number>;
-  const s: Scan = { layout, carriers, at: { ...own, LO: low64Local } };
+  const s: Scan = { layout, carriers, at: { ...scanSlots(layout, carriers, base).at, LO: low64Local } };
   return [
     ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, flatLocal, s.at.DATA, s.at.I, s.at.END),
     ...scanPrefix(s),

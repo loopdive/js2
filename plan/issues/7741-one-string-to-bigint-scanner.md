@@ -53,3 +53,10 @@ folded every site whose instruction sequence is identical; these differ in order
 - `parseFloat`'s prelude in `src/runtime/wasmgc/values/parse-number-bodies.ts` (`buildParseFloatDefinition`) loads
   `data`, then `len`, then `off`, and adds them in the order `len + off`. The shared loader reads `off` before `len`
   and adds `off + len`. Folding changes the order of two `struct.get`s and two `local.get`s.
+
+## Also worth folding: private instruction helpers
+
+About 18 files under `src/runtime/wasmgc/values/` each define their own private `get`/`set`/`i32c` lambdas for
+`local.get`, `local.set` and `i32.const`. That predates #7731, which only added more of them; #7731's release review
+(2026-12-03) asked to note it rather than fold it there. One shared module would remove the copies with no byte
+change.
