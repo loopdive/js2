@@ -17,6 +17,7 @@ import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-stati
 import { functionChainAnswer } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { ownPropertyOfKind } from "./own-property-guards.js";
+import { regexpReplace } from "./dynamic-regexp-test.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
 type Arm = (result: IrValueId) => IrInstr[];
@@ -205,6 +206,11 @@ export function charCodeAt(b: ObjectStaticBuilders, call: BuiltinCall, result: I
     },
     result,
   );
+}
+
+/** §22.1.3.19 RequireObjectCoercible(this value), then the search value's @@replace (`regexpReplace`). */
+export function replace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  return stringMethodReceiver(b, call, "replace", (r) => regexpReplace(b, call, r), result);
 }
 
 /** Positions outside the signed-i32 range are outside all native strings. NaN and undefined select index zero. */

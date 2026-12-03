@@ -100,6 +100,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.fromCharCode%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.indexOf%",
+      "%String.prototype.replace%",
       "%String.prototype.toString%",
       "%String.prototype.trim%",
       "%String.prototype.valueOf%",
@@ -119,6 +120,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.valueOf%",
       "%Date.prototype.setTime%",
       "%Math.pow%",
+      // (#7699) RegExp(pattern, flags) of strings
+      "%RegExp%",
+      "%RegExp.prototype.exec%",
+      "%RegExp.prototype.test%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

@@ -42,27 +42,36 @@ import type { Instr } from "../../../wasm/model/instructions.js";
 export function counterLoopInstrs(opts: { i: number; bound: Instr[]; body: Instr[]; step?: number }): Instr[] {
   const { i, bound, body, step = 1 } = opts;
   return [
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: i },
-            ...bound,
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...body,
-            { op: "local.get", index: i },
-            { op: "i32.const", value: step },
-            { op: "i32.add" },
-            { op: "local.set", index: i },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
+    blockLoop([
+      localGet(i),
+      ...bound,
+      { op: "i32.ge_s" },
+      { op: "br_if", depth: 1 },
+      ...body,
+      localGet(i),
+      i32Const(step),
+      { op: "i32.add" },
+      localSet(i),
+      { op: "br", depth: 0 },
+    ]),
   ];
+}
+
+/** (#7700) The one-instruction operands the RegExp bodies (`regexp-test-body.ts` and its tails) are written with. */
+export const localGet = (index: number): Instr => ({ op: "local.get", index });
+export const localSet = (index: number): Instr => ({ op: "local.set", index });
+export const localTee = (index: number): Instr => ({ op: "local.tee", index });
+export const i32Const = (value: number): Instr => ({ op: "i32.const", value });
+
+/** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
+export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
+  return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
+}
+
+/**
+ * The canonical `block { loop { body } }`: in `body`, `br 1` leaves the loop and `br 0` repeats it. One copy for the
+ * native runtime bodies and (#3269) the codegen loop drivers (`codegen/statements/shared.ts` re-exports it).
+ */
+export function blockLoop(body: Instr[]): Instr {
+  return { op: "block", blockType: { kind: "empty" }, body: [{ op: "loop", blockType: { kind: "empty" }, body }] };
 }
