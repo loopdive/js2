@@ -57,16 +57,24 @@ function witness(select) {
   }
   if (select === 9) scanner.stream = "abé";
   if (select === 10) scanner.stream = "ab" + "cd;";
+  if (select === 11) scanner.stream = "abcd";
+  if (select === 12) scanner.stream = ";abcd";
+  if (select === 13) {
+    var current = scanner.current;
+    Object.defineProperty(scanner, "current", {
+      get: function() { lookups++; return current; },
+    });
+  }
   return +scanner.consume() + lookups * 1000 + writes * 100;
 }
 ` +
   Array.from(
-    { length: 11 },
+    { length: 14 },
     (_, i) => `/** @returns {number} */ export function row${i}() { return +witness(${i}); }`,
   ).join("\n");
 const driver =
-  `import { ${Array.from({ length: 11 }, (_, i) => "row" + i).join(", ")} } from "./subject.mjs";
-` + Array.from({ length: 11 }, (_, i) => `export function count${i}(): number { return +row${i}(); }`).join("\n");
+  `import { ${Array.from({ length: 14 }, (_, i) => "row" + i).join(", ")} } from "./subject.mjs";
+` + Array.from({ length: 14 }, (_, i) => `export function count${i}(): number { return +row${i}(); }`).join("\n");
 const opts = {
   backend: "wasmgc",
   target: "standalone",
@@ -85,7 +93,7 @@ it("checks actual method and property selection before skipping an ASCII prefix"
   expect(Buffer.from(result.binary).includes("js.object.advance-ascii-prefix")).toBe(true);
   const compiled = new WebAssembly.Module(result.binary as BufferSource);
   expect(WebAssembly.Module.imports(compiled)).toEqual([]);
-  const expected = [3, 0, 3002, 303, 202, 100, 2001, 6002, -7, 2, 4];
+  const expected = [3, 0, 3002, 303, 202, 100, 2001, 6002, -7, 2, 4, 4, 0, 4003];
   for (const [i, value] of expected.entries()) {
     const { exports } = new WebAssembly.Instance(compiled);
     (exports.__module_init as () => void)();
@@ -93,11 +101,14 @@ it("checks actual method and property selection before skipping an ASCII prefix"
   }
 }, 30_000);
 
-function plans(source: string): number {
+function plans(source: string, character?: number): number {
   const root = ts.createSourceFile("subject.mjs", source, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
   let count = 0;
   const visit = (node: ts.Node) => {
-    if (ts.isWhileStatement(node) && planAsciiPrefix(node)) count++;
+    if (ts.isWhileStatement(node)) {
+      const plan = planAsciiPrefix(node);
+      if (plan && (character === undefined || plan.exit[character >>> 5]! & (1 << (character & 31)))) count++;
+    }
     ts.forEachChild(node, visit);
   };
   visit(root);
@@ -117,4 +128,12 @@ it("admits the pure loop and retains cases that can observe extra evaluation", (
   expect(plans(subject + '\n(eval)("0");')).toBe(0);
   expect(plans(subject.replace("unit <= 122;", "unit <= 122; function unit() {}"))).toBe(0);
   expect(plans(subject.replace("this.stream.charCodeAt(i);", "this.stream.charCodeAt(i); function i() {}"))).toBe(0);
+});
+
+it("classifies a literal exit while retaining effectful conditions and escape paths", () => {
+  expect(plans(subject, 59)).toBe(1);
+  expect(plans(subject, 92)).toBe(0);
+  expect(plans(subject, 97)).toBe(0);
+  expect(plans(subject.replace("else { break; }", "else { note(); break; }"), 59)).toBe(0);
+  expect(plans(subject.replace("unit === 92", "isEscape(unit)"), 59)).toBe(0);
 });
