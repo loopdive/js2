@@ -37,7 +37,7 @@ interface RegExpLastIndexAccess {
   write(value: readonly Instr[]): readonly Instr[];
 }
 
-interface RegExpBuiltinTestOperands {
+export interface RegExpBuiltinExecOperands {
   readonly regexp: number;
   readonly subject: number;
   readonly carrier: TypeHandle;
@@ -46,19 +46,27 @@ interface RegExpBuiltinTestOperands {
   readonly search: FuncHandle;
 }
 
-interface RegExpBuiltinTestOutput {
+interface RegExpBuiltinExecOutput {
   emit(...instructions: Instr[]): void;
   local(name: string, type: ValType): number;
   acquireCaptures(slots: number): number;
-  releaseCaptures(captures: number): void;
   readonly lastIndex: RegExpLastIndexAccess;
 }
 
-/** Built-in match path after dispatch and ToString, leaving the Boolean as i32. */
-export function emitRegExpBuiltinTest(
-  { regexp, subject, carrier, flatString, words, search }: RegExpBuiltinTestOperands,
-  { emit, local, acquireCaptures, releaseCaptures, lastIndex }: RegExpBuiltinTestOutput,
-): void {
+/** The locals RegExpBuiltinExec leaves: whether it matched (i32), and the VM's capture slots. */
+export interface RegExpBuiltinMatch {
+  readonly matched: number;
+  readonly captures: number;
+}
+
+/**
+ * RegExpBuiltinExec after dispatch and ToString, up to its result: the VM search from lastIndex and the lastIndex
+ * update. `test` answers `matched`; `exec` builds its Array from the captures (`realm-regexp-result.ts`).
+ */
+export function emitRegExpBuiltinExec(
+  { regexp, subject, carrier, flatString, words, search }: RegExpBuiltinExecOperands,
+  { emit, local, acquireCaptures, lastIndex }: RegExpBuiltinExecOutput,
+): RegExpBuiltinMatch {
   const slots = local("nslots", i32);
   emit(...regExpSlotCount(regexp, carrier), set(slots));
   const captures = acquireCaptures(slots);
@@ -111,6 +119,5 @@ export function emitRegExpBuiltinTest(
       ]),
     ],
   });
-  releaseCaptures(captures);
-  emit(get(matched));
+  return { matched, captures };
 }

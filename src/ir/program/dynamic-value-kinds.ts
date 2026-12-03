@@ -199,6 +199,11 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /**
+   * (#7715) Whether a RegExp literal of the source may have a named group, whose match `groups` object the realm's
+   * `exec` does not build: such a program holds no `exec` rung.
+   */
+  readonly regexpNamedGroups: boolean;
 }
 
 /**
@@ -240,6 +245,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   methodValues: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
+  regexpNamedGroups: false,
 });
 
 /**

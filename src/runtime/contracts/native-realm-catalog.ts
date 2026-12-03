@@ -246,7 +246,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
-  "RegExp.prototype": [REGEXP_TEST_METHOD],
+  "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [

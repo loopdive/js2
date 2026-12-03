@@ -280,6 +280,13 @@ export function selectNativeLiteralDemand(
   }
 }
 
+/** The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives. */
+const REGEXP_MATCHING: ReadonlySet<string> = new Set([
+  "js.object.is-regexp",
+  "js.object.regexp-match",
+  "js.object.regexp-exec",
+]);
+
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(
   demands: NativeStringValueDemands,
@@ -305,9 +312,7 @@ export function planNativeStringValuePhysical(
   // A refused source body can leave live brand tests and matching code without any constructor selector.
   const regexpPrograms =
     regexpTable?.rows.map((row) => row.program) ??
-    (objectUses.some(({ feature }) => feature === "js.object.is-regexp" || feature === "js.object.regexp-match")
-      ? []
-      : undefined);
+    (objectUses.some(({ feature }) => REGEXP_MATCHING.has(feature)) ? [] : undefined);
   const executable = (occurrence: number) =>
     demands.buffers[demands.occurrences[occurrence]!.bufferIndex]!.view === "projection";
   const invocationRequirements = nativeStringInvocationRequirements(demands, options.utf8Storage, expectedInvocation);

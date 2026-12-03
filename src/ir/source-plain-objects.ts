@@ -43,6 +43,12 @@ import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isScriptThis } from "./this-binding.js";
 
 /**
+ * (#7715) A literal's text that may hold a named group `(?<name>…)`: every one does, and a lookbehind `(?<=` / `(?<!`
+ * does not. An escaped `\(?<` or one inside a class also matches, which only withholds `exec`.
+ */
+const MAY_NAME_GROUP = /\(\?<[^=!]/;
+
+/**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
  * `{ m: v }` or of `x.m = v`.
  */
@@ -76,6 +82,7 @@ export function programObjects(
   let globalObject = false;
   let deletes = false;
   let createsFromPrototype = false;
+  let regexpNamedGroups = false;
   let readsMath = false;
   let namesPow = false;
   let readsString = false;
@@ -134,7 +141,10 @@ export function programObjects(
       readsMath = true;
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
-    if (ts.isRegularExpressionLiteral(node)) realmFamilies.add("regexp");
+    if (ts.isRegularExpressionLiteral(node)) {
+      realmFamilies.add("regexp");
+      regexpNamedGroups ||= MAY_NAME_GROUP.test(node.text);
+    }
     // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
     const access = node.parent;
     if (
@@ -192,5 +202,6 @@ export function programObjects(
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,
     createsFromPrototype,
+    regexpNamedGroups,
   };
 }
