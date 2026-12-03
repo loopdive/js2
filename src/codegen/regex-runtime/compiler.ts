@@ -42,11 +42,12 @@ import { RE_FLAG_I, RE_FLAG_U } from "../../runtime/contracts/regexp-bytecode.js
 import { addFuncType, registerStructType } from "../registry/types.js";
 import { ensureExnTag } from "../registry/physical-imports.js";
 import { defineCoreHelpers } from "../../runtime/wasmgc/values/regexp-pattern-compiler/core.js";
-import { buildRegExpPatternCompilerDriver } from "../../runtime/wasmgc/values/regexp-pattern-compiler/driver.js";
+import { buildRegExpPatternCompilerDriverBody } from "../../runtime/wasmgc/values/regexp-pattern-compiler/driver.js";
 import { I32 } from "../../runtime/wasmgc/values/regexp-pattern-compiler/dsl.js";
 import { defineEmitter } from "../../runtime/wasmgc/values/regexp-pattern-compiler/emit.js";
 import {
   buildRxStateType,
+  RX_FN_NAMES,
   RX_STATE_STRUCT_NAME,
   type RxEnv,
   type RxFnName,
@@ -55,62 +56,7 @@ import { defineParser } from "../../runtime/wasmgc/values/regexp-pattern-compile
 import { defineUnicodeProperties } from "../../runtime/wasmgc/values/regexp-pattern-compiler/unicode.js";
 import { regexPropertySpans } from "./property-table.js";
 
-const HELPERS: readonly RxFnName[] = [
-  "grow",
-  "node",
-  "emit",
-  "range",
-  "peek",
-  "peekAt",
-  "scanGroups",
-  "parseName",
-  "nameIndex",
-  "parseAlt",
-  "parseTerm",
-  "parseAtom",
-  "parseGroup",
-  "parseEscape",
-  "escapeUnit",
-  "legacyOctal",
-  "hex",
-  "readCp",
-  "braceQuant",
-  "parseClass",
-  "classAtom",
-  "foldRange",
-  "shorthand",
-  "property",
-  "propMask",
-  "gcRanges",
-  "sortMerge",
-  "complementFrom",
-  "classNode",
-  "uChar",
-  "emitNode",
-  "emitList",
-  "emitAlt",
-  "emitStar",
-  "emitOpt",
-  "emitPlus",
-  "emitRep",
-  "emitChar",
-  "emitClear",
-  "canEmpty",
-  "capVisit",
-  "classOffset",
-  "drain",
-];
-
 const FULL_COMPILER = "__regex_compile_dynamic_full";
-
-interface FullCompilerOptions {
-  /** `$NativeRegExp` struct type index. */
-  regexpStruct: number;
-  /** `__str_flatten` function index. */
-  flattenIdx: number;
-  /** Instrs that construct and throw `SyntaxError("Invalid regular expression")`. */
-  throwSyntax: Instr[];
-}
 
 /** Ensure the `$__RxState` struct and return its type index. */
 function ensureRxStateType(ctx: CodegenContext): number {
@@ -122,8 +68,8 @@ function ensureRxStateType(ctx: CodegenContext): number {
 
 /** Reserve every helper's index and bind the env's sink to this module. */
 function makeRxEnv(ctx: CodegenContext): RxEnv {
-  const fn = {} as Record<RxFnName, number>;
-  for (const name of HELPERS) fn[name] = mintDefinedFunc(ctx);
+  // Complete by construction: one entry per name, minted in RX_FN_NAMES order.
+  const fn = Object.fromEntries(RX_FN_NAMES.map((name) => [name, mintDefinedFunc(ctx)])) as Record<RxFnName, number>;
   return {
     st: ensureRxStateType(ctx),
     arr: regexI32ArrayType(ctx),
@@ -145,8 +91,14 @@ function makeRxEnv(ctx: CodegenContext): RxEnv {
 /**
  * Ensure `__regex_compile_dynamic_full(pattern, flagBits) -> (ref null
  * $NativeRegExp)` and its helpers exist; returns the function index.
+ * `regexpStruct` is the `$NativeRegExp` type, `flattenIdx` `__str_flatten`.
  */
-function ensureFullDynamicRegExpCompiler(ctx: CodegenContext, opts: FullCompilerOptions): number {
+function ensureFullDynamicRegExpCompiler(
+  ctx: CodegenContext,
+  regexpStruct: number,
+  flattenIdx: number,
+  throwSyntax: Instr[],
+): number {
   const existing = ctx.nativeRegexHelpers.get(FULL_COMPILER);
   if (existing !== undefined) return existing;
   const E = makeRxEnv(ctx);
@@ -157,16 +109,16 @@ function ensureFullDynamicRegExpCompiler(ctx: CodegenContext, opts: FullCompiler
   defineParser(E);
   defineUnicodeProperties(E);
   defineEmitter(E);
-  const { locals, body } = buildRegExpPatternCompilerDriver(E, {
+  const { locals, body } = buildRegExpPatternCompilerDriverBody(E, {
     flatStringTypeIdx: ctx.nativeStrTypeIdx,
-    regexpTypeIdx: opts.regexpStruct,
-    flattenFuncIdx: opts.flattenIdx,
-    throwSyntax: opts.throwSyntax,
-    afterCreate: hostRegExpRegisterInstrs(ctx, opts.regexpStruct), // (#6978)
+    regexpTypeIdx: regexpStruct,
+    flattenFuncIdx: flattenIdx,
+    throwSyntax,
+    afterCreate: hostRegExpRegisterInstrs(ctx, regexpStruct), // (#6978)
   });
   pushDefinedFunc(ctx, fnIdx, {
     name: FULL_COMPILER,
-    typeIdx: addFuncType(ctx, [nativeStringType(ctx), I32], [{ kind: "ref_null", typeIdx: opts.regexpStruct }]),
+    typeIdx: addFuncType(ctx, [nativeStringType(ctx), I32], [{ kind: "ref_null", typeIdx: regexpStruct }]),
     locals,
     body,
     exported: false,
@@ -187,7 +139,7 @@ export function fullDynamicRegExpAttempt(
   throwSyntax: Instr[],
 ): Instr[] {
   const [pattern, flagBits, scratch] = locals;
-  const fnIdx = ensureFullDynamicRegExpCompiler(ctx, { regexpStruct, flattenIdx, throwSyntax });
+  const fnIdx = ensureFullDynamicRegExpCompiler(ctx, regexpStruct, flattenIdx, throwSyntax);
   return [
     { op: "local.get", index: pattern },
     { op: "local.get", index: flagBits },
@@ -204,14 +156,14 @@ export function fullDynamicRegExpAttempt(
 }
 
 /**
- * Instrs that AND the simple compiler's "in subset" flag with "no `i`/`u`
- * flag" (standalone only; `[]` elsewhere). The simple compiler's per-unit
+ * Instrs that AND the simple compiler's "in subset" flag (on the stack) with
+ * "no `i`/`u` flag" in local `flagBitsLocal`. The simple compiler's per-unit
  * lowering is only right for flag-free code-unit matching: under `u` its `.`
  * consumes half a surrogate pair, and under `i` it ASCII-folds every unit, so
  * `/é/i` silently missed `É`. The full compiler models both (code-point
  * classes; exact ASCII folding, refusing the rest).
  */
-export function simpleSubsetFlagGate(ctx: CodegenContext, flagBitsLocal: number): Instr[] {
+export function simpleSubsetFlagGate(flagBitsLocal: number): Instr[] {
   return [
     { op: "local.get", index: flagBitsLocal },
     { op: "i32.const", value: RE_FLAG_I | RE_FLAG_U },

@@ -95,50 +95,57 @@ export const ERR_SYNTAX = 2;
 /** Largest `{n,m}` bound the emitter expands (matches compile.ts). */
 export const MAX_REPEAT = 1000;
 
-export type RxFnName =
-  | "grow"
-  | "node"
-  | "emit"
-  | "range"
-  | "peek"
-  | "peekAt"
-  | "scanGroups"
-  | "parseName"
-  | "nameIndex"
-  | "parseAlt"
-  | "parseTerm"
-  | "parseAtom"
-  | "parseGroup"
-  | "parseEscape"
-  | "escapeUnit"
-  | "legacyOctal"
-  | "hex"
-  | "readCp"
-  | "braceQuant"
-  | "parseClass"
-  | "classAtom"
-  | "foldRange"
-  | "shorthand"
-  | "property"
-  | "propMask"
-  | "gcRanges"
-  | "sortMerge"
-  | "complementFrom"
-  | "classNode"
-  | "uChar"
-  | "emitNode"
-  | "emitList"
-  | "emitAlt"
-  | "emitStar"
-  | "emitOpt"
-  | "emitPlus"
-  | "emitRep"
-  | "emitChar"
-  | "emitClear"
-  | "canEmpty"
-  | "capVisit"
-  | "classOffset"
-  | "drain";
+/**
+ * Every helper function, in the order the linking module reserves their
+ * indices: the order is part of the emitted module, so it does not change.
+ */
+export const RX_FN_NAMES = [
+  "grow",
+  "node",
+  "emit",
+  "range",
+  "peek",
+  "peekAt",
+  "scanGroups",
+  "parseName",
+  "nameIndex",
+  "parseAlt",
+  "parseTerm",
+  "parseAtom",
+  "parseGroup",
+  "parseEscape",
+  "escapeUnit",
+  "legacyOctal",
+  "hex",
+  "readCp",
+  "braceQuant",
+  "parseClass",
+  "classAtom",
+  "foldRange",
+  "shorthand",
+  "property",
+  "propMask",
+  "gcRanges",
+  "sortMerge",
+  "complementFrom",
+  "classNode",
+  "uChar",
+  "emitNode",
+  "emitList",
+  "emitAlt",
+  "emitStar",
+  "emitOpt",
+  "emitPlus",
+  "emitRep",
+  "emitChar",
+  "emitClear",
+  "canEmpty",
+  "capVisit",
+  "classOffset",
+  "drain",
+] as const;
+
+export type RxFnName = (typeof RX_FN_NAMES)[number];
 
 /** A finished helper function, ready to register under its reserved index. */
 export interface RxFnDefinition {
@@ -167,7 +174,7 @@ export interface RxEnv {
   readonly define: (fn: RxFnName, definition: RxFnDefinition) => void;
 }
 
-export const stRef = (E: RxEnv): ValType => ({ kind: "ref", typeIdx: E.st });
+const stRef = (E: RxEnv): ValType => ({ kind: "ref", typeIdx: E.st });
 export const arrRef = (E: RxEnv): ValType => ({ kind: "ref", typeIdx: E.arr });
 
 export const RX_STATE_STRUCT_NAME = "__RxState";

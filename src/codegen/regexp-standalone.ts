@@ -1498,7 +1498,7 @@ export function ensureDynamicStandaloneRegExpCompiler(ctx: CodegenContext): numb
     },
     { op: "local.get", index: INVALID_FLAGS },
     { op: "i32.eqz" },
-    ...simpleSubsetFlagGate(ctx, FBITS), // #6677 — `i`/`u` patterns go to the full compiler
+    ...simpleSubsetFlagGate(FBITS), // #6677 — `i`/`u` patterns go to the full compiler
     { op: "local.set", index: SIMPLE },
     { op: "i32.const", value: 0 },
     { op: "local.set", index: PIPES },

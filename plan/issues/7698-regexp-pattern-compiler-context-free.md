@@ -1,9 +1,10 @@
 ---
 id: 7698
 title: "Run-time RegExp pattern compiler: context-free body builders (no behaviour change)"
-status: in-progress
+status: done
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
+completed: 2026-12-03
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -107,27 +108,29 @@ strings (SyntaxError and the unsupported-pattern error through the realm's error
 
 ## Result
 
-2026-12-03, base `origin/main` `67bd1bc0`. Commits: `ae697904` (flag move), `5aa1d682` (extraction).
+2026-12-03, base `origin/main` `67bd1bc0`. Commits: `ae697904` (flag move), `5aa1d682` (extraction), then the
+review-round fixes on top of the lane head `926c7cda`.
 
 ### What moved
 
 | From | To | Lines before → after |
 | --- | --- | ---: |
-| `src/codegen/regex-runtime/dsl.ts` | `src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts` | 193 → 193 |
+| `src/codegen/regex-runtime/dsl.ts` | `src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts` | 193 → 190 |
 | `src/codegen/regex-runtime/core.ts` | `…/regexp-pattern-compiler/core.ts` | 425 → 425 |
 | `src/codegen/regex-runtime/parse.ts` | `…/regexp-pattern-compiler/parse.ts` | 755 → 755 |
 | `src/codegen/regex-runtime/emit.ts` | `…/regexp-pattern-compiler/emit.ts` | 498 → 497 |
 | `src/codegen/regex-runtime/unicode.ts` | `…/regexp-pattern-compiler/unicode.ts` (helper definitions only) | 273 → 247 |
-| `src/codegen/regex-runtime/env.ts` | `…/regexp-pattern-compiler/env.ts` (no `ctx`) | 270 → 260 |
-| `defineDriver` in `src/codegen/regex-runtime/compiler.ts` | `…/regexp-pattern-compiler/driver.ts` (`buildRegExpPatternCompilerDriver`) | new, 186 |
+| `src/codegen/regex-runtime/env.ts` | `…/regexp-pattern-compiler/env.ts` (no `ctx`; owns `RX_FN_NAMES`) | 270 → 267 |
+| `defineDriver` in `src/codegen/regex-runtime/compiler.ts` | `…/regexp-pattern-compiler/driver.ts` (`buildRegExpPatternCompilerDriverBody`) | new, 187 |
 | `generalCategorySpans`, `noteRegexPropertySource`, `regexPropertyTableLinked` (unicode.ts) | `src/codegen/regex-runtime/property-table.ts` (`regexPropertySpans`) | new, 43 |
-| — | `src/codegen/regex-runtime/compiler.ts` (adapter: `HELPERS`, `makeRxEnv`, `ensureRxStateType`, `ensureFullDynamicRegExpCompiler`, `fullDynamicRegExpAttempt`, `simpleSubsetFlagGate`) | 334 → 222 |
+| — | `src/codegen/regex-runtime/compiler.ts` (adapter: `makeRxEnv`, `ensureRxStateType`, `ensureFullDynamicRegExpCompiler`, `fullDynamicRegExpAttempt`, `simpleSubsetFlagGate`) | 334 → 174 |
 | `RE_FLAG_*` in `src/regexp-compiler/bytecode.ts` | `src/runtime/contracts/regexp-bytecode.ts` | 8 constants |
 
 (`wc -l` on the base archive and on the branch.) Moves use `git mv`; every importer is repointed, no re-export.
 `linear-search.ts` stays and now imports the DSL from its new place. `scripts/compiler-boundaries.json` records
-the six `moves`; the seven runtime files are `clean` in `native-runtime` (layer entries and evidence, `minModules`
-103 → 110 and 4 → 11); `property-table.ts` is classified like `compiler.ts`.
+the six `moves`; the seven runtime files are `clean` in `native-runtime` (layer entries, `minModules` 103 → 110,
+plus their own appended `activationHistory` entry, R0's entry unchanged), their file records sit after R0's
+regexp records; `property-table.ts` is classified like `compiler.ts`.
 
 ### Deviations from the plan (agreed with the lane lead during the work)
 
@@ -146,7 +149,13 @@ the six `moves`; the seven runtime files are `clean` in `native-runtime` (layer 
    `StructTypeDef` (name `RX_STATE_STRUCT_NAME` = `__RxState`), like `buildRegExpFrameType`, instead of a bare field
    list; the adapter registers it with `registerStructType`.
 4. The sink is `define(fn, { name, params, results, locals, body })`; the builder keeps the `__rx_<fn>` name.
-   `HELPERS` (the minting order) stays in the adapter: it is the order the legacy module reserves indices in.
+   The helper list exists once: `RX_FN_NAMES` (env.ts, `as const`, in the former adapter `HELPERS` order, which
+   fixes the reserved function indices) with `RxFnName` derived from it; the adapter mints in that order.
+5. Review round: the driver returns R0's `RegExpVmBody` and takes `Readonly<RegExpPatternCompilerDriverOperands>`;
+   the adapter's `FullCompilerOptions` layer is gone; `simpleSubsetFlagGate` lost its dead `ctx` parameter; the
+   unused `remS` (and the then-unused `i32.div_s`/`i32.rem_s` members of the DSL's `BinOp`) are deleted; `maxUnit`
+   and `stRef` are module-private. These change no instruction, registration order or name: the A/B and the
+   Prepared bytes below were re-run on the final tree, the corpus runs date from `5aa1d682`.
 
 ### Byte identity
 
@@ -159,14 +168,24 @@ the six `moves`; the seven runtime files are `clean` in `native-runtime` (layer 
 | Prepared path | `npm run -s check:prepared-bytes` on both trees | 804 rows each (750 bytes, 53 refused, 1 threw), outputs identical |
 
 Base tree: `git archive 67bd1bc0` under `.tmp/base`; test262 at submodule commit `b363f29d` (shallow fetch).
+The two corpus runs were made on `5aa1d682`; the A/B rows and Prepared bytes were re-run on the final tree with the
+same counts.
 
 ### Tests and gates
 
-- `tests/issue-6677-runtime-regexp-full-grammar.test.ts` + `tests/issue-4065.test.ts` (`--maxWorkers=1`): 37/37
-  pass on head and on base.
+- `tests/issue-6677-runtime-regexp-full-grammar.test.ts` 2/2 and `tests/issue-4065.test.ts` 35/35
+  (`--maxWorkers=1`), on the final tree; the same 37 pass on the base tree.
 - `tests/issue-2591-vflag-q-string-disjunction.test.ts` (61), `tests/issue-3549.test.ts` (6),
   `tests/issue-6978-host-accelerators.test.ts` (9): pass (changed-root hook, both commits).
 - Gates, chained, all OK on the final tree: `check-loc-budget` (merge-base and `LOC_GATE_BASE=67bd1bc0`),
   `check-func-budget` (both bases), `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`
   (no baseline change), `check-compiler-boundaries --mode inventory` (`inventoryValid: true`, `errors: []`),
   `typecheck`, `check:ir-layering`. No budget grant.
+
+### Merge with #7722
+
+#7722 (head `418b7646`) moves `RE_FLAG_G` / `RE_FLAG_Y` into the same spot of
+`src/runtime/contracts/regexp-bytecode.ts` with a re-export from `src/regexp-compiler/bytecode.ts`, touches the
+import line above the one this PR rewrote in `src/codegen/regexp-standalone.ts`, and appends to the same two lists
+in `scripts/compiler-boundaries.json`. Whichever lands second resolves by keeping one block of eight flags and no
+re-export.

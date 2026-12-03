@@ -1927,16 +1927,9 @@
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
-        "src/runtime/wasmgc/values/regexp-search-body.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts"
+        "src/runtime/wasmgc/values/regexp-search-body.ts"
       ],
-      "minModules": 11
+      "minModules": 4
     },
     {
       "layer": "regexp-compiler",
@@ -1951,6 +1944,19 @@
         "src/regexp-compiler/static-pair.ts"
       ],
       "minModules": 8
+    },
+    {
+      "layer": "native-runtime",
+      "entries": [
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts"
+      ],
+      "minModules": 7
     }
   ],
   "nonModules": [
@@ -16382,41 +16388,6 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
-      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
-      "state": "clean",
-      "layer": "native-runtime"
-    },
-    {
       "path": "src/codegen/regexp-accessor-get-arm.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18235,6 +18206,41 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-search-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
       "state": "clean",
       "layer": "native-runtime"
     }

@@ -69,7 +69,7 @@ import {
 } from "./dsl.js";
 
 /** Largest code point / code unit, by mode. */
-export const maxUnit = (E: RxEnv): X => sel(I32, sg(E, F_UMODE), c(0x10ffff), c(0xffff));
+const maxUnit = (E: RxEnv): X => sel(I32, sg(E, F_UMODE), c(0x10ffff), c(0xffff));
 
 /**
  * Code points whose case mapping the runtime compiler does NOT model. Under

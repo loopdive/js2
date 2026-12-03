@@ -10,7 +10,8 @@
  * every `ERR_UNSUPPORTED` bail), which the caller turns into its own refusal.
  */
 import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
-import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, TypeHandle } from "../../../../wasm/model/instructions.js";
+import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import {
   Locals,
   add,
@@ -75,10 +76,10 @@ export interface RegExpPatternCompilerDriverOperands {
   afterCreate: Instr[];
 }
 
-export function buildRegExpPatternCompilerDriver(
+export function buildRegExpPatternCompilerDriverBody(
   E: RxEnv,
-  operands: RegExpPatternCompilerDriverOperands,
-): { locals: LocalDef[]; body: Instr[] } {
+  operands: Readonly<RegExpPatternCompilerDriverOperands>,
+): RegExpVmBody {
   const PATTERN = 0;
   const FBITS = 1;
   const L = new Locals(2);
