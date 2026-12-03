@@ -2,102 +2,19 @@
 /**
  * The realm's RegExpBuiltinExec match core, which serves `test` (`__realm_regexp_match`), (#7715) `exec`
  * (`__realm_regexp_exec`, whose Array `realm-regexp-result.ts` builds) and (#7700) `replace`
- * (`realm-regexp-replace.ts`), despite the module's name; and the RegExp pieces those bodies and the legacy codegen
- * share: a flag test ({@link regExpFlagSet}) and AdvanceStringIndex ({@link advanceStringIndexInstrs}).
+ * (`realm-regexp-replace.ts`), despite the module's name.
  */
 import { RE_FLAG_G, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
-import {
-  RE_FIELD_CLASS_TABLE,
-  RE_FIELD_FLAGS,
-  RE_FIELD_NGROUPS,
-  RE_FIELD_NSCRATCH,
-  RE_FIELD_PROG,
-} from "./regexp-carrier-layouts.js";
+import { RE_FIELD_CLASS_TABLE, RE_FIELD_NGROUPS, RE_FIELD_NSCRATCH, RE_FIELD_PROG } from "./regexp-carrier-layouts.js";
 import { i32Const as int, localGet as get, localSet as set } from "./emit-idioms.js";
+import { regExpFlagSet } from "./regexp-shared-instrs.js";
 
 const i32 = { kind: "i32" } as const;
 const f64 = { kind: "f64" } as const;
 
 function field(local: number, typeIdx: TypeHandle, fieldIdx: number): Instr[] {
   return [get(local), { op: "struct.get", typeIdx, fieldIdx }];
-}
-
-/** `[] → [i32]`: whether the matcher in the local `regexp` has a flag of `mask`. */
-export function regExpFlagSet(regexp: number, carrier: TypeHandle, mask: number): Instr[] {
-  return [...field(regexp, carrier, RE_FIELD_FLAGS), int(mask), { op: "i32.and" }, int(0), { op: "i32.ne" }];
-}
-
-/**
- * `[] → [i32]` — §22.2.7.3 **AdvanceStringIndex**(S, index, unicode).
- *
- * `index + 1`, except that in unicode mode a lead surrogate followed by a trail
- * surrogate advances by 2 so the loop never splits an astral code point. The
- * code units are read straight out of the flattened subject's backing array
- * (`data[off + i]`), the same reader the matcher itself uses.
- */
-export function advanceStringIndexInstrs(
-  layout: { readonly nativeStr: TypeHandle; readonly dataTypeIdx: TypeHandle },
-  flatLocal: number,
-  idxLocal: number,
-  unicodeLocal: number,
-): Instr[] {
-  const next1: Instr[] = [{ op: "local.get", index: idxLocal }, { op: "i32.const", value: 1 }, { op: "i32.add" }];
-  const unit = (offset: number): Instr[] => [
-    { op: "local.get", index: flatLocal },
-    { op: "struct.get", typeIdx: layout.nativeStr, fieldIdx: 2 },
-    { op: "local.get", index: flatLocal },
-    { op: "struct.get", typeIdx: layout.nativeStr, fieldIdx: 1 },
-    { op: "local.get", index: idxLocal },
-    { op: "i32.add" },
-    { op: "i32.const", value: offset },
-    { op: "i32.add" },
-    { op: "array.get_u", typeIdx: layout.dataTypeIdx },
-  ];
-  const isSurrogate = (offset: number, lo: number): Instr[] => [
-    ...unit(offset),
-    { op: "i32.const", value: 0xfc00 },
-    { op: "i32.and" },
-    { op: "i32.const", value: lo },
-    { op: "i32.eq" },
-  ];
-  return [
-    { op: "local.get", index: unicodeLocal },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: [
-        // index + 1 >= len ⇒ there is no trail unit to pair with.
-        ...next1,
-        { op: "local.get", index: flatLocal },
-        { op: "struct.get", typeIdx: layout.nativeStr, fieldIdx: 0 },
-        { op: "i32.ge_s" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: i32 },
-          then: next1,
-          else: [
-            ...isSurrogate(0, 0xd800),
-            {
-              op: "if",
-              blockType: { kind: "val", type: i32 },
-              then: [
-                ...isSurrogate(1, 0xdc00),
-                {
-                  op: "if",
-                  blockType: { kind: "val", type: i32 },
-                  then: [{ op: "local.get", index: idxLocal }, { op: "i32.const", value: 2 }, { op: "i32.add" }],
-                  else: next1,
-                },
-              ],
-              else: next1,
-            },
-          ],
-        },
-      ],
-      else: next1,
-    },
-  ];
 }
 
 /** The VM capture array includes two slots per group and the progress-guard scratch slots. */

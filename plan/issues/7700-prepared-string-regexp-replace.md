@@ -184,6 +184,21 @@ a fail. The ordinary pipeline's typed literal replace (`__str_replace`) is untou
 | 11. | Doc comment of `reserveNativeRealmRegExpMatch` covers replace and the global query; G and fullUnicode are i32 locals set once. |
 | 13. `landsInCarrier` | It runs only inside `legalizeSourceDynamicValues`, which returns at once unless `nativeDynamicLane(policy)` (wasmgc standalone native-dynamic lane), so default and wasi never reach it. Standalone was checked directly: `.tmp` programs with `replace` (RegExp, string, typed and `any` arguments) and with `split` / `matchAll` / a function replacer / `[Symbol.replace]` give identical bytes on base and head on the standalone, web and wasi targets. |
 
+**Review round 2 (2026-12-03).** The reviewer found no correctness bug. Quality changes:
+
+- `blockLoop` has one copy, in `emit-idioms.ts`. `codegen/statements/shared.ts` re-exports it, and `counterLoopInstrs`
+  is built on it.
+- `regExpFlagSet`, `advanceStringIndexInstrs` and `regExpGlobalBody` live in the new
+  `src/runtime/wasmgc/values/regexp-shared-instrs.ts`. The codegen protocols import from there, and its bodies use the
+  emit idioms.
+- `REGEXP_GLOBAL_ANSWER` lists `notGlobal: 0` too. A note beside it says the shadow check covers own properties only,
+  and that a lane adding `setPrototypeOf` or `__proto__` must extend it.
+- The insert and grow bodies read the count through `ORDINARY_OBJECT_COUNT_FIELD`.
+- `realmMatch` is inlined.
+
+Re-measured against base `06e47f57`: `check:prepared-bytes` has all 804 rows identical, and `byte-diff-corpus --corpus
+sample` is IDENTICAL (2226 binaries, 0 differ). The standalone, web and wasi RegExp probes are byte-identical too.
+
 **Measured (2026-12-03, this branch).**
 
 - The issue's repro returns. The literal receiver (`"a b".replace(/ /g, "|")`) compiles and returns. Before this

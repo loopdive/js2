@@ -19,7 +19,8 @@ import {
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
-import { regExpGlobalBody, regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
+import { regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
+import { regExpGlobalBody } from "../../../runtime/wasmgc/values/regexp-shared-instrs.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
