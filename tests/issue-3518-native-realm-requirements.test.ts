@@ -117,6 +117,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.valueOf%",
       "%Date.prototype.setTime%",
       "%Math.pow%",
+      // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
+      "%BigInt%",
+      "%BigInt.prototype.toString%",
+      "%BigInt.prototype.valueOf%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);

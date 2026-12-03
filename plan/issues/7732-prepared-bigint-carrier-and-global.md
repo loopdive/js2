@@ -138,6 +138,62 @@ Each table gets a `bigint` row:
    the value dispatcher is a named abort. BigInt statics (`asIntN`, `asUintN`) are named aborts.
 4. `program-source-units.ts` `converts(call)`: an `any` argument may flow into `BigInt(…)`, as into `parseInt`.
 
+### Where the code changed the plan (2026-12-03, implementation)
+
+These are the places where the code showed a cleaner reuse than the plan, or showed a detail of the plan to be wrong:
+
+1. **`BigInt(x)` is the realm constructor's call. It has no parse-style plan.**
+   - The plan (D.2) had `BigInt(v)` lower beside `lowerRealmParseCall`, as a new source plan. The code already
+     has a route for a realm constructor called through its value: the Error constructors (`TypeError(m)`) and
+     Date / Array use it.
+   - `BigInt` joins `REALM_CONSTRUCTORS` as the one-member family `bigint`. `identifier-read.ts` then reads it as
+     the realm's `%BigInt%`, and `lowerPreparedValueCallee` calls it.
+   - The legalization's `realmConstruction` gets one more `case`: `dynamicBigIntConstruction` in the new
+     `src/ir/program/dynamic-bigint.ts`, a sibling of `dynamic-date.ts`. It covers the call, `new BigInt` (the
+     TypeError) and a call through the value alike.
+   - The flow rule is one family name in `realmBuiltinOperand`.
+   - Neither `from-ast.ts` nor the resolver nor `prepare-number-conversion.ts` changes.
+2. **The contracts are named `js.object.bigint-from-string`, `js.object.bigint-from-number` and
+   `js.object.bigint-to-string`.** Every realm-served contract lives in the one `js.object.*` table
+   (`js.object.parse-int` included). The format takes an f64 radix, so a radix known only at run time needs no
+   conversion in the IR.
+   - The number path is one row, `bigint-from-number`. The IR has no i64 value to box.
+3. **`TO_NUMBER_ARM` for bigint is `"abort"`, not `"type-error"`.**
+   - `dyn.to_number` also serves the ToNumeric sites: unary `-`, `*`, the relational operators, and `==`
+     against a number. At those sites a BigInt computes, so a TypeError there would be a wrong answer.
+   - The run-time abort names the reason (`BIGINT_ABORT.toNumber`). That is also what acceptance asks for `+b`.
+4. **`bigint` is not added to `WRAPPER_OF_PRIMITIVE`.**
+   - That table is typed by `NativeWrapperConstructor`, and it makes wrapper objects (`Object(v)`,
+     `create-wrapper`). A BigInt has no wrapper object on this path.
+   - Instead, a one-row `FAMILY_PROTOTYPE_OF_PRIMITIVE` (`bigint: %BigInt.prototype%`) feeds `heldPrototype`.
+   - `Object(1n)` is a named abort in `dynamicObjectConstruction`.
+   - The `toString` / `valueOf` rung is one more entry in `conversionMethods`.
+5. **`%BigInt%`, `%BigInt.prototype%` and its native `toString` / `valueOf` are appended to
+   `NATIVE_VALUE_INTRINSICS`.** No existing selector moves.
+   - `toLocaleString` and the statics `asIntN` / `asUintN` are `unavailable` rows. A read of a static refuses by
+     name at its site (`identityOnlyKeyRefusal`). A call of `toLocaleString` reaches the dispatcher's built-in
+     arm.
+   - `@@toStringTag` is a symbol key the catalog cannot express, so it is not modelled.
+6. **SyntaxError.**
+   - The legalization raises it with `js.object.create-error` (selector SyntaxError).
+   - The BigInt family lists `%SyntaxError%` under `throws`, the mechanism Array uses for RangeError. The
+     constructor is held exactly where the Error family is.
+   - RangeError and TypeError are the existing `create-range-error` / `create-type-error` contracts.
+7. **Backend arms.**
+   - `js.value.is_bigint` is a dynamic-value row (`__js_is_bigint`).
+   - `__js_strict_eq`'s BigInt arm and ToBoolean's BigInt arms are selected only when the realm holds
+     `%BigInt%`. ToBoolean's wide arm is a new optional `wideBigIntTypeIdx` on `buildToBooleanBody`; legacy does
+     not set it.
+   - The realm's carrier pack is handed to the dynamic-value fill, as the closure root already is.
+   - Loose equality of two BigInts is strict equality: one more `choose` in `looseEquality`.
+8. **Own helpers in `native-source-objects.ts`.**
+   - A row can declare its own helper functions (`own`). The two formatters `bigint-to-string` dispatches to use
+     this.
+   - Date.UTC's ad hoc `daysFromCivil` parameter moved onto the same mechanism, with the same reservation key and
+     position.
+9. **The #7697 absent-name exception is removed whole**: `UNPROVIDED_GLOBAL` and the `converts` arm for a call of
+   an absent name. The code is back to its pre-#7697 form.
+
 ### Not in scope
 
 - BigInt literals `1n` in source: they keep their refusal, unchanged.
