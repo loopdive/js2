@@ -169,6 +169,18 @@ describe("#7561 — wrapper objects and their prototypes agree with node", () =>
 });
 
 it("reads a constant String wrapper index", () => agrees('var s = new String("ab"); var out = s["0"];'), SLOW);
+it(
+  "reports a String wrapper index as an enumerable own data property",
+  () =>
+    agrees(`var s = new String("ab");
+var key = String(0);
+var d = Object.getOwnPropertyDescriptor(s, key);
+var child = Object.create(s);
+var out = d.value + "|" + d.writable + "|" + d.enumerable + "|" + d.configurable + "|" +
+  s.hasOwnProperty(key) + "|" + s.propertyIsEnumerable(key) + "|" +
+  child.hasOwnProperty(key) + "|" + typeof Object.getOwnPropertyDescriptor(s, "2");`),
+  SLOW,
+);
 
 describe("#7561 — what the slice leaves out refuses by name or aborts", () => {
   it.each([
@@ -190,12 +202,10 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
 
-  // String wrapper mutation and own-property reflection still need their exotic operations.
+  // String wrapper mutation and bulk enumeration still need their exotic operations.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\n`;
   it.each([
     ["a constant index delete", 'var s = new String("ab"); return delete s["0"];'],
-    ["an index own-property query", 'var s = new String("ab"); return s.hasOwnProperty("0");'],
-    ["a computed index descriptor", 'var s = new String("ab"); return Object.getOwnPropertyDescriptor(s, "0" + "");'],
     ["an index definition", 'Object.defineProperty(new String("ab"), "0", {value: "x"});'],
     ["a String wrapper as a properties map", 'Object.defineProperties({}, new String("ab"));'],
   ])(

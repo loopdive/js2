@@ -17,6 +17,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly mapTypeIdx: number;
   readonly findOrdinary: FuncHandle;
   readonly findOwn: FuncHandle;
+  readonly stringVirtualOwn?: FuncHandle;
   readonly sameValue: FuncHandle;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
   readonly defineData: FuncHandle;
@@ -83,14 +84,17 @@ export function abortIfUnmodelled(
 }
 /**
  * The own entry of `key` in the ordinary object (a function's bag, or an object) the externref `storage` leaves.
- * (#7609) Where the realm holds an identity-only object this is the kernel's own find, so a miss in one aborts.
+ * The kernel handles virtual String properties and unknown misses on identity-only objects.
  */
 export function findInStorage(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "findOwn" | "findOrdinary">,
+  d: Pick<
+    BuiltinFunctionPropertyOperands,
+    "objects" | "objectTypeIdx" | "findOwn" | "findOrdinary" | "stringVirtualOwn"
+  >,
   storage: readonly Instr[],
   key: Instr,
 ): Instr[] {
-  return holdsIdentityOnlyObject(d)
+  return holdsIdentityOnlyObject(d) || d.stringVirtualOwn !== undefined
     ? [...storage, key, call(d.findOwn)]
     : [
         ...storage,
@@ -126,20 +130,22 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
 
 /**
  * The own entry of `key` in the object's storage (a function's bag), or null. On an identity-only bag a miss is
- * unknown and aborts unless the full constructor catalog proves it. A stored entry always wins.
+ * unknown and aborts unless the full constructor catalog proves it. A stored entry precedes any virtual String entry.
  */
 export function buildBuiltinFunctionFindOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
-  if (!holdsIdentityOnly(d)) return { locals: [], body: [...bag(d), get(1), call(d.findOrdinary)] };
+  const findStored = [...bag(d), get(1), call(d.findOrdinary)];
+  const guarded = holdsIdentityOnly(d);
+  if (!guarded && d.stringVirtualOwn === undefined) return { locals: [], body: findStored };
+  const onMiss: Instr[] = guarded ? abortUnknownOwnMiss(d, bag(d)) : [];
   const entry = 2;
+  if (d.stringVirtualOwn !== undefined) onMiss.push(...bag(d), get(1), call(d.stringVirtualOwn), set(entry));
   return {
     locals: [{ name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } }],
     body: [
-      ...bag(d),
-      get(1),
-      call(d.findOrdinary),
+      ...findStored,
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
-      { op: "if", blockType: empty, then: abortUnknownOwnMiss(d, bag(d)) },
+      { op: "if", blockType: empty, then: onMiss },
       get(entry),
     ],
   };

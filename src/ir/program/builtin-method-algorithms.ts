@@ -77,9 +77,8 @@ const TO_OBJECT = "Cannot convert undefined or null to object";
 
 /**
  * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
- * for `propertyIsEnumerable`). An ordinary object's or a function's own properties are the kernel's; a number's or a
- * Boolean's wrapper owns none; a string's own `length` and indices need the String exotic the realm lacks: the run-time
- * abort.
+ * for `propertyIsEnumerable`). A primitive string has enumerable indices and a non-enumerable length.
+ * Objects, including String wrappers, use the kernel's own descriptor lookup.
  */
 export function ownProperty(
   b: ObjectStaticBuilders,
@@ -102,10 +101,31 @@ export function ownProperty(
       }
       case "type-error":
         return receiverTypeError(b, call, TO_OBJECT, r);
-      default:
-        return kind === "number" || kind === "boolean"
-          ? boxed(b, instr, constant(false), r)
-          : b.abort(instr, `Object.prototype.${method} on a string: needs its own length and index properties`, r);
+      default: {
+        if (kind !== "string") return boxed(b, instr, constant(false), r);
+        const index = (s: IrValueId) =>
+          boxed(
+            b,
+            instr,
+            (t) => {
+              const [value, missing] = [b.fresh(), b.fresh()];
+              return [
+                realmCall("js.object.string-primitive-index", [receiver, key], value),
+                ...b.anyKind(instr, ["undefined"], value, missing),
+                { kind: "unary", op: "i32.eqz", rand: missing, result: t, resultType: BOOLEAN },
+              ];
+            },
+            s,
+          );
+        if (enumerable) return index(r);
+        const [lengthText, length, isLength] = [b.fresh(), b.fresh(), b.fresh()];
+        return [
+          b.text("length", lengthText),
+          carried(lengthText, length),
+          b.intrinsic(instr, "js.value.strict_eq", [key, length], isLength),
+          b.branch(isLength, (s) => boxed(b, instr, constant(true), s), index, r, CARRIER),
+        ];
+      }
     }
   };
   return [
