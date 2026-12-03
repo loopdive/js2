@@ -47,6 +47,7 @@ import {
   buildStringVirtualOwnDescriptorDefinition,
 } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringKeyOrderDefinition } from "../../../runtime/wasmgc/values/string-own-keys-body.js";
+import { buildStringIndexKeyDefinition } from "../../../runtime/wasmgc/values/string-index-key-body.js";
 import {
   buildBuiltinFunctionLookup,
   buildBuiltinFunctionGet,
@@ -89,6 +90,7 @@ import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers
 
 export { declareNativeBuiltinFunctionRequests as declareNativeBuiltinFunctionResources };
 export interface NativeBuiltinFunctionDependencies {
+  readonly needsIndexKey?: boolean;
   readonly requests: NativeBuiltinFunctionRequests;
   readonly closures: NativeClosureReservations;
   readonly closurePlan: NativeClosureDeclarationPlan;
@@ -157,6 +159,7 @@ export interface NativeBuiltinFunctionReservations {
   readonly entries: readonly Entry[];
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
   readonly stringVirtualOwn?: FunctionReservation;
+  readonly indexKey?: FunctionReservation;
   readonly globals: {
     readonly realm: GlobalReservation;
     readonly objectPrototype: GlobalReservation;
@@ -195,9 +198,12 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   const required = ["requests", "closures", "closurePlan", "descriptors", "descriptorDependencies", "exception"];
   if (
     required.some((key) => !Object.hasOwn(d, key)) ||
-    Object.keys(d).some((key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date"].includes(key))
+    Object.keys(d).some(
+      (key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "needsIndexKey"].includes(key),
+    )
   )
     fail("unexpected dependency input");
+  if (Object.hasOwn(d, "needsIndexKey") && typeof d.needsIndexKey !== "boolean") fail("invalid index formatter demand");
   if (d.exception.kind !== "tag" && d.exception.kind !== "tag-import") fail("exception is not a tag");
   requireNativeBuiltinFunctionRequests(tx, d.requests);
   const input = nativeBuiltinFunctionRequestDependencies(tx, d.requests),
@@ -278,13 +284,18 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
-function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
+function resourceKeys(
+  requests: NativeBuiltinFunctionRequests,
+  holdsString: boolean,
+  needsIndexKey: boolean,
+): readonly string[] {
   const key = requests.requirements.key;
   return [
     key + ":realm-type",
     ...["realm", "object-prototype", "state", "realm-ready"].map((role) => key + ":global:" + role),
     ...functionRoles.map((role) => key + ":function:" + role),
     ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
+    ...(needsIndexKey ? [key + ":function:indexKey"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
@@ -300,7 +311,8 @@ export function reserveNativeBuiltinFunctionResources(
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;
-  const keys = Object.freeze(resourceKeys(d.requests, holdsString));
+  const needsIndexKey = d.needsIndexKey === true;
+  const keys = Object.freeze(resourceKeys(d.requests, holdsString, needsIndexKey));
   tx.assertReservationKeysAvailable(keys);
   const key = d.requests.requirements.key,
     realmType = tx.reserveType(key + ":realm-type", createBuiltinFunctionRealmType(key + ":realm"));
@@ -398,6 +410,9 @@ export function reserveNativeBuiltinFunctionResources(
         results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }],
       })
     : undefined;
+  const indexKey = needsIndexKey
+    ? tx.reserveFunction(key + ":function:indexKey", key + ":indexKey", { params: [i32], results: [ext] })
+    : undefined;
   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
   const objects = Object.freeze(
     (d.requests.requirements.objects ?? []).map(({ id }) =>
@@ -409,6 +424,7 @@ export function reserveNativeBuiltinFunctionResources(
     entries: Object.freeze(entries),
     functions,
     ...(stringVirtualOwn && { stringVirtualOwn }),
+    ...(indexKey && { indexKey }),
     globals,
     objects,
     ...(d.errorCreate ? { errorCreate: d.errorCreate } : {}),
@@ -424,6 +440,7 @@ export function reserveNativeBuiltinFunctionResources(
     functions: Object.freeze([
       ...Object.values(functions),
       ...(stringVirtualOwn ? [stringVirtualOwn] : []),
+      ...(indexKey ? [indexKey] : []),
       ...entries.flatMap((row) => [row.algorithm, row.lifted, row.getter]),
       ...(d.errorCreate ? [d.errorCreate] : []),
     ]),
@@ -695,6 +712,11 @@ export function fillNativeBuiltinFunctionResources(
     flattenIdx: lookup.flatten.flatten.handle,
   };
   fill("arrayIndex", buildStringExoticIndexDefinition(stringLayout));
+  if (pack.indexKey)
+    tx.fillFunction(
+      pack.indexKey,
+      buildStringIndexKeyDefinition(stringLayout.nativeStrTypeIdx, stringLayout.nativeStrDataTypeIdx),
+    );
   if (pack.stringVirtualOwn) {
     tx.fillFunction(
       pack.stringVirtualOwn,
@@ -715,7 +737,15 @@ export function fillNativeBuiltinFunctionResources(
       arrayIndex: pack.functions.arrayIndex.handle,
     }),
   );
-  fill("ownKeys", buildBuiltinFunctionOwnKeys(d));
+  const stringKeys =
+    pack.stringVirtualOwn && pack.indexKey
+      ? {
+          wrapperTypeIdx: tx.physicalIndex(owner.dependencies.wrappers!.layouts.types.String),
+          anyStrTypeIdx: stringLayout.anyStrTypeIdx,
+          indexKey: pack.indexKey.handle,
+        }
+      : undefined;
+  fill("ownKeys", buildBuiltinFunctionOwnKeys(d, stringKeys));
   fill("lookup", buildBuiltinFunctionLookup(d));
   fill("get", buildBuiltinFunctionGet(d));
   fill("has", buildBuiltinFunctionHas(d));

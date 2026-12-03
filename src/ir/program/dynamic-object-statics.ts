@@ -226,7 +226,9 @@ function objectStatic(
     case "getOwnPropertyNames":
       return byKind(
         first,
-        unlessUnheld(first, undefined, (r) => [realmCall("js.object.own-names", [first], r)]),
+        unlessUnheldOwnKey(b, instr, b.program, first, undefined, (r) => [
+          realmCall("js.object.own-names", [first], r),
+        ]),
         (kind, r) => {
           if (nullish(kind)) return throwing("Cannot convert undefined or null to object", r);
           if (kind === "string") return b.abort(instr, ownPropertiesOfString, r);

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it(
   "allows computed access on ordinary objects when the realm holds String.prototype",
@@ -23,12 +23,15 @@ var out = " x ".trim() + ":" + change(object, "field") + ":" + object.field;
 );
 
 it(
-  "retains the guard on virtual String wrapper indices",
+  "writes and deletes only configurable stored String indices",
   () =>
-    abortsAtRunTime(
-      `function remove(object, key) { delete object[key]; } remove(new String("abc"), "0");`,
+    agreesWithNode(
+      `function change(object, key) { object[key] = "x"; return delete object[key]; }
+var s = new String("abc");
+s[0] = "x";
+var out = s[0] + "|" + delete s[0] + "|" + change(s, "1") + "|" + s[1] + "|" + change(s, "5") + "|" + typeof s[5];`,
+      true,
       runnerOptions(),
-      "member delete with a computed key of an object that may be a String object: needs its index properties",
     ),
   300_000,
 );
@@ -89,17 +92,19 @@ var out = text[0] + "|" + (read(text, 1) === "\\uD83D") + "|" + (text[2] === "\\
   300_000,
 );
 
-it.each([
-  ["write", "object[1] = 7;"],
-  ["delete", "delete object[1];"],
-])(
-  "retains the String wrapper guard for a constant index %s",
-  async (operation, statement) => {
-    await abortsAtRunTime(
-      `function access(object) { ${statement} } access(new String("abc"));`,
+it(
+  "throws TypeError for strict writes and deletes on virtual String indices",
+  () =>
+    agreesWithNode(
+      `function write(object, key) { "use strict"; object[key] = "x"; }
+function drop(object, key) { "use strict"; return delete object[key]; }
+var s = new String("abc");
+var out = "";
+try { write(s, "1"); } catch (e) { out += e instanceof TypeError; }
+try { drop(s, "1"); } catch (e) { out += "|" + (e instanceof TypeError); }
+out += "|" + s[1];`,
+      true,
       runnerOptions(),
-      `member ${operation} '1' of an object that may be a String object: needs its index properties`,
-    );
-  },
+    ),
   300_000,
 );

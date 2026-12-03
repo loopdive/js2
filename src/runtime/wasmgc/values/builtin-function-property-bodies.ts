@@ -11,6 +11,7 @@ import {
 } from "./builtin-function-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { PRIMITIVE_WRAPPER_DATA_FIELD } from "./primitive-wrapper-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly entryTypeIdx: number;
@@ -281,6 +282,10 @@ export function buildBuiltinFunctionOwnDescriptor(d: BuiltinFunctionPropertyOper
 /** On a miss, use the same presence check as {@link buildBuiltinFunctionFindOwn}. */
 export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   const unknownMiss = holdsIdentityOnly(d) ? abortUnknownOwnMiss(d, nonnull(2)) : [];
+  const deletableMiss: Instr[] =
+    d.stringVirtualOwn === undefined
+      ? [n(1)]
+      : [...nonnull(2), get(1), call(d.stringVirtualOwn), { op: "ref.is_null" }];
   return {
     locals: [
       { name: "bag", type: { kind: "ref_null", typeIdx: d.objectTypeIdx } },
@@ -294,7 +299,7 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
       call(d.findOrdinary),
       { op: "local.tee", index: 3 },
       { op: "ref.is_null" },
-      { op: "if", blockType: empty, then: [...unknownMiss, n(1), { op: "return" }] },
+      { op: "if", blockType: empty, then: [...unknownMiss, ...deletableMiss, { op: "return" }] },
       ...nonnull(2),
       { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
       n(flags.sealed),
@@ -415,11 +420,57 @@ export function buildBuiltinFunctionWriteOwnStrict(d: BuiltinFunctionPropertyOpe
   };
 }
 /**
- * Complete ordinary own-key order, including the full unsigned array-index domain and Symbols. (#7609) Where the realm
- * holds an identity-only object, an identity-only bag's keys are unknown: the run-time abort.
+ * String's virtual indices precede its stored keys. All other keys use the same ordinary order, including
+ * the full unsigned array-index domain and Symbols. An identity-only bag still has unknown keys.
  */
-export function buildBuiltinFunctionOwnKeys(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
+export function buildBuiltinFunctionOwnKeys(
+  d: BuiltinFunctionPropertyOperands,
+  stringKeys?: { readonly wrapperTypeIdx: number; readonly anyStrTypeIdx: number; readonly indexKey: FuncHandle },
+): BuiltinFunctionDefinition {
   const order = (left: number, right: number): Instr[] => [...nonnull(left), ...nonnull(right), call(d.keyBefore)];
+  const virtualPrefix: Instr[] =
+    stringKeys === undefined
+      ? []
+      : [
+          ...bag(d),
+          { op: "ref.test", typeIdx: stringKeys.wrapperTypeIdx },
+          {
+            op: "if",
+            blockType: empty,
+            then: [
+              ...bag(d),
+              { op: "ref.cast", typeIdx: stringKeys.wrapperTypeIdx },
+              { op: "struct.get", typeIdx: stringKeys.wrapperTypeIdx, fieldIdx: PRIMITIVE_WRAPPER_DATA_FIELD },
+              { op: "struct.get", typeIdx: stringKeys.anyStrTypeIdx, fieldIdx: 0 },
+              set(7),
+              {
+                op: "block",
+                blockType: empty,
+                body: [
+                  {
+                    op: "loop",
+                    blockType: empty,
+                    body: [
+                      get(5),
+                      get(7),
+                      { op: "i32.ge_u" },
+                      { op: "br_if", depth: 1 },
+                      get(6),
+                      get(5),
+                      call(stringKeys.indexKey),
+                      call(d.push),
+                      get(5),
+                      n(1),
+                      { op: "i32.add" },
+                      set(5),
+                      { op: "br", depth: 0 },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ];
   return {
     locals: [
       { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
@@ -428,6 +479,7 @@ export function buildBuiltinFunctionOwnKeys(d: BuiltinFunctionPropertyOperands):
       { name: "best", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "cursor", type: { kind: "i32" } },
       { name: "result", type: { kind: "externref" } },
+      ...(stringKeys ? [{ name: "stringLength", type: { kind: "i32" } } as const] : []),
     ],
     body: [
       ...abortIfUnmodelled(d, bag(d)),
@@ -436,6 +488,7 @@ export function buildBuiltinFunctionOwnKeys(d: BuiltinFunctionPropertyOperands):
       set(1),
       call(d.newVector),
       set(6),
+      ...virtualPrefix,
       {
         op: "block",
         blockType: empty,

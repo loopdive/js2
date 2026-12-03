@@ -170,6 +170,27 @@ describe("#7561 — wrapper objects and their prototypes agree with node", () =>
 
 it("reads a constant String wrapper index", () => agrees('var s = new String("ab"); var out = s["0"];'), SLOW);
 it(
+  "orders virtual String indices and stored own names with the same index formatter",
+  () =>
+    agrees(`var s = new String("a😀");
+String.prototype.inherited = 1;
+s[10] = "ten";
+s[5] = "five";
+s["01"] = "named";
+s.extra = true;
+var out = Object.getOwnPropertyNames(s).join("|") + "/" + Object.getOwnPropertyNames(new String("")).join("|");`),
+  SLOW,
+);
+it(
+  "enumerates a String wrapper's virtual indices without making length enumerable",
+  () =>
+    agrees(`var s = new String("ab");
+s[5] = "five";
+var out = "";
+for (var key in s) out += key + "|";`),
+  SLOW,
+);
+it(
   "reports a String wrapper index as an enumerable own data property",
   () =>
     agrees(`var s = new String("ab");
@@ -202,10 +223,9 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
 
-  // String wrapper mutation and bulk enumeration still need their exotic operations.
+  // Descriptor writes and descriptor maps still need their exotic operations.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\n`;
   it.each([
-    ["a constant index delete", 'var s = new String("ab"); return delete s["0"];'],
     ["an index definition", 'Object.defineProperty(new String("ab"), "0", {value: "x"});'],
     ["a String wrapper as a properties map", 'Object.defineProperties({}, new String("ab"));'],
   ])(
