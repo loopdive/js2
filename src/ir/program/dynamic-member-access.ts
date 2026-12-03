@@ -41,7 +41,7 @@ import {
   type RealmErrorBuilders,
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { carried } from "./dynamic-value-types.js";
+import { carried, F64 } from "./dynamic-value-types.js";
 import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
@@ -328,7 +328,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
           ? "Function.prototype's properties"
           : undefined;
-      if (MEMBER_ACCESS_ARM[kind] !== "primitive") return undefined;
+      if (MEMBER_ACCESS_ARM[kind] !== "primitive" || (kind === "string" && name === "length")) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
       return (
         stringOwnKey(kind, name) ??
@@ -354,6 +354,15 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       ),
     // (#7561) [[Get]] on the held prototype, with the primitive as receiver.
     primitive: (kind, r) => {
+      if (kind === "string" && name === "length") {
+        const text = b.fresh();
+        const length = b.fresh();
+        return [
+          b.intrinsic(instr, "js.value.as_string", [instr.recv], text),
+          { kind: "string.len", value: text, result: length, resultType: F64 },
+          b.intrinsic(instr, "js.number.box", [length], r),
+        ];
+      }
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return inherited(r);
       const base = b.fresh();
@@ -521,7 +530,7 @@ function ordinaryMemberDelete(
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
- * key is written to): a string key the receiver's chain lacks is the run-time abort, but for a canonical numeric
+ * key is written to): a string key the receiver's chain lacks needs a proof of absence, but for a canonical numeric
  * string (ToString(ToNumber(key)) is key), which no built-in member is named, and which a read answers as absent and
  * a write creates. A key the chain holds is answered exactly, and a primitive's string is never a member's name.
  */
@@ -558,9 +567,9 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         ? [realmCall("js.object.get", [recv, key, recv], s)]
         : putValue(b, write, key, `Cannot assign to read only property of ${receiver}`, s, throwTypeError);
     };
-    /** A string key: answered where the chain holds it, else where it is canonical numeric, else the abort. */
+    /** A string key with a known lookup, or a canonical numeric miss. */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
-      const found = b.fresh();
+      const known = b.fresh();
       const absent = (t: IrValueId) =>
         canonicalNumeric(
           b,
@@ -590,7 +599,10 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
           ),
         ];
       };
-      return [realmCall("js.object.has", [recv, key], found), b.branch(found, readOrWrite, absent, s, resultType)];
+      return [
+        realmCall("js.object.computed-known", [recv, key], known),
+        b.branch(known, readOrWrite, absent, s, resultType),
+      ];
     };
     const kinds = b.kindsOf(site.key);
     if (kinds.length === 1 && kinds[0] === "string") return named(site.key, r);

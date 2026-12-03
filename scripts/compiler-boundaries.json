@@ -17748,6 +17748,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
