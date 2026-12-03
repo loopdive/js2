@@ -509,10 +509,12 @@ function ordinaryMemberDelete(
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
- * key is written to). (#7692) Where the receiver's chain lacks a string key, the realm answers whether such a member
- * would answer the access in the realm's stead (`js.object.unheld`, by the access: `UNHELD_ACCESS`): then the access
- * is the run-time abort, else the key is absent (a read answers `undefined`, a write creates it, a delete answers
- * `true`). A key the chain holds is answered exactly, and a primitive's string is never a member's name.
+ * key is written to). (#7692) So the realm first answers whether such a member would answer the access of a string
+ * key before any property the receiver's chain holds (`js.object.unheld`, by the access: `UNHELD_ACCESS`): then the
+ * access is the run-time abort; this also where the chain holds the key further on (a property written to
+ * Object.prototype must not stand in for the Array.prototype method the realm left out). Else a key the chain holds
+ * is answered exactly and any other is absent (a read answers `undefined`, a write creates it, a delete answers
+ * `true`). A primitive's string is never a member's name.
  */
 function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?: boolean): Access {
   const { instr, recv } = site;
@@ -548,19 +550,13 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         ? [realmCall("js.object.get", [recv, key, recv], s)]
         : putValue(b, write, key, `Cannot assign to read only property of ${receiver}`, s, throwTypeError);
     };
-    /** A string key: answered where the chain holds it or names no member the realm left out, else the abort. */
+    /**
+     * A string key: the abort where a member the realm left out would answer it before any property the chain holds,
+     * else answered where the chain holds it, else absent.
+     */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
       const [found, unheld] = [b.fresh(), b.fresh()];
-      const absent = (t: IrValueId) => [
-        ...b.selectorCall("js.object.unheld", [recv, key], UNHELD_ACCESS[mode], unheld),
-        b.branch(
-          unheld,
-          (u) => abort(UNPINNED_KEY, u),
-          (u) => (deleting || write !== undefined ? access(key, u) : [unread(u)]),
-          t,
-          resultType,
-        ),
-      ];
+      const absent = (t: IrValueId) => (deleting || write !== undefined ? access(key, t) : [unread(t)]);
       const readOrWrite = (t: IrValueId) => {
         if (receiver !== "function") return access(key, t);
         const [text, argumentsKey, same] = [b.fresh(), b.fresh(), b.fresh()];
@@ -581,7 +577,14 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
           ),
         ];
       };
-      return [realmCall("js.object.has", [recv, key], found), b.branch(found, readOrWrite, absent, s, resultType)];
+      const held = (t: IrValueId) => [
+        realmCall("js.object.has", [recv, key], found),
+        b.branch(found, readOrWrite, absent, t, resultType),
+      ];
+      return [
+        ...b.selectorCall("js.object.unheld", [recv, key], UNHELD_ACCESS[mode], unheld),
+        b.branch(unheld, (t) => abort(UNPINNED_KEY, t), held, s, resultType),
+      ];
     };
     const kinds = b.kindsOf(site.key);
     if (kinds.length === 1 && kinds[0] === "string") return named(site.key, r);

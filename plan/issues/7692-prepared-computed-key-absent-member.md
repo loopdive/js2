@@ -149,6 +149,15 @@ objects' index keys, symbol keys, holding more built-in members.
 
 ## Result
 
+**Correction after release review (2026-12-03, PR #7744 dequeued):** the first version asked `js.object.has` first and
+`js.object.unheld` only on a chain miss. So a property further along the chain stood in for a left-out member nearer
+the receiver: `put(Object.prototype, "map")` through a run-time key, then `read([], "map")`, answered `77` where node
+answers Array.prototype's `map`. The walk is now positional and is asked first: at each chain step an own property of
+the key ends it with "answered exactly" (the kernel's `findOwn`), a listed left-out key ends it with the abort. Tests:
+the wrong-answer program (now the abort) and its sound sibling (a key no built-in on the chain names, inherited
+through an array, an object and a function).
+
+
 What was built (branch head after the review fixes; base `origin/main` `1eb1cc19`):
 
 - **Key data**, `src/ir/program/native-realm-requirements.ts`: `unheldKeysOf(description)` → `UnheldKeys` (the shared

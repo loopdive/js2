@@ -217,10 +217,10 @@ export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[numb
  */
 export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
 /**
- * (#7692) The access `js.object.unheld(object, key, selector)` asks for, of a key `object`'s chain lacks: whether a
- * member the realm left out answers it in the realm's stead. A read meets one anywhere on the chain; a write one of
- * `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a delete only
- * one of `object`'s own (OrdinaryDelete, §10.1.10.1).
+ * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
+ * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
+ * write one of `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a
+ * delete only one of `object`'s own (OrdinaryDelete, §10.1.10.1).
  */
 export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2 } as const;
 /**

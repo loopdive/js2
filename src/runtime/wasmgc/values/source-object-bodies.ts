@@ -298,14 +298,15 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
 
 /**
  * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
- * the access `selector` names (`UNHELD_ACCESS`) of `key`, which `object`'s chain lacks: one of V8's error keys on any
- * object, else one of a held object's keys on the chain walked with the kernel's [[GetPrototypeOf]] step. Every key of
- * the object counts at `object` itself and, for a read, past it; past it a write counts only those that stop it
- * creating `object`'s own property (each object's first `blocking`), and a delete none. A link the kernel cannot
- * follow aborts.
+ * the access `selector` names (`UNHELD_ACCESS`) of `key` on `object`, before any property the realm holds: one of V8's
+ * error keys on any object, else one of a held object's keys on the chain walked with the kernel's [[GetPrototypeOf]]
+ * step, met before an object that owns `key` (which answers the access exactly, so a property behind a left-out
+ * member never stands in for it). Every key of the object counts at `object` itself and, for a read, past it; past it
+ * a write counts only those that stop it creating `object`'s own property (each object's first `blocking`), and a
+ * delete none. A link the kernel cannot follow aborts.
  */
 export function buildSourceObjectUnheldDefinition(
-  d: BuiltinFunctionPrototypeOperands,
+  d: BuiltinFunctionPrototypeOperands & { readonly findOwn: FuncHandle },
   unheld: UnheldKeys<readonly Instr[], readonly Instr[]>,
 ): SourceObjectDefinition {
   const [selector, cursor, next, allKeys] = [2, 3, 4, 5];
@@ -342,6 +343,12 @@ export function buildSourceObjectUnheldDefinition(
         op: "loop",
         blockType: { kind: "empty" },
         body: [
+          { op: "local.get", index: cursor },
+          { op: "local.get", index: 1 },
+          { op: "call", funcIdx: d.findOwn },
+          { op: "ref.is_null" },
+          { op: "i32.eqz" },
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           ...unheld.objects.flatMap(({ object, keys, blocking }) =>
             ifSameValue(d.sameValue, cursor, object, [
               ...tests(keys.slice(0, blocking)),

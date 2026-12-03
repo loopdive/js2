@@ -53,6 +53,12 @@ var out = get("a") + "," + get("b") + "," + String(get("c")) + "," + d.hasOwnPro
   + "," + del("zz") + del("b") + String(get("b")) + d.hasOwnProperty("b");`,
     ],
     [
+      "a property behind a built-in object that holds no member of that name is inherited through it",
+      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
+put(Object.prototype, "zzz");
+var out = String(read([], "zzz")) + read({}, "zzz") + read(function () {}, "zzz");`,
+    ],
+    [
       "keys named like Object.prototype's members: written, then read back as own properties",
       `var d = {}; function put(k, v) { d[k] = v; } function get(k) { return d[k]; }
 put("toString", 1); put("hasOwnProperty", 2); put("constructor", 3); put("valueOf", 4);
@@ -124,6 +130,12 @@ describe("#7692 — a run-time key naming a member the realm left out aborts", (
     [
       "a Function.prototype method the program does not spell",
       `var f = function () {}; ${runTimeKey("k", "apply")} var out = typeof f[k];`,
+    ],
+    // The realm left out Array.prototype's `map`, which answers before Object.prototype's property of that name.
+    [
+      "a read past a left-out member to a property the chain holds further on",
+      `function put(o, k) { o[k] = 77; } function read(o, k) { return o[k]; }
+put(Object.prototype, "map"); var out = typeof read([], "map");`,
     ],
     ["a __proto__ read (an accessor)", `var d = {}; ${runTimeKey("k", "__proto__")} var out = typeof d[k];`],
     // On the built-in object itself the write would replace the left-out member, keeping its attributes, and the

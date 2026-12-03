@@ -491,7 +491,8 @@ const ROWS = {
       const { kernel, unheld } = dependencies;
       if (!unheld) fail("missing the realm's unheld keys");
       const key = literalKey(tx, dependencies);
-      return buildSourceObjectUnheldDefinition(nativeBuiltinFunctionOperands(tx, kernel), {
+      const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
+      return buildSourceObjectUnheldDefinition(operands, {
         anyReceiver: unheld.anyReceiver.map(key),
         objects: unheld.objects.map(({ object, keys, blocking }) => ({
           object: heldObject(tx, kernel, object),
