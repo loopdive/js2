@@ -16,9 +16,10 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
+import { number } from "./slot-instrs.js";
 
 type ArrayBuilders = RealmConstructionBuilders & {
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
@@ -59,13 +60,6 @@ function arrayOfValues(b: ChainBuilders, values: readonly IrValueId[], result: I
 
 /** The instructions that write the key of the value at `index`, and the key. */
 type KeyOf = (index: number) => readonly [IrInstr[], IrValueId];
-
-const number = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result,
-  resultType: F64,
-});
 
 /**
  * ArrayCreate(`length`), then each of `values` CreateDataPropertyOrThrow under its key (§13.2.4.1 step 5, §23.1.1.1

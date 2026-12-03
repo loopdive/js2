@@ -9,7 +9,6 @@ import ts from "typescript";
 import type { TypeOracle } from "../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
-import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
 import { checkerOracleOf } from "./module-bindings.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
@@ -107,18 +106,18 @@ export function classifyIdentifierRead<Binding>(
 }
 
 /**
- * (#7354 G1) The catalog id of the built-in function object `expr` reads, on the lane where closures are function
- * objects: a realm constructor (an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`) named by the
- * unchanged global (`builtin-global-binding.ts`). Its value is the realm's (`js.object.intrinsic`), so a read of a
- * shadowed or written name never reaches here.
+ * (#7354 G1) The catalog id of the built-in object `expr` reads, on the lane where closures are function objects: a
+ * realm constructor (an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`) or (#7709) a realm plain object
+ * the program holds (`Math`, `console`), named by the unchanged global (`builtin-global-binding.ts`). Its value is the
+ * realm's (`js.object.intrinsic`), so a read of a shadowed or written name never reaches here.
  */
 export function realmIntrinsicRead(
   expr: ts.Identifier,
   resolver:
-    | Pick<IrFromAstResolver, "createsFunctionObjects" | "isPristineBuiltinGlobal" | "holdsMathObject">
+    | Pick<IrFromAstResolver, "createsFunctionObjects" | "isPristineBuiltinGlobal" | "heldRealmObject">
     | undefined,
 ): string | undefined {
-  const id = expr.text === "Math" && resolver?.holdsMathObject?.() ? MATH_ID : realmConstructorId(expr.text)?.id;
+  const id = resolver?.heldRealmObject?.(expr.text) ?? realmConstructorId(expr.text)?.id;
   return id !== undefined &&
     resolver?.createsFunctionObjects?.() === true &&
     resolver.isPristineBuiltinGlobal?.(expr) === true

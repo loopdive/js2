@@ -34,6 +34,7 @@ import { unlessStringObject } from "./own-property-guards.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { countedLoop, number, type LoopConstants } from "./slot-instrs.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -67,17 +68,27 @@ export const closureCall = (
   result,
   resultType,
 });
-const number = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result,
-  resultType: F64,
-});
-
+/** The number of elements of the argument vector `vector`, into `result`. */
+export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
+  closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
 /** Element `index` of the argument vector `vector` (`undefined` past its end). */
 export function argumentOf(b: ObjectStaticBuilders, vector: IrValueId, index: number) {
   const [position, value] = [b.fresh(), b.fresh()];
   return { value, instrs: [number(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
+}
+
+/** {@link countedLoop} over the built-in caller's argument `vector` of `count` elements: `body` gets each element. */
+export function forEachArgument(
+  b: ObjectStaticBuilders,
+  vector: IrValueId,
+  count: IrValueId,
+  slot: number,
+  body: (argument: IrValueId, index: IrValueId, constants: LoopConstants) => IrInstr[],
+): IrInstr[] {
+  return countedLoop(b, count, slot, (index, constants) => {
+    const argument = b.fresh();
+    return [closureCall(IR_CLOSURE_ARGUMENT, [vector, index], argument), ...body(argument, index, constants)];
+  });
 }
 
 /** max(0, `value`) into `result` (NaN gives 0). */
