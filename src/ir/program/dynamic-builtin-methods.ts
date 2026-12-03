@@ -24,7 +24,7 @@ import {
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   IS_OBJECT,
@@ -41,9 +41,8 @@ import { numberToStringRadix, type RadixArgument } from "./number-to-string-radi
 export interface BuiltinMethodTest {
   readonly instrs: IrInstr[];
   readonly cond: IrValueId;
-  readonly answer: (result: IrValueId) => IrInstr[];
+  readonly answer: Arm;
 }
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** The legalization's builders the tests are written with: the chains and the program's ToString. */
 export type BuiltinMethodBuilders = ChainBuilders & {

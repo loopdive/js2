@@ -232,16 +232,55 @@ A fresh-context review of the diff against the plan gave the verdict *quality go
   access arms (Q1). A test row covers it.
 - **Q2:** one `isStringOwnKey(kind, name)` for both the read and the delete arm.
 - **Q3:** the string bodies' scratch locals come after the declared frame (`flatStringParams`, new
-  `string-flat-params.ts`); no hand-counted index remains. Emitted bodies are byte-identical.
+  `string-flat-params.ts`). Emitted bodies are byte-identical. (The bodies' own locals were still counted by hand
+  until the release review's round below.)
 - **Q4:** the flatten helpers moved out of the equality body.
 - **Q5:** `objectRead` takes a record.
 - **Q6:** one realm call per method row.
 - **Q7:** the argument kind is renamed `"bound"`.
 
-Follow-ups, not filed as issues yet:
+Follow-ups:
 
-- **Q8:** `type Arm = (result: IrValueId) => IrInstr[]` is declared privately in 7 files under `src/ir/program/`.
-  Export one copy from `dynamic-value-chains.ts`.
+- **Q8:** folded in the release-review round below.
 - **Q9:** the Prepared native-string plan refuses the IR's `string.char_at`
   (`native-string-output-requirements.ts`), so the one-unit read is a substring with `unitEnd`. Binding a Prepared
-  `char_at` provider is its own change.
+  `char_at` provider is its own change: filed as #7738.
+
+## Release review round (2026-12-03, REQUEST_CHANGES at `d4acd7c5`)
+
+- **1 (blocking, fixed):** `s.length = v` on a string aborted ("prototype chain holds the key") once the program spelled
+  `.slice` and the other new names, which hold String.prototype (String.prototype owns a `length`). `constantWrite`'s
+  primitive arm now answers a string's `length` before the held-prototype lookup: a sloppy write is ignored, a strict
+  one throws a TypeError ("Cannot assign to read only property 'length' of string"; V8 also names the string). Test
+  rows for both modes; both fail without the fix. An index key is not short-cut: a string may not own it (past its
+  length), and then a setter on the chain runs, so the lookup and its abort stay (a test row pins the abort).
+  A computed-key write to a string (`s[k] = v`) stays the run-time abort, as before.
+- **7 (blocking, fixed):** `tests/issue-3518-native-realm-requirements.test.ts` lists the five new String rows.
+- **2 (fixed):** one `Abort`, exported from `dynamic-member-reads.ts`.
+- **3 / Q8 (fixed):** one `Arm`, exported from `dynamic-value-chains.ts`, replaces the 7 private copies; the chain's own
+  `branch` and `disjunction`, `MemberAccessBuilders.branch` and the other spelled-out arms in the files this PR touches
+  take it too. Files the PR does not touch still spell the shape inline (`ordinary-to-primitive.ts`,
+  `dynamic-comparisons.ts`, …): a type-only sweep there is left to a change that touches them.
+- **4 (fixed):** `primitiveRead` takes the `PropertyGet` record, as `objectRead` does.
+- **5 (fixed):** the accessor is gone; the field is `ProgramObjects.mayHoldStringObjects`, documented where it is
+  declared.
+- **6 (fixed):** `flatStringParams` names the frame's parameters and locals and answers each slot's index (`slots`);
+  the index-of, lastIndexOf and substring bodies read named slots, no literal local index remains. The string
+  parameters are typed as frame parameter names. Bytes unchanged.
+- Merge of main: #7750 (a dynamic string's `length`) conflicted in the constant read's primitive arm; this PR's
+  own-key read already answers `length`, so the branch's side is kept and #7750's test still passes.
+
+## Notes carried from sibling PRs (2026-12-03, lane L7716)
+
+These are recorded here because #7756's branch was in the merge queue, where a push would have taken it out.
+
+- **#7756 nit:** `src/ir/from-ast.ts` imports `function-object-lowering.js` twice: as the namespace `functionObjects`
+  and with a named `carrierOperand` import. Fold the named import into the namespace.
+- **#7756 gap:** inside a function body, `var f = null || function () {…}` folds to a plain closure local, and
+  `typeof f` refuses there with "typeof of non-static IrType (closure()->dynamic) is deferred". The module-level form
+  answers. This was already on main before #7756.
+- **Function-local closure property** (reported by #7756's review, measured on main `c091df9b`):
+  `function f(){ var g = function(){}; g.p = 5; return g.p }` refuses the whole program at acceptance with "physical
+  setup cannot be materialized … js.closure.call:0 needs runtime function materialization". A module-level function
+  value, a local function declaration and a constructor static all work. Acorn has no such write (integration lane:
+  AST scan), so the acorn yield is 0. The test262 yield is not measured.

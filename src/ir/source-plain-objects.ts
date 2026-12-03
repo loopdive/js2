@@ -213,7 +213,7 @@ export function programObjects(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
   }
   // (#7661) A String method the realm runs needs String.prototype held, but makes no String object.
-  const stringObjects = wrappers.has("String");
+  const mayHoldStringObjects = wrappers.has("String");
   if (callsStringMethods) {
     wrappers.add("String");
     realmFamilies.add("wrapper");
@@ -231,7 +231,7 @@ export function programObjects(
     globalObject,
     realmFamilies,
     wrappers,
-    stringObjects,
+    mayHoldStringObjects,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,
     createsFromPrototype,

@@ -105,7 +105,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.toString%",
       "%String.prototype.trim%",
       "%String.prototype.valueOf%",
-      // (#7693) Annex B's substr is listed after the standard members
+      // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
       "%Number%",
       "%Number.prototype.toString%",

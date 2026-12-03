@@ -12,17 +12,11 @@ import { F64 } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, booleanConst, carried, type ChainBuilders } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
-import {
-  MEMBER_ACCESS_ARM,
-  article,
-  mayHoldStringObjects,
-  type CarrierKind,
-  type LegalizationProgram,
-} from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 
 const HELPER_PREFIX = "__ir_object_static:";
 /** The front end's helper symbol for `Object.<name>`. */
@@ -43,7 +37,6 @@ export type ObjectStaticBuilders = ChainBuilders & {
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** The kinds the kernel's own-property roles serve: an ordinary object and a function object. */
 const served = (kind: CarrierKind): boolean =>
@@ -79,7 +72,7 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
     const safeMiss =
       known !== undefined &&
       !isRealmCatalogKey(known) &&
-      !(mayHoldStringObjects(b.program.objects) && isArrayIndexKey(known));
+      !(b.program.objects.mayHoldStringObjects && isArrayIndexKey(known));
     const [text, key, found] = [b.fresh(), b.fresh(), b.fresh()];
     const query = [
       ...(known === undefined ? toPropertyKey(b, instr, operand, text) : [b.text(known, text)]),

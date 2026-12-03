@@ -23,29 +23,38 @@ export function flattenLocals(flatType: number, flattenHandle: number, indices: 
   ]);
 }
 
-/** A body's frame: how many parameters it takes, and the locals it declares itself. */
-interface Frame {
-  readonly params: number;
-  readonly locals: readonly LocalDef[];
+/** A body's frame: its parameters' names, and the locals it declares itself. */
+interface Frame<P extends string, L extends string> {
+  readonly params: readonly P[];
+  readonly locals: readonly (LocalDef & { readonly name: L })[];
 }
 
 /**
- * The leading string parameters `names` of a body that reads them flat: the locals it reads them from, every local the
- * body declares, and the preamble that flattens them there. The carrier ABI passes externrefs (of `carrierStringType`),
- * which are first cast into typed scratch locals after `frame`'s own, so no local of the frame can overlap them.
+ * The leading string parameters `names` of a body that reads them flat: the locals it reads them from, the index of
+ * each slot `frame` names (`slots`), every local the body declares, and the preamble that flattens the strings. The
+ * carrier ABI passes externrefs (of `carrierStringType`), which are first cast into typed scratch locals after
+ * `frame`'s own, so no local of the frame can overlap them.
  */
-export function flatStringParams(
+export function flatStringParams<const P extends string, const L extends string>(
   flatType: number,
   flattenHandle: number,
-  names: readonly string[],
-  frame: Frame,
+  names: readonly P[],
+  frame: Frame<P, L>,
   carrierStringType?: number,
-): { readonly sources: number[]; readonly locals: LocalDef[]; readonly preamble: Instr[] } {
+): {
+  readonly sources: number[];
+  readonly slots: Readonly<Record<P | L, number>>;
+  readonly locals: LocalDef[];
+  readonly preamble: Instr[];
+} {
+  const slots = Object.fromEntries(
+    [...frame.params, ...frame.locals.map((local) => local.name)].map((name, index) => [name, index]),
+  ) as Record<P | L, number>;
   if (carrierStringType === undefined) {
     const sources = names.map((_, index) => index);
-    return { sources, locals: [...frame.locals], preamble: flattenLocals(flatType, flattenHandle, sources) };
+    return { sources, slots, locals: [...frame.locals], preamble: flattenLocals(flatType, flattenHandle, sources) };
   }
-  const scratch = frame.params + frame.locals.length;
+  const scratch = frame.params.length + frame.locals.length;
   const sources = names.map((_, index) => scratch + index);
   const casts = sources.flatMap<Instr>((local, index) => [
     { op: "local.get", index },
@@ -55,6 +64,7 @@ export function flatStringParams(
   ]);
   return {
     sources,
+    slots,
     locals: [
       ...frame.locals,
       ...names.map((name): LocalDef => ({ name, type: { kind: "ref", typeIdx: carrierStringType } })),
