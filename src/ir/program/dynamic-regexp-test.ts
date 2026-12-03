@@ -18,7 +18,8 @@ import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
 import { I32, booleanConst } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID } from "./builtin-prototype-keys.js";
-import { REGEXP_GLOBAL_ANSWER, type REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
+import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 type MatchContract = (typeof REGEXP_MATCH_CONTRACTS)[number];

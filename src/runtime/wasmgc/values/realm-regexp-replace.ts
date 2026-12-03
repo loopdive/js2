@@ -13,7 +13,7 @@
  *
  * Also the flags read the IR makes first (`__realm_regexp_global`, {@link regExpGlobalBody}).
  */
-import { REGEXP_GLOBAL_ANSWER } from "../../contracts/native-realm-catalog.js";
+import { REGEXP_GLOBAL_ANSWER } from "../../../shared/contracts/regexp-global-answer.js";
 import { RE_FLAG_G, RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
 import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import {
