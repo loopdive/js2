@@ -56,9 +56,12 @@ const SLOTLESS_LOCALS = `${SHOW}
 function digit(code) { var val = (void 0); if (code >= 97) { val = code - 97 + 10; } else if (code > 0) { val = Infinity; } return val; }
 function element(state, e) { var elt = (void 0); if (e) { elt = null; } else { elt = state.p(); } return elt; }
 function nulled(state) { var found = null; if (state.ok) { found = state.v; } return found; }
+function forHead(s) { for (var nextBreak = (void 0), pos = 0; (nextBreak = s.nlb(pos)) > -1;) { pos = nextBreak; } return pos; }
+function unset(ok) { var value = null; if (ok) { value = (void 0); } return value; }
 out += show(digit(98)) + "," + show(digit(5)) + "," + show(digit(0)) + ",";
 out += show(element({ p: function () { return { k: 3 }; } }, false)) + "," + show(element({}, true)) + ",";
-out += show(nulled({ ok: true, v: 4 })) + "," + show(nulled({ ok: true, v: "w" })) + "," + show(nulled({ ok: false }));`;
+out += show(nulled({ ok: true, v: 4 })) + "," + show(nulled({ ok: true, v: "w" })) + "," + show(nulled({ ok: false })) + ",";
+out += show(forHead({ nlb: function (p) { if (p < 2) { return p + 1; } return -1; } })) + "," + show(unset(true)) + "," + show(unset(false));`;
 
 const CYCLE = (fed: string) =>
   `function f(n, s) { var a = 0, b = 1; for (var i = 0; i < n; i++) { var t = a + b; a = b; b = ${fed}; } return a; }`;
