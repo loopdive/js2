@@ -26,6 +26,7 @@ import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { DATE_UTC_METHOD } from "../shared/contracts/date-utc.js";
+import { foldMathExtrema, mathExtremaPlan } from "../shared/contracts/math-extrema.js";
 import type { NativeObjectStatic } from "../runtime/contracts/native-realm-catalog.js";
 import { objectStaticHelper } from "./program/dynamic-object-statics.js";
 import {
@@ -218,13 +219,20 @@ export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObject
     .map((arg) => host.lowerExpression(arg))
     .map((v, i) => realmToNumber(v, call.arguments[i]!, host));
   const position = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart());
+  const extrema =
+    plan.intrinsic === "math.min" || plan.intrinsic === "math.max"
+      ? mathExtremaPlan(plan.intrinsic === "math.min" ? "min" : "max")
+      : undefined;
   const emit = (values: IrValueId[]) =>
-    host.builder.emitIntrinsic(plan.intrinsic, values, { line: position.line + 1, column: position.character });
-  if (args.length === plan.arity) return emit(args);
-  if (args.length) return args.reduce((a, b) => emit([a, b]));
-  return host.builder.emitConst(
-    { kind: "f64", value: plan.intrinsic === "math.min" ? Infinity : -Infinity },
-    irVal({ kind: "f64" }),
+    host.builder.emitIntrinsic(extrema?.intrinsic ?? plan.intrinsic, values, {
+      line: position.line + 1,
+      column: position.character,
+    });
+  if (!extrema) return emit(args);
+  return foldMathExtrema(
+    args,
+    (a, b) => emit([a, b]),
+    () => host.builder.emitConst({ kind: "f64", value: extrema.empty }, irVal({ kind: "f64" })),
   );
 }
 

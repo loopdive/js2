@@ -6,6 +6,8 @@
  * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
+import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
@@ -15,6 +17,7 @@ import { F64 } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
+import { closureCall } from "./dynamic-function-methods.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
 
@@ -56,6 +59,92 @@ export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
       power,
     ),
     b.intrinsic(instr, "js.number.box", [power], result),
+  ];
+}
+
+/** All arguments have been evaluated. Convert each in order, even after the result becomes NaN. */
+export function mathExtrema(
+  b: ObjectStaticBuilders,
+  { instr, args, argumentVector }: BuiltinCall,
+  name: MathExtrema,
+  result: IrValueId,
+): IrInstr[] {
+  const { empty, intrinsic } = mathExtremaPlan(name);
+  const number = (value: number, result: IrValueId): IrInstr => ({
+    kind: "const",
+    value: { kind: "f64", value },
+    result,
+    resultType: F64,
+  });
+  const box = (value: IrValueId) => b.intrinsic(instr, "js.number.box", [value], result);
+  const step = (left: IrValueId, right: IrValueId, result: IrValueId) =>
+    b.intrinsic(instr, intrinsic, [left, right], result);
+  if (argumentVector === undefined) {
+    const body: IrInstr[] = [];
+    const operands = args.map((value) => {
+      const numeric = b.fresh();
+      body.push(...b.toNumber(instr, value, numeric));
+      return numeric;
+    });
+    const reduce = (left: IrValueId, right: IrValueId) => {
+      const next = b.fresh();
+      body.push(step(left, right, next));
+      return next;
+    };
+    const answer = foldMathExtrema(operands, reduce, () => {
+      const initial = b.fresh();
+      body.push(number(empty, initial));
+      return initial;
+    });
+    return [...body, box(answer)];
+  }
+  const [initial, count, zero, one, index, available, argument, value, previous, next, advanced, answer] = Array.from(
+    { length: 12 },
+    b.fresh,
+  );
+  const position = b.slot("mathExtremaIndex", { kind: "f64" });
+  const accumulator = b.slot("mathExtremaResult", { kind: "f64" });
+  const load = (slotIndex: number, result: IrValueId): IrInstr => ({
+    kind: "slot.read",
+    slotIndex,
+    result,
+    resultType: F64,
+  });
+  const store = (slotIndex: number, value: IrValueId): IrInstr => ({
+    kind: "slot.write",
+    slotIndex,
+    value,
+    result: null,
+    resultType: null,
+  });
+  return [
+    closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64),
+    number(empty, initial),
+    number(0, zero),
+    number(1, one),
+    store(position, zero),
+    store(accumulator, initial),
+    {
+      kind: "while.loop",
+      cond: [
+        load(position, index),
+        { kind: "binary", op: "f64.lt", lhs: index, rhs: count, result: available, resultType: BOOLEAN },
+      ],
+      condValue: available,
+      body: [
+        closureCall(IR_CLOSURE_ARGUMENT, [argumentVector, index], argument),
+        ...b.toNumber(instr, argument, value),
+        load(accumulator, previous),
+        step(previous, value, next),
+        store(accumulator, next),
+        { kind: "binary", op: "f64.add", lhs: index, rhs: one, result: advanced, resultType: F64 },
+        store(position, advanced),
+      ],
+      result: null,
+      resultType: null,
+    },
+    load(accumulator, answer),
+    box(answer),
   ];
 }
 

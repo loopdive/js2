@@ -1,11 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import {
   DATE_ID,
   DATE_PROTOTYPE_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
+  MATH_EXTREMA_IDS,
   MATH_POW_ID,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
@@ -322,9 +324,13 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
   {
-    members: [MATH_ID, MATH_POW_ID],
+    members: [MATH_ID, MATH_POW_ID, ...MATH_EXTREMA_IDS],
     contracts: new Set(),
     base: [MATH_ID, MATH_POW_ID],
+    pinned: (uses) =>
+      MATH_EXTREMA_NAMES.filter((name) => uses.some((use) => use.constantKey === name)).map((name) =>
+        realmMethodId("Math", name),
+      ),
   },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.

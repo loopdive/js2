@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -274,6 +275,7 @@ export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR
 
 export const MATH_ID = "%Math%";
 export const MATH_POW_ID = realmMethodId("Math", "pow");
+export const MATH_EXTREMA_IDS = Object.freeze(MATH_EXTREMA_NAMES.map((name) => realmMethodId("Math", name)));
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
     callable(
@@ -567,6 +569,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   MATH_POW_ID,
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
+  ...MATH_EXTREMA_IDS,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -910,13 +913,20 @@ function catalog(): readonly NativeRealmIntrinsic[] {
       constructible: false,
       normativeOptional: false,
       legacy: false,
-      identityOnly: ["pow"],
-      properties: [reference("pow", MATH_POW_ID)],
+      identityOnly: ["pow", ...MATH_EXTREMA_NAMES],
+      properties: [
+        reference("pow", MATH_POW_ID),
+        ...MATH_EXTREMA_NAMES.map((name) => reference(name, realmMethodId("Math", name))),
+      ],
     },
     {
       ...callable(MATH_POW_ID, "pow", 2, "Math.pow", ["ToNumber", "Number::exponentiate"], [], false, "native"),
       heldWith: MATH_POW_ID,
     },
+    ...MATH_EXTREMA_NAMES.map((name) => {
+      const id = realmMethodId("Math", name);
+      return { ...callable(id, name, 2, `Math.${name}`, ["ToNumber"], [], false, "native"), heldWith: id };
+    }),
   ];
   return rows.map((row) => ({
     ...row,

@@ -10,7 +10,13 @@
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
 import { afterEach, describe, it, vi } from "vitest";
-import { agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -96,6 +102,41 @@ add(Math.pow(1, 1 / 0)); add(Math.pow(-8, 1 / 3));`,
 describe("#7564 — Math calls on the Prepared path agree with node", () => {
   for (const [title, source] of PROGRAMS)
     it(title, { timeout: SLOW }, async () => agreesWithNode(source, true, runnerOptions()));
+});
+
+describe("Math extrema as native function objects", () => {
+  it("keeps descriptors and saved identities after an overwrite", { timeout: SLOW }, async () => {
+    await agreesWithNode(
+      `var max = Math.max, min = Math.min;
+var a = Object.getOwnPropertyDescriptor(Math, "max");
+var b = Object.getOwnPropertyDescriptor(Math, "min");
+var out = max.name + min.name + max.length + min.length + ":" + String(max !== min)
+  + ":" + String(a.value === max) + a.writable + a.enumerable + a.configurable
+  + ":" + String(b.value === min) + b.writable + b.enumerable + b.configurable;
+Math.max = function () { return 42; }; Math.min = function () { return 43; };
+out += ":" + Math.max(3, 9) + Math.min(3, 9) + max(3, 9, 7) + min(3, 9, 7);`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  });
+
+  it("coerces every retained argument in order and preserves extrema edge values", { timeout: SLOW }, async () => {
+    await agreesWithNode(
+      `${ADD}
+var min = Math.min, max = Math.max;
+add(min()); add(max()); add(min(0, -0)); add(max(-0, 0)); add(max("-0"));
+add(max(1, 2, 3, 4, 5, 6)); add(min.apply(null, [6, 5, 4, 3, 2, 1])); add(max.call({}, -5, -2, -3));
+function arg(tag, value) { out += tag; return {valueOf: function () { out += tag; return value; }}; }
+add(max(arg("a", 1), arg("b", NaN), arg("c", 3), arg("d", 4)));`,
+      true,
+      runnerOptions(),
+    );
+  });
+
+  it("still withholds an unmodelled Math member", { timeout: SLOW }, () =>
+    abortsAtRunTime("var keep = Math.max; var out = typeof Math.sin;", runnerOptions()),
+  );
 });
 
 describe("#7564 — Math members without a node-exact Prepared lowering refuse", () => {

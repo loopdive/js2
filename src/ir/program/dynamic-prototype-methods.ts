@@ -34,6 +34,7 @@ import {
   indexOf,
   charCodeAt,
   mathPow,
+  mathExtrema,
   ownProperty,
   prototypeOf,
   trim,
@@ -47,6 +48,7 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -134,7 +136,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...(holdsFamily(program, "math")
-      ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
+      ? [
+          identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true }),
+          ...MATH_EXTREMA_NAMES.map((name) =>
+            identityRung(realmMethodId("Math", name), (b, call, r) => mathExtrema(b, call, name, r), {
+              name,
+              thisless: true,
+            }),
+          ),
+        ]
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
