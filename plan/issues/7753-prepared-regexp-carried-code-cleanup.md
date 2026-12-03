@@ -13,7 +13,8 @@ task_type: refactor
 area: ir, compiler
 goal: ir-full-coverage
 parent: 7684
-depends_on: [7715]
+depends_on: []
+# 2026-12-03: needs #7715 (PR #7761) on main first; not a depends_on until its issue file lands there.
 related: [7369, 7689, 7715, 7699]
 ---
 
