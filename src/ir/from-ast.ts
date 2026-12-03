@@ -127,8 +127,10 @@ import {
   constantMemberRead,
   lowerRealmConversionCall,
   lowerRealmMathCall,
+  lowerRealmParseCall,
   objectTagCallReceiver,
   realmToNumber,
+  type RealmParseName,
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
@@ -1060,6 +1062,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   preparedIsNaNCall?(call: ts.CallExpression): boolean;
   /** (#7350 B3a) Exact source-bound `Boolean` call: ToBoolean of the first argument. */
   preparedBooleanCall?(call: ts.CallExpression): boolean;
+  /** (#7697) Exact source-bound `parseInt` / `parseFloat` call: ToString of the first argument, then the parse. */
+  preparedParseCall?(call: ts.CallExpression): RealmParseName | undefined;
   /** Exact current ambient Object.create(null) source call; symbolic provider only. */
   preparedObjectCreateCall?(call: ts.CallExpression): "null" | undefined;
   /** Source-owned ordinary descriptor read; actual allocation provenance is revalidated downstream. */
@@ -7569,11 +7573,16 @@ function lowerPreparedNumberCall(expr: ts.CallExpression, cx: LowerCtx, absent =
   return result;
 }
 
-/** A source-bound conversion plan's call: `Number(v)`, (#7350 B3a) `Boolean(v)`, (#7354 T) `isNaN(v)`; else `null`. */
+/** A source-bound conversion plan's call: `Number`, `Boolean`, `isNaN`, (#7697) `parseInt`, `parseFloat`; else `null`. */
 function lowerPreparedConversionCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | null {
   if (cx.resolver?.preparedNumberCall?.(expr) === true) return lowerPreparedNumberCall(expr, cx);
   if (cx.resolver?.preparedBooleanCall?.(expr) === true)
     return lowerRealmConversionCall(expr, functionObjectLoweringHost(cx), "Boolean");
+  const parse = cx.resolver?.preparedParseCall?.(expr);
+  if (parse)
+    return lowerRealmParseCall(expr, functionObjectLoweringHost(cx), parse, (value, operand) =>
+      toStringOfOperand(value, operand, cx),
+    );
   return cx.resolver?.preparedIsNaNCall?.(expr) === true
     ? emitIsNaN(cx.builder, lowerPreparedNumberCall(expr, cx, NaN))
     : null;
@@ -13528,7 +13537,10 @@ function tryLowerAmbientStringToStringCall(expr: ts.CallExpression, cx: LowerCtx
 
 /** `String(v)`'s ToString of one operand: the carrier through `dyn.to_string`, a primitive inline. */
 function lowerToStringOperand(operand: ts.Expression, cx: LowerCtx): IrValueId {
-  const value = lowerExpr(operand, cx, irDynamic());
+  return toStringOfOperand(lowerExpr(operand, cx, irDynamic()), operand, cx);
+}
+/** ToString of `value`, the evaluated `operand` ((#7697) `parseInt` converts after every argument is evaluated). */
+function toStringOfOperand(value: IrValueId, operand: ts.Expression, cx: LowerCtx): IrValueId {
   const type = cx.builder.typeOf(value);
   if (type.kind === "dynamic") return cx.builder.emitDynToString(value);
   // A string, a boolean (branded, or (#7354 L0b) on the Prepared lane proven by its expression) or an f64; another
