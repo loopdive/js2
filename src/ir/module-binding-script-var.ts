@@ -42,7 +42,19 @@ export function scriptVarWrites(
 ): readonly IdentifierWrite[] | undefined {
   const { name } = declaration;
   if (!ts.isIdentifier(name) || hasDynamicScope(declaration.getSourceFile())) return undefined;
-  return preparedBindingWrites(checker, name);
+  return identifierWrites(checker, name);
+}
+
+/**
+ * (#7687) The identifier writes into the binding `name` declares other than its own declaration, on the Prepared
+ * path (module doc), or `undefined` when they are unknown ({@link identifierWrites}). Unlike {@link scriptVarWrites}
+ * it does not decline under `with` / direct `eval`: on this path those refuse at their own site.
+ */
+export function preparedLaterWrites(
+  checker: ts.TypeChecker,
+  name: ts.Identifier,
+): readonly IdentifierWrite[] | undefined {
+  return identifierWrites(checker, name)?.filter((write) => write.target !== name);
 }
 
 /**
@@ -51,10 +63,10 @@ export function scriptVarWrites(
  * script writes a script binding of its name when it is evaluated.
  */
 export function preparedBindingRewritten(checker: ts.TypeChecker, name: ts.Identifier): boolean {
-  const writes = preparedBindingWrites(checker, name);
+  const writes = preparedLaterWrites(checker, name);
   return (
     writes === undefined ||
-    writes.some((write) => write.target !== name) ||
+    writes.length > 0 ||
     (isScriptBindingName(name) && annexBWritesScriptBinding(name.getSourceFile(), name.text))
   );
 }
@@ -68,14 +80,9 @@ function isScriptBindingName(name: ts.Identifier): boolean {
 
 /**
  * The identifier writes of the binding `name` declares, in its own file (`binding-write-index.ts`), or `undefined`
- * when the checker binds no symbol to the name (inside `with`): its writes are then unknown. Unlike
- * {@link scriptVarWrites} it does not decline under `with` / direct `eval`: on the Prepared path those refuse at
- * their own site (module doc).
+ * when the checker binds no symbol to the name (inside `with`): its writes are then unknown.
  */
-export function preparedBindingWrites(
-  checker: ts.TypeChecker,
-  name: ts.Identifier,
-): readonly IdentifierWrite[] | undefined {
+function identifierWrites(checker: ts.TypeChecker, name: ts.Identifier): readonly IdentifierWrite[] | undefined {
   const binding = checker.getSymbolAtLocation(name);
   return binding && bindingWrites(checker, [name.getSourceFile()], binding);
 }
