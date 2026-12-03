@@ -19,7 +19,7 @@ import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
 
-type Arm = (result: IrValueId) => IrInstr[];
+import type { Arm } from "./dynamic-value-chains.js";
 
 /** (#7486) The reasons of the BigInt run-time aborts. */
 export const BIGINT_ABORT = {

@@ -6,7 +6,7 @@ import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorThen, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64 } from "./dynamic-value-types.js";
 import { argumentCount, closureCall } from "./dynamic-function-methods.js";
@@ -99,12 +99,7 @@ export function dateTimeMethod(
   name: (typeof BUILTIN_RUNG_NAMES.dateTime)[number],
   result: IrValueId,
 ): IrInstr[] {
-  const wrongReceiver = (r: IrValueId) =>
-    typeErrorThen(
-      { ...b, carrier: CARRIER },
-      "this is not a Date object",
-      b.intrinsic(instr, "js.value.undefined", [], r),
-    );
+  const wrongReceiver = (r: IrValueId) => typeErrorAnswer(b, instr, "this is not a Date object", r);
   const access = (r: IrValueId): IrInstr[] => {
     const time = b.fresh();
     if (name !== "setTime")

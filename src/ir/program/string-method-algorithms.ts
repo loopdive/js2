@@ -8,10 +8,10 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
-import { isUncoercible, receiverTypeError, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 
@@ -102,7 +102,7 @@ export function stringMethod(
     ...b.anyKind(call.instr, uncoercible, call.receiver, refused),
     b.branch(
       refused,
-      (r) => receiverTypeError(b, call, `String.prototype.${name} called on null or undefined`, r),
+      (r) => typeErrorAnswer(b, call.instr, `String.prototype.${name} called on null or undefined`, r),
       run,
       result,
       CARRIER,

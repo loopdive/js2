@@ -208,8 +208,16 @@ export function programObjects(
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
-  // Borrowed pop boxes Boolean and Number receivers, which can escape through an inherited length accessor.
-  if (methodValues.has(BUILTIN_RUNG_NAMES.arrayPop) && realmFamilies.has("array")) {
+  const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
+  if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
+  // (#7715) The realm's `exec` answers an Array, so a program that can call it holds the Array family.
+  if (namesExec && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
+  // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
+  // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
+  // two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array family's
+  // last source (`escapes`, getOwnPropertyNames) so a borrowed call there still boxes.
+  if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
   }
@@ -219,10 +227,6 @@ export function programObjects(
     wrappers.add("String");
     realmFamilies.add("wrapper");
   }
-  const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
-  if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
-  // (#7715) The realm's `exec` answers an Array, so a program that can call it holds the Array family.
-  if (namesExec && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,
