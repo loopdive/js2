@@ -123,18 +123,14 @@ function wrapperMethodTest(
 }
 
 /**
- * (§20.5.3.4) Error.prototype.toString of `receiver`: the realm's for an object; a TypeError for a primitive, which
- * reaches it only where a program can write it to a wrapper prototype or (#7557) call it with any `this` (`primitives`).
+ * (§20.5.3.4) Error.prototype.toString of `call`'s receiver: the realm's for an object; a TypeError for a primitive,
+ * which reaches it only where a program can write it to a wrapper prototype (`wrappers`) or (#7557) call it with any
+ * `this` (a `detached` call).
  */
-function errorToString(
-  b: ChainBuilders,
-  instr: IrInstr,
-  receiver: IrValueId,
-  primitives: boolean,
-  kinds: readonly CarrierKind[],
-): Arm {
+function errorToString(b: ChainBuilders, call: ConversionCall, wrappers: boolean): Arm {
+  const { instr, receiver } = call;
   const object: Arm = (r) => [realmCall("js.object.error-to-string", [receiver], r)];
-  if (!primitives) return object;
+  if (!wrappers && call.detached !== true) return object;
   return (r) =>
     b.kindChain(
       instr,
@@ -148,19 +144,19 @@ function errorToString(
               "Error.prototype.toString requires that 'this' be an Object",
               b.intrinsic(instr, "js.value.undefined", [], s),
             ),
-      kinds,
+      thisKinds(b, call),
       CARRIER,
     );
 }
 
-/** §20.1.3.6 Object.prototype.toString's answer: the tag of `receiver` (of `kinds`). */
+/** §20.1.3.6 Object.prototype.toString's answer: the tag of `receiver`, read as one of `kinds` where they are given. */
 export const tagAnswer =
   (
     b: ChainBuilders,
     program: LegalizationProgram,
     instr: IrInstr,
     receiver: IrValueId,
-    kinds: readonly CarrierKind[] = b.kinds.kindsOf(receiver),
+    kinds?: readonly CarrierKind[],
   ): Arm =>
   (r) => {
     const tag = b.fresh();
@@ -182,7 +178,7 @@ function objectPrototypeMethodTest(
   const { instr, method, receiver } = call;
   const answer: Arm =
     name === "toString"
-      ? tagAnswer(b, program, instr, receiver, thisKinds(call, b.kinds.kindsOf(receiver)))
+      ? tagAnswer(b, program, instr, receiver, thisKinds(b, call))
       : (r) =>
           b.kindChain(
             instr,
@@ -200,7 +196,7 @@ function objectPrototypeMethodTest(
                 ? object.instrs
                 : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
             },
-            thisKinds(call, receiverKinds(b, receiver, call.detached === true)),
+            thisKinds(b, call, receiverKinds(b, receiver, call.detached === true)),
             CARRIER,
           );
   return identityTest(b, instr, objectPrototypeMethodId(name), method, answer);
@@ -219,9 +215,15 @@ export interface ConversionCall {
   /** (#7746) OrdinaryToPrimitive's call: `this` is the object it converts, of this kind alone. */
   readonly converting?: "object" | "function";
 }
-/** The kinds `this` of `call` may hold, of `kinds` its value may: (#7746) the converted object's own, where it is one. */
-const thisKinds = (call: ConversionCall, kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
-  call.converting === undefined ? kinds : [call.converting];
+/**
+ * The kinds a method test reads `call`'s receiver as. By default that is every kind the receiver's value may hold
+ * (`kinds`). (#7746) In OrdinaryToPrimitive the receiver is the object being converted, so it is that one kind.
+ */
+const thisKinds = (
+  b: ChainBuilders,
+  call: ConversionCall,
+  kinds: readonly CarrierKind[] = b.kinds.kindsOf(call.receiver),
+): readonly CarrierKind[] => (call.converting === undefined ? kinds : [call.converting]);
 /** A conversion method the realm holds: the catalog ids of its function objects, and its test at a call. */
 export interface ConversionMethod {
   readonly ids: readonly string[];
@@ -243,19 +245,7 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
           {
             ids: [ERROR_TO_STRING_ID],
             test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
-              identityTest(
-                b,
-                call.instr,
-                ERROR_TO_STRING_ID,
-                call.method,
-                errorToString(
-                  b,
-                  call.instr,
-                  call.receiver,
-                  call.detached === true || wrappers.length > 0,
-                  thisKinds(call, b.kinds.kindsOf(call.receiver)),
-                ),
-              ),
+              identityTest(b, call.instr, ERROR_TO_STRING_ID, call.method, errorToString(b, call, wrappers.length > 0)),
           },
         ]
       : []),

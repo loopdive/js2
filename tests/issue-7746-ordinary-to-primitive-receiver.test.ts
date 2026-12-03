@@ -38,6 +38,17 @@ var out = [num(f), add(f, 1), str(g), cat(g), str(n), num(n), add(n, 1), str(s),
   str(root.toString.call(day))].join(",");`);
   }, 120_000);
 
+  // The fixture row prepared-proving-programs.json[804] is this program: one operand of every kind, so each
+  // conversion's object and function arms read a receiver whose value may hold primitives too.
+  it("converts one operand that holds objects, functions and primitives", async () => {
+    await agreesWithNode(`${HELPERS}
+var o = { valueOf: function () { return 2; } };
+function f() {}
+f.toString = function () { return "F"; };
+var out = [str(o), num(o), add(o, 1), cat(o), str(f), num(f), add(f, 1), cat(f), str(1), num("s"), add(true, 1),
+  cat(undefined), str(null), num(null)].join(",");`);
+  }, 120_000);
+
   // The realm holds no Array.prototype.toString yet, so an array (and a date, whose ToPrimitive reaches the same rung)
   // still aborts at its named site, as on the base: narrowing the receiver adds no new abort and removes none.
   it("still aborts on an array's ToPrimitive at its named site", async () => {

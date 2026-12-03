@@ -1,7 +1,8 @@
 ---
 id: 7746
 title: "Prepared path: OrdinaryToPrimitive's receiver is its own kind (narrow its built-in method tests)"
-status: in-review
+status: done
+completed: 2026-12-03
 sprint: current
 created: 2026-12-03
 updated: 2026-12-03
@@ -54,11 +55,12 @@ whose wrapper the realm does not hold".
   a `coerce.to_externref` at every inlined copy, also where the value already holds only the arm's kind. On the
   proving set that grew two rows (445: +8 B, 582: +17 B) and shrank none. Instead `ConversionCall` gains an optional
   `converting: "object" | "function"`, which only OrdinaryToPrimitive's `builtins` sets (`receiverKind(kind)`). One
-  helper, `thisKinds(call, kinds)`, turns it into the kinds the three receiver tests chain over: `errorToString` and
-  `objectTagOf` (through `tagAnswer`) take those kinds as a parameter, defaulting to the value's own, and
-  `objectPrototypeMethodTest` takes the whole call instead of four of its fields. `rootToString` passes the arm's
-  kind to `tagAnswer` directly. This adds one field and one parameter, not zero as planned below in criterion 5, and
-  no local.
+  helper, `thisKinds(b, call, kinds?)`, gives the kinds the three receiver tests chain over: by default every kind
+  the receiver's value may hold, and only `converting` where it is set. `errorToString` and
+  `objectPrototypeMethodTest` take the whole `ConversionCall` and call `thisKinds` themselves. `tagAnswer` takes an
+  optional `kinds` and forwards it to `objectTagOf`. `rootToString` passes `["object"]` to `tagAnswer`, because only
+  an object's chain reaches the root. This adds one field and one optional parameter (to `tagAnswer` and
+  `objectTagOf`), not zero as criterion 5 below planned, and no local.
 - **Removes.** The dead primitive arms of every inlined OrdinaryToPrimitive, and the abort sites they carried.
 - **Not changed.** What a conversion method's result is tested for (`isPrimitive`, `answer.primitive`): a method may
   answer any kind. Also the ordinary pipeline and the JS host lane.
@@ -87,13 +89,21 @@ whose wrapper the realm does not hold".
 
 Measured against base `.tmp/m46` (fork point `edf1ee04` plus this issue's plan commit).
 
-1. **Prepared bytes.** `check:prepared-bytes` is identical on all 804 rows: 750 compile (4,744,024 B in total,
-   before and after), 53 refuse and 1 throws. Of the 750, 420 run to completion and 330 throw, with the same output
-   per row. No verdict or run result changes. **No row changes**, which differs from the plan's "every program with
-   an inlined OrdinaryToPrimitive shrinks". In the proving set, no inlined OrdinaryToPrimitive reaches a realm
-   conversion-method test whose receiver chain holds more than the arm's kind. Either the program does not hold the
-   Object or Error family, or the converted value is admitted only as an object or a function. So there is no
-   largest-shrinks table to report.
+1. **Prepared bytes.** `check:prepared-bytes` is identical on all 804 existing rows: 750 compile (4,744,024 B in
+   total, before and after), 53 refuse and 1 throws. Of the 750, 420 run to completion and 330 throw, with the same
+   output per row. No verdict or run result changes.
+   - **No existing row changes.** This differs from the plan's "every program with an inlined OrdinaryToPrimitive
+     shrinks". In the proving set, no inlined OrdinaryToPrimitive reaches a realm conversion-method test whose
+     receiver chain holds more than the arm's kind. Either the program does not hold the Object or Error family, or
+     the converted value is admitted only as an object or a function.
+   - **New row 804** exercises the narrowing. It is the program of the test "converts one operand that holds
+     objects, functions and primitives": it holds the Object family, and `str`, `num`, `add` and `cat` each receive
+     an object, a function and primitives. The row compiles and runs to completion on both trees:
+
+     | Row 804 | Binary |
+     | --- | --- |
+     | base | 60,631 B |
+     | head | 57,610 B (−3,021 B, −5.0 %) |
 2. **Ordinary and gc bytes.** `byte-diff-corpus --corpus sample` is IDENTICAL: 2,222 identical binaries, with the
    same 522 failures on both trees.
 3. **Acorn proxy** (`.tmp/acorn-proxy.mjs 120 without`, one compile each):
@@ -105,9 +115,10 @@ Measured against base `.tmp/m46` (fork point `edf1ee04` plus this issue's plan c
 
    This is −148,404 B (−18.1 %) and −764 abort sites.
 4. **Correctness.**
-   - `tests/issue-7746-ordinary-to-primitive-receiver.test.ts`: 4 tests pass. They cover objects with own
-     `valueOf` / `toString` answering a primitive or an object, function values, the three wrappers, a Date's tag, a
-     plain object and an `Object.create(null)` object, through ToString, ToNumber, `+` and string concatenation.
+   - `tests/issue-7746-ordinary-to-primitive-receiver.test.ts`: 5 tests pass. They cover objects with own
+     `valueOf` / `toString` answering a primitive or an object, function values, the three wrappers, a Date's tag, an
+     operand that holds objects, functions and primitives (row 804), a plain object and an `Object.create(null)`
+     object, through ToString, ToNumber, `+` and string concatenation.
    - An array's ToPrimitive, and a Date's, still aborts at the named site "Array.prototype's toString, which the
      realm lacks", exactly as on base; the file pins that abort.
    - The 52 Prepared suites that touch ToPrimitive, `valueOf` or the object tag: 1,111 pass. The 21 failures (in
