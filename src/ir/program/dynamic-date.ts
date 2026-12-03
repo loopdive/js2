@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -10,7 +9,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorThen, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64 } from "./dynamic-value-types.js";
-import { number } from "./slot-instrs.js";
+import { argumentCount, closureCall, number } from "./slot-instrs.js";
 
 /** Arguments have already been evaluated. Coerce only the supplied calendar parts, in order. */
 function dateCalendarTime(
@@ -20,14 +19,7 @@ function dateCalendarTime(
 ): IrInstr[] {
   const body: IrInstr[] = [];
   const count = b.fresh();
-  if (argumentVector !== undefined)
-    body.push({
-      kind: "call",
-      target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_COUNT),
-      args: [argumentVector],
-      result: count,
-      resultType: F64,
-    });
+  if (argumentVector !== undefined) body.push(argumentCount(argumentVector, count));
   const parts = DATE_UTC_DEFAULTS.map((absent, index) => {
     const part = b.fresh();
     if (argumentVector === undefined) {
@@ -41,16 +33,7 @@ function dateCalendarTime(
       { kind: "binary", op: "f64.lt", lhs: position, rhs: count, result: present, resultType: BOOLEAN },
       b.branch(
         present,
-        (r) => [
-          {
-            kind: "call",
-            target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT),
-            args: [argumentVector, position],
-            result: value,
-            resultType: CARRIER,
-          },
-          ...b.toNumber(instr, value, r),
-        ],
+        (r) => [closureCall(IR_CLOSURE_ARGUMENT, [argumentVector, position], value), ...b.toNumber(instr, value, r)],
         (r) => [number(absent, r)],
         part,
         F64,

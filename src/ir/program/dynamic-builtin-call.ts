@@ -8,14 +8,11 @@
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
 import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
   CALL_ARGUMENTS,
-  argumentOf,
-  closureCall,
   functionMethodRungs,
   type CallerCall,
   type FunctionMethodBuilders,
@@ -24,7 +21,7 @@ import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-proto
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { forEachArgument } from "./slot-instrs.js";
+import { argumentCount, argumentOf, forEachArgument } from "./slot-instrs.js";
 
 /** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
 const BUILTIN_ARGUMENTS = 3;
@@ -101,7 +98,7 @@ function fromCharCode(
 ): IrInstr[] {
   const [count, buffer] = [b.fresh(), b.fresh()];
   return [
-    closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
+    argumentCount(vector, count),
     realmCall("js.object.string-buffer", [count], buffer),
     ...forEachArgument(b, vector, count, indexSlot, (argument, index) => {
       const numeric = b.fresh();

@@ -46,7 +46,7 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-import { CONSOLE_METHOD_IDS, MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
@@ -140,8 +140,8 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
       : []),
     ...(holdsFamily(program, "console")
-      ? BUILTIN_RUNG_NAMES.console.map((name, index) =>
-          identityRung(CONSOLE_METHOD_IDS[index]!, consoleWrite, { name, thisless: true }),
+      ? BUILTIN_RUNG_NAMES.console.map((name) =>
+          identityRung(realmMethodId("console", name), consoleWrite, { name, thisless: true }),
         )
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>

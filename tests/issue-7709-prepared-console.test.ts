@@ -92,8 +92,9 @@ console.warn.call(console, "c", -0, "d");`);
   }, 120_000);
 
   it("aborts on a format string followed by more arguments, which node formats", async () => {
-    // A `%` alone, or in a later argument, prints as it is.
-    await printsAsNode(`console.log("50%"); console.log("a", "b%s"); var f = console.log; f("%d");`);
+    // A `%` that is no directive, a directive alone, or one in a later argument prints as it is.
+    await printsAsNode(`console.log("50%"); console.log("50% done", 1); console.log("%x", 2);
+console.log("a", "b%s"); var f = console.log; f("%d"); f("100% sure", 3);`);
     const formatted: Readonly<Record<string, string>> = {
       'console.log("a%sb", 1);': "a1b\n",
       'console.log("50%%", 1);': "50% 1\n",
