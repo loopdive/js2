@@ -40,17 +40,44 @@ describe("#7608 — globalThis is the global object", () => {
   );
 
   it(
-    "ends a property read through it at the run-time abort (sealed, as this)",
+    "ends a property read through it at the run-time abort (sealed, as this; the seal is a kernel abort with no site)",
     () => abortsAtRunTime("var v = globalThis.x;", runnerOptions(), undefined, (body) => runInNewContext(body, {})),
     SLOW,
   );
 
   it(
-    "refuses a write of the name by name",
-    async () =>
-      expect(await refusal("globalThis = 1; var out = 'w';", runnerOptions())).toContain(
-        'assignment to undeclared identifier "globalThis"',
+    "twin of the sealed read: the same read route answers on an ordinary object",
+    () => agreesWithNode("var g = { x: 'k' }; var v = g.x; var out = String(v);", true, runnerOptions(), freshRealmOut),
+    SLOW,
+  );
+
+  it(
+    "makes the realm hold the global object when only globalThis names it (its toString tag aborts, as this's)",
+    () =>
+      abortsAtRunTime(
+        "var t = Object.prototype.toString.call(globalThis);",
+        runnerOptions(),
+        "Object.prototype.toString of the global object",
+        (body) => runInNewContext(body, {}),
       ),
+    SLOW,
+  );
+
+  it(
+    "refuses a script var without an initializer, which keeps the global object's own property (§16.1.7)",
+    async () =>
+      expect(await refusal("var globalThis; var out = typeof globalThis;", runnerOptions())).toContain(
+        "script var 'globalThis' binds the global's existing globalThis",
+      ),
+    SLOW,
+  );
+
+  it.each([
+    ["the name", "globalThis = 1; var out = 'w';", 'assignment to undeclared identifier "globalThis"'],
+    ["a member through it", "globalThis.x = 1; var out = 'w';", 'identifier "globalThis" is not in scope'],
+  ])(
+    "refuses a write of %s by name",
+    async (_label, source, message) => expect(await refusal(source, runnerOptions())).toContain(message),
     SLOW,
   );
 });

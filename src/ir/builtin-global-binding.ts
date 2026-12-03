@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O1) Whether an identifier reads the global built-in its name names, unchanged: the checker's symbol is
- * declared in lib files only (#7350: or by an expando statement on it), no source declares a binding of that name at
+ * declared in lib files only (#7350: or by an expando statement on it; (#7608) for `globalThis`, the checker's own
+ * symbol, which no file declares), no source declares a binding of that name at
  * any level (a `var`, `let`, `const`, `function`, `class`, parameter, pattern element, import, enum, namespace, …:
  * the checker resolves a script's top-level `function Object(){}` reference to the lib's symbol, so the declaration is
  * looked for by name), and no source assigns the name:
@@ -36,16 +37,6 @@ import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-pro
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
-
-/**
- * (#7608) The checker's own `globalThis`: the global scope as a namespace symbol, which no file declares (the lib names
- * it nowhere), so the lib-declaration test of the pristine rule cannot answer it.
- */
-function isCheckerGlobalThis(checker: ts.TypeChecker, identifier: ts.Identifier): boolean {
-  if (identifier.text !== "globalThis") return false;
-  const symbol = checker.getSymbolAtLocation(identifier);
-  return symbol !== undefined && (symbol.flags & ts.SymbolFlags.ValueModule) !== 0 && !symbol.declarations?.length;
-}
 
 /**
  * (#7608) `node` reads the global object through the unchanged `globalThis`, as a value: the read #7609's script-level
@@ -279,8 +270,10 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
   const { bindings, introductions, escaped, writes, createCallees } = bindingFacts(sourceFiles);
+  // (#7608) The lib declares no `globalThis`: the checker's own symbol has no declaration, which `no-user` accepts.
+  const noUser = makeIrAmbientBindingPredicate(checker, "no-user");
   const pristine = (identifier: ts.Identifier) =>
-    !bindings.has(identifier.text) && (libOnly(identifier) || isCheckerGlobalThis(checker, identifier));
+    !bindings.has(identifier.text) && (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
