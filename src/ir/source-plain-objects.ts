@@ -20,7 +20,7 @@
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
-import { holdsRegExpExec, type ProgramObjects } from "./program/dynamic-value-kinds.js";
+import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
 import {
   nativeObjectStaticCall,
@@ -54,12 +54,15 @@ import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
  */
 const MAY_NAME_GROUP = /\(\?<[^=!]/;
 /**
- * (#7715) Whether a match of the literal `text` may have a part the realm's `exec` does not build: a named group's
- * `groups` object, or the `d` flag's `indices`.
+ * (#7715) The parts a match of the literal `text` may have that the realm does not build: a named group's `groups`
+ * object, the `d` flag's `indices`.
  */
-const hasUnbuiltMatchParts = (text: string): boolean => {
+const unbuiltMatchParts = (text: string): RegExpMatchPart[] => {
   const { pattern, flags } = parseRegExpLiteralText(text);
-  return MAY_NAME_GROUP.test(pattern) || flags.includes("d");
+  return [
+    ...(MAY_NAME_GROUP.test(pattern) ? (["groups"] as const) : []),
+    ...(flags.includes("d") ? (["indices"] as const) : []),
+  ];
 };
 
 /**
@@ -101,7 +104,7 @@ export function programObjects(
   let createsFromPrototype = false;
   const realmObjects = new Set<RealmObject>();
   const memberNames = new Set<string>();
-  let regexpUnbuiltMatchParts = false;
+  const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesExec = false;
   let readsString = false;
   let namesFromCharCode = false;
@@ -155,7 +158,7 @@ export function programObjects(
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
-      regexpUnbuiltMatchParts ||= hasUnbuiltMatchParts(node.text);
+      unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
     // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
     const access = node.parent;

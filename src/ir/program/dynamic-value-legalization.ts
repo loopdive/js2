@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dynamicDateConstruction } from "./dynamic-date.js";
 import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
+import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 
 /**
  * (#7354 D1) Dynamic-value legalization for the Prepared standalone WasmGC source program.
@@ -192,6 +193,8 @@ export function legalizeDynamicValues(
         return dynamicWrapperConstruction(objectStatics, instr, ctor, args);
       case "date":
         return dynamicDateConstruction(objectStatics, instr, args);
+      case "regexp":
+        return dynamicRegExpConstruction(objectStatics, instr, args);
       case "array":
         return dynamicArrayConstruction(objectStatics, instr, args);
       case "object":

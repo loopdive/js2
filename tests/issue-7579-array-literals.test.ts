@@ -48,6 +48,8 @@ var out = a[i] + "|" + a.length + "|" + a[3] + String(a[5]) + "|" + b[0] + b[1] 
 ];
 
 const MODULE: readonly (readonly [string, string])[] = [
+  // (#7717) A closure's arguments object.
+  ["reads a closure's arguments object", "var f = function () { return arguments[0]; }; var out = String(f(3)) + f();"],
   [
     "enumerates a literal in function-local for-in order",
     'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',

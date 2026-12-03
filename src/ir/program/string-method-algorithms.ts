@@ -4,6 +4,7 @@
  * one row each over one algorithm: RequireObjectCoercible(this value), its ToString, the arguments' conversions left to
  * right (each can call the program's code, `stringOf` / `toNumber`), then one native realm callable on the string. The
  * positions are integers (`string-positions.ts`), so a row states only how they combine into the callable's operands.
+ * (#7700) `replace` shares the receiver check and runs the search value's @@replace instead (`regexpReplace`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
@@ -12,6 +13,8 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { regexpReplace } from "./dynamic-regexp-test.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 
@@ -38,7 +41,7 @@ interface StringMethod {
   readonly operands?: (p: Positions, args: readonly IrValueId[], length: IrValueId) => IrValueId[];
 }
 
-const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = {
+const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, "replace">, StringMethod>> = {
   trim: { args: [], native: "js.object.string-trim", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
@@ -81,20 +84,7 @@ export function stringMethod(
   name: NativeStringPrototypeAlgorithm,
   result: IrValueId,
 ): IrInstr[] {
-  const method = METHODS[name];
-  const run = (r: IrValueId): IrInstr[] => {
-    const [text, ref] = [b.fresh(), b.fresh()];
-    const body: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
-    const p = positions(b.fresh, body);
-    const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
-    // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
-    const operands = method.operands?.(p, args, p.length(text)) ?? args;
-    const answer = method.answer === "string" ? r : b.fresh();
-    body.push(realmCall(method.native, [ref, ...operands], answer));
-    if (method.answer === "string") return body;
-    const number = method.answer === "index" ? p.asNumber(answer) : answer;
-    return [...body, b.intrinsic(call.instr, "js.number.box", [number], r)];
-  };
+  const run: Arm = name === "replace" ? (r) => regexpReplace(b, call, r) : (r) => nativeRow(b, call, METHODS[name], r);
   const uncoercible = receiverKinds(b, call.receiver, call.detached).filter(isUncoercible);
   if (uncoercible.length === 0) return run(result);
   const refused = b.fresh();
@@ -108,6 +98,21 @@ export function stringMethod(
       CARRIER,
     ),
   ];
+}
+
+/** A native row's algorithm on the receiver's ToString, into the carrier `r`. */
+function nativeRow(b: ObjectStaticBuilders, call: BuiltinCall, method: StringMethod, r: IrValueId): IrInstr[] {
+  const [text, ref] = [b.fresh(), b.fresh()];
+  const body: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
+  const p = positions(b.fresh, body);
+  const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
+  // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
+  const operands = method.operands?.(p, args, p.length(text)) ?? args;
+  const answer = method.answer === "string" ? r : b.fresh();
+  body.push(realmCall(method.native, [ref, ...operands], answer));
+  if (method.answer === "string") return body;
+  const number = method.answer === "index" ? p.asNumber(answer) : answer;
+  return [...body, b.intrinsic(call.instr, "js.number.box", [number], r)];
 }
 
 /** The converted argument `value` (absent: `undefined`) of `kind`: its conversion appended to `body`, `p`'s buffer. */

@@ -106,6 +106,7 @@ interface RealmFamilyNames {
   readonly wrapper: NativeWrapperConstructor;
   readonly array: "Array";
   readonly date: "Date";
+  readonly regexp: "RegExp";
   readonly object: "Object";
   readonly function: "Function";
   readonly bigint: "BigInt";
@@ -141,7 +142,7 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  */
 export const realmObjectsOfMethod = (name: string): readonly RealmObject[] =>
   REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name));
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "regexp";
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -162,6 +163,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("wrapper", NATIVE_WRAPPER_CONSTRUCTORS),
   ...constructors("array", ["Array"]),
   ...constructors("date", ["Date"]),
+  ...constructors("regexp", ["RegExp"]),
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
   ...constructors("bigint", ["BigInt"]),
