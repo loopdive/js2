@@ -1,7 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 // #7694: Array.prototype.push on the Prepared standalone path, through the array-method table.
 import { afterEach, it, vi } from "vitest";
-import { agreesWithNode, freshRealmOut, runnerOptions, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  throwsAsNode,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -22,7 +28,7 @@ it("pushes onto an array held in a variable, a property and this.x of a prototyp
     out += ":" + String(o.h.push(4)) + ":" + String(holes.hasOwnProperty(1)) + ":" + String(holes[3]);
   `));
 
-it("pushes onto a typed array in a program that creates no function value", () =>
+it("pushes onto an array literal in a program that creates no function value", () =>
   agrees(`
     var a = [1, 2, 3];
     var n = a.push(4);
@@ -51,7 +57,7 @@ it("throws the TypeError for String, nullish, oversized and read-only receivers"
   agrees(`
     var push = Array.prototype.push;
     var out = "";
-    try { push.call("ab", 1); } catch (e) { out += String(e instanceof TypeError); }
+    try { push.call("ab"); } catch (e) { out += String(e instanceof TypeError); }
     try { push.call(new String("")); } catch (e) { out += String(e instanceof TypeError); }
     try { push.call(null, 1); } catch (e) { out += String(e instanceof TypeError); }
     var big = { length: 9007199254740991 };
@@ -61,4 +67,28 @@ it("throws the TypeError for String, nullish, oversized and read-only receivers"
     try { push.call(fixed); } catch (e) { out += String(e instanceof TypeError); }
   `));
 
-it("throws out of an uncaught push onto a String", () => throwsAsNode(`Array.prototype.push.call("ab", 1);`));
+// Apart from the String receivers above: a program holding String objects aborts any index read (a gap of member
+// access, not of push).
+it("keeps the elements Set before a failing Set or a read-only length", () =>
+  agrees(`
+    var push = Array.prototype.push;
+    var out = "";
+    var fixed = {};
+    Object.defineProperty(fixed, "length", { value: 0 });
+    try { push.call(fixed, "z"); } catch (e) { out += ":" + String(e instanceof TypeError) + fixed[0] + String(fixed.length); }
+    var t = { length: 0, set 1(v) { throw new RangeError("no " + v); } };
+    try { push.call(t, "a", "b", "c"); } catch (e) { out += ":" + String(e instanceof RangeError) + e.message; }
+    out += ":" + t[0] + String(t.length) + String(t.hasOwnProperty("2"));
+  `));
+
+it("throws out of an uncaught push without arguments onto a String", () =>
+  throwsAsNode(`Array.prototype.push.call("ab");`));
+
+it("aborts push with arguments on a String object: it would define an index property first", () =>
+  abortsAtRunTime(
+    `var s = new String("ab");
+    try { [].push.call(s, 1); } catch (e) {}
+    var out = s[2];`,
+    runnerOptions(),
+    "Array.prototype.push on a String: the realm lacks its index properties",
+  ));

@@ -21,8 +21,8 @@ const METHOD = "push";
 /**
  * Array.prototype.push (§23.1.3.23) Sets each argument at the next index, in order, then `length`, and answers the new
  * length; a length past 2^53 - 1 is the TypeError before any Set. A call through the realm's built-in caller reads its
- * arguments from the caller's vector. On a String, push without arguments is the TypeError of its Set of `length`; one
- * that may pass arguments would first define an index on the String object, which the realm cannot: the run-time abort.
+ * arguments from the caller's vector. On a String, push without arguments is the TypeError of its Set of `length`; with
+ * arguments it would first define an index on the String object, which the realm cannot: the run-time abort.
  */
 export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
@@ -73,7 +73,20 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
         ),
       ];
     };
-  const withoutArguments = argumentVector === undefined && args.length === 0;
-  const onString = (withoutArguments ? stringMutation : stringIndices)(b, instr, METHOD);
-  return arrayLikeReceiver(b, call, METHOD, onString, push, result);
+  return arrayLikeReceiver(b, call, METHOD, onString(b, call), push, result);
+}
+
+/** push on a String: the TypeError without arguments, else the abort; a vector's count decides at run time. */
+function onString(b: ObjectStaticBuilders, { instr, args, argumentVector }: BuiltinCall) {
+  const [mutation, indices] = [stringMutation(b, instr, METHOD), stringIndices(b, instr, METHOD)];
+  if (argumentVector === undefined) return args.length === 0 ? mutation : indices;
+  return (r: IrValueId): IrInstr[] => {
+    const [count, zero, passes] = Array.from({ length: 3 }, b.fresh);
+    return [
+      closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64),
+      numberConst(0, zero),
+      { kind: "binary", op: "f64.gt", lhs: count, rhs: zero, result: passes, resultType: BOOLEAN },
+      b.branch(passes, indices, mutation, r, CARRIER),
+    ];
+  };
 }
