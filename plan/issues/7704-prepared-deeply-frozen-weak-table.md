@@ -21,8 +21,8 @@ related: [7695, 7380, 7684]
 
 Measured by the #7695 lane on 2026-12-02, `origin/main` `d93a7ae7`, Node 22.23.5, 4 cores; probe `.tmp/acorn-ir.mts`
 (acorn 8.16.0 as a script, cut after N top-level statements, `compile()` of `src/test262/test262-prepared-entry.ts`,
-`target: "standalone"`, `JS2WASM_VALIDATE_PREPARED` unset). Write-up: `plan/issues/7695-prepared-compile-time-superlinear.md`
-term 4.
+`target: "standalone"`, `JS2WASM_VALIDATE_PREPARED` unset). Write-up: issue #7695 (on branch
+`claude/inspiring-gates-0vbz2g-7695`), term 4.
 
 - `src/ir/program/data.ts` kept `const deeplyFrozen = new WeakSet<object>()` holding every object `immutableCopy`
   returned and every object `freezePreparedIrRuntimeValue` froze. At N=300: 3.8 M adds, 25 M `has`, at least 1.9 M
