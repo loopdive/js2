@@ -1,9 +1,10 @@
 ---
 id: 7691
 title: "Prepared path: acorn's one-off walls (script form)"
-status: in-progress
+status: done
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
+completed: 2026-12-03
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -58,15 +59,6 @@ existing `carrierOperand` (`dynamic-comparison-lowering.ts`), the same helper
 the dynamic `+` and equality operands use. Off the lane `storedCarrierValue`
 falls back to `boxConcrete`, so the ordinary pipeline is unchanged.
 
-A parenthesised function-expression initializer (`var f = (function (a) {
-return a; });`) refused with `proven dynamic binding 'f'
-initializer has no supported carrier`, while the bare form compiled. The
-`var` statement's function-value test (`dynamicHomeClosure` in
-`lowerVariableDeclaration`) and the planner's `staticFunctionValue`
-(`source-dynamic-contracts.ts`, the direct-call fact) each peel parentheses
-once (`stripParens`), so both sides agree. The parenthesised program now
-compiles to the same bytes as the bare one.
-
 **Group B: a labeled statement as a function's last statement**
 (`src/ir/from-ast.ts`, `lowerTail`). Add `LabeledStatement` to the existing
 Prepared arm that lowers a tail for-in through `lowerStmt` and
@@ -78,12 +70,21 @@ Prepared arm that lowers a tail for-in through `lowerStmt` and
   `boxForDynamicStorage` (was `boxForDynamicModuleStorage`) instead of its own
   copy of the box-if-possible block: one helper for module and local dynamic
   storage, the duplicate removed.
-- `lowerElementStore` puts a raw-object receiver on the carrier with
-  `concreteIntoDynamic` before its existing dynamic-receiver arm, the same
-  step `lowerCarrierOperand` takes for an argument.
+- `lowerElementStore` puts a raw-object receiver on the carrier before its
+  existing dynamic-receiver arm, with the predicate the member read and the
+  compound write already use (`isRawExternrefReceiver`).
+
+**Group E: a parenthesised function-expression initializer** (`var f = (function (a) {
+return a; });`) refused with `proven dynamic binding 'f'
+initializer has no supported carrier`, while the bare form compiled. The
+`var` statement's function-value test (`dynamicHomeClosure` in
+`lowerVariableDeclaration`) and the planner's `staticFunctionValue`
+(`source-dynamic-contracts.ts`, the direct-call fact) each look through the parentheses
+(`stripParens`), so both sides agree. The parenthesised program now
+compiles to the same bytes as the bare one.
 
 **Reuses:** `carrierOperand`, `storedCarrierValue`, `concreteIntoDynamic`,
-`terminateTailFallOut`, `lowerStmt`, `stripParens`. **Removes:** the inline box block in the
+`terminateTailFallOut`, `lowerStmt`, `stripParens`, `isRawExternrefReceiver`. **Removes:** the inline box block in the
 identifier assignment.
 
 **Tests:** `tests/issue-7691.test.ts` with `agreesWithNode`, one program per
@@ -102,7 +103,9 @@ element store and a chained assignment on a `{}` local.
   and agree with node.
 - `npm run -s check:prepared-bytes` identical to base; ordinary pipeline bytes
   identical (`scripts/byte-diff-corpus.mts --corpus sample`).
-- Code quality: no new function, file or predicate; net lines in `from-ast.ts` do not grow; no size grant needed.
+- Code quality: no new file or predicate, one new helper (`carrierReceiver`)
+  that replaces three inline copies; net lines in `from-ast.ts` do not grow; no
+  size grant needed.
 - No test verdict regresses; an expectation changes only where a refusal
   correctly moved, listed in the PR.
 
@@ -123,7 +126,29 @@ element store and a chained assignment on a `{}` local.
   (`tests/issue-7562-prepared-arguments.test.ts` covers it). The pre-commit hook
   runs every changed test file, so the row had to go with this change.
 
-Found while testing (not built here; each still refuses or aborts by name):
+- **After the adversarial review** (2026-12-03, verdict "quality goal not
+  met", no correctness bug; every finding fixed or answered):
+  - One `carrierReceiver` helper replaces the three inline "raw externref
+    receiver onto the carrier" steps (element store, compound member write,
+    element read).
+  - The element read admits a raw-object receiver for a computed key too, so
+    `keys[k]` reads what `keys[k] = v` stored.
+  - The `var` initializer boxes with `carrierOperand`, so
+    `var f = 0 || function () {}` and `var r = (e = function () {})` compile.
+  - A test pins the planner's side: the parenthesised program is the bare
+    one's binary.
+  - Not changed: the conditional arm (`c ? function … : function …`) keeps the
+    narrow boxer here because #7686 owns `lowerConditionalBranches`. The
+    module-closure demote check and the `const` closure arm stay unpeeled:
+    peeling them changes which closures the ordinary pipeline claims. The
+    captured-cell write keeps its own boxing: off the Prepared lane it boxes a
+    closure where `boxForDynamicStorage` does not.
+  - A `{}` local merged from two branches (`var o = {}; if (x) o = {}; o[k] = 1`)
+    still ends in a run-time abort, now with the legalization's text (`box of a
+    non-primitive value`) instead of the front end's, as the property store
+    already did.
+
+Found while testing (not built here; each aborts by name at run time):
 
 - A store of a computed string key the receiver lacks (`keys[k] = true` on a
   new key) is the realm's run-time abort (#7486 `UNPINNED_KEY`), on any
@@ -131,10 +156,6 @@ Found while testing (not built here; each still refuses or aborts by name):
 - `s.length` of a dynamic string aborts at run time (`member read 'length' of
   a string needs its own length and index properties`). Acorn's `skipSpace`
   reads `this.input.length`.
-- A computed element read on a `{}` local (`keys[2]`) refuses (`element
-  access on externref … not in slice 12`).
-- `var f = null || function () {}` at top level refuses (`proven dynamic
-  binding 'f' initializer has no supported carrier`).
 
 ## Follow-ups (not built here)
 

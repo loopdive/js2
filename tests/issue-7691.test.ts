@@ -3,8 +3,9 @@
 // #7691 — acorn's one-off walls on the Prepared path, script form. Each program is reduced from the acorn site and
 // checked against node (tests/helpers/prepared-node-agreement.ts): once with node's `out`, once with a wrong one that
 // must throw. A run-time abort fails either check.
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { compile } from "../src/test262/test262-prepared-entry.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -128,6 +129,36 @@ var h = { x: undefined, y: undefined };
 var r = clash(h, "x", "init") + clash(h, "x", "get") + clash(h, "x", "init") + clash(h, "y", "get");
 var keep = function (a) { a = function () { return 1; }; return a; };
 var out = collect([2, 3]) + "|" + r + "|" + h.x.init + h.x.get + h.y.init + h.y.get + "|" + typeof keep(0) + keep(0)();
+`),
+  300_000,
+);
+
+// The planner's direct-call fact (`staticFunctionValue`) peels too: the parenthesised program is the bare one's bytes.
+it("compiles a parenthesised function-expression initializer to the bare one's binary", async () => {
+  const binary = async (initializer: string) =>
+    (await compile(`var f = ${initializer}; var out = String(f(1));`, runnerOptions())).binary;
+  const bare = await binary("function (a) { return a; }");
+  expect(bare.length).toBeGreaterThan(0);
+  expect(await binary("((function (a) { return a; }))")).toEqual(bare);
+}, 300_000);
+
+// A closure a `var` initializer yields through `||` or an assignment is its function value; a computed key reads a
+// `{}` local as it stores into one.
+it(
+  "initializes a var with a closure-valued expression and reads a raw-object local by a computed key",
+  () =>
+    agrees(`
+var e;
+var b = 0 || function () { return 2; };
+var r = (e = function () { return 3; });
+function table(list) {
+  var keys = {};
+  keys[0] = "a"; keys[1] = "b";
+  var seen = "";
+  for (var i = 0; i < list.length; i++) seen += keys[list[i]] + ",";
+  return seen + keys[2];
+}
+var out = b() + "|" + r() + "|" + (r === e) + "|" + table([1, 0]);
 `),
   300_000,
 );
