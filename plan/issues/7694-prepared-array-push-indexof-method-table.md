@@ -282,6 +282,20 @@ is `null`. Left as they are: `wherePositive` stays in `dynamic-array-like.ts`, a
 carrier-typed branch rather than a Number step. The wrapper-reservation cost is
 the follow-up below.
 
+## Merge of main after #7752 (2026-12-03)
+
+#7752 (Object.keys, #7710) and #7711 (Function.prototype.call's argument
+vector) landed first. One definition of each shared helper remains:
+- `typeErrorAnswer` with `TO_OBJECT` (`dynamic-realm-calls.ts`). Main's
+  local `receiverTypeError`, object-statics' `throwing` and its `TO_OBJECT`
+  copy are gone.
+- #7710's `ownPropertyOfKind`, `splitKinds` and `boxedBoolean`, the last in
+  `dynamic-value-chains.ts`.
+- `booleanConst` stays in `dynamic-value-types.ts`.
+- #7711's `callSpliced` with `numberConst`, `closureCall` from
+  `dynamic-realm-calls.ts`.
+- The wrapper reservation follows main's own-key-list Array source.
+
 ## Follow-ups (not in this PR)
 
 - `map` (1 call in acorn, needs callback invocation and array creation).

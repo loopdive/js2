@@ -40,6 +40,7 @@ import {
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
+import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
@@ -153,7 +154,7 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
       objectStatic !== undefined;
-    if (objectStatic === "getOwnPropertyNames") realmFamilies.add("array");
+    if (isOwnKeyListStatic(objectStatic)) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     functions ||=
@@ -180,12 +181,12 @@ export function programObjects(
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
-  if (escapes || staticValues.has("getOwnPropertyNames")) realmFamilies.add("array");
+  if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
   // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
   // two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array family's
-  // last source (`escapes`, getOwnPropertyNames) so a borrowed call there still boxes.
+  // last source (`escapes`, an own-key list static) so a borrowed call there still boxes.
   if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
