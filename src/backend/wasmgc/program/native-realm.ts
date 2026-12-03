@@ -172,6 +172,7 @@ import {
   fillNativeSourceObjectResources,
   nativeSourceObjectReservationInventory,
   requireCompletedNativeSourceObjects,
+  nativeSourceObjectsFormatIndexKeys,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
 
@@ -486,7 +487,7 @@ function reserveKernelResources(
     ? reserveNativeRealmArrays(
         tx,
         key,
-        features.includes("js.object.own-names") || features.includes("js.object.regexp-exec"),
+        nativeSourceObjectsFormatIndexKeys(features) || features.includes("js.object.regexp-exec"),
       )
     : undefined;
   const layoutRequirements = {

@@ -74,6 +74,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.defineProperty%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyNames%",
+      "%Object.hasOwn%",
+      "%Object.keys%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",

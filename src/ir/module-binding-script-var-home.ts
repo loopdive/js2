@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 V) The IR's own home for a SCRIPT `var`, for a pipeline with no legacy
- * slot to share (the Prepared whole-program path). Codegen's `scriptVarHome`
+ * (#7354 V) The IR's own home for a top-level `var`, for a pipeline with no
+ * legacy slot to share (the Prepared whole-program path). (#7685) An ES
+ * module's `var` gets the same home: it is a binding of the module environment
+ * record, hoisted and `undefined` before its initializer like a script's (only
+ * a script's also makes a global-object property). Codegen's `scriptVarHome`
  * names the carrier of the `__mod_<name>` slot legacy allocated; here the IR
  * allocates the global itself, so the home follows from the checker type and
  * the binding's uses alone, in the same `IrScriptVarHome` vocabulary the
@@ -11,7 +14,7 @@
  * its initializer (`scriptVarReadsFollowInitializer`), since an `f64` or `i32`
  * global cannot hold the hoisted `undefined`, and whose stored values are all
  * typed. (#7354 H) Where the lane has the dynamic carrier, every other
- * top-level script `var` gets the `dynamic` home: the carrier holds `undefined`
+ * top-level `var` gets the `dynamic` home: the carrier holds `undefined`
  * before the initializer runs, so it needs no reads proof, and a value the
  * carrier cannot hold yet is refused at its store, not here. A string home
  * needs the presentation's string policies (#7354 Str).
@@ -24,17 +27,23 @@ import { GLOBAL_CONSTANTS } from "../shared/ambient-intrinsics.js";
 import { isJsPropertyDeclarationTarget } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import { type NamedVariableDeclaration, scriptVarReadsFollowInitializer } from "./module-binding-script-var.js";
-import { type IrModuleBindingDeclaration, type IrScriptVarHome, moduleBindingDeclarations } from "./module-bindings.js";
+import {
+  type IrModuleBindingDeclaration,
+  type IrScriptVarHome,
+  moduleBindingDeclarations,
+  sourceModuleExportsSymbol,
+} from "./module-bindings.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
 
 /**
- * The `scriptVarHome` resolver option of a pipeline whose IR owns every script `var`'s storage, over the
+ * The `scriptVarHome` resolver option of a pipeline whose IR owns every top-level `var`'s storage, over the
  * program's `startupSources`: every source but its literal dynamic-code sources (#7363 A3, #7487). Every script of a
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
- * file to be the program's only startup source: a read in a script that runs first would otherwise go unseen. The
- * dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own globals, so a
- * script that runs first would read the carrier's null. A dynamic-code source breaks neither rule. A called eval
+ * file to be the program's only startup source: a read in another script or module that runs first would otherwise
+ * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own
+ * globals, so a script that runs first would read the carrier's null. (#7715) A leaf module's private `var` meets
+ * both in a program of several sources (`ownsStartup`). A dynamic-code source breaks neither rule. A called eval
  * source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
  * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
  * see only the declaring file), so neither stores a hoisted `undefined`, owns a binding asked about here or writes
@@ -47,25 +56,38 @@ import { moduleDeclares } from "./select-planned-closure-operands.js";
 export function irOwnedScriptVarHome(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
+  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
   const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
+  // (#7715) A leaf module's private `var` is as unseen as a sole source's: only the module's own code spells it, and
+  // its initializer runs before any importer can call back into it.
+  const ownsStartup = (declaration: NamedVariableDeclaration): boolean => {
+    const source = declaration.getSourceFile();
+    const binding = checker.getSymbolAtLocation(declaration.name);
+    return (
+      source === soleSource ||
+      (isLeafModule(source, resolvedDependencies) &&
+        binding !== undefined &&
+        !sourceModuleExportsSymbol(source, binding, checker))
+    );
+  };
   return (declaration) => {
     if (!isNamedVariableDeclaration(declaration)) return undefined;
-    // A script `var` only: the resolver asks for nothing else, but the dynamic provenance asks for every
-    // top-level variable, and a lexical or ES-module global is typed by the resolver.
-    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0 || ts.isExternalModule(declaration.getSourceFile()))
-      return undefined;
+    // A `var` only: the resolver asks for nothing else, but the dynamic provenance asks for every top-level
+    // variable, and a lexical global is typed by the resolver.
+    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0) return undefined;
     // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
-    // declaration: a script var sharing its name with a function declaration has no sound home.
+    // declaration: a var sharing its name with a function declaration has no sound home.
     if (moduleDeclares(declaration.getSourceFile(), declaration.name.text, true))
       throw new IrUnsupportedError(
         "type-resolution-unsupported",
         "build",
         `script var ${declaration.name.text} shares its binding with a function declaration`,
       );
-    // A script `var` of a non-writable global value property never stores.
-    if (declaration.getSourceFile() !== soleSource || GLOBAL_CONSTANTS.has(declaration.name.text)) return undefined;
+    // A script `var` of a non-writable global value property never stores; a module's of that name keeps the
+    // resolver's scalar rule.
+    if (!ownsStartup(declaration) || GLOBAL_CONSTANTS.has(declaration.name.text)) return undefined;
     // (#7372 1b) A repeated `var` is one binding: the home is its first declarator's (the resolver's canonical one),
     // each later one a write. A JS property declaration on the binding (`o.p = v`, `Object.defineProperty(o, …)`)
     // declares no binding; the call itself is refused by name where from-ast meets it (#7364).
@@ -88,6 +110,23 @@ export function irOwnedScriptVarHome(
     // (#7372) A `var` nested in top-level code has the same global; its reads never follow a proven initializer.
     return storesDynamic && !annotated ? "dynamic" : undefined;
   };
+}
+
+/** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
+function isLeafModule(
+  source: ts.SourceFile,
+  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+): boolean {
+  return (
+    ts.isExternalModule(source) &&
+    !resolvedDependencies?.get(source)?.length &&
+    !source.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) ||
+        ts.isImportEqualsDeclaration(statement) ||
+        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
+    )
+  );
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {
