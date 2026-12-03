@@ -20,7 +20,7 @@ import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
 import { makeModuleInitSynthetic } from "./module-init.js";
-import { bigIntOperandOption, type IrModuleBindingIdentity } from "./module-bindings.js";
+import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
 import type { IrType } from "./core/types.js";
@@ -117,10 +117,11 @@ function lowerUnitOnce(
     let symbol = input.checker.getSymbolAtLocation(node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
-    const declaration = symbol?.valueDeclaration;
+    // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
+    const declarations = imported ? [symbol?.valueDeclaration] : bindingDeclarationCandidates(node, input.checker);
     const global =
       lowering.blockFunctionHomes?.resolve(node, symbol) ??
-      (declaration ? lowering.globalByDeclaration.get(declaration) : undefined);
+      declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean);
     if (!global) return undefined;
     if (writeValue && (imported || !global.identity.mutable))
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);

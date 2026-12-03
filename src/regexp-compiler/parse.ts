@@ -50,7 +50,8 @@
  *   - Unicode 17 properties of strings and finite v-set union, intersection,
  *     and subtraction, lowered through existing CPCLASS/string alternations
  */
-import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V, RegexUnsupportedError } from "./bytecode.js";
+import { RegexUnsupportedError } from "./bytecode.js";
+import { RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../runtime/contracts/regexp-bytecode.js";
 import {
   evaluateUnicodeStringClass,
   hasUnicodeStringSetSyntax,
