@@ -28,6 +28,7 @@ import {
   type RealmGlobals,
 } from "./realm-static-call.js";
 import {
+  BUILTIN_RUNG_NAMES,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
@@ -41,7 +42,7 @@ import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
-import { isScriptThis } from "./this-binding.js";
+import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 /**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
@@ -68,6 +69,7 @@ export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
   readsDeclarationValue: boolean,
   globals: RealmGlobals,
+  topLevelThis: TopLevelThisPlan = planTopLevelThis(),
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -161,7 +163,7 @@ export function programObjects(
       ts.isAccessor(node) ||
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
-    globalObject ||= isScriptThis(node);
+    globalObject ||= topLevelThis(node) === "script";
     if (ts.isPropertyAccessExpression(node)) namesPow ||= node.name.text === "pow";
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       namesPow ||= node.argumentExpression.text === "pow";
@@ -178,6 +180,11 @@ export function programObjects(
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
+  // Borrowed pop boxes Boolean and Number receivers, which can escape through an inherited length accessor.
+  if (methodValues.has(BUILTIN_RUNG_NAMES.arrayPop) && realmFamilies.has("array")) {
+    wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
+    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
+  }
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
   return {

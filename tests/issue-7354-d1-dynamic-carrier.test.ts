@@ -201,7 +201,8 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
       "a typed local through a conditional",
       "",
       "const n: number = 1 > 0 ? id(1) : 2; return n;",
-      "ternary branches have different types (dynamic vs f64)",
+      // (#7686) The conditional joins on the carrier; the refusal is the typed binding's.
+      "local 'n' annotated as f64 but initializer is dynamic",
     ],
     [
       "a typed literal property",

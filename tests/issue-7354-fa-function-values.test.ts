@@ -129,11 +129,7 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (tests/issue-7354-f2-calls-through-values).
     // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
     // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
-    [
-      "`arguments` in the body",
-      "var f = function () { return arguments.length; }; f();",
-      "arguments.length outside its function's entry prologue",
-    ],
+    // (#7680) `arguments.length` in a function expression reads the call's count: tests/issue-7562-prepared-arguments.test.ts.
     // A var that shares its name with a function declaration: its home does not hold the hoisted function, and a
     // direct call of the name would bind the declaration and ignore the var's store (review round 2, N1).
     ...[
@@ -175,11 +171,7 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       // (#7562) the function's own arguments object, beyond `arguments.length`, is refused by name.
       "arguments object beyond arguments.length",
     ],
-    [
-      "a closure assigned to a parameter",
-      "var f = function (a) { a = function () { return 1; }; return a; }; f(1);",
-      'assignment to "a" (dynamic) got closure()->dynamic',
-    ],
+    // (#7691) A closure assigned to a parameter is stored as its function value (tests/issue-7691.test.ts).
     // (#7354 L0c) A closure reading a local declared after it now reads the hoisted `var` (an agreement test below).
     // (#7354 F1) `+=` on a parameter, `+`, `String(f)` and `typeof` of a function value:
     // tests/issue-7354-f1-*.test.ts.
