@@ -8,10 +8,10 @@
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { F64 } from "./dynamic-value-types.js";
+import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
@@ -94,8 +94,6 @@ function objectStatic(
 ): IrInstr[] {
   const [first, second, third] = args as [IrValueId, IrValueId, IrValueId | undefined];
   const undefinedValue = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
-  const throwing = (message: string, r: IrValueId) =>
-    typeErrorThen({ ...b, carrier: CARRIER }, message, undefinedValue(r));
   /** The kernel uses one operation for objects and functions; emit that arm once. */
   const byKind = (
     value: IrValueId,
@@ -139,14 +137,14 @@ function objectStatic(
         undefinedMap === "none" && kind === "undefined"
           ? [carried(object, s)]
           : nullish(kind)
-            ? throwing("Cannot convert undefined or null to object", s)
+            ? typeErrorAnswer(b, instr, TO_OBJECT, s)
             : kind === "string"
               ? b.abort(instr, ownPropertiesOfString, s)
               : [carried(object, s)],
       r,
     );
   const onObject = (object: Arm) =>
-    byKind(first, object, (_kind, r) => throwing(`Object.${name} called on non-object`, r), result);
+    byKind(first, object, (_kind, r) => typeErrorAnswer(b, instr, `Object.${name} called on non-object`, r), result);
   switch (name) {
     case "defineProperty":
       return onObject((r) =>
@@ -168,7 +166,7 @@ function objectStatic(
           ),
         (kind, r) =>
           nullish(kind)
-            ? throwing("Cannot convert undefined or null to object", r)
+            ? typeErrorAnswer(b, instr, TO_OBJECT, r)
             : withKey(second, () =>
                 kind === "string" ? b.abort(instr, ownPropertiesOfString, r) : [undefinedValue(r)],
               ),
@@ -179,13 +177,10 @@ function objectStatic(
         first,
         unlessUnheld(first, undefined, (r) => [realmCall("js.object.own-names", [first], r)]),
         (kind, r) => {
-          if (nullish(kind)) return throwing("Cannot convert undefined or null to object", r);
+          if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
           if (kind === "string") return b.abort(instr, ownPropertiesOfString, r);
           const length = b.fresh();
-          return [
-            { kind: "const", value: { kind: "f64", value: 0 }, result: length, resultType: F64 },
-            realmCall("js.object.create-array", [length], r),
-          ];
+          return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
         result,
       );
@@ -207,7 +202,7 @@ function objectStatic(
           if (create) return [create, ...defineAll(object, second, r, "none")];
           return served(kind)
             ? b.abort(instr, `Object.create with ${article(kind)} prototype`, r)
-            : throwing("Object prototype may only be an Object or null", r);
+            : typeErrorAnswer(b, instr, "Object prototype may only be an Object or null", r);
         },
         b.kinds.kindsOf(first),
         CARRIER,

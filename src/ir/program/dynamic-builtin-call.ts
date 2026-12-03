@@ -15,14 +15,13 @@ import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
   CALL_ARGUMENTS,
   argumentOf,
-  closureCall,
   functionMethodRungs,
   type CallerCall,
   type FunctionMethodBuilders,
 } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { closureCall, realmCall } from "./dynamic-realm-calls.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 

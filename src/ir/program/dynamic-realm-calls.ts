@@ -33,6 +33,30 @@ export function realmCall(
   };
 }
 
+/** The caller-route callable `symbol` on `args`, into `result`. */
+export const closureCall = (
+  symbol: string,
+  args: readonly IrValueId[],
+  result: IrValueId,
+  resultType = CARRIER,
+): IrInstr => ({
+  kind: "call",
+  target: irIntrinsicFuncRef(symbol),
+  args,
+  result,
+  resultType,
+});
+
+/** Get(`object`, `name`) into `result`, and the key it reads. */
+export function getNamed(b: Pick<ChainBuilders, "fresh" | "text">, object: IrValueId, name: string, result: IrValueId) {
+  const [text, key] = [b.fresh(), b.fresh()];
+  return {
+    key,
+    instrs: [b.text(name, text), carried(text, key)],
+    get: realmCall("js.object.get", [object, key, object], result),
+  };
+}
+
 const INTRINSIC_HELPER_PREFIX = "__ir_realm_intrinsic:";
 /**
  * (#7354 G1) The front end's helper symbol for a read of the realm's built-in function object `id` (an identifier
@@ -137,6 +161,18 @@ export const typeError = (b: RealmErrorBuilders, message: string): IrInstr[] =>
 /** {@link typeError}, then `answer`. */
 export const typeErrorThen = (b: RealmErrorBuilders, message: string, answer: IrInstr): IrInstr[] =>
   realmErrorThen(b, "js.object.create-type-error", message, answer);
+
+/** ToObject's TypeError message for `undefined` or `null`. */
+export const TO_OBJECT = "Cannot convert undefined or null to object";
+
+/** {@link typeErrorThen} answering `undefined` into `result`: the carrier arm of `instr` that throws `message`. */
+export const typeErrorAnswer = (
+  b: Pick<ChainBuilders, "fresh" | "text" | "intrinsic">,
+  instr: IrInstr,
+  message: string,
+  result: IrValueId,
+): IrInstr[] =>
+  typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
 
 /** A sloppy plain function may expose a live arguments object. The ordinary realm cannot supply it. */
 export function accessFunctionArguments(

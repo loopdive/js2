@@ -8,26 +8,29 @@ import {
   lengthOfArrayLike,
   setLength,
   stringMutation,
+  whereNonEmpty,
 } from "./dynamic-array-like.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { F64, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "pop";
 
-/** Array.prototype.pop (§23.1.3.22) reads the last element, deletes it, then writes length, even for an empty receiver. */
+/**
+ * Array.prototype.pop (§23.1.3.22) reads the last element, deletes it, then writes length, even for an empty receiver
+ * (whose `length` it Sets to +0).
+ */
 export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr } = call;
   const pop =
     (object: IrValueId) =>
     (r: IrValueId): IrInstr[] => {
-      const [length, zero, nonempty] = [b.fresh(), b.fresh(), b.fresh()];
+      const length = b.fresh();
       return [
         ...lengthOfArrayLike(b, instr, object, length),
-        numberConst(0, zero),
-        { kind: "binary", op: "f64.gt", lhs: length, rhs: zero, result: nonempty, resultType: BOOLEAN },
-        b.branch(
-          nonempty,
+        ...whereNonEmpty(
+          b,
+          length,
           (element) => {
             const [one, index, key] = [b.fresh(), b.fresh(), b.fresh()];
             return [
@@ -40,11 +43,10 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
             ];
           },
           (empty) => [
-            ...setLength(b, instr, METHOD, object, zero),
+            ...setLength(b, instr, METHOD, object, length),
             b.intrinsic(instr, "js.value.undefined", [], empty),
           ],
           r,
-          CARRIER,
         ),
       ];
     };

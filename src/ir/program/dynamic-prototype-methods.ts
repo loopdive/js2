@@ -48,7 +48,7 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
-import { typeErrorThen } from "./dynamic-realm-calls.js";
+import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -105,9 +105,10 @@ const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
- * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the conversion
- * methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array family, the statics it reads as values, and
- * `Function.prototype` (whose call answers `undefined`) where it holds the Function family.
+ * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
+ * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
+ * family, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds the
+ * Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -214,12 +215,7 @@ export function dynamicPrototypeMethodCall(
       b.branch(
         callable,
         (s) => b.abort(instr, "call of a different builtin through a method value", s),
-        (s) =>
-          typeErrorThen(
-            { ...b, carrier: CARRIER },
-            "Value is not callable",
-            b.intrinsic(instr, "js.value.undefined", [], s),
-          ),
+        (s) => typeErrorAnswer(b, instr, "Value is not callable", s),
         r,
         CARRIER,
       ),

@@ -1,9 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { nonNegative } from "./dynamic-function-methods.js";
-import { indexLoop } from "./dynamic-index-loop.js";
+import {
+  arrayLikeReceiver,
+  indexKey,
+  lengthOfArrayLike,
+  nonNegative,
+  stringIndices,
+  toIntegerOrInfinity,
+  whereNonEmpty,
+} from "./dynamic-array-like.js";
+import { indexSearch } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { booleanConst } from "./dynamic-value-chains.js";
@@ -21,14 +28,14 @@ export function arrayIndexOf(b: ObjectStaticBuilders, call: BuiltinCall, result:
     instr,
     args: [search, fromIndex],
   } = call;
-  const answer = (value: number, r: IrValueId): IrInstr[] => {
+  const notFound = (r: IrValueId): IrInstr[] => {
     const number = b.fresh();
-    return [numberConst(value, number), b.intrinsic(instr, "js.number.box", [number], r)];
+    return [numberConst(-1, number), b.intrinsic(instr, "js.number.box", [number], r)];
   };
   const find =
     (object: IrValueId) =>
     (r: IrValueId): IrInstr[] => {
-      const [length, zero, nonempty, start, stopped, hit] = Array.from({ length: 6 }, b.fresh);
+      const [length, start, stopped, hit] = Array.from({ length: 4 }, b.fresh);
       const element = search ?? b.fresh();
       const matches = (index: IrValueId, found: IrValueId): IrInstr[] => {
         const [key, present] = [b.fresh(), b.fresh()];
@@ -52,35 +59,28 @@ export function arrayIndexOf(b: ObjectStaticBuilders, call: BuiltinCall, result:
       };
       return [
         ...lengthOfArrayLike(b, instr, object, length),
-        numberConst(0, zero),
-        { kind: "binary", op: "f64.gt", lhs: length, rhs: zero, result: nonempty, resultType: BOOLEAN },
-        b.branch(
-          nonempty,
+        ...whereNonEmpty(
+          b,
+          length,
           (s) => [
             ...(search === undefined ? [b.intrinsic(instr, "js.value.undefined", [], element)] : []),
             ...startIndex(b, instr, fromIndex, length, start),
-            ...indexLoop(b, "indexOfIndex", start, length, () => [], { test: matches, stopped }),
+            ...indexSearch(b, "indexOfIndex", start, length, matches, stopped),
             { kind: "binary", op: "f64.lt", lhs: stopped, rhs: length, result: hit, resultType: BOOLEAN },
-            b.branch(
-              hit,
-              (t) => [b.intrinsic(instr, "js.number.box", [stopped], t)],
-              (t) => answer(-1, t),
-              s,
-              CARRIER,
-            ),
+            b.branch(hit, (t) => [b.intrinsic(instr, "js.number.box", [stopped], t)], notFound, s, CARRIER),
           ],
-          (s) => answer(-1, s),
+          notFound,
           r,
-          CARRIER,
         ),
       ];
     };
-  const onString = (r: IrValueId) =>
-    b.abort(instr, "Array.prototype.indexOf on a String: the realm lacks its index properties", r);
-  return arrayLikeReceiver(b, call, METHOD, onString, find, result);
+  return arrayLikeReceiver(b, call, METHOD, stringIndices(b, instr, METHOD), find, result);
 }
 
-/** ToIntegerOrInfinity(`fromIndex`), counted from `length` where it is negative and then at least 0, into `result`. */
+/**
+ * ToIntegerOrInfinity(`fromIndex`) into `result` where it is at least 0 (`+ 0` turns -0 into +0), else counted from
+ * `length` and then at least 0 (a NaN fromIndex fails the test too and starts at 0).
+ */
 function startIndex(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -89,20 +89,23 @@ function startIndex(
   result: IrValueId,
 ): IrInstr[] {
   if (fromIndex === undefined) return [numberConst(0, result)];
-  const [converted, whole, zero, negative, relative] = Array.from({ length: 5 }, b.fresh);
+  const [whole, zero, forward] = Array.from({ length: 3 }, b.fresh);
   return [
-    ...b.toNumber(instr, fromIndex, converted),
-    { kind: "unary", op: "f64.trunc", rand: converted, result: whole, resultType: F64 },
+    ...toIntegerOrInfinity(b, instr, fromIndex, whole),
     numberConst(0, zero),
-    { kind: "binary", op: "f64.lt", lhs: whole, rhs: zero, result: negative, resultType: BOOLEAN },
+    { kind: "binary", op: "f64.ge", lhs: whole, rhs: zero, result: forward, resultType: BOOLEAN },
     b.branch(
-      negative,
-      (r) => [{ kind: "binary", op: "f64.add", lhs: length, rhs: whole, result: r, resultType: F64 }],
+      forward,
       (r) => [{ kind: "binary", op: "f64.add", lhs: whole, rhs: zero, result: r, resultType: F64 }],
-      relative,
+      (r) => {
+        const fromEnd = b.fresh();
+        return [
+          { kind: "binary", op: "f64.add", lhs: length, rhs: whole, result: fromEnd, resultType: F64 },
+          ...nonNegative(b, fromEnd, r),
+        ];
+      },
+      result,
       F64,
     ),
-    // A NaN fromIndex starts at 0.
-    ...nonNegative(b, relative, result),
   ];
 }

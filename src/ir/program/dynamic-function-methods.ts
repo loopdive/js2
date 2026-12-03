@@ -11,8 +11,6 @@
  * key's string are the program's.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import {
   IR_CLOSURE_APPLY_ARGUMENTS,
   IR_CLOSURE_ARGUMENT,
@@ -34,9 +32,10 @@ import {
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { unlessStringObject } from "./own-property-guards.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { closureCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { nonNegative, readArrayLikeLength } from "./dynamic-array-like.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -60,21 +59,6 @@ export const CALL_ARGUMENTS = 3;
  * above it, and its RangeError is not modelled).
  */
 const LIST_LIMIT = 10_000;
-const STRING: IrType = Object.freeze({ kind: "string" });
-
-/** The caller-route callable `symbol` on `args`, into `result`. */
-export const closureCall = (
-  symbol: string,
-  args: readonly IrValueId[],
-  result: IrValueId,
-  resultType = CARRIER,
-): IrInstr => ({
-  kind: "call",
-  target: irIntrinsicFuncRef(symbol),
-  args,
-  result,
-  resultType,
-});
 
 /** Element `index` of the argument vector `vector` (`undefined` past its end). */
 export function argumentOf(b: ObjectStaticBuilders, vector: IrValueId, index: number) {
@@ -82,61 +66,12 @@ export function argumentOf(b: ObjectStaticBuilders, vector: IrValueId, index: nu
   return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
 }
 
-/** max(0, `value`) into `result` (NaN gives 0). */
-export function nonNegative(b: ObjectStaticBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
-  const [zero, positive] = [b.fresh(), b.fresh()];
-  return [
-    numberConst(0, zero),
-    { kind: "binary", op: "f64.gt", lhs: value, rhs: zero, result: positive, resultType: BOOLEAN },
-    b.branch(
-      positive,
-      // `value + 0` is `value` itself for a positive value: the arm's own copy of it.
-      (r) => [{ kind: "binary", op: "f64.add", lhs: value, rhs: zero, result: r, resultType: F64 }],
-      (r) => [numberConst(0, r)],
-      result,
-      F64,
-    ),
-  ];
-}
-
-/** Get(`object`, `name`) into `result`, and the key it reads. */
-function getNamed(b: ObjectStaticBuilders, object: IrValueId, name: string, result: IrValueId) {
-  const [text, key] = [b.fresh(), b.fresh()];
-  return {
-    key,
-    instrs: [b.text(name, text), carried(text, key)],
-    get: realmCall("js.object.get", [object, key, object], result),
-  };
-}
-
-/** Read and coerce `length` once. The caller applies its limit to this nonnegative integral value. */
-export function readArrayLikeLength(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  object: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const [value, converted, whole] = Array.from({ length: 3 }, b.fresh);
-  const length = getNamed(b, object, "length", value);
-  return [
-    ...length.instrs,
-    length.get,
-    ...b.toNumber(instr, value, converted),
-    { kind: "unary", op: "f64.trunc", rand: converted, result: whole, resultType: F64 },
-    ...nonNegative(b, whole, result),
-  ];
-}
-
 /** `then` where the call's `this` is callable, else a TypeError, into `result` (IsCallable(func), `apply`'s and `bind`'s step 2). */
 function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, result: IrValueId): IrInstr[] {
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
     kind === "function"
       ? then(r)
-      : typeErrorThen(
-          { ...b, carrier: CARRIER },
-          "Function.prototype method called on a value that is not a function",
-          b.intrinsic(call.instr, "js.value.undefined", [], r),
-        );
+      : typeErrorAnswer(b, call.instr, "Function.prototype method called on a value that is not a function", r);
   return b.kindChain(call.instr, call.receiver, result, arm, b.kinds.kindsOf(call.receiver), CARRIER);
 }
 
@@ -256,11 +191,7 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
       ? none(r)
       : IS_OBJECT[kind]
         ? unlessStringObject(b, instr, b.program, argArray, undefined, arrayLike)(r)
-        : typeErrorThen(
-            { ...b, carrier: CARRIER },
-            "CreateListFromArrayLike called on non-object",
-            b.intrinsic(instr, "js.value.undefined", [], r),
-          );
+        : typeErrorAnswer(b, instr, "CreateListFromArrayLike called on non-object", r);
   return whereCallable(
     b,
     call,

@@ -4,16 +4,16 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
-  failure,
   indexKey,
   lengthOfArrayLike,
   setLength,
   setOrThrow,
+  stringIndices,
   stringMutation,
 } from "./dynamic-array-like.js";
-import { closureCall } from "./dynamic-function-methods.js";
 import { indexLoop } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { closureCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "push";
@@ -21,7 +21,8 @@ const METHOD = "push";
 /**
  * Array.prototype.push (§23.1.3.23) Sets each argument at the next index, in order, then `length`, and answers the new
  * length; a length past 2^53 - 1 is the TypeError before any Set. A call through the realm's built-in caller reads its
- * arguments from the caller's vector.
+ * arguments from the caller's vector. On a String, push without arguments is the TypeError of its Set of `length`; one
+ * that may pass arguments would first define an index on the String object, which the realm cannot: the run-time abort.
  */
 export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
@@ -53,12 +54,11 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
         ];
       };
       return [
-        ...lengthOfArrayLike(b, instr, object, length),
+        ...lengthOfArrayLike(b, instr, object, length, max),
         argumentVector === undefined
           ? numberConst(args.length, count)
           : closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64),
         { kind: "binary", op: "f64.add", lhs: length, rhs: count, result: end, resultType: F64 },
-        numberConst(Number.MAX_SAFE_INTEGER, max),
         { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
         b.branch(
           fits,
@@ -67,11 +67,13 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
             ...setLength(b, instr, METHOD, object, end),
             b.intrinsic(instr, "js.number.box", [end], s),
           ],
-          (s) => failure(b, instr, "Array.prototype.push would make the length exceed 2^53 - 1", s),
+          (s) => typeErrorAnswer(b, instr, "Array.prototype.push would make the length exceed 2^53 - 1", s),
           r,
           CARRIER,
         ),
       ];
     };
-  return arrayLikeReceiver(b, call, METHOD, stringMutation(b, instr, METHOD), push, result);
+  const withoutArguments = argumentVector === undefined && args.length === 0;
+  const onString = (withoutArguments ? stringMutation : stringIndices)(b, instr, METHOD);
+  return arrayLikeReceiver(b, call, METHOD, onString, push, result);
 }
