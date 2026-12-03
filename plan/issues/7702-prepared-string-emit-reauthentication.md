@@ -52,8 +52,8 @@ they attack, behaviour tests stay, and the invariants live in the stage validato
 
 ## Implementation Plan
 
-Target module: `src/backend/wasmgc/program/native-string-values.ts` only (plus the two callers of the inventory
-accessor whose dead `tx` argument goes away: `src/ir/program-consumer.ts`, `src/backend/wasmgc/program/native-realm.ts`).
+Target module: `src/backend/wasmgc/program/native-string-values.ts` only, plus one line in
+`src/backend/wasmgc/program/native-realm.ts` (its `current` called the string inventory only to re-authenticate it).
 
 What is removed:
 
@@ -61,7 +61,11 @@ What is removed:
    (`owner.tx !== tx`), the re-assertion of the reservation input, the realm literal re-read and the retained
    `sourceInput` it compared against, the literal / output / number inventory re-walks, the per-row token and type
    checks. All of these ran once at reservation already (`reserveNativeStringValueResources`), on the same frozen
-   input. `Owner.tx` and `Owner.sourceInput` go; `nativeStringValueReservationInventory` loses its then-dead `tx`.
+   input. `Owner.tx` and `Owner.sourceInput` go. `nativeStringValueReservationInventory` keeps its now unused `tx`
+   (as `_tx`): it shares the signature of the sibling `*ReservationInventory` accessors, which the rest of 5b turns
+   into field reads together, and one of its test callers (`tests/issue-3518-native-getter-resource-join.test.ts`) is
+   red on main (7 tests, an IR verifier error in the fixture program, identical on base), so the pre-commit and
+   pre-push changed-test gates refuse any edit of it.
 2. `completedOwner` leaves the emit path. Its body folds into `requireCompletedNativeStringValues`, its only other
    user, which the consumer and the realm call a fixed number of times per compile (after fill and after seal). That
    function and the sub-pack `requireCompleted*` it calls stay for the rest of 5b; this slice does not touch the 40

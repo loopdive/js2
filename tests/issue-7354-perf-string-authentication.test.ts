@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7354 Perf — every string emit re-authenticated the whole native string plan (a full re-plan of the program).
-// The retained reservation input is now authenticated once when it can no longer change (deeply frozen prepared
-// data): its verdict is permanent. Input that can still change is re-authenticated at every use, as before. These
-// tests pin both halves: a mutation between two emits is refused, and the predicate that decides "can no longer
-// change" rejects every mutable shape. The physical layout audit runs at the ledger's seal (#7354 Perf4), so an
-// alteration of module storage made between or during emits is reported there.
+// (#7702) An emit now authenticates nothing: the reservation checks its input once. These tests pin that the
+// Prepared producers hand over input that can no longer change, that the predicate deciding "can no longer change"
+// rejects every mutable shape, and that the physical layout audit at the ledger's seal (#7354 Perf4) reports an
+// alteration of module storage made between emits or during the completion check.
 import { describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -25,7 +24,7 @@ import {
 } from "../src/backend/wasmgc/program/native-string-values.js";
 import { isImmutablePreparedIrValue } from "../src/ir/program/settled-verdict.js";
 
-// Test seam: a write to module storage from inside the emit's completion check.
+// Test seam: a write to module storage from inside the completion check.
 const inject = vi.hoisted(() => ({ write: undefined as (() => void) | undefined }));
 vi.mock("../src/backend/wasmgc/resources/native-string-literals.js", async (original) => {
   const actual = await original<typeof import("../src/backend/wasmgc/resources/native-string-literals.js")>();
@@ -82,7 +81,7 @@ function filled(retain: (demands: ReturnType<typeof demandsOf>, plan: never) => 
   return { input, emit, emitWith, tx, pack, module };
 }
 
-describe("#7354 Perf — one authentication per unchangeable plan state", () => {
+describe("#7354 Perf — string emits of a reserved plan", () => {
   it("the Prepared producers hand over input that can no longer change", () => {
     const { input, emit } = filled((demands, plan) => ({ demands, plan }));
     // The retained input is a frozen copy of these fields.
@@ -128,20 +127,6 @@ describe("#7354 Perf — one authentication per unchangeable plan state", () => 
     emit();
     const storage = { binding: { kind: "support", id: "not-planned" } } as never;
     expect(() => emitWith(storage)).toThrow(/outside the closed projection plan/);
-  });
-
-  it("re-authenticates a settled plan after a shared prototype gains a field", () => {
-    const { emit, input } = filled((demands, plan) => ({ demands, plan }));
-    emit();
-    expect(input.outputRequirements).toBeUndefined();
-    const prototype = Object.prototype as { outputRequirements?: unknown };
-    prototype.outputRequirements = { demands: input.demands };
-    try {
-      expect(emit).toThrow(/unexpected output requirements/);
-    } finally {
-      Reflect.deleteProperty(prototype, "outputRequirements");
-    }
-    expect(emit()).toEqual(emit());
   });
 
   it.each(["map", "set"] as const)("refuses a forged frozen %s over mutable storage", (kind) => {
