@@ -6,10 +6,12 @@
  * here.
  */
 import { ts, forEachChild } from "../ts-api.js";
+import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
-import type { AstToIrOptions, IrFromAstResolver } from "./from-ast.js";
+import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
+import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 
 /**
@@ -292,6 +294,28 @@ export function functionMutations(
       return !options.checker || !sharesCell(parameter, options.checker);
     },
   };
+}
+
+/**
+ * An effect-free nullish receiver exits before evaluating an identifier target.
+ * Declaration instantiation has already established the body's hoisted bindings.
+ */
+export function hasEmptyForInIteration(
+  stmt: ts.ForInStatement,
+  isGlobalUndefined: (id: ts.Identifier) => boolean,
+): boolean {
+  return (
+    ts.isIdentifier(stmt.initializer) &&
+    (skipOuterExpressions(stmt.expression).kind === ts.SyntaxKind.NullKeyword ||
+      isUndefinedCompareOperand(stmt.expression, (_, id) => !isGlobalUndefined(id)))
+  );
+}
+
+/** Whether a Prepared for-in can write a key to this hoisted binding. */
+export function isDynamicForInBinding(binding: ScopeBinding): boolean {
+  return binding.kind === "slot"
+    ? !binding.i32Storage && (binding.asType ?? binding.type).kind === "dynamic"
+    : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
 /** Locals and parameters explicitly assigned within this body, excluding nested functions. */
