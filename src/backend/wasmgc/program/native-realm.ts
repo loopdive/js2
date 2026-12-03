@@ -503,9 +503,10 @@ function reserveKernelResources(
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
+    replace: features.includes("js.object.regexp-replace"),
   };
   const regexpMatch =
-    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec)
+    regexp && pack.strings.regexp && Object.values(regexpUses).includes(true)
       ? reserveNativeRealmRegExpMatch(
           tx,
           key + ":regexp-vm",

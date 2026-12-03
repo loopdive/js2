@@ -116,6 +116,73 @@ equals `Get(rx, "flags")`. The implementation verifies this with a test.
 **Byte identity**: the ordinary pipeline and gc are not touched. `check:prepared-bytes` changes only where a program
 calls `replace`.
 
+## Result — slice 1 (2026-12-03, branch `claude/inspiring-gates-0vbz2g-7700-impl`)
+
+**What was built, by module.**
+
+| Module | Change |
+| --- | --- |
+| `src/runtime/contracts/native-realm-catalog.ts` | `"replace"` in `NATIVE_STRING_PROTOTYPE_ALGORITHMS`; `js.object.regexp-replace` the third row of `REGEXP_MATCH_CONTRACTS` (so the RangeError, RegExp-family and VM-demand sets follow it, as for `exec`). |
+| `src/ir/program/builtin-method-algorithms.ts` | `replace`: `stringMethodReceiver` (RequireObjectCoercible) around `regexpReplace`, in its siblings' shape (+6 lines). |
+| `src/ir/program/dynamic-prototype-methods.ts` | `replace` in `STRING_ALGORITHMS`: a row, no new dispatch path. |
+| `src/ir/program/dynamic-regexp-test.ts` | `regexpReplace`. Shared, not copied: `requireRegExp` now brands any value with a caller's failure arm (`requireReceiverRegExp` keeps the TypeError for `test`/`exec`); `subjectString` became `stringArgument` (ToString of any optional value); `execDispatch` is the one `identityTest(REGEXP_EXEC_ID)` guard, used by `test` and `replace`; `builtinExec` passes `replace`'s template as a fourth operand. |
+| `src/runtime/wasmgc/values/realm-regexp-replace.ts` (new) | The realm body: the search loop around the shared core, GetSubstitution, AdvanceStringIndex, the growable output. |
+| `src/backend/wasmgc/resources/native-realm-regexp.ts` | `__realm_regexp_replace`, reserved only where the contract is used. `builtinExecBody` now hands its tail the core's instructions (`core`) instead of emitting them first, so `replace` can place them in a loop; `test`/`exec` place them first, as before. |
+| `native-source-objects.ts`, `native-realm.ts`, `ordinary-object-callables.ts`, `contracts/manifest.ts` | The contract's row, use flag, declaration and provider id, beside `regexp-exec`'s. |
+| `src/runtime/contracts/regexp-bytecode.ts` | `RE_FLAG_U` / `RE_FLAG_V` moved here from `regexp-compiler/bytecode.ts` (re-exported there), so the runtime can test fullUnicode without importing the compiler. |
+
+**Deviations from the plan.**
+
+- Contract operand order is `(regexp, subject, lastIndex f64, replacement)`, not `(…, replacement, lastIndex)`: the
+  shared prologue then reads the subject and `lastIndex` from the same parameters for all three contracts.
+- The output is not built with `js.object.string-buffer`: that buffer has a fixed, known length. The realm body keeps
+  one growable UTF-16 array (doubling, `array.copy` per segment) and wraps it as a flat string at the end.
+- `$n` / `$nn` are implemented (from the VM's capture slots, ES2023 GetSubstitution, including `$0`, `$00` and the
+  two-digit fallback), not aborted.
+- `$<`: the realm leaves it literal, which is right only where namedCaptures is undefined. So `replace` in a program
+  whose literals may name a group (`ProgramObjects.regexpUnbuiltMatchParts`, the flag that withholds `exec`) is the
+  named run-time abort.
+- Global search: the realm sets its position to 0 itself instead of writing `lastIndex` first. Each RegExpBuiltinExec
+  in the loop writes it (a non-writable `lastIndex` still throws TypeError on the first search), and the final miss
+  leaves 0.
+
+**Run-time aborts (named, `String.prototype.replace …`):** a search value that is not a RegExp (or a program that holds
+no RegExp), a function replacement, a RegExp whose `exec` the program replaced, a program whose literals may name a
+group.
+
+A side effect on the Prepared path: `"abc".replace("b", "x")` used to refuse the whole program (`not in slice 4`). It
+now compiles, and that call aborts at run time under the first name. Both outcomes are a fail, so no verdict moves to
+a fail. The ordinary pipeline's typed literal replace (`__str_replace`) is untouched.
+
+**Known gaps, stated.**
+
+- As planned: for a global RegExp the IR still reads `ToNumber(lastIndex)` once.
+- The flags are the matcher's own. An own `flags` / `global` / `unicode` property defined on an instance is not
+  consulted. (node 22 agrees for an own `flags`; an own `global` would differ.) The invariant test the plan named could
+  not be written: `Object.getPrototypeOf(/a/)` is refused on this path (#7350 B3bc), so a program cannot reach
+  `RegExp.prototype` to write it.
+- `exec` is read once per call, not once per search, so an accessor `exec` is called once.
+
+**Measured (2026-12-03, this branch).**
+
+- The issue's repro returns. The literal receiver (`"a b".replace(/ /g, "|")`) compiles and returns. Before this
+  change it refused the whole program: `method call .replace(...) on string not in slice 4`. The catalog row fixes it
+  through `primitiveRealmStringMethodCall`.
+- `tests/issue-7700-string-regexp-replace.test.ts`: 7 tests pass, all `agreesWithNode` where they return. They cover
+  acorn's three replacements (function and literal receivers), non-global, `/x*/g`, the empty pattern under `u` across
+  a surrogate pair, sticky, `gy`, no match, `lastIndex` after the call, `$$ $& $\` $'`, `$n`/`$nn`/`$0`/`$00`, literal
+  `$`, ToString order, a missing replacement, a non-writable `lastIndex`, the undefined/null-receiver TypeError, and
+  the four aborts.
+- Sibling suites pass: #7715, #7689, #7369 and #3518 (52 tests, with this file).
+- `check:prepared-bytes`: all 804 rows are identical to the base (`06e47f57`). A program using `test` and `exec` compiles
+  to identical bytes on base and head.
+- Byte identity of the ordinary pipeline: `byte-diff-corpus --corpus sample` (base `06e47f57`, test262 at the
+  submodule pin `b363f29d`) reports IDENTICAL: 2226 identical binaries, 0 rows differ, 0 crashes. The
+  default target has 2212 compiled and 493 failing on both trees; wasi has 14 compiled and 12 failing on both.
+- Not measured here: the acorn run (`wordsRegexp`, `stringToNumber`). The acorn package is not in this checkout; that
+  measurement belongs to the integration lane.
+- Not yet done: the adversarial review that the IR quality rule requires before release.
+
 ## Acceptance
 
 - `tests/issue-7700-string-regexp-replace.test.ts`, with `agreesWithNode`. Each of these, with a dynamic receiver
