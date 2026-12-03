@@ -150,8 +150,8 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
       "member delete 'arguments' of a function needs a sloppy function's own arguments object",
     ],
     [
-      "an unpinned computed string key",
-      'var o = {}; var k = "a"; var x = delete o[k];',
+      "a computed name of an unheld Object.prototype member",
+      'var o = {}; var k = "__defineGetter__"; var x = delete o[k];',
       "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
     ],
   ])(

@@ -45,7 +45,6 @@ import {
   assertNativeStringValueReservationInput,
   planNativeStringValuePhysical,
   reserveNativeStringValueResources,
-  nativeStringValueReservationInventory,
   requireCompletedNativeStringValues,
   type NativeStringValueReservationInput,
   type NativeStringValueReservations,
@@ -284,7 +283,6 @@ function current(tx: PhysicalModuleReservations, pack: NativeRealmReservations):
   assertFoundationVectors(owner.input, owner.vectorPlan);
   if (owner.input.realmRequirements !== pack.requirements) fail("substituted realm input identity");
   requireNativeVectorTypeReservations(tx, owner.vectors, owner.vectorPlan);
-  nativeStringValueReservationInventory(tx, pack.strings);
   nativeInvocationSubstrateReservationInventory(tx, pack.substrate);
   requireNativeBuiltinFunctionRequests(tx, pack.requests);
   if (owner.population) {

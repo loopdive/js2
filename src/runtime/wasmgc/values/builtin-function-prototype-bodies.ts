@@ -149,6 +149,58 @@ export function buildBuiltinFunctionGet(d: BuiltinFunctionPrototypeOperands): Bu
 export function buildBuiltinFunctionHas(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
   return { locals: [], body: [get(0), get(1), call(d.lookup), { op: "drop" }] };
 }
+
+/** Prove a miss over ordinary objects, ending at explicit null or the catalogued Object.prototype.
+ * The existing lookup checks live entries first without invoking an accessor. A miss can cross only plain ordinary
+ * objects: other realm prototypes may omit members and functions have separate storage and prototype rules.
+ */
+export function buildComputedPropertyKnown(
+  d: BuiltinFunctionPrototypeOperands,
+  has: FuncHandle,
+  rootKeys: readonly Instr[][],
+): BuiltinFunctionDefinition {
+  const [cursor, next, status] = [2, 3, 4];
+  const answer = (value: number): Instr[] => [n(value), { op: "return" }];
+  const when = (test: Instr[], then: Instr[]): Instr[] => [...test, { op: "if", blockType: empty, then }];
+  const sameObject = (index: number): Instr[] => [get(cursor), { op: "global.get", index }, call(d.sameValue)];
+  return {
+    locals: [
+      { name: "cursor", type: { kind: "externref" } },
+      { name: "next", type: { kind: "externref" } },
+      { name: "status", type: { kind: "i32" } },
+    ],
+    body: [
+      get(0),
+      get(1),
+      call(has),
+      set(status),
+      ...when([get(status), n(1), { op: "i32.eq" }], answer(1)),
+      ...when([get(status), n(2), { op: "i32.gt_u" }], [{ op: "unreachable" }]),
+      // A new name on this shared ancestor can hide an omitted member on a nearer native prototype.
+      ...when([get(0), { op: "global.get", index: d.objectPrototype }, call(d.sameValue)], answer(0)),
+      get(0),
+      set(cursor),
+      {
+        op: "loop",
+        blockType: empty,
+        body: [
+          ...when([get(cursor), { op: "ref.is_null" }], answer(1)),
+          ...when(sameObject(d.objectPrototype), [
+            ...rootKeys.flatMap((key) => when([get(1), ...key, call(d.sameValue)], answer(0))),
+            ...answer(1),
+          ]),
+          ...d.objects.flatMap(({ global }) => when(sameObject(global), answer(0))),
+          ...when([get(cursor), call(d.match)], answer(0)),
+          ...ordinaryParent(d, cursor, next, answer(0)),
+          get(next),
+          set(cursor),
+          { op: "br", depth: 0 },
+        ],
+      },
+      { op: "unreachable" },
+    ],
+  };
+}
 /**
  * One [[GetPrototypeOf]] step of a heterogeneous walk into `next`: a function object's link, or an ordinary object's
  * actual link. `unknown` runs for a carrier that is neither; `unresolved` for an ordinary object whose null link is the

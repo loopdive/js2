@@ -1017,7 +1017,7 @@ function bindingOracle(source: BindingQuerySource): Pick<TypeOracle, "valueDecla
 /** Ordered declaration candidates: value declaration first, then the full
  * merged list — the exact priority the raw
  * `[symbol.valueDeclaration, ...symbol.declarations]` idiom encoded. */
-function bindingDeclarationCandidates(
+export function bindingDeclarationCandidates(
   node: ts.Identifier,
   source: BindingQuerySource,
 ): readonly (ts.Declaration | undefined)[] {
