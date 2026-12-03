@@ -39,6 +39,7 @@ import {
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
+import { MATH_EXTREMA_NAMES } from "../shared/contracts/math-extrema.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isScriptThis } from "./this-binding.js";
 
@@ -77,7 +78,9 @@ export function programObjects(
   let deletes = false;
   let createsFromPrototype = false;
   let readsMath = false;
-  let namesPow = false;
+  let namesMathMethod = false;
+  const extremaValues = new Set<string>();
+  const extremaNames: ReadonlySet<string> = new Set(MATH_EXTREMA_NAMES);
   let readsString = false;
   let namesFromCharCode = false;
   const realmFamilies = new Set<RealmFamily>();
@@ -161,18 +164,25 @@ export function programObjects(
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
     globalObject ||= isScriptThis(node);
-    if (ts.isPropertyAccessExpression(node)) namesPow ||= node.name.text === "pow";
-    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      namesPow ||= node.argumentExpression.text === "pow";
+    const key = ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression.text
+        : undefined;
+    if (key !== undefined) namesMathMethod ||= key === "pow" || extremaNames.has(key);
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
+      if (extremaNames.has(node.text) && !isCalledOrDefinedMember(node)) extremaValues.add(node.text);
     }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  if (readsMath && namesPow) realmFamilies.add("math");
+  if (readsMath && (namesMathMethod || extremaValues.size > 0)) {
+    realmFamilies.add("math");
+    extremaValues.forEach((name) => methodValues.add(name));
+  }
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
