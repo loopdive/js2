@@ -103,8 +103,8 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
-import type { NativeStringNumberReservations } from "./native-string-number.js";
 import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
+import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
   readonly flatten: NativeStringFlattenReservations;
@@ -246,6 +246,13 @@ type Row =
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
+/** The realm string literals RegExpBuiltinExec reads: the `lastIndex` key and its errors' messages and name. */
+const REGEXP_MATCH_LITERALS = [
+  "lastIndex",
+  "Cannot assign to read only property 'lastIndex'",
+  "RegExp exceeded the native step budget",
+  "RangeError",
+];
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
   "js.object.create-regexp": {
@@ -257,12 +264,12 @@ const ROWS = {
   },
   "js.object.regexp-match": {
     binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
-    literals: [
-      "lastIndex",
-      "Cannot assign to read only property 'lastIndex'",
-      "RegExp exceeded the native step budget",
-      "RangeError",
-    ],
+    literals: REGEXP_MATCH_LITERALS,
+  },
+  // (#7715) The match Array's own keys beyond its indices.
+  "js.object.regexp-exec": {
+    binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
+    literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
   },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },

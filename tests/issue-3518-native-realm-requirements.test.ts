@@ -122,6 +122,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%console.error%",
       "%console.info%",
       "%console.debug%",
+      "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
     ]);
     for (const row of rows) {

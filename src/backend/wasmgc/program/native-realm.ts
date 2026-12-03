@@ -475,8 +475,13 @@ function reserveKernelResources(
   const regexpLiterals = pack.strings.regexp?.literals;
   // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
+  // (#7715) A RegExp match Array's elements are keyed by index like an own-names list's.
   const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(tx, key, features.includes("js.object.own-names"))
+    ? reserveNativeRealmArrays(
+        tx,
+        key,
+        features.includes("js.object.own-names") || features.includes("js.object.regexp-exec"),
+      )
     : undefined;
   const layoutRequirements = {
       key: key + ":objects",
@@ -495,8 +500,12 @@ function reserveKernelResources(
         matcher: regexpLiterals.carrier,
       })
     : undefined;
+  const regexpUses = {
+    test: features.includes("js.object.regexp-match"),
+    exec: features.includes("js.object.regexp-exec"),
+  };
   const regexpMatch =
-    regexp && pack.strings.regexp && features.includes("js.object.regexp-match")
+    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec)
       ? reserveNativeRealmRegExpMatch(
           tx,
           key + ":regexp-vm",
@@ -504,6 +513,7 @@ function reserveKernelResources(
           pack.strings.regexp.literals,
           pack.strings.regexp.words,
           flatten,
+          regexpUses,
         )
       : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
@@ -763,7 +773,7 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
       if (!error) fail("missing RegExp RangeError");
       k.regexpMatch.fill({
         kernel,
-        arrayDefine: k.arrays?.define,
+        ...(k.arrays ? { arrays: k.arrays } : {}),
         stepCapThrow: [
           ...kernel.text("RegExp exceeded the native step budget"),
           { op: "call", funcIdx: error.handle },
