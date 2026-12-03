@@ -126,8 +126,15 @@ Implemented as planned, with the plan changes above. Further deviations:
 - **Five rungs, one algorithm** (plan: one rung over the five ids). A rung
   matches a method-call site by its single `name`, so each method has its own
   identity rung. The rungs of every realm plain object come from
-  `REALM_OBJECT_ROWS` (each object's methods, one algorithm per family:
-  `mathPow`, `consoleWrite`), as do their value names.
+  `REALM_OBJECT_ROWS` (each object's methods, each with its algorithm by
+  catalog id: `mathPow`, `consoleWrite`), as do their value names, which map
+  a name to every object that has a method of it.
+- **The console's own attributes.** Its methods are enumerable, writable and
+  configurable, as in node (`PlainObject.enumerable`, carried to the kernel's
+  descriptor word); Math's stay non-enumerable. ToPrimitive of an object
+  answers the realm object tag where a realm plain object is held, so
+  `String(console)` is `[object console]` (`String(Math)` reads an unmodelled
+  member of the identity-only Math and aborts).
 - **The held-object table** is `REALM_OBJECT_ROWS` in
   `program/builtin-prototype-keys.ts`, read off the catalog rows: name, id
   (`intrinsicId(name)`, the catalog's own derivation), family, the row's
@@ -162,8 +169,8 @@ Implemented as planned, with the plan changes above. Further deviations:
   console tests `index == 0` because it also needs that answer for the format
   check.
 
-Known gaps: node's console has more members (`createTask`), enumerable
-methods and a non-root prototype; `call` passes at most three arguments (the
+Known gaps: node's console has more members (`createTask`) and a non-root
+prototype; `call` passes at most three arguments (the
 existing `CALL_ARGUMENTS` abort).
 
 ## Test Results

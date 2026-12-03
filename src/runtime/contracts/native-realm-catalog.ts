@@ -15,7 +15,8 @@ export type NativeRealmPropertyValue =
   | { readonly kind: "number"; readonly value: number };
 export type NativeRealmProperty = {
   readonly key: NativeRealmPropertyKey;
-  readonly enumerable: false;
+  /** Enumerable only on (#7709) the console's methods, which node's console makes enumerable. */
+  readonly enumerable: boolean;
   readonly configurable: boolean;
   readonly normativeOptional?: true;
   readonly legacy?: true;
@@ -78,11 +79,18 @@ function data(
   value: NativeRealmPropertyValue,
   writable = true,
   configurable = true,
+  enumerable = false,
 ): NativeRealmProperty {
-  return { key: key(name), kind: "data", value, writable, enumerable: false, configurable };
+  return { key: key(name), kind: "data", value, writable, enumerable, configurable };
 }
-function reference(name: string, id: string, writable = true, configurable = true): NativeRealmProperty {
-  return data(name, { kind: "intrinsic", id }, writable, configurable);
+function reference(
+  name: string,
+  id: string,
+  writable = true,
+  configurable = true,
+  enumerable = false,
+): NativeRealmProperty {
+  return data(name, { kind: "intrinsic", id }, writable, configurable, enumerable);
 }
 function accessor(name: string, get: string, set: string): NativeRealmProperty {
   return { key: key(name), kind: "accessor", get, set, enumerable: false, configurable: true };
@@ -290,8 +298,8 @@ function members(parent: string, rows: readonly Method[], legacy = false): Nativ
     ),
   );
 }
-const methodProperties = (parent: string, rows: readonly Method[]) =>
-  rows.map(([name]) => reference(name, realmMethodId(parent, name)));
+const methodProperties = (parent: string, rows: readonly Method[], enumerable = false) =>
+  rows.map(([name]) => reference(name, realmMethodId(parent, name), true, true, enumerable));
 /** An Annex B member's property: Normative Optional and legacy. */
 const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
   ...row,
@@ -307,6 +315,8 @@ interface PlainObject {
   readonly name: string;
   readonly methods: readonly Method[];
   readonly identityOnly?: readonly string[];
+  /** Its methods are enumerable (the console's are; Math's, like every ECMAScript built-in's, are not). */
+  readonly enumerable?: true;
 }
 const MATH: PlainObject = {
   name: "Math",
@@ -317,6 +327,7 @@ const MATH: PlainObject = {
 const CONSOLE: PlainObject = {
   name: "console",
   methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
+  enumerable: true,
 };
 /** A plain object's catalog ids: its own, then each method's. */
 const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
@@ -324,7 +335,7 @@ const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
   ...methods.map(([method]) => realmMethodId(name, method)),
 ];
 function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
-  const { name, methods, identityOnly } = plain;
+  const { name, methods, identityOnly, enumerable } = plain;
   const [id, ...methodIds] = plainObjectIds(plain) as [string, ...string[]];
   const object: NativeRealmIntrinsic = {
     id,
@@ -337,7 +348,7 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
     normativeOptional: false,
     legacy: false,
     ...(identityOnly ? { identityOnly } : {}),
-    properties: methodProperties(name, methods),
+    properties: methodProperties(name, methods, enumerable),
   };
   const callables = methods.map(([method, length, requires], index): NativeRealmIntrinsic => {
     const methodId = methodIds[index]!;

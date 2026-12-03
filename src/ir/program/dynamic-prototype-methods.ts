@@ -28,7 +28,6 @@ import {
   objectStaticId,
   realmMethodId,
   REALM_OBJECT_ROWS,
-  type RealmObject,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
 import {
@@ -49,6 +48,7 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { consoleWrite } from "./dynamic-console.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -71,11 +71,14 @@ export interface BuiltinRung {
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
-/** The one algorithm of every method of a realm plain object (`Math.pow`, (#7709) the console's output methods). */
-const REALM_OBJECT_ALGORITHMS: Readonly<Record<RealmObject["family"], Algorithm>> = {
-  math: mathPow,
-  console: consoleWrite,
-};
+/**
+ * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow` and (#7709) the console's
+ * output methods. A method without one has no rung: a call of it is the run-time abort.
+ */
+const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
+  [realmMethodId("Math", "pow"), mathPow],
+  ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
+]);
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
@@ -142,12 +145,11 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         ]
       : []),
     ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
-      object.methods.map((name) =>
-        identityRung(realmMethodId(object.name, name), REALM_OBJECT_ALGORITHMS[object.family], {
-          name,
-          thisless: true,
-        }),
-      ),
+      object.methods.flatMap((name) => {
+        const id = realmMethodId(object.name, name);
+        const algorithm = REALM_OBJECT_ALGORITHMS.get(id);
+        return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
+      }),
     ),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(

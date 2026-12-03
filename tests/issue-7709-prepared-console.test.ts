@@ -67,6 +67,17 @@ var out = String(w({}));`);
     expect(await runPrepared(`if (console.createTask === undefined) throw 1;`)).toBe("threw");
   }, 120_000);
 
+  it("converts to its tag, as node's console does", async () => {
+    await agreesWithNode(`var out = String(console) + "|" + ("" + console);`);
+  }, 120_000);
+
+  it("has enumerable, writable, configurable methods, as node's console does", async () => {
+    await agreesWithNode(`var d = Object.getOwnPropertyDescriptor(console, "warn");
+var seen = false;
+for (var key in console) if (key === "log") seen = true;
+var out = [console.propertyIsEnumerable("log"), d.enumerable, d.writable, d.configurable, seen].join();`);
+  }, 120_000);
+
   it("prints each call's primitive arguments as one line, as node does", async () => {
     await printsAsNode(`console.log("hi");
 console.warn(1, "a", -0, 0, NaN, 1.5);
