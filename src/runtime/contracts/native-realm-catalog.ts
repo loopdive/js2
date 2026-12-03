@@ -222,7 +222,7 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  */
 export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
-export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = ["pop", "push", "indexOf"] as const;
+export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = ["pop", "push", "indexOf", "join"] as const;
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;

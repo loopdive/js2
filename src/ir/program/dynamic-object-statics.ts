@@ -7,7 +7,7 @@
  * ToPropertyKey (the program's own ToString, which can call a key's `toString`), in the specification's order.
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
-import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
@@ -28,13 +28,13 @@ export function objectStaticOfHelper(symbol: string): NativeObjectStatic | undef
 
 /** The legalization's builders, with its ToString (`stringOf`, ToPropertyKey here). */
 export type ObjectStaticBuilders = ChainBuilders & {
+  /** A fresh slot of the function being legalized, named `name`: a loop's index or accumulator. */
+  readonly slot: (name: string, type: IrSlotDef["type"]) => number;
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
-  /** A fresh f64 slot of the function being legalized, named `name`: the index of a loop (`dynamic-index-loop.ts`). */
-  readonly indexSlot: (name: string) => number;
 };
 type Call = Extract<IrInstr, { kind: "call" }>;
 type Arm = (result: IrValueId) => IrInstr[];
