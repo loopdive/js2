@@ -73,7 +73,7 @@ import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsLength } from "./analysis/ast-scope.js";
+import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   literalDynamicCodeCallees,
@@ -156,9 +156,17 @@ function hostPromiseFulfillment(checker: ts.TypeChecker, type: ts.Type): ts.Type
  */
 function dynamicLane(policy: SourcePolicy, declaration: ts.FunctionDeclaration | undefined): DynamicLane {
   if (policy.backend !== "wasmgc") return undefined;
-  const has = (kind: ts.SyntaxKind) => declaration?.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
-  if (has(ts.SyntaxKind.AsyncKeyword)) return policy.target === "host" ? "host-async" : undefined;
-  return policy.target === "standalone" && !has(ts.SyntaxKind.ExportKeyword) ? "native" : undefined;
+  if (hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return policy.target === "host" ? "host-async" : undefined;
+  return policy.target === "standalone" && !hasModifier(declaration, ts.SyntaxKind.ExportKeyword)
+    ? "native"
+    : undefined;
+}
+
+function hasModifier(
+  node: { readonly modifiers?: ts.NodeArray<ts.ModifierLike> } | undefined,
+  kind: ts.SyntaxKind,
+): boolean {
+  return node?.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
 }
 
 /**
@@ -256,7 +264,7 @@ function sourceDynamicClosureSignature(
       dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
     expression.type !== undefined ||
     expression.asteriskToken !== undefined ||
-    expression.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) ||
+    hasModifier(expression, ts.SyntaxKind.AsyncKeyword) ||
     expression.parameters.some(
       (parameter) =>
         parameter.type !== undefined ||
@@ -353,7 +361,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      * installs no receiver, so then every call of a closure value is the dispatcher's, which installs one.
      */
     readonly closuresBindReceivers?: () => boolean;
-    readonly closuresReadArgumentsLength?: () => boolean;
+    readonly closuresReadArgumentsEntry?: () => boolean;
     /** (#7354 O7) A dynamic value's named member takes a compound write (from-ast `lowerDynamicMemberCompound`). */
     readonly dynamicCompoundMemberWrites?: () => boolean;
     /** (#7354 C2) {@link ProgramDynamicContracts.codeStrictness} of a function expression. */
@@ -506,7 +514,7 @@ export function programDynamicContracts(
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
-          closuresReadArgumentsLength: () => receivers.closuresReadArgumentsLength,
+          closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
@@ -569,16 +577,16 @@ function receiverBindings(
   codeStrictness: CodeStrictness,
 ): {
   readonly closuresBindReceivers: boolean;
-  readonly closuresReadArgumentsLength: boolean;
+  readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
 } {
   let closuresBindReceivers = false;
-  let closuresReadArgumentsLength = false;
+  let closuresReadArgumentsEntry = false;
   let ambientThisMayBeGlobal = false;
   const visit = (node: ts.Node): void => {
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsLength ||= readsOwnArgumentsLength(node);
+      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
         functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
@@ -586,7 +594,7 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal };
+  return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal };
 }
 
 /**
@@ -620,7 +628,7 @@ function refuseImplicitDynamicFlows(
     const exempt = (e: ts.Expression) =>
       passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {
-      const contextual = checker.getContextualType(node);
+      const contextual = checker.getContextualType(node) ?? inferredResult(checker, node);
       if (
         contextual !== undefined &&
         contextual !== any &&
@@ -638,6 +646,21 @@ function refuseImplicitDynamicFlows(
     ts.forEachChild(node, visit);
   };
   roots.forEach(visit);
+}
+
+/**
+ * (#7685) The checker gives a value returned from an unannotated function no contextual type; the flow is then
+ * checked against the result it infers for the declaration, which is the declaration's contract unless its lowered
+ * result is the carrier (`landsInCarrier`). An async or generator declaration's returned value is not its result.
+ */
+function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type | undefined {
+  const fn = ts.isReturnStatement(value.parent) ? ts.findAncestor(value.parent, ts.isFunctionLike) : undefined;
+  return fn !== undefined &&
+    ts.isFunctionDeclaration(fn) &&
+    fn.asteriskToken === undefined &&
+    !hasModifier(fn, ts.SyntaxKind.AsyncKeyword)
+    ? checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!)
+    : undefined;
 }
 
 /**

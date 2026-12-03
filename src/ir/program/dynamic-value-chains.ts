@@ -39,6 +39,16 @@ export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
   result,
   resultType: BOOLEAN,
 });
+/** The realm Boolean `test` leaves, boxed into the carrier `result`. */
+export function boxedBoolean(
+  b: Pick<ChainBuilders, "fresh" | "intrinsic">,
+  instr: IrInstr,
+  test: (value: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
+  const value = b.fresh();
+  return [...test(value), b.intrinsic(instr, "js.boolean.box", [value], result)];
+}
 
 const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
 export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
