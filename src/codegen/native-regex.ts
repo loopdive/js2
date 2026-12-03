@@ -2387,7 +2387,7 @@ export function ensureRegexFlagsStr(ctx: CodegenContext): number {
   const N = 2; // i32 — appended count
 
   // Spec getter order (§22.2.6.4): hasIndices, global, ignoreCase, multiline,
-  // dotAll, unicode, unicodeSets, sticky. Bit values from regexp-compiler/bytecode.ts.
+  // dotAll, unicode, unicodeSets, sticky. Bit values from runtime/contracts/regexp-bytecode.ts.
   const SPEC_ORDER: Array<[bit: number, codeUnit: number]> = [
     [64 /* RE_FLAG_D */, 0x64], // d
     [1 /* RE_FLAG_G */, 0x67], // g

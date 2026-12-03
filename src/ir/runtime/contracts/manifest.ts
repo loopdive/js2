@@ -43,6 +43,7 @@ export type RuntimeFeature =
   | "js.closure.publish-argc"
   | "js.closure.publish-extras"
   | "js.closure.argument-extra"
+  | "js.closure.extras-vector"
   | "js.closure.install-builtin-caller"
   | "js.closure.argument"
   | "js.closure.argument-count"
@@ -440,6 +441,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.define-attributes",
   "js.object.get",
   "js.object.has",
+  "js.object.computed-known",
   "js.object.create-type-error",
   "js.object.set",
   "js.object.has-brand",
@@ -474,6 +476,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-regexp",
   "js.object.is-regexp",
   "js.object.regexp-match",
+  "js.object.parse-int",
+  "js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
@@ -485,6 +489,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.define-attributes",
   "native.js.object.get",
   "native.js.object.has",
+  "native.js.object.computed-known",
   "native.js.object.create-type-error",
   "native.js.object.set",
   "native.js.object.has-brand",
@@ -519,6 +524,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-regexp",
   "native.js.object.is-regexp",
   "native.js.object.regexp-match",
+  "native.js.object.parse-int",
+  "native.js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

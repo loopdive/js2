@@ -67,19 +67,25 @@ import {
 import { syntacticAnnotation } from "./select-expression-structure.js";
 import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
+import { stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsLength } from "./analysis/ast-scope.js";
+import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
+import {
+  literalDynamicCodeCallees,
+  NO_LITERAL_DYNAMIC_CODE,
+  type LiteralDynamicCodeSites,
+} from "./literal-dynamic-code.js";
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
   readsAmbientThisGlobal,
 } from "../shared/body-references-own-this.js";
-import { isScriptThis } from "./this-binding.js";
+import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
@@ -278,7 +284,8 @@ function staticFunctionValue(
   startupSources: readonly ts.SourceFile[],
   declaration: ts.VariableDeclaration,
 ): boolean {
-  const { name, initializer } = declaration;
+  const { name } = declaration;
+  const initializer = declaration.initializer && stripParens(declaration.initializer);
   if (
     startupSources.length !== 1 ||
     !initializer ||
@@ -346,7 +353,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      * installs no receiver, so then every call of a closure value is the dispatcher's, which installs one.
      */
     readonly closuresBindReceivers?: () => boolean;
-    readonly closuresReadArgumentsLength?: () => boolean;
+    readonly closuresReadArgumentsEntry?: () => boolean;
     /** (#7354 O7) A dynamic value's named member takes a compound write (from-ast `lowerDynamicMemberCompound`). */
     readonly dynamicCompoundMemberWrites?: () => boolean;
     /** (#7354 C2) {@link ProgramDynamicContracts.codeStrictness} of a function expression. */
@@ -365,8 +372,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
     readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN;
-    /** (#7609) A `this` of script code reads the realm's global object (`isScriptThis`). */
-    readonly globalObjectThis?: (expr: ts.Expression) => boolean;
+    /** (#7609) The source's top-level `this` binding. */
+    readonly topLevelThis?: TopLevelThisPlan;
   };
   /**
    * (#7363 A4) Some sloppy function binds ambient `this`, which a plain call makes the global object, and lets it
@@ -404,32 +411,41 @@ export interface RefusalOwners {
   readonly abortSite: (fn: IrFunction, reason: string) => number | undefined;
 }
 
+export interface DynamicSourceInput {
+  readonly checker: ts.TypeChecker;
+  readonly policy: SourcePolicy;
+  readonly entrySource?: ts.SourceFile;
+  /** Explicit goal for the entry only. */
+  readonly entrySourceGoal?: "script" | "module";
+  readonly codeStrictness?: (node: ts.Node) => boolean;
+  readonly inventoryOptions?: {
+    readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  };
+}
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
  * `startupSources` are the sources startup runs, every one but the literal dynamic-code sources (#7487). The answers
  * that need the program's only script to run first are asked over them: the script-var homes
  * (`irOwnedScriptVarHome`), the function declarations read as values, the Annex B block functions and the static
- * function values. Every other answer here reads the whole program. (#7487) `literalFunctionSites`: the program has a
- * literal `Function` site, which makes a value of its source's declaration as a declaration read as a value does.
+ * function values. Every other answer here reads the whole program. (#7487) `literalCode`: the program's literal
+ * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
+ * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  */
 export function programDynamicContracts(
-  input: {
-    readonly checker: ts.TypeChecker;
-    readonly policy: SourcePolicy;
-    readonly codeStrictness?: (node: ts.Node) => boolean;
-    readonly inventoryOptions?: {
-      readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-    };
-  },
+  input: DynamicSourceInput,
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
   startupSources: readonly ts.SourceFile[],
   {
-    literalFunctionSites = false,
+    literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
-  }: { readonly literalFunctionSites?: boolean; readonly numberFormatOwner: IrSourceId },
+  }: {
+    readonly literalCode?: LiteralDynamicCodeSites;
+    readonly numberFormatOwner: IrSourceId;
+  },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
@@ -441,10 +457,14 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   const source = programObjects(
     sourceFiles,
-    functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
+    functionDeclarationValues.length > 0 ||
+      blockFunctions.length > 0 ||
+      (functionObjects && literalCode.functionSites.size > 0),
     globals,
+    topLevelThis,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
@@ -481,12 +501,12 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles),
+          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
-          closuresReadArgumentsLength: () => receivers.closuresReadArgumentsLength,
+          closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
@@ -497,7 +517,7 @@ export function programDynamicContracts(
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
           dynamicForInPlan: () => FOR_IN_PLAN,
-          globalObjectThis: isScriptThis,
+          topLevelThis,
         }
       : {},
     result: (declaration) =>
@@ -549,16 +569,16 @@ function receiverBindings(
   codeStrictness: CodeStrictness,
 ): {
   readonly closuresBindReceivers: boolean;
-  readonly closuresReadArgumentsLength: boolean;
+  readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
 } {
   let closuresBindReceivers = false;
-  let closuresReadArgumentsLength = false;
+  let closuresReadArgumentsEntry = false;
   let ambientThisMayBeGlobal = false;
   const visit = (node: ts.Node): void => {
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsLength ||= readsOwnArgumentsLength(node);
+      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
         functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
@@ -566,7 +586,7 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal };
+  return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal };
 }
 
 /**

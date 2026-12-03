@@ -10,16 +10,14 @@
  * as a sorted span table: one i32 per span, `start << 5 | category`, where a
  * span runs to the next span's start. Any General_Category value — a leaf
  * (`Lu`, `Po`, …) or a group (`L`, `P`, `S`, …) — is a bit mask over the 30
- * leaf categories, and its ranges fall out of one table walk. The table is
- * only linked when the program source can spell a property escape at all
- * ({@link noteRegexPropertySource}); otherwise `\p` refuses (poisoned value).
+ * leaf categories, and its ranges fall out of one table walk. The linking
+ * module enumerates the table (category ids per
+ * {@link GENERAL_CATEGORY_LEAF_NAMES}) and passes it as `RxEnv.propertySpans`;
+ * without it `\p` refuses (poisoned value).
  *
  * Scripts, Script_Extensions and the binary properties other than `Any`,
  * `ASCII` and `Assigned` are out of scope and refuse the same way.
  */
-import type * as ts from "typescript";
-import type { CodegenContext } from "../context/types.js";
-import { enumerateClassRanges } from "../../regexp-compiler/unicode.js";
 import { F_PCI, F_POS, F_PROPS, F_RLEN, F_RP, ST, ag, as, advance, defineRxFn, sg, src, type RxEnv } from "./env.js";
 import {
   I32,
@@ -85,6 +83,8 @@ const LEAVES: ReadonlyArray<readonly [string, string, ...string[]]> = [
   ["Co", "Private_Use"],
   ["Cn", "Unassigned"],
 ];
+/** Short name of each leaf category; the index is its category id in the span table. */
+export const GENERAL_CATEGORY_LEAF_NAMES: readonly string[] = LEAVES.map(([short]) => short);
 const leafMask = (...shorts: string[]): number =>
   shorts.reduce((mask, short) => mask | (1 << LEAVES.findIndex((names) => names[0] === short)), 0);
 const GROUPS: ReadonlyArray<readonly [number, ...string[]]> = [
@@ -115,34 +115,7 @@ function propertyNameTable(): number[] {
   return out;
 }
 
-let spanTable: number[] | null = null;
-/** The General_Category partition as `start << 5 | category`, sorted. */
-export function generalCategorySpans(): number[] {
-  if (spanTable !== null) return spanTable;
-  const spans: Array<[number, number]> = [];
-  LEAVES.forEach(([short], index) => {
-    for (const [lo] of enumerateClassRanges(`\\p{${short}}`, "u")) spans.push([lo, index]);
-  });
-  spans.sort((a, b) => a[0] - b[0]);
-  spanTable = spans.map(([lo, cat]) => (lo << 5) | cat);
-  return spanTable;
-}
-
-const propertySourceCtx = new WeakMap<CodegenContext, boolean>();
-/**
- * Record whether a source file can spell a property escape (`\p{` / `\P{`,
- * in a literal, a string, or a template). Only then is the span table linked.
- */
-export function noteRegexPropertySource(ctx: CodegenContext, sf: ts.SourceFile): void {
-  if (propertySourceCtx.get(ctx) === true) return;
-  const text = sf.text;
-  if (/\\[pP]\{/.test(text)) propertySourceCtx.set(ctx, true);
-}
-export function regexPropertyTableLinked(ctx: CodegenContext): boolean {
-  return propertySourceCtx.get(ctx) === true;
-}
-
-const fixedArray = (E: RxEnv, values: number[]): X => [
+const fixedArray = (E: RxEnv, values: readonly number[]): X => [
   ...values.map((value): X[number] => ({ op: "i32.const", value: value | 0 })),
   { op: "array.new_fixed", typeIdx: E.arr, length: values.length },
 ];
@@ -182,7 +155,8 @@ export function defineUnicodeProperties(E: RxEnv): void {
     ];
   });
 
-  if (!E.withProps) {
+  const spans = E.propertySpans;
+  if (spans === null) {
     defineRxFn(E, "propMask", [I32, I32], [I32], () => c(0));
     defineRxFn(E, "gcRanges", [I32], [], () => []);
     return;
@@ -253,7 +227,7 @@ export function defineUnicodeProperties(E: RxEnv): void {
     const rp = (index: X): X => ag(E, sg(E, F_RP), index);
     return [
       ...if_(ge(get(MASK), c(ASCII_BIT)), [...call(fn.range, ST, c(0), c(0x7f)), ...ret()]),
-      ...set(TAB, fixedArray(E, generalCategorySpans())),
+      ...set(TAB, fixedArray(E, spans)),
       ...set(N, [...get(TAB), { op: "array.len" }]),
       ...set(S, sg(E, F_RLEN)),
       ...whileLoop("spans", lt(get(I), get(N)), [

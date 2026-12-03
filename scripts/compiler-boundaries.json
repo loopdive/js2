@@ -499,9 +499,16 @@
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
-        "src/runtime/wasmgc/values/regexp-test-body.ts"
+        "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts"
       ],
-      "minModules": 103
+      "minModules": 110
     },
     {
       "id": "standalone-platform",
@@ -1946,6 +1953,19 @@
         "src/regexp-compiler/static-pair.ts"
       ],
       "minModules": 8
+    },
+    {
+      "layer": "native-runtime",
+      "entries": [
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts"
+      ],
+      "minModules": 7
     }
   ],
   "nonModules": [
@@ -1971,6 +1991,30 @@
     }
   ],
   "moves": [
+    {
+      "from": "src/codegen/regex-runtime/dsl.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/core.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/parse.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/emit.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/unicode.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts"
+    },
+    {
+      "from": "src/codegen/regex-runtime/env.ts",
+      "to": "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts"
+    },
     {
       "from": "src/interp/function-source-text.ts",
       "to": "src/shared/contracts/function-source-text.ts"
@@ -2166,7 +2210,15 @@
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "7354-prepared-path",
-      "nextBoundary": "Frontend lowering of a function's own arguments object (the count read and its refusals), keyed on ast-scope's owner rule; moves with from-ast's frontend half."
+      "nextBoundary": "Frontend lowering of a function's own arguments object (the entry frame, the count read and its refusals), keyed on ast-scope's owner rule; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/arguments-element-read.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend lowering of an element of a function's own arguments object (literal and run-time keys) over arguments-object.ts's entry frame; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/function-declaration-values.ts",
@@ -2191,6 +2243,14 @@
       "destination": "ir-core",
       "owner": "7372",
       "nextBoundary": "The two run-time steps of an Annex B block function (instantiation at scope entry, the var write at evaluation), called from from-ast; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/conditional-carrier-join.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7686",
+      "nextBoundary": "The Prepared-lane carrier join of a conditional's lowered arms, called from from-ast's lowerConditionalBranches; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/program-source-direct-calls.ts",
@@ -16375,47 +16435,7 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
-      "path": "src/codegen/regex-runtime/core.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/regex-runtime/dsl.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/regex-runtime/emit.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/regex-runtime/env.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/regex-runtime/parse.ts",
-      "state": "unmigrated",
-      "layer": "mixed-needs-split",
-      "destination": "backend-wasmgc",
-      "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
-    },
-    {
-      "path": "src/codegen/regex-runtime/unicode.ts",
+      "path": "src/codegen/regex-runtime/property-table.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
@@ -17776,6 +17796,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18256,6 +18281,41 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-search-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
       "state": "clean",
       "layer": "native-runtime"
     }
