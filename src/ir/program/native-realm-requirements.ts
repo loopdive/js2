@@ -5,6 +5,7 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
+  REGEXP_GETTER_IDS,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   HELD_OBJECT_STATICS,
@@ -32,6 +33,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
+import { OWN_KEY_LIST_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
@@ -241,10 +243,10 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
 }));
 /** (#7699) The contracts that create a RegExp: a literal's, and a constructed one. */
 const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp", "js.object.construct-regexp"]);
-/** The contracts that create an array: ArrayCreate, a list of own names and (#7715) a RegExp match result. */
+/** The contracts that create an array: ArrayCreate, (#7710) an own-key list and (#7715) a RegExp match result. */
 const ARRAY_CREATING: ReadonlySet<string> = new Set([
   "js.object.create-array",
-  "js.object.own-names",
+  ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
@@ -347,10 +349,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
+  // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {
-    members: familyIntrinsics(["RegExp"]),
+    members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS],
     contracts: new Set([...REGEXP_CREATING, "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
-    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
+    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
     pinned: pinnedMembers([
       {
         name: "RegExp",

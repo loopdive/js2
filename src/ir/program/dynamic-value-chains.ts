@@ -40,6 +40,16 @@ export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
   result,
   resultType: BOOLEAN,
 });
+/** The realm Boolean `test` leaves, boxed into the carrier `result`. */
+export function boxedBoolean(
+  b: Pick<ChainBuilders, "fresh" | "intrinsic">,
+  instr: IrInstr,
+  test: (value: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
+  const value = b.fresh();
+  return [...test(value), b.intrinsic(instr, "js.boolean.box", [value], result)];
+}
 
 const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
 export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
@@ -78,6 +88,9 @@ export function knownKinds(
   };
 }
 export type KnownKinds = ReturnType<typeof knownKinds>;
+
+/** One arm of a chain or a branch: its instructions, answering into `result`. */
+export type Arm = (result: IrValueId) => IrInstr[];
 
 /** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
 export type AbortSite = (reason: string) => number | undefined;

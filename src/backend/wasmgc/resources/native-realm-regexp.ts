@@ -137,8 +137,8 @@ export function reserveNativeRealmRegExpResources(
     readonly lastIndexKey: readonly Instr[];
     readonly boxNumber: FunctionReservation;
     readonly defineData: FunctionReservation;
-    /** (#7699) Where the realm constructs: its SyntaxError's throw and its `undefined`. */
-    readonly construction?: NativeRealmRegExpConstruction;
+    /** (#7699) What a construct body throws and answers: its SyntaxError's throw and its `undefined`. */
+    readonly construction: NativeRealmRegExpConstruction;
   }) {
     const { initialize, prototype, createMatcher, lastIndexKey, boxNumber, defineData } = dependencies;
     /** The realm RegExp object over the matcher `matcher` leaves, its own `lastIndex` 0, through the local `local`. */
@@ -171,7 +171,7 @@ export function reserveNativeRealmRegExpResources(
     if (construction)
       tx.fillFunction(
         construction.construct,
-        constructBody(construction.compiler, dependencies.construction!, realmObject),
+        constructBody(construction.compiler, dependencies.construction, realmObject),
       );
     tx.fillFunction(isRegExp, {
       locals: [],
@@ -182,7 +182,7 @@ export function reserveNativeRealmRegExpResources(
       ],
     });
   }
-  return Object.freeze({ recipe, carrier, create, isRegExp, construct: construction?.construct, fill });
+  return Object.freeze({ recipe, carrier, matcher, create, isRegExp, construct: construction?.construct, fill });
 }
 
 export interface NativeRealmRegExpConstruction {

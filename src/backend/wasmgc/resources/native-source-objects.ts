@@ -31,7 +31,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
+import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
@@ -216,20 +216,23 @@ const RECORD_SIGNATURES = {
   toBoolean: { params: [EXTERNREF], results: [I32] },
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-/** ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's types. */
-function toBooleanDefinition(
-  { values, kernel }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
+/**
+ * ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's value types and its
+ * AnyString. (#7739) Also `RegExp.prototype.flags`' reads.
+ */
+export function realmToBooleanDefinition(
+  types: NativeSourceObjectDependencies["values"]["types"],
+  anyStringTypeIdx: number,
 ): SourceObjectDefinition {
   return {
     locals: buildToBooleanLocals(),
     body: buildToBooleanBody({
-      anyValueTypeIdx: values.types.anyValue.typeIndex,
+      anyValueTypeIdx: types.anyValue.typeIndex,
       internalizeOnce: true,
-      boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
-      boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
+      boxNumberTypeIdx: types.boxedNumber.typeIndex,
+      boxBooleanTypeIdx: types.boxedBoolean.typeIndex,
       bigIntTypeIdx: undefined,
-      anyStringTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      anyStringTypeIdx,
     }),
   };
 }
@@ -243,11 +246,15 @@ type Row =
       readonly body: Body;
       /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
       readonly readsDescriptors?: true;
+      /** (#7574, #7710) The body formats array index keys (the realm arrays' `indexKey`). */
+      readonly formatsIndexKeys?: true;
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
+      /** (#7715) The bound function formats array index keys (RegExp exec's match Array). */
+      readonly formatsIndexKeys?: true;
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
@@ -258,6 +265,12 @@ const REGEXP_MATCH_LITERALS = [
   "RegExp exceeded the native step budget",
   "RangeError",
 ];
+/** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
+const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
+  formatsIndexKeys: true,
+});
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
   "js.object.create-regexp": {
@@ -280,6 +293,7 @@ const ROWS = {
   "js.object.regexp-exec": {
     binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
+    formatsIndexKeys: true,
   },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
@@ -570,10 +584,8 @@ const ROWS = {
     body: ({ kernel }, tx) =>
       buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
   },
-  "js.object.own-names": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays),
-  },
+  "js.object.own-names": ownKeyListRow("js.object.own-names"),
+  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
@@ -620,10 +632,14 @@ export function nativeSourceObjectResourceKey(
   return isServed(feature) ? servedKey(realmKey, feature) : undefined;
 }
 
+const rowOf = (feature: NativeSourceObjectFeature): Row => ROWS[feature];
 const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Body }> | undefined => {
-  const row: Row = ROWS[feature];
+  const row = rowOf(feature);
   return "body" in row ? row : undefined;
 };
+/** (#7574, #7710, #7715) Whether a served contract formats array index keys, which the realm arrays then reserve. */
+export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
+  features.some((feature) => isServed(feature) && rowOf(feature).formatsIndexKeys === true);
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [
@@ -735,7 +751,13 @@ export function fillNativeSourceObjectResources(
     toPropertyDescriptor: helpers.toPropertyDescriptor.handle,
   };
   if (helpers) {
-    tx.fillFunction(helpers.toBoolean, toBooleanDefinition(owner.dependencies, tx));
+    tx.fillFunction(
+      helpers.toBoolean,
+      realmToBooleanDefinition(
+        owner.dependencies.values.types,
+        nativeBuiltinFunctionRequestDependencies(tx, owner.dependencies.kernel.requests).strings.layout.anyStrTypeIdx,
+      ),
+    );
     tx.fillFunction(
       helpers.toPropertyDescriptor,
       buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
