@@ -43,6 +43,7 @@ export type RuntimeFeature =
   | "js.closure.publish-argc"
   | "js.closure.publish-extras"
   | "js.closure.argument-extra"
+  | "js.closure.extras-vector"
   | "js.closure.install-builtin-caller"
   | "js.closure.argument"
   | "js.closure.argument-count"
@@ -456,6 +457,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.descriptors-define",
   "js.object.own-descriptor",
   "js.object.own-names",
+  "js.object.own-enumerable-names",
   "js.object.intrinsic",
   "js.object.has-own",
   "js.object.create-wrapper",
@@ -476,6 +478,21 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
+/**
+ * (#7574, #7710) The `Object` statics that answer a fresh realm array of an object's own string keys, each by the
+ * contract that makes it: every key (GetOwnPropertyKeys), or the enumerable ones (EnumerableOwnProperties, key).
+ */
+export const OWN_KEY_LIST_STATICS = Object.freeze({
+  getOwnPropertyNames: "js.object.own-names",
+  keys: "js.object.own-enumerable-names",
+} as const satisfies Readonly<Record<string, OrdinaryObjectRuntimeFeature>>);
+export type OwnKeyListContract = (typeof OWN_KEY_LIST_STATICS)[keyof typeof OWN_KEY_LIST_STATICS];
+export const isOwnKeyListStatic = (name: string | undefined): name is keyof typeof OWN_KEY_LIST_STATICS =>
+  name !== undefined && Object.hasOwn(OWN_KEY_LIST_STATICS, name);
+/** The contracts of {@link OWN_KEY_LIST_STATICS}: each makes an array. */
+export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> = new Set(
+  Object.values(OWN_KEY_LIST_STATICS),
+);
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
   "native.js.object.create-null",
@@ -501,6 +518,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.descriptors-define",
   "native.js.object.own-descriptor",
   "native.js.object.own-names",
+  "native.js.object.own-enumerable-names",
   "native.js.object.intrinsic",
   "native.js.object.has-own",
   "native.js.object.create-wrapper",

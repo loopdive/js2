@@ -70,6 +70,7 @@ export interface NativeInvocationRequirements {
   /** (#7562) Some direct call publishes its count to such a unit (`js.closure.publish-argc`). */
   readonly publishArgc: boolean;
   readonly argumentExtra: boolean;
+  readonly extrasVector: boolean;
   readonly publishExtrasArities: readonly number[];
   /**
    * (#7354 O2) The realm may call a source closure stored as an accessor half (`definesAccessors`): through method 0
@@ -377,6 +378,7 @@ function calculate(
     argumentsLength: uses.some((use) => use.kind === "arguments-length"),
     publishArgc: uses.some((use) => use.kind === "publish-argc"),
     argumentExtra: uses.some((use) => use.kind === "argument-extra"),
+    extrasVector: uses.some((use) => use.kind === "extras-vector"),
     publishExtrasArities: [...new Set(uses.flatMap((use) => (use.kind === "publish-extras" ? [use.arity!] : [])))].sort(
       (a, b) => a - b,
     ),

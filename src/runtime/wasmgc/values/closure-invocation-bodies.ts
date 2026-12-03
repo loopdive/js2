@@ -291,6 +291,11 @@ export function buildExtraArgumentBody(state: ClosureArgumentState, undefinedVal
   ];
 }
 
+/** (#7717) The entry-time extras whole (an argument vector, or null) before the length helper consumes the packet. */
+export function buildExtrasVectorBody(state: Pick<ClosureArgumentState, "extrasArgv">): Instr[] {
+  return [{ op: "global.get", index: state.extrasArgv }, { op: "extern.convert_any" }];
+}
+
 /**
  * (#7562) The callee half of that protocol, run at the entry of a function that reads `arguments`: take `__argc` and
  * the extras, clear both so a later callee cannot read them, and leave `argc + extras.length` (`arguments.length`) as
