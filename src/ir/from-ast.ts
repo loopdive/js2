@@ -43,7 +43,7 @@ import {
   numericFieldUpdate,
 } from "./numeric-slot-coercion.js";
 import { lowerNativeConsoleLine } from "./console-lowering.js";
-import { boxNativeInKey, lowerNativeIn } from "./native-in.js";
+import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
 import * as functionObjects from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
@@ -3048,7 +3048,7 @@ interface BlockFunctionBinding {
 
 type HoistedVarBinding = Extract<ScopeBinding, { kind: "local" | "slot" }>;
 
-type ScopeBinding =
+export type ScopeBinding =
   | {
       kind: "local";
       value: IrValueId;
@@ -5257,6 +5257,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
       }
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);
+      case "unresolvable-read":
+        return functionObjects.lowerUnresolvableRead(expr.text, cx.builder);
       case "unresolved":
         demoteToLegacy("body-shape-rejected", `ir/from-ast: ${unboundIdentifierDetail(expr, cx.checker, cx.funcName)}`);
     }
@@ -5368,11 +5370,11 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     if (deleted !== null) return deleted;
     demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
-  // Preserve operand effects; dynamic consumers need canonical undefined,
-  // while numeric consumers use its ToNumber result, NaN.
+  // Prepared consumers apply their own conversions to the JS value of void.
   if (ts.isVoidExpression(expr)) {
     lowerDiscardedExpression(expr.expression, cx);
-    if (hint.kind === "dynamic") return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+    if (hint.kind === "dynamic" || functionObjects.onPreparedDynamicLane(cx.resolver))
+      return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
     return cx.builder.emitConst({ kind: "f64", value: NaN }, irVal({ kind: "f64" }));
   }
   demoteToLegacy(
@@ -7726,10 +7728,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   if (globalFunction !== null) return globalFunction;
   const builtinProtoDescriptor = lowerBuiltinProtoMember(expr, cx.builder, builtinProtoMemberLane(cx)); // (#7294)
   if (builtinProtoDescriptor !== null) return builtinProtoDescriptor;
-  // Slice 4 (#1169d): method call — `<recv>.<methodName>(args)`. The
-  // receiver must lower to an IrType.class; the method must exist on
-  // the class shape and be non-void (slice 4 only handles methods with
-  // a returning result in expression position).
+  // Member calls use their existing source-bound plan.
   if (ts.isPropertyAccessExpression(expr.expression)) {
     const r = lowerMethodCallWithSourcePlan(expr, cx);
     if (r === null) {
@@ -7804,6 +7803,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
 
   const direct = cx.directCalls?.get(expr);
   if (!direct) {
+    if (classifyIdentifierRead(expr.expression, cx).kind === "unresolvable-read")
+      return functionObjects.lowerUnresolvableRead(calleeName, cx.builder);
     demoteToLegacy(
       "call-graph-closure",
       `ir/from-ast: direct call to "${calleeName}" has no exact AST-site plan in ${cx.funcName}`,
@@ -11229,6 +11230,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
       `ir/from-ast: dynamic for-in runtime is unavailable in ${cx.funcName}`,
     );
   }
+  if (cx.unselected && hoisting.hasEmptyForInIteration(stmt, (id) => isGlobalUndefinedRead(id, cx))) return;
   const head = forInHead(stmt, cx);
 
   const receiver = forInReceiver(stmt.expression, cx);
@@ -11365,7 +11367,7 @@ function forInHead(
         cx.checker &&
         hoisting.isHoistedVar(declaration!, cx.checker) &&
         binding &&
-        isDynamicForInBinding(binding)
+        hoisting.isDynamicForInBinding(binding)
       )
         return { name, target: { kind: "scope", binding } };
       throw new IrUnsupportedError(
@@ -11387,7 +11389,7 @@ function forInHead(
   if (
     target.kind === "scope" &&
     target.binding.kind !== "moduleGlobal" &&
-    !(cx.unselected && cx.moduleBindings === undefined && isDynamicForInBinding(target.binding))
+    !(cx.unselected && cx.moduleBindings === undefined && hoisting.isDynamicForInBinding(target.binding))
   )
     throw new IrUnsupportedError(
       "body-shape-rejected",
@@ -11395,12 +11397,6 @@ function forInHead(
       `ir/from-ast: for-in head "${init.text}" is not a script var (${cx.funcName})`,
     );
   return { name: init, target };
-}
-
-function isDynamicForInBinding(binding: ScopeBinding): boolean {
-  return binding.kind === "slot"
-    ? !binding.i32Storage && (binding.asType ?? binding.type).kind === "dynamic"
-    : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
 // ---------------------------------------------------------------------------
@@ -14529,35 +14525,21 @@ function staticPrivateFieldStorage(
 function lowerDynamicLaneIn(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerDynamicLaneIn(expr, cx));
-  const externref = irVal({ kind: "externref" });
-  const rawKey = lowerExpr(expr.left, cx, externref);
-  const nativeKey = cx.resolver?.stringIsExternref?.() === false;
-  const keyType = cx.builder.typeOf(rawKey);
-  const key =
-    keyType.kind === "dynamic"
-      ? rawKey
-      : nativeKey
-        ? boxNativeInKey(
-            cx.builder,
-            rawKey,
-            cx.checker ? makeIrPrimitiveExpressionClassifier(cx.checker)(expr.left) : undefined,
-          )
-        : coerceToExpectedExtern(rawKey, { kind: "externref" }, cx, "`in` key", undefined);
-  const receiver = lowerExpr(expr.right, cx, irDynamic());
-  if (cx.builder.typeOf(receiver).kind !== "dynamic") {
-    // The selector claims this shape only behind the resolver's dynamic-carrier
-    // certificate, so a non-dynamic receiver here is a representation the claim
-    // did not promise. Demote rather than emit an ill-typed host call.
-    demoteToLegacy(
-      "operand-coercion-unsupported",
-      `ir/from-ast: \`in\` receiver lost its dynamic carrier in ${cx.funcName}`,
+  if (functionObjects.onPreparedDynamicLane(cx.resolver))
+    return lowerPreparedIn(
+      cx.builder,
+      expr,
+      (operand) => lowerExpr(operand, cx, irDynamic()),
+      (value, operand) => boxDynamicStoreOperand(value, operand, cx),
+      (operand) => classifyIdentifierRead(operand, cx).kind === "unresolvable-read",
     );
-  }
-  if (nativeKey) return lowerNativeIn(cx.builder, key, receiver);
-  const result = cx.builder.emitCall(irRuntimeFuncRef("__extern_has"), [receiver, key], IR_BOOL);
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (result === null) throw new Error(`ir/from-ast: __extern_has produced no result in ${cx.funcName}`);
-  return result;
+  return lowerRuntimeIn(cx.builder, expr, {
+    nativeKey: cx.resolver?.stringIsExternref?.() === false,
+    funcName: cx.funcName,
+    lower: (operand, hint) => lowerExpr(operand, cx, hint),
+    coerceKey: (value) => coerceToExpectedExtern(value, { kind: "externref" }, cx, "`in` key", undefined),
+    familyOf: (operand) => cx.checker && makeIrPrimitiveExpressionClassifier(cx.checker)(operand),
+  });
 }
 
 function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
@@ -14666,8 +14648,11 @@ function expressionProducesDynamic(expr: ts.Expression, cx: LowerCtx): boolean {
 
 /** from-ast's carrier leaves: the bindings it lowered as the carrier, the calls that answer one. */
 function dynamicLeaves(cx: LowerCtx): CarrierLeaves {
+  const canThrowUnresolvable = functionObjects.onPreparedDynamicLane(cx.resolver);
   return {
-    binding: (node) => bindingHoldsDynamic(node, cx),
+    binding: (node) =>
+      bindingHoldsDynamic(node, cx) ||
+      (canThrowUnresolvable && ts.isIdentifier(node) && classifyIdentifierRead(node, cx).kind === "unresolvable-read"),
     call: (call) => {
       if (ts.isIdentifier(call.expression)) {
         // (#7106 Stage 4) A call THROUGH a dynamic binding (`format(actual)`)
@@ -15526,25 +15511,6 @@ function typeOfValue(v: IrValueId, cx: LowerCtx): IrType {
   return cx.builder.typeOf(v);
 }
 
-/**
- * Compile-time fold for `expr === null` / `expr !== null` / `expr == null` /
- * `expr != null` when the non-null operand has a non-nullable IR type.
- *
- * Slice 1 (#1169a) has no nullable IR types yet (no `nullable union`,
- * no `boxed-null`), so any operand we can lower is provably non-null:
- *   - `expr === null`  → `false`
- *   - `expr !== null`  → `true`
- *
- * The non-null operand IS lowered (rather than skipped) so its side
- * effects are preserved; the IR DCE pass strips the unused value when
- * the producing instructions are pure. If the operand's IR type is
- * `boxed` (deferred to a later slice), we return `null` so the fold
- * doesn't fire and the caller's standard binary path throws cleanly,
- * letting the function fall back to legacy.
- *
- * Returns `null` when this isn't a `null`-compare (so the caller
- * proceeds with the normal lowering).
- */
 /**
  * (#2856 C3) Lower a STRICT undefined-compare — `<expr> !== undefined` /
  * `<expr> === undefined` (`undefined` as a free identifier, not shadowed),

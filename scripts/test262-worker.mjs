@@ -2035,9 +2035,8 @@ process.on("message", async (msg) => {
     if (preparedRequest) {
       for (const capability of [
         "instantiatePreparedArtifact",
-        "preparedRuntimeExecutionObservation",
+        "preparedRuntimeExecutionJobObservation",
         "requiredPreparedEmission",
-        "requiredPreparedFinalArtifactObservation",
         "requiredPreparedFrontendFailure",
         "requiredPreparedAbortBodies",
       ]) {

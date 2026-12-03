@@ -133,17 +133,11 @@ export function validatePreparedJobResponse(message, request, source, jobId, wor
 
 /** Same fixed constructor product only. Serialized DATA reports, never a portable capability. */
 export function observePreparedExecutionJobResult(compiler, result, execution, request, source, jobId, workerPid) {
-  if (typeof compiler.preparedRuntimeExecutionObservation !== "function")
+  if (typeof compiler.preparedRuntimeExecutionJobObservation !== "function")
     fail("compiler bundle lacks actual runtime owner");
-  const initial = compiler.preparedRuntimeExecutionObservation(execution);
-  if (!initial) fail("actual execution product missing; error/start failure owner is unavailable");
-  if (typeof compiler.requiredPreparedFinalArtifactObservation !== "function")
-    fail("final artifact conjunction unavailable");
-  const artifact = compiler.requiredPreparedFinalArtifactObservation(result);
-  if (!artifact || artifact.base !== initial.base) fail("result is not the SAME actual engine artifact");
-  const observed = compiler.preparedRuntimeExecutionObservation(execution, result.binary, execution.imports);
+  const observed = compiler.preparedRuntimeExecutionJobObservation(result, execution);
+  if (!observed) fail("same actual execution product missing; error/start failure owner is unavailable");
   if (
-    !observed ||
     observed.actualRuntimeContext !== "GENUINE_FIXED_CONSTRUCTION_AND_INSTANCE" ||
     observed.actualBinary !== "MATCHED_ACTUAL_ENGINE_OPERAND" ||
     observed.actualImports !== "MATCHED_ACTUAL_ENGINE_OPERAND"
@@ -160,9 +154,9 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
     !base.units.emitted.length ||
     base.units.emitted.length !== base.units.physical.length ||
     !base.units.abi.length ||
-    result.success !== true ||
-    !Array.isArray(result.errors) ||
-    compileResultHasErrors(result)
+    observed.success !== true ||
+    !Array.isArray(observed.errors) ||
+    compileResultHasErrors(observed)
   )
     fail("complete successful units/errors are missing");
   if (
@@ -180,7 +174,7 @@ export function observePreparedExecutionJobResult(compiler, result, execution, r
     backend: base.backend,
     target: base.target,
     sourceSha256: hash(source),
-    binaryBytes: result.binary.byteLength,
+    binaryBytes: observed.binaryBytes,
     emittedUnits: base.units.emitted.length,
   });
 }
