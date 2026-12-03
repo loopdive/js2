@@ -14,6 +14,7 @@ import {
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   ARRAY_JOIN_METHOD,
+  ARRAY_POP_METHOD,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
   NATIVE_OBJECT_PROTOTYPE_METHODS,
@@ -242,6 +243,10 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
   return stringKeys(propertiesOf(intrinsicIds));
 }
 
+/** A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. */
+const catalogKeys = stringKeys(NATIVE_REALM_CATALOG.intrinsics.flatMap(({ properties }) => properties));
+export const isRealmCatalogKey = (key: string): boolean => catalogKeys.has(key);
+
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
 
@@ -299,6 +304,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   arrayJoin: ARRAY_JOIN_METHOD,
+  arrayPop: ARRAY_POP_METHOD,
   statics: HELD_OBJECT_STATICS,
 } as const);
 export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());

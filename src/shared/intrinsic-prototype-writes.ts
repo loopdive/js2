@@ -54,6 +54,7 @@ interface PrototypeUse {
   readonly escapes: Set<PatchableIntrinsic>;
   /** Names the source stores into, deletes or defines on anything: `x.call = f`, `String = v`. */
   readonly writtenNames: Set<string>;
+  readonly writtenMemberNames: Set<string>;
   /** The source names a {@link REFLECTIVE_NAMES} route or has a `with` statement. */
   reflective: boolean;
   /** The global object (`this`, `globalThis`, `self`, `window`, `global`) has a use other than an inert one. */
@@ -146,13 +147,14 @@ export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
 export function sourceMayWriteBindingUnseen(
   sourceFile: ts.SourceFile,
   name: string,
-  closedSites?: ReadonlySet<ts.Node>,
+  options?: { readonly memberWritesOnly?: true; readonly closedSites?: ReadonlySet<ts.Node> },
 ): boolean {
   const use = prototypeUse(sourceFile);
+  const writes = options?.memberWritesOnly ? use.writtenMemberNames : use.writtenNames;
   return (
-    use.dynamicCodeReferences.some((reference) => !closedSites?.has(reference)) ||
+    use.dynamicCodeReferences.some((reference) => !options?.closedSites?.has(reference)) ||
     use.reflective ||
-    use.writtenNames.has(name)
+    writes.has(name)
   );
 }
 
@@ -193,6 +195,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       mayPatch: new Set(),
       escapes: new Set(),
       writtenNames: new Set(),
+      writtenMemberNames: new Set(),
       reflective: false,
       globalObjectEscapes: false,
       dynamicCodeReferences: [],
@@ -224,7 +227,10 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       if (node.kind === ts.SyntaxKind.ThisKeyword && !isInertUse(node as ts.Expression))
         found.globalObjectEscapes = true;
       const written = writtenName(node);
-      if (written !== undefined) found.writtenNames.add(written);
+      if (written !== undefined) {
+        found.writtenNames.add(written);
+        if (!ts.isIdentifier(node)) found.writtenMemberNames.add(written);
+      }
       found.unspelledWrite ||= installsUnspelledMember(node);
       if (ts.isStringLiteralLike(node) || (ts.isIdentifier(node) && !isMemberName(node))) {
         found.spelledNames.add(node.text);

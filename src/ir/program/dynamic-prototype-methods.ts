@@ -54,6 +54,7 @@ import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js"
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayPop } from "./dynamic-array-pop.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -151,6 +152,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
           identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayJoin), arrayJoin, {
             name: BUILTIN_RUNG_NAMES.arrayJoin,
+          }),
+          identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayPop), arrayPop, {
+            name: BUILTIN_RUNG_NAMES.arrayPop,
           }),
         ]
       : []),
