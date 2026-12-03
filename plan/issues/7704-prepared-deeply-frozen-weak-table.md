@@ -180,6 +180,25 @@ probe `.tmp/acorn-ir.mts`, validation off, shared box:
 - No table remains: `deeplyFrozen` is gone, and `nativeCollectionBrand.cache` is written only by the validation-only
   probe. N=300 was not re-measured after the review rounds.
 
+### Re-measured on current main (2026-12-03, lane L7716, after round 3)
+
+- **Base:** main `af945049`. **Head:** `bc8bf2df`, which is round 3 merged with that main.
+- **Probe:** acorn script cut after N=200 top-level statements. RegExp literals and `new RegExp(...)` are peeled to
+  `(void 0)`, as `tests/dogfood/acorn-prepared-walls.mjs --peel regexp-literal,new-regexp` does, because main now
+  stops at the RegExp literal first.
+- **Setup:** Prepared entry, standalone, validation off. Sequential runs on an otherwise idle 4-core box, load ≤ 1.3.
+  Peak RSS is from `process.resourceUsage().maxRSS`.
+
+| run | base time | head time | base peak RSS | head peak RSS | sha1 (both) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 189.2 s | 144.4 s | 2.78 GB | 3.02 GB | `b02cd9988765` |
+| 2 | 178.6 s | 140.6 s | 2.71 GB | 3.16 GB | `b02cd9988765` |
+
+- **Time:** about −22%, and the binary is identical.
+- **Peak RSS:** +0.24 to +0.45 GB (+9 to +17%). This **contradicts** round 2's 2.48 → 2.08 GB at N=200. The cause is
+  not investigated. A plausible one is that faster allocation lets more garbage accumulate before a major GC; with
+  `maxRSS` a single number per run, the probe cannot separate that from retained memory. It is stated here as measured.
+
 ## Review
 
 - **Round 1 (2026-12-03)**: correctness MET on the production path as sampled, quality NOT MET. F1 (O(size) collection
