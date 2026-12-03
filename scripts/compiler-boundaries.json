@@ -401,6 +401,9 @@
         "src/runtime/wasmgc/values/parse-number-bodies.ts",
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
+        "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
+        "src/runtime/wasmgc/values/bigint-to-string-bodies.ts",
+        "src/runtime/wasmgc/values/bigint-realm-bodies.ts",
         "src/runtime/wasmgc/values/string-trim-body.ts",
         "src/runtime/wasmgc/values/string-char-code-bodies.ts",
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
@@ -2405,6 +2408,21 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-to-bigint-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-to-string-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-realm-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -17820,6 +17838,11 @@
     },
     {
       "path": "src/ir/program/slot-instrs.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-bigint.ts",
       "state": "clean",
       "layer": "ir-program"
     },

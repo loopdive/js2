@@ -120,6 +120,10 @@ function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message
 export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
   realmErrorOf(b, "js.object.create-type-error", text);
 
+/** (#7732) A RangeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
+export const rangeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
+  realmErrorOf(b, "js.object.create-range-error", text);
+
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
 export function realmErrorThen(
   b: RealmErrorBuilders,

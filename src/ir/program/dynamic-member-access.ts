@@ -17,6 +17,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
+  FAMILY_PROTOTYPE_OF_PRIMITIVE,
   functionPrototypeHolds,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
@@ -191,10 +192,15 @@ function constantKey(
   return { name, prelude: [b.text(name, text), carried(text, key)], key };
 }
 
-/** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
+/**
+ * (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it, or (#7732) the
+ * prototype that comes with the kind's family.
+ */
 function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  return wrapper !== undefined && b.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
+  return wrapper !== undefined && b.wrappers.has(wrapper)
+    ? `%${wrapper}.prototype%`
+    : FAMILY_PROTOTYPE_OF_PRIMITIVE[kind];
 }
 
 /**
@@ -289,6 +295,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "date" ||
     ctor?.family === "object" ||
     ctor?.family === "function" ||
+    ctor?.family === "bigint" ||
     (ctor?.family === "wrapper" && b.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
   // (#7354 P1) A method the realm's Object.prototype holds: an object's or a function's read finds it through the
