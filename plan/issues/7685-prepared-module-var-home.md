@@ -227,4 +227,53 @@ keep the existing `unmapped-wit-export` refusal).
 
 ## Result
 
-(filled in by the PR)
+### (a), PR 1
+
+Measured on the branch merged with `origin/main` 4a72c98d, 2026-12-03 (base = that commit in a second checkout).
+
+What changed:
+
+- `src/ir/module-binding-script-var-home.ts`: the classifier homes a module `var` (exclusion deleted).
+- `src/ir/module-bindings.ts` (net -2 lines): `scriptVarHomeOf` asks only the classifier; the repeated-`var` and
+  JS-property rules key on "has a home"; without a home only a module's own top-level statement `var` keeps the #2949
+  scalar rule (a nested one is refused by name).
+- `src/codegen/index.ts`: the ordinary pipeline's classifier answers `undefined` for a module `var`, so its output
+  does not change.
+- `src/ir/function-declaration-values.ts`: module declarations read as values get their home; an export specifier is
+  not a value read.
+- `src/ir/module-init-vars.ts`: `isModuleInitGlobalDeclaration` no longer tests the source kind.
+- `src/ir/module-binding-script-var.ts`: the typed home's reads proof follows a spelling inside an `export`ed hoisted
+  function that is itself not callable before the initializer. Needed so that the typed program
+  `export function main(): number { return f(); } function f() { return x; } var x = 1;` keeps its typed `x` (it ran
+  on base through the #2949 rule; with a dynamic home `main` trapped). The general rule for every hoisted function
+  would retype script `var`s and is left out on purpose.
+- `src/ir/source-dynamic-contracts.ts`: an unannotated function declaration's returned dynamic value is checked
+  against its inferred result through main's #7714 `carrierReturns` mechanism (refusal by name instead of the
+  invariant crash).
+- `src/ir/this-binding.ts`: a module's top-level `this` is not the global object (refused by name today).
+
+Numbers:
+
+- `acorn.mjs` first refusal: `module binding astralIdentifierCodes ... not-direct` (base) → `RegExp literal has no
+  provider` (head; sibling lane #7689).
+- `npm run -s check:prepared-bytes`: 804 of 804 programs identical to base.
+- Ordinary pipeline, 15 module sources (nested and repeated vars, patterns, function values, acorn.mjs) × `.ts`/`.mjs`
+  × gc, standalone, wasi: 90 of 90 outcomes identical to base.
+- test262, module-flagged files on the Prepared path (`scripts/ir-census/prepared-census.mts --harness real`, 832
+  files): pass 6 → 28, no pass → not-pass; 10 files go from compile error to a run-time abort (`unreachable`).
+- BYTE_DIFF_CORPORA
+- Existing suites (issue-2856, 3520, 3523, 5289, 7470, 7106 script-var homes; 79 files): the same 83 tests fail on
+  base and on head (measured before the merge of main, on 7a3af37d); no expectation was changed.
+
+Not observable, so not tested: "no global-object property". Module code is strict and `globalThis` is not in scope
+on this path, so a module cannot reach the global object; the refusal of top-level `this` is tested instead.
+
+Known limits carried over from base, not introduced here: a module whose vars are all numeric and that has no home
+(a program of several sources) still reads the #2949 slot's zero before the initializer.
+
+Fold of #7715: still open when this PR was written; whichever lands second removes `preparedModuleLiteralVars`.
+
+Adversarial review (fresh context, diff + plan only), round 1: "quality goal NOT met", two correctness bugs. Fixed:
+the multi-source nested-`var` miscompile (now a named refusal, tested), the `exportsTypedFunction` heuristic (deleted;
+replaced by the reads-proof step above), the model-as-pipeline proxy in `isModuleInitGlobalDeclaration` (deleted),
+the duplicate of #7714's return check (reduced to supplying the inferred type), stale comments, test gaps.
