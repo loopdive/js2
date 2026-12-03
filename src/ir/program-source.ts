@@ -1493,7 +1493,7 @@ function finishSourceMapCatalog(
   });
 }
 
-/** Each script's top-level variable bindings: their storage, by binding id and by declaration. */
+/** Prepare top-level variable storage by binding ID and declaration. */
 function prepareSourceGlobals(
   sourceFiles: readonly ts.SourceFile[],
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
@@ -1606,6 +1606,7 @@ export function prepareIrProgramSources(
         allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         scriptVarHome: dynamicContracts.scriptVarHome,
+        preparedModuleLiteralVars: dynamicContracts.moduleLiteralVars,
         scriptVarModel: "with-for-in-heads",
       },
       identity,
@@ -1619,7 +1620,6 @@ export function prepareIrProgramSources(
           identityContext: identity,
           target: input.policy.target === "strict-no-host" ? "standalone" : input.policy.target,
           deferTopLevelInit: input.deferTopLevelInit,
-          // (#7363) This script's homes: the values are the only startup source's, so a dynamic-code source holds none.
           functionValues: dynamicContracts.functionDeclarationValues.filter(
             (value) => value.getSourceFile() === sourceFile,
           ),
