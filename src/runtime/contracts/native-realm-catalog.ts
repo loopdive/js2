@@ -15,7 +15,8 @@ export type NativeRealmPropertyValue =
   | { readonly kind: "number"; readonly value: number };
 export type NativeRealmProperty = {
   readonly key: NativeRealmPropertyKey;
-  readonly enumerable: false;
+  /** Enumerable only on (#7709) the console's methods, which node's console makes enumerable. */
+  readonly enumerable: boolean;
   readonly configurable: boolean;
   readonly normativeOptional?: true;
   readonly legacy?: true;
@@ -78,11 +79,18 @@ function data(
   value: NativeRealmPropertyValue,
   writable = true,
   configurable = true,
+  enumerable = false,
 ): NativeRealmProperty {
-  return { key: key(name), kind: "data", value, writable, enumerable: false, configurable };
+  return { key: key(name), kind: "data", value, writable, enumerable, configurable };
 }
-function reference(name: string, id: string, writable = true, configurable = true): NativeRealmProperty {
-  return data(name, { kind: "intrinsic", id }, writable, configurable);
+function reference(
+  name: string,
+  id: string,
+  writable = true,
+  configurable = true,
+  enumerable = false,
+): NativeRealmProperty {
+  return data(name, { kind: "intrinsic", id }, writable, configurable, enumerable);
 }
 function accessor(name: string, get: string, set: string): NativeRealmProperty {
   return { key: key(name), kind: "accessor", get, set, enumerable: false, configurable: true };
@@ -288,12 +296,6 @@ const regexpMethods: readonly Method[] = [
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
-
-export const MATH_ID = intrinsicId("Math");
-export const MATH_POW_ID = realmMethodId("Math", "pow");
-/** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
-export const CONSOLE_ID = intrinsicId("console");
-const CONSOLE_METHOD_IDS = CONSOLE_METHODS.map((name) => realmMethodId("console", name));
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
     callable(
@@ -309,8 +311,8 @@ function members(parent: string, rows: readonly Method[], legacy = false): Nativ
     ),
   );
 }
-const methodProperties = (parent: string, rows: readonly Method[]) =>
-  rows.map(([name]) => reference(name, realmMethodId(parent, name)));
+const methodProperties = (parent: string, rows: readonly Method[], enumerable = false) =>
+  rows.map(([name]) => reference(name, realmMethodId(parent, name), true, true, enumerable));
 /** An Annex B member's property: Normative Optional and legacy. */
 const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
   ...row,
@@ -319,15 +321,38 @@ const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
 });
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
 /**
- * A plain object the realm serves under the global `name` (`Math`, (#7709) `console`): its native `methods` as own
- * properties, each row held on its own. `identityOnly`: the members modelled, where the object has more.
+ * A plain object the realm serves under the global `name`: its native `methods` as own properties, each row held on its
+ * own. `identityOnly`: the members modelled, where the object has more.
  */
-function plainObjectRows(
-  name: string,
-  methods: readonly Method[],
-  identityOnly?: readonly string[],
-): NativeRealmIntrinsic[] {
-  const id = intrinsicId(name);
+interface PlainObject {
+  readonly name: string;
+  readonly methods: readonly Method[];
+  readonly identityOnly?: readonly string[];
+  /** Its methods are enumerable (the console's are; Math's, like every ECMAScript built-in's, are not). */
+  readonly enumerable?: true;
+}
+const MATH: PlainObject = {
+  name: "Math",
+  methods: [["pow", 2, ["ToNumber", "Number::exponentiate"]]],
+  identityOnly: ["pow"],
+};
+/** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
+const CONSOLE: PlainObject = {
+  name: "console",
+  methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
+  // A host's console has more members (`table`, `createTask`, …), which the realm does not model: a read of any other
+  // key is the run-time abort, never an `undefined` the host would not answer.
+  identityOnly: CONSOLE_METHODS,
+  enumerable: true,
+};
+/** A plain object's catalog ids: its own, then each method's. */
+const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
+  intrinsicId(name),
+  ...methods.map(([method]) => realmMethodId(name, method)),
+];
+function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
+  const { name, methods, identityOnly, enumerable } = plain;
+  const [id, ...methodIds] = plainObjectIds(plain) as [string, ...string[]];
   const object: NativeRealmIntrinsic = {
     id,
     heldWith: id,
@@ -339,10 +364,10 @@ function plainObjectRows(
     normativeOptional: false,
     legacy: false,
     ...(identityOnly ? { identityOnly } : {}),
-    properties: methodProperties(name, methods),
+    properties: methodProperties(name, methods, enumerable),
   };
-  const callables = methods.map(([method, length, requires]): NativeRealmIntrinsic => {
-    const methodId = realmMethodId(name, method);
+  const callables = methods.map(([method, length, requires], index): NativeRealmIntrinsic => {
+    const methodId = methodIds[index]!;
     return {
       ...callable(methodId, method, length, `${name}.${method}`, requires, [], false, "native"),
       heldWith: methodId,
@@ -615,16 +640,14 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   DATE_ID,
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
-  MATH_ID,
-  MATH_POW_ID,
+  ...plainObjectIds(MATH),
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_TEST_ID,
   REGEXP_EXEC_ID,
-  CONSOLE_ID,
-  ...CONSOLE_METHOD_IDS,
+  ...plainObjectIds(CONSOLE),
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -983,11 +1006,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     globalObjectRow,
     ...arrayRows(),
     ...dateRows(),
-    ...plainObjectRows("Math", [["pow", 2, ["ToNumber", "Number::exponentiate"]]], ["pow"]),
-    ...plainObjectRows(
-      "console",
-      CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
-    ),
+    ...plainObjectRows(MATH),
+    ...plainObjectRows(CONSOLE),
     ...regexpRows(),
   ];
   return rows.map((row) => ({

@@ -10,7 +10,6 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import {
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
@@ -134,11 +133,12 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
-const REALM_OBJECT_METHODS = new Map(
-  REALM_OBJECT_ROWS.flatMap((row) => row.methods.map((name) => [name, row] as const)),
-);
-/** The realm plain object whose method `name` is, if one's is: its value is that object's, held only with it. */
-export const realmObjectOfMethod = (name: string): RealmObject | undefined => REALM_OBJECT_METHODS.get(name);
+/**
+ * The realm plain objects that have a method `name` (`log` is the console's, and would be Math's too): a value read
+ * under that name is one of theirs, held only with its object.
+ */
+export const realmObjectsOfMethod = (name: string): readonly RealmObject[] =>
+  REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name));
 export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "regexp";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
@@ -329,8 +329,9 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
 /**
  * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
- * `heldBuiltinRungs` that names its rungs from it: the source walk's `methodValues` reads the same table
- * ({@link VALUE_BUILTIN_NAMES}), so a rung and the walk cannot differ.
+ * `heldBuiltinRungs` that names its rungs from it, and (#7709) the realm plain objects' methods
+ * ({@link REALM_OBJECT_ROWS}): the source walk's `methodValues` reads the same names ({@link VALUE_BUILTIN_NAMES}), so
+ * a rung and the walk cannot differ.
  */
 export const BUILTIN_RUNG_NAMES = Object.freeze({
   call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
@@ -338,15 +339,16 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
-  math: "pow",
-  console: CONSOLE_METHODS,
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   arrayJoin: ARRAY_JOIN_METHOD,
   arrayPop: ARRAY_POP_METHOD,
   statics: HELD_OBJECT_STATICS,
 } as const);
-export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
+export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
+  ...Object.values(BUILTIN_RUNG_NAMES).flat(),
+  ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
+]);
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */
 export const wrapperMethodId = (wrapper: NativeWrapperConstructor, name: string): string =>

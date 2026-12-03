@@ -37,7 +37,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
   realmObjectOf,
-  realmObjectOfMethod,
+  realmObjectsOfMethod,
   type RealmFamily,
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
@@ -93,7 +93,7 @@ export function programObjects(
   let namesSymbol = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
-  const objectMethodValues = new Map<string, RealmObject>();
+  const objectMethodValues = new Map<string, readonly RealmObject[]>();
   let globalObject = false;
   let deletes = false;
   let createsFromPrototype = false;
@@ -192,9 +192,9 @@ export function programObjects(
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesExec ||= node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) {
-        const owner = realmObjectOfMethod(node.text);
-        if (owner === undefined) methodValues.add(node.text);
-        else objectMethodValues.set(node.text, owner);
+        const owners = realmObjectsOfMethod(node.text);
+        if (owners.length === 0) methodValues.add(node.text);
+        else objectMethodValues.set(node.text, owners);
       }
     }
     ts.forEachChild(node, visit);
@@ -203,7 +203,8 @@ export function programObjects(
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7709) A realm plain object's method name reads its method only where the program holds the object (`var log`).
-  for (const [name, { family }] of objectMethodValues) if (realmFamilies.has(family)) methodValues.add(name);
+  for (const [name, owners] of objectMethodValues)
+    if (owners.some(({ family }) => realmFamilies.has(family))) methodValues.add(name);
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))

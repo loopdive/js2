@@ -1,11 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The instructions a legalized built-in loop is written with: f64 constants, slot reads and writes, a statement `if`,
- * a counted loop over an f64 index slot, the built-in caller's argument vector, and a string accumulated in a slot
+ * The instructions a legalized built-in writes over the function's slots: f64 constants, slot reads and writes, a
+ * statement `if`, a counted loop over an f64 index slot, and a string accumulated in a carrier slot
  * (`Array.prototype.join`, `String.fromCharCode`, (#7709) the console's line).
  */
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
@@ -36,28 +34,6 @@ export const when = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr[] = []
   else: otherwise,
   ...statement,
 });
-
-/** The caller-route callable `symbol` on `args`, into `result`. */
-export const closureCall = (
-  symbol: string,
-  args: readonly IrValueId[],
-  result: IrValueId,
-  resultType = CARRIER,
-): IrInstr => ({
-  kind: "call",
-  target: irIntrinsicFuncRef(symbol),
-  args,
-  result,
-  resultType,
-});
-/** The number of elements of the argument vector `vector`, into `result`. */
-export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
-  closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
-/** Element `index` of the argument vector `vector` (`undefined` past its end). */
-export function argumentOf(b: ChainBuilders, vector: IrValueId, index: number) {
-  const [position, value] = [b.fresh(), b.fresh()];
-  return { value, instrs: [number(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
-}
 
 /** The f64 constants 0 and 1 a counted loop holds, for its body's tests. */
 export interface LoopConstants {
@@ -95,20 +71,6 @@ export function countedLoop(
     },
   ];
 }
-/** {@link countedLoop} over the built-in caller's argument `vector` of `count` elements: `body` gets each element. */
-export function forEachArgument(
-  b: ChainBuilders,
-  vector: IrValueId,
-  count: IrValueId,
-  slot: number,
-  body: (argument: IrValueId, index: IrValueId, constants: LoopConstants) => IrInstr[],
-): IrInstr[] {
-  return countedLoop(b, count, slot, (index, constants) => {
-    const argument = b.fresh();
-    return [closureCall(IR_CLOSURE_ARGUMENT, [vector, index], argument), ...body(argument, index, constants)];
-  });
-}
-
 /** Start the string the carrier slot `output` accumulates as the empty string. */
 export function emptyText(b: ChainBuilders, output: number): IrInstr[] {
   const [empty, initial] = [b.fresh(), b.fresh()];

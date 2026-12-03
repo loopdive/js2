@@ -11,12 +11,18 @@ import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/c
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { functionMethodRungs, type CallerCall, type FunctionMethodBuilders } from "./dynamic-function-methods.js";
+import {
+  argumentCount,
+  argumentOf,
+  forEachArgument,
+  functionMethodRungs,
+  type CallerCall,
+  type FunctionMethodBuilders,
+} from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { argumentCount, argumentOf, forEachArgument } from "./slot-instrs.js";
 
 /** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
 const BUILTIN_ARGUMENTS = 3;
