@@ -139,7 +139,7 @@ describe("#7354 O1 — retired #3518 fixture: closures returned from functions, 
 
 // (#7354 O1 review) The native statics apply only to the unchanged global `Object` (`builtin-global-binding.ts`): a
 // program's own binding of the name at any level, or an assignment to it anywhere, leaves `Object.m(…)` to the
-// ordinary paths, which refuse it by name here; node's answer differs from the native static's in each.
+// ordinary paths: they refuse it by name, or give node's answer where it differs from the native static's.
 describe("#7354 O1 — a shadowed or assigned Object never takes the native statics", () => {
   it.each([
     ["a function declaration before", "function Object(){} var o = {}; Object.defineProperty(o, 'p', {value: 1});"],
@@ -149,7 +149,6 @@ describe("#7354 O1 — a shadowed or assigned Object never takes the native stat
       "Object.getOwnPropertyDescriptor({a: 1}, 'a'); function Object(){}",
     ],
     ["a class declaration after (TDZ)", "Object.defineProperties({}, {}); class Object {}"],
-    ["a var", "var Object = {defineProperty: function(o, k, d){ return 5; }}; Object.defineProperty({}, 'p', {});"],
     [
       "an assignment in a function never called",
       "function never(){ Object = 1; } Object.defineProperty({}, 'p', {value: 1});",
@@ -160,6 +159,16 @@ describe("#7354 O1 — a shadowed or assigned Object never takes the native stat
     async (_name, source) => {
       expect(await refusal(source, runnerOptions())).not.toBe("");
     },
+    SLOW,
+  );
+  // (#7616) A script `var Object` holding an object is an ordinary object: its member call is its own function's.
+  it(
+    "a var named Object is the program's object",
+    async () =>
+      agrees(
+        "var Object = {defineProperty: function(o, k, d){ return 5; }};" +
+          " var out = String(Object.defineProperty({}, 'p', {}));",
+      ),
     SLOW,
   );
   it(

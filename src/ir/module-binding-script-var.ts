@@ -47,15 +47,27 @@ export function scriptVarWrites(
 }
 
 /**
+ * (#7687) The identifier writes into the binding `name` declares other than its own declaration, on the Prepared
+ * path (module doc), or `undefined` when they are unknown ({@link identifierWrites}). Unlike {@link scriptVarWrites}
+ * it does not decline under `with` / direct `eval`: on this path those refuse at their own site.
+ */
+export function preparedOtherWrites(
+  checker: ts.TypeChecker,
+  name: ts.Identifier,
+): readonly IdentifierWrite[] | undefined {
+  return identifierWrites(checker, name)?.filter((write) => write.target !== name);
+}
+
+/**
  * (#7354 H2) Whether anything but its own declaration stores into the binding `name` declares (a `var`'s or a
  * function declaration's name), on the Prepared path (module doc). (#7372 2a-3) An Annex B block function of the
  * script writes a script binding of its name when it is evaluated.
  */
 export function preparedBindingRewritten(checker: ts.TypeChecker, name: ts.Identifier): boolean {
-  const writes = identifierWrites(checker, name);
+  const writes = preparedOtherWrites(checker, name);
   return (
     writes === undefined ||
-    writes.some((write) => write.target !== name) ||
+    writes.length > 0 ||
     (isScriptBindingName(name) && annexBWritesScriptBinding(name.getSourceFile(), name.text))
   );
 }
