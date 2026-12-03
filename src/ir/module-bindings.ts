@@ -40,7 +40,7 @@ import {
   moduleBindingDeclarationOrder,
   moduleBindingLexicalFlags as lexicalFlags,
 } from "./module-init-vars.js";
-import type { ScriptVarModel } from "../shared/var-declaration-lists.js";
+import { isTopLevelStatementDeclaration, type ScriptVarModel } from "../shared/var-declaration-lists.js";
 import {
   IrPlanningIdentityInvariantError,
   requireIrPlanningOwnerUnitId,
@@ -959,17 +959,15 @@ export interface IrModuleBindingResolverOptions {
   /** Oracle shared with legacy module-global allocation when one is active. */
   readonly oracle?: TypeOracle;
   /**
-   * (#7105) Script-goal admission for a unique top-level `var`. Legacy
-   * allocates the same `__mod_<name>` slot for a script `var` as for a module
-   * one, so the #2949 scalar capability extends to scripts — but only where
-   * the direct frontend keeps that slot as the binding's single home. The
-   * classifier is codegen's (`scriptVarHome`): it names the slot's carrier, or
-   * answers `undefined` when the IR may not share the slot, and the binding
-   * resolves only through that carrier's value kind. Absent ⇒ scripts stay
-   * excluded (the pre-#7105 rule).
+   * (#7105) The home of a top-level `var`, where the pipeline names one.
+   * Codegen's classifier (`scriptVarHome`) names the carrier of legacy's
+   * `__mod_<name>` slot for a script `var` where the IR may share it, and
+   * the binding resolves only through that carrier's value kind; the Prepared
+   * path's (`irOwnedScriptVarHome`) homes (#7685) a module `var` as well. A
+   * module `var` without a home keeps the #2949 scalar rule. Absent ⇒ no
+   * `var` has a home: scripts stay excluded (the pre-#7105 rule).
    */
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
-  readonly preparedModuleLiteralVars?: ReadonlySet<ts.VariableDeclaration>;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
 }
@@ -1132,24 +1130,24 @@ function directTopLevelDeclaration(
   scriptVar?: Pick<IrModuleBindingResolverOptions, "scriptVarHome">,
 ): IrModuleBindingDeclaration | undefined {
   const sourceFile = node.getSourceFile();
-  const script = !ts.isExternalModule(sourceFile);
-  const declaration = uniqueTopLevelVariableDeclaration(node, checker, model, script);
+  const declaration = uniqueTopLevelVariableDeclaration(node, checker, model, true);
   if (!declaration) return undefined;
   const candidates = bindingDeclarationCandidates(node, checker);
   if (candidates.length === 0) return undefined;
   if (lexicalFlags(declaration) !== 0) return declaration;
 
-  // #2949 Acorn follow-up — a unique top-level `var` in an ES module has one
-  // checker identity and one legacy `__mod_*` slot, so scalar reads/writes can
-  // share that slot with IR just like `let`. Reject scripts and merged/repeated
-  // declarations: their hoisting/global-alias rules are wider than this exact
-  // source-owned capability.
-  //
-  // (#7105) …and a SCRIPT-goal `var` is the same slot, admitted only when
-  // codegen's classifier names it the binding's sole home (see
+  // (#7105) A `var` the pipeline's classifier gives a home (a script's, or
+  // (#7685) on the Prepared path a module's) is that home, repeated or not (see
   // `IrModuleBindingResolverOptions.scriptVarHome`).
+  //
+  // #2949 Acorn follow-up — without a home, only a unique `var` of an ES
+  // module's own top-level statement binds: it has one checker identity and
+  // one `__mod_*` slot, so scalar reads/writes can share that slot with IR
+  // just like `let`. A script's, a nested or a merged/repeated one has
+  // hoisting/global-alias rules wider than that capability.
   const home = scriptVarHomeOf(declaration, scriptVar);
-  if (script && home === undefined) return undefined;
+  if (home === undefined && !(ts.isExternalModule(sourceFile) && isTopLevelStatementDeclaration(declaration)))
+    return undefined;
   const declaredType = checker.getTypeAtLocation(declaration.name);
   if (
     home !== "dynamic" &&
@@ -1167,25 +1165,24 @@ function directTopLevelDeclaration(
   );
   if (!sameSourceDeclarations.has(declaration)) return undefined;
   if (sameSourceDeclarations.size === 1) return declaration;
-  // (#7106) Script redeclarations only — a merged function/class declaration
-  // of the same name still rejects. A JS property declaration on the binding
-  // is not a second binding.
+  // (#7106) Redeclarations of a homed `var` only — a merged function/class
+  // declaration of the same name still rejects. A JS property declaration on
+  // the binding is not a second binding.
   const allDirectVars = [...sameSourceDeclarations].every(
     (candidate) => isModuleBindingDeclaration(candidate, sourceFile, model) || isJsPropertyDeclarationTarget(candidate),
   );
-  return script && allDirectVars ? declaration : undefined;
+  return home !== undefined && allDirectVars ? declaration : undefined;
 }
 
 /**
- * (#7105) Codegen's home for a SCRIPT `var`; `undefined` for a lexical or an
- * ES-module `var`, and wherever codegen names no home for the slot.
+ * (#7105) The pipeline classifier's home for a top-level `var`; `undefined`
+ * for a lexical one, and wherever the classifier names no home.
  */
 function scriptVarHomeOf(
   declaration: IrModuleBindingDeclaration,
   options: Pick<IrModuleBindingResolverOptions, "scriptVarHome"> | undefined,
 ): IrScriptVarHome | undefined {
   if (lexicalFlags(declaration) !== 0) return undefined;
-  if (ts.isExternalModule(declaration.getSourceFile())) return undefined;
   // (#7106 lever L2) Every home passes the one rule for a declaration that may never run.
   return bindingValue.reachableScriptVarHome(declaration, options?.scriptVarHome?.(declaration));
 }
@@ -2096,7 +2093,11 @@ function containsOptionalChainSegment(node: ts.Node): boolean {
   return found;
 }
 
-function sourceModuleExportsSymbol(sourceFile: ts.SourceFile, symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
+export function sourceModuleExportsSymbol(
+  sourceFile: ts.SourceFile,
+  symbol: ts.Symbol,
+  checker: ts.TypeChecker,
+): boolean {
   const moduleSymbol = checker.getSymbolAtLocation(sourceFile);
   if (!moduleSymbol) return true;
   try {
@@ -2773,22 +2774,13 @@ export function makeIrModuleBindingResolver(
     }
     return { declaration, mutable: true, valueKind: { kind: "dynamic" } };
   };
-  const preparedModuleLiteralBinding = (node: ts.Identifier): IrLegacyModuleBindingIdentity | undefined => {
-    const vars = options.preparedModuleLiteralVars;
-    if (!vars?.size) return undefined;
-    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-    return declaration && ts.isVariableDeclaration(declaration) && vars.has(declaration)
-      ? { declaration, mutable: true, valueKind: { kind: "dynamic" } }
-      : undefined;
-  };
   const inspectDirectBinding = (node: ts.Identifier, writeValue?: ts.Expression): IrModuleBindingInspection => {
     const ownerUnitId = ownerAt(node);
     const inspected = legacy.inspectDirectBinding(node, writeValue);
     const identity =
       inspected.kind === "supported"
         ? inspected.identity
-        : (preparedModuleLiteralBinding(node) ??
-          nestedAccessorDynamicBinding(ownerUnitId, node, inspected, writeValue));
+        : nestedAccessorDynamicBinding(ownerUnitId, node, inspected, writeValue);
     if (identity) {
       return { kind: "supported", identity: { ...identity, ownerUnitId, ...bindingIdentity(identity) } };
     }
@@ -2808,7 +2800,7 @@ export function makeIrModuleBindingResolver(
     inspectDirectBinding,
     isDirectModuleBinding(node: ts.Identifier): boolean {
       ownerAt(node);
-      return preparedModuleLiteralBinding(node) !== undefined || legacy.isDirectModuleBinding(node);
+      return legacy.isDirectModuleBinding(node);
     },
     isAmbientBinding(node: ts.Identifier): boolean {
       ownerAt(node);
