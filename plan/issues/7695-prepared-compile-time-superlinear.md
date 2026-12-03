@@ -1,9 +1,10 @@
 ---
 id: 7695
 title: "Prepared path: whole-program compile time is super-linear (acorn: 6 min for 300 statements)"
-status: in-progress
+status: done
+completed: 2026-12-03
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -129,4 +130,84 @@ caller's own text).
 
 ## Result
 
-(filled in by the PR)
+Measured 2026-12-03 on a 4-core container, Node 22.23.5. Base: `origin/main` `af945049`. Head: `989986d8` (the
+index, `04e4a592`, merged with `af945049`, plus the review fixes). One compile at a time, nothing else running, each
+under `node --cpu-prof`, one run per point.
+
+### Probe
+
+Not the probe of the Problem section (its stub object and declaration rewrites were not committed, so its sha1
+`247196953771` cannot be reproduced). Used instead: `.tmp/acorn-n-7695.mjs` (scratch), which takes the committed
+`acorn-prepared-walls.mjs` route: `pinnedAcorn().script`, the peels `regexp-literal,new-regexp,or-function,symbol-guard`,
+`leadingStatements(N)`, `compile()` of `src/test262/test262-prepared-entry.ts` with `PREPARED_OPTIONS`. The numbers
+are therefore not comparable with the Problem table, only base against head.
+
+### Compile time
+
+`plan` is `planNativeInvocationRequirements` inclusive CPU seconds; `plan w/o settle` subtracts the frames under it in
+`settled-verdict.ts` (the `isImmutable` walk, whose `deeplyFrozen.has` is term 4).
+
+| N | wall base | wall head | plan base | plan head | plan w/o settle base | plan w/o settle head | `objectResultDefinitions` base / head | binary (both) | sha1 (both) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 60 | 37.4 s | 36.5 s | 3.0 | 1.1 | 2.7 | 0.6 | 0.7 / 0.1 | 465,894 B | `41b5239aa39e` |
+| 120 | 78.4 s | 63.4 s | 13.2 | 2.4 | 12.3 | 1.2 | 4.3 / 0.1 | 841,510 B | `6d04b54d534b` |
+| 200 | 167.2 s | 112.2 s | 44.6 | 4.5 | 43.1 | 2.7 | 15.3 / 0.2 | 1,353,721 B | `ab5900451b24` |
+| 300 | 609.2 s | 416.0 s | 109.6 | 28.1 | 105.3 | 4.5 | 37.8 / 0.3 | 2,026,170 B | `359b4f7866e2` |
+
+Growth exponent of `plan`, N=60 → 300: base 2.24, head 2.01; without the settled-verdict frames: base 2.28, head
+1.25. N=60 → 200: head 1.17 (1.25 without them). Peak RSS at N=300: 5.4 GB base, 4.2 GB head.
+
+**The performance acceptance is not met.** At N=300 `planNativeInvocationRequirements` takes 28.1 s (criterion:
+< 10 s) and grows with e = 2.0 (criterion: ≤ 1.2). The scan this issue removes is gone: the frames of the requirement
+passes themselves fall from 105 s to 4.5 s, and `calculate` of `native-object-result-requirements.ts` no longer
+appears. What remains is 23.6 s of settled-verdict checks (18.6 s of it `isDeeplyFrozenPreparedIrValue`), the
+WeakSet cliff of term 4. Part of it is new: the first `indexNativeStringValueOwners` call per census settles its
+holder by walking the census with `isImmutable`, a walk that `settledAtIssue(pack)` of the object-access pack also
+does. Under `deriveNativeObjectAccessRequirements` the settled-verdict frames grow from 36.4 s (base) to 47.9 s
+(head) at N=300, while its `calculate` falls from 18.4 s to 2.8 s. Below N=200 that walk costs under 1 s; it is the
+cliff, not the walk, that makes it expensive. Without the term-4 fix, the 10 s target cannot be met at N=300 with
+this mechanism. Without the settled-verdict frames, the remaining exponent is 1.25, still slightly above 1.2.
+
+Plan step 3: `objectResultDefinitions` is 0.3 s of 420 s CPU at N=300 on head (0.07 %, threshold 5 %), so the
+definition tables stay per use (review finding SF4: not done, by this number).
+
+### Correctness
+
+- `npm run -s check:prepared-bytes`: 804 lines, identical base vs head (exit 0 both).
+- `scripts/byte-diff-corpus.mts --corpus sample` (`INPUT_ROOT=/home/user/js2`): IDENTICAL, 2226 identical binaries,
+  0 differ, 0 crash rows, 0 order-dependent rows.
+- `--corpus prepared` (995 compiles, standalone): IDENTICAL, 300 identical binaries, 695 fail on both, 0 differ.
+- acorn prefixes: the same sha1 base vs head at N=60, 120, 200 and 300 (table above).
+- Tests of the touched modules (42 files importing a changed module or a helper that does), with
+  `JS2WASM_VALIDATE_PREPARED=1`, plus `tests/dogfood/acorn-prepared.test.ts`: 1689 pass, 123 fail in 18 files
+  on head, and the same 123 (same names) fail on base `af945049`. They fail without the variable too (for example
+  "WasmGcEmitter: string.const runtime is unavailable", "return[0] type externref not assignable to declared result
+  i32"), so they predate this change; the acceptance item "the existing tests pass" is not met on base either.
+  `tests/issue-7139-native-async-value-scopes.test.ts` (the test this change edits) and `acorn-prepared.test.ts`
+  pass.
+- Gates on head: `check-loc-budget` and `check-func-budget` (both against the merge base and `LOC_GATE_BASE=af945049`),
+  `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`, `check-compiler-boundaries --mode inventory`,
+  `typecheck`: all pass. `grep -rn "owners.find" src/ir/program src/backend/wasmgc`: empty.
+
+### Review fixes (`989986d8`)
+
+- `needsObjectResultProof` read every occurrence per owner; it now reads the owner's occurrence list.
+- The index leaves out a row with no buffer or no owner row, so callers still fail with their own messages instead of
+  a TypeError from the index build. The per-owner lists are frozen.
+- `booleanGetterUse` (`native-getter-invocation-requirements.ts`) replaces two copies of the Boolean-getter search
+  (`native-primitive-boundary-abi.ts`, `resources/native-invocation.ts`).
+- The index is named `index` at every call site.
+
+## Follow-up
+
+Scans of the same owners × rows shape outside this plan's scope (not measured as hot at N=300):
+
+- `src/ir/program/native-prototype-requirements.ts:137`: `access.uses` filtered per owner.
+- `src/ir/program/native-object-result-requirements.ts:118` and `:163`: `access.uses` scanned per selected Get.
+- `src/ir/program/native-invocation-requirements.ts:173`: `source.allocations` filtered per allocation.
+- `src/backend/wasmgc/program/native-invocation-abi.ts:160` and `native-string-output-abi.ts:168`:
+  `prepared.functions.find` per owner.
+- `src/ir/program-native-async-resources.ts:160` still has `demands.owners.find` (outside the two directories the
+  acceptance grep covers).
+- The isImmutable walk of a census (above) belongs with term 4: either the census is registered as deeply frozen when
+  it is built, or the WeakSet cliff is removed.
