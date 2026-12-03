@@ -19,7 +19,7 @@
  * names.
  */
 import { ts } from "../ts-api.js";
-import { isNonReferenceName } from "../shared/binding-writes.js";
+import { isNonReferenceName, outermostParenthesized } from "../shared/binding-writes.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
 import {
   nativeObjectStaticCall,
@@ -124,6 +124,28 @@ export function programObjects(
       realmFamilies.add("wrapper");
     }
     const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
+    if (ts.isIdentifier(node) && node.text === "JSON" && !isNonReferenceName(node) && globals.isPristineGlobal(node)) {
+      realmFamilies.add("json");
+      const receiver = outermostParenthesized(node);
+      const parent = receiver.parent;
+      const member =
+        ts.isPropertyAccessExpression(parent) && parent.expression === receiver
+          ? parent.name.text
+          : ts.isElementAccessExpression(parent) &&
+              parent.expression === receiver &&
+              ts.isStringLiteralLike(parent.argumentExpression)
+            ? parent.argumentExpression.text
+            : undefined;
+      if (!ts.isTypeOfExpression(parent) && (member === undefined || member === "parse")) {
+        // The text determines the result. A parsed Array or ordinary Object can expose
+        // its prototype even when the source has no literal or constructor of that family.
+        realmFamilies.add("array");
+        realmFamilies.add("object");
+        methodValues.add("parse");
+        functions = true;
+        present = true;
+      }
+    }
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     readsString ||= ctor?.name === "String";

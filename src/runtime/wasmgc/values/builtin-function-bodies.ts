@@ -44,7 +44,7 @@ export interface BuiltinFunctionEntryOperands {
 }
 export interface BuiltinFunctionBodyOperands extends Pick<
   RealmFamilyOperands,
-  "createWithPrototype" | "text" | "objects" | "rootProperties" | "wrapperAllocation"
+  "createWithPrototype" | "text" | "objects" | "rootProperties" | "wrapperAllocation" | "boxFamilySymbol"
 > {
   readonly rootTypeIdx: number;
   readonly realmTypeIdx: number;

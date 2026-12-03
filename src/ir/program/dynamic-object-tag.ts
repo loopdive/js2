@@ -9,7 +9,7 @@
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
-import { MATH_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { JSON_ID, MATH_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { GLOBAL_OBJECT_ID, REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
@@ -59,6 +59,7 @@ function objectTag(
       answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
     });
   if (holdsFamily(program, "math")) tagged.push({ id: MATH_ID, answer: (r) => [b.text("[object Math]", r)] });
+  if (holdsFamily(program, "json")) tagged.push({ id: JSON_ID, answer: (r) => [b.text("[object JSON]", r)] });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, answer }) =>

@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -105,12 +106,15 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
+  /** Standard three-argument Call for reviver(key, value, context), including the holder receiver. */
+  readonly reviverCall?: FunctionReservation;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -178,6 +182,7 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: Helpers,
   daysFromCivil?: FuncHandle,
+  jsonParse?: FuncHandle,
 ) => SourceObjectDefinition;
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
@@ -320,6 +325,22 @@ const ROWS = {
         nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
         flatten.flatten.handle,
       ),
+  },
+  "js.object.json-parse": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    formatsIndexKeys: true,
+    literals: [...Object.values(JSON_PARSE_ERRORS), "", "source"],
+    body: (_d, _tx, _helpers, _date, parser) => {
+      if (parser === undefined) throw new Error("JSON.parse: missing native parser");
+      return {
+        locals: [],
+        body: [
+          { op: "local.get", index: 0 },
+          { op: "local.get", index: 1 },
+          { op: "call", funcIdx: parser },
+        ],
+      };
+    },
   },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
@@ -626,6 +647,7 @@ export interface NativeSourceObjectReservations {
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly daysFromCivil?: FunctionReservation;
+  readonly json?: ReturnType<typeof reserveJsonParser>;
   /** The record helpers, when a served adapter reads descriptors. */
   readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
   readonly dependencies: NativeSourceObjectDependencies;
@@ -681,6 +703,7 @@ export function reserveNativeSourceObjectResources(
     tx,
     helpers,
     daysFromCivil,
+    json: features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -688,15 +711,20 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
+export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
+  const { json } = requireOwner(tx, pack);
+  return json ? [json.cursor, json.limbs, json.reviver.record] : [];
+}
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
 export function nativeSourceObjectReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
-  const { helpers, daysFromCivil } = requireOwner(tx, pack);
+  const { helpers, daysFromCivil, json } = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
     ...(daysFromCivil ? [daysFromCivil] : []),
+    ...(json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : []),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ];
 }
@@ -719,10 +747,15 @@ export function fillNativeSourceObjectResources(
       buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
     );
   }
+  if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
   if (owner.daysFromCivil) tx.fillFunction(owner.daysFromCivil, buildDateDaysFromCivil());
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle));
+    if (adapter)
+      tx.fillFunction(
+        token,
+        adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle, owner.json?.reviver.f.parse.handle),
+      );
   }
   owner.filled = true;
 }
@@ -734,10 +767,18 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
+  if (owner.json) {
+    tx.physicalIndex(owner.json.cursor);
+    tx.physicalIndex(owner.json.limbs);
+    tx.physicalIndex(owner.json.reviver.record);
+  }
   const { helpers } = owner;
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
+    ...(owner.json
+      ? [...Object.values(owner.json.f), ...Object.values(owner.json.decimal), ...Object.values(owner.json.reviver.f)]
+      : []),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);

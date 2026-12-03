@@ -161,6 +161,7 @@ import {
   reserveNativeSourceObjectResources,
   fillNativeSourceObjectResources,
   nativeSourceObjectReservationInventory,
+  nativeSourceObjectTypes,
   requireCompletedNativeSourceObjects,
   nativeSourceObjectsFormatIndexKeys,
   type NativeSourceObjectFeature,
@@ -449,6 +450,7 @@ function reserveKernelResources(
   owner: Owner,
   exception: TagReservation | TagImportReservation,
   accessorCalls: NativeBuiltinFunctionDependencies["accessorCalls"],
+  reviverCall: FunctionReservation | undefined,
 ) {
   const number = pack.strings.number,
     valuePlan = owner.input.valueRequirements,
@@ -557,6 +559,7 @@ function reserveKernelResources(
     kernel,
     flatten,
     scanner: number.scanner,
+    ...(features.includes("js.object.json-parse") && reviverCall ? { reviverCall } : {}),
     errors: pack.substrate.errors,
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
@@ -612,7 +615,14 @@ export function reserveNativeRealmKernel(
   owner.phase = "reserving-kernel";
   try {
     const accessorCalls = invocation && nativeInvocationAccessorCalls(tx, invocation);
-    owner.kernel = reserveKernelResources(tx, pack, owner, exception, accessorCalls);
+    owner.kernel = reserveKernelResources(
+      tx,
+      pack,
+      owner,
+      exception,
+      accessorCalls,
+      invocation?.methods.find((row) => row.arity === 3)?.function,
+    );
     owner.phase = "reserved";
     return owner.kernel.kernel;
   } catch (error) {
@@ -657,6 +667,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeObjectLayoutReservationInventory(tx, k.layouts, k.layoutPlan),
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
+    ...nativeSourceObjectTypes(tx, k.sourceObjects),
     ...(k.date ? [k.date] : []),
   ];
   const globals: GlobalReservation[] = [
