@@ -217,7 +217,7 @@ import type {
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./remainder-fast-path.js";
 import { lowerModuleInitStatements, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
-import { someReturnedValue } from "./function-returns.js";
+import { isPreparedFallthroughTail, someReturnedValue } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
 import * as hoisting from "./function-hoisting.js";
@@ -3007,9 +3007,8 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     terminateTailFallOut(cx);
     return;
   }
-  // A Prepared for-in, labeled statement or block function can complete normally at the end of a function.
   if (
-    (ts.isFunctionDeclaration(stmt) || (cx.unselected && (ts.isForInStatement(stmt) || ts.isLabeledStatement(stmt)))) &&
+    isPreparedFallthroughTail(stmt, cx.unselected === true, cx.funcKind === "regular") &&
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
     (cx.returnType === null || cx.returnType.kind === "dynamic")
   ) {
