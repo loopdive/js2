@@ -116,8 +116,11 @@ The plan above was too broad in one point and is superseded there. Its item 1 wi
 regression the first review found. As built:
 
 - **Only evidence widens.** A later store widens a local when the stored value is evidently dynamic: the checker types
-  it `any`, or it reads a dynamic parameter or a local that is itself evidently dynamic (through `?:`, `||`, `&&`,
-  `??`, `+`, `,`, `=`). Nothing else is evidence: a member of a value the checker types, a script `var` whatever its
+  it `any`, it reads a dynamic parameter or a local that is itself evidently dynamic (through `?:`, `||`, `&&`,
+  `??`, `+`, `,`, `=`), or it is a member of such a value or of the ambient `this` (the `this` of a function that
+  is no class member, bound through `dyn.current_this`), or the result of a call through one: those come from the
+  dynamic dispatcher whatever the checker types them (acorn's `useStrict = this.strictDirective(this.end)`,
+  `chunkStart = this.pos`; found by the integration lane on the full acorn compile). Nothing else is evidence: a member of a value the checker types, a script `var` whatever its
   home, a function's result, a non-`value` write (destructuring, loop head). Without evidence the local stays typed
   and from-ast refuses a mismatched store by name, exactly as on main. Not widening is always safe.
 - **The belief stays fail-closed.** `carries` of a local (what the flow rule asks) is unchanged from main except that

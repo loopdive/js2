@@ -24,6 +24,7 @@
 import { ts } from "../ts-api.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../shared/binding-writes.js";
+import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
@@ -36,9 +37,9 @@ import { syntacticAnnotation } from "./select-expression-structure.js";
 type Carries = (expression: ts.Expression) => boolean;
 /**
  * What a walk asks of a value: `MAY_CARRY`, fail-closed, whether it may be the dynamic value; `EVIDENT`, whether it
- * is known to be: the checker types it `any`, or it reads a dynamic parameter or a local known to hold one. The
- * evident walk asks no program-wide question (a script `var`'s home, a function's result), so a local's answer
- * depends on the locals of its function only.
+ * is known to be: the checker types it `any`, it reads a dynamic parameter or a local known to hold one, or it is a
+ * member of such a value or of the ambient `this`. The evident walk asks no program-wide question (a script `var`'s
+ * home, a function's result), so a local's answer depends on the locals of its function only.
  */
 type Question = "may-carry" | "evident";
 
@@ -214,7 +215,7 @@ export function sourceDynamicProvenance(
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
     // Nothing else is evidence: whatever the checker types, from-ast may lower it typed.
-    if (question === "evident") return false;
+    if (question === "evident") return readsDynamicReceiver(node);
     if (ts.isCallExpression(node)) return callCarries(node);
     // (#7350 B3a) A constant a realm constructor holds (`Number.MAX_VALUE`) is folded to its number.
     if (ts.isPropertyAccessExpression(node) && realmConstantRead(node, pristine) !== undefined) return false;
@@ -233,6 +234,13 @@ export function sourceDynamicProvenance(
       default:
         return true;
     }
+  };
+  // A member of a dynamic receiver, and the result of a call through one, come from the dynamic dispatcher whatever
+  // the checker types them (`this.pos` in a constructor function's method).
+  const readsDynamicReceiver = (node: ts.Expression): boolean => {
+    const access = ts.isCallExpression(node) ? skipOuterExpressions(node.expression) : node;
+    if (!ts.isPropertyAccessExpression(access) && !ts.isElementAccessExpression(access)) return false;
+    return isAmbientThis(access.expression) || walk(access.expression, "evident");
   };
   const binaryCarries = (node: ts.BinaryExpression, question: Question): boolean => {
     switch (node.operatorToken.kind) {
@@ -262,6 +270,16 @@ export function sourceDynamicProvenance(
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-heads") && locals.storage(declaration).carrier,
   };
+}
+
+/**
+ * The `this` of a function that is no class member, which this lane binds through `dyn.current_this`: the dynamic
+ * receiver. An arrow function inherits it.
+ */
+function isAmbientThis(node: ts.Expression): boolean {
+  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  const binder = ts.findAncestor(node, (ancestor) => isReceiverBindingFunction(ancestor) || ts.isClassLike(ancestor));
+  return binder !== undefined && (ts.isFunctionExpression(binder) || ts.isFunctionDeclaration(binder));
 }
 
 /**

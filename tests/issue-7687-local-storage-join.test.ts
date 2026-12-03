@@ -79,6 +79,17 @@ const MOVED_REFUSALS = `${SHOW}
 function and(b, c) { var r = 0; r = (b > 1) && c; return r; }
 out += show(and(5, 7)) + "," + show(and(0, 7)) + "," + show(and(5, "c"));`;
 
+// A member of the ambient `this` and the result of a call through it are dynamic whatever the checker types them
+// (acorn's `useStrict = this.strictDirective(this.end)`, `chunkStart = this.pos`).
+const THIS_MEMBERS = `${SHOW}
+function P() { this.end = 3; this.pos = 0; }
+P.prototype.sd = function (e) { return e > 2; };
+P.prototype.body = function () { var useStrict = false; useStrict = this.sd(this.end); return useStrict; };
+P.prototype.rs = function () {
+  var n = 0, chunkStart = this.pos + 1; this.pos += 2; n += this.pos - chunkStart; chunkStart = this.pos; return n + chunkStart;
+};
+out += show(new P().body()) + "," + show(new P().rs());`;
+
 // More local shapes: a `let`, a local a closure stores into, `+=` on a widened local, a chain of three, a local created
 // by a call of a function without a result (`Void`).
 const MORE_LOCALS = `${SHOW}
@@ -155,6 +166,7 @@ describe("#7687 a local's storage is the join of its stores", () => {
     ["Boolean locals stored a call result and an &&", BOOLEAN_LOCALS],
     ["void 0 / null locals stored a number and an object", SLOTLESS_LOCALS],
     ["typed and mixed copy cycles", CYCLES],
+    ["locals stored a member of this and a call through it", THIS_MEMBERS],
     ["let, captured, +=, a chain of three, a void call", MORE_LOCALS],
     ["a cycle through a script var", SCRIPT_VAR_CYCLES],
     ["locals stored typed values", TYPED_STORES],
