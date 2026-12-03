@@ -326,11 +326,13 @@ it("#7354 F0 leaves `let undefined;` a run-time SyntaxError of the ordinary comp
 });
 
 // A caller that does not state the goal: `import.meta` is an early error only in a Script, so the statement is
-// kept rather than bet on the Module reading (it then refuses where the binding lowers).
+// kept rather than bet on the Module reading (it then refuses where the binding lowers). (#7742) `g` has a home now,
+// so the kept closure lowers and refuses at `import.meta` itself; a dropped statement would compile.
 it("#7354 F0 keeps a goal-dependent early error when the goal is unstated", async () => {
   const { inferModuleStrictArguments: _m, scriptGoal: _s, ...unstated } = options() as Record<string, unknown>;
   const result = await compile("var g = function () { return import.meta; };", unstated as Test262CompileOptions);
-  expect(messages(result).join("\n")).toContain("module binding g has no exact typed storage");
+  expect(result.success).toBe(false);
+  expect(messages(result).join("\n")).toContain("unsupported expression kind MetaProperty in <module-init>__closure_0");
 });
 
 // Review round 3: the early errors that pin a dead binding are walked under the Script and the Module goal
