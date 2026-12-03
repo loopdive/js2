@@ -233,7 +233,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
 
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
-  readonly absent: (identifier: ts.Identifier) => boolean;
+  readonly absent: (identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
 }
 
@@ -256,7 +256,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   let globalsMayEscape: boolean | undefined;
   const facts: BuiltinGlobalFacts = {
     pristine,
-    absent: (identifier) => {
+    absent: (identifier, closedSites) => {
       const name = identifier.text;
       return (
         !ambiguousGlobalReads &&
@@ -272,7 +272,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         !(globalsMayEscape ??= sourceFiles.some(
           (file) => sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file),
         )) &&
-        !sourceFiles.some((file) => sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true }))
+        !sourceFiles.some((file) => sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }))
       );
     },
     foldsBuiltinMember: (identifier) => {
@@ -290,12 +290,17 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   return facts;
 }
 
-/** Prove that a name cannot resolve anywhere in the closed source graph. */
+/**
+ * Prove that a name cannot resolve anywhere in the closed source graph. `closedSites` are the callees of the literal
+ * dynamic-code sites whose texts are sources of the graph (#7487): they run no code the graph does not hold.
+ */
 export function absentProgramGlobal(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+  closedSites: ReadonlySet<ts.Node>,
 ): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles).absent;
+  const { absent } = builtinGlobalFacts(checker, sourceFiles);
+  return (identifier) => absent(identifier, closedSites);
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */
