@@ -346,7 +346,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests({ ...builders, stringOf }, program, name, { instr, method, receiver: object }),
+        conversionMethodTests({ ...builders, stringOf }, program, name, {
+          instr,
+          method,
+          receiver: object,
+          converting: receiverKind(kind),
+        }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
@@ -356,7 +361,10 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
           : program.objects.deletes
-            ? { rootToString: (object: IrValueId, r: IrValueId) => tagAnswer(builders, program, instr, object)(r) }
+            ? {
+                rootToString: (object: IrValueId, r: IrValueId) =>
+                  tagAnswer(builders, program, instr, object, [receiverKind(kind)])(r),
+              }
             : {}),
       ...(holdsFamily(program, "function")
         ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }

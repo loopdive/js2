@@ -1,7 +1,7 @@
 ---
 id: 7746
 title: "Prepared path: OrdinaryToPrimitive's receiver is its own kind (narrow its built-in method tests)"
-status: in-progress
+status: in-review
 sprint: current
 created: 2026-12-03
 updated: 2026-12-03
@@ -50,6 +50,15 @@ whose wrapper the realm does not hold".
   - Every test that reads the receiver's kinds then sees one kind. That covers `objectTagOf` through `tagAnswer`,
     `objectPrototypeMethodTest`'s `receiverKinds` and `errorToString`, with no new parameter in any of them.
 - **Reuses.** `kinds.learn` and `carried` (`dynamic-value-types.ts`), the same narrowing idiom as `keyAs`.
+- **Deviation (2026-12-03): no alias; the call names the converted kind.** The learned alias costs a fresh local and
+  a `coerce.to_externref` at every inlined copy, also where the value already holds only the arm's kind. On the
+  proving set that grew two rows (445: +8 B, 582: +17 B) and shrank none. Instead `ConversionCall` gains an optional
+  `converting: "object" | "function"`, which only OrdinaryToPrimitive's `builtins` sets (`receiverKind(kind)`). One
+  helper, `thisKinds(call, kinds)`, turns it into the kinds the three receiver tests chain over: `errorToString` and
+  `objectTagOf` (through `tagAnswer`) take those kinds as a parameter, defaulting to the value's own, and
+  `objectPrototypeMethodTest` takes the whole call instead of four of its fields. `rootToString` passes the arm's
+  kind to `tagAnswer` directly. This adds one field and one parameter, not zero as planned below in criterion 5, and
+  no local.
 - **Removes.** The dead primitive arms of every inlined OrdinaryToPrimitive, and the abort sites they carried.
 - **Not changed.** What a conversion method's result is tested for (`isPrimitive`, `answer.primitive`): a method may
   answer any kind. Also the ordinary pipeline and the JS host lane.
@@ -73,3 +82,39 @@ whose wrapper the realm does not hold".
      array, `+`, string concatenation and ToNumber.
 5. **Code quality.** The change stays in the one module. It adds no parameter to the conversion tests and no branch:
    the narrowing is one learned alias. No budget grant is expected.
+
+## Result (2026-12-03)
+
+Measured against base `.tmp/m46` (fork point `edf1ee04` plus this issue's plan commit).
+
+1. **Prepared bytes.** `check:prepared-bytes` is identical on all 804 rows: 750 compile (4,744,024 B in total,
+   before and after), 53 refuse and 1 throws. Of the 750, 420 run to completion and 330 throw, with the same output
+   per row. No verdict or run result changes. **No row changes**, which differs from the plan's "every program with
+   an inlined OrdinaryToPrimitive shrinks". In the proving set, no inlined OrdinaryToPrimitive reaches a realm
+   conversion-method test whose receiver chain holds more than the arm's kind. Either the program does not hold the
+   Object or Error family, or the converted value is admitted only as an object or a function. So there is no
+   largest-shrinks table to report.
+2. **Ordinary and gc bytes.** `byte-diff-corpus --corpus sample` is IDENTICAL: 2,222 identical binaries, with the
+   same 522 failures on both trees.
+3. **Acorn proxy** (`.tmp/acorn-proxy.mjs 120 without`, one compile each):
+
+   | | Binary | Time | Abort sites |
+   | --- | --- | --- | --- |
+   | base | 821,393 B | 69.0 s | 1,646 |
+   | head | 672,989 B | 51.1 s | 882 |
+
+   This is −148,404 B (−18.1 %) and −764 abort sites.
+4. **Correctness.**
+   - `tests/issue-7746-ordinary-to-primitive-receiver.test.ts`: 4 tests pass. They cover objects with own
+     `valueOf` / `toString` answering a primitive or an object, function values, the three wrappers, a Date's tag, a
+     plain object and an `Object.create(null)` object, through ToString, ToNumber, `+` and string concatenation.
+   - An array's ToPrimitive, and a Date's, still aborts at the named site "Array.prototype's toString, which the
+     realm lacks", exactly as on base; the file pins that abort.
+   - The 52 Prepared suites that touch ToPrimitive, `valueOf` or the object tag: 1,111 pass. The 21 failures (in
+     F0, A4, U, O2, #7574, M1, B3e and the two #7609 A1 files) all fail identically on base in this environment.
+5. **Gates.** All pass: loc, func, coercion, oracle-ratchet, dead-exports, compiler-boundaries inventory, typecheck,
+   lint, prettier and ir-fallbacks. No budget grant is needed.
+   - loc was checked against the fork point. Against the newer `origin/main` tip `b20d5160`, loc reports growth only
+     in `src/ir/module-bindings.ts`, `from-ast.ts` and `program-source.ts`. This branch does not touch those files:
+     the growth is main's own, because the branch is behind that tip.
+
