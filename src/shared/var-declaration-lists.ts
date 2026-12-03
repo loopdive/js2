@@ -26,7 +26,11 @@ export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean 
  * - `"with-for-in-heads"`: also a `for (var k in o)` head with one identifier declaration and no initializer (the
  *   Prepared producer, whose for-in lowering writes each key into that script var).
  *
- * The two answer alike on every list that is not a for-in head. No caller has a default: each names its model.
+ * The model also names its pipeline where the two differ in what they own: (#7685) only the Prepared producer's IR
+ * owns an ES module's storage, so only under its model do a module's nested lists bind module-init globals
+ * (`isModuleInitGlobalDeclaration`).
+ *
+ * The two answer alike on every list of a script that is not a for-in head. No caller has a default: each names its model.
  */
 export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-heads";
 
