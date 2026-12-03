@@ -1,7 +1,7 @@
 ---
 id: 7700
 title: "Prepared IR path: String.prototype.replace / split / match with a RegExp (acorn M1)"
-status: blocked
+status: in-progress
 sprint: current
 created: 2026-12-03
 updated: 2026-12-03
@@ -43,14 +43,20 @@ On #7733's head `1967f8d3`, which carries #7722's RegExp literals and native mat
 Coordination: Session B (Codex) was asked on #7526 (2026-12-03) whether its unpushed tree already serves these
 forms. If it does, this plan is shelved.
 
-## Status: shelved (2026-12-03)
+## Status: in progress (2026-12-03, lane L7700o)
 
-Session B (Codex) answered on #7526 ([comment](https://github.com/loopdive/js2/pull/7526#issuecomment-7366566220),
-03:26Z). Its staged acorn tree already has default-protocol RegExp `replace` (`js.object.regexp-replace-template`,
-`src/ir/program/dynamic-string-replace.ts`), `split` with the module RegExp `lineBreak`, and the non-global `match`
-result with captures, all on the required Prepared standalone path, sharing the native search VM. Session B asked
-us to hold this slice while it integrates. No code was written here. The plan below is kept for reference, and as a
-checklist to review Session B's PR against.
+Session B (Codex) first asked us to hold this slice (03:26Z), then released it on #7526 at
+[06:23:50Z](https://github.com/loopdive/js2/pull/7526): "please take the narrow #7700 `replace(<RegExp>, <string>)`
+slice ... I release the hold on the replace slice; your lane can publish it independently". Its local lowering
+(`src/ir/program/dynamic-string-replace.ts`) is not reachable from this lane; we asked for it on #7526 and lift it, with
+credit, if it arrives before publication.
+
+**Base.** Main (`658d7dbd`) has no Prepared RegExp support. This branch stacks on #7715 (`claude/inspiring-gates-0vbz2g-7715`,
+`80a96fe6`), which carries #7722 and #7733, merged with main. It goes to the queue only after those land.
+
+**Measured 2026-12-03 on that merged tree:** `function n(str){ return str.replace(/_/g, ""); }` compiles and traps at
+run time (`RuntimeError: unreachable`, the Prepared abort), acorn's INT tree 7 stops at the same site
+(`stringToNumber`, abort site 1639).
 
 ## Implementation Plan — slice 1: `replace(<RegExp>, <string>)`
 
@@ -80,8 +86,15 @@ Covers 6 of the 8 sites, including both on M1's path.
    - The output is built with the realm's string buffer (`js.object.string-buffer` / `-put`).
    - A `$` in the replacement: GetSubstitution's `$$`, `$&`, `` $` ``, `$'`; `$n` aborts in this slice. Acorn's
      replacements contain no `$`.
-4. **Reuse**: the VM search, captures, flag fields and lastIndex access come from #7722's `emitRegExpBuiltinTest`.
-   Its search prologue is split into a shared helper that both test and replace call, not copied.
+4. **Reuse**: the VM search, captures, flag fields and lastIndex access come from `emitRegExpBuiltinExec`
+   (`src/runtime/wasmgc/values/regexp-test-body.ts`, shared by `test` and #7715's `exec`). Replace is a third tail of
+   `reserveNativeRealmRegExpMatch`'s `builtinExecBody` family (`src/backend/wasmgc/resources/native-realm-regexp.ts`),
+   its body in a sibling of `realm-regexp-result.ts`, and a third row of `REGEXP_MATCH_CONTRACTS`. On the IR side it
+   reuses `requireRegExp`, `subjectString` and `builtinExec` of `dynamic-regexp-test.ts`, not copies.
+
+**Known gap, stated:** the IR reads `ToNumber(lastIndex)` before the realm call, as `test`/`exec` do. For a global
+RegExp the spec sets `lastIndex` to 0 without reading it, so a program whose `lastIndex` holds an object with
+`valueOf` (or a Symbol) observes one extra conversion. Acorn never does this.
 
 **Invariant relied on, the same one `regexpTest` uses.** The realm's `RegExp.prototype` holds only `exec` and `test`.
 A program write to any other key of it aborts in the kernel. So reading the flags from the matcher's internal field
