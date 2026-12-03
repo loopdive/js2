@@ -1,7 +1,8 @@
 ---
 id: 7719
 title: "acorn on the Prepared path: a self-parse acceptance check by AST digest"
-status: in-progress
+status: done
+completed: 2026-12-03
 sprint: current
 created: 2026-12-03
 updated: 2026-12-03
@@ -58,3 +59,19 @@ Reuses: `scriptForm`, `pinnedAcorn`, `checksOf`'s value rules, `generateDriver`'
 - `pnpm run dogfood:acorn-prepared --self-parse` reports the self-parse's check count, compile seconds and verdict.
 - **Code quality:** the digest is one function whose text both sides run; `generateDriver` gains one option, not a
   sibling generator; no per-input branch outside `selfParseInput`; files stay within their size budgets.
+
+## Result
+
+Measured 2026-12-03 on branch head `ef179fd7` (main `c091df9b` plus the plan commit), this box (4 cores).
+
+| Program | Checks | Outcome |
+| --- | --- | --- |
+| Self-parse input alone (`--digest`) | 850 (4 root fields, `body.length`, 2 × 422 statements, `error`); driver 296 KB | Node: completes |
+| Base inputs + 20 corpus files, field by field (#7696) | 4,798 | — |
+| Base inputs + 20 corpus files, `--digest` | 373 | Node: completes |
+| `pnpm run dogfood:acorn-prepared --self-parse` (base + self-parse) | 865; 7,591 program lines | REFUSED after 15.4 s compile (29 s wall): `regexp-constructor-unsupported: ir/from-ast: RegExp literal has no provider (<module-init>)` |
+| `ACORN_PREPARED=1 npm test -- tests/dogfood/acorn-prepared.test.ts` (base + corpus, digest) | 373 | Fails in 17.5 s: `refused: regexp-constructor-unsupported: ir/from-ast: RegExp literal has no provider (<module-init>)` |
+
+The digest skips a RegExp `value` by its node's `regex` field rather than by `instanceof RegExp`, so the compiled
+side needs no RegExp global; it differs from `checksOf` only when acorn sets `value: null` for a regex the host
+cannot build, which neither side's digest then compares.

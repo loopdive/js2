@@ -12,10 +12,13 @@
 // COPY of acorn to something the path accepts, so the walls behind that refusal can be measured before it is
 // fixed. A peeled program is a measuring device: it is not acorn, and its run proves nothing about acorn.
 //
-// Invoke:  pnpm run dogfood:acorn-prepared [--peel <name>[,<name>…]] [--statements <n>] [--corpus] [--break]
-//                                          [--locate] [--json]
+// Invoke:  pnpm run dogfood:acorn-prepared [--form script|module] [--peel <name>[,<name>…]] [--statements <n>]
+//                                          [--corpus] [--self-parse] [--digest] [--break] [--locate] [--json]
+//   --form <f>        acorn as a Script (`script`, M1, the default) or as its dist module (`module`, M2, #7714)
 //   --statements <n>  keep the first n top-level statements of acorn and drop the driver (compile-time scaling)
 //   --corpus          also parse the files of tests/dogfood/corpus, each with the oracle's options for it
+//   --self-parse      also parse acorn's own dist file (#7719); implies --digest
+//   --digest          check each top-level statement of a valid input by its digest, not field by field
 //   --break           append one check the oracle fails: the run must then end in a throw
 //   --locate          when the run fails, recompile with fewer checks until the failing one is named
 
@@ -59,6 +62,17 @@ export function corpusInputs() {
       source: readFileSync(join(CORPUS_DIR, file), "utf8"),
       options: { ecmaVersion: 2025, sourceType: sourceTypeFor(file) },
     }));
+}
+
+/** acorn's own dist file as an input: the self-parse, the acceptance input of #7684 M1. */
+export function selfParseInput(acorn) {
+  return { name: "self-parse", source: acorn.module, options: { ecmaVersion: 2025, sourceType: "module" } };
+}
+
+/** The compiled program's acorn: `script` for M1, `module` (the dist text with its export list) for M2. */
+function programForm(acorn, form) {
+  if (form !== "script" && form !== "module") throw new Error(`unknown form "${form}"; known: script, module`);
+  return acorn[form];
 }
 
 const isNewRegExp = (node) =>
@@ -193,18 +207,26 @@ function print(report) {
 async function main() {
   const { values } = parseArgs({
     options: {
+      form: { type: "string", default: "script" },
       peel: { type: "string", default: "" },
       statements: { type: "string" },
       corpus: { type: "boolean", default: false },
+      "self-parse": { type: "boolean", default: false },
+      digest: { type: "boolean", default: false },
       break: { type: "boolean", default: false },
       locate: { type: "boolean", default: false },
       json: { type: "boolean", default: false },
     },
   });
   const acorn = await pinnedAcorn();
-  const peeled = peel(acorn.script, values.peel ? values.peel.split(",") : []);
-  const inputs = [...BASE_INPUTS, ...(values.corpus ? corpusInputs() : [])];
-  const driver = (limit) => generateDriver(acorn.oracle, inputs, { limit, breakCheck: values.break });
+  const peeled = peel(programForm(acorn, values.form), values.peel ? values.peel.split(",") : []);
+  const inputs = [
+    ...BASE_INPUTS,
+    ...(values.corpus ? corpusInputs() : []),
+    ...(values["self-parse"] ? [selfParseInput(acorn)] : []),
+  ];
+  const digest = values.digest || values["self-parse"];
+  const driver = (limit) => generateDriver(acorn.oracle, inputs, { limit, breakCheck: values.break, digest });
   const { checks } = driver();
   const source =
     values.statements === undefined

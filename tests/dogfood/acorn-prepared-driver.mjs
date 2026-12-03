@@ -30,12 +30,14 @@ export function scriptForm(moduleText) {
   return text;
 }
 
-/** The pinned acorn: its Script form and the same file loaded in Node as the oracle. */
+/** The pinned acorn: its dist text, that text's Script form, and the same file loaded in Node as the oracle. */
 export async function pinnedAcorn() {
   const { entryModulePath, version } = setupAcorn();
+  const module = readFileSync(entryModulePath, "utf8");
   return {
     version,
-    script: scriptForm(readFileSync(entryModulePath, "utf8")),
+    module,
+    script: scriptForm(module),
     oracle: await import(pathToFileURL(entryModulePath).href),
   };
 }
@@ -58,6 +60,65 @@ function* checksOf(value, path) {
   }
 }
 
+/**
+ * The source text of `__astDigest(value)`: `{ count, hash }` of a value walked with the rules of `checksOf`, `count`
+ * the values folded and `hash` their 32-bit FNV-1a. Each value folds a tag of its kind, so `null`, `undefined` and the
+ * primitives stay distinct, and strings, keys and lengths fold length-prefixed, so no two walks share a fold. A
+ * RegExp `value` is recognised by its node's `regex` field, not by `instanceof RegExp`, so the compiled side needs no
+ * RegExp. The text uses only what the Prepared path serves: no `Math.imul`, so the FNV prime 2^24 + 2^8 + 0x93
+ * multiplies as two shifts and a product below 2^53. Node evaluates this same text: the sides share one digest.
+ */
+export const AST_DIGEST = `function __astDigest(root) {
+  var count = 0, hash = 0x811c9dc5;
+  function fold(text) {
+    for (var i = 0; i < text.length; i++) {
+      hash = (hash ^ text.charCodeAt(i)) >>> 0;
+      hash = ((hash << 24) + (hash << 8) + hash * 0x93) >>> 0;
+    }
+  }
+  function walk(value) {
+    if (value === null) fold("n");
+    else if (value === undefined) fold("u");
+    else if (typeof value === "string") fold("s" + value.length + ":" + value);
+    else if (typeof value === "number") fold("d" + value + ";");
+    else if (typeof value === "boolean") fold(value ? "t" : "f");
+    else if (Array.isArray(value)) {
+      fold("a" + value.length + ";");
+      for (var i = 0; i < value.length; i++) walk(value[i]);
+    } else if (typeof value === "object") {
+      fold("o");
+      var keys = Object.keys(value);
+      for (var k = 0; k < keys.length; k++) {
+        if (keys[k] === "value" && value.regex !== undefined) continue;
+        fold("k" + keys[k].length + ":" + keys[k]);
+        walk(value[keys[k]]);
+      }
+      fold(";");
+    } else return;
+    count++;
+  }
+  walk(root);
+  return { count: count, hash: hash };
+}`;
+
+const astDigest = new Function(`${AST_DIGEST}\nreturn __astDigest;`)();
+
+/**
+ * The digest checks of a parsed program: its root fields except `body`, `body.length`, and per top-level statement
+ * the `count` and `hash` of its digest. `before` is the line a statement's first check needs: it digests the
+ * statement once, into `digest[i]`.
+ */
+function* digestChecksOf(ast) {
+  for (const key of Object.keys(ast)) if (key !== "body") yield* checksOf(ast[key], memberPath("ast", key));
+  yield { path: "ast.body.length", expected: String(ast.body.length) };
+  for (let index = 0; index < ast.body.length; index++) {
+    const { count, hash } = astDigest(ast.body[index]);
+    const path = `digest[${index}]`;
+    yield { before: `${path} = __astDigest(ast.body[${index}]);`, path: `${path}.count`, expected: String(count) };
+    yield { path: `${path}.hash`, expected: String(hash) };
+  }
+}
+
 /** What `parse` did with an input: its AST, or the fields of the SyntaxError `raise` threw. */
 function outcomeOf(oracle, { source, options }) {
   try {
@@ -71,20 +132,24 @@ function outcomeOf(oracle, { source, options }) {
 /**
  * The driver for `inputs` (`{ name, source, options }` each, a valid or an invalid program): `checks[n - 1]` is what
  * `throw n` reports. `limit` keeps only the first checks, which is how a caller bisects to the failing one;
- * `breakCheck` appends a check the oracle fails, to show that a completed run is not an empty one.
+ * `breakCheck` appends a check the oracle fails, to show that a completed run is not an empty one. `digest` checks a
+ * valid input's statements by their digest (`AST_DIGEST`) instead of field by field, which keeps a large input's
+ * driver small; a failing digest check names the first diverging top-level statement.
  */
-export function generateDriver(oracle, inputs, { limit = Infinity, breakCheck = false } = {}) {
+export function generateDriver(oracle, inputs, { limit = Infinity, breakCheck = false, digest = false } = {}) {
   const checks = [];
-  const lines = ["var ast, error;"];
-  const emit = (input, check) => {
-    if (checks.push({ input: input.name, ...check }) <= limit)
-      lines.push(`if (${check.path} !== ${check.expected}) throw ${checks.length};`);
+  const lines = digest ? [AST_DIGEST, "var ast, error, digest = [];"] : ["var ast, error;"];
+  const emit = (input, { before, ...check }) => {
+    if (checks.push({ input: input.name, ...check }) > limit) return;
+    if (before) lines.push(before);
+    lines.push(`if (${check.path} !== ${check.expected}) throw ${checks.length};`);
   };
   for (const input of inputs) {
     const call = `parse(${JSON.stringify(input.source)}, ${JSON.stringify(input.options)})`;
     lines.push(`ast = null; error = null; try { ast = ${call}; } catch (thrown) { error = thrown; }`);
     const outcome = outcomeOf(oracle, input);
-    for (const check of checksOf(outcome.ast, "ast")) emit(input, check);
+    const astChecks = digest && outcome.ast ? digestChecksOf(outcome.ast) : checksOf(outcome.ast, "ast");
+    for (const check of astChecks) emit(input, check);
     for (const check of checksOf(outcome.error, "error")) emit(input, check);
   }
   if (breakCheck) emit(inputs[0], { path: "typeof parse", expected: JSON.stringify("not a function") });
