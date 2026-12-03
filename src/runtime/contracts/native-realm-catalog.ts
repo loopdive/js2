@@ -245,6 +245,11 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
   "js.object.regexp-exec",
   "js.object.regexp-replace",
 ] as const);
+/**
+ * (#7700) `js.object.regexp-global`'s answers: whether a RegExp is global as Get(R, "flags") would see it, read from
+ * its matcher, or `shadowed` where R has an own property besides `lastIndex`, which may stand in for a flag getter.
+ */
+export const REGEXP_GLOBAL_ANSWER = Object.freeze({ shadowed: -1, global: 1 } as const);
 export const ARRAY_POP_METHOD = "pop" as const;
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";

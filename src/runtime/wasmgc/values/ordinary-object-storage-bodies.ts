@@ -22,6 +22,8 @@ export interface OrdinaryObjectGrowResources {
 }
 
 export const NATIVE_OBJECT_INITIAL_CAPACITY = 8;
+/** (#7700) The field of an ordinary object that counts its inserted own properties ({@link ordinaryObjectStorageFields}). */
+export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 
 /** Initialize the storage fields shared by ordinary objects and their native subtypes. */
 export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialCapacity: number, flags = 0): Instr[] {

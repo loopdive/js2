@@ -93,7 +93,11 @@ var out = call(String.prototype.replace, subject, re, template);
 out += log + "," + call(String.prototype.replace, "ab", /b/);
 var fixed = /a/g;
 Object.defineProperty(fixed, "lastIndex", { writable: false });
-try { "aa".replace(fixed, "b"); out += ",no"; } catch (e) { out += "," + (e instanceof TypeError); }`),
+try { "aa".replace(fixed, "b"); out += ",no"; } catch (e) { out += "," + (e instanceof TypeError); }
+// A global RegExp's lastIndex is set to 0, never read or converted.
+var unread = /a/g;
+set(unread, "lastIndex", { valueOf: function () { throw 1; } });
+out += "," + "aa".replace(unread, "b") + unread.lastIndex;`),
   SLOW,
 );
 
@@ -109,13 +113,19 @@ it(
 );
 
 it(
-  "a program's own exec, a function replacement and a string search value abort at run time",
+  "an own property on the RegExp, a function replacement and a string search value abort at run time",
   async () => {
-    await abortsAtRunTime(
-      `var re = /a/g; re.exec = function () { return null; }; "a".replace(re, "b");`,
-      deferred(),
-      "String.prototype.replace through a RegExp whose exec the program replaced",
-    );
+    // Get(R, "flags") would see an own `global` (or `flags`, `unicode`, …), and an own `exec` replaces RegExpExec's.
+    // (`global: true` on a non-global RegExp never terminates in node: its built-in exec keeps matching at 0.)
+    for (const own of [
+      `Object.defineProperty(re, "global", { value: false });`,
+      `re.exec = function () { return null; };`,
+    ])
+      await abortsAtRunTime(
+        `var re = /a/g; ${own} var out = "aa".replace(re, "b");`,
+        deferred(),
+        "String.prototype.replace on a RegExp with an own property besides lastIndex",
+      );
     await abortsAtRunTime(
       `"a".replace(/a/g, function () { return "b"; });`,
       deferred(),

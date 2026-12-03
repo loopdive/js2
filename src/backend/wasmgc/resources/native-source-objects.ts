@@ -276,6 +276,9 @@ const ROWS = {
     binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
   },
+  "js.object.regexp-global": {
+    binds: ({ regexpMatch }) => regexpMatch?.global ?? fail("missing RegExp VM"),
+  },
   "js.object.regexp-replace": {
     binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
     literals: REGEXP_MATCH_LITERALS,

@@ -66,3 +66,19 @@ export function counterLoopInstrs(opts: { i: number; bound: Instr[]; body: Instr
     },
   ];
 }
+
+/** (#7700) The one-instruction operands the RegExp bodies (`regexp-test-body.ts` and its tails) are written with. */
+export const localGet = (index: number): Instr => ({ op: "local.get", index });
+export const localSet = (index: number): Instr => ({ op: "local.set", index });
+export const localTee = (index: number): Instr => ({ op: "local.tee", index });
+export const i32Const = (value: number): Instr => ({ op: "i32.const", value });
+
+/** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
+export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
+  return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
+}
+
+/** (#7700) `block { loop { body } }`: in `body`, `br 1` leaves the loop and `br 0` repeats it. */
+export function blockLoop(body: Instr[]): Instr {
+  return { op: "block", blockType: { kind: "empty" }, body: [{ op: "loop", blockType: { kind: "empty" }, body }] };
+}

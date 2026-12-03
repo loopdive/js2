@@ -19,7 +19,7 @@ import {
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
-import { regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
+import { regExpGlobalBody, regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
@@ -152,10 +152,15 @@ export function reserveNativeRealmRegExpResources(
   return Object.freeze({ recipe, carrier, create, isRegExp, fill });
 }
 
+/** The parameter of a match function that holds ToNumber(lastIndex), which the shared core reads. */
+const LAST_INDEX_PARAM = 2;
+
 /**
  * Attach the shared UTF-16 VM to the realm object's private matcher slot: RegExpBuiltinExec from the receiver, the
- * ToString'd subject and ToNumber(lastIndex), answering whether it matched (`__realm_regexp_match`, for `test`) or
- * (#7715) its match Array (`__realm_regexp_exec`), each where the program uses that contract.
+ * ToString'd subject and ToNumber(lastIndex), answering whether it matched (`__realm_regexp_match`, for `test`),
+ * (#7715) its match Array (`__realm_regexp_exec`) or (#7700) String.prototype.replace's string for a fourth operand,
+ * the replacement (`__realm_regexp_replace`); and (#7700) whether a RegExp is global as its `flags` read would see it
+ * (`__realm_regexp_global`). Each is reserved where the program uses its contract.
  */
 export function reserveNativeRealmRegExpMatch(
   tx: PhysicalModuleReservations,
@@ -164,7 +169,7 @@ export function reserveNativeRealmRegExpMatch(
   literals: ReturnType<typeof reserveNativeRegExpLiteralResources>,
   words: TypeReservation,
   flatten: NativeStringFlattenReservations,
-  uses: { readonly test: boolean; readonly exec: boolean; readonly replace: boolean },
+  uses: { readonly test: boolean; readonly exec: boolean; readonly replace: boolean; readonly global: boolean },
 ) {
   const { layout, types } = flatten.stringPack;
   const text = types.find((type) => type.typeIndex === layout.nativeStrDataTypeIdx);
@@ -182,6 +187,9 @@ export function reserveNativeRealmRegExpMatch(
   const { params } = matchSignature(EXT);
   const replace = uses.replace
     ? tx.reserveFunction(key + ":replace", "__realm_regexp_replace", { params: [...params, EXT], results: [EXT] })
+    : undefined;
+  const global = uses.global
+    ? tx.reserveFunction(key + ":global", "__realm_regexp_global", { params: [EXT], results: [I32] })
     : undefined;
   function fill(dependencies: {
     readonly kernel: Parameters<typeof buildSourceObjectSetDefinition>[0] &
@@ -229,11 +237,25 @@ export function reserveNativeRealmRegExpMatch(
         replace,
         builtinExecBody(kernel, params.length + 1, (core, operands, allocate) =>
           regExpReplaceResult(
-            { ...operands, replacement: flat(params.length), units: layout.nativeStrDataTypeIdx, position: 2 },
+            {
+              ...operands,
+              replacement: flat(params.length),
+              units: layout.nativeStrDataTypeIdx,
+              position: LAST_INDEX_PARAM,
+            },
             core,
             allocate,
           ),
         ),
+      );
+    if (global)
+      tx.fillFunction(
+        global,
+        regExpGlobalBody({
+          object: regexp.carrier.typeIndex,
+          matcherField: REALM_REGEXP_MATCHER_FIELD,
+          carrier: literals.carrier.typeIndex,
+        }),
       );
   }
   /** The flat string of the string parameter `index`. */
@@ -247,7 +269,7 @@ export function reserveNativeRealmRegExpMatch(
   }
   /**
    * One realm function of `parameters` parameters: brand cast and flatten, then `tail`, which places the shared
-   * RegExpBuiltinExec (`core`, reading `lastIndex` from parameter 2) and reads the match it leaves.
+   * RegExpBuiltinExec (`core`, reading `lastIndex` from `LAST_INDEX_PARAM`) and reads the match it leaves.
    */
   function builtinExecBody(
     kernel: Parameters<typeof fill>[0]["kernel"],
@@ -295,7 +317,7 @@ export function reserveNativeRealmRegExpMatch(
           return captures;
         },
         lastIndex: {
-          read: () => [{ op: "local.get", index: 2 }, { op: "f64.const", value: 0 }, { op: "f64.max" }],
+          read: () => [{ op: "local.get", index: LAST_INDEX_PARAM }, { op: "f64.const", value: 0 }, { op: "f64.max" }],
           write: (next) => [
             { op: "local.get", index: 0 },
             ...kernel.text("lastIndex"),
@@ -321,9 +343,14 @@ export function reserveNativeRealmRegExpMatch(
     match,
     exec,
     replace,
+    global,
     fill,
     globals: vm.globals,
     types: vm.types,
-    functions: Object.freeze([...vm.functions, setProperty, ...[match, exec, replace].filter((f) => f !== undefined)]),
+    functions: Object.freeze([
+      ...vm.functions,
+      setProperty,
+      ...[match, exec, replace, global].filter((f) => f !== undefined),
+    ]),
   });
 }
