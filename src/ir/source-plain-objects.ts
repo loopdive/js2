@@ -41,6 +41,7 @@ import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isScriptThis } from "./this-binding.js";
+import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
@@ -158,6 +159,7 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
+      isObjectLiteralMethod(node) ||
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
     globalObject ||= isScriptThis(node);
