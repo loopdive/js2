@@ -27,6 +27,7 @@ import {
   type IrFunction,
   type IrGlobalRef,
   type IrInstr,
+  type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -40,6 +41,7 @@ import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
 } from "../../shared/contracts/dynamic-delete-helper.js";
+import { IR_DYNAMIC_IN } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
 import {
@@ -48,7 +50,7 @@ import {
   dynamicCurrentThis,
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
-import { dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
+import { dynamicHasProperty, dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
@@ -164,13 +166,14 @@ export function legalizeDynamicValues(
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
-  const objectStatics = { ...builders, stringOf, toNumber, program, definitions };
   const slots = [...(fn.slots ?? [])];
-  const argumentIndexSlot = () => {
+  const slot = (name: string, type: IrSlotDef["type"]) => {
     const index = slots.length;
-    slots.push({ index, name: "fromCharCodeIndex", type: { kind: "f64" } });
+    slots.push({ index, name, type });
     return index;
   };
+  const argumentIndexSlot = () => slot("fromCharCodeIndex", { kind: "f64" });
+  const objectStatics = { ...builders, stringOf, toNumber, program, definitions, slot };
   const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
     switch (ctor.family) {
       case "error":
@@ -329,6 +332,7 @@ export function legalizeDynamicValues(
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
+        if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr, argumentIndexSlot);

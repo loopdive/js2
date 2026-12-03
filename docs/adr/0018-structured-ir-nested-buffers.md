@@ -3,6 +3,7 @@
 **Status**: Accepted
 **Date**: 2026-06-16
 **Supersedes (in practice)**: parts of [ADR-012](./0012-intermediate-representation.md)
+**Amended by**: [ADR-023](./0023-loop-carried-ssa-and-guarded-speculation.md), which lifts the freeze on SSA for loop-carried values
 
 ## Context
 

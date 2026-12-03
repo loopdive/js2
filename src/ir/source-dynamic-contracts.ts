@@ -419,6 +419,9 @@ export function programDynamicContracts(
     readonly checker: ts.TypeChecker;
     readonly policy: SourcePolicy;
     readonly codeStrictness?: (node: ts.Node) => boolean;
+    readonly inventoryOptions?: {
+      readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+    };
   },
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
@@ -462,6 +465,7 @@ export function programDynamicContracts(
     startupSources,
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
+    input.inventoryOptions?.resolvedDependencies,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
