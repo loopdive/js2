@@ -58,7 +58,7 @@ import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js"
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayJoin } from "./dynamic-array-join.js";
-import { regexpExec, regexpTest } from "./dynamic-regexp.js";
+import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the

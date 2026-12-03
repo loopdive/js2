@@ -110,11 +110,11 @@ Measured 2026-12-03 on this branch (`l7715-impl` over `8f23de82`), standalone, s
 | Concern | Module | Change |
 | --- | --- | --- |
 | Catalog | `src/runtime/contracts/native-realm-catalog.ts` | `REGEXP_EXEC_METHOD` joins `NATIVE_MEMBERS["RegExp.prototype"]`: the exec row is `native`. |
-| IR rung | `src/ir/program/dynamic-regexp.ts` (renamed from `dynamic-regexp-test.ts`) | `regexpExec` beside `regexpTest`. Shared: `requireRegExp` (object kind, `js.object.is-regexp`, else TypeError), `subjectString` (ToString of the argument) and `builtinExec` (lastIndex [[Get]] + ToNumber, then the realm contract). `test` keeps its RegExpExec shape; its built-in fallback is `requireRegExp` + `builtinTest`. |
+| IR rung | `src/ir/program/dynamic-regexp-test.ts` | `regexpExec` beside `regexpTest`. Shared: `requireRegExp` (object kind, `js.object.is-regexp`, else TypeError), `subjectString` (ToString of the argument) and `builtinExec` (lastIndex [[Get]] + ToNumber, then the realm contract). `test` keeps its RegExpExec shape; its built-in fallback is `requireRegExp` + `builtinTest`. |
 | Registration | `src/ir/program/dynamic-prototype-methods.ts` | `identityRung(REGEXP_EXEC_ID, regexpExec, …)` next to the test rung under `holdsFamily(program, "regexp")`, withheld where `ProgramObjects.regexpNamedGroups`. |
 | Named groups | `src/ir/source-plain-objects.ts`, `src/ir/program/dynamic-value-kinds.ts` | `regexpNamedGroups`: some literal's text matches `(?<` not followed by `=`/`!` (conservative). Such a program holds no exec rung, so its exec call is the existing refusal (top level: a compile refusal; in a function: an abort body; through the dispatcher: the realm caller's trap), never a wrong `groups`. |
 | Realm callable | `ordinary-object-callables.ts`, `contracts/manifest.ts`, `native-realm-requirements.ts`, `native-source-objects.ts`, `native-string-values.ts`, `native-realm.ts` | `js.object.regexp-exec(receiver, subject, lastIndex: f64) -> externref`. It is in the RegExp family's contracts and in the Array family's (`ARRAY_CREATING`, which also drives the pinned Array.prototype), raises RangeError like `regexp-match` (`RANGE_ERROR_FEATURES`), and makes the realm reserve the array index-key formatter. |
-| Match core | `src/runtime/wasmgc/values/regexp-builtin-exec-body.ts` (renamed from `regexp-test-body.ts`) | `emitRegExpBuiltinExec` returns `{ matched, captures }`; the dead `releaseCaptures` hook is gone. |
+| Match core | `src/runtime/wasmgc/values/regexp-test-body.ts` | `emitRegExpBuiltinExec` returns `{ matched, captures }`; the dead `releaseCaptures` hook is gone. |
 | Materializer | `src/runtime/wasmgc/values/realm-regexp-result.ts` (new) | `null` on a miss; else ArrayCreate(nGroups), element i the view `(end - start, offset + start, data)` over the flat subject (no copy) or `undefined` for slot -1, then `index`, `input`, `groups: undefined`, all through the realm array define with the CreateDataProperty word. |
 | Realm wiring | `src/backend/wasmgc/resources/native-realm-regexp.ts` | `reserveNativeRealmRegExpMatch` reserves `__realm_regexp_match` only where `test` is used and `__realm_regexp_exec` only where `exec` is; both bodies come from one `builtinExecBody(tail)`. |
 
@@ -144,6 +144,8 @@ refusal (`/(?<y>a)/.exec("a")`, same refusal text).
 
 ### Left open
 
+- The rename to `dynamic-regexp.ts` / `regexp-builtin-exec-body.ts` is a follow-up once #7722 and this PR have both
+  landed (renaming a layer entry #7722 adds would trip the compiler-boundaries ratchet).
 - `m[0].length` traps: a dynamic string's `length` is refused in `dynamic-member-access.ts`
   (`stringOwnKey`, "its own length and index properties"), independent of exec. The acorn test reads `m[0]` instead.
 - `RegExp.prototype.exec.call(…)` needs the `RegExp` identifier (#7699's lane) and `exec` in `BUILTIN_RUNG_NAMES`

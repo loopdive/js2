@@ -1,4 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * The realm's RegExpBuiltinExec match core, which serves both `test` (`__realm_regexp_match`) and (#7715) `exec`
+ * (`__realm_regexp_exec`, whose Array `realm-regexp-result.ts` builds), despite the module's name.
+ */
 import { RE_FLAG_G, RE_FLAG_Y } from "../../contracts/regexp-bytecode.js";
 import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import {

@@ -17,7 +17,7 @@ import {
   emitRegExpBuiltinExec,
   type RegExpBuiltinExecOperands,
   type RegExpBuiltinMatch,
-} from "../../../runtime/wasmgc/values/regexp-builtin-exec-body.js";
+} from "../../../runtime/wasmgc/values/regexp-test-body.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";

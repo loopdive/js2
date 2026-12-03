@@ -10,7 +10,7 @@ import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instruction
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
-import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-builtin-exec-body.js";
+import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-test-body.js";
 
 export interface RegExpResultOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
   /** The ToString'd subject as a carrier value: the result's `input`. */

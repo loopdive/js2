@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The realm's RegExp.prototype methods: `test` (RegExpExec, which honours a program's own `exec`) and `exec`
- * (RegExpBuiltinExec). Both convert the subject ({@link subjectString}); `exec`, and `test` where `exec` is the built-in,
+ * The realm's RegExp.prototype methods, `test` and (#7715) `exec`, despite the module's name (#7722's; the rename
+ * follows once both have landed): `test` is RegExpExec, which honours a program's own `exec`; `exec` is
+ * RegExpBuiltinExec. Both convert the subject ({@link subjectString}); `exec`, and `test` where `exec` is the built-in,
  * brand the receiver ({@link requireRegExp}) and match from its `lastIndex` in the realm ({@link builtinExec}). The
  * realm contract differs: a Boolean for `test`, the match Array or `null` for `exec`.
  */
