@@ -202,6 +202,7 @@ const STYLE = `
     font-size: 0.75rem;
     color: var(--t262-paths-muted, rgba(255, 255, 255, 0.6));
   }
+  .note a { color: inherit; }
   @media (max-width: 720px) {
     .rows { grid-template-columns: 1fr auto; }
     .figure { grid-column: 1 / -1; grid-row: 2; }
@@ -300,6 +301,21 @@ class T262PathComparison extends HTMLElement {
         "Standalone target. Each path is measured by its own CI run; the commit and date beside a figure are that run's.",
       ),
     );
+    // This development build includes compiler changes still under review.
+    // The full ES5 run has its own scope and never feeds the CI rows above.
+    if (
+      ["overall", "ES5"].includes(this.getAttribute("scope") || "overall") &&
+      !this.hasAttribute("strict") &&
+      !this.hasAttribute("without-annex-b")
+    ) {
+      const checkpoint = element("p", "note");
+      const results = element("a", "", "7,919 of 9,029 files passed (87.71%)");
+      results.download = "es5-standalone-ir-2026-12-03.tsv.gz";
+      results.href = base + "/../checkpoints/" + results.download;
+      results.title = "Download per-file Test262 results (compressed TSV)";
+      checkpoint.append("Development build · Standalone IR (WasmGC) · ES5 and earlier · 3 Dec 2026 · ", results);
+      this.shadowRoot.append(checkpoint);
+    }
   }
 }
 
