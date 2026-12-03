@@ -6,7 +6,7 @@
 // %RegExp.prototype%; `flags` reads the eight flag getters through [[Get]]; any other receiver throws a TypeError. Each
 // compile takes seconds to tens of seconds, so the sub-checks are batched.
 import { afterEach, it, vi } from "vitest";
-import { agreesWithNode, throwsAsNode } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, preparedOptions, throwsAsNode } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -81,5 +81,36 @@ try { t = Object.create(/a/g).flags; } catch (e) { t = e instanceof TypeError; }
 out += "|" + t;
 var lineBreak = /\\r\\n?|\\n|\\u2028|\\u2029/;
 out += "|" + lineBreak.source.length + new RegExp(lineBreak.source, "g").flags;`),
+  SLOW,
+);
+
+it(
+  "a getter-only accessor ignores a sloppy write and throws on a strict one; the getters' name, length and set",
+  async () =>
+    agreesWithNode(`var r = /a/;
+var out;
+try { r.global = 1; r.source = "x"; Object.create(RegExp.prototype).global = 1; out = "ok"; } catch (e) { out = "threw"; }
+out += r.global + r.flags + r.source;
+out += (function () { "use strict"; try { r.global = 1; return "no"; } catch (e) { return e instanceof TypeError; } })();
+var d = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags");
+var g = Object.getOwnPropertyDescriptor(RegExp.prototype, "global");
+out += "|" + d.get.name + d.get.length + typeof d.set + g.get.name + g.get.length + typeof g.set + d.configurable;`),
+  SLOW,
+);
+
+it(
+  "flags reads a getter redefined on the prototype, and a flag getter's throw propagates",
+  async () =>
+    agreesWithNode(
+      `Object.defineProperty(RegExp.prototype, "global", { get: function () { return true; } });
+var out = /a/.flags;
+var r = /b/m;
+Object.defineProperty(r, "ignoreCase", { get: function () { throw new RangeError("x"); } });
+try { out += r.flags; } catch (e) { out += e instanceof RangeError; }`,
+      true,
+      preparedOptions(),
+      // A fresh realm for node: the program writes a built-in, which must not reach this worker.
+      freshRealmOut,
+    ),
   SLOW,
 );

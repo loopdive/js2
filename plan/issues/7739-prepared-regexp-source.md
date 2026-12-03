@@ -56,7 +56,7 @@ Cause (read from the code, `file:line` on the base):
    builder takes the matcher field and the prototype answer as operands, so the flag getters reuse it later.
 4. **Escape at construction.** A context-free Wasm EscapeRegExpPattern body
    (`src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts`, the run-time twin of
-   `src/regexp-compiler/source.ts`: `/` outside a class → `\/`, LF/CR/U+2028/U+2029 → `\n`/`\r`/` `/` `,
+   `src/regexp-compiler/source.ts`: `/` outside a class → `\/`, LF/CR/U+2028/U+2029 → `\n`/`\r`/`\u2028`/`\u2029`,
    `""` → `(?:)`), applied in #7699's `__realm_regexp_construct` through the driver's `afterCreate` (field 4 is
    mutable). Invariant: field 4 holds EscapeRegExpPattern(P) for every realm RegExp, so the getter is a field read.
    Idempotent, so `new RegExp(lb.source)` keeps the literal's text. The legacy driver use passes `afterCreate`
@@ -87,16 +87,26 @@ construct path. Removes the need for any IR special case for `source` (none is a
 
 Size: ~340 changed lines (planner's estimate, not measured).
 
-## Follow-up (own issue)
+## Follow-up (own issues)
 
-The identity-only silent trap is general: any unmodelled key reached through %RegExp.prototype% or
-%Date.prototype% (`flags`, `global`, `toString`, inherited `hasOwnProperty` per a reading of the code, not measured)
-hits `abortUnknownOwnMiss` without a site. Route that abort through `js.value.unsupported_at` and let complete rows
-prove their own misses (generalise `provenOwnMisses`). The boolean flag getters reuse step 2–3's mechanism.
-
-Measured 2026-12-03 on this branch: `Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get.call(r)` ends
-at a bare `unreachable` with no abort site recorded, so it gives a trap and never a wrong answer. Reading through the
-accessor (`r.source`), and reading the getter's `name` and `length`, agree with node.
+- **Record kernel aborts in the IR site table.** The kernel's named aborts (`…:builtins:unmodelled:<catalog id>`) are
+  found by the trap's innermost frame, not through `__js_value_unsupported_site`. That table is minted while the IR is
+  lowered (`AbortBodies.site`), and the realm is built later, in the backend. Recording kernel rows needs a channel
+  from the realm requirements back into that table. The frame names the row but not the key.
+- **Complete rows could prove their own misses.** `provenOwnMisses` covers only `Object.prototype` method names on a
+  constructor. A row whose catalog entry is complete could answer every key the catalog does not list, instead of
+  aborting.
+- **A built-in getter called through `Function.prototype.call`.**
+  `Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get.call(r)`, and the same for `flags`, end at the IR's
+  recorded site (`__js_value_unsupported_at` ← `__realm_builtin_caller`), reason "call through a value of a built-in
+  the realm cannot call" (probed 2026-12-03). That is a named abort and never a wrong answer. Reading through the accessor
+  (`r.source`, `r.flags`), and reading the getters' `name`, `length` and `set`, agree with node.
+- **BigInt is not in the realm catalog.** `String(BigInt)` and `BigInt.call(null, "7")` through a value answer a
+  ReferenceError that a `catch` sees, where node returns. That is a wrong answer, not a trap.
+- **Own names of a partial row without a named abort.** `Object.getOwnPropertyNames` of a row whose catalog lists
+  keys the realm does not hold, and which is not identity-only, still ends at a bare `unreachable`
+  (`realm-array-bodies.ts`, `partialReceivers`). The identity-only rows (%RegExp.prototype%, the constructors, …) now
+  end at their named abort.
 
 ## Scope widened (lead, 2026-12-03)
 
@@ -108,12 +118,16 @@ acorn M1 also traps on `.flags` and `.global`. The getter mechanism of steps 1�
   `undefined`. Any other receiver throws a TypeError.
 - **`flags`.** `flags` (§22.2.6.4) runs the spec algorithm exactly. It reads the eight keys on `this` through the
   kernel's [[Get]], applies the realm's ToBoolean, and appends the flag of each truthy one, so an own or redefined
-  flag property is honoured. A receiver that is not an object throws a TypeError.
-- **Named abort (general kernel change, its own commit).** An own-key miss on any identity-only realm entry or object
-  now ends in a function named for that row, `<realm>:builtins:unmodelled-own-key:<catalog id>`. That covers the
-  constructors, %RegExp.prototype%, %Date.prototype% and the global object. It replaces a bare `unreachable` inside
-  `builtins:findOwn`.
-- **`lastIndex`.** It is an own data property and already worked; the test now covers it.
+  flag property is honoured, and a flag getter that throws propagates its throw.
+- **Named aborts (general kernel change, its own commit `fd6ae92c`, widened in the review fixes).** Each identity-only
+  or fixed realm entry or object gets an abort function named for its row, `<realm>:builtins:unmodelled:<catalog id>`.
+  One kernel dispatch, `builtins:unmodelled`, calls it. The rows are the constructors, %RegExp.prototype%,
+  %Date.prototype%, the global object, and `Object` (fixed). The dispatch is reached from:
+  - an own-key miss (findOwn, deleteOwn, a define's lookup);
+  - its own keys, extensibility and [[Prototype]] link (`abortIfUnmodelled`);
+  - a write to a fixed row (`abortWhereFixed`);
+  - the own-names list of a partial receiver that has a row abort.
+- **`lastIndex`.** It is an own data property and already worked; the test covers it.
 
 ## Deviations
 
@@ -122,76 +136,101 @@ acorn M1 also traps on `.flags` and `.global`. The getter mechanism of steps 1�
   transport is unchanged.
 - **Step 3.** The getters have their own resource, `native-realm-regexp-accessors.ts`, apart from the RegExp object
   resources, and are reserved for the getters the realm holds.
-  - A realm can hold the family without creating a RegExp (`RegExp.prototype.source` alone), and then no carrier
-    exists. `buildRegExpAccessorBody` takes the RegExp arm as an optional operand and leaves it out in that case.
+  - A realm can hold the family without creating a RegExp, and then no carrier exists. `buildRegExpAccessorBody`
+    takes the RegExp arm as an optional operand and leaves it out in that case.
   - The prototype test is the kernel's SameValue. The TypeError reuses the kernel's "incompatible native builtin
     function" literal.
-  - `flags` has its own builder, `buildRegExpFlagsBody`, because its shape differs: any object, read through [[Get]].
-    Its ToBoolean is `realmToBooleanDefinition`, which this change exports from `native-source-objects.ts`, so the
-    source-object adapters and `flags` share one definition. A realm where both are present holds two filled copies
-    of that function.
-  - The flag characters and bits are one table, `RE_FLAG_BITS` in `regexp-bytecode.ts`. It replaces the private copy
-    in `construction.ts`.
-- **Step 1.** The request side needed no validation change beyond the type (`set?`). An absent setter is the realm's
-  `undefined` in `realm-family-bodies.ts` `value()`. `familyObjects` used to hard-code "no accessor on a family
-  object". It now seeds one wherever its getter is held.
+  - `flags` has its own builder, `buildRegExpFlagsBody`, because its shape differs.
+  - Its ToBoolean is the realm's one function. `native-source-objects.ts` reserves it when an adapter reads
+    descriptors or, through `toBooleanUser`, when the realm holds `flags`. `nativeSourceObjectToBoolean` hands it to
+    the getter.
+- **Step 1, absent setter.** The request side needed no validation change beyond the type (`set?`). A getter-only
+  accessor's absent setter is the descriptor body's absent-setter slot, `ref.null.extern`, as the prototype seeder
+  writes it.
+  - The first version seeded the realm's `undefined` there. OrdinarySet then found a setter and called it, so a
+    sloppy-mode write threw. Review finding 1, fixed.
+  - `familyObjects` used to hard-code "no accessor on a family object". It now seeds one wherever its getter is held.
+- **One flag table.** `RE_FLAGS` (`src/runtime/contracts/regexp-bytecode.ts`) is the one table of
+  `[getter, character, bit]`. The catalog, the getters and the run-time flag parse (`construction.ts`) all read it.
+- **One LineTerminator table.** `RE_LINE_TERMINATOR_ESCAPES` (same file) is the one table of LineTerminator escapes.
+  The compile-time escape (`src/regexp-compiler/source.ts`) and the run-time one (`escape.ts`) both read it. An
+  exhaustive comparison of the rewritten `source.ts` against the previous one over every string up to length 5 of
+  10 relevant characters (111,111 strings) found no difference.
 - **Step 4.** The escape runs as planned, as `__regexp_escape_source(regexp) -> regexp` (reserved by the pattern
-  compiler, called as the driver's `afterCreate`), and rewrites field 4 in place. It has two walks: a count, then a
-  write.
-- **Named abort: frame, not site table.** The named abort is identified by the trap's innermost frame, not by
-  `js.value.unsupported_at`'s site table. That table is minted during IR lowering (`AbortBodies.site`), and the
-  kernel is built later, in the backend. Recording kernel rows there needs plumbing from the realm back into the IR's
-  site table. That is not done here. The frame names the catalog row but not the key, which is a run-time value. The
-  census's `renderHostError` prints the frame.
-- **BigInt rows skipped.** The lead's rows `BigInt.call(null, "7")` and `String(BigInt)` are not tested. BigInt is
-  not in the realm catalog at this base. Both programs throw a ReferenceError that a `catch` sees, where node returns.
-  That is a wrong answer, but it is not a kernel trap and is outside this change.
+  compiler, called as the driver's `afterCreate`), and rewrites field 4 in place. Its count walk also records
+  whether any unit changes. A pattern that is already its own escape keeps its string, with no allocation and no
+  second walk.
+- **Named abort: frame, not site table.** See Follow-up. The frame names the catalog row but not the key.
+- **BigInt rows skipped.** BigInt is not in the realm catalog at this base. See Follow-up.
 - **Tests.** `tests/issue-7689-prepared-regexp-values.test.ts` asserted that `/a/.source` traps. That row is gone.
+
+## Review
+
+Adversarial review (fresh context, 2026-12-03), verdict **FAIL**. Each finding was fixed or rebutted as follows.
+
+| # | Finding | Outcome |
+| --- | --- | --- |
+| 1 | DEFECT: a sloppy-mode write to a getter-only accessor threw | Fixed: the absent setter is `ref.null.extern`; the `undefinedGlobal` operand of `RealmFamilyOperands` is gone. A sloppy row and a strict row are tested. |
+| 2 | Two filled ToBoolean copies | Fixed: one, reserved by the source-object pack (`toBooleanUser`), handed to `flags`. |
+| 3 | Two parallel flag-order tables | Fixed: one `RE_FLAGS` table of `[getter, char, bit]` in `src/runtime/contracts`. |
+| 4 | Raw traps left in `abortIfUnmodelled`, `abortWhereFixed` and own names | Fixed: all go through the named row abort. One case is left, the own names of a partial row that is not identity-only; it is listed in Follow-up. |
+| 5 | Result wrongly said `get.call(r)` ends at a bare `unreachable` | Corrected: it ends at an IR-recorded site. Follow-up states the `.call` gap. |
+| nit | `storage` re-emitted per row | Fixed: one kernel dispatch function evaluates it once. |
+| nit | `ref.eq` always true for a single row | Fixed: one row is called directly. |
+| nit | Entry and object lists near-copies | Fixed: one list of `{ abort, storage }`. |
+| nit | escape flattens again | Rebutted: `afterCreate` receives only the carrier (`driver.ts`, shared with the legacy JS-host adapter), so handing it FLAT would change that shared contract for one flatten per construction. |
+| nit | escape allocates when nothing changes | Fixed: no allocation then. |
+| nit | `LINE_TERMINATORS` duplicate | Fixed: `RE_LINE_TERMINATOR_ESCAPES`. |
+| nit | Tests missing rows | Fixed: %GlobalObject%, %Date.prototype%, own names and fixed-write abort rows; the getters' name, length and `set`; a prototype-redefined `global` in `flags`; a throwing flag getter. |
+| nit | Follow-up entries missing | Fixed: both added. |
+
+The review fixes are in commit `d7151554`.
 
 ## Result
 
-Commits on `claude/inspiring-gates-0vbz2g-7739-impl`, base #7699 at `61e22f63`:
+Commits on `claude/inspiring-gates-0vbz2g-7739-impl`:
 
 | Commit | What |
 | --- | --- |
 | `45ef6988` | `source` getter, escape at construction |
-| `0d304552`, `627f8574` | merges of #7699 (`6b993f72`, `61e22f63`) |
 | `fd6ae92c` | named abort for an identity-only own-key miss, a kernel-only commit |
 | `23b0c506` | flag getters and `flags` |
+| `d7151554` | review fixes |
+| `0d304552`, `627f8574`, `e37ca8e6` | merges of #7699 (`6b993f72`, `61e22f63`, `c66b98d1`) |
 
-Files against `61e22f63` (`git diff --numstat`, lines added/removed):
+Files against #7699 at `c66b98d1` (`git diff --numstat`, lines added/removed):
 
 | File | +/- | What |
 | --- | --- | --- |
-| `src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts` | +149 (new) | EscapeRegExpPattern at run time |
+| `src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts` | +151 (new) | EscapeRegExpPattern at run time |
 | `src/runtime/wasmgc/values/regexp-accessor-bodies.ts` | +120 (new) | `buildRegExpAccessorBody` (source and flag getters), `buildRegExpFlagsBody` |
-| `src/backend/wasmgc/resources/native-realm-regexp-accessors.ts` | +118 (new) | reserve/fill of the held getters and `flags`' ToBoolean |
-| `src/runtime/wasmgc/values/builtin-function-property-bodies.ts` | +50/-2 | `abortUnmodelledKey` |
-| `src/backend/wasmgc/resources/native-builtin-functions.ts` | +38/-3 | `algorithms`; one named abort per identity-only row |
-| `src/runtime/contracts/native-realm-catalog.ts` | +45/-4 | `accessor(…, set?)`; the 10 getters and their rows |
-| `src/backend/wasmgc/resources/native-source-objects.ts` | +18/-9 | `realmToBooleanDefinition` exported |
-| `src/backend/wasmgc/program/native-realm.ts` | +19 | wiring |
+| `src/backend/wasmgc/resources/native-realm-regexp-accessors.ts` | +109 (new) | reserve/fill of the held getters |
+| `src/runtime/wasmgc/values/builtin-function-property-bodies.ts` | +57/-7 | `buildUnmodelledDispatch`, `abortUnmodelledRow` |
+| `src/backend/wasmgc/resources/native-builtin-functions.ts` | +50/-3 | `algorithms`; the dispatch and one named abort per identity-only or fixed row |
+| `src/backend/wasmgc/resources/native-source-objects.ts` | +45/-26 | one ToBoolean (`toBooleanUser`, `nativeSourceObjectToBoolean`) |
+| `src/runtime/contracts/native-realm-catalog.ts` | +36/-4 | `accessor(…, set?)`; the 10 getters and their rows |
+| `src/runtime/contracts/regexp-bytecode.ts` | +25 | `RE_FLAGS`, `RE_LINE_TERMINATOR_ESCAPES` |
+| `src/backend/wasmgc/program/native-realm.ts` | +23 | wiring |
 | `src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts` | +17/-1 | escape reserve/fill; `afterCreate` |
-| `src/runtime/wasmgc/values/builtin-function-bodies.ts` | +14/-7 | `supplied`, `unmodelledAbort` on an entry |
-| `src/runtime/wasmgc/values/realm-family-bodies.ts` | +14/-5 | getter-only accessor; `unmodelledAbort` on an object |
-| `src/runtime/contracts/regexp-bytecode.ts`, `.../construction.ts` | +13/-22 | one `RE_FLAG_BITS` table |
-| `src/backend/wasmgc/program/native-realm-families.ts`, `native-realm-literals.ts` | +15/-6 | accessors on family objects; `"(?:)"` |
-| `src/backend/wasmgc/resources/native-builtin-function-requests.ts`, `native-realm-regexp.ts`, `src/ir/program/native-realm-requirements.ts` | +7/-5 | `set?`; `matcher` exposed; the getters in the family's `base` |
+| `src/runtime/wasmgc/values/builtin-function-bodies.ts`, `realm-family-bodies.ts` | +26/-12 | `supplied`, `unmodelledAbort`; absent setter `ref.null.extern` |
+| `.../regexp-pattern-compiler/construction.ts`, `src/regexp-compiler/source.ts` | +10/-33 | read the shared tables |
+| `src/backend/wasmgc/resources/native-realm-arrays.ts`, `realm-array-bodies.ts` | +17/-6 | a partial receiver's own names reach its row abort |
+| `src/runtime/wasmgc/values/source-object-bodies.ts` | +9/-1 | `unmodelled` in the set operands |
+| `native-realm-families.ts`, `native-realm-literals.ts`, `native-builtin-function-requests.ts`, `native-realm-regexp.ts`, `native-realm-requirements.ts` | +22/-11 | accessors on family objects; `"(?:)"`; `set?`; `matcher`; the getters in the family base |
 | `scripts/compiler-boundaries.json` | +19/-1 | the three new src files, `clean` |
-| `tests/issue-7739-prepared-regexp-source.test.ts` | +85 (new) | 5 batched tests |
-| `tests/issue-7739-identity-only-named-abort.test.ts` | +27 (new) | 5 rows, the frame pinned |
-| `tests/helpers/prepared-node-agreement.ts` | +4/-3 | `abortsAtRunTime` answers the innermost frame |
-| `tests/issue-3518-native-realm-requirements.test.ts`, `tests/issue-7689-prepared-regexp-values.test.ts` | +23/-6 | the catalog rows; `/a/.source` no longer traps |
+| `tests/issue-7739-prepared-regexp-source.test.ts` | +116 (new) | 7 batched tests |
+| `tests/issue-7739-identity-only-named-abort.test.ts` | +38 (new) | 9 rows, the frame pinned |
+| `tests/helpers/prepared-node-agreement.ts`, `tests/issue-3518-native-realm-requirements.test.ts`, `tests/issue-7689-prepared-regexp-values.test.ts` | +27/-9 | the frame; the catalog rows; `/a/.source` no longer traps |
 
-No new arm under `src/ir/` reads a RegExp accessor. Every getter is called through the kernel's ordinary [[Get]]
+No new arm under `src/ir/` reads a RegExp accessor; every getter is called through the kernel's ordinary [[Get]]
 accessor path. No function added is over 80 lines, and no LOC or function-budget grant was needed.
 
-Tests (2026-12-03, head `23b0c506`), 83/83 across:
+Tests (2026-12-03, head `d7151554`), 342/342 across:
 
 | Suite | Result |
 | --- | --- |
-| `issue-7739-prepared-regexp-source` | 5/5 |
-| `issue-7739-identity-only-named-abort` | 5/5 |
+| `issue-7739-prepared-regexp-source` | 7/7 |
+| `issue-7739-identity-only-named-abort` | 9/9 |
 | `issue-7699-prepared-regexp-constructor` | 8/8 |
 | `issue-7715-prepared-regexp-exec` | 4/4 |
 | `issue-7689-prepared-regexp-values` | 6/6 |
@@ -199,38 +238,31 @@ Tests (2026-12-03, head `23b0c506`), 83/83 across:
 | `issue-7364-prepared-named-refusals` | 10/10 |
 | `issue-3518-native-realm-requirements` | 25/25 |
 | `issue-3518-native-string-error-resources` | 11/11 |
+| `issue-3518-native-realm-wrapper-storage` | 24/24 |
+| `issue-3518-object-realm-algorithm-bodies` | 214/214 |
+| `issue-7350-b3b0-wrapper-catalog` | 15/15 |
 
-The last `-source` test failed once on a type diagnostic (`unicodeSets` is absent from the type check's lib). After
-the fix (a computed key), both 7739 files were re-run together: 10/10.
-
-On the kernel commit, `issue-3518-native-realm-wrapper-storage`, `-object-realm-algorithm-bodies` and
-`issue-7350-b3b0-wrapper-catalog` pass 253/253. Five 3518 suites fail the same 46 tests as on the f5ffc019 base (the
-failure lists diffed equal): `native-object-realm-declarations`, `-native-builtin-functions`,
-`-native-realm-object-layouts`, `-native-realm-source-integration`, `-builtin-request-literal-authentication`.
+Five 3518 suites fail the same 46 tests as on the f5ffc019 base (the failure lists diffed equal):
+`native-object-realm-declarations`, `-native-builtin-functions`, `-native-realm-object-layouts`,
+`-native-realm-source-integration`, `-builtin-request-literal-authentication`.
 
 Gates: the full chain passes (loc ×2, with `LOC_GATE_BASE` = origin/main `658d7dbd`; func; coercion; oracle;
 dead-exports; compiler-boundaries inventory; import-cycles; typecheck), and `biome lint src tests` is clean.
 
-Bytes, head `23b0c506` against a base tree at `61e22f63`:
+Bytes, head `d7151554` against a base tree at `c66b98d1`:
 
 - `scripts/byte-diff-corpus.mts --compare --corpus sample`: IDENTICAL, 0 rows differ (default 2,212 compiled + 493
   failing on both, wasi 14 + 12).
 - `--corpus regexp`: IDENTICAL, 0 rows differ, 6,478 identical binaries (default 2,159 + 532, standalone 2,160 + 531,
   wasi 2,159 + 532).
-- `npm run -s check:prepared-bytes` (804 programs): 3 rows differ, and each one holds what the change touches.
+- `npm run -s check:prepared-bytes` (804 programs): 3 rows differ. The other 801 are identical, including every
+  refusal and throw line.
 
   | Row | Program | Why it changed |
   | --- | --- | --- |
-  | 73 | `function k() { return /a/; } k();` | holds the RegExp family: the getters, their entries, the accessors |
-  | 530 | `try { var a = [1]; a[5] = 2; } …` | holds identity-only %Array%: its named abort |
-  | 582 | `function h(v) { return new Number(1) == v; } h(1);` | holds identity-only %Number%: its named abort |
+  | 73 | `function k() { return /a/; } k();` | holds the RegExp family: the getters, their entries and accessors |
+  | 530 | `try { var a = [1]; a[5] = 2; } …` | holds identity-only %Array%: the named abort and its dispatch |
+  | 582 | `new Number(1) == v` | holds identity-only %Number%: the named abort and its dispatch |
 
-Not done or open:
-
-- The adversarial review by a fresh-context agent has not run. This session had no agent-spawn tool.
-- A named abort shows up in the trap's frame, not in `__js_value_unsupported_site`. See Deviations.
-- The BigInt rows were skipped. See Deviations.
-- `Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get.call(r)` still ends at a bare `unreachable`. See
-  Follow-up.
-- %RegExp.prototype%'s other keys (`toString`, `compile`, `exec`'s Symbol-keyed siblings) end at the named abort
-  `…:unmodelled-own-key:%RegExp.prototype%`.
+Not done or open: see Follow-up. The adversarial review ran (see Review) and its findings are fixed or rebutted. A
+second review of the fixes has not run.
