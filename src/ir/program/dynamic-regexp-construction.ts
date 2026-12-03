@@ -11,11 +11,9 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { isRealmRegExp } from "./dynamic-regexp-test.js";
+import { isRealmRegExp, type Arm } from "./dynamic-regexp-test.js";
 import { holdsRegExpExec } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
 function initializerString(
