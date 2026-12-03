@@ -94,6 +94,10 @@ The identity-only silent trap is general: any unmodelled key reached through %Re
 hits `abortUnknownOwnMiss` without a site. Route that abort through `js.value.unsupported_at` and let complete rows
 prove their own misses (generalise `provenOwnMisses`). The boolean flag getters reuse step 2–3's mechanism.
 
+Measured 2026-12-03 on this branch: `Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get.call(r)` ends
+at a bare `unreachable` with no abort site recorded, so it gives a trap and never a wrong answer. Reading through the
+accessor (`r.source`), and reading the getter's `name` and `length`, agree with node.
+
 ## Deviations
 
 - **Step 2.** The kernel takes the supplied functions as one dependency, `NativeBuiltinFunctionDependencies.algorithms`

@@ -6,7 +6,13 @@
 // pattern, a pattern the run-time compiler does not model and, where the program calls `exec`, a pattern that may
 // name a group are the run-time abort. Each compile takes about 20 s, so the sub-checks are batched.
 import { afterEach, expect, it, vi } from "vitest";
-import { abortBodies, abortsAtRunTime, agreesWithNode, runPrepared } from "./helpers/prepared-node-agreement.js";
+import {
+  abortBodies,
+  abortsAtRunTime,
+  agreesWithNode,
+  runPrepared,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -54,27 +60,34 @@ out += "," + new RegExp("(?<n>a)").test("ba");`),
 );
 
 it(
-  "an invalid pattern or flag is a SyntaxError a catch catches without reading, and uncaught",
+  "an invalid pattern or flag is a SyntaxError, caught without reading or uncaught; lastIndex is an own data property",
   async () => {
     await agreesWithNode(`var out = "";
 try { new RegExp("[z-a]"); out += "no"; } catch (e) { out += "c"; }
-try { RegExp("a", "q"); out += "no"; } catch (e) { out += "c"; }`);
-    expect(await runPrepared(`new RegExp("a{2,1}");`)).toBe("threw");
+try { RegExp("a", "q"); out += "no"; } catch (e) { out += "c"; }
+try { new RegExp("a{2,1}"); out += "no"; } catch (e) { out += e instanceof SyntaxError; }
+var d = Object.getOwnPropertyDescriptor(new RegExp("a", "g"), "lastIndex");
+out += "," + d.value + d.writable + d.enumerable + d.configurable;`);
+    const uncaught = `new RegExp("a{2,1}");`;
+    expect(() => new Function(uncaught)()).toThrow(SyntaxError);
+    expect(await runPrepared(uncaught)).toBe("threw");
   },
   SLOW,
 );
 
+const OUTSIDE = "RegExp pattern outside the run-time compiler";
+const UNBUILT = "RegExp whose exec result may need groups or indices (a d flag or a `(?<` in the pattern)";
 it.each([
-  ["a RegExp pattern", `var r = new RegExp(/a/);`],
-  ["a v-flag pattern", `var r = new RegExp("a", "v");`],
-  ["a Unicode property", `var r = new RegExp("\\\\p{L}", "u");`],
-  ["a named group where exec is called", `var r = new RegExp("(?<n>a)"); var m = /b/.exec("b");`],
-  ["a d flag where exec is called", `var r = new RegExp("a", "d"); var m = r.exec("a");`],
+  ["a RegExp pattern", `var r = new RegExp(/a/);`, "RegExp construction from a RegExp"],
+  ["a v-flag pattern", `var r = new RegExp("a", "v");`, OUTSIDE],
+  ["a Unicode property", `var r = new RegExp("\\\\p{L}", "u");`, OUTSIDE],
+  ["a named group where exec is called", `var r = new RegExp("(?<n>a)"); var m = /b/.exec("b");`, UNBUILT],
+  ["a d flag where exec is called", `var r = new RegExp("a", "d"); var m = r.exec("a");`, UNBUILT],
 ])(
   "%s is the run-time abort",
-  async (_, source) => {
+  async (_, source, reason) => {
     expect(await abortBodies(source)).toEqual([]);
-    await abortsAtRunTime(source);
+    await abortsAtRunTime(source, runnerOptions(), reason);
   },
   SLOW,
 );

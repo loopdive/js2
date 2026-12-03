@@ -3,18 +3,16 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_SOURCE_GETTER_ID,
+  type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import {
   reserveNativeRealmRegExpAccessors,
   reserveNativeRealmRegExpMatch,
   reserveNativeRealmRegExpResources,
-  type NativeRealmRegExpConstruction,
 } from "../resources/native-realm-regexp.js";
-import {
-  reserveNativeRegExpPatternCompiler,
-  type NativeRegExpPatternCompiler,
-} from "../resources/native-regexp-pattern-compiler.js";
+import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
+import { builtinThrow, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type {
   PreparedIrProgram,
@@ -173,7 +171,6 @@ import {
   requireCompletedNativeBuiltinFunctionKernel,
   nativeBuiltinFunctionReservationInventory,
   type NativeBuiltinFunctionDependencies,
-  type NativeBuiltinFunctionReservations,
 } from "../resources/native-builtin-functions.js";
 
 import {
@@ -765,24 +762,40 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   if (owner.phase === "reserved") owner.inventory = inventory;
   return inventory;
 }
-/** (#7699) Fill the run-time pattern compiler; answer what the realm's construction calls besides it. */
-function fillRegExpPatternCompiler(
+/**
+ * The realm's RegExp resources: (#7699) the run-time pattern compiler where the program constructs a RegExp, the
+ * object and its construction, then the VM's `test` / `exec`. Each throws the realm error it raises through one helper.
+ */
+function fillRealmRegExp(
   tx: PhysicalModuleReservations,
   pack: NativeRealmReservations,
-  kernelPack: NativeBuiltinFunctionReservations,
-  compiler: NativeRegExpPatternCompiler,
-): NativeRealmRegExpConstruction {
-  const kernel = nativeBuiltinFunctionOperands(tx, kernelPack);
-  const error = pack.substrate.errors.raised.SyntaxError;
-  if (!error) fail("missing RegExp SyntaxError");
-  const throwSyntax = (): Instr[] => [
-    ...kernel.text("Invalid regular expression"),
-    { op: "call", funcIdx: error.handle },
-    { op: "throw", tagIdx: kernel.exceptionTag },
-  ];
-  compiler.fill({ exceptionTag: kernel.exceptionTag, throwSyntax: throwSyntax() });
-  const flatten = pack.strings.number!.flatten;
-  return { flatten: flatten.flatten, anyStringTypeIdx: flatten.stringPack.layout.anyStrTypeIdx, throwSyntax };
+  k: NonNullable<Owner["kernel"]>,
+  regexp: NonNullable<NonNullable<Owner["kernel"]>["regexp"]>,
+): void {
+  const prototype = k.kernel.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID);
+  if (!prototype || !pack.strings.regexp) fail("missing RegExp prototype or matcher table");
+  const kernel = nativeBuiltinFunctionOperands(tx, k.kernel);
+  const realmThrow = (name: RaisedErrorName, message: string): Instr[] => {
+    const error = pack.substrate.errors.raised[name];
+    if (!error) fail(`missing RegExp ${name}`);
+    return builtinThrow(kernel, error.handle, kernel.text(message));
+  };
+  const throwSyntax = () => realmThrow("SyntaxError", "Invalid regular expression");
+  k.regexpCompiler?.fill({ exceptionTag: kernel.exceptionTag, throwSyntax: throwSyntax() });
+  regexp.fill({
+    ...(k.regexpCompiler ? { construction: { throwSyntax, undefinedValue: () => builtinUndefined(kernel) } } : {}),
+    prototype: prototype.global,
+    initialize: k.kernel.functions.initialize,
+    createMatcher: pack.strings.regexp.literals.matcher,
+    lastIndexKey: [...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"), { op: "extern.convert_any" }],
+    boxNumber: pack.strings.number!.values.functions.boxNumber,
+    defineData: k.descriptors.defineData,
+  });
+  k.regexpMatch?.fill({
+    kernel,
+    ...(k.arrays ? { arrays: k.arrays } : {}),
+    stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
+  });
 }
 export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: NativeRealmReservations): void {
   const owner = current(tx, pack),
@@ -809,38 +822,8 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
           .functions[1]!,
       });
-    if (k.regexp) {
-      const prototype = k.kernel.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID);
-      if (!prototype || !pack.strings.regexp) fail("missing RegExp prototype or matcher table");
-      const compiler = k.regexpCompiler;
-      k.regexp.fill({
-        ...(compiler ? { construction: fillRegExpPatternCompiler(tx, pack, k.kernel, compiler) } : {}),
-        prototype: prototype.global,
-        initialize: k.kernel.functions.initialize,
-        createMatcher: pack.strings.regexp.literals.matcher,
-        lastIndexKey: [
-          ...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"),
-          { op: "extern.convert_any" },
-        ],
-        boxNumber: pack.strings.number!.values.functions.boxNumber,
-        defineData: k.descriptors.defineData,
-      });
-    }
+    if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
     k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), k.regexp);
-    if (k.regexpMatch) {
-      const kernel = nativeBuiltinFunctionOperands(tx, k.kernel);
-      const error = pack.substrate.errors.raised.RangeError;
-      if (!error) fail("missing RegExp RangeError");
-      k.regexpMatch.fill({
-        kernel,
-        ...(k.arrays ? { arrays: k.arrays } : {}),
-        stepCapThrow: [
-          ...kernel.text("RegExp exceeded the native step budget"),
-          { op: "call", funcIdx: error.handle },
-          { op: "throw", tagIdx: kernel.exceptionTag },
-        ],
-      });
-    }
     fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
   } catch (error) {

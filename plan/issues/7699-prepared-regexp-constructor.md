@@ -150,6 +150,8 @@ separate construct body would otherwise need (one shared helper for `create` and
   new RegExp(…) } …`); a computed read of a missing key of an ordinary object (`cache[words]`) traps;
   `RegExp.prototype.isPrototypeOf(x)` / `Date.prototype.isPrototypeOf(x)` trap; `/a/.hasOwnProperty("lastIndex")`
   traps.
+- The nine file-local `type Arm = (result: IrValueId) => IrInstr[]` copies under `src/ir/program/` (review nit,
+  2026-12-03): fold into one exported alias beside the chain builders, in its own change.
 
 ## Deviations
 
@@ -158,32 +160,56 @@ separate construct body would otherwise need (one shared helper for `create` and
   RaisedErrorName[]` (`native-errors.ts`, `native-invocation-substrate.ts`), fed by one table of raising contracts
   (`raisedErrors`, `native-realm-requirements.ts`, replacing `raisesRangeError`), which also pins `%SyntaxError%`
   where the Error family is held. `NATIVE_ERROR_TAGS` gains `SyntaxError: -13` (`BUILTIN_TYPE_TAGS` now reads it;
-  same value). `builtinTypeError` stays as is: the throw is three instructions in `fillRegExpPatternCompiler`.
+  same value). The throw is the one parameterised `builtinThrow` next to `builtinTypeError`, which now calls it.
 - **Flow exemption.** The route needed no from-ast arm, but the flow rule refused the argument ("a dynamic value
   flows into string | RegExp without a conversion"): `realmBuiltinOperand` (`realm-static-call.ts`) now admits a
   direct RegExp constructor argument as it admits Date's and Array's.
-- **The RegExp test** of the pattern is `js.object.is-regexp` (the contract `exec`'s brand check uses), not
-  `has-brand`.
+- **The RegExp test** of the pattern is `js.object.is-regexp`, through the one predicate `isRealmRegExp`
+  (`dynamic-regexp-test.ts`) that `exec`'s RequireInternalSlot also uses, not `has-brand`. IsRegExp's @@match read is
+  not modelled: `Symbol` is not in scope on this path, so no object can carry @@match.
 - **Named groups and `d`.** The realm's `exec` builds no `groups` and no `indices` (#7715 withholds `exec` from a
   program whose literal may need them). A constructed pattern is unknown at compile time, so where the program uses
-  `exec` the construct body answers `null` (the run-time abort) for a `d` flag or a pattern that may name a group
-  (the literal's test, `(?<` not followed by `=`/`!`). Without `exec`, such a RegExp is built and `test` works.
-- **Helper reservation.** A helper's signature is known only once its body is built, and the body needs every
-  helper's handle, so `native-regexp-pattern-compiler.ts` builds the helpers twice: once against placeholder handles
-  for the signatures, once into the reservations. The four `define*` calls both linkers made are folded into
-  `defineRegExpPatternCompilerHelpers` (`driver.ts`); the legacy adapter calls it (same order, same bytes).
+  `exec` the construct body answers `undefined` for a `d` flag or a pattern that may name a group (the literal's test,
+  `(?<` not followed by `=`/`!`, which over-approximates: `[(?<]x` matches too), and the arm aborts with its own
+  reason, apart from the compiler's `null`. Without `exec`, such a RegExp is built and `test` works.
+- **Helper reservation.** `RxEnv.define` now takes the helper's signature and a lazy body: the realm reserves every
+  helper from its signature and builds each body once in the fill (the exception tag's index exists only then); the
+  legacy adapter builds immediately (same order, same bytes). The four `define*` calls both linkers made are folded
+  into `defineRegExpPatternCompilerHelpers` (`driver.ts`).
 - **File name.** The flag parse and the named-group scan share `regexp-pattern-compiler/construction.ts` instead of
   a `flags.ts`.
 - **Test shapes.** L279 is tested as acorn writes it (no cache; the results stored on an object), L5831 with `var
   value;` instead of `var value = null;` (see Follow-up).
 
+## Review
+
+Independent adversarial review of `9a8a6956`, 2026-12-03: **PASS WITH FINDINGS**. Each finding, fixed in the next
+commit unless rebutted:
+
+| # | Finding | Outcome |
+| --- | --- | --- |
+| 1 | Helpers built twice against placeholder handles | Fixed: `RxEnv.define(name, signature, body)`; one build per body |
+| 2 | Realm-error throw written twice (SyntaxError, step budget) | Fixed: `builtinThrow`, used through one `realmThrow` in `fillRealmRegExp` |
+| 3 | `isRegExpPattern` duplicates `requireRegExp`'s check | Fixed: one `isRealmRegExp`, used by both |
+| 4 | One abort label for three causes; scan over-approximates | Fixed: `undefined` answer and its own reason for the exec-result limitation; the over-approximation stated |
+| 5 | Abort reasons unpinned; uncaught case unchecked; no `lastIndex` attributes | Fixed: reasons pinned (`runnerOptions`); node's SyntaxError asserted and a caught `instanceof SyntaxError`; descriptor `0`, writable, non-enumerable, non-configurable checked |
+| 6 | IsRegExp's @@match | Fixed: comment at the check |
+| nit | `construct && compiler`, impossible-case throw | Fixed: one `construction` record; the throw removed |
+| nit | flatten / string types passed again | Fixed: the compiler exposes `flatten` and `layout` |
+| nit | `fillRegExpPatternCompiler` two jobs, operands re-read | Fixed: `fillRealmRegExp` reads the operands once for the compiler, the object and the VM |
+| nit | `construct` reserved outside the recipe | Fixed: a `constructs` declaration in `declareNativeRealmRegExpResources` |
+| nit | pattern flattened twice | Fixed in the construct body (one flatten, shared by the scan and the driver; the driver's own flatten of a flat string is its identity case) |
+| nit | `isRaisedErrorList` readability; `errors[0]!` | Fixed: positions compared explicitly; constructors looked up by name |
+| nit | nine `type Arm` copies | Not folded: Follow-up entry |
+
 ## Result
 
-Files (lines added/removed):
+Files (lines added/removed against the base `9929f3db`, both commits):
 
 | File | +/- | What |
 | --- | --- | --- |
-| `src/ir/program/dynamic-regexp-construction.ts` | +87 (new) | The legalization arm: ToString of pattern and flags, RegExp-pattern and `null` aborts |
+| `src/ir/program/dynamic-regexp-construction.ts` | +78 (new) | The legalization arm: ToString of pattern and flags, its three aborts |
+| `src/ir/program/dynamic-regexp-test.ts` | +19/-8 | `isRealmRegExp`, shared with `requireRegExp` |
 | `src/ir/program/builtin-prototype-keys.ts` | +3/-1 | `RegExp` in `REALM_CONSTRUCTORS`; `RealmFamily` folded |
 | `src/ir/program/dynamic-value-legalization.ts` | +3 | `case "regexp"` |
 | `src/ir/program/native-realm-requirements.ts` | +20/-9 | `REGEXP_CREATING`; `raisedErrors` table |
@@ -191,28 +217,29 @@ Files (lines added/removed):
 | `src/ir/runtime/contracts/manifest.ts`, `ordinary-object-callables.ts` | +5 | `js.object.construct-regexp` |
 | `src/runtime/contracts/native-realm-catalog.ts` | +4/-2 | `%RegExp%` construct `native`; `SyntaxError` tag; `RaisedErrorName` |
 | `src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts` | +116 (new) | flag parse, named-group scan |
+| `src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts` | +23/-16 | `define(name, signature, body)` |
 | `src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts` | +12 | `defineRegExpPatternCompilerHelpers` |
-| `src/codegen/regex-runtime/compiler.ts` | +5/-9 | uses it |
+| `src/runtime/wasmgc/values/builtin-function-bodies.ts` | +10/-2 | `builtinThrow` |
+| `src/codegen/regex-runtime/compiler.ts` | +13/-15 | uses both |
 | `src/codegen/builtin-tags.ts` | +1/-1 | reads the SyntaxError tag |
-| `src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts` | +106 (new) | reserve/fill of `$__RxState`, 43 helpers, driver, checks |
-| `src/backend/wasmgc/resources/native-realm-regexp.ts` | +106/-20 | `realmObject` shared by `create`/`construct`; `constructBody` |
+| `src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts` | +114 (new) | reserve/fill of `$__RxState`, 43 helpers, driver, checks |
+| `src/backend/wasmgc/resources/native-realm-regexp.ts` | +124/-24 | `realmObject` shared by `create`/`construct`; `constructBody` |
 | `src/backend/wasmgc/resources/native-errors.ts`, `native-invocation-substrate.ts` | +47/-29 | `raises` list |
-| `src/backend/wasmgc/program/native-realm.ts` | +56/-9 | reserve/fill wiring |
+| `src/backend/wasmgc/program/native-realm.ts` | +67/-37 | reserve wiring; `fillRealmRegExp` |
 | `src/backend/wasmgc/program/native-string-values.ts` | +9/-2 | the carrier without a literal |
 | `src/backend/wasmgc/resources/native-source-objects.ts` | +6/-1 | the contract row |
 | `scripts/compiler-boundaries.json` | +19/-1 | the three new files, `clean` |
-| `tests/issue-7699-prepared-regexp-constructor.test.ts` | +80 (new) | 8 tests |
-| `tests/issue-3518-native-realm-requirements.test.ts`, `issue-7369-native-regexp-vm.test.ts` | +5/-1 | `%RegExp%` available; the #7369 refusal is now `replace`'s |
+| `tests/issue-7699-prepared-regexp-constructor.test.ts` | +93 (new) | 8 tests |
+| `tests/issue-3518-native-realm-requirements.test.ts`, `issue-7369-native-regexp-vm.test.ts` | +4/-1 | `%RegExp%` available; the #7369 refusal is now `replace`'s |
 
-Tests (2026-12-03, this branch): `issue-7699-prepared-regexp-constructor` 8/8, `issue-7715-prepared-regexp-exec`
-4/4, `issue-7689-prepared-regexp-values` 7/7, `issue-7369-native-regexp-vm` 9/9,
+Tests (2026-12-03, after the review fixes): `issue-7699-prepared-regexp-constructor` 8/8 (abort reasons pinned),
+`issue-7715-prepared-regexp-exec` 4/4, `issue-7689-prepared-regexp-values` 7/7, `issue-7369-native-regexp-vm` 9/9,
 `issue-6677-runtime-regexp-full-grammar` 2/2, `issue-3518-native-realm-requirements` 25/25,
-`issue-7364-prepared-named-refusals` 10/10, `issue-7106-lever-r` 104/104, `issue-3518-native-string-error-resources`
-11/11. `issue-3518-native-invocation-substrate` (7 failed) and `issue-4262-error-substrate` (3 failed) fail the same
-tests on the base tree `9929f3db`.
+`issue-7364-prepared-named-refusals` 10/10, `issue-3518-native-string-error-resources` 11/11; before the fixes also
+`issue-7106-lever-r` 104/104. `issue-3518-native-invocation-substrate` (7 failed), `issue-4262-error-substrate` (3)
+and `issue-7350-b3e-number-radix` (7) fail tests that also fail on the base tree `9929f3db`.
 
-Bytes: `npm run -s check:prepared-bytes` identical to the base (804 programs; none constructs a RegExp).
-`scripts/byte-diff-corpus.mts --corpus sample` against the base tree `9929f3db` (`--compare`): IDENTICAL, 0 rows
-differ (default 2,212 compiled + 493 failing on both, wasi 14 + 12). `--corpus regexp`: IDENTICAL, 0 rows
-differ, 6,478 identical binaries (default 2,159 + 532 failing on both, standalone 2,160 + 531, wasi 2,159 + 532).
-
+Bytes, against a copy of the base `9929f3db`, after the review fixes: `npm run -s check:prepared-bytes` identical
+(804 programs; none constructs a RegExp). `scripts/byte-diff-corpus.mts --compare --corpus sample`: IDENTICAL, 0 rows
+differ (default 2,212 compiled + 493 failing on both, wasi 14 + 12). `--corpus regexp`: IDENTICAL, 0 rows differ,
+6,478 identical binaries (default 2,159 + 532 failing on both, standalone 2,160 + 531, wasi 2,159 + 532).
