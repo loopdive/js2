@@ -13,7 +13,7 @@ task_type: refactor
 area: runtime, compiler
 goal: ir-full-coverage
 depends_on: []
-related: [7684, 7697, 7525, 7732]
+related: [7684, 7697, 7525, 7732, 7741]
 ---
 
 # Exact BigInt parse and format as shared runtime builders
@@ -108,7 +108,7 @@ wide pass-through / non-string dispatch). It is split now:
 - the formatters' cursor write, digit char and `$NativeString` tail;
 - the `NativeStringLayout` literal in `registry/imports.ts`.
 
-The two StringToBigInt scanners are not folded. See "Follow-up" below.
+The two StringToBigInt scanners are not folded. See #7741.
 
 ## Acceptance criteria
 
@@ -197,17 +197,7 @@ All pass, with no budget grant:
 `scripts/compiler-boundaries.json` lists the two new files as `native-runtime`. It also records the remaining
 boundary of `bigint-wide-parse.ts` and `bigint-format-native.ts`.
 
-## Follow-up: one StringToBigInt scanner (id not yet allocated)
+## Follow-up
 
-The allocator could not run here (`claim-issue --allocate` exit 6: gh is unauthenticated, so it could not scan the
-open PRs). The lane owner allocates the id and files this as its own issue, status `backlog`.
-
-`string-to-bigint-body.ts` (validating i64 scan, used by `__bigint_ctor`) and `bigint-wide-parse-body.ts` (exact limb
-rescan) scan the same grammar: whitespace, a decimal sign or a `0x`/`0o`/`0b` prefix, digits. Fold them into one
-validating limb scan with an `onInvalid` arm that also answers the low 64 bits. Then `__bigint_ctor` and
-`__bigint_ctor_carrier` make one pass. The fold changes legacy's emitted bytes, so it needs its own measured PR,
-outside the byte-identical refactor of #7731. Acceptance:
-
-- one grammar implementation;
-- test262 `BigInt` / StringToBigInt rows unchanged on the standalone and IR lanes;
-- the `tests/issue-6642*` and `tests/issue-6656*` suites pass.
+The two StringToBigInt scanners are not folded, because folding changes legacy bytes. That work is filed as
+[#7741](7741-one-string-to-bigint-scanner.md), a backlog item.
