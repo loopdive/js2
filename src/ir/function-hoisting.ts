@@ -14,6 +14,20 @@ import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 
+export function matchingVarBinding(
+  declaration: ts.VariableDeclaration,
+  scope: ReadonlyMap<string, ScopeBinding>,
+): Extract<ScopeBinding, { kind: "local" | "slot" }> | undefined {
+  const { name, parent } = declaration;
+  if (!ts.isIdentifier(name) || !ts.isVariableDeclarationList(parent) || !isVarDeclarationList(parent))
+    return undefined;
+  const binding = scope.get(name.text);
+  return (binding?.kind === "local" || binding?.kind === "slot") &&
+    binding.bodyVar === enclosingFunctionBody(declaration)
+    ? binding
+    : undefined;
+}
+
 /**
  * Where a hoisted name lives: a cell when a function inside the body names it (a capture needs the cell), else a slot
  * of the function.
