@@ -34,6 +34,8 @@ export interface BuiltinFunctionEntryOperands {
    * family member's holder is in its family's property lists.
    */
   readonly behavior: "function-prototype" | "throw-type-error" | "object-prototype-method" | "native";
+  /** (#7739) A `native` member's algorithm `(this) -> value` that its family's resource supplies (a getter). */
+  readonly supplied?: FuncHandle;
   /** `object-prototype`, `function-prototype`, or (#7354 G1) an earlier entry's id. */
   readonly prototype: string;
   readonly properties: RealmFamilyOperands["entries"][number]["properties"];
@@ -347,18 +349,21 @@ export function buildBuiltinFunctionLiftedDefinition(
  * %Function.prototype% answers `undefined`, %ThrowTypeError% throws its TypeError; (#7354 P1) an Object.prototype
  * method called through a value is the run-time abort: its algorithm needs the program's ToPropertyKey, so the
  * Prepared path writes it where a call reads the method (`dynamic-prototype-methods.ts`); (#7354 G1) so is a family
- * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`).
+ * member (an Error constructor's ToString(message) is the program's, `dynamic-error-constructors.ts`), unless
+ * (#7739) its family supplies the algorithm, which takes the receiver alone.
  */
 export function buildBuiltinFunctionAlgorithmDefinition(
   d: BuiltinFunctionBodyOperands,
-  behavior: BuiltinFunctionEntryOperands["behavior"],
+  { behavior, supplied }: Pick<BuiltinFunctionEntryOperands, "behavior" | "supplied">,
 ): BuiltinFunctionDefinition {
   const body: Instr[] =
-    behavior === "function-prototype"
-      ? builtinUndefined(d)
-      : behavior === "throw-type-error"
-        ? builtinFailure(d, 2)
-        : [{ op: "unreachable" }];
+    supplied !== undefined
+      ? [get(0), call(supplied)]
+      : behavior === "function-prototype"
+        ? builtinUndefined(d)
+        : behavior === "throw-type-error"
+          ? builtinFailure(d, 2)
+          : [{ op: "unreachable" }];
   return { locals: [], body };
 }
 export function buildBuiltinFunctionCallDefinition(d: BuiltinFunctionBodyOperands): BuiltinFunctionDefinition {

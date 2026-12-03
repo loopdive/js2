@@ -121,12 +121,19 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%RegExp%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
+      // (#7739) RegExp.prototype.source, a getter-only accessor
+      "%get RegExp.prototype.source%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
       if (row.prototype !== null) expect(rows.some((parent) => parent.id === row.prototype)).toBe(true);
       for (const p of row.properties) {
-        const refs = p.kind === "accessor" ? [p.get, p.set] : p.value.kind === "intrinsic" ? [p.value.id] : [];
+        const refs =
+          p.kind === "accessor"
+            ? [p.get, ...(p.set === undefined ? [] : [p.set])]
+            : p.value.kind === "intrinsic"
+              ? [p.value.id]
+              : [];
         for (const id of refs) expect(rows.some((target) => target.id === id)).toBe(true);
       }
       if (row.callable?.implementation === "unavailable") {

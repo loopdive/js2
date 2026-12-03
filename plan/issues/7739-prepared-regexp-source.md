@@ -93,3 +93,83 @@ The identity-only silent trap is general: any unmodelled key reached through %Re
 %Date.prototype% (`flags`, `global`, `toString`, inherited `hasOwnProperty` per a reading of the code, not measured)
 hits `abortUnknownOwnMiss` without a site. Route that abort through `js.value.unsupported_at` and let complete rows
 prove their own misses (generalise `provenOwnMisses`). The boolean flag getters reuse step 2–3's mechanism.
+
+## Deviations
+
+- **Step 2.** The kernel takes the supplied functions as one dependency, `NativeBuiltinFunctionDependencies.algorithms`
+  (by catalog id, `(this) -> value`). An entry with one gets an `algorithm` body of `this → call <handle>`. The
+  lifted transport (`buildBuiltinFunctionLiftedDefinition`) is unchanged, and so is every entry without one.
+- **Step 3.** `reserveNativeRealmRegExpAccessors` reserves the getter apart from `reserveNativeRealmRegExpResources`.
+  A realm can hold the family without creating a RegExp (`RegExp.prototype.source` alone), and then no carrier
+  exists. The builder (`regexp-accessor-bodies.ts`) takes the RegExp arm as an optional operand, `{ carrier, read }`,
+  and leaves it out in that case. The prototype test is the kernel's SameValue. The TypeError reuses the kernel's
+  "incompatible native builtin function" literal, so no new message is added. `"(?:)"` joins the realm literals
+  wherever the getter is held (`native-realm-literals.ts`).
+- **Step 1.** The request side needed no validation change beyond the type (`NativeBuiltinPropertyValue.set?`). An
+  absent setter is the realm's `undefined` in `realm-family-bodies.ts` `value()`, which the kernel's accessor define
+  normalises to an absent half. `familyObjects` used to hard-code "no accessor on a family object". It now seeds one
+  wherever its getter is held.
+- **Step 4.** The escape runs as planned, as `__regexp_escape_source(regexp) -> regexp` (reserved by the pattern
+  compiler, called as the driver's `afterCreate`), and rewrites field 4 in place. It has two walks: a count, then a
+  write. LineTerminators are spelled as `source.ts` spells them, including the 6-unit ` ` and ` `.
+- **Tests.** `tests/issue-7689-prepared-regexp-values.test.ts` asserted that `/a/.source` traps. That row is gone:
+  the read now answers.
+
+## Result
+
+Files (lines added/removed, `git diff --numstat`):
+
+| File | +/- | What |
+| --- | --- | --- |
+| `src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts` | +149 (new) | EscapeRegExpPattern at run time: `escapeWalk` plus the body builder |
+| `src/runtime/wasmgc/values/regexp-accessor-bodies.ts` | +44 (new) | the parameterised getter body (RegExp arm, prototype answer, TypeError) |
+| `src/backend/wasmgc/resources/native-realm-regexp.ts` | +51/-2 | `reserveNativeRealmRegExpAccessors`; `matcher` exposed on the RegExp resources |
+| `src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts` | +18/-2 | reserve/fill of the escape; `afterCreate` calls it |
+| `src/backend/wasmgc/resources/native-builtin-functions.ts` | +10/-3 | the `algorithms` dependency, its check, `supplied` on the entry operands |
+| `src/runtime/wasmgc/values/builtin-function-bodies.ts` | +12/-7 | `supplied` on an entry; the algorithm body calls it |
+| `src/runtime/wasmgc/values/realm-family-bodies.ts` | +12/-5 | a getter-only accessor's setter is `undefined` |
+| `src/backend/wasmgc/program/native-realm.ts` | +14/-1 | reserve, inventory and fill wiring |
+| `src/backend/wasmgc/program/native-realm-families.ts` | +8/-5 | accessors on family objects; optional setter |
+| `src/backend/wasmgc/program/native-realm-literals.ts` | +7/-1 | `"(?:)"` |
+| `src/backend/wasmgc/resources/native-builtin-function-requests.ts` | +2/-2 | `set?` |
+| `src/runtime/contracts/native-realm-catalog.ts` | +27/-4 | `accessor(name, get, set?)`, the getter row, `source` modelled, ids |
+| `src/ir/program/native-realm-requirements.ts` | +4/-2 | the getter in the RegExp family's members and `base` |
+| `scripts/compiler-boundaries.json` | +13/-1 | the two new files, `clean` |
+| `tests/issue-7739-prepared-regexp-source.test.ts` | +50 (new) | 3 batched tests |
+| `tests/issue-3518-native-realm-requirements.test.ts`, `tests/issue-7689-prepared-regexp-values.test.ts` | +14/-6 | the new catalog row; `/a/.source` no longer traps |
+
+No new arm under `src/ir/` reads `source`. The getter is the kernel's ordinary [[Get]] accessor call. No function
+added is over 80 lines (`buildRegExpEscapeSourceBody` is 47 and `escapeWalk` 35). No LOC or function-budget grant
+was needed.
+
+Tests (2026-12-03, this branch): `issue-7739-prepared-regexp-source` 3/3,
+`issue-7699-prepared-regexp-constructor` 8/8, `issue-7715-prepared-regexp-exec` 4/4, `issue-7689-prepared-regexp-values`
+6/6, `issue-7369-native-regexp-vm` 9/9, `issue-7364-prepared-named-refusals` 10/10,
+`issue-3518-native-realm-requirements` 25/25, `issue-3518-native-string-error-resources` 11/11,
+`issue-3518-native-realm-wrapper-storage` 24/24,
+`issue-3518-object-realm-algorithm-bodies` 214/214, `issue-7350-b3b0-wrapper-catalog` 15/15. Five suites fail the
+same 46 tests on the base tree `f5ffc019`, the same set (diffed) and not caused here:
+`issue-3518-native-object-realm-declarations`, `-native-builtin-functions`, `-native-realm-object-layouts`,
+`-native-realm-source-integration` and `-builtin-request-literal-authentication`.
+
+Bytes, against a base tree at `f5ffc019`:
+
+- `scripts/byte-diff-corpus.mts --compare`, `--corpus sample`: IDENTICAL, 0 rows differ (default 2,212 compiled + 493
+  failing on both, wasi 14 + 12).
+- `--corpus regexp`: IDENTICAL, 0 rows differ, 6,478 identical binaries (default 2,159 + 532, standalone 2,160 + 531,
+  wasi 2,159 + 532).
+- `npm run -s check:prepared-bytes` (804 programs): 1 row differs, row 73 (`function k() { return /a/; } k();`). It
+  holds the RegExp family, so it now also holds the getter entry, `__realm_regexp_source` and the `source` accessor.
+  The other 803 are identical.
+
+The corpora ran before a last refactor that split `escapeWalk` out of the body builder and dropped two
+`structuredClone`s. Three probe programs that exercise the escape and the getter compile to the same sha256 before
+and after it.
+
+Not done or open:
+
+- The adversarial review by a fresh-context agent has not run. This session had no agent-spawn tool.
+- Calling the getter through `Function.prototype.call`
+  (`Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get.call(r)`) is the run-time abort (bare
+  `unreachable`), seen in a probe. It falls under the follow-up above. Reading through the accessor and reading the
+  getter's `name`/`length` agree with node.

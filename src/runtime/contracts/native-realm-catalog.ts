@@ -20,7 +20,7 @@ export type NativeRealmProperty = {
   readonly legacy?: true;
 } & (
   | { readonly kind: "data"; readonly writable: boolean; readonly value: NativeRealmPropertyValue }
-  | { readonly kind: "accessor"; readonly get: string; readonly set: string }
+  | { readonly kind: "accessor"; readonly get: string; readonly set?: string }
 );
 export interface NativeRealmIntrinsic {
   readonly id: string;
@@ -83,8 +83,16 @@ function data(
 function reference(name: string, id: string, writable = true, configurable = true): NativeRealmProperty {
   return data(name, { kind: "intrinsic", id }, writable, configurable);
 }
-function accessor(name: string, get: string, set: string): NativeRealmProperty {
-  return { key: key(name), kind: "accessor", get, set, enumerable: false, configurable: true };
+/** An accessor property; (#7739) without `set`, its [[Set]] is undefined. */
+function accessor(name: string, get: string, set?: string): NativeRealmProperty {
+  return {
+    key: key(name),
+    kind: "accessor",
+    get,
+    ...(set === undefined ? {} : { set }),
+    enumerable: false,
+    configurable: true,
+  };
 }
 function callable(
   id: string,
@@ -229,6 +237,9 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+/** (#7739) The getter of `RegExp.prototype.source` (§22.2.6.13), and its answer for %RegExp.prototype% itself. */
+export const REGEXP_SOURCE_GETTER_ID = "%get RegExp.prototype.source%";
+export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match and `exec`'s Array. Kept here, below both
  * the IR and the backend, so neither imports the other for it.
@@ -592,6 +603,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   REGEXP_PROTOTYPE_ID,
   REGEXP_TEST_ID,
   REGEXP_EXEC_ID,
+  REGEXP_SOURCE_GETTER_ID,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -827,10 +839,21 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
+        accessor("source", REGEXP_SOURCE_GETTER_ID),
       ]),
-      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, "source"],
     },
     ...members("RegExp.prototype", regexpMethods),
+    callable(
+      REGEXP_SOURCE_GETTER_ID,
+      "get source",
+      0,
+      "get RegExp.prototype.source",
+      ["EscapeRegExpPattern"],
+      [],
+      false,
+      "native",
+    ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 

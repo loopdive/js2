@@ -104,6 +104,8 @@ export interface NativeBuiltinFunctionDependencies {
   readonly wrappers?: NativeRealmWrappers;
   readonly date?: TypeReservation;
   readonly regexp?: TypeReservation;
+  /** (#7739) The algorithms `(this) -> value` a held family's resource supplies, by catalog id (a getter's). */
+  readonly algorithms?: Readonly<Record<string, FunctionReservation>>;
 }
 const functionRoles = [
   "initialize",
@@ -193,12 +195,15 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   if (
     required.some((key) => !Object.hasOwn(d, key)) ||
     Object.keys(d).some(
-      (key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "regexp"].includes(key),
+      (key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "regexp", "algorithms"].includes(key),
     )
   )
     fail("unexpected dependency input");
   if (d.exception.kind !== "tag" && d.exception.kind !== "tag-import") fail("exception is not a tag");
   requireNativeBuiltinFunctionRequests(tx, d.requests);
+  for (const id of Object.keys(d.algorithms ?? {}))
+    if (d.requests.requirements.intrinsics.find((row) => row.id === id)?.behavior !== "native")
+      fail("supplied algorithm without its native entry");
   const input = nativeBuiltinFunctionRequestDependencies(tx, d.requests),
     dd = d.descriptorDependencies;
   assertBuiltinFunctionDataRecord(dd);
@@ -506,7 +511,8 @@ function operands(
   const input = nativeBuiltinFunctionRequestDependencies(tx, pack.requests),
     dd = owner.dependencies.descriptorDependencies,
     calls = owner.dependencies.accessorCalls,
-    wrappers = owner.dependencies.wrappers;
+    wrappers = owner.dependencies.wrappers,
+    algorithms = owner.dependencies.algorithms;
   const lookup = dd.storageDependencies.lookupDependencies,
     values = dd.sameValueDependencies.values;
   const literal = (text: string, external = true): Instr[] => [
@@ -556,6 +562,7 @@ function operands(
       singleton: tx.physicalIndex(entry.singleton),
       lifted: entry.lifted.handle,
       algorithm: entry.algorithm.handle,
+      ...(algorithms?.[entry.id] && { supplied: algorithms[entry.id]!.handle }),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
@@ -635,7 +642,7 @@ export function fillNativeBuiltinFunctionResources(
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
-    tx.fillFunction(entry.algorithm, buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!.behavior));
+    tx.fillFunction(entry.algorithm, buildBuiltinFunctionAlgorithmDefinition(d, d.entries[index]!));
     tx.fillFunction(entry.lifted, buildBuiltinFunctionLiftedDefinition(d, d.entries[index]!, index));
     tx.fillFunction(entry.getter, buildBuiltinFunctionSingletonDefinition(d, d.entries[index]!));
     tx.declareFunctionReference(entry.lifted);

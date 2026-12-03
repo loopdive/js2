@@ -510,7 +510,9 @@
         "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts"
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts",
+        "src/runtime/wasmgc/values/regexp-accessor-bodies.ts"
       ],
       "minModules": 110
     },
@@ -18308,6 +18310,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-accessor-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

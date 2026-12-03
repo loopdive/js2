@@ -1,7 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { DATE_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  DATE_PROTOTYPE_ID,
+  REGEXP_PROTOTYPE_ID,
+  REGEXP_SOURCE_GETTER_ID,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import {
+  reserveNativeRealmRegExpAccessors,
   reserveNativeRealmRegExpMatch,
   reserveNativeRealmRegExpResources,
   type NativeRealmRegExpConstruction,
@@ -538,6 +543,10 @@ function reserveKernelResources(
           regexpUses,
         )
       : undefined;
+  // (#7739) The getters of %RegExp.prototype% the realm holds, which the kernel's entries call.
+  const regexpAccessors = pack.requirements.description.intrinsics.includes(REGEXP_SOURCE_GETTER_ID)
+    ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors")
+    : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,
@@ -603,6 +612,7 @@ function reserveKernelResources(
     ...(wrappers ? { wrappers } : {}),
     ...(date ? { date } : {}),
     ...(regexp ? { regexp: regexp.carrier } : {}),
+    ...(regexpAccessors ? { algorithms: regexpAccessors.algorithms } : {}),
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
@@ -635,6 +645,7 @@ function reserveKernelResources(
     regexp,
     regexpMatch,
     regexpCompiler,
+    regexpAccessors,
     lookup,
     storage,
     sameValue,
@@ -709,6 +720,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexp?.construct ? [k.regexp.construct] : []),
     ...(k.regexpMatch?.functions ?? []),
     ...(k.regexpCompiler?.functions ?? []),
+    ...(k.regexpAccessors?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -814,6 +826,7 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
         defineData: k.descriptors.defineData,
       });
     }
+    k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), k.regexp);
     if (k.regexpMatch) {
       const kernel = nativeBuiltinFunctionOperands(tx, k.kernel);
       const error = pack.substrate.errors.raised.RangeError;
