@@ -232,7 +232,11 @@ function lowerUnitOnce(
       [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
         (plan) => plan?.(call) === true,
       ) ||
-      (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true),
+      resolver.preparedParseCall?.(call) !== undefined ||
+      (ts.isIdentifier(call.expression) &&
+        (resolver.isAmbientStringBinding?.(call.expression) === true ||
+          // (#7697) A call of an absent name throws a ReferenceError, whatever the lib types its parameters (`BigInt(v)`).
+          resolver.unresolvedNameIsAbsent?.(call.expression) === true)),
   );
   return { lowered, functions };
 }
