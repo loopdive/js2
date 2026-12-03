@@ -112,3 +112,32 @@ Tests that leave (forged-plan tests of the deleted mechanism, per #7380):
   N=300 `247196953771`).
 - An emit costs O(1) in the size of the pack: the `emitPreparedNativeStringLiteral` frame no longer grows with N.
 - Typecheck, the ratchet gates, and the touched-module tests with `JS2WASM_VALIDATE_PREPARED=1`.
+
+## Left for the rest of #7380 step 5b
+
+- `nativeStringValueReservationInventory(_tx, pack)` keeps its unused ledger parameter. It shares the signature of the
+  sibling `*ReservationInventory` accessors, which become field reads together in the rest of 5b; and one caller,
+  `tests/issue-3518-native-getter-resource-join.test.ts`, has 7 tests red on main (an IR verifier error in its fixture
+  program, identical on base), so the changed-test gates of the commit and push hooks refuse any edit of that file.
+- `requireCompletedNativeStringValues` and the sub-pack `requireCompleted*` it calls (M3), run a fixed number of times
+  per compile, not per emit.
+
+## Review
+
+Round 1 (2026-12-03), adversarial review of `b69ec825`: correctness MET, quality MET.
+
+- a (fixed): the resolver's return type spelled out parameters no arm reads. It now declares only what the arms take
+  (the concat, eq and len arms take none), and the `IrStringConcatMode` / `IrStringLengthProvider` imports that
+  existed only for it are gone. Not a `Pick` of `IrLowerResolver`: that type lives in `src/ir/backend/lower-contracts.ts`,
+  and `scripts/check-compiler-boundaries.mjs` refuses the edge from `src/backend/wasmgc` to it (tried, 5 new
+  violations). The narrower type stays assignable to `IrLowerResolver` at the consumer.
+- e (fixed): the `canonicalDemands` local, which served the deleted identity comparison, is inlined.
+- f (fixed): the comment on `requireCompletedNativeStringValues` narrated its callers inexactly; it now states the
+  constraint (not for the emit path, its cost grows with the pack).
+- g (fixed): two seal tests in `issue-7354-perf-string-authentication` were named after emit loops that no longer
+  relate to the assertion; renamed, and the emit loops that asserted nothing dropped.
+- b (accepted): `_tx` stays, recorded above under what remains for 5b.
+- c (rebutted): a guard for a missing equality resource would be a branch that cannot occur; the plan selects the
+  resource for every executable `string.eq`, and the bodies lowered are that census.
+- d (rebutted): as planned.
+- h (rebutted): predates this change.

@@ -4,7 +4,7 @@
 // (#7702) An emit now authenticates nothing: the reservation checks its input once. These tests pin that the
 // Prepared producers hand over input that can no longer change, that the predicate deciding "can no longer change"
 // rejects every mutable shape, and that the physical layout audit at the ledger's seal (#7354 Perf4) reports an
-// alteration of module storage made between emits or during the completion check.
+// alteration of module storage made after the fill or during the completion check.
 import { describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -95,24 +95,21 @@ describe("#7354 Perf — string emits of a reserved plan", () => {
     }).toThrow(TypeError);
   });
 
-  it("reports a filled global altered after many emits of an authenticated plan at the seal", () => {
-    const { emit, module, tx } = filled((demands, plan) => ({ demands, plan }));
-    for (let count = 0; count < 5; count++) emit();
+  it("reports a filled global altered after the fill at the seal", () => {
+    const { module, tx } = filled((demands, plan) => ({ demands, plan }));
     const global = module.globals.find((row) => row.init.length > 0)!;
     global.init = [];
     expect(() => tx.seal()).toThrow(/altered completed global/);
   });
 
-  it("reports a population changed after many emits of an authenticated plan at the seal", () => {
-    const { emit, module, tx } = filled((demands, plan) => ({ demands, plan }));
-    for (let count = 0; count < 5; count++) emit();
+  it("reports a population changed after the fill at the seal", () => {
+    const { module, tx } = filled((demands, plan) => ({ demands, plan }));
     module.globals.push({ ...module.globals[0]! });
     expect(() => tx.seal()).toThrow(/population/);
   });
 
   it("reports a write made during one completion check at the seal", () => {
-    const { emit, tx, pack, module } = filled((demands, plan) => ({ demands, plan }));
-    emit();
+    const { tx, pack, module } = filled((demands, plan) => ({ demands, plan }));
     const global = module.globals.find((row) => row.init.length > 0)!;
     inject.write = () => {
       global.init = [];

@@ -71,16 +71,13 @@ describe("#7354 Str — string operations through preparedNativeStringResolver",
   const eq = s.occurrence("string.eq");
   const len = s.occurrence("string.len");
   const cat = s.occurrence("string.concat");
-  const alloc = cat.instruction.kind === "string.concat" ? cat.instruction.alloc : undefined;
 
   it("realises each operation for its own owner", () => {
     expect(s.resolver(eq.owner).emitStringEquals()).toEqual([{ op: "call", funcIdx: s.pack.equality!.equals.handle }]);
     expect(s.resolver(len.owner).emitStringLen()).toEqual([
       { op: "struct.get", typeIdx: s.pack.strings.layout.anyStrTypeIdx, fieldIdx: 0 },
     ]);
-    expect(s.resolver(cat.owner).emitStringConcat!(alloc, "immutable")).toEqual([
-      { op: "call", funcIdx: s.pack.output!.concat.handle },
-    ]);
+    expect(s.resolver(cat.owner).emitStringConcat!()).toEqual([{ op: "call", funcIdx: s.pack.output!.concat.handle }]);
   });
 
   it("refuses string.len when the selected length provider is no carrier field", () => {

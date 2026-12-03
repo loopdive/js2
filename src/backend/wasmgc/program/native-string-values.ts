@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { AllocSiteId, IrStringLengthProvider } from "../../../ir/core/nodes.js";
+import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
-import type { IrStringEncoding, IrStringConcatMode } from "../../../ir/core/string-types.js";
+import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../../ir/core/value-references.js";
 import type { IrUnitId } from "../../../shared/contracts/ir-identity.js";
 import type { NativeNumberFormatStringLayoutPlan } from "./native-number-format.js";
@@ -274,8 +274,11 @@ export function planNativeStringValuePhysical(
 ): NativeStringValuePlanningOutcome {
   if (options.representation !== "native-string" || typeof options.utf8Storage !== "boolean")
     fail("invalid representation options");
-  const canonicalDemands = collectNativeStringValueDemands(demands.program, demands.projection);
-  same(demands, canonicalDemands, "stale or mismatched demand census");
+  same(
+    demands,
+    collectNativeStringValueDemands(demands.program, demands.projection),
+    "stale or mismatched demand census",
+  );
   const realmLiterals =
     realmRequirements === undefined ? undefined : planNativeRealmLiterals(realmRequirements, options.utf8Storage);
   if (
@@ -703,7 +706,7 @@ export function nativePublishedExportNames(
     ...(plan.dynamicValues?.unsupportedAt ? [UNSUPPORTED_SITE] : []),
   ];
 }
-/** Completion of the whole pack: checked a fixed number of times per compile (after fill, after seal), not per emit. */
+/** Completion of the whole pack. Not for the emit path: its cost grows with the pack (#7702). */
 export function requireCompletedNativeStringValues(
   tx: PhysicalModuleReservations,
   pack: NativeStringValueReservations,
@@ -789,13 +792,9 @@ export function preparedNativeStringResolver(
     storage?: IrGlobalRef,
     materializer?: IrFuncRef,
   ) => readonly Instr[];
-  readonly emitStringConcat?: (
-    alloc?: AllocSiteId,
-    mode?: IrStringConcatMode,
-    provider?: IrFuncRef,
-  ) => readonly Instr[];
-  readonly emitStringEquals: (provider?: IrFuncRef) => readonly Instr[];
-  readonly emitStringLen: (inputEncoding?: IrStringEncoding, provider?: IrStringLengthProvider) => readonly Instr[];
+  readonly emitStringConcat?: () => readonly Instr[];
+  readonly emitStringEquals: () => readonly Instr[];
+  readonly emitStringLen: () => readonly Instr[];
 } {
   const { output, equality } = pack;
   return {
