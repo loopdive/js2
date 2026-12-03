@@ -504,6 +504,7 @@ function reserveKernelResources(
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
     replace: features.includes("js.object.regexp-replace"),
+    global: features.includes("js.object.regexp-global"),
   };
   const regexpMatch =
     regexp && pack.strings.regexp && Object.values(regexpUses).includes(true)

@@ -339,7 +339,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   {
     members: familyIntrinsics(["RegExp"]),
-    contracts: new Set(["js.object.create-regexp", "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
+    contracts: new Set([
+      "js.object.create-regexp",
+      "js.object.is-regexp",
+      "js.object.regexp-global",
+      ...REGEXP_MATCH_CONTRACTS,
+    ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
     pinned: pinnedMembers([
       {

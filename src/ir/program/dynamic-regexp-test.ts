@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * The realm's RegExp methods, `test`, (#7715) `exec` and (#7700) String.prototype.replace's @@replace, despite the
- * module's name (#7722's; the rename follows once they have landed): `test` is RegExpExec, which honours a program's
- * own `exec`; `exec` is RegExpBuiltinExec. All convert their strings ({@link stringArgument}), brand the RegExp
- * ({@link requireRegExp}) and match from its `lastIndex` in the realm ({@link builtinExec}); `test` and `replace` call
+ * The realm's RegExp methods: `test`, (#7715) `exec` and (#7700) String.prototype.replace's @@replace. The module
+ * keeps #7722's name because it is an entry of an active compiler-boundaries layer, which a rename would demote
+ * (`check-compiler-boundaries.mjs`); renaming it needs a moves-aware gate. `test` is RegExpExec, which honours a
+ * program's own `exec`; `exec` is RegExpBuiltinExec. All convert their strings ({@link stringArgument}), brand the
+ * RegExp ({@link requireRegExp}) and match from its `lastIndex` in the realm ({@link builtinExec}); `test` and `replace` call
  * the built-in only where the RegExp's `exec` is the realm's own ({@link execDispatch}). The realm contract differs: a
  * Boolean for `test`, the match Array or `null` for `exec`, the replaced string for `replace`.
  */
@@ -14,11 +15,17 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { I32 } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID } from "./builtin-prototype-keys.js";
-import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_GLOBAL_ANSWER, type REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
+type MatchContract = (typeof REGEXP_MATCH_CONTRACTS)[number];
+/** The operands a match contract takes after `lastIndex`: `replace`'s template. */
+type TrailingOperands<C extends MatchContract> = C extends "js.object.regexp-replace"
+  ? readonly [template: IrValueId]
+  : readonly [];
 const OBJECT_KINDS = ["object", "function"] as const;
 
 /** RegExp.prototype.test applies ToString before RegExpExec and reports whether it returned an object. */
@@ -53,7 +60,7 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
     call,
     (r) => [
       ...stringArgument(b, call.instr, call.args[0], subject),
-      ...builtinExec(b, call, subject, "js.object.regexp-exec", r),
+      ...builtinExec(b, call.instr, call.receiver, subject, "js.object.regexp-exec", [], r),
     ],
     result,
   );
@@ -62,9 +69,11 @@ export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: I
 /**
  * (#7700) String.prototype.replace past RequireObjectCoercible: where `searchValue` is a realm RegExp, its @@replace
  * (§22.2.6.11) for the realm's own `exec` and a string replacement. ToString(this), IsCallable then ToString of
- * `replaceValue`, the `exec` read, then the realm's search loop. Any other search value (a string search, a program's
- * Symbol.replace), a function replacement, a program's own `exec`, and a program whose literals may name a group
- * (whose `$<name>` needs namedCaptures) are the run-time abort.
+ * `replaceValue`, the flags read (`js.object.regexp-global`), the `exec` read, then the realm's search loop: from 0
+ * for a global RegExp, whose `lastIndex` the spec neither reads nor converts, else from ToNumber(lastIndex). Any other
+ * search value (a string search, a program's Symbol.replace), a function replacement, a RegExp with an own property
+ * besides `lastIndex` (which may shadow a flag), a program's own `exec`, and a program whose literals may name a
+ * group (whose `$<name>` needs namedCaptures) are the run-time abort.
  */
 export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const {
@@ -81,16 +90,38 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
   if (b.program.objects.regexpUnbuiltMatchParts)
     return unsupported("in a program whose RegExp literals may name a group")(result);
   const [subject, template] = [b.fresh(), b.fresh()];
+  const [flags, shadowed, isGlobal] = [b.fresh(), b.fresh(), b.fresh()];
   const overridden = unsupported("through a RegExp whose exec the program replaced");
+  const contract = "js.object.regexp-replace";
+  /** Whether the realm's i32 answer `flags` is `expected`. */
+  const answerIs = (expected: number, same: IrValueId): IrInstr[] => {
+    const constant = b.fresh();
+    return [
+      { kind: "const", value: { kind: "i32", value: expected }, result: constant, resultType: I32 },
+      { kind: "binary", op: "i32.eq", lhs: flags, rhs: constant, result: same, resultType: BOOLEAN },
+    ];
+  };
+  const fromZero: Arm = (r) => {
+    const start = b.fresh();
+    return [
+      { kind: "const", value: { kind: "f64", value: 0 }, result: start, resultType: F64 },
+      realmMatch(contract, search, subject, start, [template], r),
+    ];
+  };
+  const builtin: Arm = (r) => [
+    ...answerIs(REGEXP_GLOBAL_ANSWER.global, isGlobal),
+    b.branch(isGlobal, fromZero, (s) => builtinExec(b, instr, search, subject, contract, [template], s), r, CARRIER),
+  ];
   const replaced: Arm = (r) => [
     ...stringArgument(b, instr, replacement, template),
-    ...execDispatch(
-      b,
-      instr,
-      search,
-      (_, s) => overridden(s),
-      (s) => builtinExec(b, { ...call, receiver: search }, subject, "js.object.regexp-replace", s, template),
+    realmCall("js.object.regexp-global", [search], flags),
+    ...answerIs(REGEXP_GLOBAL_ANSWER.shadowed, shadowed),
+    b.branch(
+      shadowed,
+      unsupported("on a RegExp with an own property besides lastIndex"),
+      (s) => execDispatch(b, instr, search, (_, t) => overridden(t), builtin, s),
       r,
+      CARRIER,
     ),
   ];
   const strings: Arm = (r) => {
@@ -226,29 +257,42 @@ function requireReceiverRegExp(b: ObjectStaticBuilders, call: BuiltinCall, brand
 function builtinTest(b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValueId, result: IrValueId): IrInstr[] {
   const matched = b.fresh();
   return [
-    ...builtinExec(b, call, subject, "js.object.regexp-match", matched),
+    ...builtinExec(b, call.instr, call.receiver, subject, "js.object.regexp-match", [], matched),
     b.intrinsic(call.instr, "js.boolean.box", [matched], result),
   ];
 }
 
 /**
- * RegExpBuiltinExec past the brand and ToString: [[Get]] and ToNumber of the receiver's `lastIndex` (the realm
- * completes ToLength), then the realm's match `contract` of `subject` from it, and of `replace`'s `template`.
+ * RegExpBuiltinExec past the brand and ToString: [[Get]] and ToNumber of `regexp`'s `lastIndex` (the realm
+ * completes ToLength), then the realm's match `contract` of `subject` from it.
  */
-function builtinExec(
+function builtinExec<C extends MatchContract>(
   b: ObjectStaticBuilders,
-  { instr, receiver }: BuiltinCall,
+  instr: IrInstr,
+  regexp: IrValueId,
   subject: IrValueId,
-  contract: (typeof REGEXP_MATCH_CONTRACTS)[number],
+  contract: C,
+  trailing: TrailingOperands<C>,
   result: IrValueId,
-  template?: IrValueId,
 ): IrInstr[] {
   const [name, key, index, start] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   return [
     b.text("lastIndex", name),
     carried(name, key),
-    realmCall("js.object.get", [receiver, key, receiver], index),
+    realmCall("js.object.get", [regexp, key, regexp], index),
     ...b.toNumber(instr, index, start),
-    realmCall(contract, [receiver, subject, start, ...(template === undefined ? [] : [template])], result),
+    realmMatch(contract, regexp, subject, start, trailing, result),
   ];
+}
+
+/** The realm's match `contract` of `subject` by `regexp` from the search position `start`. */
+function realmMatch<C extends MatchContract>(
+  contract: C,
+  regexp: IrValueId,
+  subject: IrValueId,
+  start: IrValueId,
+  trailing: TrailingOperands<C>,
+  result: IrValueId,
+): IrInstr {
+  return realmCall(contract, [regexp, subject, start, ...trailing], result);
 }

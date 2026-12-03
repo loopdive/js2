@@ -142,13 +142,13 @@ calls `replace`.
 - `$<`: the realm leaves it literal, which is right only where namedCaptures is undefined. So `replace` in a program
   whose literals may name a group (`ProgramObjects.regexpUnbuiltMatchParts`, the flag that withholds `exec`) is the
   named run-time abort.
-- Global search: the realm sets its position to 0 itself instead of writing `lastIndex` first. Each RegExpBuiltinExec
-  in the loop writes it (a non-writable `lastIndex` still throws TypeError on the first search), and the final miss
-  leaves 0.
+- Global search: the IR passes 0 as the start (review round 1, below) instead of writing `lastIndex` first. Each
+  RegExpBuiltinExec in the loop writes it (a non-writable `lastIndex` still throws TypeError on the first search), and
+  the final miss leaves 0.
 
 **Run-time aborts (named, `String.prototype.replace …`):** a search value that is not a RegExp (or a program that holds
-no RegExp), a function replacement, a RegExp whose `exec` the program replaced, a program whose literals may name a
-group.
+no RegExp), a function replacement, a RegExp with an own property besides `lastIndex`, a RegExp whose `exec` the
+program replaced, a program whose literals may name a group.
 
 A side effect on the Prepared path: `"abc".replace("b", "x")` used to refuse the whole program (`not in slice 4`). It
 now compiles, and that call aborts at run time under the first name. Both outcomes are a fail, so no verdict moves to
@@ -156,12 +156,33 @@ a fail. The ordinary pipeline's typed literal replace (`__str_replace`) is untou
 
 **Known gaps, stated.**
 
-- As planned: for a global RegExp the IR still reads `ToNumber(lastIndex)` once.
-- The flags are the matcher's own. An own `flags` / `global` / `unicode` property defined on an instance is not
-  consulted. (node 22 agrees for an own `flags`; an own `global` would differ.) The invariant test the plan named could
-  not be written: `Object.getPrototypeOf(/a/)` is refused on this path (#7350 B3bc), so a program cannot reach
-  `RegExp.prototype` to write it.
 - `exec` is read once per call, not once per search, so an accessor `exec` is called once.
+- A RegExp with any own property besides `lastIndex` aborts, including keys that cannot change the answer
+  (`re.foo = 1`). A deleted extra property still counts, because the check reads the object's insert count. This is
+  conservative (an abort, never a wrong answer).
+- The invariant test the plan named could not be written. No program on this path reaches `RegExp.prototype`: the
+  `RegExp` identifier is not in scope, `Object.getPrototypeOf` is refused (#7350 B3bc), and `__proto__` aborts. So
+  the realm's matcher flags and its own `exec` are what Get(R, "flags") and Get(R, "exec") see. The override arm of
+  `execDispatch` is kept for `replace` as it is for `test`; it becomes reachable once #7699 brings the `RegExp`
+  constructor.
+- A Symbol in `lastIndex` cannot be tested here (`Symbol(…)` has no Prepared plan); with the round-1 change a
+  global RegExp never converts it.
+
+**Review round 1 (2026-12-03).**
+
+| Item | Change |
+| --- | --- |
+| 1. Global `lastIndex` | New realm query `js.object.regexp-global(regexp) -> i32` (`__realm_regexp_global`, reserved only where used). For a global RegExp the IR skips Get and ToNumber of `lastIndex` and passes 0, so `lastIndex = {valueOf(){throw 1}}` now returns as in node (tested). |
+| 2. Own flag properties | The same query answers `shadowed` (-1) where the object's own-property count is not 1, so an own `global` / `flags` / `unicode` / `sticky` / `unicodeSets` (or an own `exec`) is the named abort, not a silent wrong answer. Answers: `REGEXP_GLOBAL_ANSWER` in the catalog; count field: `ORDINARY_OBJECT_COUNT_FIELD`. |
+| 5. AdvanceStringIndex | `buildAdvanceStringIndexInstrs` moved from `src/codegen/regexp-exec-protocol.ts` to `advanceStringIndexInstrs` in `src/runtime/wasmgc/values/regexp-test-body.ts`; codegen's three callers import it; the realm uses it. |
+| 5. GetSubstitution fold | Not filed: `claim-issue.mjs --allocate` exits 6 (`gh` token invalid, open-PR scan degraded), and `--allow-unscanned` was not used. The fold to file: one GetSubstitution builder under `src/runtime/wasmgc/values/` serving `ensureRegexGetSubstitution` (`src/codegen/native-regex.ts`), `__str_getSubstitution` (`src/codegen/native-strings-rewrite.ts`) and `substitution` in `realm-regexp-replace.ts`, gc bytes unchanged. |
+| 6. Shared scaffolds | `regExpFlagSet` exported from `regexp-test-body.ts`, used by the core, the replace body and the global query. `localGet` / `localSet` / `localTee` / `i32Const` / `ifEmpty` / `blockLoop` added once to `emit-idioms.ts`; `regexp-test-body.ts` and `realm-regexp-result.ts` dropped their local copies for them. |
+| 7. | `LAST_INDEX_PARAM` names parameter 2 for the core's read and replace's `position`. |
+| 8. | `builtinExec(b, instr, regexp, subject, contract, trailing, result)`, with `trailing` typed per contract (`TrailingOperands<C>`: `[template]` for replace, `[]` otherwise) and `realmMatch` for the call; no optional parameter, no `{...call, receiver}` spread. |
+| 9. Rename | Not done: `dynamic-regexp-test.ts` is an entry of the active `ir-program` layer, and `check-compiler-boundaries --mode inventory` fails a renamed entry as `activation-demoted`. #7715 reverted the same rename for this reason. The header says so. |
+| 10. Literal runs | A `$`-free run of the template is one segment, so a `$`-free template costs one append per match. |
+| 11. | Doc comment of `reserveNativeRealmRegExpMatch` covers replace and the global query; G and fullUnicode are i32 locals set once. |
+| 13. `landsInCarrier` | It runs only inside `legalizeSourceDynamicValues`, which returns at once unless `nativeDynamicLane(policy)` (wasmgc standalone native-dynamic lane), so default and wasi never reach it. Standalone was checked directly: `.tmp` programs with `replace` (RegExp, string, typed and `any` arguments) and with `split` / `matchAll` / a function replacer / `[Symbol.replace]` give identical bytes on base and head on the standalone, web and wasi targets. |
 
 **Measured (2026-12-03, this branch).**
 
@@ -171,14 +192,18 @@ a fail. The ordinary pipeline's typed literal replace (`__str_replace`) is untou
 - `tests/issue-7700-string-regexp-replace.test.ts`: 7 tests pass, all `agreesWithNode` where they return. They cover
   acorn's three replacements (function and literal receivers), non-global, `/x*/g`, the empty pattern under `u` across
   a surrogate pair, sticky, `gy`, no match, `lastIndex` after the call, `$$ $& $\` $'`, `$n`/`$nn`/`$0`/`$00`, literal
-  `$`, ToString order, a missing replacement, a non-writable `lastIndex`, the undefined/null-receiver TypeError, and
-  the four aborts.
-- Sibling suites pass: #7715, #7689, #7369 and #3518 (52 tests, with this file).
+  `$`, ToString order, a missing replacement, a non-writable `lastIndex`, a global RegExp whose `lastIndex` throws on
+  conversion (round 1), the undefined/null-receiver TypeError, and the aborts (an own `global`, an own `exec`, a
+  function replacement, a string search value with and without a RegExp in the program, a named group).
+- Sibling suites pass after round 1: #7715, #3518 and #7364 (39 tests), #7689 and #7369 (16 tests), and this file (7).
 - `check:prepared-bytes`: all 804 rows are identical to the base (`06e47f57`). A program using `test` and `exec` compiles
   to identical bytes on base and head.
 - Byte identity of the ordinary pipeline: `byte-diff-corpus --corpus sample` (base `06e47f57`, test262 at the
   submodule pin `b363f29d`) reports IDENTICAL: 2226 identical binaries, 0 rows differ, 0 crashes. The
   default target has 2212 compiled and 493 failing on both trees; wasi has 14 compiled and 12 failing on both.
+- After round 1 (the codegen AdvanceStringIndex move included), both checks were re-run on the new head against the
+  same base. `check:prepared-bytes`: all 804 rows identical. `byte-diff-corpus --corpus sample`: IDENTICAL, 2226
+  binaries, 0 differ. The `test` + `exec` probe program is also identical.
 - Not measured here: the acorn run (`wordsRegexp`, `stringToNumber`). The acorn package is not in this checkout; that
   measurement belongs to the integration lane.
 - Not yet done: the adversarial review that the IR quality rule requires before release.
