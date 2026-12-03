@@ -356,6 +356,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     const members = familyIntrinsics([name]);
     return { members, contracts: new Set(), base: members };
   }),
+  // (#7732) The BigInt family: `BigInt`, its prototype and the prototype's native methods, which every BigInt's
+  // member access reads through; `BigInt(s)`'s SyntaxError is the Error family's where that is held.
+  {
+    members: familyIntrinsics(["BigInt"]),
+    contracts: new Set(["js.object.bigint-from-string", "js.object.bigint-from-number", "js.object.bigint-to-string"]),
+    base: familyIntrinsics(["BigInt"]),
+    throws: ["%SyntaxError%"],
+  },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {

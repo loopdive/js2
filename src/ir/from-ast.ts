@@ -372,6 +372,7 @@ import {
 } from "./wrapper-construction.js";
 import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import * as argumentObject from "./arguments-object.js";
+import * as argumentElement from "./arguments-element-read.js";
 import {
   isPatternDeclaration,
   planElementReads,
@@ -6908,7 +6909,7 @@ function lowerIndexedArgument(
   const boxed = (e: ts.Expression) =>
     functionObjects.concreteIntoDynamic(lowerExpr(e, cx, irDynamic()), e, functionObjectLoweringHost(cx));
   const rhs = operation === "delete" ? undefined : operation;
-  return argumentObject.indexedArgumentAccess(
+  return argumentElement.indexedArgumentAccess(
     access,
     cx,
     {
@@ -15575,7 +15576,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof.
   if (
     ts.isElementAccessExpression(other) &&
-    argumentObject.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
+    argumentElement.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
     !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))

@@ -27,6 +27,7 @@ const pair = (values: readonly IrValueId[]): Pair => [values[0]!, values[1]!];
 
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];
+const BIGINT: readonly CarrierKind[] = ["bigint"];
 
 export function comparisonBuilders(
   builders: ChainBuilders,
@@ -127,7 +128,8 @@ export function comparisonBuilders(
    * object side (if any) is converted (§7.2.14 steps 11-12) and the primitives compared: a conversion that answers
    * `undefined` or `null` equals nothing here (the other side is neither), two strings compare as strings, and any
    * other pair as numbers (a Boolean's ToNumber first, steps 9-10, and a string's against a number, steps 5-6, are one
-   * rule).
+   * rule). (#7732) Two BigInts are equal as strict equality has them (step 1); a BigInt against a number or a string
+   * (steps 6-7, 12-13) reaches ToNumber's run-time abort.
    */
   const looseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
     const type = instr.resultType!;
@@ -139,6 +141,7 @@ export function comparisonBuilders(
     const converted = (r: IrValueId): IrInstr[] => {
       const { instrs, values: primitives } = primitivesOf(instr, operands);
       const values = pair(primitives);
+      // Two strings, or (#7732) two BigInts.
       const equalStrings = (s: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", values, s)];
       const equalNumbers = (numbers: readonly IrValueId[], s: IrValueId): IrInstr[] => [
         { kind: "binary", op: "f64.eq", lhs: numbers[0]!, rhs: numbers[1]!, result: s, resultType: type },
@@ -148,7 +151,14 @@ export function comparisonBuilders(
         ...choose(
           operandsHold(instr, "some", values, NULLISH),
           answer(false),
-          (s) => textOrNumber(instr, values, equalStrings, equalNumbers, s, type),
+          (s) =>
+            choose(
+              operandsHold(instr, "every", values, BIGINT),
+              equalStrings,
+              (t) => textOrNumber(instr, values, equalStrings, equalNumbers, t, type),
+              s,
+              type,
+            ),
           r,
           type,
         ),

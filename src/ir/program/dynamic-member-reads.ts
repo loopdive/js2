@@ -7,6 +7,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
   BUILTIN_REACHABLE_KEYS,
+  FAMILY_PROTOTYPE_OF_PRIMITIVE,
   nativeObjectPrototypeMethod,
   OBJECT_FAMILY_ROOT_KEYS,
   OBJECT_PROTOTYPE_ID,
@@ -20,10 +21,15 @@ import { article, type CarrierKind } from "./dynamic-value-kinds.js";
 /** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
 export type Abort = (reason: string, result: IrValueId) => IrInstr[];
 
-/** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
+/**
+ * (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it, or (#7732) the
+ * prototype that comes with the kind's family.
+ */
 export function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  return wrapper !== undefined && b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
+  return wrapper !== undefined && b.objects.wrappers.has(wrapper)
+    ? `%${wrapper}.prototype%`
+    : FAMILY_PROTOTYPE_OF_PRIMITIVE[kind];
 }
 
 /**

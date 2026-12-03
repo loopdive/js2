@@ -401,6 +401,9 @@
         "src/runtime/wasmgc/values/parse-number-bodies.ts",
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
+        "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
+        "src/runtime/wasmgc/values/bigint-to-string-bodies.ts",
+        "src/runtime/wasmgc/values/bigint-realm-bodies.ts",
         "src/runtime/wasmgc/values/string-trim-body.ts",
         "src/runtime/wasmgc/values/string-char-code-bodies.ts",
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
@@ -2171,7 +2174,15 @@
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "7354-prepared-path",
-      "nextBoundary": "Frontend lowering of a function's own arguments object (the count read and its refusals), keyed on ast-scope's owner rule; moves with from-ast's frontend half."
+      "nextBoundary": "Frontend lowering of a function's own arguments object (the entry frame, the count read and its refusals), keyed on ast-scope's owner rule; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/arguments-element-read.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Frontend lowering of an element of a function's own arguments object (literal and run-time keys) over arguments-object.ts's entry frame; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/function-declaration-values.ts",
@@ -2400,6 +2411,21 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-to-bigint-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-to-string-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-realm-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -17830,6 +17856,11 @@
     },
     {
       "path": "src/ir/program/slot-instrs.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-bigint.ts",
       "state": "clean",
       "layer": "ir-program"
     },
