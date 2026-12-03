@@ -11,6 +11,7 @@ export function buildStringLastIndexOfDefinition(
 ): { locals: LocalDef[]; body: Instr[] } {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx } = layout;
   const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
+  // The scratch locals follow the 3 parameters and 8 locals.
   const params = flatStringParams(strTypeIdx, flattenHandle, ["haystack", "needle"], 11, carrierStringType);
   const [haystack, needle] = params.sources;
   // params: haystack(0), needle(1), fromIndex(2)

@@ -12,8 +12,8 @@ import { isUncoercible, receiverTypeError, type BuiltinCall } from "./builtin-me
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { CARRIER, carried } from "./dynamic-value-chains.js";
-import { PAST_THE_END, STRING_SUBSTRING, positions, type Positions } from "./string-positions.js";
+import { CARRIER, carried } from "./dynamic-value-types.js";
+import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
 
 /** How a method converts an argument, and what it takes where the call passes none. */
 type Argument =
@@ -41,18 +41,18 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
   charCodeAt: { args: ["position"], native: "js.object.string-char-code-at", answer: "code-unit" },
   // §22.1.3.25: the callable clamps both positions and orders them.
-  substring: { args: ["position", "end"], native: STRING_SUBSTRING, answer: "string" },
+  substring: { args: ["position", "end"], native: "js.object.string-substring", answer: "string" },
   // §22.1.3.2: empty where the position is no index.
   charAt: {
     args: ["position"],
-    native: STRING_SUBSTRING,
+    native: "js.object.string-substring",
     answer: "string",
     operands: (p, [at], length) => [at, p.unitEnd(at, length)],
   },
   // §22.1.3.22: empty where the end precedes the start.
   slice: {
     args: ["position", "end"],
-    native: STRING_SUBSTRING,
+    native: "js.object.string-substring",
     answer: "string",
     operands: (p, [start, end], length) => {
       const from = p.relative(start, length);
@@ -62,7 +62,7 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   // §B.2.2.1: at most `count` units from the start, none for a negative count.
   substr: {
     args: ["position", "end"],
-    native: STRING_SUBSTRING,
+    native: "js.object.string-substring",
     answer: "string",
     operands: (p, [start, count], length) => {
       const from = p.relative(start, length);
@@ -80,16 +80,17 @@ export function stringMethod(
 ): IrInstr[] {
   const method = METHODS[name];
   const run = (r: IrValueId): IrInstr[] => {
-    const p = positions(b.fresh);
     const [text, ref] = [b.fresh(), b.fresh()];
-    p.instrs.push(...b.stringOf(call.instr, call.receiver, text), carried(text, ref));
-    const args = method.args.map((kind, index) => argument(b, p, call.instr, kind, call.args[index]));
+    const body: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
+    const p = positions(b.fresh, body);
+    const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
+    // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
     const operands = method.operands?.(p, args, p.length(text)) ?? args;
-    if (method.answer === "string") return [...p.instrs, realmCall(method.native, [ref, ...operands], r)];
+    if (method.answer === "string") return [...body, realmCall(method.native, [ref, ...operands], r)];
     const answer = b.fresh();
-    p.instrs.push(realmCall(method.native, [ref, ...operands], answer));
+    body.push(realmCall(method.native, [ref, ...operands], answer));
     const number = method.answer === "index" ? p.asNumber(answer) : answer;
-    return [...p.instrs, b.intrinsic(call.instr, "js.number.box", [number], r)];
+    return [...body, b.intrinsic(call.instr, "js.number.box", [number], r)];
   };
   const uncoercible = receiverKinds(b, call.receiver, call.detached).filter(isUncoercible);
   if (uncoercible.length === 0) return run(result);
@@ -106,10 +107,11 @@ export function stringMethod(
   ];
 }
 
-/** The converted argument `value` (absent: `undefined`) of `kind`, its conversion appended to `p`. */
+/** The converted argument `value` (absent: `undefined`) of `kind`: its conversion appended to `body`, `p`'s buffer. */
 function argument(
   b: ObjectStaticBuilders,
   p: Positions,
+  body: IrInstr[],
   instr: IrInstr,
   kind: Argument,
   value: IrValueId | undefined,
@@ -117,17 +119,17 @@ function argument(
   if (kind === "string") {
     const [text, ref] = [b.fresh(), b.fresh()];
     const conversion = value === undefined ? [b.text("undefined", text)] : b.stringOf(instr, value, text);
-    p.instrs.push(...conversion, carried(text, ref));
+    body.push(...conversion, carried(text, ref));
     return ref;
   }
   if (value === undefined) return p.constant(kind === "position" ? 0 : PAST_THE_END);
   const number = b.fresh();
-  p.instrs.push(...b.toNumber(instr, value, number));
+  body.push(...b.toNumber(instr, value, number));
   const at = p.integer(number);
   if (kind === "position") return at;
   if (kind === "last") return p.select(p.isNaN(number), p.constant(PAST_THE_END), at);
   // ToNumber of `undefined` runs no code, so the conversion precedes the test.
   const absent = b.holds(instr, value, ["undefined"]);
-  p.instrs.push(...absent.instrs);
+  body.push(...absent.instrs);
   return p.select(absent.cond, p.constant(PAST_THE_END), at);
 }

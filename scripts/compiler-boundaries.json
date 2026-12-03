@@ -17823,6 +17823,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/string-method-algorithms.ts",
       "state": "clean",
       "layer": "ir-program"

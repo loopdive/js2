@@ -64,7 +64,7 @@ export function unlessStringObject(
   key: string | undefined,
   then: Arm,
 ): Arm {
-  if (!program.objects.wrappers.has("String") || (key !== undefined && !isArrayIndexKey(key))) return then;
+  if (!program.objects.stringObjects || (key !== undefined && !isArrayIndexKey(key))) return then;
   // Only a non-empty string has index properties (String.prototype's is "").
   return (r) => {
     const indexed = b.fresh();

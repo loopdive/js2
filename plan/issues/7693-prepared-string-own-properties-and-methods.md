@@ -184,7 +184,16 @@ keys with the tests.
   (262 → 162 lines); `dynamic-prototype-methods.ts` has no per-method table any more. Prepared bytes of programs that
   call trim / indexOf / charCodeAt are unchanged (checked against `d93a7ae7`).
 - **Own keys.** `src/ir/program/string-own-properties.ts` answers `length`, a constant index key and a computed Number
-  key; `dynamic-member-access.ts` only calls it (698 → 697 lines).
+  key; `dynamic-member-access.ts` only calls it. The read of a key a primitive does not own (the realm object it
+  reads through, else Object.prototype's method or `undefined`) moved with `objectRead` into
+  `src/ir/program/dynamic-member-reads.ts`, so a constant key and a string's non-index Number key read through the
+  same arm (`dynamic-member-access.ts` 698 → 667 lines).
+- **A method name makes no String object.** Spelling a String method the realm runs holds String.prototype
+  (`ProgramObjects.wrappers`, as #7661 did for `trim`), but only `ProgramObjects.stringObjects` (String's wrappers
+  obtained the pre-#7661 ways: `new String`, `String.prototype`, `Object(v)`, a held `valueOf`) makes an object's
+  index key the String-object abort. Before this split, `o[0]` on any object aborted in a program that said `.slice`
+  (or, latent since #7661, `.trim` / `.indexOf` / `.charCodeAt`). No path makes a String object from a primitive
+  `this` (only `js.object.create-wrapper` does, at those sites), so a sloppy method on String.prototype needs no row.
 
 Adjustments to the plan:
 
@@ -194,7 +203,18 @@ Adjustments to the plan:
   clamps it, so no row needs the length for it, and the test needs no branch: ToNumber of `undefined` runs no code, so
   the conversion runs first and a `select` takes +∞ where the argument is `undefined`.
 - The one-unit substring shared by `charAt` and an own index key is the `unitEnd` position helper with the substring
-  callable, not a separate builder.
+  callable, not a separate builder. The IR's `string.char_at` is not used: the Prepared native string value plan joins
+  only `string.const`, `string.eq`, `string.len` and `string.concat`, and refuses every other `string.*` instruction
+  at preparation ("has no native string output resource join", `native-string-output-requirements.ts` `selectUse`).
+  Binding a char-at provider there is its own change.
+- Review fixes: `positions()` appends its arithmetic to the caller's buffer instead of owning the algorithm's; the
+  computed Number key is narrowed by `computedAccess`'s own `keyAs`; comparisons are typed `BOOLEAN`; rows name the
+  substring callable by its literal id.
+
+Changed expectations in existing tests: `tests/issue-7350-b3b0-wrapper-catalog.test.ts` (the native String members),
+`tests/issue-7354-str-strings.test.ts` (a script var's string length answers; the refused method is now
+`toUpperCase`), `tests/issue-7354-o4-member-read.test.ts` (a string's length answers),
+`tests/issue-7579-array-literals.test.ts` (a computed index of a string, in range and past its length, answers).
 
 Follow-ups (out of scope, still the run-time abort): a computed string key on a string receiver (`s["length"]`, a
 `for-in` key); `hasOwnProperty` / `in` / `delete` of a string's own keys and a String object's index keys (#7350 B3c);

@@ -13,6 +13,7 @@ export function buildStringIndexOfDefinition(
 ): { locals: LocalDef[]; body: Instr[] } {
   const { nativeStrTypeIdx: strTypeIdx, nativeStrDataTypeIdx: strDataTypeIdx } = layout;
   const strDataRef: ValType = { kind: "ref", typeIdx: strDataTypeIdx };
+  // The scratch locals follow the 3 parameters and 10 locals.
   const params = flatStringParams(strTypeIdx, flattenHandle, ["haystack", "needle"], 13, carrierStringType);
   const [haystack, needle] = params.sources;
   const LAST = 11;

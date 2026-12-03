@@ -179,6 +179,11 @@ export interface ProgramObjects {
   readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
+  /**
+   * (#7693) Whether the program can make a String object, whose index keys are virtual (#7350 B3c): it obtains String's
+   * wrappers, not only (#7661) String.prototype for the methods the realm runs, which make none.
+   */
+  readonly stringObjects: boolean;
   readonly staticValues: ReadonlySet<string>;
   /**
    * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
@@ -235,6 +240,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
+  stringObjects: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),

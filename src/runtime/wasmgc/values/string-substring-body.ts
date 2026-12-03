@@ -13,6 +13,7 @@ export function buildStringSubstringDefinition(
   carrierStringType?: number,
 ): { locals: LocalDef[]; body: Instr[] } {
   const strTypeIdx = layout.nativeStrTypeIdx;
+  // The scratch locals follow the 3 parameters and 2 locals.
   const params = flatStringParams(strTypeIdx, flattenHandle, ["source"], 5, carrierStringType);
   const s = params.sources[0]!;
   // params: s(0), start(1), end(2); locals: sOff(3), sLen(4)

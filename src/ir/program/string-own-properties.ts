@@ -2,14 +2,15 @@
 /**
  * (#7693) The reads of a string primitive's own properties (§10.4.3.5 StringGetOwnProperty) for the member access of
  * `dynamic-member-access.ts`: its `length`, and at each index below it the string of the one code unit there (the
- * substring `charAt` also answers). A key that names no own property reads on, as the string's other keys do.
+ * substring `charAt` also answers). A key that names no own property reads on (`absent`, the member access's own read
+ * of a primitive), as the string's other keys do.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { isArrayIndexKey } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
-import { PAST_THE_END, STRING_SUBSTRING, positions, stringLength, type Positions } from "./string-positions.js";
+import { PAST_THE_END, positions, stringLength, type Positions } from "./string-positions.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -42,44 +43,27 @@ export function stringConstantRead(
 }
 
 /**
- * The read of the computed `key` off the string `recv`: a Number that is an index of it reads its code unit; any other
- * Number reads its ToString, a canonical numeric key that names no built-in member, on `prototype` (the realm object
- * the string reads through, if any), and is otherwise absent. A key of another kind is `unsupported`.
+ * The read of `key`, a Number, off the string `recv`: where it is an index of it, its code unit; else its ToString, a
+ * canonical numeric key that names no built-in member, read on (`absent`).
  */
-export function stringComputedRead(
+export function stringNumberRead(
   b: MemberAccessBuilders,
   instr: IrInstr,
   recv: IrValueId,
   key: IrValueId,
-  prototype: string | undefined,
-  unsupported: Arm,
+  absent: (name: IrValueId, result: IrValueId) => IrInstr[],
   result: IrValueId,
 ): IrInstr[] {
-  const byNumber = (r: IrValueId): IrInstr[] => {
-    const [number, numeric] = [b.fresh(), b.fresh()];
-    b.kinds.learn(numeric, ["number"]);
-    const absent = (s: IrValueId): IrInstr[] => {
-      if (prototype === undefined) return [b.intrinsic(instr, "js.value.undefined", [], s)];
-      const [text, name, base] = [b.fresh(), b.fresh(), b.fresh()];
-      return [
-        ...b.stringOf(instr, numeric, text),
-        carried(text, name),
-        ...b.realmIntrinsic(prototype, base),
-        realmCall("js.object.get", [base, name, recv], s),
-      ];
-    };
-    const index = (p: Positions, length: IrValueId) => {
-      const at = p.integer(number);
-      return { at, isIndex: p.isIndex(number, at, length) };
-    };
-    return [
-      carried(key, numeric),
-      b.intrinsic(instr, "js.number.unbox", [numeric], number),
-      ...indexRead(b, instr, recv, index, absent, r),
-    ];
+  const number = b.fresh();
+  const index = (p: Positions, length: IrValueId) => {
+    const at = p.integer(number);
+    return { at, isIndex: p.isIndex(number, at, length) };
   };
-  const arm = (kind: string, r: IrValueId) => (kind === "number" ? byNumber(r) : unsupported(r));
-  return b.kindChain(instr, key, result, arm, b.kindsOf(key), b.carrier);
+  const canonical = (r: IrValueId): IrInstr[] => {
+    const [text, name] = [b.fresh(), b.fresh()];
+    return [...b.stringOf(instr, key, text), carried(text, name), ...absent(name, r)];
+  };
+  return [b.intrinsic(instr, "js.number.unbox", [key], number), ...indexRead(b, instr, recv, index, canonical, result)];
 }
 
 /** The code unit of the string `recv` at the position `index` makes, where that is an index of it; else `absent`. */
@@ -92,14 +76,11 @@ function indexRead(
   result: IrValueId,
 ): IrInstr[] {
   const [text, ref] = [b.fresh(), b.fresh()];
-  const p = positions(b.fresh);
+  const body: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [recv], text), carried(text, ref)];
+  const p = positions(b.fresh, body);
   const length = p.length(text);
   const { at, isIndex } = index(p, length);
   const end = p.unitEnd(at, length);
-  return [
-    b.intrinsic(instr, "js.value.as_string", [recv], text),
-    carried(text, ref),
-    ...p.instrs,
-    b.branch(isIndex, (r) => [realmCall(STRING_SUBSTRING, [ref, at, end], r)], absent, result, b.carrier),
-  ];
+  const unit = (r: IrValueId) => [realmCall("js.object.string-substring", [ref, at, end], r)];
+  return [...body, b.branch(isIndex, unit, absent, result, b.carrier)];
 }

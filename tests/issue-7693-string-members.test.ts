@@ -5,10 +5,11 @@
 // script var, a literal). Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts).
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const SLOW = 300_000;
-const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
+// node runs each program in a fresh realm: some write a built-in prototype.
+const agrees = (body: string) => agreesWithNode(body, true, runnerOptions(), freshRealmOut);
 /** `f(…)`'s answers, each followed by a bar. */
 const each = (f: string, ...calls: string[]) => calls.map((args) => `${f}(${args}) + "|"`).join(" + ");
 
@@ -95,6 +96,14 @@ var out = te(function () { sl.call(undefined, 1); }) + te(function () { ch.call(
   + te(function () { sg.call(undefined, 1, 2); }) + sl.call("abc", 1);`,
     ],
     [
+      "positions past the i32 range saturate to the same answers",
+      `function f(s) {
+  return s.substr(2147483647, 2147483647) + "|" + s.slice(-2147483649, -1) + "|" + s.slice(3e9) + "|"
+    + s.lastIndexOf("", 3e9) + "|" + s.charAt(-2147483649) + "|" + s.substring(-3e9, 3e9);
+}
+var out = f("abcdef");`,
+    ],
+    [
       "acorn's shapes",
       `function Parser(input) { this.input = input; this.pos = 0; this.start = 1; this.end = 4; }
 Parser.prototype.read = function () {
@@ -103,6 +112,42 @@ Parser.prototype.read = function () {
     + this.input.charAt(this.end) + word.length;
 };
 var out = new Parser("{abc\\nde").read();`,
+    ],
+  ])("%s", (_label, body) => agrees(body), SLOW);
+});
+
+describe("#7693 — a String method's name makes no String object", () => {
+  // Spelling a method the realm runs holds String.prototype; an object's index keys stay the object's own.
+  it.each([
+    [
+      "constant and computed index reads of an object and an array beside .slice() and .indexOf()",
+      `function id(x) { return x; }
+var o = id({ 0: "a", 1: "b", slice: function () { return "S"; } }); var a = id(["p", "q"]); var k = id(1);
+var out = o[0] + o[k] + o.slice() + a[0] + a[k] + "abc".indexOf("c");`,
+    ],
+    [
+      "constant and computed index writes of an object beside .lastIndexOf()",
+      `function id(x) { return x; }
+var o = id({ 0: "a", 1: "b" }); var k = id(1);
+o[0] = "w"; o[k] = "v";
+var out = o[0] + o[1] + "abca".lastIndexOf("a");`,
+    ],
+  ])("%s", (_label, body) => agrees(body), SLOW);
+});
+
+describe("#7693 — a string's Number key that is no index reads through the prototype chain", () => {
+  it.each([
+    [
+      "String.prototype not held: the root",
+      `Object.prototype[-1] = "R"; Object.prototype[1.5] = "H";
+function at(s, i) { return s[i]; }
+var out = String(at("abc", -1)) + at("abc", 1.5) + at("abc", 1) + at("abc", 7);`,
+    ],
+    [
+      "String.prototype held: through it to the root",
+      `Object.prototype[-1] = "R"; String.prototype[1.5] = "H";
+function at(s, i) { return s[i]; }
+var out = String(at("abc", -1)) + at("abc", 1.5) + at("abc", 1) + at("abc", 7) + "abc".slice(1);`,
     ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
