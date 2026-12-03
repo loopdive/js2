@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+
+/** Globals that are values (not just types) in every JS host we target. */
+export const GLOBAL_VALUE_NAMES: ReadonlySet<string> = new Set([
+  "globalThis",
+  "undefined",
+  "NaN",
+  "Infinity",
+  "Object",
+  "Function",
+  "Boolean",
+  "Symbol",
+  "Error",
+  "EvalError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "TypeError",
+  "URIError",
+  "AggregateError",
+  "Number",
+  "BigInt",
+  "Math",
+  "Date",
+  "String",
+  "RegExp",
+  "Array",
+  "Int8Array",
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "Int16Array",
+  "Uint16Array",
+  "Int32Array",
+  "Uint32Array",
+  "Float32Array",
+  "Float64Array",
+  "BigInt64Array",
+  "BigUint64Array",
+  "Map",
+  "Set",
+  "WeakMap",
+  "WeakSet",
+  "WeakRef",
+  "FinalizationRegistry",
+  "ArrayBuffer",
+  "SharedArrayBuffer",
+  "DataView",
+  "Atomics",
+  "JSON",
+  "Promise",
+  "Reflect",
+  "Proxy",
+  "Intl",
+  "eval",
+  "isFinite",
+  "isNaN",
+  "parseFloat",
+  "parseInt",
+  "decodeURI",
+  "decodeURIComponent",
+  "encodeURI",
+  "encodeURIComponent",
+  "escape",
+  "unescape",
+  "console",
+  "process",
+  "globalThis",
+  "queueMicrotask",
+  "structuredClone",
+  "setTimeout",
+  "clearTimeout",
+  "setInterval",
+  "clearInterval",
+]);
+
+/**
+ * Global names the hosts define beyond {@link GLOBAL_VALUE_NAMES} (the
+ * compiler's curated table): newer ES globals and test262's host names.
+ */
+export const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  "$262",
+  "print",
+  "self",
+  "window",
+  "global",
+  "Iterator",
+  "Float16Array",
+  "Temporal",
+]);
+
+/** Standard constructors whose names reserve global properties even when the small standalone realm does not hold their values. */
+export const UNHELD_DISPOSAL_GLOBALS = ["AsyncDisposableStack", "DisposableStack", "SuppressedError"] as const;
+
+/** These names are supplied by environments outside the fresh standalone realm. A Script can declare its own. */
+export const EMBEDDING_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  "console",
+  "process",
+  "queueMicrotask",
+  "structuredClone",
+  "setTimeout",
+  "clearTimeout",
+  "setInterval",
+  "clearInterval",
+  "$262",
+  "print",
+  "self",
+  "window",
+  "global",
+]);
+
+/** A missing host name has unknown presence on a partial global. It cannot certify shadowing for an inherited property. */
+export const OPTIONAL_STANDALONE_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  ...EMBEDDING_GLOBAL_NAMES,
+  "Temporal",
+  "Intl",
+  "escape",
+  "unescape",
+  "SharedArrayBuffer",
+  "Atomics",
+]);

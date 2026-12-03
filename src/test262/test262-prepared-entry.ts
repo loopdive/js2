@@ -4,6 +4,7 @@ import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
 import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
+import { retainScriptDeclarationSource } from "../shared/script-declaration-source.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import {
   preparedFrontendRejectionObservation,
@@ -588,6 +589,10 @@ function presentAnalyzed(
     added.length === 0 ? [] : pairLiteralDynamicCodeSources(analyzed.entryFile, analyzed.sourceFiles, added);
   // (#7487) The one place a dynamic-code source's diagnostics enter the result.
   const ast = withoutSloppyDuplicateParameters(analyzed, literalDynamicCodeSources);
+  const plainScript =
+    options.scriptGoal === true || (options.scriptGoal === undefined && options.inferModuleStrictArguments === false);
+  if (singleSource && plainScript && profile.target === "standalone" && !ts.isExternalModule(ast.entryFile))
+    retainScriptDeclarationSource(ast.entryFile, exactFiles[entryFile]!);
   // (#7363) A dynamic-code source's supplied text is its own; the entry's is the unelided one.
   const supplied = new Map(
     [...Object.entries(graph), ...Object.entries(exactFiles)].map(([file, text]) => [

@@ -15,6 +15,13 @@ import {
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD } from "./builtin-function-layouts.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
+  readonly globalForIn?: {
+    readonly receiver: number;
+    readonly stringType: number;
+    readonly declared: readonly Instr[][];
+    readonly hidden: readonly Instr[][];
+    readonly uncertain: readonly Instr[][];
+  };
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
   readonly isExtensible: FuncHandle;
@@ -147,7 +154,42 @@ export function buildBuiltinFunctionGet(d: BuiltinFunctionPrototypeOperands): Bu
   };
 }
 export function buildBuiltinFunctionHas(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
-  return { locals: [], body: [get(0), get(1), call(d.lookup), { op: "drop" }] };
+  const global = d.globalForIn;
+  const ordinary: Instr[] = [get(0), get(1), call(d.lookup), { op: "drop" }];
+  if (!global) return { locals: [], body: ordinary };
+  const matchKey = (name: Instr[]): Instr[] => [get(1), ...structuredClone(name), call(d.sameValue)];
+  const sealed: Instr[] = [
+    // The for-in enumerator issues only string keys. Unknown symbol or optional embedding presence stays opaque.
+    get(1),
+    { op: "any.convert_extern" },
+    { op: "ref.test", typeIdx: global.stringType },
+    { op: "i32.eqz" },
+    { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+    ...global.declared.flatMap((name): Instr[] => [
+      ...matchKey(name),
+      { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
+    ]),
+    ...[...global.hidden, ...global.uncertain].flatMap((name): Instr[] => [
+      ...matchKey(name),
+      { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+    ]),
+    // Inherited additions can disappear in the loop body. The kernel rechecks the live prototype without invoking a getter.
+    { op: "global.get", index: d.objectPrototype },
+    get(1),
+    call(d.lookup),
+    { op: "drop" },
+    { op: "return" },
+  ];
+  return {
+    locals: [],
+    body: [
+      get(0),
+      { op: "global.get", index: global.receiver },
+      call(d.sameValue),
+      { op: "if", blockType: empty, then: sealed },
+      ...ordinary,
+    ],
+  };
 }
 
 /** Prove a miss over ordinary objects, ending at explicit null or the catalogued Object.prototype.

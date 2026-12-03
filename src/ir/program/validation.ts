@@ -401,6 +401,14 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
+    const declared = plan.scriptDeclarationKeys;
+    if (
+      declared !== undefined &&
+      (!Array.isArray(declared) ||
+        new Set(declared).size !== declared.length ||
+        declared.some((name) => typeof name !== "string" || !name))
+    )
+      invalid("invalid Script declaration keys");
     const original = program.inventory.terminalUnits.filter(
       (unit) => unit.sourceId === source.id && unit.kind === "module-init",
     );
@@ -694,17 +702,11 @@ function sourceMapStartupOccurrences(
   sourceMapArray(input.startup);
   const candidates: IrModuleInitPlan[] = [];
   for (const plan of input.startup) {
-    sourceMapFields(plan, [
-      "sourceId",
-      "unitId",
-      "executable",
-      "bindings",
-      "liveSeeds",
-      "evaluations",
-      "exports",
-      "invocation",
-      "gaps",
-    ]);
+    sourceMapFields(
+      plan,
+      ["sourceId", "unitId", "executable", "bindings", "liveSeeds", "evaluations", "exports", "invocation", "gaps"],
+      ["scriptDeclarationKeys"],
+    );
     if (plan.sourceId === point.sourceId || plan.unitId === point.donorUnitId) candidates.push(plan);
   }
   if (candidates.length !== 1) sourceMapInvalid("startup point lacks its unique source/unit plan");

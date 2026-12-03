@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { GLOBAL_OBJECT_ID } from "../../../ir/program/builtin-prototype-keys.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type {
@@ -498,7 +499,20 @@ function operands(
     ...nativeStringLiteralInstrs(tx, input.strings, text),
     ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
   ];
+  const shape = pack.requests.requirements.globalForIn;
+  const object = pack.objects.find((row) => row.id === GLOBAL_OBJECT_ID);
+  if (shape && !object) fail("Script-global enumeration requires its singleton");
   return {
+    ...(shape &&
+      object && {
+        globalForIn: {
+          receiver: tx.physicalIndex(object.global),
+          stringType: input.strings.layout.anyStrTypeIdx,
+          declared: shape.declared.map((k) => literal(k)),
+          hidden: shape.hidden.map((k) => literal(k)),
+          uncertain: shape.uncertain.map((k) => literal(k)),
+        },
+      }),
     rootTypeIdx: owner.dependencies.closures.root.typeIndex,
     realmTypeIdx: pack.realmType.typeIndex,
     objectTypeIdx: lookup.layouts.object.typeIndex,

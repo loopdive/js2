@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { scriptDeclarationSource } from "../shared/script-declaration-source.js";
 import { ts } from "../ts-api.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "./abi-bindings.js";
 import { irUnitCallableBindingId } from "./callable-bindings.js";
@@ -120,6 +121,46 @@ function bindingNames(name: ts.BindingName): string[] {
     names.push(...bindingNames(element.name));
   }
   return names;
+}
+
+/** Determine all initial enumerable declaration keys of a single ordinary Script global in insertion order. */
+function declarationKeysOf(source: ts.SourceFile): readonly string[] | undefined {
+  if (ts.isExternalModule(source) || !source.text.includes("for")) return;
+  const walkContainsForIn = (n: ts.Node): boolean =>
+    ts.isForInStatement(n) || ts.forEachChild(n, walkContainsForIn) === true;
+  if (!walkContainsForIn(source)) return;
+  // F0 may erase an unused var's value. Its enumerable Script property still exists.
+  const text = scriptDeclarationSource(source);
+  if (text === undefined) return;
+  if (text !== source.text) {
+    source = ts.createSourceFile(
+      source.fileName,
+      text,
+      source.languageVersion,
+      true,
+      source.languageVariant === ts.LanguageVariant.JSX ? ts.ScriptKind.JSX : ts.ScriptKind.JS,
+    );
+    if ((source as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics?.length) return;
+  }
+  const functions: string[] = [],
+    variables = new Set<string>();
+  let complete = true;
+  const visit = (node: ts.Node): void => {
+    if (ts.isFunctionDeclaration(node) && node.name) {
+      if (node.parent === source) functions.push(node.name.text);
+      else complete = false;
+    }
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    if (ts.isVariableDeclarationList(node) && declarationKind(node) === "var")
+      for (const declaration of node.declarations)
+        for (const name of bindingNames(declaration.name)) variables.add(name);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  if (!complete) return;
+  // GlobalDeclarationInstantiation selects the last function for each name, then installs vars in source order.
+  const finalFunctions = [...new Set(functions.reverse())].reverse();
+  return Object.freeze([...new Set([...finalFunctions, ...variables])]);
 }
 
 function declarationKind(list: ts.VariableDeclarationList): IrModuleBindingDeclarationKind {
@@ -503,9 +544,11 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       }),
     );
   }
+  const declared = input.target === "standalone" ? declarationKeysOf(sourceFile) : undefined;
   const plan = frozen({
     sourceId,
     unitId,
+    ...(declared && { scriptDeclarationKeys: declared }),
     executable,
     bindings: Object.freeze(bindings),
     liveSeeds: Object.freeze(liveSeeds),
@@ -573,6 +616,15 @@ function nestedVarBindings(
 
 /** Fail closed on malformed or non-canonical plan data before any body uses it. */
 export function verifyIrModuleInitPlan(plan: IrModuleInitPlan, sourceFile: ts.SourceFile): void {
+  if (plan.scriptDeclarationKeys) {
+    const expected = declarationKeysOf(sourceFile);
+    if (
+      !expected ||
+      expected.length !== plan.scriptDeclarationKeys.length ||
+      expected.some((name, i) => name !== plan.scriptDeclarationKeys![i])
+    )
+      throw new IrModuleInitPlanInvariantError("source-record-mismatch", "Script declaration keys differ from source");
+  }
   const bindingIds = new Set<IrBindingId>();
   for (const binding of plan.bindings) {
     if (binding.start < 0 || binding.end < binding.start || binding.end > sourceFile.end) {

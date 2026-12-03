@@ -1,4 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  EMBEDDING_GLOBAL_NAMES,
+  GLOBAL_VALUE_NAMES,
+  HOST_GLOBAL_NAMES,
+  OPTIONAL_STANDALONE_GLOBAL_NAMES,
+  UNHELD_DISPOSAL_GLOBALS,
+} from "../../shared/contracts/global-value-names.js";
+import { REALM_GLOBAL_NAMES } from "./builtin-prototype-keys.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   DATE_ID,
@@ -45,7 +53,14 @@ import {
   type NativeSourceClosureRequirements,
 } from "./native-source-closure-requirements.js";
 
+export interface SealedScriptGlobalEnumeration {
+  readonly declared: readonly string[];
+  readonly hidden: readonly string[];
+  readonly uncertain: readonly string[];
+}
+
 export interface NativeRealmDescription {
+  readonly globalForIn?: SealedScriptGlobalEnumeration;
   readonly key: string;
   readonly catalog: typeof NATIVE_REALM_CATALOG;
   readonly sourceUnits: readonly IrUnitId[];
@@ -399,6 +414,30 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
+const reservedGlobals = new Set([
+  ...GLOBAL_VALUE_NAMES,
+  ...HOST_GLOBAL_NAMES,
+  ...REALM_GLOBAL_NAMES,
+  ...UNHELD_DISPOSAL_GLOBALS,
+]);
+
+/** The sealed global has no physical own keys. Only an embedding may contribute the optional names. */
+export function sealedGlobalKeys(declared: readonly string[]): SealedScriptGlobalEnumeration | undefined {
+  if (
+    !Array.isArray(declared) ||
+    new Set(declared).size !== declared.length ||
+    declared.some(
+      (name) => typeof name !== "string" || !name || (reservedGlobals.has(name) && !EMBEDDING_GLOBAL_NAMES.has(name)),
+    )
+  )
+    return;
+  const missing = [...reservedGlobals].filter((name) => !declared.includes(name)).sort();
+  return {
+    declared,
+    hidden: missing.filter((name) => !OPTIONAL_STANDALONE_GLOBAL_NAMES.has(name)),
+    uncertain: missing.filter((name) => OPTIONAL_STANDALONE_GLOBAL_NAMES.has(name)),
+  };
+}
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
@@ -418,11 +457,26 @@ function calculate(
   const numbers = numberUses(access);
   const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
   if (!selectedSource && !access.uses.length && !numbers.length) return undefined;
+  const declared =
+    program.startup.length === 1 && program.startup[0]?.invocation.kind !== "called"
+      ? program.startup[0]?.scriptDeclarationKeys
+      : undefined;
+  const row = NATIVE_REALM_CATALOG.intrinsics.find(({ id }) => id === GLOBAL_OBJECT_ID);
+  const proofPossible =
+    declared &&
+    projection.target === "standalone" &&
+    !projection.prepared.manifest.hostCapabilities.length &&
+    held.has(GLOBAL_OBJECT_ID) &&
+    row?.identityOnly &&
+    !row.properties.length &&
+    access.uses.some(({ feature }) => feature === "js.object.for-in-keys");
+  const globalForIn = proofPossible ? sealedGlobalKeys(declared) : undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
   return {
     key: "native-realm:" + JSON.stringify(anchor.id),
     catalog: NATIVE_REALM_CATALOG,
+    ...(globalForIn && { globalForIn }),
     sourceUnits: source?.units.map((row) => row.unitId) ?? [],
     sourceSignatureIds: source?.signatures.map((row) => row.id) ?? [],
     sourceAllocationOccurrences: source?.allocations.map((row) => row.occurrence) ?? [],

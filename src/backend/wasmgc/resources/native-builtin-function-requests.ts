@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { sealedGlobalKeys, type SealedScriptGlobalEnumeration } from "../../../ir/program/native-realm-requirements.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import type { NativeClosureDeclarationRequirements } from "./native-closures.js";
@@ -83,6 +84,7 @@ export interface NativeBuiltinFunctionRequirement {
   readonly fixed?: true;
 }
 export interface NativeBuiltinFunctionRequirements {
+  readonly globalForIn?: SealedScriptGlobalEnumeration;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -171,8 +173,10 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   dataTree(input);
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
-  if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root"].includes(key)))
+  if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "globalForIn"].includes(key)))
     fail("unknown requirement field");
+  if (input.globalForIn && preparedIrDataMismatch(sealedGlobalKeys(input.globalForIn.declared), input.globalForIn))
+    fail("invalid sealed Script-global enumeration");
   const ids = new Set<string>(),
     aliases = new Set<string>(),
     behaviors = new Set<string>();
