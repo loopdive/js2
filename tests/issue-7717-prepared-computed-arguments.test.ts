@@ -5,7 +5,6 @@
 // (dispatched, as a method, through `call`/`apply`, or as a typed closure call). A Number key reads a supplied formal,
 // an extra or a missing position; any other key, an inherited missing position, and every use the entry frame does not
 // serve end at the run-time abort with the reason they had before.
-import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ownArgumentsObjectUse } from "../src/ir/analysis/ast-scope.js";
 import { ts } from "../src/ts-api.js";
@@ -48,12 +47,14 @@ describe("#7717 — run-time arguments keys", () => {
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
 
   it(
-    "test262 language/types/list/S8.8_A2_T3.js",
-    async () => {
-      const source = readFileSync("test262/test/language/types/list/S8.8_A2_T3.js", "utf8");
-      const body = source.replace(/throw new Test262Error\(/g, "throw new Error(");
-      await agreesWithNode(`${body}\nvar out = __mFunc("A", "B", "C", "D", "E", "F");`, true, runnerOptions());
-    },
+    "test262 language/types/list/S8.8_A2_T3.js (its function, inlined)",
+    () =>
+      agreesWithNode(
+        'function __mFunc(){var __accum=""; for (var i = 0; i < arguments.length; ++i){__accum += arguments[i]};return __accum;};' +
+          '\nvar out = __mFunc("A", "B", "C", "D", "E", "F");',
+        true,
+        runnerOptions(),
+      ),
     SLOW,
   );
 
