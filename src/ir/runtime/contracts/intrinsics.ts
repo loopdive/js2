@@ -74,7 +74,6 @@ export const DYNAMIC_VALUE_RUNTIME_FEATURES = Object.freeze([
   "js.value.undefined",
   "js.value.unsupported",
   "js.value.unsupported_at",
-  "js.value.is_bigint",
 ] as const);
 
 export const INTRINSIC_RUNTIME_FEATURES = Object.freeze([

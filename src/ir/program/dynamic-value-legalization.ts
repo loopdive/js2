@@ -151,6 +151,7 @@ export function legalizeDynamicValues(
     kindsOf: kinds.kindsOf,
     errors,
     wrappers: program.objects.wrappers,
+    bigintPrototype: program.objects.bigintPrototype,
     stringOf,
     toNumber,
     root: holdsFamily(program, "object"),

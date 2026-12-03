@@ -54,7 +54,17 @@ var out = [s("255") === s("0xff"), s("255") !== s("255"), s("255") === "255", s(
 function s(v) { return BigInt(v); }
 var out = [nameOf(function () { return s("12abc"); }), nameOf(function () { return s(1.5); }),
   nameOf(function () { return s(undefined); }), nameOf(function () { return new BigInt(1); }),
-  nameOf(function () { return s("1").toString(1); }), String(s(5)), String(s(true)), String(s(-7))].join(",");`);
+  nameOf(function () { return s("1").toString(1); }), String(s(5)), String(s(true)), String(s(-7)),
+  String(s(-9223372036854775808))].join(",");`);
+  }, 120_000);
+
+  it("serves BigInt through a value, and BigInt.prototype's tag", async () => {
+    await agreesWithNode(`function id(x) { return x; }
+function nameOf(f) { try { f(); return "none"; } catch (e) { return e.name; } }
+var f = id(BigInt);
+var out = [String(f(id("9"))), nameOf(function () { return new f(1); }),
+  Object.prototype.toString.call(BigInt.prototype), Object.prototype.toString.call(id(BigInt.prototype)),
+  typeof BigInt.prototype.toString].join(",");`);
   }, 120_000);
 
   it.each([

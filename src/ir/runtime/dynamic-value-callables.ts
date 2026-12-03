@@ -19,7 +19,6 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
  */
 const SYMBOLS: Readonly<Record<DynamicValueRuntimeFeature, string>> = Object.freeze({
   "js.value.as_string": "__js_as_string",
-  "js.value.is_bigint": "__js_is_bigint",
   "js.value.is_boolean": "__typeof_boolean",
   "js.value.is_function": "__typeof_function",
   "js.value.is_number": "__typeof_number",

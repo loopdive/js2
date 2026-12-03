@@ -9,8 +9,8 @@
  * (#7561) Where the program can obtain a wrapper prototype (`ProgramObjects.wrappers`) it can change it, so a
  * primitive of that kind reads through the realm's prototype (§7.3.2 GetV: [[Get]] with the primitive as receiver),
  * and a write meeting a key on it is the run-time abort (§10.1.9.2 step 2.b, a setter's call, is #7350 B3b-2). A
- * String object's index keys are virtual and the realm lacks them (#7350 B3c): where one may exist, an array-index key
- * on an object is the run-time abort.
+ * String object's index keys are virtual and the realm lacks them (#7350 B3c). An index access on a nonempty
+ * String wrapper is the run-time abort.
  */
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -19,6 +19,8 @@ import {
   BUILTIN_REACHABLE_KEYS,
   FAMILY_PROTOTYPE_OF_PRIMITIVE,
   functionPrototypeHolds,
+  primitivePrototypeMethod,
+  primitivePrototypeName,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   isArrayIndexKey,
@@ -27,6 +29,7 @@ import {
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   provesConstructorOwnMiss,
+  realmStringKeys,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
@@ -49,7 +52,8 @@ import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 
 /** The legalization builders a member access is written with. */
-export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall"> {
+export interface MemberAccessBuilders
+  extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall" | "framed"> {
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -67,6 +71,8 @@ export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuil
   readonly errors: boolean;
   /** (#7561) The wrapper kinds whose prototype the program can obtain (`ProgramObjects.wrappers`). */
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
+  /** (#7732) The program can obtain %BigInt.prototype% (`ProgramObjects.bigintPrototype`). */
+  readonly bigintPrototype: boolean;
   /** (#7579) The program's ToString and ToNumber, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
   readonly toNumber: Conversion;
@@ -194,13 +200,12 @@ function constantKey(
 
 /**
  * (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it, or (#7732) the
- * prototype that comes with the kind's family.
+ * family prototype of a BigInt, where the program reads `BigInt.prototype`.
  */
 function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  return wrapper !== undefined && b.wrappers.has(wrapper)
-    ? `%${wrapper}.prototype%`
-    : FAMILY_PROTOTYPE_OF_PRIMITIVE[kind];
+  if (wrapper !== undefined) return b.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
+  return kind === "bigint" && b.bigintPrototype ? FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint : undefined;
 }
 
 /**
@@ -210,12 +215,29 @@ function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | und
 const primitiveBase = (b: MemberAccessBuilders, kind: CarrierKind): string | undefined =>
   heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
-/** (#7561) An array-index key on an object that may be a String object, whose index properties the realm lacks. */
-const stringObjectIndex = (b: MemberAccessBuilders, name: string): boolean =>
-  b.wrappers.has("String") && isArrayIndexKey(name);
-/** The (#7486) reason of that access's run-time abort. */
-const stringObjectIndexReason = (operation: string) =>
-  `${operation} of an object that may be a String object: needs its index properties`;
+/** Ordinary lookup is valid when the receiver has no virtual String-wrapper indices. */
+function guardStringObjectIndices(
+  b: MemberAccessBuilders,
+  { instr, recv }: MemberSite,
+  { operation, resultType }: Pick<Access, "operation" | "resultType">,
+  name: string | undefined,
+  result: IrValueId,
+  abort: Abort,
+  ordinary: (result: IrValueId) => IrInstr[],
+): IrInstr[] {
+  if (!b.wrappers.has("String") || (name !== undefined && !isArrayIndexKey(name))) return ordinary(result);
+  const indexed = b.fresh();
+  return [
+    ...stringObjectHasIndices(b, instr, recv, indexed),
+    b.branch(
+      indexed,
+      (r) => abort(`${operation} of an object that may be a String object: needs its index properties`, r),
+      ordinary,
+      result,
+      resultType,
+    ),
+  ];
+}
 
 /**
  * The access a receiver of one of `kinds` cannot have, and what the realm lacks for it: "member read 'toFixed' of a
@@ -310,19 +332,28 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
   // object's own or source-built chain, which [[Get]] answers exactly; a miss means the answer is Object.prototype's,
   // which the realm lacks ((#7354 P1) but for the methods it holds, which [[Get]] finds there, and (#7574) the keys the
   // root holds where the program can obtain it, which the pin rule holds for every constant key that names one).
-  const objectRead = (base: IrValueId, kind: CarrierKind, r: IrValueId, abort: Abort): IrInstr[] => {
+  // (#7732) `prototype`: the held prototype a primitive reads through, which may own the key the realm lacks itself.
+  const objectRead = (base: IrValueId, kind: CarrierKind, r: IrValueId, abort: Abort, prototype?: string) => {
     const get = (s: IrValueId) => [realmCall("js.object.get", [base, instr.key, instr.recv], s)];
     if (!BUILTIN_REACHABLE_KEYS.object.has(name) || (b.root && OBJECT_FAMILY_ROOT_KEYS.has(name))) return get(r);
     const found = b.fresh();
+    const owner =
+      prototype !== undefined && realmStringKeys(prototype).has(name) ? prototype.slice(1, -1) : "Object.prototype";
     const absent = (s: IrValueId) =>
-      abort(`member read '${name}' of ${article(kind)} without it: Object.prototype's own, which the realm lacks`, s);
+      abort(`member read '${name}' of ${article(kind)} without it: ${owner}'s own, which the realm lacks`, s);
     return [realmCall("js.object.has", [base, instr.key], found), b.branch(found, get, absent, r, b.carrier)];
   };
-  /** A primitive's read of a key its wrapper lacks: Object.prototype's method, or else absent. */
-  const inherited = (r: IrValueId): IrInstr[] =>
-    method !== undefined
+  /**
+   * A primitive's read of a key its unobtainable prototype lacks: Object.prototype's method, or else absent; (#7732) a
+   * method of BigInt.prototype the realm holds is that method, which no program can change without the prototype.
+   */
+  const inherited = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    const own = primitivePrototypeMethod(kind, name);
+    if (own !== undefined) return b.realmIntrinsic(own, r);
+    return method !== undefined
       ? b.realmIntrinsic(objectPrototypeMethodId(method), r)
       : [b.intrinsic(instr, "js.value.undefined", [], r)];
+  };
   const access: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
@@ -339,17 +370,19 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
       return (
         stringOwnKey(kind, name) ??
-        (reachable.has(name) && heldPrototype(b, kind) === undefined
-          ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
+        (reachable.has(name) &&
+        heldPrototype(b, kind) === undefined &&
+        primitivePrototypeMethod(kind, name) === undefined
+          ? `${primitivePrototypeName(kind)}'s properties`
           : undefined)
       );
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
     object: (r, abort) =>
-      stringObjectIndex(b, name)
-        ? abort(stringObjectIndexReason(access.operation), r)
-        : objectRead(instr.recv, "object", r, abort),
+      guardStringObjectIndices(b, memberSite(instr), access, name, r, abort, (s) =>
+        objectRead(instr.recv, "object", s, abort),
+      ),
     function: (r, _throwTypeError, abort) =>
       accessFunctionArguments(
         b,
@@ -371,11 +404,12 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         ];
       }
       const prototype = primitiveBase(b, kind);
-      if (prototype === undefined) return inherited(r);
+      if (prototype === undefined || (heldPrototype(b, kind) === undefined && primitivePrototypeMethod(kind, name)))
+        return inherited(kind, r);
       const base = b.fresh();
       return [
         ...b.realmIntrinsic(prototype, base),
-        ...objectRead(base, kind, r, (reason, s) => b.abort(instr, reason, s)),
+        ...objectRead(base, kind, r, (reason, s) => b.abort(instr, reason, s), prototype),
       ];
     },
   };
@@ -447,9 +481,7 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot set properties of ${kind} (setting '${name}')`, r),
     unread,
     object: (r, abort, throwTypeError) =>
-      stringObjectIndex(b, name)
-        ? abort(stringObjectIndexReason(access.operation), r)
-        : put("object", r, throwTypeError),
+      guardStringObjectIndices(b, memberSite(instr), access, name, r, abort, (s) => put("object", s, throwTypeError)),
     function: (r, throwTypeError, abort) =>
       accessFunctionArguments(b, instr.recv, name, r, (s) => put("function", s, throwTypeError), abort),
     primitive: (kind, r, throwTypeError) => {
@@ -497,9 +529,7 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     nullish: (_kind, r, throwTypeError) => throwTypeError("Cannot convert undefined or null to object", r),
     unread: (r) => booleanConst(false, r),
     object: (r, abort, throwTypeError) =>
-      stringObjectIndex(b, name)
-        ? abort(stringObjectIndexReason(access.operation), r)
-        : remove("object", r, throwTypeError),
+      guardStringObjectIndices(b, site, access, name, r, abort, (s) => remove("object", s, throwTypeError)),
     function: (r, throwTypeError) => remove("function", r, throwTypeError),
     primitive: (_kind, r) => [booleanConst(true, r)],
   };
@@ -650,14 +680,11 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         if (arm === "object" || arm === "function")
           return b.abort(instr, `${operation} of ${receiver} by ${article(kind)}: its message names the key`, s);
         const [narrowed, key] = keyAs(kind);
-        const [text, open, named, close, message] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+        const [text, message] = [b.fresh(), b.fresh()];
         return [
           narrowed,
           ...b.stringOf(instr, key, text),
-          b.text(`Cannot ${verb} properties of ${receiver} (${naming} '`, open),
-          b.concat(open, text, named),
-          b.text("')", close),
-          b.concat(named, close, message),
+          ...b.framed(`Cannot ${verb} properties of ${receiver} (${naming} '`, text, "')", message),
           ...typeErrorOf(b, message),
           unread(s),
         ];
@@ -665,15 +692,10 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
     unread,
-    object: (r, abort, throwTypeError) => {
-      const ordinary = (s: IrValueId) => keyed("object", s, throwTypeError, abort);
-      if (!b.wrappers.has("String")) return ordinary(r);
-      const indexed = b.fresh();
-      return [
-        ...stringObjectHasIndices(b, instr, recv, indexed),
-        b.branch(indexed, (s) => abort(stringObjectIndexReason(operation), s), ordinary, r, resultType),
-      ];
-    },
+    object: (r, abort, throwTypeError) =>
+      guardStringObjectIndices(b, site, { operation, resultType }, undefined, r, abort, (s) =>
+        keyed("object", s, throwTypeError, abort),
+      ),
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
     primitive: (kind, r, _throw) =>
       deleting

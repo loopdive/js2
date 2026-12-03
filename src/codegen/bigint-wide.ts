@@ -57,10 +57,11 @@ import {
   WIDE_FIELD_VALUE,
 } from "../runtime/wasmgc/values/bigint-carrier-layouts.js";
 import {
+  type BigIntCarrierTypes,
   buildBigIntCarrierCompareDefinition,
   buildBigIntCarrierEqualityDefinition,
 } from "../runtime/wasmgc/values/bigint-carrier-body.js";
-import { buildWideBigIntToStringRadixBody } from "../runtime/wasmgc/values/bigint-to-string-bodies.js";
+import { buildWideBigIntToStringRadixDefinition } from "../runtime/wasmgc/values/bigint-to-string-bodies.js";
 import { ts } from "../ts-api.js";
 import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
@@ -69,6 +70,7 @@ import { compileExpression } from "./shared.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { emitNativeBigIntFormat } from "./bigint-format-native.js";
 import { ensureNativeStringHelpers } from "./native-strings.js";
+import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { addFuncType } from "./registry/types.js";
 import { addUnionImports } from "./registry/imports.js";
 
@@ -92,7 +94,7 @@ export function registerWideBigIntTypes(ctx: CodegenContext, bigIntStructIdx: nu
   ctx.nativeBigIntWideTypeIdx = wideIdx;
 }
 
-function wideTypes(ctx: CodegenContext): { wide: number; limbs: number; narrow: number } | undefined {
+export function wideTypes(ctx: CodegenContext): BigIntCarrierTypes | undefined {
   const wide = ctx.nativeBigIntWideTypeIdx;
   const limbs = ctx.nativeBigIntLimbsTypeIdx;
   if (wide === undefined || limbs === undefined || ctx.nativeBigIntTypeIdx < 0) return undefined;
@@ -553,12 +555,7 @@ function ensureWideFormatter(ctx: CodegenContext): number | undefined {
   const types = wideTypes(ctx);
   if (types === undefined || !ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
   ensureNativeStringHelpers(ctx);
-  const { locals, body } = buildWideBigIntToStringRadixBody({
-    wide: types.wide,
-    limbs: types.limbs,
-    nativeStr: ctx.nativeStrTypeIdx,
-    data: ctx.nativeStrDataTypeIdx,
-  });
+  const { locals, body } = buildWideBigIntToStringRadixDefinition(nativeStringLayoutOf(ctx), types);
   return pushHelper(
     ctx,
     "bigint_wide_toString_radix",

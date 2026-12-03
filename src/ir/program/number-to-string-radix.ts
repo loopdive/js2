@@ -28,7 +28,7 @@ export type RadixArgument = number | { readonly value: IrValueId };
 
 const MAX_SAFE_INTEGER = 2 ** 53 - 1;
 const RANGE_MESSAGE = "toString() radix argument must be between 2 and 36";
-const NON_CONSTANT = "Number.prototype.toString with a run-time radix that is no integer from 2 to 36";
+const nonConstant = (method: string) => `${method} with a run-time radix that is no integer from 2 to 36`;
 const BEYOND_SAFE = "Number.prototype.toString(radix) of an integer beyond 2^53 - 1 (#7653)";
 const UNPRINTABLE = "Number.prototype.toString(radix) of a fraction the native formatter cannot print exactly (#7653)";
 
@@ -64,6 +64,36 @@ function exactFractionFloor(radix: number): number | undefined {
   return (radix & (radix - 1)) === 0 ? 2 ** (52 - 100 * (31 - Math.clz32(radix))) : undefined;
 }
 
+/** A radix the formatter takes: a constant, or an f64 value that holds an integer from 2 to 36. */
+type FormatRadix = number | { readonly value: IrValueId };
+
+/**
+ * (#7732) The radix classification `<method>(radix)` shares (Number.prototype.toString, BigInt.prototype.toString): a
+ * constant's ToIntegerOrInfinity (`undefined` is 10) outside 2–36 is the RangeError, 10 is `decimal`, any other is
+ * `format`; a radix known only at run time is `undefined` or 10 (`decimal`), an integer 2–36 (`format`), or the
+ * run-time abort.
+ */
+export function radixToString(
+  b: ChainBuilders,
+  instr: IrInstr,
+  radix: RadixArgument,
+  method: string,
+  decimal: Arm,
+  format: (radix: FormatRadix) => Arm,
+): Arm {
+  if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, radix.value, method, decimal, format, r);
+  const radixMV = Math.trunc(radix);
+  if (!(radixMV >= 2 && radixMV <= 36))
+    return (r) =>
+      realmErrorThen(
+        { ...b, carrier: CARRIER },
+        "js.object.create-range-error",
+        RANGE_MESSAGE,
+        b.intrinsic(instr, "js.value.undefined", [], r),
+      );
+  return radixMV === 10 ? decimal : format(radixMV);
+}
+
 /**
  * The answer for the number `x` (a carrier value) and `radix`: the abort, the RangeError, ToString (`decimal`), or
  * the program's radix body behind the guard.
@@ -76,33 +106,23 @@ export function numberToStringRadix(
   radix: RadixArgument,
   decimal: Arm,
 ): Arm {
-  if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, program, x, radix.value, decimal, r);
-  const radixMV = Math.trunc(radix);
-  if (!(radixMV >= 2 && radixMV <= 36))
-    return (r) =>
-      realmErrorThen(
-        { ...b, carrier: CARRIER },
-        "js.object.create-range-error",
-        RANGE_MESSAGE,
-        b.intrinsic(instr, "js.value.undefined", [], r),
-      );
-  if (radixMV === 10) return decimal;
-  const body = program.numberFormatRadix ?? gap("Number.prototype.toString(radix) outside a source program");
-  return (r) => guardedRadixBody(b, instr, x, radixMV, body, r);
+  return radixToString(b, instr, radix, "Number.prototype.toString", decimal, (formatRadix) => {
+    const body = program.numberFormatRadix ?? gap("Number.prototype.toString(radix) outside a source program");
+    return (r) => guardedRadixBody(b, instr, x, formatRadix, body, r);
+  });
 }
 
-/** The answer for `x` and the carrier value `radix`, by the kind `radix` holds. */
+/** The answer for the carrier value `radix`, by the kind it holds. */
 function runTimeRadix(
   b: ChainBuilders,
   instr: IrInstr,
-  program: LegalizationProgram,
-  x: IrValueId,
   radix: IrValueId,
+  method: string,
   decimal: Arm,
+  format: (radix: FormatRadix) => Arm,
   result: IrValueId,
 ): IrInstr[] {
   const number = (r: IrValueId): IrInstr[] => {
-    const body = program.numberFormatRadix ?? gap("Number.prototype.toString(radix) outside a source program");
     const [value, ten, isTen, low, high, floor, atLeast, atMost, whole, ranged, integer] = Array.from(
       { length: 11 },
       b.fresh,
@@ -130,13 +150,7 @@ function runTimeRadix(
       test("f64.eq", value, floor, whole),
       test("i32.and", atLeast, atMost, ranged),
       test("i32.and", ranged, whole, integer),
-      b.branch(
-        integer,
-        (t) => guardedRadixBody(b, instr, x, { value }, body, t),
-        (t) => b.abort(instr, NON_CONSTANT, t),
-        s,
-        CARRIER,
-      ),
+      b.branch(integer, format({ value }), (t) => b.abort(instr, nonConstant(method), t), s, CARRIER),
     ];
     return [
       b.intrinsic(instr, "js.number.unbox", [radix], value),
@@ -149,7 +163,8 @@ function runTimeRadix(
     instr,
     radix,
     result,
-    (kind, r) => (kind === "undefined" ? decimal(r) : kind === "number" ? number(r) : b.abort(instr, NON_CONSTANT, r)),
+    (kind, r) =>
+      kind === "undefined" ? decimal(r) : kind === "number" ? number(r) : b.abort(instr, nonConstant(method), r),
     b.kinds.kindsOf(radix),
     CARRIER,
   );
@@ -160,7 +175,7 @@ function guardedRadixBody(
   b: ChainBuilders,
   instr: IrInstr,
   x: IrValueId,
-  radix: number | { readonly value: IrValueId },
+  radix: FormatRadix,
   body: IrFuncRef,
   result: IrValueId,
 ): IrInstr[] {

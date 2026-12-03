@@ -227,7 +227,7 @@ function lowerUnitOnce(
     {
       declarationOf: (id) => identity.declarationByUnitId.get(id),
       aborted: (fn) => abortBodies?.has(fn) === true,
-      abortSite: (fn, reason) => abortBodies?.site(fn, reason),
+      abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared),
     },
     (call) =>
       [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
