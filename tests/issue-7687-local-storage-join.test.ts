@@ -128,6 +128,12 @@ const TYPED_TS: readonly (readonly [string, string, string, number])[] = [
   ],
   ["a string length", "function f(s: string): number { let n = 0; n = s.length; return n; }", 'f("abc")', 3],
   [
+    "a copy of a local created with a string length",
+    "function f(s: string): number { const b = s.length; let a = 0; a = b; return a; }",
+    'f("abc")',
+    3,
+  ],
+  [
     "a Math call in a loop",
     "function f(n: number): number { let r = 0; for (let i = 0; i < n; i++) { r = r + i; r = Math.abs(r); } return r; }",
     "f(4)",

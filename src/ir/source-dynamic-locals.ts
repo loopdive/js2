@@ -23,17 +23,17 @@ import { syntacticAnnotation } from "./select-expression-structure.js";
 import { isHoistedVar } from "./function-hoisting.js";
 
 /**
- * A local's answer, one record so the resolver hook and the provenance cannot disagree: `carries`, its value may be
- * the dynamic value; `carrier`, from-ast widens it to the carrier.
+ * A local's answer, one record so the resolver hook and the provenance cannot disagree: `evident`, there is evidence
+ * that its value is the dynamic value; `carrier`, from-ast widens it to the carrier.
  */
 export interface LocalStorage {
-  readonly carries: boolean;
+  readonly evident: boolean;
   readonly carrier: boolean;
 }
 
 /** A local still being answered counts as dynamic. */
-const PENDING: LocalStorage = { carries: true, carrier: true };
-const ANNOTATED: LocalStorage = { carries: false, carrier: false };
+const PENDING: LocalStorage = { evident: true, carrier: true };
+const ANNOTATED: LocalStorage = { evident: false, carrier: false };
 
 /** What a pass of the fixpoint does not change about a local. */
 interface LocalFacts {
@@ -73,7 +73,7 @@ class LocalGroup {
       for (const facts of this.members) {
         const storage = answer(facts);
         solved.set(facts.declaration, storage);
-        if (storage.carries && this.typed.delete(facts.declaration)) changed = true;
+        if (storage.evident && this.typed.delete(facts.declaration)) changed = true;
       }
     }
     solved.forEach((storage, declaration) => this.answers.set(declaration, storage));
@@ -90,14 +90,14 @@ export interface SourceDynamicLocals {
 }
 
 /**
- * The locals of a program. `initialCarries` answers an initializer, `storeCarries` a later store; `isolated` runs a
+ * The locals of a program. `initialEvident` answers an initializer, `storeEvident` a later store; `isolated` runs a
  * group's solution as a question of its own (the provenance's `once`).
  */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
   dynamicCarrier: boolean,
-  initialCarries: (initializer: ts.Expression) => boolean,
-  storeCarries: (write: IdentifierWrite) => boolean,
+  initialEvident: (initializer: ts.Expression) => boolean,
+  storeEvident: (write: IdentifierWrite) => boolean,
   isolated: <V>(answer: () => V) => V,
 ): SourceDynamicLocals {
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
@@ -124,11 +124,11 @@ export function sourceDynamicLocals(
   const answer = ({ declaration, annotated, hoisted, stores, slotlessInitializer }: LocalFacts): LocalStorage => {
     if (annotated) return ANNOTATED;
     const storesNeedCarrier =
-      stores === undefined || (stores.length > 0 && (slotlessInitializer || stores.some(storeCarries)));
+      stores === undefined || (stores.length > 0 && (slotlessInitializer || stores.some(storeEvident)));
     const carrier = dynamicCarrier && (hoisted || storesNeedCarrier);
     return {
       carrier,
-      carries: carrier || declaration.initializer === undefined || initialCarries(declaration.initializer),
+      evident: carrier || declaration.initializer === undefined || initialEvident(declaration.initializer),
     };
   };
   const storage = (declaration: ts.VariableDeclaration): LocalStorage => {
@@ -141,7 +141,7 @@ export function sourceDynamicLocals(
   };
   const read = (declaration: ts.VariableDeclaration): boolean => {
     if (active?.assumesTyped(declaration)) return false;
-    if (active === undefined || answers.has(declaration)) return storage(declaration).carries;
+    if (active === undefined || answers.has(declaration)) return storage(declaration).evident;
     active.join(facts(declaration));
     return false;
   };
