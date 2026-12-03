@@ -122,8 +122,11 @@ caller's own text).
 - Correctness: `npm run -s check:prepared-bytes` output identical to base; `scripts/byte-diff-corpus.mts
   --corpus sample` and `--corpus prepared` report no difference; the acorn prefixes give the same sha1 as base
   (N=300: `247196953771`); the existing tests of the touched modules pass with `JS2WASM_VALIDATE_PREPARED=1`.
-- Performance: `planNativeInvocationRequirements` grows linearly from N=60 to N=300 (e ≤ 1.2) and is under 10 s at
-  N=300 (76.9 s today).
+- Performance: the term-2 scan is removed (105 → 4.5 s); the remaining 23.6 s in settled-verdict / isDeeplyFrozen
+  is term 4, owned by
+  [#7704](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7704-prepared-deeply-frozen-weak-table) (PR #7777).
+  The whole-function targets (`planNativeInvocationRequirements` linear from N=60 to N=300, e ≤ 1.2, and under 10 s
+  at N=300) move to #7704.
 - Code quality: no `demands.owners.find` left under `src/ir/program/` and `src/backend/wasmgc/`; one index, one
   memo mechanism (the existing one); no parameter that only forwards an occurrence list; no touched file or
   function grows past its budget without a split.
