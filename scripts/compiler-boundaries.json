@@ -29,6 +29,7 @@
         "src/shared/contracts/ir-preparation-errors.ts",
         "src/shared/contracts/ir-counted-string-site-id.ts",
         "src/shared/contracts/string-surrogate.ts",
+        "src/shared/contracts/regexp-global-answer.ts",
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/prepared-validation.ts",
@@ -17382,6 +17383,11 @@
     },
     {
       "path": "src/shared/contracts/string-surrogate.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/regexp-global-answer.ts",
       "state": "clean",
       "layer": "foundation"
     },
