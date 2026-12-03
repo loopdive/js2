@@ -3007,9 +3007,9 @@ function lowerTail(stmt: ts.Statement, cx: LowerCtx): void {
     terminateTailFallOut(cx);
     return;
   }
-  // A Prepared for-in or block function can complete normally at the end of a function.
+  // A Prepared for-in, labeled statement or block function can complete normally at the end of a function.
   if (
-    (ts.isFunctionDeclaration(stmt) || (cx.unselected && ts.isForInStatement(stmt))) &&
+    (ts.isFunctionDeclaration(stmt) || (cx.unselected && (ts.isForInStatement(stmt) || ts.isLabeledStatement(stmt)))) &&
     functionObjects.onPreparedDynamicLane(cx.resolver) &&
     (cx.returnType === null || cx.returnType.kind === "dynamic")
   ) {
@@ -4451,10 +4451,12 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   // body — the observable storage would never be written. Demote.
   const moduleBinding = cx.moduleBindings?.get(name);
   if (moduleBinding) requireMatchingModuleBindingOwner(moduleBinding, cx.ownerUnitId, cx.funcName);
+  const unparenthesized = peelParensExpr(d.initializer);
   const dynamicHomeClosure =
     moduleBinding?.type.kind === "dynamic" &&
     (isPlannedScriptVarClosure(cx.functionMemberClosures, d.initializer) ||
-      (ts.isFunctionExpression(d.initializer) && cx.resolver?.dynamicClosureSignature?.(d.initializer) !== undefined));
+      (ts.isFunctionExpression(unparenthesized) &&
+        cx.resolver?.dynamicClosureSignature?.(unparenthesized) !== undefined));
   if (
     moduleBinding &&
     !dynamicHomeClosure &&
@@ -4546,8 +4548,8 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   const closure = value;
   if (dynamicHomeClosure) {
     value = functionObjects.functionObjectDynamicValue(value, d.initializer, functionObjectLoweringHost(cx));
-  } else if (widenDynamic && cx.builder.typeOf(value).kind !== "dynamic") {
-    const boxed = boxConcreteToDynamic(value, cx.builder.typeOf(value), d.initializer, cx);
+  } else if (widenDynamic) {
+    const boxed = carrierOperand(value, d.initializer, functionObjectLoweringHost(cx));
     if (boxed === null) {
       throw new IrUnsupportedError(
         "operand-coercion-unsupported",
@@ -6742,6 +6744,11 @@ function isRawExternrefReceiver(recvType: IrType, cx: LowerCtx): boolean {
   return asVal(recvType)?.kind === "externref" && cx.resolver?.stringIsExternref?.() !== true;
 }
 
+/** A member access's receiver on the dynamic carrier where it is a raw externref ({@link isRawExternrefReceiver}). */
+function carrierReceiver(recv: IrValueId, cx: LowerCtx): IrValueId {
+  return isRawExternrefReceiver(cx.builder.typeOf(recv), cx) ? cx.builder.emitBox(recv, irDynamic()) : recv;
+}
+
 /** `recv.<propName>` through the dynamic reader, the name boxed as a string key. */
 function dynamicNamedPropertyRead(recv: IrValueId, propName: string, cx: LowerCtx): IrValueId {
   const key = cx.builder.emitBox(cx.builder.emitStringConst(propName), irDynamic(JS_TAG_IDS.String));
@@ -6791,7 +6798,7 @@ function dynamicMember(
   const dynamic = (recvType.kind === "dynamic" || externReceiver) && cx.functionCodeStrict !== undefined;
   const name = ts.isPropertyAccessExpression(lhs) ? lhs.name : undefined;
   if (name === undefined ? !dynamic : (!dynamic && !moduleVec) || !ts.isIdentifier(name)) return undefined;
-  const target = moduleVec ? boxVecToDynamic(recv, cx) : externReceiver ? cx.builder.emitBox(recv, irDynamic()) : recv;
+  const target = moduleVec ? boxVecToDynamic(recv, cx) : carrierReceiver(recv, cx);
   // (#7579) An element's key is evaluated after the receiver, as the dynamic value its access converts.
   const key = ts.isPropertyAccessExpression(lhs)
     ? cx.builder.emitBox(cx.builder.emitStringConst(lhs.name.text), irDynamic(JS_TAG_IDS.String))
@@ -6928,7 +6935,7 @@ function lowerIndexedArgument(
  *
  * Demotes (clean throw → legacy) for: TypedArray-view receivers (per-view
  * conversion semantics — ToUint8/clamp/packing), non-vec receivers
- * (externref objects, strings), packed/exotic element kinds, and value
+ * (strings), packed/exotic element kinds, and value
  * types that don't coerce to the element type.
  */
 function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, cx: LowerCtx): IrValueId {
@@ -6956,7 +6963,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
       `ir/from-ast: element store on a TypedArray view not in IR scope (${cx.funcName})`,
     );
   }
-  const recv = lowerExpr(lhs.expression, cx, irVal({ kind: "f64" }));
+  const recv = carrierReceiver(lowerExpr(lhs.expression, cx, irVal({ kind: "f64" })), cx);
   const recvType = cx.builder.typeOf(recv);
   if ((recvType.kind === "object" || recvType.kind === "class") && ts.isStringLiteralLike(lhs.argumentExpression)) {
     const assignment = lhs.parent;
@@ -7346,8 +7353,8 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
   // #3053 U1 / #2949 S5.4 — indexed read `recv[key]` on a dynamic receiver: the unified reader (#3053 U0), a
   // string-literal key as `.k`'s, (#7579) any other key the dynamic value its access converts (as a write's key).
   // (#7557) A string-literal key on a raw externref receiver is the named read `recv.key` (`lowerPropertyAccess`).
-  if (recvType.kind === "dynamic" || (isStringLitKey && isRawExternrefReceiver(recvType, cx))) {
-    const carrier = recvType.kind === "dynamic" ? recv : cx.builder.emitBox(recv, irDynamic());
+  if (recvType.kind === "dynamic" || isRawExternrefReceiver(recvType, cx)) {
+    const carrier = carrierReceiver(recv, cx);
     if (!isStringLitKey) return cx.builder.emitDynMemberGet(carrier, lowerDynamicStoreOperand(arg, cx));
     return dynamicNamedPropertyRead(carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);
   }
@@ -12992,8 +12999,8 @@ function lowerEarlyReturn(stmt: ts.ReturnStatement, cx: LowerCtx): void {
   cx.builder.emitEarlyReturn(coerceReturnValue(v, cx, stmt.expression));
 }
 
-/** (#7106) A dynamic module slot (`var o; o = 4`) takes the boxed value; (#7354 H2) a closure its function value. */
-function boxForDynamicModuleStorage(value: IrValueId, target: IrType, rhs: ts.Expression, cx: LowerCtx): IrValueId {
+/** (#7106) A dynamic module or local slot takes the boxed value; (#7354 H2) a closure its function value. */
+function boxForDynamicStorage(value: IrValueId, target: IrType, rhs: ts.Expression, cx: LowerCtx): IrValueId {
   if (target.kind !== "dynamic") return value;
   return functionObjects.storedCarrierValue(value, rhs, functionObjectLoweringHost(cx));
 }
@@ -13076,7 +13083,7 @@ function storeIdentifierWrite(
   if (target.kind === "module") {
     const writable = target.binding;
     const result = value.lower(writable.type);
-    const newValue = boxForDynamicModuleStorage(result, writable.type, rhs, cx);
+    const newValue = boxForDynamicStorage(result, writable.type, rhs, cx);
     const newType = cx.builder.typeOf(newValue);
     if (!moduleStorageCompatible(newType, writable.type)) {
       demoteToLegacy(
@@ -13092,7 +13099,7 @@ function storeIdentifierWrite(
   // (#3142 Slice 2) Module-scope binding — write the legacy global.
   if (binding.kind === "moduleGlobal") {
     const result = value.lower(binding.type);
-    const newValue = boxForDynamicModuleStorage(result, binding.type, rhs, cx);
+    const newValue = boxForDynamicStorage(result, binding.type, rhs, cx);
     const newType = cx.builder.typeOf(newValue);
     if (!moduleStorageCompatible(newType, binding.type)) {
       demoteToLegacy(
@@ -13152,15 +13159,8 @@ function storeIdentifierWrite(
   // level (the asType invariant guarantees this).
   const logicalType = binding.asType ?? binding.type;
   const result = value.lower(logicalType);
-  let newValue = result;
-  let newType = cx.builder.typeOf(newValue);
-  if (logicalType.kind === "dynamic" && newType.kind !== "dynamic") {
-    const boxed = boxConcreteToDynamic(newValue, newType, rhs, cx);
-    if (boxed !== null) {
-      newValue = boxed;
-      newType = cx.builder.typeOf(newValue);
-    }
-  }
+  const newValue = boxForDynamicStorage(result, logicalType, rhs, cx);
+  const newType = cx.builder.typeOf(newValue);
   // (#7144) `slotWriteVerdict` decides the families (it alone refuses `void x`
   // into an f64 slot, two f64s to `irTypeAssignable`); a match that needs
   // representation identity (vec element type, class shape) is then `irTypeAssignable`'s.
@@ -15420,13 +15420,11 @@ function logicalOperandCarrier(
   opName: string,
   cx: LowerCtx,
 ): IrValueId {
-  const type = cx.builder.typeOf(value);
-  if (type.kind === "dynamic") return value;
-  const boxed = boxConcreteToDynamic(value, type, operand, cx);
+  const boxed = carrierOperand(value, operand, functionObjectLoweringHost(cx));
   if (boxed === null) {
     demoteToLegacy(
       "logical-value-unsupported",
-      `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(type)} has no dynamic carrier in ${cx.funcName}`,
+      `ir/from-ast: operator '${opName}' ${side} operand of ${describeIrType(cx.builder.typeOf(value))} has no dynamic carrier in ${cx.funcName}`,
     );
   }
   return boxed;
