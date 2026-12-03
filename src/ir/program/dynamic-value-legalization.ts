@@ -153,11 +153,19 @@ export function legalizeDynamicValues(
   };
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
+  const propertyReadBase = program.propertyReadBase;
+  let usesPropertyReadBase = false;
   const memberAccess = {
     ...builders,
     carrier: CARRIER,
     definitions,
     kindsOf: kinds.kindsOf,
+    propertyReadBase:
+      propertyReadBase &&
+      (() => {
+        usesPropertyReadBase = true;
+        return propertyReadBase.ref;
+      }),
     errors,
     wrappers: program.objects.wrappers,
     stringOf,
@@ -402,6 +410,7 @@ export function legalizeDynamicValues(
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.
   if (containsDynamic(legalized)) gap("on a value of composite type");
+  if (usesPropertyReadBase) propertyReadBase!.usedBy.add(legalized);
   return legalized;
 }
 /**

@@ -23,12 +23,18 @@ import {
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
   OBJECT_FAMILY_ROOT_KEYS,
-  OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   provesConstructorOwnMiss,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import type { IrFuncRef } from "../core/value-references.js";
+import {
+  callPropertyReadBase,
+  heldPrototype,
+  primitiveBase,
+  propertyReadError,
+  type PropertyBasePrototypes,
+} from "./dynamic-property-read-base.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
@@ -48,7 +54,9 @@ import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 
 /** The legalization builders a member access is written with. */
-export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall"> {
+export interface MemberAccessBuilders
+  extends RealmErrorBuilders, PropertyBasePrototypes, Pick<ChainBuilders, "anyKind" | "selectorCall"> {
+  readonly propertyReadBase?: () => IrFuncRef;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -64,15 +72,11 @@ export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuil
   readonly realmIntrinsic: (id: string, result: IrValueId) => IrInstr[];
   /** (#7354 G1) A value may be an error: the program holds the Error family (`holdsFamily`). */
   readonly errors: boolean;
-  /** (#7561) The wrapper kinds whose prototype the program can obtain (`ProgramObjects.wrappers`). */
-  readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /** (#7579) The program's ToString and ToNumber, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
   readonly toNumber: Conversion;
   readonly kinds: Pick<KnownKinds, "learn">;
   readonly concat: (lhs: IrValueId, rhs: IrValueId, result: IrValueId) => IrInstr;
-  /** (#7574) The program can obtain the realm's root, `Object.prototype` (it holds the Object family). */
-  readonly root: boolean;
   /** (#7557) The program can obtain `Function.prototype` (it holds the Function family). */
   readonly functionPrototype: boolean;
   readonly branch: (
@@ -190,19 +194,6 @@ function constantKey(
   const [text, key] = [b.fresh(), b.fresh()];
   return { name, prelude: [b.text(name, text), carried(text, key)], key };
 }
-
-/** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
-function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
-  const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  return wrapper !== undefined && b.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
-}
-
-/**
- * The realm object a primitive of `kind` reads and writes through: its wrapper prototype ({@link heldPrototype}), else
- * (#7574) the root where the program can obtain it (a key outside the wrapper prototype is the root's).
- */
-const primitiveBase = (b: MemberAccessBuilders, kind: CarrierKind): string | undefined =>
-  heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
 /** Ordinary lookup is valid when the receiver has no virtual String-wrapper indices. */
 function guardStringObjectIndices(
@@ -354,7 +345,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
           : undefined)
       );
     },
-    nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
+    nullish: (kind, r, throwTypeError) => throwTypeError(propertyReadError(kind, name), r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
     object: (r, abort) =>
       guardStringObjectIndices(b, memberSite(instr), access, name, r, abort, (s) =>
@@ -414,9 +405,12 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       function: sameReceiver,
       primitive: (kind, r) => b.realmIntrinsic(primitiveBase(b, kind)!, r),
     };
+    const target = kinds === b.admitted ? b.propertyReadBase?.() : undefined;
+    const cold = (r: IrValueId) =>
+      target ? callPropertyReadBase(b, instr.recv, name, target, r) : memberAccess(b, site, chooseBase, r);
     return [
       realmCall("js.object.is-ordinary-carrier", [instr.recv], ordinary),
-      b.branch(ordinary, sameReceiver, (r) => memberAccess(b, site, chooseBase, r), base, b.carrier),
+      b.branch(ordinary, sameReceiver, cold, base, b.carrier),
       realmCall("js.object.get", [base, instr.key, instr.recv], result),
     ];
   }
