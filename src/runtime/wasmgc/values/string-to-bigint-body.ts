@@ -52,7 +52,8 @@
  */
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { trimStringBounds } from "./string-whitespace.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
+import { whileLoopInstrs } from "./emit-idioms.js";
 import {
   C_MINUS,
   C_PLUS,
@@ -116,7 +117,6 @@ export function buildStringToBigIntBody(
   base: number,
   onInvalid: Instr[],
 ): Instr[] {
-  const strTypeIdx = layout.nativeStrTypeIdx;
   const dataTypeIdx = layout.nativeStrDataTypeIdx;
   const L = (offset: number): number => base + offset;
   const get = (offset: number): Instr => ({ op: "local.get", index: L(offset) });
@@ -160,17 +160,7 @@ export function buildStringToBigIntBody(
     { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
     { op: "call", funcIdx: flattenHandle },
     set(O_FLAT),
-    get(O_FLAT),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
-    set(O_DATA),
-    get(O_FLAT),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
-    set(O_I), // i = off
-    get(O_FLAT),
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
-    get(O_I),
-    { op: "i32.add" },
-    set(O_END), // end = off + len
+    ...nativeStringBoundsInstrs(layout, L(O_FLAT), L(O_DATA), L(O_I), L(O_END)),
 
     ...trimStringBounds(dataTypeIdx, L(O_DATA), L(O_I), L(O_END), L(O_C)),
 
@@ -246,49 +236,38 @@ export function buildStringToBigIntBody(
 
         // --- digit loop; every code unit up to `end` must be a digit of
         //     `radix`, and there must be at least one.
-        {
-          op: "block",
-          blockType: { kind: "empty" },
-          body: [
-            {
-              op: "loop",
-              blockType: { kind: "empty" },
-              body: [
-                get(O_I),
-                get(O_END),
-                { op: "i32.ge_s" },
-                { op: "br_if", depth: 1 },
-                ...getC,
-                ...emitDigitValue(L(O_C), L(O_DIG)),
-                get(O_DIG),
-                i32c(0),
-                { op: "i32.lt_s" },
-                get(O_DIG),
-                get(O_RADIX),
-                { op: "i32.ge_s" },
-                { op: "i32.or" },
-                {
-                  op: "if",
-                  blockType: { kind: "empty" },
-                  // depth 2 = out of the enclosing `loop` AND its `block`.
-                  then: [i32c(0), set(O_OK), { op: "br", depth: 2 }],
-                },
-                get(O_ACC),
-                get(O_RADIX),
-                { op: "i64.extend_i32_s" },
-                { op: "i64.mul" },
-                get(O_DIG),
-                { op: "i64.extend_i32_s" },
-                { op: "i64.add" },
-                set(O_ACC),
-                i32c(1),
-                set(O_SAWDIGIT),
-                ...advance(1),
-                { op: "br", depth: 0 },
-              ],
-            },
-          ],
-        },
+        ...whileLoopInstrs([
+          get(O_I),
+          get(O_END),
+          { op: "i32.ge_s" },
+          { op: "br_if", depth: 1 },
+          ...getC,
+          ...emitDigitValue(L(O_C), L(O_DIG)),
+          get(O_DIG),
+          i32c(0),
+          { op: "i32.lt_s" },
+          get(O_DIG),
+          get(O_RADIX),
+          { op: "i32.ge_s" },
+          { op: "i32.or" },
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            // depth 2 = out of the enclosing `loop` AND its `block`.
+            then: [i32c(0), set(O_OK), { op: "br", depth: 2 }],
+          },
+          get(O_ACC),
+          get(O_RADIX),
+          { op: "i64.extend_i32_s" },
+          { op: "i64.mul" },
+          get(O_DIG),
+          { op: "i64.extend_i32_s" },
+          { op: "i64.add" },
+          set(O_ACC),
+          i32c(1),
+          set(O_SAWDIGIT),
+          ...advance(1),
+        ]),
 
         // A trimmed-non-empty literal with no digit at all ("+", "0x", "-")
         // is a SyntaxError, not 0n.

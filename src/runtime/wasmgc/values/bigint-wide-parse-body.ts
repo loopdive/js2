@@ -1,81 +1,78 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#6656 slice 4) `BigInt(x)` whose result lands in a REFERENCE slot, exact
- * past 64 bits under the native (standalone) semantic providers.
+ * (#6656 slice 4) Exact StringToBigInt past 64 bits: a flat `$NativeString`
+ * already known to be a StringIntegerLiteral is re-scanned into base-2^32
+ * limbs (sign / `0x` `0o` `0b` prefix / digits, stopping at the trailing
+ * whitespace the grammar allows) and answered as the canonical carrier: a
+ * value that fits in i64 is a plain `$BigInt`, anything wider a `$BigIntWide`.
  *
- * `__bigint_ctor` returns the i64 the narrow carrier holds, so a string whose
- * value leaves [-2^63, 2^63-1] wrapped (`BigInt("0b1" + "0".repeat(128))` gave
- * `0n`), and `BigInt(wide)` dropped the high limbs of a `$BigIntWide`. When
- * the call site wants an `externref` anyway, `__bigint_ctor_carrier` answers
- * the exact carrier instead:
- *
- * - it still calls `__bigint_ctor` FIRST, so every TypeError / RangeError /
- *   SyntaxError and every non-string operand keeps its exact existing
- *   behaviour, and the i64 it returns is the wide value's low 64 bits;
- * - a `$BigIntWide` operand is returned as is (BigInt of a BigInt is itself);
- * - a string operand, already validated by that call, is re-scanned into
- *   base-2^32 limbs — sign / `0x` `0o` `0b` prefix / digits, stopping at the
- *   trailing whitespace the validator allowed.
- *
- * The result is canonical: a value that fits in i64 is a plain `$BigInt`.
+ * It does not validate. The caller has already run the i64 scanner
+ * (`buildStringToBigIntBody` or the `__bigint_ctor` that splices it), which
+ * throws on a malformed string and answers the value's low 64 bits; the narrow
+ * result and the -2^63 test reuse those bits instead of recomputing them.
  */
-import type { FuncHandle, Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
-import { C_LC_B, C_LC_O, C_LC_X, C_MINUS, C_PLUS, C_ZERO, emitDigitValue, isWsBody } from "./string-number-grammar.js";
+import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
+import { boxBigIntInstrs } from "./bigint-primitive-bodies.js";
+import { whileLoopInstrs } from "./emit-idioms.js";
+import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
+import { C_LC_B, C_LC_O, C_LC_X, C_MINUS, C_PLUS, C_ZERO, emitDigitValue } from "./string-number-grammar.js";
+import { skipLeadingWhitespace } from "./string-whitespace.js";
 
-// Locals of `__bigint_ctor_carrier` (param 0 is the operand).
-const ANY = 1;
-const LO = 2;
-const FLAT = 3;
-const DATA = 4;
-const I = 5;
-const END = 6;
-const C = 7;
-const RADIX = 8;
-const DIG = 9;
-const LIMBS = 10;
-const USED = 11;
-const K = 12;
-const CARRY = 13;
-const T = 14;
-const NEG = 15;
-const OUT = 16;
+/** Local slots the scan owns, relative to the caller-supplied base index. */
+const O_DATA = 0;
+const O_I = 1;
+const O_END = 2;
+const O_C = 3;
+const O_RADIX = 4;
+const O_DIG = 5;
+const O_LIMBS = 6;
+const O_USED = 7;
+const O_K = 8;
+const O_CARRY = 9;
+const O_T = 10;
+const O_NEG = 11;
+const O_OUT = 12;
 
-export interface ScanTypes {
-  str: TypeHandle;
-  data: TypeHandle;
-  limbs: TypeHandle;
-  wide: TypeHandle;
-  narrow: TypeHandle;
-  anyStr: TypeHandle;
+interface Scan {
+  readonly layout: NativeStringLayout;
+  readonly carriers: BigIntCarrierTypes;
+  /** Absolute local indices: the caller's low-64-bits local and the scan's own slots. */
+  readonly at: {
+    readonly LO: number;
+    readonly DATA: number;
+    readonly I: number;
+    readonly END: number;
+    readonly C: number;
+    readonly RADIX: number;
+    readonly DIG: number;
+    readonly LIMBS: number;
+    readonly USED: number;
+    readonly K: number;
+    readonly CARRY: number;
+    readonly T: number;
+    readonly NEG: number;
+    readonly OUT: number;
+  };
 }
 
 const get = (index: number): Instr => ({ op: "local.get", index });
 const set = (index: number): Instr => ({ op: "local.set", index });
 const i32c = (value: number): Instr => ({ op: "i32.const", value });
 const inc = (index: number, by: number): Instr[] => [get(index), i32c(by), { op: "i32.add" }, set(index)];
-const charAt = (types: ScanTypes, offset: number): Instr[] => [
-  get(DATA),
-  get(I),
+const charAt = (s: Scan, offset: number): Instr[] => [
+  get(s.at.DATA),
+  get(s.at.I),
   ...(offset === 0 ? [] : [i32c(offset), { op: "i32.add" } as Instr]),
-  { op: "array.get_u", typeIdx: types.data },
-];
-/** `block { loop { body; br 0 } }` — `body` leaves with `br_if 1`. */
-const whileLoop = (body: Instr[]): Instr => ({
-  op: "block",
-  blockType: { kind: "empty" },
-  body: [{ op: "loop", blockType: { kind: "empty" }, body: [...body, { op: "br", depth: 0 }] }],
-});
-const narrowResult = (types: ScanTypes): Instr[] => [
-  get(LO),
-  { op: "struct.new", typeIdx: types.narrow },
-  { op: "extern.convert_any" },
+  { op: "array.get_u", typeIdx: s.layout.nativeStrDataTypeIdx },
 ];
 
 /** Skip leading whitespace, then read a decimal sign or a radix prefix. */
-function scanPrefix(types: ScanTypes): Instr[] {
+function scanPrefix(s: Scan): Instr[] {
+  const { DATA, I, END, C, RADIX, NEG } = s.at;
   /** `if ((data[i+1] | 0x20) === letter) { radix = r; i += 2 } else …` */
   const prefixArm = (letter: number, radix: number, elseArm: Instr[]): Instr[] => [
-    ...charAt(types, 1),
+    ...charAt(s, 1),
     i32c(0x20),
     { op: "i32.or" },
     i32c(letter),
@@ -83,18 +80,7 @@ function scanPrefix(types: ScanTypes): Instr[] {
     { op: "if", blockType: { kind: "empty" }, then: [i32c(radix), set(RADIX), ...inc(I, 2)], else: elseArm },
   ];
   return [
-    whileLoop([
-      get(I),
-      get(END),
-      { op: "i32.ge_s" },
-      { op: "br_if", depth: 1 },
-      ...charAt(types, 0),
-      set(C),
-      ...isWsBody(C),
-      { op: "i32.eqz" },
-      { op: "br_if", depth: 1 },
-      ...inc(I, 1),
-    ]),
+    ...skipLeadingWhitespace(s.layout.nativeStrDataTypeIdx, DATA, I, END, C),
     i32c(10),
     set(RADIX),
     get(I),
@@ -104,7 +90,7 @@ function scanPrefix(types: ScanTypes): Instr[] {
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        ...charAt(types, 0),
+        ...charAt(s, 0),
         set(C),
         get(C),
         i32c(C_MINUS),
@@ -146,8 +132,9 @@ function scanPrefix(types: ScanTypes): Instr[] {
 }
 
 /** `mag = mag * radix + digit`, limb by limb, until the first non-digit. */
-function accumulateDigits(types: ScanTypes): Instr[] {
-  const limbs = types.limbs;
+function accumulateDigits(s: Scan): Instr[] {
+  const { I, END, C, RADIX, DIG, LIMBS, USED, K, CARRY, T } = s.at;
+  const limbs = s.carriers.limbs;
   return [
     // Room for |v|: at most 4 bits per digit, plus slack.
     get(END),
@@ -159,12 +146,12 @@ function accumulateDigits(types: ScanTypes): Instr[] {
     { op: "i32.add" },
     { op: "array.new_default", typeIdx: limbs },
     set(LIMBS),
-    whileLoop([
+    ...whileLoopInstrs([
       get(I),
       get(END),
       { op: "i32.ge_s" },
       { op: "br_if", depth: 1 },
-      ...charAt(types, 0),
+      ...charAt(s, 0),
       set(C),
       ...emitDigitValue(C, DIG),
       get(DIG),
@@ -180,7 +167,7 @@ function accumulateDigits(types: ScanTypes): Instr[] {
       set(CARRY),
       i32c(0),
       set(K),
-      whileLoop([
+      ...whileLoopInstrs([
         get(K),
         get(USED),
         { op: "i32.ge_u" },
@@ -228,15 +215,16 @@ function accumulateDigits(types: ScanTypes): Instr[] {
 }
 
 /** The canonical carrier for sign `neg`, magnitude `limbs[0..used)`, low bits `lo`. */
-function buildResult(types: ScanTypes): Instr[] {
-  const limbs = types.limbs;
+function buildResult(s: Scan): Instr[] {
+  const { LO, LIMBS, USED, NEG, OUT } = s.at;
+  const limbs = s.carriers.limbs;
   return [
     // Fits in i64: fewer than two limbs, a high limb below 2^31, or exactly
     // -2^63 (negative, and its low 64 bits are i64 MIN).
     get(USED),
     i32c(2),
     { op: "i32.lt_u" },
-    { op: "if", blockType: { kind: "empty" }, then: [...narrowResult(types), { op: "return" }] },
+    { op: "if", blockType: { kind: "empty" }, then: [...boxBigIntInstrs(s.carriers.narrow, LO), { op: "return" }] },
     get(USED),
     i32c(2),
     { op: "i32.eq" },
@@ -255,7 +243,7 @@ function buildResult(types: ScanTypes): Instr[] {
         { op: "i64.eq" },
         { op: "i32.and" },
         { op: "i32.or" },
-        { op: "if", blockType: { kind: "empty" }, then: [...narrowResult(types), { op: "return" }] },
+        { op: "if", blockType: { kind: "empty" }, then: [...boxBigIntInstrs(s.carriers.narrow, LO), { op: "return" }] },
       ],
     },
     // Wide: the exact magnitude, trimmed to `used` limbs.
@@ -276,74 +264,70 @@ function buildResult(types: ScanTypes): Instr[] {
     { op: "i32.sub" },
     get(OUT),
     { op: "ref.as_non_null" },
-    { op: "struct.new", typeIdx: types.wide },
+    { op: "struct.new", typeIdx: s.carriers.wide },
     { op: "extern.convert_any" },
   ];
 }
 
-/**
- * The body and locals of `__bigint_ctor_carrier(externref) -> externref` after
- * validation: the body starts with the operand's low 64 bits (i64) on the
- * stack, left there by the caller's validating call. `flatten` is the caller's
- * `__str_flatten`. Locals a caller adds go after `locals`.
- */
-export function buildBigIntCtorCarrierRescan(
-  types: ScanTypes,
-  flatten: FuncHandle,
-): { locals: LocalDef[]; body: Instr[] } {
-  const body: Instr[] = [
-    set(LO),
-    get(0),
-    { op: "any.convert_extern" },
-    { op: "local.tee", index: ANY },
-    { op: "ref.test", typeIdx: types.wide },
-    { op: "if", blockType: { kind: "empty" }, then: [get(0), { op: "return" }] },
-    get(ANY),
-    { op: "ref.test", typeIdx: types.anyStr },
-    { op: "i32.eqz" },
-    { op: "if", blockType: { kind: "empty" }, then: [...narrowResult(types), { op: "return" }] },
-    // flat = flatten(s); i = off; end = off + len
-    get(ANY),
-    { op: "ref.cast", typeIdx: types.anyStr },
-    { op: "call", funcIdx: flatten },
-    set(FLAT),
-    get(FLAT),
-    { op: "struct.get", typeIdx: types.str, fieldIdx: 2 },
-    set(DATA),
-    get(FLAT),
-    { op: "struct.get", typeIdx: types.str, fieldIdx: 1 },
-    set(I),
-    get(FLAT),
-    { op: "struct.get", typeIdx: types.str, fieldIdx: 0 },
-    get(I),
-    { op: "i32.add" },
-    set(END),
-    ...scanPrefix(types),
-    ...accumulateDigits(types),
-    ...buildResult(types),
-  ];
-
+/** The locals `buildExactBigIntFromStringBody` assumes, in order, starting at `base`. */
+export function buildExactBigIntFromStringLocals(layout: NativeStringLayout, carriers: BigIntCarrierTypes): LocalDef[] {
   const i32: ValType = { kind: "i32" };
   const i64: ValType = { kind: "i64" };
-  return {
-    locals: [
-      { name: "any", type: { kind: "anyref" } },
-      { name: "lo", type: i64 },
-      { name: "flat", type: { kind: "ref_null", typeIdx: types.str } },
-      { name: "data", type: { kind: "ref_null", typeIdx: types.data } },
-      { name: "i", type: i32 },
-      { name: "end", type: i32 },
-      { name: "c", type: i32 },
-      { name: "radix", type: i32 },
-      { name: "dig", type: i32 },
-      { name: "limbs", type: { kind: "ref_null", typeIdx: types.limbs } },
-      { name: "used", type: i32 },
-      { name: "k", type: i32 },
-      { name: "carry", type: i64 },
-      { name: "t", type: i64 },
-      { name: "neg", type: i32 },
-      { name: "out", type: { kind: "ref_null", typeIdx: types.limbs } },
-    ],
-    body,
+  return [
+    { name: "data", type: { kind: "ref_null", typeIdx: layout.nativeStrDataTypeIdx } },
+    { name: "i", type: i32 },
+    { name: "end", type: i32 },
+    { name: "c", type: i32 },
+    { name: "radix", type: i32 },
+    { name: "dig", type: i32 },
+    { name: "limbs", type: { kind: "ref_null", typeIdx: carriers.limbs } },
+    { name: "used", type: i32 },
+    { name: "k", type: i32 },
+    { name: "carry", type: i64 },
+    { name: "t", type: i64 },
+    { name: "neg", type: i32 },
+    { name: "out", type: { kind: "ref_null", typeIdx: carriers.limbs } },
+  ];
+}
+
+/**
+ * The tail of an `externref`-returning function: scan the flat `$NativeString`
+ * in `flatLocal` (a valid StringIntegerLiteral) whose i64 value, wrapped to 64
+ * bits, is in `low64Local`. It returns the canonical carrier as `externref`
+ * (`return` when narrow; the wide carrier is left on the stack at the end).
+ * The slots from `base` must still hold their zero defaults.
+ */
+export function buildExactBigIntFromStringBody(
+  layout: NativeStringLayout,
+  carriers: BigIntCarrierTypes,
+  flatLocal: number,
+  low64Local: number,
+  base: number,
+): Instr[] {
+  const s: Scan = {
+    layout,
+    carriers,
+    at: {
+      LO: low64Local,
+      DATA: base + O_DATA,
+      I: base + O_I,
+      END: base + O_END,
+      C: base + O_C,
+      RADIX: base + O_RADIX,
+      DIG: base + O_DIG,
+      LIMBS: base + O_LIMBS,
+      USED: base + O_USED,
+      K: base + O_K,
+      CARRY: base + O_CARRY,
+      T: base + O_T,
+      NEG: base + O_NEG,
+      OUT: base + O_OUT,
+    },
   };
+  return [
+    ...nativeStringBoundsInstrs(layout, flatLocal, s.at.DATA, s.at.I, s.at.END),
+    ...scanPrefix(s),
+    ...accumulateDigits(s),
+    ...buildResult(s),
+  ];
 }
