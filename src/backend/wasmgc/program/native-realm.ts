@@ -557,6 +557,7 @@ function reserveKernelResources(
     descriptors,
     kernel,
     flatten,
+    scanner: number.scanner,
     errors: pack.substrate.errors,
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
