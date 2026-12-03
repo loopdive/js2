@@ -90,9 +90,9 @@ wide pass-through / non-string dispatch). It is split now:
 
 **Adds:**
 
-- `string-layouts.ts`: `NATIVE_STR_FIELD_LEN`/`OFF`/`DATA`. No `$NativeString` field constants existed before; about
-  70 runtime sites still use bare field numbers.
-- `string-layouts.ts`: `nativeStringBoundsInstrs`, the `data/start/end` load of a flat string.
+- `string-layouts.ts`: `nativeStringBoundsInstrs(nativeStrTypeIdx, flat, data, start, end)`, the `data/start/end`
+  load of a flat string. It names the fields with module-private `NATIVE_STR_FIELD_LEN`/`OFF`/`DATA`. No
+  `$NativeString` field constants existed before; about 70 runtime sites still use bare field numbers.
 - `emit-idioms.ts`: `whileLoopInstrs`.
 - `bigint-primitive-bodies.ts`: `boxBigIntInstrs`.
 - `string-whitespace.ts`: `skipLeadingWhitespace`.
@@ -100,15 +100,22 @@ wide pass-through / non-string dispatch). It is split now:
 
 **Removes these duplicates:**
 
-- the flat-string bounds load (`string-to-bigint-body.ts` and the limb scan);
-- the leading-whitespace loop (`trimStringBounds` and the limb scan);
+- the flat-string bounds load: `string-to-bigint-body.ts`, the limb scan, `buildStringToNumberPrelude`
+  (`string-number-bodies.ts`), `flatStringPreamble` (`json-bodies.ts`) and `parseInt` (`parse-number-bodies.ts`);
+- the leading-whitespace loop: `trimStringBounds`, the limb scan, and `parseFloat` and `parseInt`
+  (`parse-number-bodies.ts`);
 - the `block { loop }` nest (`counterLoopInstrs`, both formatters, the limb scan, `trimStringBounds`, the i64
   scanner's digit loop);
 - the narrow-carrier box (`buildBoxBigIntBody` and the limb scan);
 - the formatters' cursor write, digit char and `$NativeString` tail;
-- the `NativeStringLayout` literal in `registry/imports.ts`.
+- the `NativeStringLayout` literals in `registry/imports.ts` and `parse-number-native.ts`.
 
-The two StringToBigInt scanners are not folded. See #7741.
+The two StringToBigInt scanners are not folded (#7741). `parseFloat`'s bounds load reads `len` before `off`, so
+folding it would move bytes; #7741 lists it.
+
+**Validator contract (2026-12-03, second review).** `buildStringToBigIntBody` documents that the flattened
+`$NativeString` stays in local `base`, the first of `buildStringToBigIntLocals`' slots. #7732 passes that local as
+`flatLocal` to the exact scan, so the string is flattened once and no private slot is hard-coded.
 
 ## Acceptance criteria
 
@@ -142,8 +149,15 @@ tree is a file copy of `src/` with every touched file taken from `35620698`.
 - `buildExactBigIntFromStringBody(layout, carriers, flatLocal, low64Local, base): Instr[]`.
   - On entry: `flatLocal` holds a flat `$NativeString` that is a valid StringIntegerLiteral; `low64Local` holds its
     value wrapped to i64; the slots from `base` hold their zero defaults.
-  - It is a function tail with result `externref`: it `return`s the narrow carrier, or leaves the wide carrier on
-    the stack at the end.
+  - It must be the whole remaining body of a dedicated function whose result is `externref`: it `return`s the narrow
+    carrier, or leaves the wide carrier on the stack at the end.
+
+`src/runtime/wasmgc/values/string-to-bigint-body.ts` (validator, unchanged signature):
+
+- `buildStringToBigIntBody(layout, flattenHandle, anyLocal, base, onInvalid): Instr[]`.
+  - On entry: `anyLocal` holds the operand as `anyref`.
+  - On exit: one i64 (the value wrapped to 64 bits) is on the stack, and local `base` holds the flattened
+    `$NativeString`. A malformed string runs `onInvalid` instead.
 
 `src/runtime/wasmgc/values/bigint-to-string-bodies.ts`:
 
@@ -156,7 +170,7 @@ tree is a file copy of `src/` with every touched file taken from `35620698`.
 
 | Check | Result |
 |---|---|
-| `.tmp/bigint-bytes.mts`, standalone, `.ts` and `.js` entries: wide `BigInt("0b1" + "0".repeat(128))`, wide `.toString(16)`, `(255n).toString(2)`, `String(BigInt(x))`, `Number`/`trim`/`parseFloat`/`BigInt` of one dynamic string, and all of them in one module (all three helpers are in the binary) | 12/12 sha256 identical |
+| `.tmp/bigint-bytes.mts`, standalone, `.ts` and `.js` entries: wide `BigInt("0b1" + "0".repeat(128))`, wide `.toString(16)`, `(255n).toString(2)`, `String(BigInt(x))`, `Number`/`trim`/`parseFloat`/`BigInt` of one dynamic string, `parseInt`/`parseFloat`/`JSON.stringify` of one dynamic string, and all of them in one module (the BigInt, parse-number and JSON-quote helpers are in the binaries) | 14/14 sha256 identical |
 | `npm run -s check:prepared-bytes` (804 rows, base vs head) | identical |
 | `byte-diff-corpus.mts --corpus sample` (2,744 compiles on default and wasi; test262 from a shallow clone of tc39/test262 HEAD, because the submodule was not checked out) | IDENTICAL: 2,222 identical binaries, 522 compile errors equal on both, 0 differ, 0 crash, 0 order-dependent |
 
@@ -167,6 +181,14 @@ tree is a file copy of `src/` with every touched file taken from `35620698`.
 - The suites that import the touched shared modules pass: `tests/issue-3105.test.ts`, `issue-3518-native-bigint-primitive-bodies`,
   `issue-3518-native-resource-declarations`, `issue-3518-native-string-utf8-rope` and `issue-3518-symbolic-support-ref`
   (5 files, 138 tests).
+- The standalone JSON and parse-number suites (`issue-1599-json-standalone-refuse`, `issue-2933-json-stringify-value`,
+  `issue-3176-json-namespace-reflection`, `issue-3769-json-static-space`, `issue-3771-json-rawjson-symbol`,
+  `issue-6969-parse-number-tostring`, `issue-7267-ambient-json-parse`, `issue-7697-prepared-parse-number`,
+  `issue-3518-native-string-number-resources`, `issue-3673-standalone-gaps`, `issue-3912-native-string-lanes`,
+  `es5-standalone-number-format`): the same 20 tests in 4 files fail with and without this change (base = the
+  touched files taken from `62500cc0`). They are in `issue-1599-json-standalone-refuse`,
+  `issue-3518-native-string-number-resources`, `issue-3771-json-rawjson-symbol` and `issue-6969-parse-number-tostring`.
+  Everything else passes.
 
 ### Line counts
 
@@ -175,9 +197,13 @@ tree is a file copy of `src/` with every touched file taken from `35620698`.
 | `src/codegen/bigint-wide-parse.ts` | 400 | 106 |
 | `src/codegen/bigint-format-native.ts` | 168 | 55 |
 | `src/codegen/bigint-wide.ts` | 939 | 752 |
-| `src/runtime/wasmgc/values/bigint-wide-parse-body.ts` | new | 333 |
+| `src/runtime/wasmgc/values/bigint-wide-parse-body.ts` | new | 290 |
 | `src/runtime/wasmgc/values/bigint-to-string-bodies.ts` | new | 272 |
-| `src/runtime/wasmgc/values/string-to-bigint-body.ts` | 318 | 297 |
+| `src/runtime/wasmgc/values/string-to-bigint-body.ts` | 318 | 302 |
+| `src/runtime/wasmgc/values/parse-number-bodies.ts` | 519 | 458 |
+| `src/runtime/wasmgc/values/json-bodies.ts` | 466 | 457 |
+| `src/runtime/wasmgc/values/string-number-bodies.ts` | 413 | 402 |
+| `src/codegen/parse-number-native.ts` | 299 | 292 |
 | `src/runtime/wasmgc/values/string-whitespace.ts` | 41 | 65 |
 | `src/runtime/wasmgc/values/string-layouts.ts` | 199 | 228 |
 | `src/runtime/wasmgc/values/emit-idioms.ts` | 68 | 69 |
@@ -195,7 +221,7 @@ All pass, with no budget grant:
 - typecheck, lint and prettier.
 
 `scripts/compiler-boundaries.json` lists the two new files as `native-runtime`. It also records the remaining
-boundary of `bigint-wide-parse.ts` and `bigint-format-native.ts`.
+boundary of `bigint-wide-parse.ts`, `bigint-format-native.ts` and `bigint-wide.ts`.
 
 ## Follow-up
 

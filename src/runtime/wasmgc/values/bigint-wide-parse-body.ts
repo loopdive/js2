@@ -19,41 +19,15 @@ import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layo
 import { C_LC_B, C_LC_O, C_LC_X, C_MINUS, C_PLUS, C_ZERO, emitDigitValue } from "./string-number-grammar.js";
 import { skipLeadingWhitespace } from "./string-whitespace.js";
 
-/** Local slots the scan owns, relative to the caller-supplied base index. */
-const O_DATA = 0;
-const O_I = 1;
-const O_END = 2;
-const O_C = 3;
-const O_RADIX = 4;
-const O_DIG = 5;
-const O_LIMBS = 6;
-const O_USED = 7;
-const O_K = 8;
-const O_CARRY = 9;
-const O_T = 10;
-const O_NEG = 11;
-const O_OUT = 12;
+/** The scan's own local slots, in order from the caller's `base` (see `buildExactBigIntFromStringLocals`). */
+const SCAN_SLOTS = ["DATA", "I", "END", "C", "RADIX", "DIG", "LIMBS", "USED", "K", "CARRY", "T", "NEG", "OUT"] as const;
+type ScanSlot = (typeof SCAN_SLOTS)[number];
 
 interface Scan {
   readonly layout: NativeStringLayout;
   readonly carriers: BigIntCarrierTypes;
   /** Absolute local indices: the caller's low-64-bits local and the scan's own slots. */
-  readonly at: {
-    readonly LO: number;
-    readonly DATA: number;
-    readonly I: number;
-    readonly END: number;
-    readonly C: number;
-    readonly RADIX: number;
-    readonly DIG: number;
-    readonly LIMBS: number;
-    readonly USED: number;
-    readonly K: number;
-    readonly CARRY: number;
-    readonly T: number;
-    readonly NEG: number;
-    readonly OUT: number;
-  };
+  readonly at: Readonly<Record<ScanSlot | "LO", number>>;
 }
 
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -291,11 +265,12 @@ export function buildExactBigIntFromStringLocals(layout: NativeStringLayout, car
 }
 
 /**
- * The tail of an `externref`-returning function: scan the flat `$NativeString`
- * in `flatLocal` (a valid StringIntegerLiteral) whose i64 value, wrapped to 64
- * bits, is in `low64Local`. It returns the canonical carrier as `externref`
- * (`return` when narrow; the wide carrier is left on the stack at the end).
- * The slots from `base` must still hold their zero defaults.
+ * Scan the flat `$NativeString` in `flatLocal` (a valid StringIntegerLiteral)
+ * whose i64 value, wrapped to 64 bits, is in `low64Local`, and answer the
+ * canonical carrier as `externref`: it `return`s when narrow and leaves the
+ * wide carrier on the stack at the end. So it must be the whole remaining body
+ * of a dedicated function whose result is `externref`. The slots from `base`
+ * must still hold their zero defaults.
  */
 export function buildExactBigIntFromStringBody(
   layout: NativeStringLayout,
@@ -304,28 +279,10 @@ export function buildExactBigIntFromStringBody(
   low64Local: number,
   base: number,
 ): Instr[] {
-  const s: Scan = {
-    layout,
-    carriers,
-    at: {
-      LO: low64Local,
-      DATA: base + O_DATA,
-      I: base + O_I,
-      END: base + O_END,
-      C: base + O_C,
-      RADIX: base + O_RADIX,
-      DIG: base + O_DIG,
-      LIMBS: base + O_LIMBS,
-      USED: base + O_USED,
-      K: base + O_K,
-      CARRY: base + O_CARRY,
-      T: base + O_T,
-      NEG: base + O_NEG,
-      OUT: base + O_OUT,
-    },
-  };
+  const own = Object.fromEntries(SCAN_SLOTS.map((slot, offset) => [slot, base + offset])) as Record<ScanSlot, number>;
+  const s: Scan = { layout, carriers, at: { ...own, LO: low64Local } };
   return [
-    ...nativeStringBoundsInstrs(layout, flatLocal, s.at.DATA, s.at.I, s.at.END),
+    ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, flatLocal, s.at.DATA, s.at.I, s.at.END),
     ...scanPrefix(s),
     ...accumulateDigits(s),
     ...buildResult(s),

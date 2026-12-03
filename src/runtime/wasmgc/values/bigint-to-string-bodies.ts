@@ -212,7 +212,7 @@ export function buildWideBigIntToStringRadixDefinition(
 ): { locals: LocalDef[]; body: Instr[] } {
   const { WIDE, WORK, N, BUF, CURSOR, CAP } = WIDE_SLOTS;
   const data = layout.nativeStrDataTypeIdx;
-  const capMinusOne: Instr[] = [get(CAP), i32c(1), { op: "i32.sub" }];
+  const capMinusOne = (): Instr[] => [get(CAP), i32c(1), { op: "i32.sub" }];
   const body: Instr[] = [
     get(P_VALUE),
     { op: "ref.cast", typeIdx: carriers.wide },
@@ -238,7 +238,7 @@ export function buildWideBigIntToStringRadixDefinition(
     { op: "local.tee", index: CAP },
     { op: "array.new_default", typeIdx: data },
     set(BUF),
-    ...capMinusOne,
+    ...capMinusOne(),
     set(CURSOR),
     ...whileLoopInstrs([
       ...trimLeadingZeroLimbs(carriers),
@@ -252,7 +252,7 @@ export function buildWideBigIntToStringRadixDefinition(
     i32c(0),
     { op: "i32.lt_s" },
     { op: "if", blockType: { kind: "empty" }, then: writeAtCursor(data, BUF, CURSOR, [i32c(45)]) },
-    ...stringFromCursor(layout, BUF, CURSOR, capMinusOne),
+    ...stringFromCursor(layout, BUF, CURSOR, capMinusOne()),
   ];
   return {
     locals: [
