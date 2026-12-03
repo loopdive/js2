@@ -1,9 +1,10 @@
 ---
 id: 7693
 title: "Prepared path: a dynamic string's own length and index keys, and slice/charAt/lastIndexOf/substr/substring"
-status: in-review
+status: done
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
+completed: 2026-12-03
 priority: high
 feasibility: medium
 reasoning_effort: high
