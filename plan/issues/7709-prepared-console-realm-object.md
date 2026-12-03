@@ -88,6 +88,23 @@ share one algorithm and one rung; the held-object lookup is one table, not one
 predicate per object; no file or function grows past its budget without a
 grant here.
 
+### Plan changes (2026-12-03, after two reviews)
+
+- **Module.** The algorithm lives in its own `program/dynamic-console.ts`
+  (not `builtin-method-algorithms.ts`), beside `dynamic-date.ts` and
+  `dynamic-array-join.ts`. One per-argument path appends each argument's text
+  to a line slot; the call's own arguments and the built-in caller's argument
+  vector (`forEachArgument`, shared with `String.fromCharCode`, in
+  `program/slot-instrs.ts`) both feed it.
+- **Rendering replaces the ToString scope decision above.** An argument prints
+  as node prints a primitive: ToString of a string, boolean, `null`,
+  `undefined` or number, except `-0`. What node prints otherwise is the
+  run-time abort, never a ToString: an object or a function (node inspects
+  it) and a first string argument with a `%` followed by more arguments (node
+  applies `util.format`). Full formatting stays B2.
+- **Calls through a value** (`var f = console.log`, `console.log.call(…)`)
+  are served through the built-in caller.
+
 ## Acceptance
 
 - The acorn repro compiles and agrees with node (`agreesWithNode`).
@@ -101,52 +118,42 @@ grant here.
 
 ## Result (2026-12-03)
 
-Implemented on the plan's route. Deviations from the plan, and why:
+Implemented as planned, with the plan changes above. Further deviations:
 
-- **Rendering is node's, not ToString** (plan: ToString via `stringOf`). An
-  argument prints as node's console prints a primitive: ToString of a string,
-  boolean, `null`, `undefined`, a number, except `-0`. Node prints an object or
-  a function by inspection, which the realm does not model: such an argument
-  is the run-time abort (`console output of an object: node prints it by
-  inspection`), so no user `toString` runs. The ordinary IR's renderer
-  (`IR_CONSOLE_FORMAT_VALUE_FN`) is not reusable here: it is a legacy-codegen
-  helper over the legacy `any` string representation (`ensureAnyToStringHelper`),
-  with no provider in the Prepared native setup and no carrier ABI; the
-  Prepared rule is the same rule for the values both print.
 - **Five rungs, one algorithm** (plan: one rung over the five ids). A rung
   matches a method-call site by its single `name`, so each method has its own
-  identity rung (`BUILTIN_RUNG_NAMES.console`); all five run `consoleWrite`
-  (`program/dynamic-console.ts`).
-- **Calls through a value work.** `var f = console.log; f(x)` and
-  `console.log.call(console, x)` reach the built-in caller, which hands the
-  rung the argument vector; `consoleWrite` then joins every argument the vector
-  holds. A console method name is a value builtin only where the program holds
-  the console (`RealmObject.values`), so `var log` keeps its bytes.
+  identity rung (`BUILTIN_RUNG_NAMES.console`); all five run `consoleWrite`.
 - **The held-object table** is `REALM_OBJECT_ROWS` in
-  `program/builtin-prototype-keys.ts` (name, `%name%` id, family, the member a
-  source must spell for Math, the value names for console). It drives
-  `programObjects`, `HELD_FAMILIES`, `admittedKinds` and the object tag (a
-  realm object's @@toStringTag is its name), which removes the four Math-only
-  checks.
+  `program/builtin-prototype-keys.ts`, read off the catalog rows: name, id
+  (`intrinsicId(name)`, the catalog's own derivation), family, the row's
+  methods and, for an identity-only row (Math), its modelled members. One rule
+  for every row: the program holds the object where it reads it and, for an
+  identity-only row, names a modelled member; a method name counts as a value
+  only where the program holds its object (`var log` is no console method).
+  The table drives `programObjects`, `HELD_FAMILIES`, `admittedKinds` and the
+  object tag (a realm object's @@toStringTag is its name), which removes the
+  Math-only checks.
 - **Step 5 lives in the presentation census**, not the backend: the native
   string output setup already selected the stdout sink, but
-  `compiler/prepared-provider-census.ts` did not join its provider
-  (`async.native.console-append`). It is now one of the string output
-  features, demanded by a call of the sink (`irStdoutAppendDemand`, which shares
-  `callsIntrinsic` with `irStringCompareDemand`).
+  `compiler/prepared-provider-census.ts` did not join its provider. It is now
+  one of the string output features (`NATIVE_STDOUT_APPEND_FEATURE`, one
+  constant for every site), demanded by a call of the sink
+  (`irStdoutAppendDemand`, which shares `callsIntrinsic` with
+  `irStringCompareDemand`).
 - The catalog's Math and console rows share `plainObjectRows`; the console ids
-  are appended to `NATIVE_VALUE_INTRINSICS` (positional selectors).
-- `program/slot-instrs.ts` holds the slot-loop instructions `Array.prototype.join`
-  and the console share (moved out of `dynamic-array-join.ts`).
+  are appended to the positional `NATIVE_VALUE_INTRINSICS`.
+- `program/slot-instrs.ts` also replaces the local f64-constant and slot
+  helpers of `dynamic-array-join.ts`, `dynamic-builtin-call.ts`,
+  `dynamic-function-methods.ts`, `dynamic-array-constructors.ts` and
+  `dynamic-date.ts`.
 
 Known gaps: node's console has more members (`createTask`), enumerable
 methods and a non-root prototype; `call` passes at most three arguments (the
-existing `CALL_ARGUMENTS` abort). The fromCharCode loop in
-`dynamic-builtin-call.ts` could also use `slot-instrs.ts` (not folded here).
+existing `CALL_ARGUMENTS` abort).
 
 ## Test Results
 
-- `tests/issue-7709-prepared-console.test.ts` (6 tests, output compared with
+- `tests/issue-7709-prepared-console.test.ts` (7 tests, output compared with
   real node, stdout and stderr in order) pass.
 - `tests/issue-3518-native-realm-requirements.test.ts`,
   `tests/issue-3518-prepared-native-main-lowering.test.ts`,

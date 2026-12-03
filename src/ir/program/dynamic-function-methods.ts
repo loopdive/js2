@@ -37,6 +37,7 @@ import { unlessStringObject } from "./own-property-guards.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { number } from "./slot-instrs.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -74,12 +75,6 @@ export const closureCall = (
   args,
   result,
   resultType,
-});
-const number = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result,
-  resultType: F64,
 });
 
 /** Element `index` of the argument vector `vector` (`undefined` past its end). */

@@ -44,6 +44,7 @@ import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import type { RuntimeFeature } from "../ir/runtime/contracts/manifest.js";
 import {
+  NATIVE_STDOUT_APPEND_FEATURE,
   STRING_CONCAT_RUNTIME_FEATURES,
   STRING_CONST_RUNTIME_FEATURES,
   STRING_EQ_RUNTIME_FEATURES,
@@ -276,22 +277,20 @@ function nativeGlobalMatches(emission: EmittedPreparedIrProgram, slots: readonly
   const type = completedValType(slots, declaration.valueType);
   return global.mutable === declaration.mutable && preparedIrDataMismatch(type, global.type) === undefined;
 }
-/** (#7709) The stdout sink (`console.log`'s line), which the native string output setup implements. */
-const STDOUT_APPEND_FEATURE: RuntimeFeature = "async.native.console-append";
 /** (#7354 Str) The string feature families a Prepared presentation selects (`preparedPresentationPolicy`). */
 const STRING_FEATURES: ReadonlySet<string> = new Set([
   ...STRING_CONST_RUNTIME_FEATURES,
   ...STRING_EQ_RUNTIME_FEATURES,
   ...STRING_LEN_RUNTIME_FEATURES,
   ...STRING_CONCAT_RUNTIME_FEATURES,
-  STDOUT_APPEND_FEATURE,
+  NATIVE_STDOUT_APPEND_FEATURE,
 ]);
 /**
  * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
  * table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518 validator
- * relocation receipts pin; the string rows restate its string rows with the family constants.) (#7709) The manifest
- * selects the stdout sink by the callable declaration of a call of it (`async.native.console-append`), not by that
- * table: `irStdoutAppendDemand` scans for the same call.
+ * relocation receipts pin; the first six rows below copy its string rows, written with the family constants.) (#7709)
+ * The last row is not in that table: the manifest selects the stdout sink by the callable declaration of a call of it
+ * (`NATIVE_STDOUT_APPEND_FEATURE`), and `irStdoutAppendDemand` scans for the same call.
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
   const constant = irStringConstDemand(functions);
@@ -303,7 +302,7 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
     [irStringLenDemand(functions), STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
-    [irStdoutAppendDemand(functions), STDOUT_APPEND_FEATURE],
+    [irStdoutAppendDemand(functions), NATIVE_STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
 }
@@ -311,7 +310,7 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
 const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
   "js.string.concat": ["output", "concat"],
-  [STDOUT_APPEND_FEATURE]: ["output", "stdout-append"],
+  [NATIVE_STDOUT_APPEND_FEATURE]: ["output", "stdout-append"],
 };
 
 function ownDataValue(value: object, key: PropertyKey): unknown {

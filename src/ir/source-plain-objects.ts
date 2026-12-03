@@ -35,7 +35,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
   realmObjectOf,
-  REALM_OBJECT_ROWS,
+  realmObjectOfMethod,
   type RealmFamily,
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
@@ -76,6 +76,7 @@ export function programObjects(
   let namesSymbol = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
+  const objectMethodValues = new Map<string, RealmObject>();
   let globalObject = false;
   let deletes = false;
   let createsFromPrototype = false;
@@ -166,15 +167,19 @@ export function programObjects(
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
-      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
+      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) {
+        const owner = realmObjectOfMethod(node.text);
+        if (owner === undefined) methodValues.add(node.text);
+        else objectMethodValues.set(node.text, owner);
+      }
     }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  for (const { family, spelled } of realmObjects)
-    if (spelled === undefined || memberNames.has(spelled)) realmFamilies.add(family);
-  for (const { family, values = [] } of REALM_OBJECT_ROWS)
-    if (!realmFamilies.has(family)) values.forEach((name) => methodValues.delete(name));
+  for (const { family, modelled } of realmObjects)
+    if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
+  // (#7709) A realm plain object's method name reads its method only where the program holds the object (`var log`).
+  for (const [name, { family }] of objectMethodValues) if (realmFamilies.has(family)) methodValues.add(name);
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))

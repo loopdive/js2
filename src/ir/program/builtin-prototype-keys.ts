@@ -30,6 +30,7 @@ import {
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
+  intrinsicId,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -108,31 +109,35 @@ interface RealmFamilyNames {
   readonly function: "Function";
 }
 /**
- * (#7709) A realm plain object: its global name and catalog id (`%name%`, as a constructor's), the family a program
- * holds it with (`programObjects`), `spelled`, a member the source must name for the program to hold it (Math's one
- * modelled method), and `values`, the method names that are value builtins (`VALUE_BUILTIN_NAMES`) only where the
- * program holds it (`var log` reads no console method). Its own @@toStringTag is its name.
+ * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
+ * with (`programObjects`), its methods (the row's properties) and, for an identity-only row (Math), the members the
+ * realm models, one of which the source must name for the program to hold it. Its own @@toStringTag is its name.
  */
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
   readonly family: "math" | "console";
-  readonly spelled?: string;
-  readonly values?: readonly string[];
+  readonly methods: readonly string[];
+  readonly modelled?: readonly string[];
 }
-const realmObject = (
-  name: string,
-  family: RealmObject["family"],
-  members: Pick<RealmObject, "spelled" | "values"> = {},
-): RealmObject => ({ name, id: `%${name}%`, family, ...members });
+const realmObject = (name: string, family: RealmObject["family"]): RealmObject => {
+  const id = intrinsicId(name);
+  const row = NATIVE_REALM_CATALOG.intrinsics.find((candidate) => candidate.id === id)!;
+  return { name, id, family, methods: [...stringKeys(row.properties)], modelled: row.identityOnly };
+};
 /** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
 export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
-  realmObject("Math", "math", { spelled: "pow" }),
-  realmObject("console", "console", { values: CONSOLE_METHODS }),
+  realmObject("Math", "math"),
+  realmObject("console", "console"),
 ];
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
+const REALM_OBJECT_METHODS = new Map(
+  REALM_OBJECT_ROWS.flatMap((row) => row.methods.map((name) => [name, row] as const)),
+);
+/** The realm plain object whose method `name` is, if one's is: its value is that object's, held only with it. */
+export const realmObjectOfMethod = (name: string): RealmObject | undefined => REALM_OBJECT_METHODS.get(name);
 export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's

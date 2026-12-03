@@ -272,11 +272,13 @@ const functionMethods: readonly Method[] = [
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
+/** The catalog id of the intrinsic the global `name` names (`%Math%`). */
+export const intrinsicId = (name: string) => `%${name}%`;
 
-export const MATH_ID = "%Math%";
+export const MATH_ID = intrinsicId("Math");
 export const MATH_POW_ID = realmMethodId("Math", "pow");
 /** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
-export const CONSOLE_ID = "%console%";
+export const CONSOLE_ID = intrinsicId("console");
 export const CONSOLE_METHOD_IDS = CONSOLE_METHODS.map((name) => realmMethodId("console", name));
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
@@ -307,11 +309,11 @@ const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
  * properties, each row held on its own. `identityOnly`: the members modelled, where the object has more.
  */
 function plainObjectRows(
-  id: string,
   name: string,
   methods: readonly Method[],
   identityOnly?: readonly string[],
 ): NativeRealmIntrinsic[] {
+  const id = intrinsicId(name);
   const object: NativeRealmIntrinsic = {
     id,
     heldWith: id,
@@ -938,9 +940,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     globalObjectRow,
     ...arrayRows(),
     ...dateRows(),
-    ...plainObjectRows(MATH_ID, "Math", [["pow", 2, ["ToNumber", "Number::exponentiate"]]], ["pow"]),
+    ...plainObjectRows("Math", [["pow", 2, ["ToNumber", "Number::exponentiate"]]], ["pow"]),
     ...plainObjectRows(
-      CONSOLE_ID,
       "console",
       CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
     ),

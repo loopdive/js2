@@ -91,6 +91,24 @@ console.warn.call(console, "c", -0, "d");`);
     );
   }, 120_000);
 
+  it("aborts on a format string followed by more arguments, which node formats", async () => {
+    // A `%` alone, or in a later argument, prints as it is.
+    await printsAsNode(`console.log("50%"); console.log("a", "b%s"); var f = console.log; f("%d");`);
+    const formatted: Readonly<Record<string, string>> = {
+      'console.log("a%sb", 1);': "a1b\n",
+      'console.log("50%%", 1);': "50% 1\n",
+      'var f = console.log; f("%d items", 3);': "3 items\n",
+    };
+    for (const [source, printed] of Object.entries(formatted)) {
+      expect(nodeOutput(source)).toBe(printed);
+      await abortsAtRunTime(
+        source,
+        runnerOptions(),
+        "console output of a format string: node formats it with util.format",
+      );
+    }
+  }, 120_000);
+
   it("still throws for a read of an undeclared global", async () => {
     expect(() => new Function("nosuch.x;")()).toThrow(ReferenceError);
     expect(await runPrepared("nosuch.x;")).toBe("threw");

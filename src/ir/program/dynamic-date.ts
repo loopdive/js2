@@ -10,6 +10,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorThen, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64 } from "./dynamic-value-types.js";
+import { number } from "./slot-instrs.js";
 
 /** Arguments have already been evaluated. Coerce only the supplied calendar parts, in order. */
 function dateCalendarTime(
@@ -17,12 +18,6 @@ function dateCalendarTime(
   { instr, args, argumentVector }: Pick<BuiltinCall, "args" | "argumentVector"> & { instr: IrInstr },
   result: IrValueId,
 ): IrInstr[] {
-  const number = (value: number, r: IrValueId): IrInstr => ({
-    kind: "const",
-    value: { kind: "f64", value },
-    result: r,
-    resultType: F64,
-  });
   const body: IrInstr[] = [];
   const count = b.fresh();
   if (argumentVector !== undefined)

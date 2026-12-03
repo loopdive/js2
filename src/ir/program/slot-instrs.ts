@@ -5,7 +5,9 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
-import { CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
+import { closureCall } from "./dynamic-function-methods.js";
+import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
 
 export const statement = { result: null, resultType: null };
 export const number = (value: number, result: IrValueId): IrInstr => ({
@@ -43,5 +45,42 @@ export function appendText(b: ChainBuilders, instr: IrInstr, output: number, tex
     b.concat(previous, text, joined),
     carried(joined, carrier),
     write(output, carrier),
+  ];
+}
+
+/**
+ * `body` on each element of the built-in caller's argument `vector` (`count` of them), in order, the index in the f64
+ * slot `slot`: `body` gets the element and its index.
+ */
+export function forEachArgument(
+  b: ChainBuilders,
+  vector: IrValueId,
+  count: IrValueId,
+  slot: number,
+  body: (argument: IrValueId, index: IrValueId) => IrInstr[],
+): IrInstr[] {
+  const [zero, one, checkIndex, inRange, index, argument] = Array.from({ length: 6 }, b.fresh);
+  const each = body(argument, index);
+  const next = b.fresh();
+  return [
+    number(0, zero),
+    number(1, one),
+    write(slot, zero),
+    {
+      kind: "while.loop",
+      cond: [
+        read(slot, checkIndex),
+        { kind: "binary", op: "f64.lt", lhs: checkIndex, rhs: count, result: inRange, resultType: BOOLEAN },
+      ],
+      condValue: inRange,
+      body: [
+        read(slot, index),
+        closureCall(IR_CLOSURE_ARGUMENT, [vector, index], argument),
+        ...each,
+        { kind: "binary", op: "f64.add", lhs: index, rhs: one, result: next, resultType: F64 },
+        write(slot, next),
+      ],
+      ...statement,
+    },
   ];
 }
