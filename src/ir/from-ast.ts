@@ -13002,6 +13002,10 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== id) {
     return withMutationSourceSite(cx, id, () => lowerIdentifierAssignment(id, rhs, cx));
   }
+  const value = skipOuterExpressions(rhs);
+  // Resolving a bare reference on the closed lane is inert. GetValue may throw before PutValue.
+  if (ts.isIdentifier(value) && classifyIdentifierRead(value, cx).kind === "unresolvable-read")
+    return lowerExpr(rhs, cx, irDynamic());
   refuseImmutableWrite(id, "assignment to", cx);
   const target = identifierWriteTarget(id, rhs, cx) ?? refuseUndeclaredWrite(id, cx);
   return storeIdentifierWrite(id, target, { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) }, cx);
@@ -13167,6 +13171,13 @@ function storeIdentifierWrite(
   return result;
 }
 
+/** Resolve GetValue before the right operand or write-back of an unbound update. */
+function lowerUnboundUpdate(id: ts.Identifier, cx: LowerCtx, action: string): IrValueId {
+  if (classifyIdentifierRead(id, cx).kind === "unresolvable-read")
+    return functionObjects.lowerUnresolvableRead(id.text, cx.builder);
+  demoteToLegacy("compound-assign-unsupported", `ir/from-ast: ${action} "${id.text}" in ${cx.funcName}`);
+}
+
 /** Store and return `<id> <op>= <expr>` through the existing binary producers.
  * Promoted slots retain i32 storage but return the JavaScript numeric value. */
 function lowerCompoundAssignment(
@@ -13180,12 +13191,7 @@ function lowerCompoundAssignment(
   }
   refuseImmutableWrite(id, "compound assignment to", cx);
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
-  if (!binding) {
-    demoteToLegacy(
-      "compound-assign-unsupported",
-      `ir/from-ast: compound assign to undeclared identifier "${id.text}" in ${cx.funcName}`,
-    );
-  }
+  if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
   const capturedCell = binding.kind === "local" && binding.type.kind === "boxed" ? binding : undefined;
   if (binding.kind !== "slot" && binding.kind !== "moduleGlobal" && !capturedCell) {
     refuseNonSlotWrite(id, "compound assign to non-slot binding", cx);
@@ -13341,11 +13347,10 @@ function lowerIncrementDecrement(
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);
-    if (!writable)
-      demoteToLegacy(
-        "compound-assign-unsupported",
-        `ir/from-ast: increment/decrement of undeclared "${id.text}" in ${cx.funcName}`,
-      );
+    if (!writable) {
+      const value = lowerUnboundUpdate(id, cx, "increment/decrement of undeclared");
+      return { old: value, updated: value };
+    }
     requireMatchingModuleBindingOwner(writable, cx.ownerUnitId, cx.funcName);
     lowerResolvedModuleBindingTdzCheck(id.text, writable, cx);
     binding = { kind: "moduleGlobal", globalRef: writable.globalRef, type: writable.type };
