@@ -5,3 +5,6 @@
  * it (`native-in.ts`).
  */
 export const IN_HAS_PROPERTY = "__extern_has_in_ir";
+
+/** Expanded by Prepared realm legalization before runtime planning. */
+export const IR_DYNAMIC_IN = "__ir_dynamic_in";

@@ -10,6 +10,7 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import {
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
@@ -29,6 +30,7 @@ import {
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
+  intrinsicId,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -106,7 +108,37 @@ interface RealmFamilyNames {
   readonly object: "Object";
   readonly function: "Function";
 }
-export type RealmFamily = keyof RealmFamilyNames | "math";
+/**
+ * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
+ * with (`programObjects`), its methods (the row's properties) and, for an identity-only row (Math), the members the
+ * realm models, one of which the source must name for the program to hold it. Its own @@toStringTag is its name.
+ */
+export interface RealmObject {
+  readonly name: string;
+  readonly id: string;
+  readonly family: "math" | "console";
+  readonly methods: readonly string[];
+  readonly modelled?: readonly string[];
+}
+const realmObject = (name: string, family: RealmObject["family"]): RealmObject => {
+  const id = intrinsicId(name);
+  const row = NATIVE_REALM_CATALOG.intrinsics.find((candidate) => candidate.id === id)!;
+  return { name, id, family, methods: [...stringKeys(row.properties)], modelled: row.identityOnly };
+};
+/** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
+export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
+  realmObject("Math", "math"),
+  realmObject("console", "console"),
+];
+const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
+/** The realm's plain object the global `name` names, if it names one. */
+export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
+const REALM_OBJECT_METHODS = new Map(
+  REALM_OBJECT_ROWS.flatMap((row) => row.methods.map((name) => [name, row] as const)),
+);
+/** The realm plain object whose method `name` is, if one's is: its value is that object's, held only with it. */
+export const realmObjectOfMethod = (name: string): RealmObject | undefined => REALM_OBJECT_METHODS.get(name);
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "regexp";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -135,6 +167,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
 export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
+export { REGEXP_EXEC_ID, REGEXP_TEST_ID, REGEXP_TEST_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#7557, #7560) Function.prototype's methods the realm holds by name (`call`, `apply`, `bind`), and one's catalog id. */
 export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.prototype"];
 export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];
@@ -242,6 +275,10 @@ export function realmStringKeys(...intrinsicIds: readonly string[]): ReadonlySet
   return stringKeys(propertiesOf(intrinsicIds));
 }
 
+/** A miss for a catalogued name may come from an incompletely populated intrinsic in the chain. */
+const catalogKeys = stringKeys(NATIVE_REALM_CATALOG.intrinsics.flatMap(({ properties }) => properties));
+export const isRealmCatalogKey = (key: string): boolean => catalogKeys.has(key);
+
 /** The string keys `Object.prototype` owns (§20.1.3, Annex B.2.2 included). */
 export const OBJECT_PROTOTYPE_KEYS = realmStringKeys("%Object.prototype%");
 
@@ -296,6 +333,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   math: "pow",
+  console: CONSOLE_METHODS,
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   arrayJoin: ARRAY_JOIN_METHOD,

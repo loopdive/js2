@@ -16,7 +16,7 @@ import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
-import { FUNCTION_PROTOTYPE_METHODS, type RealmFamily } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_METHODS, REALM_OBJECT_ROWS, type RealmFamily } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
@@ -253,9 +253,9 @@ export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): 
 
 /**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
- * an error, (#7561) a wrapper, (#7352) an array or (#7574) the realm's root, which are ordinary objects, and (F1) the
- * function kind only where it creates function values or (G1) may hold a built-in one (a realm constructor, an error's
- * methods).
+ * an error, (#7561) a wrapper, (#7352) an array, (#7574) the realm's root or (#7709) a realm plain object, which are
+ * ordinary objects, and (F1) the function kind only where it creates function values or (G1) may hold a built-in one
+ * (a realm constructor, an error's methods).
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;
@@ -266,7 +266,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "error") ||
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
-        holdsFamily(program, "math") ||
+        REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family)) ||
+        holdsFamily(program, "regexp") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins),

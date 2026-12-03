@@ -38,11 +38,13 @@ import {
   irStringConstDemand,
   irStringEqDemand,
   irStringLenDemand,
+  irStdoutAppendDemand,
 } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import type { RuntimeFeature } from "../ir/runtime/contracts/manifest.js";
 import {
+  NATIVE_STDOUT_APPEND_FEATURE,
   STRING_CONCAT_RUNTIME_FEATURES,
   STRING_CONST_RUNTIME_FEATURES,
   STRING_EQ_RUNTIME_FEATURES,
@@ -281,11 +283,14 @@ const STRING_FEATURES: ReadonlySet<string> = new Set([
   ...STRING_EQ_RUNTIME_FEATURES,
   ...STRING_LEN_RUNTIME_FEATURES,
   ...STRING_CONCAT_RUNTIME_FEATURES,
+  NATIVE_STDOUT_APPEND_FEATURE,
 ]);
 /**
  * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
  * table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518 validator
- * relocation receipts pin; these four rows restate its string rows with the family constants.)
+ * relocation receipts pin; the first six rows below copy its string rows, written with the family constants.) (#7709)
+ * The last row is not in that table: the manifest selects the stdout sink by the callable declaration of a call of it
+ * (`NATIVE_STDOUT_APPEND_FEATURE`), and `irStdoutAppendDemand` scans for the same call.
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
   const constant = irStringConstDemand(functions);
@@ -297,6 +302,7 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
     [irStringLenDemand(functions), STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
+    [irStdoutAppendDemand(functions), NATIVE_STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
 }
@@ -304,6 +310,7 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
 const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
   "js.string.concat": ["output", "concat"],
+  [NATIVE_STDOUT_APPEND_FEATURE]: ["output", "stdout-append"],
 };
 
 function ownDataValue(value: object, key: PropertyKey): unknown {

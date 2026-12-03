@@ -47,6 +47,7 @@ import {
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { consoleWrite } from "./dynamic-console.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -54,6 +55,8 @@ import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js"
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { regexpTest } from "./dynamic-regexp-test.js";
+import { REGEXP_TEST_ID, REGEXP_TEST_METHOD } from "./builtin-prototype-keys.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -136,6 +139,11 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "math")
       ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
       : []),
+    ...(holdsFamily(program, "console")
+      ? BUILTIN_RUNG_NAMES.console.map((name) =>
+          identityRung(realmMethodId("console", name), consoleWrite, { name, thisless: true }),
+        )
+      : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
         ({ ids, test }): BuiltinRung => ({
@@ -154,6 +162,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         ]
       : []),
+    ...(holdsFamily(program, "regexp") ? [identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD })] : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;
       return native === undefined

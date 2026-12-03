@@ -10,12 +10,12 @@
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { F64 } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
-import { nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
+import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, booleanConst, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { unlessUnheldOwnKey } from "./own-property-guards.js";
-import { constantArgumentOf } from "./dynamic-member-access.js";
+import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 
 const HELPER_PREFIX = "__ir_object_static:";
@@ -29,7 +29,8 @@ export function objectStaticOfHelper(symbol: string): NativeObjectStatic | undef
 /** The legalization's builders, with its ToString (`stringOf`, ToPropertyKey here). */
 export type ObjectStaticBuilders = ChainBuilders & {
   readonly slot: (name: string, type: IrSlotDef["type"]) => number;
-  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
+  /** `held`: the kinds `value` may hold, where fewer than its own (one arm of a kind chain). */
+  readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId, held?: readonly CarrierKind[]) => IrInstr[];
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
   /** (#7561) What the program allows its values (the wrapper kinds it can hold). */
   readonly program: LegalizationProgram;
@@ -55,6 +56,51 @@ export function hasConstantObjectStaticKey(
 export function toPropertyKey(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, text: IrValueId): IrInstr[] {
   const known = constantArgumentOf(b.definitions, value);
   return known === undefined ? b.stringOf(instr, value, text) : [b.text(known, text)];
+}
+
+/** The evaluated operands reach HasProperty without reading a property or converting a key on a primitive RHS. */
+export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInstr[] {
+  const [receiver, operand] = instr.args as readonly [IrValueId, IrValueId];
+  const valid = b.holds(instr, receiver, b.admitted.filter(served));
+  const invalid = (r: IrValueId) =>
+    typeErrorThen({ ...b, carrier: CARRIER }, "Cannot use 'in' operator on a non-object", booleanConst(false, r));
+  const lookup = (r: IrValueId): IrInstr[] => {
+    const literal = constantOperandOf(b.definitions, operand);
+    const known =
+      literal?.kind === "const" && literal.value.kind === "f64"
+        ? String(literal.value.value)
+        : constantArgumentOf(b.definitions, operand);
+    const safeMiss =
+      known !== undefined &&
+      !isRealmCatalogKey(known) &&
+      !(b.program.objects.wrappers.has("String") && isArrayIndexKey(known));
+    const [text, key, found] = [b.fresh(), b.fresh(), b.fresh()];
+    const query = [
+      ...(known === undefined ? toPropertyKey(b, instr, operand, text) : [b.text(known, text)]),
+      carried(text, key),
+      realmCall("js.object.has", [receiver, key], safeMiss ? r : found),
+    ];
+    if (safeMiss) return query;
+    return [
+      ...query,
+      b.branch(
+        found,
+        (s) => [booleanConst(true, s)],
+        (s) => {
+          const unread = b.fresh();
+          return [
+            ...b.abort(instr, "property presence can depend on unpopulated realm properties", unread),
+            { kind: "unary", op: "ref.is_null", rand: unread, result: s, resultType: BOOLEAN },
+          ];
+        },
+        r,
+        BOOLEAN,
+      ),
+    ];
+  };
+  const result = instr.result!;
+  if (valid.known !== undefined) return valid.known ? lookup(result) : invalid(result);
+  return [...valid.instrs, b.branch(valid.cond, lookup, invalid, result, BOOLEAN)];
 }
 
 /**

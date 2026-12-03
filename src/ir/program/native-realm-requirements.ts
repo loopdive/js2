@@ -3,10 +3,10 @@ import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   DATE_ID,
   DATE_PROTOTYPE_ID,
+  REGEXP_ID,
+  REGEXP_PROTOTYPE_ID,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
-  MATH_ID,
-  MATH_POW_ID,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -24,6 +24,7 @@ import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   OBJECT_PROTOTYPE_ID,
+  REALM_OBJECT_ROWS,
   objectPrototypeMethodId,
   objectStaticId,
 } from "./builtin-prototype-keys.js";
@@ -164,7 +165,7 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
  * reserve its constructor and, where the Error family is held, pin %RangeError%.
  */
 export const raisesRangeError = (uses: readonly Use[]): boolean =>
-  uses.some((use) => use.feature === "js.object.create-range-error");
+  uses.some((use) => use.feature === "js.object.create-range-error" || use.feature === "js.object.regexp-match");
 /** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
 const CHAIN_FEATURES: ReadonlySet<string> = new Set(["js.object.get", "js.object.set", "js.object.has"]);
@@ -322,10 +323,22 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
   {
-    members: [MATH_ID, MATH_POW_ID],
-    contracts: new Set(),
-    base: [MATH_ID, MATH_POW_ID],
+    members: familyIntrinsics(["RegExp"]),
+    contracts: new Set(["js.object.create-regexp", "js.object.is-regexp", "js.object.regexp-match"]),
+    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
+    pinned: pinnedMembers([
+      {
+        name: "RegExp",
+        creates: (use) => use.feature === "js.object.create-regexp",
+        always: ["exec"],
+      },
+    ]),
   },
+  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone.
+  ...REALM_OBJECT_ROWS.map(({ name }): HeldFamily => {
+    const members = familyIntrinsics([name]);
+    return { members, contracts: new Set(), base: members };
+  }),
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
   {

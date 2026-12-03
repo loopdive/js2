@@ -34,6 +34,7 @@ import { unlessStringObject } from "./own-property-guards.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { argumentOf, closureCall, number } from "./slot-instrs.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -53,32 +54,6 @@ export type CallerRung = Pick<BuiltinRung, "name" | "ids"> & {
  */
 const LIST_LIMIT = 10_000;
 const STRING: IrType = Object.freeze({ kind: "string" });
-
-/** The caller-route callable `symbol` on `args`, into `result`. */
-export const closureCall = (
-  symbol: string,
-  args: readonly IrValueId[],
-  result: IrValueId,
-  resultType = CARRIER,
-): IrInstr => ({
-  kind: "call",
-  target: irIntrinsicFuncRef(symbol),
-  args,
-  result,
-  resultType,
-});
-const number = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result,
-  resultType: F64,
-});
-
-/** Element `index` of the argument vector `vector` (`undefined` past its end). */
-export function argumentOf(b: ObjectStaticBuilders, vector: IrValueId, index: number) {
-  const [position, value] = [b.fresh(), b.fresh()];
-  return { value, instrs: [number(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
-}
 
 /** max(0, `value`) into `result` (NaN gives 0). */
 function nonNegative(b: ObjectStaticBuilders, value: IrValueId, result: IrValueId): IrInstr[] {

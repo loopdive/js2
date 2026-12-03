@@ -9,16 +9,21 @@
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
-import { MATH_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { GLOBAL_OBJECT_ID, REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
+import {
+  GLOBAL_OBJECT_ID,
+  REALM_BRAND,
+  REALM_OBJECT_ROWS,
+  WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
+} from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
 /** The builtinTag of each realm brand (§20.1.3.6 steps 5 and 9). */
-const BRAND_TAG = { array: "Array", error: "Error", date: "Date" } as const satisfies Record<
+const BRAND_TAG = { array: "Array", error: "Error", regexp: "RegExp", date: "Date" } as const satisfies Record<
   keyof typeof REALM_BRAND,
   string
 >;
@@ -44,7 +49,7 @@ export function objectTagOf(
   );
 }
 
-/** Objects with an own @@toStringTag: the realm knows Math's tag, while the global object's is host-specific. */
+/** Objects with an own @@toStringTag: a realm plain object's is its name; the global object's is the host's. */
 function objectTag(
   b: ChainBuilders,
   program: LegalizationProgram,
@@ -58,7 +63,8 @@ function objectTag(
       id: GLOBAL_OBJECT_ID,
       answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
     });
-  if (holdsFamily(program, "math")) tagged.push({ id: MATH_ID, answer: (r) => [b.text("[object Math]", r)] });
+  for (const { id, family, name } of REALM_OBJECT_ROWS)
+    if (holdsFamily(program, family)) tagged.push({ id, answer: (r) => [b.text(`[object ${name}]`, r)] });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, answer }) =>
@@ -85,7 +91,7 @@ function ownTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const brands = (["array", "error", "date"] as const).filter((family) => holdsFamily(program, family));
+  const brands = (["array", "error", "regexp", "date"] as const).filter((family) => holdsFamily(program, family));
   const plain = brands.reduceRight(
     (otherwise: (r: IrValueId) => IrInstr[], brand) =>
       (r: IrValueId): IrInstr[] => {
