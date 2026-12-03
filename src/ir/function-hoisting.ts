@@ -6,10 +6,12 @@
  * here.
  */
 import { ts, forEachChild } from "../ts-api.js";
-import { isStrictContext } from "../shared/is-strict-function.js";
+import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
-import type { AstToIrOptions, IrFromAstResolver } from "./from-ast.js";
+import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
+import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
 
 /**
@@ -22,15 +24,22 @@ export type HoistedStorage = "cell" | "slot";
 export function functionEntry(
   body: ts.Block,
   resolver: Pick<IrFromAstResolver, "dynamicClosureSignature"> | undefined,
+  checker: ts.TypeChecker,
 ) {
   const declarations = body.statements.filter(
     (statement): statement is ts.FunctionDeclaration =>
       isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
   );
+  const formals = (body.parent as ts.FunctionLikeDeclaration).parameters;
   const parameters = new Set<string>();
-  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
-    for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
-  return { declarations, parameters };
+  for (const parameter of formals) for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
+  const overlapsNonSimpleParameters =
+    declarations.some((declaration) => parameters.has(declaration.name!.text)) && !isSimpleParameterList(formals);
+  const names = new Map(hoistedBodyNames(body, checker));
+  // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
+  for (const name of parameters) names.delete(name);
+  for (const declaration of declarations) names.set(declaration.name!.text, "cell");
+  return { declarations, parameters, names, overlapsNonSimpleParameters };
 }
 
 /** Statements whose bindings and values have already been established at entry. */
@@ -292,6 +301,28 @@ export function functionMutations(
       return !options.checker || !sharesCell(parameter, options.checker);
     },
   };
+}
+
+/**
+ * An effect-free nullish receiver exits before evaluating an identifier target.
+ * Declaration instantiation has already established the body's hoisted bindings.
+ */
+export function hasEmptyForInIteration(
+  stmt: ts.ForInStatement,
+  isGlobalUndefined: (id: ts.Identifier) => boolean,
+): boolean {
+  return (
+    ts.isIdentifier(stmt.initializer) &&
+    (skipOuterExpressions(stmt.expression).kind === ts.SyntaxKind.NullKeyword ||
+      isUndefinedCompareOperand(stmt.expression, (_, id) => !isGlobalUndefined(id)))
+  );
+}
+
+/** Whether a Prepared for-in can write a key to this hoisted binding. */
+export function isDynamicForInBinding(binding: ScopeBinding): boolean {
+  return binding.kind === "slot"
+    ? !binding.i32Storage && (binding.asType ?? binding.type).kind === "dynamic"
+    : binding.kind === "local" && binding.type.kind === "boxed" && binding.type.inner.kind === "dynamic";
 }
 
 /** Locals and parameters explicitly assigned within this body, excluding nested functions. */

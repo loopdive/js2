@@ -163,6 +163,7 @@
     "dogfood:acorn": "node --import tsx tests/dogfood/acorn-harness.mjs",
     "dogfood:acorn-corpus": "node --import tsx tests/dogfood/acorn-corpus.mjs",
     "dogfood:acorn-probe": "node --import tsx tests/dogfood/acorn-probe.mjs",
+    "dogfood:acorn-prepared": "node --max-old-space-size=8192 --import tsx tests/dogfood/acorn-prepared-walls.mjs",
     "dogfood:acorn-test262": "node --max-old-space-size=4096 --import tsx tests/dogfood/acorn-test262.mjs",
     "dogfood:acorn-official-suite": "node --import tsx tests/dogfood/acorn-official-suite.mjs",
     "dogfood:marked": "node --import tsx tests/dogfood/marked-harness.mjs",

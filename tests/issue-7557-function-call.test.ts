@@ -285,11 +285,13 @@ describe("#7557 — what ends at the run-time abort", () => {
       "a run-time radix outside 2 to 36",
       "var n = new Number(255); n.foo = Number.prototype.toString; try { n.foo(37); } catch (e) {}",
     ],
-    ["more than three arguments after thisArg", "var f = function () { return 1; }; f.call(null, 1, 2, 3, 4);"],
     ["a sloppy callee given undefined as this", "var f = function () { return this; }; f.call(undefined);"],
     ["a sloppy callee given a primitive as this", "var f = function () { return typeof this; }; f.call(5);"],
     ["a read of Function.prototype.toString", "var t = Function.prototype.toString;"],
-    ["an Array.prototype method's missing body, reached by call", "var a = Array(1, 2); Array.prototype.join.call(a);"],
+    [
+      "an Array.prototype method's missing body, reached by call",
+      "var a = Array(1, 2); Array.prototype.reverse.call(a);",
+    ],
     [
       "an own-property query of Function.prototype through call (its key unknown to the site)",
       'var f = function () {}; Object.prototype.hasOwnProperty.call(Function.prototype, "call");',

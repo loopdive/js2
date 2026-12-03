@@ -74,6 +74,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.defineProperty%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyNames%",
+      "%Object.hasOwn%",
+      "%Object.keys%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
@@ -95,6 +97,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%URIError%",
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
+      "%String.fromCharCode%",
+      "%String.prototype.charCodeAt%",
+      "%String.prototype.indexOf%",
       "%String.prototype.toString%",
       "%String.prototype.trim%",
       "%String.prototype.valueOf%",
@@ -106,6 +111,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.valueOf%",
       "%Array%",
       "%Array.isArray%",
+      "%Array.prototype.join%",
+      "%Array.prototype.pop%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
