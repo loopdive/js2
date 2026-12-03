@@ -67,6 +67,12 @@ describe("#7354 M1 — the TypeError the legalization raises", () => {
 });
 
 describe("#7354 M1 — keys a built-in prototype holds", () => {
+  it(
+    "enumerates a dynamic object in a function's final for-in",
+    () => agreesWithNode('function f(v){ for (var k in v) { out += k; } } var out = ""; f({a:1});'),
+    180_000,
+  );
+
   // C3: the catalog's Object.prototype keys are the one list. (#7354 C2) Off an object, a data key is found on the
   // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. The accessor
   // `__proto__` is the only key no object can answer, so it still refuses at compile time.
@@ -152,18 +158,12 @@ describe("#7354 M1 — refusals that stay", () => {
       "function f(v){ return v.m(); } f({});",
       gapText("js.closure.call:0 in a program that creates no function value"),
     ],
-    ["G45: in", "function f(v){ return 'a' in v; } f({a:1});", gapText("__extern_has")],
-    [
-      "G45: for-in",
-      "function f(v){ for (var k in v) {} } f({a:1});",
-      "ir/from-ast: unsupported tail statement ForInStatement in f",
-    ],
     // (#7354 O1) Object.defineProperty and its three siblings run (tests/issue-7354-o1-*); a static the catalog does
     // not mark native stays refused: (#7574) `Object` is a value, whose identity row lacks the static.
     [
       "G45: an Object static that is not native",
-      "var o = {}; Object.freeze(o);",
-      gapText("Object.freeze is not reachable on this path yet (#7350 B3bc)"),
+      "var o = {}; Object.assign(o, {});",
+      gapText("Object.assign is not reachable on this path yet (#7350 B3bc)"),
     ],
     [
       "F44: a return inside try",
@@ -174,3 +174,9 @@ describe("#7354 M1 — refusals that stay", () => {
     expect(await refusal(source)).toContain(reason);
   });
 });
+
+it(
+  "answers G45: in through ordinary property lookup",
+  () => agreesWithNode("function f(v){ return 'a' in v; } var out = String(f({a:1})) + String(f({}));"),
+  180_000,
+);

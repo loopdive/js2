@@ -439,8 +439,8 @@ function arraySetLength(d: RealmArrayOperands): Instr[] {
  * The array define `(object, key, value, getter, setter, word, throw) -> i32` (§10.4.2.1 ArrayDefineOwnProperty; the
  * descriptor is the pack's word with its value or accessor halves). `throw` 1 throws the TypeError where the definition
  * is rejected (DefinePropertyOrThrow), 0 answers false (OrdinarySet). The ordinary defines it calls throw on their own
- * rejections, which OrdinarySet never reaches: it checked the property it updates, and no Prepared program makes an
- * object non-extensible.
+ * rejections. OrdinarySet checks the receiver’s extensibility before creating a property and its descriptor
+ * before updating an existing one.
  *
  * - `length` (its own entry, found as the key's): {@link arraySetLength}. ToNumber of a number, Boolean, `undefined` or
  *   `null` value is the realm's; a string or an object needs the program's ToNumber / ToPrimitive, the run-time abort.
