@@ -267,6 +267,13 @@ Follow-ups:
 - **6 (fixed):** `flatStringParams` names the frame's parameters and locals and answers each slot's index (`slots`);
   the index-of, lastIndexOf and substring bodies read named slots, no literal local index remains. The string
   parameters are typed as frame parameter names. Bytes unchanged.
+- **Delta review at `bd333e4f` (blocking, fixed):** the three ToObject boxing sites (borrowed `join`, `pop`, a held
+  `Object.prototype.valueOf`) asked `wrappers.has(wrapper)`, which since this PR is true in any program that spells a
+  String method, so a borrowed `Array.prototype.join.call("abc")` boxed a String object the member-access guards no
+  longer expect and answered wrongly instead of aborting. One predicate, `canMakeWrapper` (`dynamic-value-kinds.ts`:
+  String objects where `mayHoldStringObjects`, any other wrapper where it is held), now answers at all three sites.
+  Test rows: borrowed `join` with and without a separator aborts (both answered wrongly before the fix), a held
+  `valueOf` boxes, borrowed `pop` throws node's TypeError.
 - Merge of main: #7750 (a dynamic string's `length`) conflicted in the constant read's primitive arm; this PR's
   own-key read already answers `length`, so the branch's side is kept and #7750's test still passes.
 

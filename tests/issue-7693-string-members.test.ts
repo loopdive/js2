@@ -140,6 +140,43 @@ var out = f({ 0: "z" });`,
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
+describe("#7693 — a borrowed method boxes no string beside a String method's name", () => {
+  // Spelling .slice holds String.prototype but makes no String object: a borrowed method that would box the string
+  // aborts, as on a program that holds neither.
+  const program = (call: string) =>
+    `function id(x) { return x; }
+function t(s) { return s.slice(1); }
+var S = id("abc"); var r = ${call} + t(S);`;
+  it.each([
+    ["join", "Array.prototype.join.call(S)", "Array.prototype.join receiver needs an unheld primitive wrapper"],
+    [
+      "join with a separator",
+      'Array.prototype.join.call(S, "-")',
+      "Array.prototype.join receiver needs an unheld primitive wrapper",
+    ],
+  ])("%s aborts", (_label, call, reason) => abortsAtRunTime(program(call), runnerOptions(), reason), SLOW);
+  // A held Object.prototype.valueOf boxes a primitive (#7557), so the program may hold String objects.
+  it(
+    "Object.prototype.valueOf boxes it",
+    () =>
+      agrees(`function id(x) { return x; }
+function t(s) { return s.slice(1); }
+var S = id("abc"); var w = Object.prototype.valueOf.call(S);
+var out = typeof w + t(S);`),
+    SLOW,
+  );
+  it(
+    "pop throws the TypeError node throws",
+    () =>
+      agrees(`function id(x) { return x; }
+function t(s) { return s.slice(1); }
+var S = id("abc"), out;
+try { Array.prototype.pop.call(S); out = "no"; } catch (e) { out = String(e instanceof TypeError); }
+out = out + t(S);`),
+    SLOW,
+  );
+});
+
 describe("#7693 — a write of a string's own key beside a String method's name", () => {
   // Spelling .slice holds String.prototype, which has a `length` of its own; the string's own read-only key shadows it.
   it.each([
