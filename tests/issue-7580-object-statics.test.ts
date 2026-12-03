@@ -106,6 +106,10 @@ Object.defineProperties(e.value, { isArray: { value: function () { return "f"; }
 var out = String(Array.isArray(Array(1, 2)));`,
   ],
   [
+    "getOwnPropertyNames called through the value answers",
+    "var n = Object.getOwnPropertyNames;\nvar out = String(n({ a: 1 }).length);",
+  ],
+  [
     "a shadowing parameter named Object is the user's binding",
     "var run = function (Object) { return Object.defineProperty; };\nvar out = String(run({ defineProperty: 5 }));",
   ],
@@ -180,10 +184,6 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
     [
       "written through an alias, then read and called",
       "var O = Object, f = function () { return 1; }; O.create = f;\nvar out = String(Object.create === f) + String(Object.create());",
-    ],
-    [
-      "getOwnPropertyNames called through the value",
-      "var n = Object.getOwnPropertyNames;\nvar out = String(n({ a: 1 }).length);",
     ],
     // (#7350) An expando statement on `Object` leaves it pristine: the write itself runs, and aborts.
     [

@@ -203,6 +203,10 @@ describe("#7574 — what the slice leaves out refuses or aborts", () => {
   value: function () { return "z"; }, writable: true, configurable: true });
 var out = Object.prototype.toString.call(id({}));`,
     ],
+    [
+      "a computed key the realm lacks, off an alias of Object",
+      'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];',
+    ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
   it.each([
@@ -211,7 +215,6 @@ var out = Object.prototype.toString.call(id({}));`,
       "a static written on the global",
       "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
     ],
-    ["a computed key off Object", 'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];'],
   ])(
     "refuses %s",
     async (_label, body) => {
