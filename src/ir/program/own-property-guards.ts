@@ -28,7 +28,7 @@ const STRING_OBJECT_OWN = "an own-property operation on a String object with a k
  * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a
  * property it lacks is the run-time abort; `then` otherwise: (#7574) where `object` is the root and `key` may be one
  * the root lacks (`OBJECT_PROTOTYPE_UNHELD_KEYS`), (#7557) where it is Function.prototype and `key` may be one that
- * lacks (`FUNCTION_PROTOTYPE_UNHELD_KEYS`), and where `object` is a String object ({@link unlessStringObject}).
+ * lacks (`FUNCTION_PROTOTYPE_UNHELD_KEYS`).
  */
 export function unlessUnheldOwnKey(
   b: ChainBuilders,
@@ -48,13 +48,12 @@ export function unlessUnheldOwnKey(
       ? [() => identityTest(b, instr, id, object, (r) => b.abort(instr, reason, r))]
       : [],
   );
-  return builtinMethodChain(b, partial, unlessStringObject(b, instr, program, object, key, then), CARRIER);
+  return builtinMethodChain(b, partial, then, CARRIER);
 }
 
 /**
- * (#7561) #7350 B3b-1's interim abort: a String object's index properties are virtual and the realm lacks them (B3c),
- * so an own-property query of `object` with a key that may be an array index, or (#7560) a read of its elements, is
- * the run-time abort where `object` is a String object; `then` otherwise, and wherever no String object can exist.
+ * A String object's index properties are virtual. Operations that still rely on stored entries alone refuse
+ * where a nonempty String object can own an index.
  */
 export function unlessStringObject(
   b: ChainBuilders,

@@ -471,9 +471,7 @@ function reserveKernelResources(
   const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
   // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
-  const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(tx, key, features.includes("js.object.own-names"))
-    : undefined;
+  const arrays = heldRows.some((row) => row.array) ? reserveNativeRealmArrays(tx, key) : undefined;
   const layoutRequirements = {
       key: key + ":objects",
       ...(wrapperKinds.length || holdsDate ? { extensible: true as const } : {}),
@@ -539,6 +537,9 @@ function reserveKernelResources(
   );
   const kernelDependencies = {
     requests: pack.requests,
+    needsIndexKey:
+      features.includes("js.object.own-names") ||
+      (features.includes("js.object.for-in-keys") && heldRows.some(({ id }) => id === "%String.prototype%")),
     closures: population.closures,
     closurePlan: population.closurePlan,
     descriptors,
