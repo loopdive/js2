@@ -39,7 +39,7 @@ import {
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
-import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
+import { isNativeNumberDecimalFormatMethod, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
@@ -123,6 +123,15 @@ export function programObjects(
       wrappers.add("String");
       realmFamilies.add("wrapper");
     }
+    const numericMethodName = ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)
+        ? node.argumentExpression.text
+        : undefined;
+    if (isNativeNumberDecimalFormatMethod(numericMethodName)) {
+      wrappers.add("Number");
+      realmFamilies.add("wrapper");
+    }
     const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -168,7 +177,8 @@ export function programObjects(
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       namesPow ||= node.argumentExpression.text === "pow";
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
-      if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
+      if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
+        prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
     }

@@ -168,6 +168,11 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
   "propertyIsEnumerable",
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
+export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision"] as const;
+export type NativeNumberDecimalFormatMethod = (typeof NUMBER_DECIMAL_FORMAT_METHODS)[number];
+export function isNativeNumberDecimalFormatMethod(name: string | undefined): name is NativeNumberDecimalFormatMethod {
+  return NUMBER_DECIMAL_FORMAT_METHODS.some((method) => method === name);
+}
 /**
  * (#7354 P1, #7557) The prototype methods a realm holds by name, by the prototype that holds them: where a key of the
  * program names one, the realm holds that prototype's all, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
@@ -245,6 +250,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
+  "Number.prototype": NUMBER_DECIMAL_FORMAT_METHODS,
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [

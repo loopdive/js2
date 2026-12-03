@@ -55,6 +55,7 @@ import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayPop } from "./dynamic-array-pop.js";
+import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -136,6 +137,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       : []),
     ...(holdsFamily(program, "math")
       ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
+      : []),
+    ...(objects.wrappers.has("Number")
+      ? BUILTIN_RUNG_NAMES.number
+          .filter((name) => objects.prototypeMethodNames.has(name))
+          .map((name) =>
+            identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
+              name,
+            }),
+          )
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
