@@ -1,7 +1,8 @@
 ---
 id: 7710
 title: "Prepared IR path: Object.keys and Object.hasOwn on a dynamic object (acorn M1 walls)"
-status: in-progress
+status: done
+completed: 2026-12-03
 sprint: current
 created: 2026-12-03
 updated: 2026-12-03
