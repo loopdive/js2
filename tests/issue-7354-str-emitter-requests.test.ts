@@ -1,9 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7354 slice Str (review round 2) — the scoped string emitter realises only an authenticated occurrence of its
-// owner's executable projection. The Prepared presentation attaches no string provider, so only a forged emission
-// request reaches these checks: each test issues one (wrong owner, wrong provider, a length provider that is no
-// carrier field) through `preparedNativeStringResolver`, beside the accepted request it was forged from.
+// #7354 slice Str — the string operations `preparedNativeStringResolver` realises for an owner's body, and the one
+// refusal a policy can reach: a length provider that is no carrier field. (#7702) The forged-request tests (wrong
+// owner, wrong provider) left with the per-emit occurrence check they attacked.
 import { describe, expect, it } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -12,7 +11,6 @@ import { collectNativeStringValueDemands } from "../src/ir/program/native-string
 import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-string-output-requirements.js";
 import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
 import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
-import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 import {
   planNativeStringValuePhysical,
@@ -26,7 +24,6 @@ const SOURCE =
   "function eq(a: string, b: string): boolean { return a === b; }\n" +
   "function len(a: string): number { return a.length; }\n" +
   "export function run(): number { return len(cat('a', 'b')) + (eq('a', 'b') ? 1 : 0); }";
-const OUTSIDE = /outside the closed owner projection/;
 
 function emitter(len: "native" | "host" = "native") {
   const policy = {
@@ -66,45 +63,21 @@ function emitter(len: "native" | "host" = "native") {
   };
   const resolver = (owner: Parameters<typeof preparedNativeStringResolver>[2]) =>
     preparedNativeStringResolver(tx, pack, owner);
-  const run = demands.owners.find(
-    (row) => !["string.eq", "string.len", "string.concat"].some((kind) => occurrence(kind).owner === row.unitId),
-  )!.unitId;
-  return { pack, tx, occurrence, resolver, run };
+  return { pack, occurrence, resolver };
 }
 
-describe("#7354 Str — forged emission requests through preparedNativeStringResolver", () => {
+describe("#7354 Str — string operations through preparedNativeStringResolver", () => {
   const s = emitter();
   const eq = s.occurrence("string.eq");
   const len = s.occurrence("string.len");
   const cat = s.occurrence("string.concat");
-  const alloc = cat.instruction.kind === "string.concat" ? cat.instruction.alloc : undefined;
-  const foreign = irIntrinsicFuncRef("__foreign_provider");
 
   it("realises each operation for its own owner", () => {
     expect(s.resolver(eq.owner).emitStringEquals()).toEqual([{ op: "call", funcIdx: s.pack.equality!.equals.handle }]);
     expect(s.resolver(len.owner).emitStringLen()).toEqual([
       { op: "struct.get", typeIdx: s.pack.strings.layout.anyStrTypeIdx, fieldIdx: 0 },
     ]);
-    expect(s.resolver(cat.owner).emitStringConcat!(alloc, "immutable")).toEqual([
-      { op: "call", funcIdx: s.pack.output!.concat.handle },
-    ]);
-  });
-
-  it.each([
-    ["string.eq", () => s.resolver(s.run).emitStringEquals()],
-    ["string.len", () => s.resolver(s.run).emitStringLen()],
-    ["string.concat", () => s.resolver(s.run).emitStringConcat!(alloc, "immutable")],
-    ["string.eq of another owner's occurrence", () => s.resolver(len.owner).emitStringEquals()],
-  ])("refuses %s requested by an owner that has no such occurrence", (_, request) => {
-    expect(request).toThrow(OUTSIDE);
-  });
-
-  it.each([
-    ["string.eq", () => s.resolver(eq.owner).emitStringEquals(foreign)],
-    ["string.len", () => s.resolver(len.owner).emitStringLen(undefined, { kind: "callable", target: foreign })],
-    ["string.concat", () => s.resolver(cat.owner).emitStringConcat!(alloc, "immutable", foreign)],
-  ])("refuses %s requested with a provider its occurrence does not carry", (_, request) => {
-    expect(request).toThrow(OUTSIDE);
+    expect(s.resolver(cat.owner).emitStringConcat!()).toEqual([{ op: "call", funcIdx: s.pack.output!.concat.handle }]);
   });
 
   it("refuses string.len when the selected length provider is no carrier field", () => {

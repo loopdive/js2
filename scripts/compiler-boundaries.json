@@ -2184,6 +2184,14 @@
       "nextBoundary": "The two run-time steps of an Annex B block function (instantiation at scope entry, the var write at evaluation), called from from-ast; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/conditional-carrier-join.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7686",
+      "nextBoundary": "The Prepared-lane carrier join of a conditional's lowered arms, called from from-ast's lowerConditionalBranches; moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/program-source-direct-calls.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17730,6 +17738,11 @@
       "path": "src/runtime/wasmgc/values/realm-date-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
     },
     {
       "path": "src/ir/program/dynamic-array-constructors.ts",

@@ -137,6 +137,13 @@ function assignedValue(assignment: ts.BinaryExpression): ts.Expression {
   }
 }
 
+/** Reading the same bare binding before PutValue cannot create it if it was absent. */
+function isSelfAssignment(assignment: ts.BinaryExpression): boolean {
+  const target = skipOuterExpressions(assignment.left);
+  const value = skipOuterExpressions(assignment.right);
+  return ts.isIdentifier(target) && ts.isIdentifier(value) && target.text === value.text;
+}
+
 /**
  * (#7350) `reference`, a reference to a name, keeps the value inside the name: it is a callee (`X(v)`, `new X(v)`), the
  * object of a member read that is no store target (`X.k`, `X.k(…)`; not `X.k = …`, `X.k++`, `delete X.k`,
@@ -156,34 +163,38 @@ function keepsValue(reference: ts.Identifier): boolean {
 /**
  * One walk over `sourceFiles`: `bindings`, every binding and assignment of a name, by text ({@link declaredBinding},
  * the implicit `arguments` of every function that is no arrow function, assignments, `++` / `--`, `delete` and for-in /
- * for-of targets); (#7350) `escaped`, every name some reference of which lets its value escape ({@link keepsValue});
+ * for-of targets); `introductions`, only declarations and stores that can create a binding; `escaped`, every name
+ * some reference of which lets its value escape ({@link keepsValue});
  * `writes`, the stores and definitions they make (`memberWrites`); `createCallees`, the `Object` of every
  * `Object.create(…)` call.
  */
 function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   readonly bindings: ReadonlyMap<string, readonly NameBinding[]>;
+  readonly introductions: ReadonlySet<string>;
   readonly escaped: ReadonlySet<string>;
   readonly writes: readonly MemberWrite[];
   readonly createCallees: readonly ts.Identifier[];
 } {
   const bindings = new Map<string, NameBinding[]>();
+  const introductions = new Set<string>();
   const escaped = new Set<string>();
   const writes: MemberWrite[] = [];
   const createCallees: ts.Identifier[] = [];
-  const bind = (name: string, binding: NameBinding): void => {
+  const bind = (name: string, binding: NameBinding, introduces = true): void => {
+    if (introduces) introductions.add(name);
     const list = bindings.get(name);
     if (list) list.push(binding);
     else bindings.set(name, [binding]);
   };
-  const targetsAny = (target: ts.Expression): void => {
+  const targetsAny = (target: ts.Expression, introduces = true): void => {
     const names = new Set<string>();
     targetNames(target, names);
-    names.forEach((name) => bind(name, ANY));
+    names.forEach((name) => bind(name, ANY, introduces));
   };
-  const assigns = (target: ts.Expression, value: ts.Expression): void => {
+  const assigns = (target: ts.Expression, value: ts.Expression, introduces: boolean): void => {
     const name = skipOuterExpressions(target);
-    if (ts.isIdentifier(name)) bind(name.text, { kind: "assigned", value });
-    else targetsAny(target);
+    if (ts.isIdentifier(name)) bind(name.text, { kind: "assigned", value }, introduces);
+    else targetsAny(target, introduces);
   };
   const visit = (node: ts.Node): void => {
     // A type names no value; `extends X` is an expression and is visited.
@@ -197,13 +208,18 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     const createCallee = ts.isCallExpression(node) ? objectCreateCallee(node) : undefined;
     if (createCallee) createCallees.push(createCallee);
     if (ts.isFunctionLike(node) && !ts.isArrowFunction(node) && "body" in node && node.body) bind("arguments", ANY);
-    if (ts.isBinaryExpression(node) && isAssignment(node.operatorToken.kind)) assigns(node.left, assignedValue(node));
+    if (ts.isBinaryExpression(node) && isAssignment(node.operatorToken.kind))
+      assigns(
+        node.left,
+        assignedValue(node),
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !isSelfAssignment(node),
+      );
     else if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
       (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
     )
-      assigns(node.operand, node);
-    else if (ts.isDeleteExpression(node)) targetsAny(node.expression);
+      assigns(node.operand, node, false);
+    else if (ts.isDeleteExpression(node)) targetsAny(node.expression, false);
     else if (
       (ts.isForInStatement(node) || ts.isForOfStatement(node)) &&
       !ts.isVariableDeclarationList(node.initializer)
@@ -212,8 +228,17 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return { bindings, escaped, writes, createCallees };
+  return { bindings, introductions, escaped, writes, createCallees };
 }
+
+/**
+ * (#7697) The standard global this path lacks by design: the IR has no BigInt value (#7525), so its realm has no
+ * `BigInt`, as a pre-ES2020 engine. While only the lib declares the name it is absent like a name nothing declares
+ * (`typeof` is "undefined", any other read or call throws a ReferenceError), under every write and escape guard of
+ * that rule. This diverges from node until the IR has a BigInt value. A standard global this path will provide but
+ * does not yet is not absent: every read of it, `typeof` included, refuses by name.
+ */
+const UNPROVIDED_GLOBAL = "BigInt";
 
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
@@ -232,12 +257,13 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const known = programFacts.get(sourceFiles);
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
-  const { bindings, escaped, writes, createCallees } = bindingFacts(sourceFiles);
+  const { bindings, introductions, escaped, writes, createCallees } = bindingFacts(sourceFiles);
   const pristine = (identifier: ts.Identifier) => !bindings.has(identifier.text) && libOnly(identifier);
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
   let globalsMayEscape: boolean | undefined;
+  const unprovided = (identifier: ts.Identifier) => identifier.text === UNPROVIDED_GLOBAL && libOnly(identifier);
   const facts: BuiltinGlobalFacts = {
     pristine,
     absent: (identifier) => {
@@ -245,18 +271,18 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
       return (
         !ambiguousGlobalReads &&
         writtenKeys?.has("__proto__") === false &&
-        !bindings.has(name) &&
+        !introductions.has(name) &&
         writtenKeys?.has(name) === false &&
-        !isProvidedGlobalName(name) &&
+        (unprovided(identifier) || !isProvidedGlobalName(name)) &&
         !REALM_GLOBAL_NAMES.has(name) &&
         !OBJECT_PROTOTYPE_KEYS.has(name) &&
         !Object.hasOwn(Object.prototype, name) &&
         sourceFiles.includes(identifier.getSourceFile()) &&
-        checker.getSymbolAtLocation(identifier) === undefined &&
+        (unprovided(identifier) || checker.getSymbolAtLocation(identifier) === undefined) &&
         !(globalsMayEscape ??= sourceFiles.some(
           (file) => sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file),
         )) &&
-        !sourceFiles.some((file) => sourceMayWriteBindingUnseen(file, name))
+        !sourceFiles.some((file) => sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true }))
       );
     },
     foldsBuiltinMember: (identifier) => {
