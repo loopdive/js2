@@ -122,13 +122,18 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
 
+/** Whether a carrier of the given kind has the realm's Array brand. */
+export const arrayBrandOfKind = (b: ObjectStaticBuilders, value: IrValueId, kind: CarrierKind): Arm =>
+  isOrdinaryObject(kind)
+    ? (r) => b.selectorCall("js.object.has-brand", [value], REALM_BRAND.array, r)
+    : constant(false);
+
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
 export function isArray(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const argument = call.args[0];
   if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
-  const brand = (s: IrValueId) => b.selectorCall("js.object.has-brand", [argument], REALM_BRAND.array, s);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    boxedBoolean(b, call.instr, isOrdinaryObject(kind) ? brand : constant(false), r);
+    boxedBoolean(b, call.instr, arrayBrandOfKind(b, argument, kind), r);
   return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
 
