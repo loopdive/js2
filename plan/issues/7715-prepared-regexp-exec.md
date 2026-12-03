@@ -1,7 +1,7 @@
 ---
 id: 7715
 title: "Prepared path: RegExp.prototype.exec returns the match array (acorn M1 first run-time stop)"
-status: in-progress
+status: blocked
 created: 2026-12-03
 updated: 2026-12-03
 priority: high
@@ -13,6 +13,7 @@ goal: ir-full-coverage
 parent: 7684
 depends_on: [7369, 7689]
 related: [7684, 7369, 7689, 7699]
+# 2026-12-03: blocked — Codex Session B (#7369) has exec implemented locally (coordination #7526, 02:49Z); L7715 stood down.
 ---
 
 # #7715 — `RegExp.prototype.exec` on the Prepared path
@@ -20,6 +21,13 @@ related: [7684, 7369, 7689, 7699]
 Stacked on PR #7722 (`codex/7369-prepared-regexp-literals`, head `39fba09e`: realm RegExp object and
 `RegExp.prototype.test`) and PR #7733 (`claude/inspiring-gates-0vbz2g-7689`, head `1967f8d3`: a literal is a value in
 every position), both merged into this branch over `origin/main` `7bea8b74`. It goes to the queue only after both land.
+
+## Status (2026-12-03 02:59Z)
+
+Blocked, no code written here. Codex Session B (#7369 lane) reported on coordination PR #7526 at 02:49Z that
+`RegExp.prototype.exec` already works on its local tree (`regexpExec` in `src/ir/program/dynamic-regexp.ts` →
+`js.object.regexp-exec`, result via `src/runtime/wasmgc/values/realm-regexp-result.ts`), not yet pushed. This issue
+resumes only if that work does not land; otherwise it closes as covered by it. The plan below stays as a reference.
 
 ## Problem
 
