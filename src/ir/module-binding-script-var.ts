@@ -3,7 +3,8 @@
  * The source facts a write-certified SCRIPT `var` home rests on, shared by
  * every certifier of one (#7252's class instance, #7292's string vec, #7274's
  * native buffers, #7354's IR-owned typed home): where the binding is written,
- * and whether a use reads a slot that has been written.
+ * and whether a use reads a slot that has been written. (#7685) The typed
+ * home's facts hold for an ES module's top-level `var` as for a script's.
  *
  * (#7354 H2) On the Prepared path a script binding (a top-level `var` or function declaration) is written only by
  * the identifier writes and (#7372 2a-3) the Annex B block-function evaluations of its name (§B.3.2.2,
@@ -121,7 +122,7 @@ function isCallable(node: ts.Node): boolean {
 export type NamedVariableDeclaration = ts.VariableDeclaration & { readonly name: ts.Identifier };
 
 /**
- * (#7354 V) True when no read of the script var `declaration` can run before its initializer: a typed slot has
+ * (#7354 V) True when no read of the top-level `var` `declaration` can run before its initializer: a typed slot has
  * no `undefined`, so a read of the hoisted binding would answer the slot's zero. The declaration is a top-level
  * statement's or (#7372) a top-level `for (;;)` head's, initialized, and every read either is placed after its
  * list outside every hoisted function, or sits in a hoisted function nothing before the list can call
@@ -151,10 +152,11 @@ export function scriptVarReadsFollowInitializer(
     // An unresolved name (inside `with`, the checker binds none) may be this binding.
     return symbol === binding || symbol === undefined;
   };
+  const callable = new Map<ts.FunctionDeclaration, boolean>();
   return spellingsOf(sourceFile, name.text).every((node) => {
     if (!ts.isIdentifier(node) || !isRead(node)) return true;
     const fn = ts.findAncestor(node.parent, isHoistedFunction);
-    return fn ? !callableBefore(fn, statementEnd) : node.pos >= statementEnd;
+    return fn ? !callableBefore(fn, statementEnd, callable) : node.pos >= statementEnd;
   });
 }
 
@@ -171,15 +173,34 @@ function runsBeforeLaterTopLevelCode(declaration: ts.VariableDeclaration): boole
 /**
  * Whether code before `statementEnd` may call the hoisted function `fn`: the global object escapes (a computed
  * member of it may be `fn`), or its name is spelled (a reference, a member name, a string) outside `fn` anywhere
- * but where `placedAfter` the statement.
+ * but where `placedAfter` the statement. (#7685) In an ES module a spelling inside another hoisted function that is
+ * itself not callable before the statement runs no earlier than that function does. The step is as sound for a
+ * script, where it retypes script `var`s: that is its own change (#7712).
+ *
+ * `callable` holds this query's answers for the one statement, so a helper graph is walked once per function and not
+ * once per call path. A function is entered as callable while it is being answered, which makes a cycle callable; an
+ * answer that read such an entry is only ever more callable than the truth.
  */
-function callableBefore(fn: ts.FunctionDeclaration, statementEnd: number): boolean {
+function callableBefore(
+  fn: ts.FunctionDeclaration,
+  statementEnd: number,
+  callable: Map<ts.FunctionDeclaration, boolean>,
+): boolean {
+  const known = callable.get(fn);
+  if (known !== undefined) return known;
+  callable.set(fn, true);
   const sourceFile = fn.getSourceFile();
   // Nameless only as a module's `export default function () {}`, which an importer in a cycle runs first.
-  if (fn.name === undefined || sourceMayWriteGlobalObject(sourceFile)) return true;
-  return spellingsOf(sourceFile, fn.name.text).some(
-    (node) => !isDescendantOf(node, fn) && !placedAfter(node, statementEnd, isHoistedFunction),
-  );
+  const answer =
+    fn.name === undefined ||
+    sourceMayWriteGlobalObject(sourceFile) ||
+    spellingsOf(sourceFile, fn.name.text).some((node) => {
+      if (isDescendantOf(node, fn) || placedAfter(node, statementEnd, isHoistedFunction)) return false;
+      const caller = ts.isExternalModule(sourceFile) ? ts.findAncestor(node.parent, isHoistedFunction) : undefined;
+      return caller === undefined || callableBefore(caller, statementEnd, callable);
+    });
+  callable.set(fn, answer);
+  return answer;
 }
 
 const spellingIndexCache = new WeakMap<ts.SourceFile, ReadonlyMap<string, readonly ts.Node[]>>();

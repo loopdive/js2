@@ -41,6 +41,7 @@ import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
 } from "../../shared/contracts/dynamic-delete-helper.js";
+import { IR_DYNAMIC_IN } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
 import {
@@ -49,7 +50,7 @@ import {
   dynamicCurrentThis,
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
-import { dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
+import { dynamicHasProperty, dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
@@ -140,7 +141,17 @@ export function legalizeDynamicValues(
   const conversions = conversionBuilders(builders, program);
   const { stringOf, toNumber } = conversions;
   const addition = additionBuilder(builders, conversions);
-  const comparisons = comparisonBuilders(builders, conversions);
+  const boxedNumber = (value: IrValueId): IrValueId | undefined => {
+    const box = definitions.get(value);
+    if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
+    const type = types.get(box.value);
+    return type?.kind === "val" &&
+      type.val.kind === "f64" &&
+      carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
+      ? box.value
+      : undefined;
+  };
+  const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const memberAccess = {
     ...builders,
@@ -316,7 +327,7 @@ export function legalizeDynamicValues(
         return withSense(instr, instr.negate, (result) =>
           instr.loose
             ? comparisons.looseEquality(instr, [instr.lhs, instr.rhs], result)
-            : [intrinsic(instr, "js.value.strict_eq", [instr.lhs, instr.rhs], result)],
+            : comparisons.strictEquality(instr, [instr.lhs, instr.rhs], result),
         );
       // A front-end dynamic helper has no runtime declaration: (#7354 Str2-c) `__ir_dyn_add` is the dynamic `+` and
       // (L0a) `__ir_dyn_lt`, ... the relational operators and (#7471)
@@ -331,6 +342,7 @@ export function legalizeDynamicValues(
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
+        if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr, argumentIndexSlot);

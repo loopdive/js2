@@ -154,18 +154,10 @@ describe("#7354 T — ToBoolean and null on the Prepared dynamic value", () => {
 
   // (#7354 L0a) Loose equality of two dynamic values is lowered now (tests/issue-7354-l0a-loose-equality.test.ts).
   // (#7354 L0b) So is `== null` (tests/issue-7354-l0b-expressions.test.ts).
-  it.each([
-    // The other from-ast paths the externref-carrier flag switches on; each still refuses before it matters.
-    // (#7354 F1b) A function-object property write is lowered now (tests/issue-7354-f1b-function-object-writes.test.ts).
-    // (#7561) A primitive wrapper is an object of the realm now (tests/issue-7561-wrappers.test.ts).
-    [
-      "the parseInt externref boundary",
-      "function stringToNumber(v) { return parseInt(v); }\nstringToNumber(5);",
-      'direct call to "parseInt" has no exact AST-site plan in stringToNumber',
-    ],
-  ])("refuses %s by name", async (_label, source, expected) => {
-    expect(await refusal(source)).toContain(expected);
-  });
+  // The other from-ast paths the externref-carrier flag switches on are lowered now: (#7354 F1b) a function-object
+  // property write (tests/issue-7354-f1b-function-object-writes.test.ts), (#7561) a primitive wrapper
+  // (tests/issue-7561-wrappers.test.ts), (#7697) `parseInt(v)` of a dynamic value
+  // (tests/issue-7697-prepared-parse-number.test.ts).
 
   it("keeps `null` and ToBoolean of the dynamic value off the gc target", async () => {
     expect(await refusal("function t(v) { return v ? 1 : 2; }\nif (t(null) !== 2) throw 1;", "gc")).toContain(

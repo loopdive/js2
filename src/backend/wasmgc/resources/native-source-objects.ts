@@ -5,10 +5,10 @@
  * here, whose signature is the contract's and whose algorithm is the realm's own. A row either
  *   - adapts the realm (`create-default`, `get`, (#7354 O3) `set`, (#7354 O2b) `has`, (#7354 F1b) `init-function`,
  *     (#7354 C2) `create-with-prototype`, `inherits`, (#7377) `for-in-keys` and its list's `key-list-length`,
- *     `key-list-get`):
+ *     `key-list-get`, (#7697) `parse-int`, `parse-float`):
  *     a function this module reserves, with the contract's signature and a body (`source-object-bodies.ts`,
- *     `source-function-object-bodies.ts`, `own-key-walk-bodies.ts`, `argument-vector-bodies.ts`) over the realm's
- *     storage, kernel and descriptor packs; or
+ *     `source-function-object-bodies.ts`, `own-key-walk-bodies.ts`, `argument-vector-bodies.ts`,
+ *     `parse-number-bodies.ts`) over the realm's storage, kernel, descriptor and string-number packs; or
  *   - binds a realm function as it is (`define-data`, (#7354 O2) `define-accessor`: the descriptor pack's public
  *     defines; (#7354 O4)
  *     `create-type-error`: the invocation substrate's TypeError constructor; (#7354 O1) `create-null`: the storage's
@@ -23,7 +23,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import { buildDateDaysFromCivil, buildDateUTC } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
-import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { buildComputedPropertyKnown } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
   readRealmDateTime,
@@ -31,7 +31,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
+import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
@@ -65,6 +65,12 @@ import {
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
+import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
+import {
+  buildParseFloatDefinition,
+  buildParseIntDefinition,
+  type ParseNumberBindings,
+} from "../../../runtime/wasmgc/values/parse-number-bodies.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
@@ -72,6 +78,8 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
+  DATE_PROTOTYPE_ID,
+  NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
@@ -97,9 +105,12 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
   readonly flatten: NativeStringFlattenReservations;
+  /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
+  readonly scanner: NativeStringNumberReservations;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -115,6 +126,9 @@ export interface NativeSourceObjectDependencies {
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
+const ROOT_KEYS = NATIVE_REALM_CATALOG.intrinsics
+  .find((row) => row.id === OBJECT_PROTOTYPE_ID)!
+  .properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
 function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -137,6 +151,19 @@ function wrapperKinds({ values, kernel, wrappers }: NativeSourceObjectDependenci
   return {
     ...realmWrapperRepresentation(values, anyStrTypeIdx),
     kinds: wrappers ? realmWrapperKinds(tx, wrappers) : [],
+  };
+}
+/** (#7697) The parse bodies' string: param 0, which the IR has already converted (ToString). */
+function parseNumberBindings(
+  { kernel, flatten }: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+): ParseNumberBindings {
+  const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+  const flat = flattenStringParam(layout.anyStrTypeIdx, flatten.flatten.handle);
+  return {
+    nativeStrTypeIdx: layout.nativeStrTypeIdx,
+    nativeStrDataTypeIdx: layout.nativeStrDataTypeIdx,
+    flatString: () => flat,
   };
 }
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
@@ -213,6 +240,8 @@ type Row =
       readonly body: Body;
       /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
       readonly readsDescriptors?: true;
+      /** (#7574, #7710) The body formats array index keys (the realm arrays' `indexKey`). */
+      readonly formatsIndexKeys?: true;
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
     }
@@ -221,6 +250,12 @@ type Row =
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
+/** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
+const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
+  formatsIndexKeys: true,
+});
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
   "js.object.date-utc": {
@@ -286,6 +321,20 @@ const ROWS = {
         flatten.flatten.handle,
       ),
   },
+  "js.object.parse-int": {
+    signature: { params: [EXTERNREF, F64], results: [F64] },
+    body: (dependencies, tx) => buildParseIntDefinition(parseNumberBindings(dependencies, tx)),
+  },
+  "js.object.parse-float": {
+    signature: { params: [EXTERNREF], results: [F64] },
+    body: (dependencies, tx) => {
+      const { powerArray, powerGlobal } = dependencies.scanner;
+      return buildParseFloatDefinition({
+        ...parseNumberBindings(dependencies, tx),
+        powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
+      });
+    },
+  },
   "js.object.create-default": {
     signature: { params: [], results: [EXTERNREF] },
     body: (dependencies) => buildSourceObjectCreateDefinition(createOperands(dependencies)),
@@ -312,6 +361,16 @@ const ROWS = {
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
+  },
+  "js.object.computed-known": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: ROOT_KEYS,
+    body: (dependencies, tx) =>
+      buildComputedPropertyKnown(
+        nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+        dependencies.kernel.functions.has.handle,
+        ROOT_KEYS.map(literalKey(tx, dependencies)),
+      ),
   },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
@@ -488,10 +547,8 @@ const ROWS = {
     body: ({ kernel }, tx) =>
       buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
   },
-  "js.object.own-names": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays),
-  },
+  "js.object.own-names": ownKeyListRow("js.object.own-names"),
+  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
@@ -542,6 +599,9 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row: Row = ROWS[feature];
   return "body" in row ? row : undefined;
 };
+/** (#7574, #7710) Whether a served contract's body formats array index keys, which the realm arrays then reserve. */
+export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
+  features.some((feature) => isServed(feature) && adapterOf(feature)?.formatsIndexKeys === true);
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [

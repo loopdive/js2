@@ -2,7 +2,7 @@
 /**
  * #6677 — a small structured builder for hand-authored Wasm helper bodies.
  *
- * The runtime RegExp compiler (`regex-runtime/*`) is a few dozen Wasm helper
+ * The run-time RegExp compiler (this directory) is a few dozen Wasm helper
  * functions written as `Instr[]`. Writing those with raw `br` depths is the
  * classic source of silent mis-targeted branches: every enclosing `if` shifts
  * the depth. This module lets a body name its `block`/`loop` targets instead
@@ -10,7 +10,7 @@
  * function is finalized. It adds nothing to the emitted Wasm — the output is
  * ordinary `Instr[]`.
  */
-import type { BlockType, Instr, ValType } from "../../ir/types.js";
+import type { BlockType, Instr, ValType } from "../../../../wasm/model/instructions.js";
 
 /** A value-producing (or statement) instruction sequence. */
 export type X = Instr[];
@@ -47,9 +47,7 @@ type BinOp =
   | "i32.lt_u"
   | "i32.le_u"
   | "i32.gt_u"
-  | "i32.ge_u"
-  | "i32.div_s"
-  | "i32.rem_s";
+  | "i32.ge_u";
 const bin =
   (op: BinOp) =>
   (a: X, b: X): X => [...a, ...b, { op } as Instr];
@@ -66,7 +64,6 @@ export const lt = bin("i32.lt_s");
 export const le = bin("i32.le_s");
 export const gt = bin("i32.gt_s");
 export const ge = bin("i32.ge_s");
-export const remS = bin("i32.rem_s");
 export const eqz = (a: X): X => [...a, { op: "i32.eqz" }];
 export const inc = (local: number, by = 1): X => set(local, add(get(local), c(by)));
 /** `lo <= v && v <= hi` for constant bounds (both operands evaluated). */
@@ -143,7 +140,7 @@ export function resolveLabels(body: X): X {
     for (let i = stack.length - 1; i >= 0; i--) {
       if (stack[i] === label) return stack.length - 1 - i;
     }
-    throw new Error(`regex-runtime dsl: branch to unknown label '${label}'`);
+    throw new Error(`regexp-pattern-compiler dsl: branch to unknown label '${label}'`);
   };
   const walk = (instrs: X): X =>
     instrs.map((instr): Instr => {

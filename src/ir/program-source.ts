@@ -3,7 +3,7 @@
 import { ts } from "../ts-api.js";
 import { sourceBooleanAnyResult } from "../frontend/boolean-return-boundary.js";
 import { prepareSourceClosureInvocations } from "./source-closure-invocation.js";
-import { checkerScalar, programDynamicContracts, type ProgramDynamicContracts } from "./source-dynamic-contracts.js";
+import { checkerScalar, programDynamicContracts, type DynamicSourceInput } from "./source-dynamic-contracts.js";
 import { lowerSourceUnit, type SourceUnitLowering } from "./program-source-units.js";
 import type { AbortBodies } from "./abort-bodies.js";
 import type { TypedIrProgramInput } from "./program/input-contracts.js";
@@ -841,16 +841,14 @@ function createSourceMapProjector(
   });
 }
 
-export interface IrProgramSourceInput {
+export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly sourceMap?: IrSourceMapCaptureRequest;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
-  readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
-  readonly codeStrictness?: (node: ts.Node) => boolean;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1367,7 +1365,7 @@ function prepareSourceFunctionSignatures(
   nativeFamily: NativeAsyncSourceFamilies | undefined,
   signatures: Map<IrUnitId, IrDirectCallSignature>,
   bodyResults: Map<IrUnitId, IrType | null>,
-  dynamic: ProgramDynamicContracts,
+  dynamic: ReturnType<typeof programDynamicContracts>,
   diagnostic: SourceDiagnosticOwner,
 ): void {
   for (const unit of inventory.terminalUnits) {
@@ -1508,7 +1506,7 @@ function prepareSourceGlobals(
       diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
       if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name))
         unsupported("whole-program binding pattern requires the existing destructuring producer");
-      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` is a global in a script
+      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` binds only where the model says
       const inspected = moduleResolver.inspectDirectBinding(declaration.name);
       if (inspected.kind !== "supported")
         unsupported(`module binding ${declaration.name.text} has no exact typed storage: ${inspected.kind}`);
@@ -1589,7 +1587,7 @@ export function prepareIrProgramSources(
     });
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
-    const contractOptions = { literalFunctionSites: code.functionSites.size > 0, numberFormatOwner: entryId };
+    const contractOptions = { literalCode: code, numberFormatOwner: entryId };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);
@@ -1606,7 +1604,6 @@ export function prepareIrProgramSources(
         allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         scriptVarHome: dynamicContracts.scriptVarHome,
-        preparedModuleLiteralVars: dynamicContracts.moduleLiteralVars,
         scriptVarModel: "with-for-in-heads",
       },
       identity,

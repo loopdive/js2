@@ -2,11 +2,11 @@
 /**
  * (#7354 H) Where the checker's type of an expression is not its IR type on the native dynamic lane.
  *
- * A script `var` without a proven typed home lives in the dynamic carrier whatever the checker infers for it
+ * A top-level `var` without a proven typed home lives in the dynamic carrier whatever the checker infers for it
  * (`var z = 3` read by a hoisted function holds `undefined` first), and its value stays the dynamic value
  * through everything that passes it on unchanged: a local it initialises, a function result it is returned as,
- * a call of that function, another script `var` it is stored in. Every rule that fixes an IR type from the
- * checker asks here first: the script `var` home (a typed home also needs every stored value typed), the
+ * a call of that function, another such `var` it is stored in. Every rule that fixes an IR type from the
+ * checker asks here first: the `var` home (a typed home also needs every stored value typed), the
  * unannotated result contract, and the implicit-flow rule.
  *
  * The analysis is fail-closed: an expression kind or a binding kind it does not model may be the dynamic value,
@@ -17,12 +17,11 @@
  *
  * The questions are mutually recursive (a home depends on the values stored in it, a result on the values
  * returned). Each answer is computed once per program. A question met again while it is being answered counts
- * as dynamic, which only ever moves a value into the carrier, never out of it. The exceptions are a script `var`'s
+ * as dynamic, which only ever moves a value into the carrier, never out of it. The exceptions are a top-level `var`'s
  * own direct read inside the values it stores (`x = x + 1`: if every other value is typed, so is that one) and
  * the locals answered together (`source-dynamic-locals.ts`).
  */
 import { ts } from "../ts-api.js";
-import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { skipOuterExpressions, type IdentifierWrite } from "../shared/binding-writes.js";
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
@@ -36,9 +35,9 @@ import { syntacticAnnotation } from "./select-expression-structure.js";
 
 type Carries = (expression: ts.Expression) => boolean;
 /**
- * What a walk asks of a value: `MAY_CARRY`, fail-closed, whether it may be the dynamic value; `EVIDENT`, whether it
+ * What a walk asks of a value: `"may-carry"`, fail-closed, whether it may be the dynamic value; `"evident"`, whether it
  * is known to be: the checker types it `any`, it reads a dynamic parameter or a local known to hold one, or it is a
- * member of such a value or of the ambient `this`. The evident walk asks no program-wide question (a script `var`'s
+ * member of such a value or of the ambient `this`. The evident walk asks no program-wide question (a top-level `var`'s
  * home, a function's result), so a local's answer depends on the locals of its function only.
  */
 type Question = "may-carry" | "evident";
@@ -46,65 +45,15 @@ type Question = "may-carry" | "evident";
 export interface SourceDynamicProvenance {
   /** The resolver's `scriptVarHome` option. */
   readonly scriptVarHome: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
-  readonly moduleLiteralVars: ReadonlySet<ts.VariableDeclaration>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
 }
 
-/** A leaf module runs its initializer before any importing module can call back into it. */
-function leafModule(
-  source: ts.SourceFile,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
-): boolean {
-  return (
-    ts.isExternalModule(source) &&
-    !resolvedDependencies?.get(source)?.length &&
-    !source.statements.some(
-      (statement) =>
-        ts.isImportDeclaration(statement) ||
-        ts.isImportEqualsDeclaration(statement) ||
-        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
-    )
-  );
-}
-
-/** A module-private `var` with a supported literal needs its value and initial undefined in one carrier. */
-function collectModuleLiteralVars(
-  checker: ts.TypeChecker,
-  sources: readonly ts.SourceFile[],
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
-): ReadonlySet<ts.VariableDeclaration> {
-  const vars = new Set<ts.VariableDeclaration>();
-  for (const source of sources) {
-    if (!leafModule(source, resolvedDependencies)) continue;
-    const module = checker.getSymbolAtLocation(source);
-    if (!module) continue;
-    const exported = new Set(
-      checker
-        .getExportsOfModule(module)
-        .map((symbol) => (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol)),
-    );
-    for (const statement of source.statements) {
-      if (!ts.isVariableStatement(statement) || !isVarDeclarationList(statement.declarationList)) continue;
-      if (statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.DeclareKeyword)) continue;
-      for (const declaration of statement.declarationList.declarations) {
-        if (declaration.type || !ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
-        const initializer = skipOuterExpressions(declaration.initializer);
-        if (!ts.isArrayLiteralExpression(initializer) && !ts.isStringLiteralLike(initializer)) continue;
-        const symbol = checker.getSymbolAtLocation(declaration.name);
-        if (symbol?.declarations?.length === 1 && symbol.valueDeclaration === declaration && !exported.has(symbol))
-          vars.add(declaration);
-      }
-    }
-  }
-  return vars;
-}
-
 /**
  * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is the program's
- * `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no script `var` gets the dynamic
+ * `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
  * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
  * `parameterIsDynamic` the parameter contract.
  */
@@ -118,14 +67,9 @@ export function sourceDynamicProvenance(
   parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
   const any = checker.getAnyType();
-  const moduleLiteralHomes = collectModuleLiteralVars(
-    checker,
-    dynamicCarrier ? startupSources : [],
-    resolvedDependencies,
-  );
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   const results = new Map<ts.FunctionDeclaration, boolean>();
-  // The script `var` whose own stores are being answered.
+  // The top-level `var` whose own stores are being answered.
   let ownStores: ts.VariableDeclaration | undefined;
   const answeringOwnStores = <V>(declaration: ts.VariableDeclaration | undefined, answer: () => V): V => {
     const outer = ownStores;
@@ -160,7 +104,12 @@ export function sourceDynamicProvenance(
       () => scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true,
     );
   };
-  const classify = irOwnedScriptVarHome(checker, startupSources, dynamicCarrier ? storesCarry : undefined);
+  const classify = irOwnedScriptVarHome(
+    checker,
+    startupSources,
+    resolvedDependencies,
+    dynamicCarrier ? storesCarry : undefined,
+  );
   const scriptVarHome = (declaration: IrModuleBindingDeclaration) =>
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
@@ -194,14 +143,13 @@ export function sourceDynamicProvenance(
       return ts.isFunctionDeclaration(declaration.parent) && parameterIsDynamic(declaration.parent, declaration);
     if (!ts.isVariableDeclaration(declaration)) return true;
     if (declaration === ownStores) return false;
-    // A module-init global's storage is a global, whose home the classifier names: only a script `var` of the
-    // program can have the dynamic home (a lexical, ES-module or ambient global is typed by its declaration, and
-    // the resolver refuses a dynamic store into it). Any other variable is a local.
+    // A module-init global's storage is a global, whose home the classifier names: only a `var` of the program's
+    // startup source can have the dynamic home (a lexical or ambient global is typed by its declaration, and the
+    // resolver refuses a dynamic store into it). (#7372) So is a `var` nested in top-level code. Any other variable
+    // is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads"))
       return question === "evident" ? locals.evident(declaration) : localCarries(declaration);
-    return (
-      question === "may-carry" && (moduleLiteralHomes.has(declaration) || scriptVarHome(declaration) === "dynamic")
-    );
+    return question === "may-carry" && scriptVarHome(declaration) === "dynamic";
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
@@ -265,7 +213,6 @@ export function sourceDynamicProvenance(
   const carries: Carries = (expression) => walk(expression, "may-carry");
   return {
     scriptVarHome,
-    moduleLiteralVars: moduleLiteralHomes,
     carries,
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-heads") && locals.storage(declaration).carrier,

@@ -208,3 +208,25 @@ same formula twice" (they are the two questions, deliberately different: fail-cl
 
 **Found, not in this slice.** `elts.push(x)` of a dynamic value onto `var elts = []` compiles with no abort body and
 traps at run time, on main as on the branch (acorn `parseExprList`).
+
+## Merge of main after #7685 (2026-12-03)
+
+main's #7685 rewrote the top-level half of `source-dynamic-provenance.ts` while this branch rewrote its local half.
+The merge keeps main's top-level/global handling and this issue's local handling:
+
+- **Module literal vars.** main folded `moduleLiteralHomes` / `moduleLiteralVars` into the general var home
+  (`irOwnedScriptVarHome` now classifies a leaf module's private `var` itself, given `resolvedDependencies`). The
+  merge drops both from this branch too: a global's `may-carry` answer is `scriptVarHome(declaration) === "dynamic"`
+  alone, and `classify` passes `resolvedDependencies`.
+- **Which declarations are globals.** This branch asked `isModuleInitGlobalDeclaration(declaration,
+  "with-for-in-heads")`; main asked `isTopLevelStatementDeclaration(d) || isModuleInitVarList(d.parent,
+  "with-for-in-heads")`. After #7685 the first is exactly the second (under the Prepared model a module's nested
+  `var` lists bind module-init globals too), so the merge keeps the one shared rule, which is built from those two
+  helpers. Consequence: an ES module's nested `var` is now a global here, answered by main's home, not one of this
+  issue's locals.
+- **Own stores.** main still excluded a `var`'s own read by a `self` parameter threaded through the walk; this
+  branch replaced it with `answeringOwnStores` / `storeCarries`, which the `evident` question shares with locals.
+  The merge keeps this branch's mechanism; the answer for a global is the same.
+- `localNeedsDynamicCarrier` stays this issue's (`source-dynamic-locals.ts`), never true for a module-init global.
+- `module-binding-script-var.ts` auto-merged without a semantic clash: main changed `callableBefore`, this branch
+  added `preparedOtherWrites`.
