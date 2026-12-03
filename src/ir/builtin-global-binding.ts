@@ -137,6 +137,13 @@ function assignedValue(assignment: ts.BinaryExpression): ts.Expression {
   }
 }
 
+/** Reading the same bare binding before PutValue cannot create it if it was absent. */
+function isSelfAssignment(assignment: ts.BinaryExpression): boolean {
+  const target = skipOuterExpressions(assignment.left);
+  const value = skipOuterExpressions(assignment.right);
+  return ts.isIdentifier(target) && ts.isIdentifier(value) && target.text === value.text;
+}
+
 /**
  * (#7350) `reference`, a reference to a name, keeps the value inside the name: it is a callee (`X(v)`, `new X(v)`), the
  * object of a member read that is no store target (`X.k`, `X.k(…)`; not `X.k = …`, `X.k++`, `delete X.k`,
@@ -202,7 +209,11 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (createCallee) createCallees.push(createCallee);
     if (ts.isFunctionLike(node) && !ts.isArrowFunction(node) && "body" in node && node.body) bind("arguments", ANY);
     if (ts.isBinaryExpression(node) && isAssignment(node.operatorToken.kind))
-      assigns(node.left, assignedValue(node), node.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+      assigns(
+        node.left,
+        assignedValue(node),
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !isSelfAssignment(node),
+      );
     else if (
       (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
       (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
@@ -220,9 +231,18 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   return { bindings, introductions, escaped, writes, createCallees };
 }
 
+/**
+ * (#7697) The standard global this path lacks by design: the IR has no BigInt value (#7525), so its realm has no
+ * `BigInt`, as a pre-ES2020 engine. While only the lib declares the name it is absent like a name nothing declares
+ * (`typeof` is "undefined", any other read or call throws a ReferenceError), under every write and escape guard of
+ * that rule. This diverges from node until the IR has a BigInt value. A standard global this path will provide but
+ * does not yet is not absent: every read of it, `typeof` included, refuses by name.
+ */
+const UNPROVIDED_GLOBAL = "BigInt";
+
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
-  readonly absent: (identifier: ts.Identifier) => boolean;
+  readonly absent: (identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
 }
 
@@ -243,25 +263,26 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
   let globalsMayEscape: boolean | undefined;
+  const unprovided = (identifier: ts.Identifier) => identifier.text === UNPROVIDED_GLOBAL && libOnly(identifier);
   const facts: BuiltinGlobalFacts = {
     pristine,
-    absent: (identifier) => {
+    absent: (identifier, closedSites) => {
       const name = identifier.text;
       return (
         !ambiguousGlobalReads &&
         writtenKeys?.has("__proto__") === false &&
         !introductions.has(name) &&
         writtenKeys?.has(name) === false &&
-        !isProvidedGlobalName(name) &&
+        (unprovided(identifier) || !isProvidedGlobalName(name)) &&
         !REALM_GLOBAL_NAMES.has(name) &&
         !OBJECT_PROTOTYPE_KEYS.has(name) &&
         !Object.hasOwn(Object.prototype, name) &&
         sourceFiles.includes(identifier.getSourceFile()) &&
-        checker.getSymbolAtLocation(identifier) === undefined &&
+        (unprovided(identifier) || checker.getSymbolAtLocation(identifier) === undefined) &&
         !(globalsMayEscape ??= sourceFiles.some(
           (file) => sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file),
         )) &&
-        !sourceFiles.some((file) => sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true }))
+        !sourceFiles.some((file) => sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }))
       );
     },
     foldsBuiltinMember: (identifier) => {
@@ -279,12 +300,17 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   return facts;
 }
 
-/** Prove that a name cannot resolve anywhere in the closed source graph. */
+/**
+ * Prove that a name cannot resolve anywhere in the closed source graph. `closedSites` are the callees of the literal
+ * dynamic-code sites whose texts are sources of the graph (#7487): they run no code the graph does not hold.
+ */
 export function absentProgramGlobal(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
+  closedSites: ReadonlySet<ts.Node>,
 ): (identifier: ts.Identifier) => boolean {
-  return builtinGlobalFacts(checker, sourceFiles).absent;
+  const { absent } = builtinGlobalFacts(checker, sourceFiles);
+  return (identifier) => absent(identifier, closedSites);
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */

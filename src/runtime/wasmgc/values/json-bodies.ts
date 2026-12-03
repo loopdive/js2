@@ -21,6 +21,7 @@
  */
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import { counterLoopInstrs } from "./emit-idioms.js";
+import { flattenStringParam } from "./string-flatten-bodies.js";
 
 /** Module resources the body reads. */
 export interface JsonBodyBindings {
@@ -103,10 +104,7 @@ function cEq(code: number): Instr[] {
 function flatStringPreamble(b: JsonBodyBindings): Instr[] {
   const strTypeIdx = b.nativeStrTypeIdx;
   return [
-    { op: "local.get", index: 0 },
-    { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: b.anyStrTypeIdx },
-    { op: "call", funcIdx: b.flattenHandle },
+    ...flattenStringParam(b.anyStrTypeIdx, b.flattenHandle),
     { op: "ref.cast", typeIdx: strTypeIdx },
     { op: "local.set", index: L_FLAT },
     { op: "local.get", index: L_FLAT },

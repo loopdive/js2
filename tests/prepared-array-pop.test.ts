@@ -1,0 +1,87 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { afterEach, expect, it, vi } from "vitest";
+import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
+import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+
+it("uses the same function for native arrays and borrowed receivers without Wasm imports", async () => {
+  const source = `
+    var array = [1, 2];
+    var pop = Array.prototype.pop;
+    var receiver = { 0: 4, length: 1 };
+    var out = String(array.pop === pop) + ":" + String(array.pop()) + ":" + String(array.length)
+      + ":" + String(pop.call(receiver)) + ":" + String(receiver.length) + ":" + String(receiver.hasOwnProperty("0"));
+  `;
+  await agrees(source);
+  const result = await compile(source, runnerOptions(), undefined, "refuse");
+  expect(requiredPreparedEmission(result)).toBeDefined();
+  expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
+});
+
+it("coerces length once, reads the last inherited value, and only then writes length", () =>
+  agrees(`
+    var log = "";
+    var proto = { get 0() { log += "I"; return 7; } };
+    var receiver = Object.create(proto);
+    Object.defineProperty(receiver, "length", {
+      get: function () { log += "L"; return { valueOf: function () { log += "C"; return 1.8; } }; },
+      set: function (length) { log += "S" + String(length) + String(this.hasOwnProperty("0")); }
+    });
+    var out = String(Array.prototype.pop.call(receiver)) + ":" + log;
+  `));
+
+it("stops a failed delete before writing length and keeps a successful delete when the length write fails", () =>
+  agrees(`
+    var log = "";
+    var first = { get length() { log += "L"; return 1; }, set length(n) { log += "S"; } };
+    Object.defineProperty(first, "0", { get: function () { log += "G"; return 7; } });
+    try { Array.prototype.pop.call(first); } catch (e) { log += String(e instanceof TypeError); }
+    var second = { get 0() { log += "R"; return 8; } };
+    Object.defineProperty(second, "length", { value: 1 });
+    try { Array.prototype.pop.call(second); } catch (e) { log += String(e instanceof TypeError); }
+    var out = log + ":" + String(first.hasOwnProperty("0")) + ":" + String(second.hasOwnProperty("0"));
+  `));
+
+it("writes zero for an empty receiver and clamps an ordinary array-like length", () =>
+  agrees(`
+    var pop = Array.prototype.pop;
+    var empty = { length: -1 };
+    var readOnly = {};
+    Object.defineProperty(readOnly, "length", { value: 0 });
+    var upper = { "9007199254740990": 9, length: Infinity };
+    var out = String(pop.call(empty)) + ":" + String(empty.length) + ":" + String(pop.call(upper))
+      + ":" + String(upper.length);
+    try { pop.call(readOnly); } catch (e) { out += ":" + String(e instanceof TypeError); }
+  `));
+
+it("rejects null and String receivers with the intrinsic TypeError", () =>
+  agrees(`
+    var pop = Array.prototype.pop;
+    var out = "";
+    try { pop.call(null); } catch (e) { out += String(e instanceof TypeError); }
+    try { pop.call("x"); } catch (e) { out += String(e instanceof TypeError); }
+    try { pop.call(new String("")); } catch (e) { out += String(e instanceof TypeError); }
+  `));
+
+it("boxes primitive receivers of borrowed pop and exposes the correct object to inherited setters", () =>
+  agrees(`
+    var pop = Array.prototype.pop;
+    var out = String(pop.call(false)) + ":" + String(pop.call(42));
+    var seen;
+    var writes = "";
+    Object.defineProperty(Object.prototype, "length", {
+      get: function () { return 0; },
+      set: function (length) { writes += String(length); seen = this; },
+      configurable: true
+    });
+    pop.call(false);
+    var boolean = seen;
+    pop.call(42);
+    var number = seen;
+    delete Object.prototype.length;
+    out += ":" + writes + ":" + Object.prototype.toString.call(boolean) + ":" + String(boolean.valueOf())
+      + ":" + Object.prototype.toString.call(number) + ":" + String(number.valueOf());
+  `));
