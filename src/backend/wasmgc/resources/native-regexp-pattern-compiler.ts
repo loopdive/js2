@@ -74,7 +74,7 @@ export function reserveNativeRegExpPatternCompiler(
   const flagBits = check("flag-bits", "__regexp_flag_bits");
   const mayNameGroup = refusesUnbuiltMatchParts ? check("may-name-group", "__regexp_may_name_group") : undefined;
 
-  function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: readonly Instr[] }): void {
+  function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => Instr[] }): void {
     tag = dependencies.exceptionTag;
     for (const { token, body } of helpers) tx.fillFunction(token, body());
     tx.fillFunction(
@@ -83,7 +83,7 @@ export function reserveNativeRegExpPatternCompiler(
         flatStringTypeIdx: layout.nativeStrTypeIdx,
         regexpTypeIdx: carrier.typeIndex,
         flattenFuncIdx: flatten.flatten.handle,
-        throwSyntax: [...dependencies.throwSyntax],
+        throwSyntax: dependencies.throwSyntax(),
         afterCreate: [],
       }),
     );

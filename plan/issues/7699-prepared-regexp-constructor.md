@@ -150,8 +150,8 @@ separate construct body would otherwise need (one shared helper for `create` and
   new RegExp(…) } …`); a computed read of a missing key of an ordinary object (`cache[words]`) traps;
   `RegExp.prototype.isPrototypeOf(x)` / `Date.prototype.isPrototypeOf(x)` trap; `/a/.hasOwnProperty("lastIndex")`
   traps.
-- The nine file-local `type Arm = (result: IrValueId) => IrInstr[]` copies under `src/ir/program/` (review nit,
-  2026-12-03): fold into one exported alias beside the chain builders, in its own change.
+- The remaining file-local `type Arm` copies under `src/ir/program/`: #7762 folds them into the alias this PR exports
+  from `dynamic-value-chains.ts` (same name and place, so the two converge).
 
 ## Deviations
 
@@ -200,7 +200,19 @@ commit unless rebutted:
 | nit | `construct` reserved outside the recipe | Fixed: a `constructs` declaration in `declareNativeRealmRegExpResources` |
 | nit | pattern flattened twice | Fixed in the construct body (one flatten, shared by the scan and the driver; the driver's own flatten of a flat string is its identity case) |
 | nit | `isRaisedErrorList` readability; `errors[0]!` | Fixed: positions compared explicitly; constructors looked up by name |
-| nit | nine `type Arm` copies | Not folded: Follow-up entry |
+| nit | nine `type Arm` copies | This PR adds none: it exports the alias from `dynamic-value-chains.ts` as #7762 does; the rest fold there |
+
+Lead reviewer RV-PR7773 on `6b993f72` (delta over #7761), 2026-12-03: **REQUEST_CHANGES** (correctness and bytes
+clean). Fixed in the next commit:
+
+| # | Finding | Outcome |
+| --- | --- | --- |
+| 1 | A ninth `type Arm` | Fixed: `Arm` exported once from `dynamic-value-chains.ts`, where #7762 folds it; the arm imports it |
+| 2 | `initializerString` and the Error constructors' message arm are one shape | Fixed: `unlessUndefined` in `dynamic-realm-calls.ts`, used by both (`present` receives the defined value, so the Error arm's `message!` is gone too) |
+| 3 | `throwSyntax` passed two ways at the two fills | Fixed: both fills take the thunk |
+| 4 | `dependencies.construction!` | Fixed: the RegExp fill's `construction` operands are required, passed unconditionally (thunks, read only by a construct body) |
+
+`check:prepared-bytes` identical to the previous head (804 programs).
 
 ## Result
 

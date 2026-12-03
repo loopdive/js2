@@ -18,7 +18,7 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { REGEXP_EXEC_ID } from "./builtin-prototype-keys.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 
-export type Arm = (result: IrValueId) => IrInstr[];
+type Arm = (result: IrValueId) => IrInstr[];
 const OBJECT_KINDS = ["object", "function"] as const;
 
 /** RegExp.prototype.test applies ToString before RegExpExec and reports whether it returned an object. */
