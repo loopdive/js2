@@ -109,7 +109,7 @@ describe("#7487 — the function site predicate", () => {
   });
 
   // The parse and the shared check do not report these; the compile's own gates do on the joined source, as for an
-  // eval text, so no source joins and the site keeps today's refusal.
+  // eval text, so no source joins and the call keeps the built-in `Function`'s refusal.
   it.each([
     ['`"use strict"` with non-simple parameters', `Function("a = 1", "'use strict'")`],
     ["a duplicate label", 'Function("l: l: ;")'],
@@ -122,7 +122,7 @@ describe("#7487 — the function site predicate", () => {
   });
 
   // Annex B.1.1: TypeScript parses `a <!--b` as `a < !(--b)`, so a text that may hold one makes no source, for both
-  // kinds (`hasHtmlLikeComment`), and the site keeps today's refusal.
+  // kinds (`hasHtmlLikeComment`), and the call keeps its refusal: the built-in `Function`'s, or the eval provider's.
   it.each([
     ["`<!--` in a Function body", 'Function("", "x <!-- y")', NO_DYNAMIC_FUNCTION],
     ["`<!--` in a Function parameter piece", 'Function("<!-- x", "")', NO_DYNAMIC_FUNCTION],
@@ -288,7 +288,7 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
   it("leaves a shadowing `var Function` an ordinary call", async () => {
     expect(
       errorsOf(await compile('var Function = function () {};\nFunction("return 1");', options, undefined, "refuse")),
-    ).toEqual(['ir/from-ast: direct call to "Function" has no exact AST-site plan in <module-init>']);
+    ).toEqual([NO_SITE_PLAN]);
   });
 
   it("keeps today's refusal for a site that is none", async () => {

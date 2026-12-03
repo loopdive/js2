@@ -44,3 +44,9 @@ Code quality: no new helper; each changed row matches its siblings.
 ## Result
 
 Five files: 200 of 202 rows pass on 0f7f9424 + this change; the two failures are #7706's.
+
+## Review
+
+Fresh-context adversarial review (2026-12-03): no blocker. Fixed: `NO_SITE_PLAN` reused by the shadowed-`Function`
+row; an unused `abortsAtRunTime` import; the fa agreement row now distinguishes the counts (`f()`, `f(1, 2)`,
+`f(1)` → "021"); three stale comments (fa refusal list, o1 describe, two #7487 "today's refusal" notes).

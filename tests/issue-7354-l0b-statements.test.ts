@@ -7,7 +7,7 @@
 // strictly equal one, `default` keeping its place; extra arguments are evaluated and dropped; the call's value is
 // `undefined`.
 import { describe, it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
 
