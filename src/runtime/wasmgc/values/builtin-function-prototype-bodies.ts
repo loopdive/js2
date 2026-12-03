@@ -17,6 +17,7 @@ import { BUILTIN_FUNCTION_PROTOTYPE_FIELD } from "./builtin-function-layouts.js"
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
+  readonly stringVirtualOwn?: FuncHandle;
   readonly isExtensible: FuncHandle;
 }
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -76,6 +77,18 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
     { op: "ref.null", typeIdx: d.entryTypeIdx },
     { op: "return" },
   ];
+  const findVirtual: Instr[] =
+    d.stringVirtualOwn === undefined
+      ? []
+      : [
+          get(3),
+          { op: "ref.is_null" },
+          {
+            op: "if",
+            blockType: empty,
+            then: [...object(d, 2), get(1), call(d.stringVirtualOwn), set(3)],
+          },
+        ];
   return {
     locals: [
       { name: "cursor", type: { kind: "externref" } },
@@ -107,6 +120,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
               { op: "if", blockType: empty, then: missing(3) },
               ...findInStorage(d, [get(2)], get(1)),
               set(3),
+              ...findVirtual,
               // Do not follow a parent or report its incompleteness until the own entry misses.
               get(3),
               { op: "ref.is_null" },

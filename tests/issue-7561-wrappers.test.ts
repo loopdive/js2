@@ -168,6 +168,8 @@ describe("#7561 — wrapper objects and their prototypes agree with node", () =>
   it.each(WRITES)("%s", (_name, body) => agrees(body), SLOW);
 });
 
+it("reads a constant String wrapper index", () => agrees('var s = new String("ab"); var out = s["0"];'), SLOW);
+
 describe("#7561 — what the slice leaves out refuses by name or aborts", () => {
   it.each([
     [
@@ -188,10 +190,9 @@ describe("#7561 — what the slice leaves out refuses by name or aborts", () => 
     expect(await refusal(source + CALLS, runnerOptions())).toContain(expected);
   });
 
-  // A String wrapper's index keys need the String exotic object (#7350 B3c); each use aborts, uncatchably.
+  // String wrapper mutation and own-property reflection still need their exotic operations.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\n`;
   it.each([
-    ["a constant index read", 'var s = new String("ab"); return s["0"];'],
     ["a constant index delete", 'var s = new String("ab"); return delete s["0"];'],
     ["an index own-property query", 'var s = new String("ab"); return s.hasOwnProperty("0");'],
     ["a computed index descriptor", 'var s = new String("ab"); return Object.getOwnPropertyDescriptor(s, "0" + "");'],

@@ -64,6 +64,7 @@ import {
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
+import { buildStringPrimitiveIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -276,6 +277,26 @@ const ROWS = {
     body: ({ kernel, flatten }, tx) => {
       const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
       return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+    },
+  },
+  "js.object.string-primitive-index": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) => {
+      const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(
+        tx,
+        kernel.requests,
+      ).strings.layout;
+      const { undefinedGlobal } = nativeBuiltinFunctionOperands(tx, kernel);
+      return buildStringPrimitiveIndexDefinition(
+        {
+          anyStrTypeIdx,
+          nativeStrTypeIdx,
+          nativeStrDataTypeIdx,
+          flattenIdx: flatten.flatten.handle,
+          indexIdx: kernel.functions.arrayIndex.handle,
+        },
+        [{ op: "global.get", index: undefinedGlobal }, { op: "extern.convert_any" }],
+      );
     },
   },
   "js.object.string-trim": {
