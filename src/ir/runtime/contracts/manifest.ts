@@ -471,6 +471,8 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.key-list-get",
   "js.object.create-array",
   "js.object.create-range-error",
+  "js.object.parse-int",
+  "js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
@@ -513,6 +515,8 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.key-list-get",
   "native.js.object.create-array",
   "native.js.object.create-range-error",
+  "native.js.object.parse-int",
+  "native.js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

@@ -65,10 +65,10 @@ function lineEnd(source: string, start: number): number {
  * untouched. Every rewritten code unit becomes one ASCII space and every line
  * terminator is preserved.
  */
-export function normalizeScriptHtmlLikeComments(source: string): string {
+export function normalizeScriptHtmlLikeComments(source: string, preserveUtf16Offsets = false): string {
   if (!source.includes("<!--") && !source.includes("-->")) return source;
 
-  const literalSpans = collectLiteralSpans(source);
+  let literalSpans = collectLiteralSpans(source);
   let spanIndex = 0;
   let output: string[] | undefined;
   let atHtmlClosePrefix = true;
@@ -76,8 +76,20 @@ export function normalizeScriptHtmlLikeComments(source: string): string {
 
   const maskToLineEnd = (start: number): number => {
     const end = lineEnd(source, start);
-    output ??= [...source];
+    output ??= preserveUtf16Offsets ? source.split("") : [...source];
     for (let cursor = start; cursor < end; cursor++) output[cursor] = " ";
+    if (preserveUtf16Offsets) {
+      // Text within the comment can start a token in TypeScript's recovery parse.
+      // Refresh the spans if that token reaches past the comment's line.
+      while (literalSpans[spanIndex] && literalSpans[spanIndex]!.start < end) {
+        if (literalSpans[spanIndex]!.end > end) {
+          literalSpans = collectLiteralSpans(output.join(""));
+          spanIndex = 0;
+          break;
+        }
+        spanIndex++;
+      }
+    }
     return end;
   };
 

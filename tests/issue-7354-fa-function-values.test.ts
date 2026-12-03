@@ -128,8 +128,8 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (#7354 F2) A call from another function, before the declaration, or with another arity is the dispatcher's
     // (tests/issue-7354-f2-calls-through-values).
     // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
-    // Function objects: `arguments` and properties (slice C); (#7651) `arguments.length` reads the caller's count (an
-    // agreement test below), the arguments object beyond it stays refused. (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
+    // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
+    // (#7680) `arguments.length` in a function expression reads the call's count: tests/issue-7562-prepared-arguments.test.ts.
     // A var that shares its name with a function declaration: its home does not hold the hoisted function, and a
     // direct call of the name would bind the declaration and ignore the var's store (review round 2, N1).
     ...[
@@ -171,11 +171,7 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       // (#7562) the function's own arguments object, beyond `arguments.length`, is refused by name.
       "arguments object beyond arguments.length",
     ],
-    [
-      "a closure assigned to a parameter",
-      "var f = function (a) { a = function () { return 1; }; return a; }; f(1);",
-      'assignment to "a" (dynamic) got closure()->dynamic',
-    ],
+    // (#7691) A closure assigned to a parameter is stored as its function value (tests/issue-7691.test.ts).
     // (#7354 L0c) A closure reading a local declared after it now reads the hoisted `var` (an agreement test below).
     // (#7354 F1) `+=` on a parameter, `+`, `String(f)` and `typeof` of a function value:
     // tests/issue-7354-f1-*.test.ts.
@@ -189,10 +185,6 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     agreesWithNode(
       "function g() { var k = function () { return x; }; var x = 1; return k(); }\nvar out = String(g());",
     ));
-
-  // (#7651) A closure's `arguments.length` reads the count its caller passed.
-  it("reads `arguments.length` in a closure's body", () =>
-    agreesWithNode("var f = function () { return arguments.length; }; var out = String(f()) + f(1, 2) + f(1);"));
 
   // (#7354 C2) Sloppy `this` without a receiver would be the global object, which the realm lacks: the run-time abort.
   it("ends a sloppy function value's `this` without a receiver at the run-time abort", () =>
