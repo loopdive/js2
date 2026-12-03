@@ -6,7 +6,7 @@
  * here.
  */
 import { ts, forEachChild } from "../ts-api.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { bindingSymbol, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
@@ -134,14 +134,6 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const bindings = { names, captured };
   analysed.set(body, bindings);
   return bindings;
-}
-
-/** The binding an identifier names; a shorthand property (`{ x }`) names its value's. */
-function bindingSymbol(identifier: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
-  const { parent } = identifier;
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-    ? checker.getShorthandAssignmentValueSymbol(parent)
-    : checker.getSymbolAtLocation(identifier);
 }
 
 /** A parameter of `body`'s function, or a `let` statement's binding in it. */
