@@ -176,6 +176,8 @@ export function buildComputedPropertyKnown(
       set(status),
       ...when([get(status), n(1), { op: "i32.eq" }], answer(1)),
       ...when([get(status), n(2), { op: "i32.gt_u" }], [{ op: "unreachable" }]),
+      // A new name on this shared ancestor can hide an omitted member on a nearer native prototype.
+      ...when([get(0), { op: "global.get", index: d.objectPrototype }, call(d.sameValue)], answer(0)),
       get(0),
       set(cursor),
       {
