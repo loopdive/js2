@@ -9,8 +9,8 @@
  * (#7561) Where the program can obtain a wrapper prototype (`ProgramObjects.wrappers`) it can change it, so a
  * primitive of that kind reads through the realm's prototype (§7.3.2 GetV: [[Get]] with the primitive as receiver),
  * and a write meeting a key on it is the run-time abort (§10.1.9.2 step 2.b, a setter's call, is #7350 B3b-2). A
- * String object's index keys are virtual and the realm lacks them (#7350 B3c). An index access on a nonempty
- * String wrapper is the run-time abort.
+ * String object's read finds virtual indices in the realm's prototype walk. Writes and deletes on nonempty
+ * String wrappers still have their explicit guard.
  */
 import type { IntrinsicId } from "../core/intrinsics.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
@@ -356,10 +356,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
-    object: (r, abort) =>
-      guardStringObjectIndices(b, memberSite(instr), access, name, r, abort, (s) =>
-        objectRead(instr.recv, "object", s, abort),
-      ),
+    object: (r, abort) => objectRead(instr.recv, "object", r, abort),
     function: (r, _throwTypeError, abort) =>
       accessFunctionArguments(
         b,
@@ -660,9 +657,11 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     },
     unread,
     object: (r, abort, throwTypeError) =>
-      guardStringObjectIndices(b, site, { operation, resultType }, undefined, r, abort, (s) =>
-        keyed("object", s, throwTypeError, abort),
-      ),
+      !deleting && write === undefined
+        ? keyed("object", r, throwTypeError, abort)
+        : guardStringObjectIndices(b, site, { operation, resultType }, undefined, r, abort, (s) =>
+            keyed("object", s, throwTypeError, abort),
+          ),
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
     primitive: (kind, r, _throw) =>
       deleting

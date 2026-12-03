@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { it } from "vitest";
-import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it(
   "allows computed access on ordinary objects when the realm holds String.prototype",
@@ -53,8 +53,24 @@ var out = change(array) + "|" + change(object) + "|" + change(empty);`,
   300_000,
 );
 
+it(
+  "reads virtual UTF-16 indices before continuing up the prototype chain",
+  () =>
+    agreesWithNode(
+      `function read(receiver, key) { return receiver[key]; }
+var wrapped = new String("a😀");
+var inherited = Object.create(wrapped);
+String.prototype[5] = "parent";
+var out = (wrapped[1] === "\\uD83D") + "|" + (read(wrapped, 2) === "\\uDE00") + "|" +
+  inherited[0] + "|" + wrapped[5] + "|" + typeof read(wrapped, -1) + "|" + typeof wrapped[6];`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  300_000,
+);
+
 it.each([
-  ["read", "return object[1];"],
   ["write", "object[1] = 7;"],
   ["delete", "delete object[1];"],
 ])(
