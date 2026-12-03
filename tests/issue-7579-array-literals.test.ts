@@ -202,14 +202,14 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       "for-of over a literal in a function",
       "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
     ],
+  ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  // (#7693) A string's own index keys, and (#7673) a function-local for-in, each the run-time abort here before.
+  it.each([
     [
       "for-in over a literal in a function",
       'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
     ],
-  ])("aborts %s", async (_label, body) => aborts(body), SLOW);
-
-  // (#7693) A string's own index keys, the run-time abort here before.
-  it.each([
     ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
     ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
