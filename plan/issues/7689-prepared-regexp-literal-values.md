@@ -148,7 +148,8 @@ head with or without this change. It is unrelated and untouched.
   is the literal that still refuses by name. The four files that need it all use it.
 - `u-abort-bodies`: `UNLOWERABLE` is that constant, including the two flow-rule rows that hard-coded `var r = /a/;`.
   The three `delete v[v]` rows were already red on `origin/main` `1eb1cc19`: #7471 lowers `delete`, so no legalization
-  refusal occurs. They now use `'a' in v`, which still refuses in the legalization (`__extern_has`).
+  refusal occurs. They now use `JSON.stringify(v)`, which still refuses in the legalization (`dyn.json_stringify`);
+  a first substitute, `'a' in v`, stopped refusing when #7710 landed on main (2026-12-03).
 - `7364-prepared-named-refusals`: one row refuses `ENGINE_REFUSED_REGEXP.exec`. `/a/.exec("a")` is pinned as its named
   build refusal (`js.closure.call:1 … has no Prepared intrinsic`).
 - `f0-dead-top-level-bindings`: `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype
@@ -162,6 +163,10 @@ lane with it merged: 803 of
 on the base `k` is an abort body, on the head it creates the RegExp. `byte-diff-corpus` was not run because this checkout has no `test262/test`. Only
 `src/ir/program-source-units.ts` (the Prepared lane) answers `native-regexp-object`, and
 `supportsIrBackendTargetCapability` answers it `false`. So the ordinary pipeline does not reach the changed branches.
+
+**Main merged (2026-12-03, `f005313d`).** #7722's two conflicts with #7716 (`dynamic-prototype-methods.ts`,
+`native-realm-catalog.ts`) are resolved on this branch, both keep-both; the RegExp values, RegExp VM, arrays and
+`prepared-array-join` test files pass on the merged tree (57 tests).
 
 **Gates** (head): loc-budget, func-budget, coercion-sites, oracle-ratchet, dead-exports, compiler-boundaries and
 typecheck pass. With `LOC_GATE_BASE=origin/main` (`1eb1cc19`), loc-budget passes with the grant (from-ast.ts

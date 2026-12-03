@@ -75,7 +75,10 @@ describe("#7354 U — a function never entered: node's answer", () => {
       "`instanceof` with it on the right (no call)",
       `function G(){ this.r = ${UNLOWERABLE}; } function t(v){ return v instanceof G; } var out = String(t({}));`,
     ],
-    ["a legalization refusal (`in` on a dynamic value)", "function g(v){ return 'a' in v; } var out = typeof g;"],
+    [
+      "a legalization refusal (JSON.stringify of a dynamic value)",
+      "function g(v){ return JSON.stringify(v); } var out = typeof g;",
+    ],
     [
       "strict code",
       `'use strict'; function g(){ return ${UNLOWERABLE}; } var f = function(){ return ${UNLOWERABLE}; };` +
@@ -156,10 +159,10 @@ describe("#7354 U — a function entered: the abort, which no catch or finally s
       "<module-init>__closure_0",
     ],
     ["strict code", `'use strict'; function g(){ return ${UNLOWERABLE}; } g();`, "g"],
-    ["a legalization refusal", "function g(v){ return 'a' in v; } g({});", "g"],
+    ["a legalization refusal", "function g(v){ return JSON.stringify(v); } g({});", "g"],
     [
       "each of two aborted functions in its own body",
-      `function a(){ return ${UNLOWERABLE}; } function b(v){ return 'a' in v; } try { b({}); } catch (e) {} a();`,
+      `function a(){ return ${UNLOWERABLE}; } function b(v){ return JSON.stringify(v); } try { b({}); } catch (e) {} a();`,
       "b",
     ],
     [
