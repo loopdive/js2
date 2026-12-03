@@ -70,6 +70,25 @@ var out = (wrapped[1] === "\\uD83D") + "|" + (read(wrapped, 2) === "\\uDE00") + 
   300_000,
 );
 
+it(
+  "reads primitive String indices and length before inherited properties",
+  () =>
+    agreesWithNode(
+      `function read(receiver, key) { return receiver[key]; }
+var text = String("a😀");
+String.prototype[0] = "shadowed";
+String.prototype[5] = "parent";
+String.prototype["01"] = "named";
+var out = text[0] + "|" + (read(text, 1) === "\\uD83D") + "|" + (text[2] === "\\uDE00") + "|" +
+  read(text, "length") + "|" + read(text, 5) + "|" + read(text, "01") + "|" +
+  typeof read(text, -1) + "|" + typeof text[6] + "|" + typeof read(text, 4294967295);`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    ),
+  300_000,
+);
+
 it.each([
   ["write", "object[1] = 7;"],
   ["delete", "delete object[1];"],

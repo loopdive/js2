@@ -41,7 +41,7 @@ import {
   type RealmErrorBuilders,
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { carried } from "./dynamic-value-types.js";
+import { carried, F64 } from "./dynamic-value-types.js";
 import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
@@ -275,6 +275,31 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
 const stringOwnKey = (kind: CarrierKind, name: string): string | undefined =>
   kind === "string" && (name === "length" || isArrayIndexKey(name)) ? "its own length and index properties" : undefined;
 
+function stringLength(b: MemberAccessBuilders, { instr, recv }: MemberSite, result: IrValueId): IrInstr[] {
+  const [text, length] = [b.fresh(), b.fresh()];
+  return [
+    b.intrinsic(instr, "js.value.as_string", [recv], text),
+    { kind: "string.len", value: text, result: length, resultType: F64 },
+    b.intrinsic(instr, "js.number.box", [length], result),
+  ];
+}
+
+function readStringIndex(
+  b: MemberAccessBuilders,
+  { instr, recv }: MemberSite,
+  key: IrValueId,
+  inherited: ((result: IrValueId) => IrInstr[]) | undefined,
+  result: IrValueId,
+): IrInstr[] {
+  if (inherited === undefined) return [realmCall("js.object.string-primitive-index", [recv, key], result)];
+  const [value, missing] = [b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.string-primitive-index", [recv, key], value),
+    ...b.anyKind(instr, ["undefined"], value, missing),
+    b.branch(missing, inherited, (r) => [carried(value, r)], result, b.carrier),
+  ];
+}
+
 /**
  * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
  * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
@@ -345,14 +370,11 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
           ? "Function.prototype's properties"
           : undefined;
-      if (MEMBER_ACCESS_ARM[kind] !== "primitive") return undefined;
+      if (MEMBER_ACCESS_ARM[kind] !== "primitive" || stringOwnKey(kind, name)) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
-      return (
-        stringOwnKey(kind, name) ??
-        (reachable.has(name) && heldPrototype(b, kind) === undefined
-          ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
-          : undefined)
-      );
+      return reachable.has(name) && heldPrototype(b, kind) === undefined
+        ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
+        : undefined;
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
@@ -368,13 +390,22 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       ),
     // (#7561) [[Get]] on the held prototype, with the primitive as receiver.
     primitive: (kind, r) => {
-      const prototype = primitiveBase(b, kind);
-      if (prototype === undefined) return inherited(r);
-      const base = b.fresh();
-      return [
-        ...b.realmIntrinsic(prototype, base),
-        ...objectRead(base, kind, r, (reason, s) => b.abort(instr, reason, s)),
-      ];
+      const readPrototype = (out: IrValueId): IrInstr[] => {
+        const prototype = primitiveBase(b, kind);
+        if (prototype === undefined) return inherited(out);
+        const base = b.fresh();
+        return [
+          ...b.realmIntrinsic(prototype, base),
+          ...objectRead(base, kind, out, (reason, s) => b.abort(instr, reason, s)),
+        ];
+      };
+      if (kind !== "string") return readPrototype(r);
+      if (name === "length") return stringLength(b, memberSite(instr), r);
+      if (isArrayIndexKey(name)) {
+        const inheritedIndex = primitiveBase(b, kind) === undefined ? undefined : readPrototype;
+        return readStringIndex(b, memberSite(instr), instr.key, inheritedIndex, r);
+      }
+      return readPrototype(r);
     },
   };
   return memberAccess(b, memberSite(instr), access, result);
@@ -627,6 +658,46 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     ];
   };
   const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
+  const stringRead = (r: IrValueId): IrInstr[] => {
+    const kinds = b.kindsOf(site.key);
+    const numeric = kinds.length === 1 && kinds[0] === "number";
+    const converted = kinds.length !== 1 || kinds[0] !== "string";
+    const key = converted ? b.fresh() : site.key;
+    const text = converted ? b.fresh() : undefined;
+    const conversion = text === undefined ? [] : [...b.stringOf(instr, site.key, text), carried(text, key)];
+    const prototype = primitiveBase(b, "string");
+    const readPrototype = (out: IrValueId): IrInstr[] => {
+      const absent = (s: IrValueId) => canonicalNumeric(b, instr, key, (t) => [unread(t)], s, resultType);
+      if (prototype === undefined) return absent(out);
+      const base = b.fresh();
+      const get = (s: IrValueId) => [realmCall("js.object.get", [base, key, recv], s)];
+      const loadPrototype = b.realmIntrinsic(prototype, base);
+      if (numeric) return [...loadPrototype, ...get(out)];
+      const found = b.fresh();
+      return [
+        ...loadPrototype,
+        realmCall("js.object.has", [base, key], found),
+        b.branch(found, get, absent, out, b.carrier),
+      ];
+    };
+    if (numeric) {
+      return [...conversion, ...readStringIndex(b, site, key, prototype === undefined ? undefined : readPrototype, r)];
+    }
+    const [lengthText, lengthKey, isLength] = [b.fresh(), b.fresh(), b.fresh()];
+    return [
+      ...conversion,
+      b.text("length", lengthText),
+      carried(lengthText, lengthKey),
+      b.intrinsic(instr, "js.value.strict_eq", [key, lengthKey], isLength),
+      b.branch(
+        isLength,
+        (s) => stringLength(b, site, s),
+        (s) => readStringIndex(b, site, key, readPrototype, s),
+        r,
+        b.carrier,
+      ),
+    ];
+  };
   return {
     operation,
     resultType,
@@ -663,10 +734,12 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
             keyed("object", s, throwTypeError, abort),
           ),
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
-    primitive: (kind, r, _throw) =>
-      deleting
+    primitive: (kind, r, _throw) => {
+      if (!deleting && write === undefined && kind === "string") return stringRead(r);
+      return deleting
         ? [...b.abort(instr, `${operation} of ${article(kind)}`, b.fresh()), unread(r)]
-        : b.abort(instr, `${operation} of ${article(kind)}`, r),
+        : b.abort(instr, `${operation} of ${article(kind)}`, r);
+    },
   };
 }
 
