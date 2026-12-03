@@ -129,11 +129,6 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (tests/issue-7354-f2-calls-through-values).
     // (#7354 H2) A second store into the binding is a store into its home: tests/issue-7354-h2-*.test.ts.
     // Function objects: `arguments` and properties (slice C). (#7354 C2) `this` binds: tests/issue-7354-c2-this.test.ts.
-    [
-      "`arguments` in the body",
-      "var f = function () { return arguments.length; }; f();",
-      "arguments.length outside its function's entry prologue",
-    ],
     // A var that shares its name with a function declaration: its home does not hold the hoisted function, and a
     // direct call of the name would bind the declaration and ignore the var's store (review round 2, N1).
     ...[
@@ -193,6 +188,10 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     agreesWithNode(
       "function g() { var k = function () { return x; }; var x = 1; return k(); }\nvar out = String(g());",
     ));
+
+  // (#7651) A closure's `arguments.length` reads the count its caller passed.
+  it("reads `arguments.length` in a closure's body", () =>
+    agreesWithNode("var f = function () { return arguments.length; }; var out = String(f() + f(1, 2));"));
 
   // (#7354 C2) Sloppy `this` without a receiver would be the global object, which the realm lacks: the run-time abort.
   it("ends a sloppy function value's `this` without a receiver at the run-time abort", () =>
