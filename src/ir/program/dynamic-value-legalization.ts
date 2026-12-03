@@ -27,6 +27,7 @@ import {
   type IrFunction,
   type IrGlobalRef,
   type IrInstr,
+  type IrSlotDef,
   type IrValueId,
 } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -163,13 +164,14 @@ export function legalizeDynamicValues(
   // (#7354 O1, P1, G1) What a recognised `Object` static (`dynamic-object-statics.ts`), a call of a prototype method the
   // realm holds (`dynamic-prototype-methods.ts`) or of a realm constructor (`dynamic-error-constructors.ts`, (#7350
   // B3a) `dynamic-wrapper-constructors.ts`) is written with.
-  const objectStatics = { ...builders, stringOf, toNumber, program, definitions };
   const slots = [...(fn.slots ?? [])];
-  const argumentIndexSlot = () => {
+  const slot = (name: string, type: IrSlotDef["type"]) => {
     const index = slots.length;
-    slots.push({ index, name: "fromCharCodeIndex", type: { kind: "f64" } });
+    slots.push({ index, name, type });
     return index;
   };
+  const argumentIndexSlot = () => slot("fromCharCodeIndex", { kind: "f64" });
+  const objectStatics = { ...builders, stringOf, toNumber, program, definitions, slot };
   const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
     switch (ctor.family) {
       case "error":

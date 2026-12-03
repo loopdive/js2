@@ -243,6 +243,7 @@ export interface UnheldKeys<Key = string, HeldObject = string> {
  */
 export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
+export const ARRAY_JOIN_METHOD = "join" as const;
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
@@ -256,8 +257,9 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "Error.prototype": ["toString"],
   // (#7561) thisXValue and its ToString (`dynamic-builtin-methods.ts`).
   ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
-  // (#7352) IsArray is the realm's brand test; Array's other statics and every method are `unavailable`.
+  // (#7352) IsArray is the realm's brand test. Its supported prototype methods share the realm caller.
   Array: ["isArray"],
+  "Array.prototype": [ARRAY_JOIN_METHOD],
   "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
@@ -521,7 +523,7 @@ const arrayMethods: readonly Method[] = (
     ["forEach", 1],
     ["includes", 1],
     ["indexOf", 1],
-    ["join", 1],
+    [ARRAY_JOIN_METHOD, 1],
     ["keys", 0],
     ["lastIndexOf", 1],
     ["map", 1],
