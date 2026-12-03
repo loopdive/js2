@@ -19,7 +19,7 @@ import { realmErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, f64Const } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -64,9 +64,6 @@ function exactFractionFloor(radix: number): number | undefined {
   return (radix & (radix - 1)) === 0 ? 2 ** (52 - 100 * (31 - Math.clz32(radix))) : undefined;
 }
 
-/** A radix the formatter takes: a constant, or an f64 value that holds an integer from 2 to 36. */
-type FormatRadix = number | { readonly value: IrValueId };
-
 /**
  * (#7732) The radix classification `<method>(radix)` shares (Number.prototype.toString, BigInt.prototype.toString): a
  * constant's ToIntegerOrInfinity (`undefined` is 10) outside 2–36 is the RangeError, 10 is `decimal`, any other is
@@ -79,7 +76,7 @@ export function radixToString(
   radix: RadixArgument,
   method: string,
   decimal: Arm,
-  format: (radix: FormatRadix) => Arm,
+  format: (radix: RadixArgument) => Arm,
 ): Arm {
   if (typeof radix !== "number") return (r) => runTimeRadix(b, instr, radix.value, method, decimal, format, r);
   const radixMV = Math.trunc(radix);
@@ -119,7 +116,7 @@ function runTimeRadix(
   radix: IrValueId,
   method: string,
   decimal: Arm,
-  format: (radix: FormatRadix) => Arm,
+  format: (radix: RadixArgument) => Arm,
   result: IrValueId,
 ): IrInstr[] {
   const number = (r: IrValueId): IrInstr[] => {
@@ -127,35 +124,21 @@ function runTimeRadix(
       { length: 11 },
       b.fresh,
     );
-    const f64 = (n: number, r: IrValueId): IrInstr => ({
-      kind: "const",
-      value: { kind: "f64", value: n },
-      result: r,
-      resultType: F64,
-    });
-    const test = (op: "f64.eq" | "f64.le" | "i32.and", lhs: IrValueId, rhs: IrValueId, r: IrValueId): IrInstr => ({
-      kind: "binary",
-      op,
-      lhs,
-      rhs,
-      result: r,
-      resultType: BOOLEAN,
-    });
     const other = (s: IrValueId): IrInstr[] => [
-      f64(2, low),
-      f64(36, high),
+      f64Const(2, low),
+      f64Const(36, high),
       { kind: "unary", op: "f64.floor", rand: value, result: floor, resultType: F64 },
-      test("f64.le", low, value, atLeast),
-      test("f64.le", value, high, atMost),
-      test("f64.eq", value, floor, whole),
-      test("i32.and", atLeast, atMost, ranged),
-      test("i32.and", ranged, whole, integer),
+      booleanOf("f64.le", low, value, atLeast),
+      booleanOf("f64.le", value, high, atMost),
+      booleanOf("f64.eq", value, floor, whole),
+      booleanOf("i32.and", atLeast, atMost, ranged),
+      booleanOf("i32.and", ranged, whole, integer),
       b.branch(integer, format({ value }), (t) => b.abort(instr, nonConstant(method), t), s, CARRIER),
     ];
     return [
       b.intrinsic(instr, "js.number.unbox", [radix], value),
-      f64(10, ten),
-      test("f64.eq", value, ten, isTen),
+      f64Const(10, ten),
+      booleanOf("f64.eq", value, ten, isTen),
       b.branch(isTen, decimal, other, r, CARRIER),
     ];
   };
@@ -175,7 +158,7 @@ function guardedRadixBody(
   b: ChainBuilders,
   instr: IrInstr,
   x: IrValueId,
-  radix: FormatRadix,
+  radix: RadixArgument,
   body: IrFuncRef,
   result: IrValueId,
 ): IrInstr[] {

@@ -212,15 +212,14 @@ export interface ConversionCall {
   readonly radix?: RadixArgument;
   readonly detached?: boolean;
   /**
-   * (#7732) Kinds `this` provably does not hold beyond its value's: OrdinaryToPrimitive's receiver is the object it
-   * converts, never a BigInt. Excluding every primitive kind there would narrow every program's chains, and their bytes;
-   * excluding the BigInt alone leaves the programs that hold none as they were.
+   * (#7732) The call is OrdinaryToPrimitive's: `this` is the object it converts, never a BigInt. (Narrowing it to the
+   * object kind alone would narrow every program's chains, and their bytes: #7746.)
    */
-  readonly notThis?: readonly CarrierKind[];
+  readonly converting?: true;
 }
-/** `kinds` without the kinds `call`'s `this` provably does not hold. */
+/** `kinds` without the BigInt where `call` is OrdinaryToPrimitive's. */
 const thisOf = (call: ConversionCall, kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
-  call.notThis === undefined ? kinds : kinds.filter((kind) => !call.notThis!.includes(kind));
+  call.converting ? kinds.filter((kind) => kind !== "bigint") : kinds;
 /** The kinds `this` of `call` may hold ({@link receiverKinds}). */
 const thisKinds = (b: ChainBuilders, call: ConversionCall): readonly CarrierKind[] =>
   thisOf(call, receiverKinds(b, call.receiver, call.detached === true));

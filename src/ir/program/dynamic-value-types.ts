@@ -19,6 +19,22 @@ export const STRING: IrType = Object.freeze({ kind: "string" });
 /** The Boolean the realm's tests and `delete` answer (the chains' `TEST_RESULT` is unbranded). */
 export const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
 
+/** (#7732) The f64 constant `value` into `result`. */
+export const f64Const = (value: number, result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "f64", value },
+  result,
+  resultType: F64,
+});
+
+/** (#7732) A Boolean of two f64s (`f64.eq`, `f64.le`, `f64.lt`) or two Booleans (`i32.and`) into `result`. */
+export const booleanOf = (
+  op: "f64.eq" | "f64.le" | "f64.lt" | "i32.and",
+  lhs: IrValueId,
+  rhs: IrValueId,
+  result: IrValueId,
+): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: BOOLEAN });
+
 /** The carrier value `value` (a native string or a carrier value) into `result`, unchanged. */
 export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({
   kind: "coerce.to_externref",

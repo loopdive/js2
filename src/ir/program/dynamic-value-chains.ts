@@ -360,7 +360,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           instr,
           method,
           receiver: object,
-          notThis: ["bigint"],
+          converting: true,
         }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
