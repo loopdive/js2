@@ -23,7 +23,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import { buildDateDaysFromCivil, buildDateUTC } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
-import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { buildComputedPropertyKnown } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
   readRealmDateTime,
@@ -78,6 +78,8 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
+  DATE_PROTOTYPE_ID,
+  NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
@@ -127,6 +129,9 @@ export interface NativeSourceObjectDependencies {
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
+const ROOT_KEYS = NATIVE_REALM_CATALOG.intrinsics
+  .find((row) => row.id === OBJECT_PROTOTYPE_ID)!
+  .properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
 function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -374,6 +379,16 @@ const ROWS = {
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
+  },
+  "js.object.computed-known": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: ROOT_KEYS,
+    body: (dependencies, tx) =>
+      buildComputedPropertyKnown(
+        nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+        dependencies.kernel.functions.has.handle,
+        ROOT_KEYS.map(literalKey(tx, dependencies)),
+      ),
   },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
