@@ -25,6 +25,14 @@
  */
 import { ts } from "../ts-api.js";
 
+/** The binding an identifier names; a shorthand property (`{ x }`) names its value's. */
+export function bindingSymbol(identifier: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
+  const { parent } = identifier;
+  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
+    ? checker.getShorthandAssignmentValueSymbol(parent)
+    : checker.getSymbolAtLocation(identifier);
+}
+
 /** What one store writes into its target. */
 type WriteSource =
   /**
