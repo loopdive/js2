@@ -235,6 +235,19 @@ Acorn N=200, RegExp peeled, validation off, base = merge-base `af945049`, runs i
   expect that throw; the "validation re-proves every root" claim corrected here and in `prepared-validation.ts`. Nit:
   `copyChildren` copies an array with an index loop that keeps holes (an own `forEach` can no longer redirect it).
   The re-measurement above replaced with the reviewer's numbers.
+- **Round 5 (2026-12-03, delta review)**: REQUEST_CHANGES on 235 test failures new against main: fixtures spread a
+  prepared program (or passed a literal options record) and a requirement record was then frozen over it. Fixed in the
+  tests only, through one helper, `frozenFixture` (`tests/helpers/rebuilt-prepared-data.ts`, in-place bottom-up
+  freeze via `freezePreparedIrRuntimeValue`, identities kept), used by the 11 fixture builders. Positive-first
+  corruption probes now take the positive over a frozen twin and edit a separate copy, frozen before the derivation;
+  the five cases that changed data after issue (string-output options, metadata payload and allocation snapshot;
+  prototype borrowed instructions; number-primitive value plan) now expect the refusal at issue, as in round 4, and
+  the getter-result forgery keeps only the fresh-issuer check. Comparison over the 164 test files that import prepared
+  data, settled verdicts, native requirements or wasmgc program/resources (head merged with main `84e82a73` vs that
+  main): 225 vs 225 failing tests; 1 fixed (`issue-3518-native-authentication-performance`, the captured-probes
+  case); 1 new, a producer violation in src, not a fixture: `projectFrozenIrBodyOwnerCensus`
+  (`src/ir/frozen-body-batch.ts`) freezes only the owner array, so `--target linear` compiles fail with validation on
+  (`issue-3526-string-boundary-charcodeat`, "still lowers charCodeAt on the linear backend"). Open.
 
 ## Acceptance
 

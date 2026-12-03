@@ -8,6 +8,7 @@ import {
   prepareGetterProgram,
 } from "./helpers/native-getter-invocation-fixture.js";
 import { getterResultRuntime } from "./helpers/native-getter-result-fixture.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 import { assertNativeObjectResultRequirementsCurrent } from "../src/ir/program/native-object-result-requirements.js";
 import { reserveNativeInvocationResources } from "../src/backend/wasmgc/resources/native-invocation.js";
 import { IrFunctionBuilder } from "../src/ir/builder.js";
@@ -156,10 +157,16 @@ describe("keyed native ordinary Get result proof", () => {
   it.each(["projection key", "projection removed", "raw callable", "wrong getter", "wrong return"] as const)(
     "refuses forged %s provenance before reserving",
     (mutation) => {
-      const program = mutable(
-        prepareGetterProgram(mutation === "raw callable" ? CALLABLE : BOOLEAN(true), false, "./entry.ts", true),
+      const prepared = prepareGetterProgram(
+        mutation === "raw callable" ? CALLABLE : BOOLEAN(true),
+        false,
+        "./entry.ts",
+        true,
       );
-      const good = getterRequirements(program);
+      // The positive runs over a frozen twin and the forgery edits a separate copy (#7704: requirements are issued
+      // only over frozen data, so an issued token can no longer see its packet change).
+      const good = getterRequirements(frozenFixture(mutable(prepared)));
+      const program = mutable(prepared);
       expect(good.invocation!.gaps).toEqual([]);
       expect(good.invocation!.objectResults!.uses).toHaveLength(1);
       let changed = 0;
@@ -232,11 +239,10 @@ describe("keyed native ordinary Get result proof", () => {
         });
       }
       expect(changed).toBeGreaterThan(0);
-      expect(() => assertNativeObjectResultRequirementsCurrent(good.invocation!.objectResults!)).toThrow();
-      // A fresh issuer over the mutated packet must also fail closed, not only the old token.
+      // A fresh issuer over the mutated packet must fail closed.
       let fresh: ReturnType<typeof getterRequirements> | undefined, failure: unknown;
       try {
-        fresh = getterRequirements(program);
+        fresh = getterRequirements(frozenFixture(program));
       } catch (error) {
         failure = error;
       }
