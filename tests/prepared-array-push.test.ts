@@ -28,6 +28,32 @@ it("pushes onto an array held in a variable, a property and this.x of a prototyp
     out += ":" + String(o.h.push(4)) + ":" + String(holes.hasOwnProperty(1)) + ":" + String(holes[3]);
   `));
 
+// Acorn's parseExprList (dist/acorn.mjs), reduced: elements pushed onto a fresh list inside a prototype method, a hole
+// as `null`. Acorn declares `var elt = (void 0)`; that initializer, then a store of `null` and a number, traps on main
+// apart from push, so the reduction declares `elt` bare.
+it("collects a list the way acorn's parseExprList does", () =>
+  agrees(`
+    function Parser(tokens) { this.tokens = tokens; this.pos = 0; }
+    Parser.prototype.eat = function (type) {
+      if (this.tokens[this.pos] === type) { this.pos++; return true; }
+      return false;
+    };
+    Parser.prototype.parseExprList = function (close, allowEmpty) {
+      var elts = [], first = true;
+      while (!this.eat(close)) {
+        if (!first) this.eat(",");
+        else first = false;
+        var elt;
+        if (allowEmpty && this.tokens[this.pos] === ",") elt = null;
+        else elt = this.tokens[this.pos++];
+        elts.push(elt);
+      }
+      return elts;
+    };
+    var list = new Parser(["a", ",", ",", "b", "]"]).parseExprList("]", true);
+    var out = String(list.length) + ":" + list[0] + ":" + String(list[1]) + ":" + list[2];
+  `));
+
 it("pushes onto an array literal in a program that creates no function value", () =>
   agrees(`
     var a = [1, 2, 3];
@@ -90,5 +116,5 @@ it("aborts push with arguments on a String object: it would define an index prop
     try { [].push.call(s, 1); } catch (e) {}
     var out = s[2];`,
     runnerOptions(),
-    "Array.prototype.push on a String: the realm lacks its index properties",
+    "Array.prototype.push on a String: it would define an index on its String object, then fail to set its length",
   ));

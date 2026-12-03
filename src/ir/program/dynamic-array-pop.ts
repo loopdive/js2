@@ -8,7 +8,7 @@ import {
   lengthOfArrayLike,
   setLength,
   stringMutation,
-  whereNonEmpty,
+  wherePositive,
 } from "./dynamic-array-like.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -26,9 +26,10 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
     (object: IrValueId) =>
     (r: IrValueId): IrInstr[] => {
       const length = b.fresh();
+      const read = lengthOfArrayLike(b, instr, object, length);
       return [
-        ...lengthOfArrayLike(b, instr, object, length),
-        ...whereNonEmpty(
+        ...read.instrs,
+        ...wherePositive(
           b,
           length,
           (element) => {
@@ -39,11 +40,11 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
               ...indexKey(b, index, key),
               realmCall("js.object.get", [object, key, object], element),
               ...deleteOrThrow(b, METHOD, object, key),
-              ...setLength(b, instr, METHOD, object, index),
+              ...setLength(b, instr, METHOD, object, read.key, index),
             ];
           },
           (empty) => [
-            ...setLength(b, instr, METHOD, object, length),
+            ...setLength(b, instr, METHOD, object, read.key, length),
             b.intrinsic(instr, "js.value.undefined", [], empty),
           ],
           r,

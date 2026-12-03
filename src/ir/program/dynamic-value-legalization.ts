@@ -41,6 +41,7 @@ import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
 } from "../../shared/contracts/dynamic-delete-helper.js";
+import { IR_DYNAMIC_IN } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
 import {
@@ -49,7 +50,7 @@ import {
   dynamicCurrentThis,
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
-import { dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
+import { dynamicHasProperty, dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
@@ -330,6 +331,7 @@ export function legalizeDynamicValues(
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
+        if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);

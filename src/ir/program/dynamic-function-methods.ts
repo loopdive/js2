@@ -33,7 +33,8 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import { closureCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { nonNegative, readArrayLikeLength } from "./dynamic-array-like.js";
+import { readArrayLikeLength } from "./dynamic-array-like.js";
+import { nonNegative } from "./dynamic-number-steps.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 
@@ -174,7 +175,7 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
   const arrayLike: Arm = (r) => {
     const [count, limit, short] = Array.from({ length: 3 }, b.fresh);
     return [
-      ...readArrayLikeLength(b, instr, argArray, count),
+      ...readArrayLikeLength(b, instr, argArray, count).instrs,
       numberConst(LIST_LIMIT, limit),
       { kind: "binary", op: "f64.le", lhs: count, rhs: limit, result: short, resultType: BOOLEAN },
       b.branch(

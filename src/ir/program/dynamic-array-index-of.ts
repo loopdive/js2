@@ -1,22 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import {
-  arrayLikeReceiver,
-  indexKey,
-  lengthOfArrayLike,
-  nonNegative,
-  stringIndices,
-  toIntegerOrInfinity,
-  whereNonEmpty,
-} from "./dynamic-array-like.js";
+import { arrayLikeReceiver, indexKey, lengthOfArrayLike, wherePositive } from "./dynamic-array-like.js";
 import { indexSearch } from "./dynamic-index-loop.js";
+import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { booleanConst } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "indexOf";
+/** The run-time abort on a String or String object: the realm lacks a String's own index properties. */
+const STRING_INDICES = "Array.prototype.indexOf on a String: the realm lacks its index properties";
 
 /**
  * Array.prototype.indexOf (§23.1.3.17): the first index from ToIntegerOrInfinity(fromIndex) (from the end where it is
@@ -58,14 +52,14 @@ export function arrayIndexOf(b: ObjectStaticBuilders, call: BuiltinCall, result:
         ];
       };
       return [
-        ...lengthOfArrayLike(b, instr, object, length),
-        ...whereNonEmpty(
+        ...lengthOfArrayLike(b, instr, object, length).instrs,
+        ...wherePositive(
           b,
           length,
           (s) => [
             ...(search === undefined ? [b.intrinsic(instr, "js.value.undefined", [], element)] : []),
             ...startIndex(b, instr, fromIndex, length, start),
-            ...indexSearch(b, "indexOfIndex", start, length, matches, stopped),
+            ...indexSearch(b, `${METHOD} index`, start, length, matches, stopped),
             { kind: "binary", op: "f64.lt", lhs: stopped, rhs: length, result: hit, resultType: BOOLEAN },
             b.branch(hit, (t) => [b.intrinsic(instr, "js.number.box", [stopped], t)], notFound, s, CARRIER),
           ],
@@ -74,12 +68,14 @@ export function arrayIndexOf(b: ObjectStaticBuilders, call: BuiltinCall, result:
         ),
       ];
     };
-  return arrayLikeReceiver(b, call, METHOD, stringIndices(b, instr, METHOD), find, result);
+  const onString = (r: IrValueId) => b.abort(instr, STRING_INDICES, r);
+  return arrayLikeReceiver(b, call, METHOD, onString, find, result);
 }
 
 /**
- * ToIntegerOrInfinity(`fromIndex`) into `result` where it is at least 0 (`+ 0` turns -0 into +0), else counted from
- * `length` and then at least 0 (a NaN fromIndex fails the test too and starts at 0).
+ * The start index of the search into `result`: ToIntegerOrInfinity(`fromIndex`) where it is at least 0, else counted
+ * from `length`; at least 0 either way ({@link nonNegative}: the clamp {@link truncatedNumber} leaves to its caller,
+ * which also makes a -0 or NaN fromIndex start at +0).
  */
 function startIndex(
   b: ObjectStaticBuilders,
@@ -91,12 +87,12 @@ function startIndex(
   if (fromIndex === undefined) return [numberConst(0, result)];
   const [whole, zero, forward] = Array.from({ length: 3 }, b.fresh);
   return [
-    ...toIntegerOrInfinity(b, instr, fromIndex, whole),
+    ...truncatedNumber(b, instr, fromIndex, whole),
     numberConst(0, zero),
     { kind: "binary", op: "f64.ge", lhs: whole, rhs: zero, result: forward, resultType: BOOLEAN },
     b.branch(
       forward,
-      (r) => [{ kind: "binary", op: "f64.add", lhs: whole, rhs: zero, result: r, resultType: F64 }],
+      (r) => nonNegative(b, whole, r),
       (r) => {
         const fromEnd = b.fresh();
         return [

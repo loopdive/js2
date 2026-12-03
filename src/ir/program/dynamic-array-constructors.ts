@@ -50,11 +50,11 @@ export function dynamicArrayLiteral(b: ChainBuilders, instr: Extract<IrInstr, { 
 /** An array of `values` under the indices 0, 1, …, each key written where its value is defined. */
 function arrayOfValues(b: ChainBuilders, values: readonly IrValueId[], result: IrValueId): IrInstr[] {
   const length = b.fresh();
-  const indexKey: KeyOf = (index) => {
+  const constantKey: KeyOf = (index) => {
     const [text, key] = [b.fresh(), b.fresh()];
     return [[b.text(String(index), text), carried(text, key)], key];
   };
-  return [numberConst(values.length, length), ...arrayOf(b, length, values, indexKey, result)];
+  return [numberConst(values.length, length), ...arrayOf(b, length, values, constantKey, result)];
 }
 
 /** The instructions that write the key of the value at `index`, and the key. */

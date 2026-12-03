@@ -92,7 +92,7 @@ function fromCharCode(b: FunctionMethodBuilders, instr: Call, vector: IrValueId,
     closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
     realmCall("js.object.string-buffer", [count], buffer),
     numberConst(0, zero),
-    ...indexLoop(b, "fromCharCodeIndex", zero, count, (index) => {
+    ...indexLoop(b, "fromCharCode index", zero, count, (index) => {
       const [argument, numeric] = [b.fresh(), b.fresh()];
       return [
         closureCall(IR_CLOSURE_ARGUMENT, [vector, index], argument),

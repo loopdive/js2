@@ -1,18 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * The steps the Array.prototype algorithms (`NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`) share over any array-like `this`:
- * ToObject of the receiver, LengthOfArrayLike, the key of an index, and Set / DeletePropertyOrThrow with `true`; and
- * the integer conversions LengthOfArrayLike shares with CreateListFromArrayLike (`dynamic-function-methods.ts`).
+ * ToObject of the receiver, LengthOfArrayLike (whose read of `length` CreateListFromArrayLike shares,
+ * `dynamic-function-methods.ts`), the key of an index, and Set / DeletePropertyOrThrow with `true`.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { WRAPPER_DATA } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { TO_OBJECT, getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
+import { BOOLEAN, CARRIER, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
+import { unlessStringObject } from "./own-property-guards.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -27,23 +28,21 @@ export const stringMutation =
     typeErrorAnswer(b, instr, `Array.prototype.${method} cannot change a String's length or characters`, result);
 
 /**
- * The run-time abort for a String or String object whose index properties the method reads or defines: the realm
- * lacks a String's own index properties (indexOf), and push with arguments Sets an index before it fails on `length`.
+ * The `onString` of a method that reads a String's elements as an array-like (join): a String converts to its String
+ * object like any primitive, and a String object reads through {@link unlessStringObject}.
  */
-export const stringIndices =
-  (b: ObjectStaticBuilders, instr: IrInstr, method: string): Arm =>
-  (result) =>
-    b.abort(instr, `Array.prototype.${method} on a String: the realm lacks its index properties`, result);
+export const STRING_ELEMENTS = Symbol("string elements");
 
 /**
  * ToObject(`this`) of `call` into the object `body` reads, into `result`; a String or a String object answers
- * `onString` instead ({@link stringMutation} or {@link stringIndices}). Null and undefined are ToObject's TypeError.
+ * `onString` instead (e.g. {@link stringMutation}), unless it is {@link STRING_ELEMENTS}. Null and undefined are
+ * ToObject's TypeError.
  */
 export function arrayLikeReceiver(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   method: string,
-  onString: Arm,
+  onString: Arm | typeof STRING_ELEMENTS,
   body: (object: IrValueId) => Arm,
   result: IrValueId,
 ): IrInstr[] {
@@ -54,7 +53,7 @@ export function arrayLikeReceiver(
     receiver,
     object,
     (kind, r) => {
-      if (kind === "string") return onString(r);
+      if (kind === "string" && onString !== STRING_ELEMENTS) return onString(r);
       const converted = toObjectOf(b, receiver, kind, r);
       if (!converted) return typeErrorAnswer(b, instr, TO_OBJECT, r);
       if (converted.wrapper && !b.program.objects.wrappers.has(converted.wrapper))
@@ -64,97 +63,73 @@ export function arrayLikeReceiver(
     receiverKinds(b, receiver, detached),
     CARRIER,
   );
+  if (onString === STRING_ELEMENTS)
+    return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];
   if (!b.program.objects.wrappers.has("String")) return [...toObject, ...body(object)(result)];
-  const [absent, data, string] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    ...toObject,
-    { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-    ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
-    b.intrinsic(instr, "js.value.is_string", [data], string),
-    b.branch(string, onString, body(object), result, CARRIER),
-  ];
+  const stringObject = isStringObject(b, instr, object);
+  return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
 }
 
-/** max(0, `value`) into `result` (NaN gives 0). */
-export function nonNegative(b: ObjectStaticBuilders, value: IrValueId, result: IrValueId): IrInstr[] {
-  const [zero, positive] = [b.fresh(), b.fresh()];
-  return [
-    numberConst(0, zero),
-    { kind: "binary", op: "f64.gt", lhs: value, rhs: zero, result: positive, resultType: BOOLEAN },
-    b.branch(
-      positive,
-      // `value + 0` is `value` itself for a positive value: the arm's own copy of it.
-      (r) => [{ kind: "binary", op: "f64.add", lhs: value, rhs: zero, result: r, resultType: F64 }],
-      (r) => [numberConst(0, r)],
-      result,
-      F64,
-    ),
-  ];
+/** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
+export interface LengthRead {
+  readonly instrs: IrInstr[];
+  readonly key: IrValueId;
 }
 
-/** ToIntegerOrInfinity(`value`) (§7.1.5) into `result`, except that NaN stays NaN: each caller's clamp answers it. */
-export function toIntegerOrInfinity(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  value: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  const converted = b.fresh();
-  return [
-    ...b.toNumber(instr, value, converted),
-    { kind: "unary", op: "f64.trunc", rand: converted, result, resultType: F64 },
-  ];
-}
-
-/** Get(`object`, "length") through ToIntegerOrInfinity, at least 0, into `result`; the caller applies its limit. */
+/**
+ * Get(`object`, "length") truncated, at least 0, into `result`; the caller applies its limit. NaN and -0 become +0.
+ */
 export function readArrayLikeLength(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
   result: IrValueId,
-): IrInstr[] {
+): LengthRead {
   const [value, whole] = [b.fresh(), b.fresh()];
   const length = getNamed(b, object, "length", value);
-  return [
-    ...length.instrs,
-    length.get,
-    ...toIntegerOrInfinity(b, instr, value, whole),
-    ...nonNegative(b, whole, result),
-  ];
+  return {
+    key: length.key,
+    instrs: [
+      ...length.instrs,
+      length.get,
+      ...truncatedNumber(b, instr, value, whole),
+      ...nonNegative(b, whole, result),
+    ],
+  };
 }
 
-/**
- * LengthOfArrayLike(`object`) (§7.3.18): ToLength of its `length`, at most 2^53 - 1, into `result`; `max` holds
- * 2^53 - 1 after it, for a caller's own bound.
- */
+/** LengthOfArrayLike(`object`) (§7.3.18): ToLength of its `length`, at most 2^53 - 1, into `result`. */
 export function lengthOfArrayLike(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   object: IrValueId,
   result: IrValueId,
-  max = b.fresh(),
-): IrInstr[] {
-  const unbounded = b.fresh();
-  return [
-    ...readArrayLikeLength(b, instr, object, unbounded),
-    numberConst(Number.MAX_SAFE_INTEGER, max),
-    b.intrinsic(instr, "math.min", [unbounded, max], result),
-  ];
+): LengthRead {
+  const [unbounded, max] = [b.fresh(), b.fresh()];
+  const length = readArrayLikeLength(b, instr, object, unbounded);
+  return {
+    key: length.key,
+    instrs: [
+      ...length.instrs,
+      numberConst(Number.MAX_SAFE_INTEGER, max),
+      b.intrinsic(instr, "math.min", [unbounded, max], result),
+    ],
+  };
 }
 
-/** `nonEmpty` where the LengthOfArrayLike `length` is above 0, else `empty` (where `length` is +0), into `result`. */
-export function whereNonEmpty(
+/** `positive` where the Number `value` is above 0, else `otherwise`, into the carrier `result`. */
+export function wherePositive(
   b: ObjectStaticBuilders,
-  length: IrValueId,
-  nonEmpty: Arm,
-  empty: Arm,
+  value: IrValueId,
+  positive: Arm,
+  otherwise: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const [zero, positive] = [b.fresh(), b.fresh()];
+  const [zero, above] = [b.fresh(), b.fresh()];
   return [
     numberConst(0, zero),
-    { kind: "binary", op: "f64.gt", lhs: length, rhs: zero, result: positive, resultType: BOOLEAN },
-    b.branch(positive, nonEmpty, empty, result, CARRIER),
+    { kind: "binary", op: "f64.gt", lhs: value, rhs: zero, result: above, resultType: BOOLEAN },
+    b.branch(above, positive, otherwise, result, CARRIER),
   ];
 }
 
@@ -169,14 +144,7 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
 
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */
 function requireSuccess(b: ObjectStaticBuilders, ok: IrValueId, message: string): IrInstr {
-  return {
-    kind: "if.stmt",
-    cond: ok,
-    then: [],
-    else: typeError({ ...b, carrier: CARRIER }, message),
-    result: null,
-    resultType: null,
-  };
+  return statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, message));
 }
 
 /** Set(`object`, `key`, `value`, true) by Array.prototype.<method>. */
@@ -203,19 +171,15 @@ export function deleteOrThrow(b: ObjectStaticBuilders, method: string, object: I
   ];
 }
 
-/** Set(`object`, "length", `length`, true) by Array.prototype.<method>. */
+/** Set(`object`, "length", `length`, true) by Array.prototype.<method>, under the "length" key `key`. */
 export function setLength(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   method: string,
   object: IrValueId,
+  key: IrValueId,
   length: IrValueId,
 ): IrInstr[] {
-  const [text, key, boxed] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    b.text("length", text),
-    carried(text, key),
-    b.intrinsic(instr, "js.number.box", [length], boxed),
-    ...setOrThrow(b, method, object, key, boxed),
-  ];
+  const boxed = b.fresh();
+  return [b.intrinsic(instr, "js.number.box", [length], boxed), ...setOrThrow(b, method, object, key, boxed)];
 }

@@ -109,7 +109,6 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.valueOf%",
       "%Array%",
       "%Array.isArray%",
-      // (#7694) the Array.prototype methods of the array-method table
       "%Array.prototype.indexOf%",
       "%Array.prototype.join%",
       "%Array.prototype.pop%",

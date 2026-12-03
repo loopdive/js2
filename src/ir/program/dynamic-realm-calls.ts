@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7354 O4, O2b) The realm calls the dynamic-value legalization writes: a `js.object.*` contract call, and the
- * TypeError the legalization raises itself (a nullish member read, an object without a usable conversion method).
+ * (#7354 O4, O2b) The realm calls the dynamic-value legalization writes: a `js.object.*` contract call
+ * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
+ * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
+ * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -33,12 +35,12 @@ export function realmCall(
   };
 }
 
-/** The caller-route callable `symbol` on `args`, into `result`. */
+/** The caller-route callable `symbol` on `args`, into `result` (none for a callable without a result). */
 export const closureCall = (
   symbol: string,
   args: readonly IrValueId[],
-  result: IrValueId,
-  resultType = CARRIER,
+  result: IrValueId | null,
+  resultType: IrType | null = CARRIER,
 ): IrInstr => ({
   kind: "call",
   target: irIntrinsicFuncRef(symbol),
@@ -47,8 +49,20 @@ export const closureCall = (
   resultType,
 });
 
+/** A named Get: the instructions that build its key, the `key`, and the Get itself. */
+export interface NamedGet {
+  readonly instrs: IrInstr[];
+  readonly key: IrValueId;
+  readonly get: IrInstr;
+}
+
 /** Get(`object`, `name`) into `result`, and the key it reads. */
-export function getNamed(b: Pick<ChainBuilders, "fresh" | "text">, object: IrValueId, name: string, result: IrValueId) {
+export function getNamed(
+  b: Pick<ChainBuilders, "fresh" | "text">,
+  object: IrValueId,
+  name: string,
+  result: IrValueId,
+): NamedGet {
   const [text, key] = [b.fresh(), b.fresh()];
   return {
     key,
@@ -193,18 +207,40 @@ export function accessFunctionArguments(
   ];
 }
 
+type StringObjectBuilders = Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">;
+
+/** The test of a String object: its instructions, the Boolean `string`, and the wrapped `data` it reads. */
+export interface StringObjectTest {
+  readonly instrs: IrInstr[];
+  readonly string: IrValueId;
+  readonly data: IrValueId;
+}
+
+/** Whether the object `object` is a String object (its wrapped data is a string). */
+export function isStringObject(b: StringObjectBuilders, instr: IrInstr, object: IrValueId): StringObjectTest {
+  const [absent, data, string] = [b.fresh(), b.fresh(), b.fresh()];
+  return {
+    data,
+    string,
+    instrs: [
+      { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
+      ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
+      b.intrinsic(instr, "js.value.is_string", [data], string),
+    ],
+  };
+}
+
 /** Only a nonempty String wrapper has virtual index properties. */
 export function stringObjectHasIndices(
-  b: Pick<ChainBuilders, "fresh" | "selectorCall" | "intrinsic">,
+  b: StringObjectBuilders,
   instr: IrInstr,
   object: IrValueId,
   indexed: IrValueId,
 ): IrInstr[] {
-  const [absent, data, string, characters] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+  const { data, string, instrs } = isStringObject(b, instr, object);
+  const characters = b.fresh();
   return [
-    { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-    ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
-    b.intrinsic(instr, "js.value.is_string", [data], string),
+    ...instrs,
     b.intrinsic(instr, "js.value.to_boolean", [data], characters),
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
   ];

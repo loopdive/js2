@@ -65,7 +65,10 @@ Target structure, mirroring how String.prototype algorithms are already listed
    needs: ToObject of the receiver with the String refusal, the length capped at
    2^53-1, the index key of a number, and Set/Delete that throw a TypeError on
    `false`. `dynamic-array-pop.ts` keeps only pop's own steps and imports them.
-   `readArrayLikeLength` stays where #7723 put it (`dynamic-function-methods.ts`).
+   `readArrayLikeLength` moves here from `dynamic-function-methods.ts`, where
+   #7723 put it: it is CreateListFromArrayLike's and LengthOfArrayLike's
+   shared read of `length`, an array-like step that Function.prototype.apply
+   imports.
 3. **`push`** (§23.1.3.23), new `dynamic-array-push.ts`: ToObject, length, a
    TypeError when length + argument count exceeds 2^53-1, `Set(O, ToString(len+i), arg, true)`
    for each argument in order, `Set(O, "length", …, true)`, returns the new
@@ -119,19 +122,19 @@ Target structure, mirroring how String.prototype algorithms are already listed
   wrapper reservation asks whether any name of the table is read as a value.
 - **Shared steps** (`dynamic-array-like.ts`): `arrayLikeReceiver` (ToObject,
   nullish TypeError, unheld-wrapper abort; a String or String object answers the
-  caller's `onString`), `lengthOfArrayLike` (it also hands a caller its 2^53 - 1
-  constant), `whereNonEmpty`, `indexKey`, `setOrThrow`, `deleteOrThrow`,
-  `setLength`, and the integer steps `nonNegative`, `toIntegerOrInfinity`,
-  `readArrayLikeLength`, which `Function.prototype.apply` (CreateListFromArrayLike)
-  imports from here. pop now uses them and keeps only its own steps.
+  caller's `onString`), `lengthOfArrayLike`, `whereNonEmpty`, `indexKey`,
+  `setOrThrow`, `deleteOrThrow`, `setLength`, and `readArrayLikeLength`, which
+  `Function.prototype.apply` (CreateListFromArrayLike) imports from here; the
+  integer steps are in `dynamic-number-steps.ts` (review fixes, below). pop now
+  uses them and keeps only its own steps.
 - **String receivers.** pop, and push without arguments, answer the TypeError
   (`stringMutation`): their first write fails (pop's Delete of the last
   character or Set of `length`, push's Set of `length`) before any observable
   step. push *with* arguments would first Set the new index (on a primitive, a
   setter on `String.prototype` fires; on a String object the index is defined)
   and only then fail on `length`; the realm cannot define a String object's
-  index, so that call is the named run-time abort (`stringIndices`, the same
-  abort indexOf takes, whose answer needs the String's index properties). Through
+  index, so that call is the named run-time abort (indexOf has its own abort:
+  its answer needs the String's index properties). Through
   `call`/`apply` the argument vector's count decides at run time.
 - **Loops.** Legalized code already loops: `String.fromCharCode` ran a
   `while.loop` over a function slot. That loop is now the core of
@@ -140,7 +143,7 @@ Target structure, mirroring how String.prototype algorithms are already listed
   test extending the loop's condition: indexOf). The slot allocator moved from a
   `dynamicBuiltinCall` parameter onto the legalization's builders
   (`indexSlot(name)`), so a rung can ask for one. fromCharCode's instruction
-  sequence and value numbering are unchanged.
+  order and bytes are unchanged, but its value numbering moved.
 - **push through `call`/`apply`** reads the caller's argument vector: its count
   bounds the length check, and `indexLoop` Sets each element.
 - **Cleanup.** `numberConst` in the leaf `dynamic-value-types.ts` replaces the
@@ -152,7 +155,7 @@ Target structure, mirroring how String.prototype algorithms are already listed
   share.
 - `bind`'s `boundLength` keeps its own `f64.trunc`: its value is already a
   Number (`js.number.unbox` under the `number` kind), so the shared
-  `toIntegerOrInfinity` (whose first step is the full ToNumber) would emit a
+  `truncatedNumber` (whose first step is the full ToNumber) would emit a
   conversion that cannot run and change bind's bytes.
 - `scripts/compiler-boundaries.json`: the new modules form one block with the
   array family, leaf first (`dynamic-index-loop`, `dynamic-array-like`), then
@@ -168,9 +171,13 @@ Target structure, mirroring how String.prototype algorithms are already listed
 - **Cost.** Each named call site inlines the whole algorithm, and each indexOf
   site has its own f64 slot. Not measured on acorn (a whole acorn compile takes
   more than 20 minutes).
-- **Measured.** `check:prepared-bytes` is identical to the base (all 804 rows),
-  also after the review fixes. `byte-diff-corpus --corpus sample` was not run:
-  no test262 checkout here.
+- **Measured.** `check:prepared-bytes` is identical to main `ec82b52f` (all
+  804 rows), also after both reviews. Against the merge of main before the
+  review fixes, the array test programs keep join's and fromCharCode's bytes;
+  pop's and push's change (the "length" key built once, push's own 2^53 - 1
+  constant: 0 to +17 bytes) and indexOf's (`nonNegative` in both arms of the
+  start index: 0 to +130 bytes); the new getOwnPropertyNames pop/push program
+  is +10.9 KB (the reserved wrappers).
 - **Gaps met by the tests, outside push/indexOf:** in a program holding String
   objects, an index read (`fixed[0]`) is the abort "member read '0' of an object
   that may be a String object"; the String receivers and the element checks are
@@ -191,13 +198,97 @@ Target structure, mirroring how String.prototype algorithms are already listed
   `%String.prototype.indexOf%` on main `d61e7403` (fixed on main since); this
   lane adds the four Array.prototype ids.
 
+## Review fixes (2026-12-03)
+
+A first review's findings, fixed unless marked rebutted:
+
+- **join on the shared steps.** `arrayLikeReceiver` takes `onString: Arm |
+  typeof STRING_ELEMENTS`; with `STRING_ELEMENTS` a String converts like any
+  primitive and a String object reads through `unlessStringObject` (join's own
+  behaviour). join uses it, has a `METHOD` constant like its siblings, and its
+  loop is `indexLoop` (its private slot helpers and hand-written `while` are
+  gone). join's bytes are unchanged (below).
+- **One `isStringObject`** (`dynamic-realm-calls.ts`), used by
+  `arrayLikeReceiver` and `stringObjectHasIndices`.
+- **Wrapper reservation** moved after the line that adds the Array family for
+  `escapes` / getOwnPropertyNames, so a borrowed pop or push on a Boolean or
+  Number there boxes and answers as node does (new test in
+  `prepared-array-pop.test.ts`; it fails with the old order). It
+  over-approximates: the wrappers are reserved whenever an array method is
+  read as a value, whether or not a call passes a primitive `this`, which the
+  source scan cannot tell. Measured 2026-12-03 on this branch (Prepared
+  standalone, unoptimized): `var push = a.push; push.call(a, 2)` 60,580 bytes
+  with the reservation, 52,485 without; pop 60,003 / 51,944; join 60,493 /
+  52,044: about 8 KB (16 %) per such program.
+- **`lengthOfArrayLike` / `readArrayLikeLength`** return the instructions with
+  the "length" key they build; `setLength` takes it, so pop and push build the
+  key once. `lengthOfArrayLike` lost its `max` parameter: push emits its own
+  2^53 - 1 constant.
+- **Integer steps** `nonNegative` and `truncatedNumber` (was
+  `toIntegerOrInfinity`; it keeps NaN and -0, which each caller's clamp
+  answers, so it is not §7.1.5) live in the new leaf
+  `src/ir/program/dynamic-number-steps.ts` (in `compiler-boundaries.json`).
+  `booleanConst` moved into `dynamic-value-types.ts` (`dynamic-value-chains.ts`
+  re-exports it); the loop and indexOf modules no longer import the chains
+  module.
+- `countUp(b, slot, start, end, body, until?)`; `arrayOfValues`' local key
+  closure is `constantKey` (it shadowed `indexKey`).
+- **push on a String** has its own abort: "Array.prototype.push on a String: it
+  would define an index on its String object, then fail to set its length".
+  indexOf keeps "… the realm lacks its index properties"; `stringIndices` is
+  gone.
+- **fromCharCode**: its instruction order and bytes are unchanged; its value
+  numbering moved (the loop allocates its values in `countUp`).
+- **Rebutted:** reusing `src/ir/throw-type-error.ts` for `TO_OBJECT`. That
+  module is in the `mixed-needs-split` layer, which `ir-program` may not
+  import; folding `TO_OBJECT` into `NOT_COERCIBLE` is a follow-up for #7128.
+
+## Adversarial review (2026-12-03, fresh context): not met, then fixed
+
+Fixed: Prettier on four files; one `readSlot` / `writeSlot` (`dynamic-index-loop.ts`)
+for the loop and join's output slot; one `statementIf` (`dynamic-value-types.ts`)
+for join and `requireSuccess`; `whereNonEmpty` became `wherePositive`, which
+push's String arm now uses too; indexOf's start index clamps through
+`nonNegative` in both arms (no second `+ 0` copy); slot names `<method> index` /
+`join output`; `closureCall` (now with an optional result) replaces the three
+hand-built closure calls in `dynamic-function-operations.ts`; `TO_OBJECT` in
+`dynamic-member-access.ts`; `numberConst` for the chains' private `nan`;
+declared result types `NamedGet` and `StringObjectTest`; the size figures left
+the source comment for these notes; plan item 2 names where
+`readArrayLikeLength` lives.
+
+Rebutted:
+
+- *`indexLoop` always starts at 0, drop `start`:* join reads its own `zero`
+  in the loop body; a second constant inside the loop would change join's
+  bytes, which this change keeps identical.
+- *`STRING_ELEMENTS` is a flag:* the first review asked for exactly this shape,
+  so join shares the receiver's one ToObject chain; two entry points would
+  repeat that chain's tail.
+- *push emits 2^53 - 1 twice:* the first review asked `lengthOfArrayLike` to
+  drop its `max` out-parameter; push's own bound is one constant.
+- *`dynamic-realm-calls.ts` mixes concerns:* `closureCall`, `getNamed` and
+  `isStringObject` sit with the other legalization-emitted calls; splitting the
+  module is a follow-up (below).
+- *Function.prototype imports the array-like module:* CreateListFromArrayLike
+  is an array-like operation, so the array-like module is its home.
+
 ## Follow-ups (not in this PR)
 
 - `map` (1 call in acorn, needs callback invocation and array creation).
-- join's receiver (`unlessStringObject`, a String primitive converted rather
-  than the String arm of `arrayLikeReceiver`) and its two-slot loop (output and
-  index) keep #7716's shape: moving them onto `arrayLikeReceiver` and
-  `indexLoop` changes the emitted instructions, so it needs its own measured
-  change.
+- Outside push: `var elt = void 0; if (a) elt = null; else elt = 1;` traps
+  (`unreachable`, no abort site) on main `ec82b52f` as on this branch. Acorn's
+  parseExprList declares `var elt = (void 0)` this way; the push test's
+  reduction of it declares `elt` bare.
+- Merging `TO_OBJECT` into `src/ir/throw-type-error.ts`'s `NOT_COERCIBLE` is
+  #7128's: that module is in the `mixed-needs-split` layer, which `ir-program`
+  may not import (`scripts/compiler-boundaries.json`).
+- Split `dynamic-realm-calls.ts`: closure-route calls and the String-object
+  test in their own leaves.
+- The wrapper reservation's ~8 KB also reaches a program that reads `join` as a
+  value, now that join is in the table; narrowing it needs the call sites'
+  receiver kinds.
+- `numberConst` copies outside this diff: `number-to-string-radix.ts`,
+  `runtime-validation.ts`.
 - `slice`, `lastIndexOf`, `concat`, `forEach`, `some`, `includes`: no array
   receiver in acorn today; one name plus one algorithm each when needed.
