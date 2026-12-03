@@ -74,7 +74,11 @@ import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
 import { readsOwnArgumentsLength } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
-import type { LiteralDynamicCodeReceipt } from "./literal-dynamic-code.js";
+import {
+  literalDynamicCodeCallees,
+  NO_LITERAL_DYNAMIC_CODE,
+  type LiteralDynamicCodeSites,
+} from "./literal-dynamic-code.js";
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
@@ -429,10 +433,10 @@ export function programDynamicContracts(
   allocations: AllocSiteRegistry,
   startupSources: readonly ts.SourceFile[],
   {
-    literalCode,
+    literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
   }: {
-    readonly literalCode?: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites">;
+    readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
   },
 ): ProgramDynamicContracts {
@@ -450,7 +454,7 @@ export function programDynamicContracts(
     sourceFiles,
     functionDeclarationValues.length > 0 ||
       blockFunctions.length > 0 ||
-      (functionObjects && (literalCode?.functionSites.size ?? 0) > 0),
+      (functionObjects && literalCode.functionSites.size > 0),
     globals,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
@@ -488,7 +492,7 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalSiteCallees(literalCode)),
+          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
@@ -574,15 +578,6 @@ function receiverBindings(
   };
   sourceFiles.forEach(visit);
   return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal };
-}
-
-/** The callee of each literal dynamic-code site: the `eval` or `Function` reference whose text the program holds. */
-function literalSiteCallees(
-  code: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites"> | undefined,
-): ReadonlySet<ts.Node> {
-  return new Set(
-    [...(code?.evalCalls.keys() ?? []), ...(code?.functionSites.keys() ?? [])].map((site) => site.expression),
-  );
 }
 
 /**

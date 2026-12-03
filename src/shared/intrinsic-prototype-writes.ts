@@ -58,7 +58,10 @@ interface PrototypeUse {
   reflective: boolean;
   /** The global object (`this`, `globalThis`, `self`, `window`, `global`) has a use other than an inert one. */
   globalObjectEscapes: boolean;
-  /** Each read of `eval` or `Function` other than as an operand or for its `prototype`: code the walk cannot see may run. */
+  /**
+   * Each read of `eval` or `Function` other than as an operand or for its `prototype`: code the walk cannot see may
+   * run.
+   */
   readonly dynamicCodeReferences: ts.Expression[];
   /** A member may be installed under a name the source does not spell ({@link installsUnspelledMember}). */
   unspelledWrite: boolean;
@@ -143,11 +146,11 @@ export function sourceRunsDynamicCode(sourceFile: ts.SourceFile): boolean {
 export function sourceMayWriteBindingUnseen(
   sourceFile: ts.SourceFile,
   name: string,
-  closedSites: ReadonlySet<ts.Node> = new Set(),
+  closedSites?: ReadonlySet<ts.Node>,
 ): boolean {
   const use = prototypeUse(sourceFile);
   return (
-    use.dynamicCodeReferences.some((reference) => !closedSites.has(reference)) ||
+    use.dynamicCodeReferences.some((reference) => !closedSites?.has(reference)) ||
     use.reflective ||
     use.writtenNames.has(name)
   );

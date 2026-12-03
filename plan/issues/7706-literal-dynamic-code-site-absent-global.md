@@ -40,9 +40,10 @@ and exempts only the receipt's closed sites.
   `dynamicCodeReferences: ts.Expression[]` (`sourceRunsDynamicCode` = non-empty, unchanged for its callers).
   `sourceMayWriteBindingUnseen(file, name, closedSites = ∅)` ignores a reference in `closedSites`.
 - `src/ir/builtin-global-binding.ts`: `absent` and `absentProgramGlobal` take `closedSites`.
-- `src/ir/source-dynamic-contracts.ts`: the `literalFunctionSites: boolean` option becomes
-  `literalCode` (the receipt's `evalCalls` and `functionSites`), from which both the old boolean and the closed
-  callees (`literalSiteCallees`) derive. `src/ir/program-source.ts` passes the receipt.
+- `src/ir/literal-dynamic-code.ts` (owner of the receipt): `LiteralDynamicCodeSites` (the receipt's `evalCalls` and
+  `functionSites`, one alias for the three spellings), `NO_LITERAL_DYNAMIC_CODE`, and `literalDynamicCodeCallees`.
+- `src/ir/source-dynamic-contracts.ts`: the `literalFunctionSites: boolean` option becomes `literalCode` (default
+  none), from which both the old boolean and the closed callees derive. `src/ir/program-source.ts` passes the receipt.
 - Reuse: the receipt (`verifyLiteralDynamicCodeSources`) is the one proof that a site's text is a program source;
   no second predicate. No new module.
 
@@ -55,3 +56,12 @@ Acceptance: the two #7487 `anonymous` rows pass; a new test pins Function and ev
   both).
 - issue-7487, prepared-unresolvable-reads, issue-7354-t2, issue-7354-g1: only the stale rows #7705 updates still fail.
 - `npx tsx scripts/prepared-byte-identity.mts` on base d61e7403 and head: 804/804 lines identical.
+
+## Review
+
+Fresh-context adversarial review (2026-12-03): no blocker; no counterexample where an exempted site, or the function
+it creates, writes a global the scanned sources do not show (tried `this.x`, `this[k]`, `return this` escapes, a
+`Function`/`eval` reached inside a site's text, `f.constructor`, sites in functions, parenthesized callees, a
+non-pristine `Function`). Fixed: the callee set and a `LiteralDynamicCodeSites` alias moved to the receipt's module;
+`literalCode` defaults to no sites (no `?.`/`??`); `closedSites` is optional (no per-call allocation); the two-argument
+call in tests/prepared-unresolvable-reads.test.ts passes the set; one over-long comment wrapped.
