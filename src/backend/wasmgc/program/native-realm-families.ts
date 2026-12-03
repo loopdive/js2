@@ -32,7 +32,13 @@ export function familyProperties(
   return row.properties.flatMap((property): NativeBuiltinProperty[] => {
     if (property.key.kind !== "string" || (row.callable && SEEDED_BY_THE_KERNEL.has(property.key.value))) return [];
     const seeded = (value: NativeBuiltinProperty["value"], writable: boolean): NativeBuiltinProperty[] => [
-      { key: property.key.value, value, writable, configurable: property.configurable },
+      {
+        key: property.key.value,
+        value,
+        writable,
+        configurable: property.configurable,
+        ...(property.enumerable ? { enumerable: true as const } : {}),
+      },
     ];
     if (property.kind === "accessor") {
       const [get, set] = [entryOf(property.get), entryOf(property.set)];

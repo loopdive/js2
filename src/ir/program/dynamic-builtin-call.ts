@@ -8,14 +8,14 @@
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
 import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
   CALL_ARGUMENTS,
+  argumentCount,
   argumentOf,
-  closureCall,
+  forEachArgument,
   functionMethodRungs,
   type CallerCall,
   type FunctionMethodBuilders,
@@ -23,7 +23,7 @@ import {
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { CARRIER, F64, carried } from "./dynamic-value-types.js";
 
 /** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
 const BUILTIN_ARGUMENTS = 3;
@@ -98,58 +98,17 @@ function fromCharCode(
   result: IrValueId,
   indexSlot: number,
 ): IrInstr[] {
-  const [count, buffer, zero, one] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
-  const [checkIndex, inRange, index, argument, numeric, next] = [
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-    b.fresh(),
-  ];
-  const number = (value: number, target: IrValueId): IrInstr => ({
-    kind: "const",
-    value: { kind: "f64", value },
-    result: target,
-    resultType: F64,
-  });
-  const load = (result: IrValueId): IrInstr => ({
-    kind: "slot.read",
-    slotIndex: indexSlot,
-    result,
-    resultType: F64,
-  });
-  const store = (value: IrValueId): IrInstr => ({
-    kind: "slot.write",
-    slotIndex: indexSlot,
-    value,
-    result: null,
-    resultType: null,
-  });
+  const [count, buffer] = [b.fresh(), b.fresh()];
   return [
-    closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
+    argumentCount(vector, count),
     realmCall("js.object.string-buffer", [count], buffer),
-    number(0, zero),
-    number(1, one),
-    store(zero),
-    {
-      kind: "while.loop",
-      cond: [
-        load(checkIndex),
-        { kind: "binary", op: "f64.lt", lhs: checkIndex, rhs: count, result: inRange, resultType: BOOLEAN },
-      ],
-      condValue: inRange,
-      body: [
-        load(index),
-        closureCall(IR_CLOSURE_ARGUMENT, [vector, index], argument),
+    ...forEachArgument(b, vector, count, indexSlot, (argument, index) => {
+      const numeric = b.fresh();
+      return [
         ...b.toNumber(instr, argument, numeric),
         realmCall("js.object.string-buffer-put", [buffer, index, numeric]),
-        { kind: "binary", op: "f64.add", lhs: index, rhs: one, result: next, resultType: F64 },
-        store(next),
-      ],
-      result: null,
-      resultType: null,
-    },
+      ];
+    }),
     carried(buffer, result),
   ];
 }
