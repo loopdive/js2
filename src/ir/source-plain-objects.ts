@@ -38,7 +38,8 @@ import {
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
-import { STRING_FROM_CHAR_CODE, isOwnKeyListStatic } from "../runtime/contracts/native-realm-catalog.js";
+import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
+import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isScriptThis } from "./this-binding.js";
 
@@ -151,7 +152,7 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
       objectStatic !== undefined;
-    if (objectStatic !== undefined && isOwnKeyListStatic(objectStatic)) realmFamilies.add("array");
+    if (isOwnKeyListStatic(objectStatic)) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     functions ||=

@@ -2,7 +2,8 @@
 /**
  * (#7377) The realm's one walk over an object's own keys, and the for-in key snapshot built on it. ObjectDefineProperties
  * (`object-static-bodies.ts`) and EnumerateObjectProperties both read every own key with its enumerable attribute in
- * the kernel's [[OwnPropertyKeys]] order; neither re-derives the order or the attribute.
+ * the kernel's [[OwnPropertyKeys]] order; neither re-derives the order or the attribute. (#7710) The own-key lists
+ * (`realm-array-bodies.ts`) walk it too, reading the attribute only for EnumerableOwnProperties.
  */
 import type { FuncHandle, Instr } from "../../../wasm/model/instructions.js";
 import { argumentVectorEach, argumentVectorElement, type ArgumentVectorTypes } from "./argument-vector-bodies.js";
@@ -16,12 +17,15 @@ export interface OwnKeyWalkOperands extends ArgumentVectorTypes {
   readonly ownDescriptor: FuncHandle;
 }
 
-/** The locals a walk writes: the key list, the position in it, the key, and the key's attribute word. */
+/**
+ * The locals a walk writes: the key list, the position in it, the key, and, where the caller names one, the key's
+ * attribute word (a walk without `word` reads no descriptor).
+ */
 export interface OwnKeyWalkLocals {
   readonly keys: number;
   readonly index: number;
   readonly key: number;
-  readonly word: number;
+  readonly word?: number;
 }
 
 /**
@@ -37,6 +41,19 @@ export function eachOwnKey(
   body: readonly Instr[],
 ): Instr[] {
   const { keys, index, key, word } = locals;
+  const attribute: Instr[] =
+    word === undefined
+      ? []
+      : [
+          ...object,
+          { op: "local.get", index: key },
+          { op: "call", funcIdx: d.ownDescriptor },
+          { op: "drop" },
+          { op: "drop" },
+          { op: "drop" },
+          { op: "local.set", index: word },
+          { op: "drop" },
+        ];
   return [
     ...object,
     { op: "call", funcIdx: d.ownKeys },
@@ -44,28 +61,9 @@ export function eachOwnKey(
     ...argumentVectorEach(d, [{ op: "local.get", index: keys }], index, 1, [
       ...argumentVectorElement(d, [{ op: "local.get", index: keys }], [{ op: "local.get", index }]),
       { op: "local.set", index: key },
-      ...ownAttributeWord(d.ownDescriptor, object, key, word),
+      ...attribute,
       ...body,
     ]),
-  ];
-}
-
-/** The attribute word of the own key in `key` of the object `object` leaves, into `word` (0 for a key it lacks). */
-export function ownAttributeWord(
-  ownDescriptor: FuncHandle,
-  object: readonly Instr[],
-  key: number,
-  word: number,
-): Instr[] {
-  return [
-    ...object,
-    { op: "local.get", index: key },
-    { op: "call", funcIdx: ownDescriptor },
-    { op: "drop" },
-    { op: "drop" },
-    { op: "drop" },
-    { op: "local.set", index: word },
-    { op: "drop" },
   ];
 }
 

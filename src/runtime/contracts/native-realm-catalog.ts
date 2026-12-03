@@ -152,21 +152,10 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "defineProperty",
   "getOwnPropertyDescriptor",
   "getOwnPropertyNames",
+  "hasOwn",
   "keys",
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
-/**
- * (#7574, #7710) The `Object` statics that answer a fresh realm array of an object's own string keys, each by its
- * realm contract: every key (GetOwnPropertyKeys), or the enumerable ones (EnumerableOwnProperties, key).
- */
-export const OWN_KEY_LIST_STATICS = Object.freeze({
-  getOwnPropertyNames: "js.object.own-names",
-  keys: "js.object.own-enumerable-names",
-} as const);
-type OwnKeyListStatic = keyof typeof OWN_KEY_LIST_STATICS;
-export const isOwnKeyListStatic = (name: string): name is OwnKeyListStatic => Object.hasOwn(OWN_KEY_LIST_STATICS, name);
-/** The realm contracts of {@link OWN_KEY_LIST_STATICS}: each makes an array. */
-export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<string> = new Set(Object.values(OWN_KEY_LIST_STATICS));
 /** (#7580) The native `Object` statics a realm can hold as function values. */
 export const HELD_OBJECT_STATICS: readonly string[] = NATIVE_OBJECT_STATICS;
 /**

@@ -211,7 +211,7 @@ var out = Object.prototype.toString.call(id({}));`,
       "a static written on the global",
       "Object.values = function () { return 1; };\nvar out = String(Object.values({}));",
     ],
-    ["a computed key off Object", 'var O = Object, k = "ke" + "ys";\nvar out = typeof O[k];'],
+    ["a computed key off Object", 'var O = Object, k = "va" + "lues";\nvar out = typeof O[k];'],
   ])(
     "refuses %s",
     async (_label, body) => {

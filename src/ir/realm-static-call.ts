@@ -188,6 +188,7 @@ const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> 
   create: [0, 2],
   getOwnPropertyDescriptor: [0, 0],
   getOwnPropertyNames: [0],
+  hasOwn: [0, 0],
   keys: [0],
 };
 

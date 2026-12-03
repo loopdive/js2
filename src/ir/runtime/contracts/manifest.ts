@@ -474,6 +474,21 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-range-error",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
+/**
+ * (#7574, #7710) The `Object` statics that answer a fresh realm array of an object's own string keys, each by the
+ * contract that makes it: every key (GetOwnPropertyKeys), or the enumerable ones (EnumerableOwnProperties, key).
+ */
+export const OWN_KEY_LIST_STATICS = Object.freeze({
+  getOwnPropertyNames: "js.object.own-names",
+  keys: "js.object.own-enumerable-names",
+} as const satisfies Readonly<Record<string, OrdinaryObjectRuntimeFeature>>);
+export type OwnKeyListContract = (typeof OWN_KEY_LIST_STATICS)[keyof typeof OWN_KEY_LIST_STATICS];
+export const isOwnKeyListStatic = (name: string | undefined): name is keyof typeof OWN_KEY_LIST_STATICS =>
+  name !== undefined && Object.hasOwn(OWN_KEY_LIST_STATICS, name);
+/** The contracts of {@link OWN_KEY_LIST_STATICS}: each makes an array. */
+export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> = new Set(
+  Object.values(OWN_KEY_LIST_STATICS),
+);
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
   "native.js.object.create-null",
