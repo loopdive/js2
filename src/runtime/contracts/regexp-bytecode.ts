@@ -14,9 +14,6 @@
  * and lets the whole program live in one WasmGC `array i32`.
  */
 
-/** Maximum number of words in one native WasmGC constant array chunk. */
-export const REGEXP_I32_ARRAY_CHUNK = 8192;
-
 /** Flags bitfield bit positions (mirrors the spec flag order). */
 export const RE_FLAG_G = 1;
 export const RE_FLAG_I = 2;
@@ -26,6 +23,9 @@ export const RE_FLAG_U = 16;
 export const RE_FLAG_Y = 32;
 export const RE_FLAG_D = 64;
 export const RE_FLAG_V = 128;
+
+/** Maximum number of words in one native WasmGC constant array chunk. */
+export const REGEXP_I32_ARRAY_CHUNK = 8192;
 
 /** Data carried from the RegExp compiler to the selected native VM. */
 export interface NativeRegExpLiteralProgram {
