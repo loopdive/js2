@@ -114,6 +114,38 @@ describe("#7717 — run-time arguments keys", () => {
     SLOW,
   );
 
+  // The call site publishes its extras whether or not the callee keeps its reader, so the publication is reserved
+  // even when every callee body is its abort (main: `physical setup cannot be materialized` for the literal case).
+  const demotedCallees =
+    "function k(a) { var s = '1'; return '' + arguments[s]; }" +
+    " function b(a) { var t = true; return '' + arguments[t]; }" +
+    " function n(a) { var s = 'length'; return '' + arguments[s]; }" +
+    " function o(a) { var i = 0; function inner() { var j = 0; return arguments[j]; }" +
+    " return '' + arguments[i] + inner(7, 8); }" +
+    " function p(a) { function inner() { return arguments[0]; } return '' + arguments[1] + inner(7); }";
+  it(
+    "an over-arity direct call to a callee whose body is its abort compiles",
+    async () => {
+      const key = (name: string) => `${name}: a computed arguments key must be a number or a dynamic value`;
+      expect(
+        await abortBodies(
+          `${demotedCallees} var out = [k(4, 5), b(4, 5), n(1, 2), o(1, 2), p(1, 2)];`,
+          runnerOptions(),
+        ),
+      ).toEqual([
+        ...["k", "b", "n"].map(key),
+        "o: ir/from-ast: arguments object beyond arguments.length (o__closure_0)",
+        'p: ir/from-ast: identifier "arguments" is not in scope in p__closure_0',
+      ]);
+    },
+    SLOW,
+  );
+  it.each(["k(4, 5)", "p(1, 2)"])(
+    "an over-arity call %s to such a callee ends at the run-time abort",
+    (call) => abortsAtRunTime(`${demotedCallees} var out = ${call};`, runnerOptions()),
+    SLOW,
+  );
+
   /** The use of the innermost function's own arguments object. */
   const useOf = (source: string): string => {
     const file = ts.createSourceFile("test.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
