@@ -188,6 +188,7 @@ const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> 
   create: [0, 2],
   getOwnPropertyDescriptor: [0, 0],
   getOwnPropertyNames: [0],
+  keys: [0],
 };
 
 /** (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber). */

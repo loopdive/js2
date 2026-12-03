@@ -490,7 +490,11 @@ const ROWS = {
   },
   "js.object.own-names": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays),
+    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, false),
+  },
+  "js.object.own-enumerable-names": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, true),
   },
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },

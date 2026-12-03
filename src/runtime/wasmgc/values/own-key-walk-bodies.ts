@@ -44,16 +44,28 @@ export function eachOwnKey(
     ...argumentVectorEach(d, [{ op: "local.get", index: keys }], index, 1, [
       ...argumentVectorElement(d, [{ op: "local.get", index: keys }], [{ op: "local.get", index }]),
       { op: "local.set", index: key },
-      ...object,
-      { op: "local.get", index: key },
-      { op: "call", funcIdx: d.ownDescriptor },
-      { op: "drop" },
-      { op: "drop" },
-      { op: "drop" },
-      { op: "local.set", index: word },
-      { op: "drop" },
+      ...ownAttributeWord(d.ownDescriptor, object, key, word),
       ...body,
     ]),
+  ];
+}
+
+/** The attribute word of the own key in `key` of the object `object` leaves, into `word` (0 for a key it lacks). */
+export function ownAttributeWord(
+  ownDescriptor: FuncHandle,
+  object: readonly Instr[],
+  key: number,
+  word: number,
+): Instr[] {
+  return [
+    ...object,
+    { op: "local.get", index: key },
+    { op: "call", funcIdx: ownDescriptor },
+    { op: "drop" },
+    { op: "drop" },
+    { op: "drop" },
+    { op: "local.set", index: word },
+    { op: "drop" },
   ];
 }
 

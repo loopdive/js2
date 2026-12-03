@@ -18,6 +18,7 @@ import {
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { buildClosureUndefinedTest } from "./closure-receiver-bodies.js";
 import { argumentVectorEach, argumentVectorElement, type ArgumentVectorTypes } from "./argument-vector-bodies.js";
+import { ownAttributeWord } from "./own-key-walk-bodies.js";
 
 /** The realm string literals the array bodies read. */
 export const REALM_ARRAY_LITERALS = Object.freeze(["Invalid array length", "Cannot redefine property: length"]);
@@ -116,10 +117,14 @@ export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
   };
 }
 
-/** GetOwnPropertyKeys with type string, returning a fresh realm array. */
+/**
+ * GetOwnPropertyKeys with type string, returning a fresh realm array; (#7710) given the kernel's `ownDescriptor`, only
+ * the keys whose own property is enumerable (EnumerableOwnProperties with kind key).
+ */
 export function buildOwnPropertyNamesDefinition(
   d: ArgumentVectorTypes & {
     readonly ownKeys: FuncHandle;
+    readonly ownDescriptor?: FuncHandle;
     readonly createArray: FuncHandle;
     readonly defineArray: FuncHandle;
     readonly indexKey: FuncHandle;
@@ -128,7 +133,30 @@ export function buildOwnPropertyNamesDefinition(
     readonly partialReceivers: readonly (readonly Instr[])[];
   },
 ): Definition {
-  const [keys, array, index, key, outputIndex] = [1, 2, 3, 4, 5];
+  const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
+  const append: Instr[] = [
+    get(array),
+    get(outputIndex),
+    call(d.indexKey),
+    get(key),
+    { op: "ref.null.extern" },
+    { op: "ref.null.extern" },
+    f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
+    i32(1),
+    call(d.defineArray),
+    { op: "drop" },
+    get(outputIndex),
+    i32(1),
+    { op: "i32.add" },
+    set(outputIndex),
+  ];
+  const listed = (ownDescriptor: FuncHandle): Instr[] => [
+    ...ownAttributeWord(ownDescriptor, [get(0)], key, word),
+    get(word),
+    i32(flags.enumerable),
+    { op: "i32.and" },
+    { op: "if", blockType: empty, then: append },
+  ];
   return {
     locals: [
       { name: "keys", type: { kind: "externref" } },
@@ -136,6 +164,7 @@ export function buildOwnPropertyNamesDefinition(
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
       { name: "outputIndex", type: { kind: "i32" } },
+      ...(d.ownDescriptor ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
       ...d.partialReceivers.flatMap((receiver): Instr[] => [
@@ -155,26 +184,7 @@ export function buildOwnPropertyNamesDefinition(
         tee(key),
         { op: "any.convert_extern" },
         { op: "ref.test", typeIdx: d.anyStrTypeIdx },
-        {
-          op: "if",
-          blockType: empty,
-          then: [
-            get(array),
-            get(outputIndex),
-            call(d.indexKey),
-            get(key),
-            { op: "ref.null.extern" },
-            { op: "ref.null.extern" },
-            f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
-            i32(1),
-            call(d.defineArray),
-            { op: "drop" },
-            get(outputIndex),
-            i32(1),
-            { op: "i32.add" },
-            set(outputIndex),
-          ],
-        },
+        { op: "if", blockType: empty, then: d.ownDescriptor ? listed(d.ownDescriptor) : append },
       ]),
       get(array),
     ],

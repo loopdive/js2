@@ -9,7 +9,7 @@
  */
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
 import { F64 } from "./dynamic-value-types.js";
-import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { OWN_KEY_LIST_STATICS, type NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
 import { nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER, carried, type ChainBuilders } from "./dynamic-value-chains.js";
@@ -174,9 +174,10 @@ function objectStatic(
         result,
       );
     case "getOwnPropertyNames":
+    case "keys":
       return byKind(
         first,
-        unlessUnheld(first, undefined, (r) => [realmCall("js.object.own-names", [first], r)]),
+        unlessUnheld(first, undefined, (r) => [realmCall(OWN_KEY_LIST_STATICS[name], [first], r)]),
         (kind, r) => {
           if (nullish(kind)) return throwing("Cannot convert undefined or null to object", r);
           if (kind === "string") return b.abort(instr, ownPropertiesOfString, r);

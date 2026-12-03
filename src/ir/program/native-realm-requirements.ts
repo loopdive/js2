@@ -14,6 +14,7 @@ import {
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
+  OWN_KEY_LIST_CONTRACTS,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
   realmMethodId,
@@ -223,7 +224,7 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
 }));
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
-  creates: (use) => use.feature === "js.object.create-array" || use.feature === "js.object.own-names",
+  creates: (use) => use.feature === "js.object.create-array" || OWN_KEY_LIST_CONTRACTS.has(use.feature),
   always: [],
 };
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
@@ -305,7 +306,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
-    contracts: new Set(["js.object.create-array", "js.object.own-names"]),
+    contracts: new Set(["js.object.create-array", ...OWN_KEY_LIST_CONTRACTS]),
     base: ["%Array%", IS_ARRAY_ID],
     pinned: pinnedMembers([ARRAY_PROTOTYPE]),
     throws: ["%RangeError%"],

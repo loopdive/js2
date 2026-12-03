@@ -117,11 +117,15 @@ export function fillNativeRealmArrays(
   }
 }
 
-/** Materialize names only for receivers with a complete own string-key table. */
+/**
+ * Materialize names only for receivers with a complete own string-key table; (#7710) `enumerableOnly`, the enumerable
+ * ones alone (`Object.keys`).
+ */
 export function nativeRealmOwnPropertyNamesDefinition(
   tx: PhysicalModuleReservations,
   kernel: NativeBuiltinFunctionReservations,
   arrays: NativeRealmArrays | undefined,
+  enumerableOnly: boolean,
 ): ReturnType<typeof buildOwnPropertyNamesDefinition> {
   if (!arrays?.indexKey) throw new Error("native realm arrays: own property names requires the index formatter");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
@@ -151,6 +155,7 @@ export function nativeRealmOwnPropertyNamesDefinition(
     ...d,
     partialReceivers,
     ownKeys: kernel.functions.ownKeys.handle,
+    ...(enumerableOnly ? { ownDescriptor: kernel.functions.ownDescriptor.handle } : {}),
     createArray: arrays.create.handle,
     defineArray: arrays.define.handle,
     indexKey: arrays.indexKey.handle,

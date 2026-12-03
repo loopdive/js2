@@ -209,7 +209,7 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
   it(
     "refuses a static the realm does not hold, read as a value",
     async () => {
-      expect(await refusal("var f = Object.keys;\nvar out = typeof f;" + CALLS, runnerOptions())).not.toBe("");
+      expect(await refusal("var f = Object.values;\nvar out = typeof f;" + CALLS, runnerOptions())).not.toBe("");
     },
     SLOW,
   );

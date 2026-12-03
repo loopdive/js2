@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { DATE_PROTOTYPE_ID, OWN_KEY_LIST_CONTRACTS } from "../../../runtime/contracts/native-realm-catalog.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import type {
   PreparedIrProgram,
@@ -472,7 +472,11 @@ function reserveKernelResources(
   // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
   const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(tx, key, features.includes("js.object.own-names"))
+    ? reserveNativeRealmArrays(
+        tx,
+        key,
+        features.some((feature) => OWN_KEY_LIST_CONTRACTS.has(feature)),
+      )
     : undefined;
   const layoutRequirements = {
       key: key + ":objects",
