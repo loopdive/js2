@@ -1,9 +1,10 @@
 ---
 id: 7694
 title: "Prepared path: Array.prototype push and indexOf through one array-method table"
-status: in-progress
+status: done
 created: 2026-12-02
 updated: 2026-12-03
+completed: 2026-12-03
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -272,6 +273,14 @@ Rebutted:
   module is a follow-up (below).
 - *Function.prototype imports the array-like module:* CreateListFromArrayLike
   is an array-like operation, so the array-like module is its home.
+
+## Release review (2026-12-03)
+
+A third, fresh review APPROVED head `c052a357`: no blockers. Taken from its
+optional nits: `closureCall`'s result type is `null` by default when its result
+is `null`. Left as they are: `wherePositive` stays in `dynamic-array-like.ts`, a
+carrier-typed branch rather than a Number step. The wrapper-reservation cost is
+the follow-up below.
 
 ## Follow-ups (not in this PR)
 

@@ -93,7 +93,7 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
   const count = b.fresh();
   return [
     { kind: "const", value: { kind: "i32", value: instr.count }, result: count, resultType: I32 },
-    closureCall(IR_CLOSURE_PUBLISH_ARGC, [count], null, null),
+    closureCall(IR_CLOSURE_PUBLISH_ARGC, [count], null),
   ];
 }
 
