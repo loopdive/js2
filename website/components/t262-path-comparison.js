@@ -112,14 +112,40 @@ export async function t262LoadPath(ir, base, fetchData) {
   if (!report || (!ir && report.compilerPath === "ir")) return { ir, report: null, editions: null };
   // The IR buckets are an envelope naming their run (the report's metadata plus
   // `editions`); the legacy ones are the bare array generate-editions writes.
-  const editions = !ir ? editionData : editionData?.baseline_sha === report.baseline_sha ? editionData.editions : null;
-  return { ir, report, editions: Array.isArray(editions) ? editions : null };
+  const envelope = ir && report.baseline_sha && editionData?.baseline_sha === report.baseline_sha ? editionData : null;
+  const editions = ir ? envelope?.editions : editionData;
+  return { ir, report, editions: Array.isArray(editions) ? editions : null, currentEdition: envelope?.currentEdition };
 }
 
 /** The comparison's rows: per path its label, its figure for the scope and the run that measured it. */
 export function t262PathRows(paths, options) {
   return T262_COMPILER_PATHS.map(({ ir, label }) => {
     const path = paths.find((candidate) => candidate.ir === ir);
+    // The per-merge artifact measures one edition. ES5 is the first measured bucket,
+    // so it can also supply the cumulative ES5 figure when no earlier bucket contributes.
+    const current = path?.currentEdition;
+    if (
+      options?.scope === "ES5" &&
+      !options.strictOnly &&
+      !options.excludeAnnexB &&
+      current?.edition === "ES5" &&
+      current.sourceSha &&
+      current.measuredAt &&
+      Number.isInteger(current.total) &&
+      current.total > 0 &&
+      Number.isInteger(current.pass) &&
+      current.pass >= 0 &&
+      current.pass <= current.total &&
+      path.editions?.some((row) => row.edition === "ES5") &&
+      !path.editions.some((row) => editionRank(row.edition) < editionRank("ES5") && row.total > 0)
+    ) {
+      return {
+        ir,
+        label,
+        summary: { pass: current.pass, total: current.total, estimated: false },
+        source: { sha: current.sourceSha, date: current.measuredAt },
+      };
+    }
     const summary = t262PathScopeSummary(path, options);
     return {
       ir,

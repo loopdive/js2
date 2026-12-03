@@ -514,6 +514,27 @@ describe("both compiler paths side by side (#7656)", () => {
     return files;
   };
 
+  it("uses the landed ES5 measurement and its own provenance only for its matching scope", async () => {
+    const files = published();
+    const envelope = files[`${RESULTS}/ir/test262-standalone-editions.json`];
+    envelope.currentEdition = {
+      edition: "ES5",
+      pass: 155,
+      total: 201,
+      sourceSha: "3".repeat(40),
+      measuredAt: "2026-12-03T16:31:55Z",
+    };
+    const { ir, legacy } = await comparison(files, { scope: "ES5" });
+    assert.deepEqual(ir.summary, { pass: 155, total: 201, estimated: false });
+    assert.deepEqual(ir.source, { sha: "3".repeat(40), date: "2026-12-03T16:31:55Z" });
+    assert.deepEqual(legacy.source, LEGACY_SOURCE);
+    for (const options of [{ scope: "ES5", strictOnly: true }, { scope: "ES2015" }, { scope: "overall" }]) {
+      assert.deepEqual((await comparison(files, options)).ir, (await comparison(published(), options)).ir);
+    }
+    envelope.editions.unshift(bucket("ES3", 3, 5));
+    assert.deepEqual(count((await comparison(files, { scope: "ES5" })).ir.summary), { pass: 123, total: 205 });
+  });
+
   it("lists both paths' own figures in the default view and in the legacy view alike", async () => {
     for (const query of ["", "?ir=0", "?edition=ES2015"]) {
       const { ir, legacy, rows } = await comparison(published(), { scope: "overall" }, query);
