@@ -55,6 +55,7 @@ import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayConcat } from "./dynamic-array-concat.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 
@@ -102,7 +103,13 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
 }
 
 const STRING_ALGORITHMS = { trim, indexOf, charCodeAt };
-const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
+const ARRAY_ALGORITHMS = {
+  concat: arrayConcat,
+  pop: arrayPop,
+  push: arrayPush,
+  indexOf: arrayIndexOf,
+  join: arrayJoin,
+};
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
@@ -154,9 +161,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "array")
       ? [
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
-          ...BUILTIN_RUNG_NAMES.array.map((name) =>
-            identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
-          ),
+          ...BUILTIN_RUNG_NAMES.array
+            .filter((name) => name !== "concat" || !objects.namesSymbol)
+            .map((name) => identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name })),
         ]
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {

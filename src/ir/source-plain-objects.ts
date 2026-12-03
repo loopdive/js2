@@ -175,6 +175,8 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
+  if (namesSymbol) methodValues.delete("concat");
   if (readsMath && namesPow) realmFamilies.add("math");
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
@@ -190,6 +192,7 @@ export function programObjects(
   if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
+    if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
   return {
     present: present || globalObject || realmFamilies.has("error"),
