@@ -390,6 +390,18 @@ All ten findings are fixed in 5e3195f7:
   7666, 7352, M2 and 7486 pass. Of O4, only "ends a string's length at the run-time abort" fails, and it fails on
   e72e427b too, after main's string-length change.
 
+### Release review of 6fa5c706
+
+| # | Finding | Outcome |
+| --- | --- | --- |
+| 1 | `hasOwnProperty` / `propertyIsEnumerable` on a BigInt aborted "as a string" | fixed: a BigInt, like a number, owns no property (`false`) |
+| 2 | `FormatRadix` duplicated `RadixArgument` | fixed: one `RadixArgument` |
+| 3 | `f64` / `test` helpers copied from `runTimeRadix` | fixed: `f64Const` / `booleanOf` in `dynamic-value-types.ts`, used by both |
+| 4 | `id(BigInt).call(null, "7")` traps unnamed | rebutted, shared gap: the trap is the kernel's `findOwn` on an identity-only constructor for a key it does not model (`call`). `id(Number).call(null, "7")` and `id(Array).call(null, 2)` trap the same way on this head. Naming it is a kernel change for every identity-only constructor: a follow-up. |
+| 5 | `String(BigInt)` traps unnamed | rebutted, the same shared gap (`has` of `toString` on %BigInt%): `String(Number)` and `String(Array)` trap identically |
+| 6 | OrdinaryToPrimitive answering a BigInt traps | fixed by 5e3195f7: `String(o)`, `"" + o`, `o == BigInt(…)` and `o + "x"` agree with node (new test), and `o == 5` aborts by name. The probe's object-literal method form `{ toString() { return BigInt("5") } }` is the existing build-time refusal of a checker-typed BigInt return ("closure must have a return type annotation", an abort body), unchanged by this PR |
+| 7 | `notThis` was a one-caller list | fixed: `ConversionCall.converting` |
+
 ### Left for follow-ups
 
 All of these are named aborts or refusals, so none gives a wrong answer:

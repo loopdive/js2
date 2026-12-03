@@ -67,6 +67,15 @@ var out = [String(f(id("9"))), nameOf(function () { return new f(1); }),
   typeof BigInt.prototype.toString].join(",");`);
   }, 120_000);
 
+  it("answers a BigInt's own-property queries, and a conversion method that returns a BigInt", async () => {
+    await agreesWithNode(`function id(x) { return x; }
+var b = BigInt(id("1"));
+var o = { valueOf: function () { return BigInt("5"); } };
+var t = { toString: function () { return BigInt("6"); } };
+var out = [id(b).hasOwnProperty("x"), Object.prototype.propertyIsEnumerable.call(id(b), "y"),
+  String(id(t)), "" + id(t), id(o) == id(BigInt("5")), id(o) + "x"].join(",");`);
+  }, 120_000);
+
   it.each([
     ["b + 1", `function op(a, b) { return a + b; }\nout = String(op(BigInt("1"), 1));`, BIGINT_ABORT.sum],
     [
@@ -76,6 +85,11 @@ var out = [String(f(id("9"))), nameOf(function () { return new f(1); }),
     ],
     ["b == 1", `function op(a, b) { return a == b; }\nout = String(op(BigInt("1"), 1));`, BIGINT_ABORT.toNumber],
     ["+b", `function op(a) { return +a; }\nout = String(op(BigInt("1")));`, BIGINT_ABORT.toNumber],
+    [
+      "o == 5 where o's valueOf answers a BigInt",
+      `function op(a, b) { return a == b; }\nout = String(op({ valueOf: function () { return BigInt("5"); } }, 5));`,
+      BIGINT_ABORT.toNumber,
+    ],
   ])(
     "aborts by name at %s",
     async (_label, source, reason) => {

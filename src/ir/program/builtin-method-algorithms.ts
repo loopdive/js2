@@ -77,9 +77,9 @@ const TO_OBJECT = "Cannot convert undefined or null to object";
 
 /**
  * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
- * for `propertyIsEnumerable`). An ordinary object's or a function's own properties are the kernel's; a number's or a
- * Boolean's wrapper owns none; a string's own `length` and indices need the String exotic the realm lacks: the run-time
- * abort.
+ * for `propertyIsEnumerable`). An ordinary object's or a function's own properties are the kernel's; a number's, a
+ * Boolean's or (#7732) a BigInt's wrapper owns none; a string's own `length` and indices need the String exotic the
+ * realm lacks: the run-time abort.
  */
 export function ownProperty(
   b: ObjectStaticBuilders,
@@ -103,9 +103,9 @@ export function ownProperty(
       case "type-error":
         return receiverTypeError(b, call, TO_OBJECT, r);
       default:
-        return kind === "number" || kind === "boolean"
-          ? boxed(b, instr, constant(false), r)
-          : b.abort(instr, `Object.prototype.${method} on a string: needs its own length and index properties`, r);
+        return kind === "string"
+          ? b.abort(instr, `Object.prototype.${method} on a string: needs its own length and index properties`, r)
+          : boxed(b, instr, constant(false), r);
     }
   };
   return [
