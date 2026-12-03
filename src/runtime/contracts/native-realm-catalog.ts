@@ -327,6 +327,9 @@ const MATH: PlainObject = {
 const CONSOLE: PlainObject = {
   name: "console",
   methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
+  // A host's console has more members (`table`, `createTask`, …), which the realm does not model: a read of any other
+  // key is the run-time abort, never an `undefined` the host would not answer.
+  identityOnly: CONSOLE_METHODS,
   enumerable: true,
 };
 /** A plain object's catalog ids: its own, then each method's. */

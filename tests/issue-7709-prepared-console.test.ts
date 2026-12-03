@@ -62,21 +62,29 @@ var out = String(w({}));`);
   it("is an object with the output methods, tagged as node's console", async () => {
     await agreesWithNode(`var out = typeof console + ":" + !!console.warn + ":" + typeof console.log + ":" +
   Object.prototype.toString.call(console);`);
-    // node's console has more members; the realm's has none but the output methods (#6671).
-    expect(await runPrepared(`if (console.createTask !== undefined) throw 1;`)).toBe("returned");
-    expect(await runPrepared(`if (console.createTask === undefined) throw 1;`)).toBe("threw");
-  }, 120_000);
-
-  it("converts to its tag, as node's console does", async () => {
-    await agreesWithNode(`var out = String(console) + "|" + ("" + console);`);
   }, 120_000);
 
   it("has enumerable, writable, configurable methods, as node's console does", async () => {
     await agreesWithNode(`var d = Object.getOwnPropertyDescriptor(console, "warn");
-var seen = false;
-for (var key in console) if (key === "log") seen = true;
-var out = [console.propertyIsEnumerable("log"), d.enumerable, d.writable, d.configurable, seen].join();`);
+var out = [typeof console.warn, d.enumerable, d.writable, d.configurable].join();`);
   }, 120_000);
+
+  // node's console has more members than the realm models (`table`, `createTask`, …): a read of any other key, the
+  // inherited ones included (ToPrimitive's `toString`, `propertyIsEnumerable`), and a walk of its keys abort.
+  it.each([
+    "typeof console.table;",
+    "console.createTask === undefined;",
+    "console.nosuch;",
+    "String(console);",
+    'console.propertyIsEnumerable("log");',
+    "for (var key in console);",
+  ])(
+    "aborts on a member the realm does not model: %s",
+    async (source) => {
+      await abortsAtRunTime(`console.warn; ${source}`);
+    },
+    120_000,
+  );
 
   it("prints each call's primitive arguments as one line, as node does", async () => {
     await printsAsNode(`console.log("hi");
