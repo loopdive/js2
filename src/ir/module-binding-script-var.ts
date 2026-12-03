@@ -163,7 +163,7 @@ function runsBeforeLaterTopLevelCode(declaration: ts.VariableDeclaration): boole
  * but where `placedAfter` the statement. (#7685) In an ES module a spelling inside another hoisted function that is
  * itself not callable before the statement runs no earlier than that function does (`via` holds the chain asked so
  * far; a cycle counts as callable). The step is as sound for a script, where it would give 48 of the 804 proving
- * programs a typed home (measured 2026-12-03): that retyping is its own change, not this rule's.
+ * programs a typed home (measured 2026-12-03): that retyping is its own change (#7712).
  */
 function callableBefore(
   fn: ts.FunctionDeclaration,

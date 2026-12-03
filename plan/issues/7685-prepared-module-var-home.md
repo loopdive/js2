@@ -12,7 +12,7 @@ sprint: current
 task_type: implementation
 area: ir, compiler
 goal: ir-full-coverage
-related: [7684, 7354, 7715, 2949, 7105]
+related: [7684, 7354, 7715, 2949, 7105, 7712]
 ---
 
 # ES-module top-level bindings on Prepared standalone
@@ -177,7 +177,7 @@ Verification:
   names.
 - `acorn.mjs` first refusal before and after, recorded in the PR.
 
-### (b) Export ABI for dynamic values (plan only; needs a decision)
+### (b) Export ABI for dynamic values (decided 2026-12-03, built after (a) is released)
 
 Today the Prepared export join (`src/compiler/ir-program-presentation.ts`)
 accepts an exported function only with a numeric or Boolean signature and an
@@ -200,7 +200,12 @@ Options for a dynamic exported binding:
 | 2. getter function | `(export "version" (func (result externref)))` | yes (reads the home) | one tiny function per export; name is a call, not a value |
 | 3. function exports only | functions with carrier params/result; variables refused or omitted as today's ordinary lane | n/a | acorn's `Parser`, `tokTypes`, `version` stay unreachable |
 
-Recommendation (to confirm with the lead): exported **functions** export their
+Decision (project lead, 2026-12-03): the recommendation below is accepted. Out of scope for now: a host calling a
+function value it got from a getter (no `__js2_call_fn_argc_N` trampolines) and `--wit` for dynamic exports (the
+existing `unmapped-wit-export` refusal stays). M2's driver calls `parse` directly. (b) is built on its own branch,
+`claude/inspiring-gates-0vbz2g-7685b`, after PR #7742 is released.
+
+Recommendation: exported **functions** export their
 unit with the dynamic carrier in every dynamic slot (`externref`, the lane's
 carrier), which is what the ordinary standalone lane already does; exported
 **variables** export an immutable view as a getter function (option 2), because
@@ -209,12 +214,6 @@ writable internal. A function declaration exported by name is the direct
 function; a `var` holding a function (`var Parser = function …`) is a variable
 export (the getter returns the function value). The join's witness grows from
 "numeric" to "numeric, Boolean or the dynamic carrier"; no second join.
-
-Open questions for the lead: whether a standalone host must be able to call an
-exported function value it got from a getter (that needs the exported
-`__js2_call_fn_argc_N` trampolines, which the ordinary lane exports), and
-whether `--wit` output must cover dynamic exports in the same PR (proposal: no,
-keep the existing `unmapped-wit-export` refusal).
 
 ## Acceptance
 
@@ -268,8 +267,7 @@ Deviations from the plan, each deliberate:
 
 - The reads-proof step is limited to ES modules by an explicit source-kind test. It is as sound for a script, where
   it gives 48 of the 804 proving programs a typed home (`check:prepared-bytes`, 2026-12-03): that changes script-form
-  output, which this lane does not touch. Follow-up issue to be allocated by the lead (the allocator's open-PR scan
-  failed in this session).
+  output, which this lane does not touch. Follow-up: #7712.
 - `isModuleInitGlobalDeclaration` distinguishes the pipelines by the `ScriptVarModel` value, as plan step 4 allows:
   without it the ordinary pipeline's static regex/string plans changed bytes for a module's nested `var`.
 - Typed-lane dynamic return: an abort body of the function (the path's convention under the test262 entry), a
