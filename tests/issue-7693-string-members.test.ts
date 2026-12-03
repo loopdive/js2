@@ -38,6 +38,22 @@ function at(s, i) { return s[i]; }
 function x(s) { return s.x + s[9]; }
 var out = at("abc", -1) + at("abc", 1.5) + at("abc", 7) + at("abc", 1) + x("abc");`,
     ],
+    [
+      "sloppy write of length or an index is ignored, the assignment's value is the right side; slice is spelled",
+      `function w(s) { s.length = 9; s[0] = "x"; s[7] = "y"; return (s.length = 7) + "|" + s.length + s[0] + s[7]; }
+function sl(s) { return s.slice(1); }
+var out = w("ab" + "c") + "|" + sl("abc");`,
+    ],
+    [
+      "strict write of length or an index throws a TypeError; slice is spelled",
+      `function w(s, k) {
+  "use strict";
+  try { if (k === 0) s.length = 9; else if (k === 1) s[0] = "x"; else s[7] = "y"; return "no throw"; }
+  catch (e) { return e instanceof TypeError ? "TypeError" : "other"; }
+}
+function sl(s) { return s.slice(1); }
+var out = w("abc", 0) + "|" + w("abc", 1) + "|" + w("abc", 2) + "|" + sl("abc");`,
+    ],
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 

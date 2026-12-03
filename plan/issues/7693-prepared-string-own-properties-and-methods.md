@@ -117,8 +117,9 @@ the string arm's answer instead:
   in `[0, len)`, the one-unit substring; a number that is no index reads the canonical string key the same way a
   constant non-own key does; any other key kind keeps today's abort (follow-up).
 
-A write of `length` or an index key to a string primitive is unchanged (it is already the wrapper's `false` answer /
-TypeError, which is correct for a read-only own property). `delete` keeps `stringOwnKey` as its refusal.
+A write of `length` or an index key to a string primitive is the write to a read-only own property: ignored in sloppy
+code, a TypeError in strict code. (Release review, finding 1: the write arm must answer it before it asks the held
+String.prototype, which owns `length`.) `delete` keeps `stringOwnKey` as its refusal.
 `ownProperty` in `builtin-method-algorithms.ts` keeps its abort for a string receiver (follow-up).
 
 The string's own-key answers live in a new `src/ir/program/string-own-properties.ts` (the unit string read, the
@@ -227,8 +228,8 @@ A fresh-context review of the diff against the plan gave the verdict *quality go
 
 - **B1 (bug):** the `in` operator's index-key miss still asked `wrappers.has("String")`, which means String.prototype
   is held, instead of asking whether a String object can exist. So `(5 in o)` aborted in any program that spells
-  `.slice` (also `.trim` and the other names). Fixed through one predicate, `mayHoldStringObjects`
-  (`dynamic-value-kinds.ts`), which every site now uses: `in`, borrowed `pop`, the own-property guard and both member
+  `.slice` (also `.trim` and the other names). Fixed through one fact, `ProgramObjects.stringObjects`
+  (`dynamic-value-kinds.ts`), which every site now reads: `in`, borrowed `pop`, the own-property guard and both member
   access arms (Q1). A test row covers it.
 - **Q2:** one `isStringOwnKey(kind, name)` for both the read and the delete arm.
 - **Q3:** the string bodies' scratch locals come after the declared frame (`flatStringParams`, new
@@ -238,13 +239,34 @@ A fresh-context review of the diff against the plan gave the verdict *quality go
 - **Q6:** one realm call per method row.
 - **Q7:** the argument kind is renamed `"bound"`.
 
-Follow-ups, not filed as issues yet:
+Follow-up, not filed as an issue yet (Q8 was folded in the release review below):
 
-- **Q8:** `type Arm = (result: IrValueId) => IrInstr[]` is declared privately in 7 files under `src/ir/program/`.
-  Export one copy from `dynamic-value-chains.ts`.
 - **Q9:** the Prepared native-string plan refuses the IR's `string.char_at`
   (`native-string-output-requirements.ts`), so the one-unit read is a substring with `unitEnd`. Binding a Prepared
   `char_at` provider is its own change.
+
+## Release review (2026-12-03)
+
+The release review at `d4acd7c5` asked for changes. Fixed:
+
+- **1 (blocking):** `s.length = v` on a string primitive aborted in any program that spells `.slice`, `.charAt`,
+  `.substr`, `.substring` or `.lastIndexOf`: the write arm asked the held String.prototype, which owns `length`. The
+  primitive write arm (`constantWrite`, `dynamic-member-access.ts`) now asks `isStringOwnKey` first, as the read arm
+  does: sloppy code ignores the write (the assignment's value is the right side), strict code throws a TypeError
+  ("Cannot assign to read only property"; main threw it too, with "Cannot create property"). Index keys already
+  agreed with node. Two test rows, sloppy and strict, spell `.slice`.
+- **2:** one `Abort` type, exported from `dynamic-member-reads.ts`.
+- **3 (Q8):** one `Arm` type, exported from `dynamic-value-chains.ts` next to `ChainBuilders`; the 7 private copies
+  are gone.
+- **4:** `primitiveRead` takes the same `PropertyGet` record as `objectRead`.
+- **5:** the `mayHoldStringObjects` accessor is gone; every site reads `ProgramObjects.stringObjects`, whose meaning
+  is documented once on the field.
+- **6:** `flatStringParams` names the frame's parameters and locals and answers each one's index (`at`); the indexOf,
+  lastIndexOf and substring bodies read every local by name, so no hand-counted index remains. Emitted bodies are
+  byte-identical (`.tmp/q3dump.mts`, before and after).
+- **7:** `tests/issue-3518-native-realm-requirements.test.ts` lists the five native String.prototype rows.
+
+Q9 (a Prepared `string.char_at` provider) stays the recorded follow-up above.
 
 ## Notes carried from sibling PRs (2026-12-03, lane L7716)
 

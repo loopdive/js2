@@ -8,12 +8,11 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { isArrayIndexKey } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, stringLength, type Positions } from "./string-positions.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /**
  * Whether a receiver of `kind` may own the key `name` as a string does: its `length` or an index, which shadow

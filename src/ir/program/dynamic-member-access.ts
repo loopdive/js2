@@ -25,13 +25,7 @@ import {
   provesConstructorOwnMiss,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
-import {
-  MEMBER_ACCESS_ARM,
-  article,
-  mayHoldStringObjects,
-  type CarrierKind,
-  type ProgramObjects,
-} from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
   accessFunctionArguments,
@@ -46,7 +40,7 @@ import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
 import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 import { isStringOwnKey, STRING_OWN_KEYS, stringConstantRead, stringNumberRead } from "./string-own-properties.js";
-import { heldPrototype, objectRead, primitiveBase, primitiveRead } from "./dynamic-member-reads.js";
+import { heldPrototype, objectRead, primitiveBase, primitiveRead, type Abort } from "./dynamic-member-reads.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
@@ -122,8 +116,6 @@ const memberSite = (instr: MemberGet | MemberSet): MemberSite => ({
 
 /** A thrown TypeError with `message` (`typeError`), the arm's unread answer into `result`. */
 type ThrowTypeError = (message: string, result: IrValueId) => IrInstr[];
-/** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
-type Abort = (reason: string, result: IrValueId) => IrInstr[];
 
 /** What sets a read, a write and a delete apart past the receiver chain they share. */
 interface Access {
@@ -200,7 +192,7 @@ function constantKey(
 
 /** (#7561) An array-index key on an object that may be a String object, whose index properties the realm lacks. */
 const stringObjectIndex = (b: MemberAccessBuilders, name: string): boolean =>
-  mayHoldStringObjects(b.objects) && isArrayIndexKey(name);
+  b.objects.stringObjects && isArrayIndexKey(name);
 /** The (#7486) reason of that access's run-time abort. */
 const stringObjectIndexReason = (operation: string) =>
   `${operation} of an object that may be a String object: needs its index properties`;
@@ -324,7 +316,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       ),
     // (#7693) A string's own keys come first.
     primitive: (kind, r) => {
-      const read = (s: IrValueId) => primitiveRead(b, instr, instr.recv, instr.key, kind, name, s);
+      const read = (s: IrValueId) => primitiveRead(b, instr, { recv: instr.recv, key: instr.key, kind, name }, s);
       return kind === "string" ? stringConstantRead(b, instr, instr.recv, name, read, r) : read(r);
     },
   };
@@ -402,8 +394,12 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
     function: (r, throwTypeError, abort) =>
       accessFunctionArguments(b, instr.recv, name, r, (s) => put("function", s, throwTypeError), abort),
     primitive: (kind, r, throwTypeError) => {
-      const absent = (s: IrValueId) =>
-        instr.sloppy === true ? [unread(s)] : throwTypeError(`Cannot create property '${name}' on ${kind}`, s);
+      const refused = (message: string) => (s: IrValueId) =>
+        instr.sloppy === true ? [unread(s)] : throwTypeError(message, s);
+      // (#7693) A string's own `length` and indices are read-only data properties that shadow its prototype chain
+      // (§10.4.3.5), so its prototype is never asked (the read arm's order).
+      if (isStringOwnKey(kind, name)) return refused(`Cannot assign to read only property '${name}' of ${kind}`)(r);
+      const absent = refused(`Cannot create property '${name}' on ${kind}`);
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
       // (#7561) A key on the held prototype's chain may be a setter or read only (#7350 B3b-2): the run-time abort.
@@ -615,7 +611,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     unread,
     object: (r, abort, throwTypeError) => {
       const ordinary = (s: IrValueId) => keyed("object", s, throwTypeError, abort);
-      if (!mayHoldStringObjects(b.objects)) return ordinary(r);
+      if (!b.objects.stringObjects) return ordinary(r);
       const indexed = b.fresh();
       return [
         ...stringObjectHasIndices(b, instr, recv, indexed),
@@ -629,7 +625,8 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       if (kind !== "string" || write !== undefined) return abort(r);
       const byNumber = (s: IrValueId): IrInstr[] => {
         const [narrowed, key] = keyAs("number");
-        const read = (name: IrValueId, t: IrValueId) => primitiveRead(b, instr, recv, name, kind, undefined, t);
+        const read = (canonical: IrValueId, t: IrValueId) =>
+          primitiveRead(b, instr, { recv, key: canonical, kind, name: undefined }, t);
         return [narrowed, ...stringNumberRead(b, instr, recv, key, read, s)];
       };
       const byKey = (keyKind: CarrierKind, s: IrValueId) => (keyKind === "number" ? byNumber(s) : abort(s));

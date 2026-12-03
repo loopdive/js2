@@ -184,13 +184,7 @@ export function chainBuilders(
     resultType: STRING,
     alloc: allocations.fresh("string", STRING),
   });
-  const branch = (
-    cond: IrValueId,
-    then: (r: IrValueId) => IrInstr[],
-    else_: (r: IrValueId) => IrInstr[],
-    result: IrValueId,
-    resultType: IrType = STRING,
-  ): IrInstr => {
+  const branch = (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType: IrType = STRING): IrInstr => {
     const thenValue = fresh();
     const elseValue = fresh();
     return {
@@ -300,6 +294,8 @@ export function chainBuilders(
   };
 }
 export type ChainBuilders = ReturnType<typeof chainBuilders>;
+/** An arm of a branch or chain: the instructions that put its answer into `result`. */
+export type Arm = (result: IrValueId) => IrInstr[];
 
 /** (#7486) The reasons of the conversions' run-time aborts. */
 const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a program that creates no function value";
