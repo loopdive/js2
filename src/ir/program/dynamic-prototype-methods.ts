@@ -51,6 +51,8 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { BIGINT_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { bigintOf } from "./dynamic-bigint.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -157,6 +159,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
         return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
       }),
     ),
+    // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
+    ...(holdsFamily(program, "bigint")
+      ? [
+          identityRung(BIGINT_ID, (b, call, r) => bigintOf(b, call.instr, call.args[0], r), {
+            name: BUILTIN_RUNG_NAMES.bigint,
+            thisless: true,
+          }),
+        ]
+      : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
         ({ ids, test }): BuiltinRung => ({

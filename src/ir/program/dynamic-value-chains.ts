@@ -86,7 +86,7 @@ export type KnownKinds = ReturnType<typeof knownKinds>;
 export type Arm = (result: IrValueId) => IrInstr[];
 
 /** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
-export type AbortSite = (reason: string) => number | undefined;
+export type AbortSite = (reason: string, shared?: boolean) => number | undefined;
 
 /**
  * The instruction builders of one function's legalization: fresh values after the function's own, intrinsic calls,
@@ -166,6 +166,7 @@ export function chainBuilders(
         { kind: "unary", op: "i32.eqz", rand: other, result, resultType },
       ];
     }
+    if (typeof test === "object") return [realmCall(test.realm, [value], result)];
     return [
       test === "ref.is_null"
         ? { kind: "unary", op: "ref.is_null", rand: value, result, resultType }
@@ -215,6 +216,11 @@ export function chainBuilders(
     alloc: allocations.fresh("string", STRING),
     concatMode: "immutable",
   });
+  /** The native string `before + value + after` (`value` a native string) into `result`: an error's message. */
+  const framed = (before: string, value: IrValueId, after: string, result: IrValueId): IrInstr[] => {
+    const [open, named, close] = [fresh(), fresh(), fresh()];
+    return [text(before, open), concat(open, value, named), text(after, close), concat(named, close, result)];
+  };
   const i32 = (value: number, result: IrValueId): IrInstr => ({
     kind: "const",
     value: { kind: "i32", value },
@@ -223,10 +229,11 @@ export function chainBuilders(
   });
   /**
    * (#7354 C2) The run-time abort into `result`, a string. (#7486) Where the build records its sites, the abort names
-   * its site's id (`js.value.unsupported_at`), so a trap there maps to `reason`.
+   * its site's id (`js.value.unsupported_at`), so a trap there maps to `reason`; (#7732) `shared`: the program's one
+   * site with `reason`.
    */
-  const abortText = (instr: IrInstr, reason: string, result: IrValueId): IrInstr[] => {
-    const site = abortSite(reason);
+  const abortText = (instr: IrInstr, reason: string, result: IrValueId, shared = false): IrInstr[] => {
+    const site = abortSite(reason, shared);
     if (site === undefined) return [intrinsic(instr, "js.value.unsupported", [], result)];
     const id = fresh();
     return [i32(site, id), intrinsic(instr, "js.value.unsupported_at", [id], result)];
@@ -235,9 +242,9 @@ export function chainBuilders(
    * (#7354 C2) The run-time abort as a carrier answer into `result`: its text is the answer, as an intrinsic is pure and
    * an abort whose result nothing used would be dropped as dead code.
    */
-  const abort = (instr: IrInstr, reason: string, result: IrValueId): IrInstr[] => {
+  const abort = (instr: IrInstr, reason: string, result: IrValueId, shared = false): IrInstr[] => {
     const text = fresh();
-    return [...abortText(instr, reason, text), carried(text, result)];
+    return [...abortText(instr, reason, text, shared), carried(text, result)];
   };
   /** The realm's `feature` on `args` and, last, the constant `selector`, into `result`. */
   const selectorCall = (
@@ -292,6 +299,7 @@ export function chainBuilders(
     text,
     branch,
     concat,
+    framed,
     abortText,
     abort,
     selectorCall,
@@ -341,7 +349,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests({ ...builders, stringOf }, program, name, { instr, method, receiver: object }),
+        conversionMethodTests({ ...builders, stringOf }, program, name, {
+          instr,
+          method,
+          receiver: object,
+          notThis: ["bigint"],
+        }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
@@ -425,15 +438,15 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => {
     const unbox = (v: IrValueId, r: IrValueId): IrInstr[] => [intrinsic(instr, "js.number.unbox", [v], r)];
-    const aborted = (reason: string, r: IrValueId): IrInstr[] => {
+    const aborted = (reason: string, r: IrValueId, shared = false): IrInstr[] => {
       const carrier = fresh();
-      return [...builders.abort(instr, reason, carrier), ...unbox(carrier, r)];
+      return [...builders.abort(instr, reason, carrier, shared), ...unbox(carrier, r)];
     };
     const converted = held.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
     if (converted.length === 0) return unbox(value, result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
       TO_NUMBER_ARM[kind] === "abort"
-        ? aborted(BIGINT_ABORT.toNumber, r)
+        ? aborted(BIGINT_ABORT.toNumber, r, true)
         : toPrimitive(instr, value, "number", r, kind, {
             type: F64,
             text: (_, s) => [numberConst(NaN, s)],
@@ -539,7 +552,7 @@ export function additionBuilder(builders: ChainBuilders, conversions: ReturnType
       ...instrs,
       branch(
         cond,
-        (s) => builders.abort(instr, BIGINT_ABORT.sum, s),
+        (s) => builders.abort(instr, BIGINT_ABORT.sum, s, true),
         (s) => numberSum(instr, operands, s),
         r,
         CARRIER,

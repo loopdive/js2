@@ -12,6 +12,7 @@
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   BIGINT_PROTOTYPE_ID,
+  BIGINT_PROTOTYPE_METHODS,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
@@ -269,10 +270,25 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
 export { OBJECT_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
 
 /**
- * (#7732) The prototype of each primitive kind that comes with its realm family rather than as a wrapper's: the
- * kind is admitted only where the program holds the family (`admittedKinds`), so the realm holds the prototype.
+ * (#7732) The prototype of a primitive kind that comes with its realm family rather than as a wrapper's: the kind is
+ * admitted only where the program holds the family (`admittedKinds`), so the realm holds the prototype.
  */
-export const FAMILY_PROTOTYPE_OF_PRIMITIVE: Readonly<Record<string, string>> = { bigint: BIGINT_PROTOTYPE_ID };
+export const FAMILY_PROTOTYPE_OF_PRIMITIVE = { bigint: BIGINT_PROTOTYPE_ID } as const;
+
+/** (#7732) The name of the prototype a primitive of `kind` reads through ("Number.prototype", "BigInt.prototype"). */
+export const primitivePrototypeName = (kind: string): string =>
+  kind === "bigint"
+    ? "BigInt.prototype"
+    : `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype`;
+
+/**
+ * (#7732) The catalog id of the method `name` of a primitive kind's family prototype the realm holds with the family
+ * (BigInt.prototype's `toString` / `valueOf`), if it is one.
+ */
+export const primitivePrototypeMethod = (kind: string, name: string): string | undefined =>
+  kind === "bigint" && (BIGINT_PROTOTYPE_METHODS as readonly string[]).includes(name)
+    ? realmMethodId("BigInt.prototype", name)
+    : undefined;
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
 export const WRAPPER_OF_PRIMITIVE = {
@@ -347,6 +363,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
+  bigint: "BigInt",
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,

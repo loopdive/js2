@@ -18,12 +18,13 @@ import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
   functionPrototypeHolds,
+  primitivePrototypeMethod,
+  primitivePrototypeName,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
   provesConstructorOwnMiss,
-  WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
@@ -47,7 +48,8 @@ import { heldPrototype, objectRead, primitiveBase, primitiveRead, type Abort } f
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 
 /** The legalization builders a member access is written with. */
-export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall"> {
+export interface MemberAccessBuilders
+  extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall" | "framed"> {
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -308,8 +310,10 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
           : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
-      return reachable.has(name) && heldPrototype(b, kind) === undefined
-        ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
+      return reachable.has(name) &&
+        heldPrototype(b, kind) === undefined &&
+        primitivePrototypeMethod(kind, name) === undefined
+        ? `${primitivePrototypeName(kind)}'s properties`
         : undefined;
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
@@ -609,14 +613,11 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         if (arm === "object" || arm === "function")
           return b.abort(instr, `${operation} of ${receiver} by ${article(kind)}: its message names the key`, s);
         const [narrowed, key] = keyAs(kind);
-        const [text, open, named, close, message] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+        const [text, message] = [b.fresh(), b.fresh()];
         return [
           narrowed,
           ...b.stringOf(instr, key, text),
-          b.text(`Cannot ${verb} properties of ${receiver} (${naming} '`, open),
-          b.concat(open, text, named),
-          b.text("')", close),
-          b.concat(named, close, message),
+          ...b.framed(`Cannot ${verb} properties of ${receiver} (${naming} '`, text, "')", message),
           ...typeErrorOf(b, message),
           unread(s),
         ];

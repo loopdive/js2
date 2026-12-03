@@ -134,6 +134,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%console.debug%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
+      // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
       "%BigInt%",
       "%BigInt.prototype.toString%",
       "%BigInt.prototype.valueOf%",

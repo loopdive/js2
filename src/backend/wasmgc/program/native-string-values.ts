@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { BIGINT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
-import type { AllocSiteId, IrInstr, IrStringLengthProvider } from "../../../ir/core/nodes.js";
+import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import type { IrFuncRef, IrGlobalRef } from "../../../ir/core/value-references.js";

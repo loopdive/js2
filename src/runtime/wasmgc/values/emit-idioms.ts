@@ -41,28 +41,29 @@ import type { Instr } from "../../../wasm/model/instructions.js";
  */
 export function counterLoopInstrs(opts: { i: number; bound: Instr[]; body: Instr[]; step?: number }): Instr[] {
   const { i, bound, body, step = 1 } = opts;
+  return whileLoopInstrs([
+    { op: "local.get", index: i },
+    ...bound,
+    { op: "i32.ge_s" },
+    { op: "br_if", depth: 1 },
+    ...body,
+    { op: "local.get", index: i },
+    { op: "i32.const", value: step },
+    { op: "i32.add" },
+    { op: "local.set", index: i },
+  ]);
+}
+
+/**
+ * `block { loop { body; br 0 } }`: inside `body`, `br_if 1` / `br 1` exit and
+ * `br 0` continues. The trailing `br 0` repeats the loop.
+ */
+export function whileLoopInstrs(body: Instr[]): Instr[] {
   return [
     {
       op: "block",
       blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: i },
-            ...bound,
-            { op: "i32.ge_s" },
-            { op: "br_if", depth: 1 },
-            ...body,
-            { op: "local.get", index: i },
-            { op: "i32.const", value: step },
-            { op: "i32.add" },
-            { op: "local.set", index: i },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
+      body: [{ op: "loop", blockType: { kind: "empty" }, body: [...body, { op: "br", depth: 0 }] }],
     },
   ];
 }

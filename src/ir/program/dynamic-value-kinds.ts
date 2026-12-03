@@ -18,6 +18,7 @@ import { functionValueOperand } from "./function-value-projection.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
 import { FUNCTION_PROTOTYPE_METHODS, REALM_OBJECT_ROWS, type RealmFamily } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
 /**
  * `typeof`'s answer for each kind. A `typeof` comparison with a literal no kind answers (a typo) is constant false;
@@ -46,15 +47,18 @@ export const KINDS_OF_TYPEOF: ReadonlyMap<string, readonly CarrierKind[]> = new 
 
 /**
  * How the carrier tests for each kind: a runtime predicate ((F1) a function value's is a source closure's wrapper
- * root), the null test, or (an ordinary object, (#7354 G1) an error included) none of the other kinds' tests.
+ * root), (#7732) a realm contract (a BigInt is a realm carrier: the realm's own carrier test), the null test, or (an
+ * ordinary object, (#7354 G1) an error included) none of the other kinds' tests.
  */
-export const KIND_TEST: Readonly<Record<CarrierKind, IntrinsicId | "ref.is_null" | "complement">> = {
+export const KIND_TEST: Readonly<
+  Record<CarrierKind, IntrinsicId | "ref.is_null" | "complement" | { readonly realm: OrdinaryObjectRuntimeFeature }>
+> = {
   number: "js.value.is_number",
   boolean: "js.value.is_boolean",
   string: "js.value.is_string",
   undefined: "js.extern.is_undefined",
   null: "ref.is_null",
-  bigint: "js.value.is_bigint",
+  bigint: { realm: "js.object.is-bigint" },
   function: "js.value.is_function",
   object: "complement",
 };
@@ -197,6 +201,8 @@ export interface ProgramObjects {
    * realm runs hold it and make none.
    */
   readonly mayHoldStringObjects: boolean;
+  /** (#7732) The program reads `BigInt.prototype`, the one way to obtain (and change) a BigInt's prototype. */
+  readonly bigintPrototype: boolean;
   readonly staticValues: ReadonlySet<string>;
   /**
    * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
@@ -274,6 +280,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
   mayHoldStringObjects: false,
+  bigintPrototype: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),

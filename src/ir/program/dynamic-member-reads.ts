@@ -12,6 +12,8 @@ import {
   OBJECT_FAMILY_ROOT_KEYS,
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
+  primitivePrototypeMethod,
+  realmStringKeys,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
@@ -23,13 +25,12 @@ export type Abort = (reason: string, result: IrValueId) => IrInstr[];
 
 /**
  * (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it, or (#7732) the
- * prototype that comes with the kind's family.
+ * family prototype of a BigInt, where the program reads `BigInt.prototype`.
  */
 export function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  return wrapper !== undefined && b.objects.wrappers.has(wrapper)
-    ? `%${wrapper}.prototype%`
-    : FAMILY_PROTOTYPE_OF_PRIMITIVE[kind];
+  if (wrapper !== undefined) return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
+  return kind === "bigint" && b.objects.bigintPrototype ? FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint : undefined;
 }
 
 /**
@@ -48,6 +49,8 @@ interface PropertyGet {
   readonly name: string | undefined;
   /** The object the lookup starts on, where it is not `recv` itself (a primitive's realm object). */
   readonly base?: IrValueId;
+  /** (#7732) The held prototype `base` is, which may own a key the realm lacks itself (an abort names it). */
+  readonly prototype?: string;
 }
 
 /**
@@ -58,32 +61,36 @@ interface PropertyGet {
  * constant key that names one).
  */
 export function objectRead(b: MemberAccessBuilders, access: PropertyGet, r: IrValueId, abort: Abort): IrInstr[] {
-  const { recv, key, kind, name, base = recv } = access;
+  const { recv, key, kind, name, base = recv, prototype } = access;
   const get = (s: IrValueId) => [realmCall("js.object.get", [base, key, recv], s)];
   if (name === undefined || !BUILTIN_REACHABLE_KEYS.object.has(name) || (b.root && OBJECT_FAMILY_ROOT_KEYS.has(name)))
     return get(r);
   const found = b.fresh();
+  const owner =
+    prototype !== undefined && realmStringKeys(prototype).has(name) ? prototype.slice(1, -1) : "Object.prototype";
   const absent = (s: IrValueId) =>
-    abort(`member read '${name}' of ${article(kind)} without it: Object.prototype's own, which the realm lacks`, s);
+    abort(`member read '${name}' of ${article(kind)} without it: ${owner}'s own, which the realm lacks`, s);
   return [realmCall("js.object.has", [base, key], found), b.branch(found, get, absent, r, b.carrier)];
 }
 
 /**
  * (#7561) The read of the access's key off a primitive of `kind`: [[Get]] on the realm object it reads through
- * (`primitiveBase`), with the primitive as receiver; where the program holds none, Object.prototype's method the key
- * names (no program can change a pristine prototype, M1), else absent.
+ * (`primitiveBase`), with the primitive as receiver; where the program holds no prototype of its own kind, (#7732) the
+ * family prototype's method the realm holds, else Object.prototype's method the key names (no program can change a
+ * pristine prototype, M1), else absent.
  */
 export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: PropertyGet, r: IrValueId): IrInstr[] {
   const { kind, name } = access;
+  const own = name === undefined ? undefined : primitivePrototypeMethod(kind, name);
   const prototype = primitiveBase(b, kind);
-  const method = name === undefined ? undefined : nativeObjectPrototypeMethod(name);
-  if (prototype === undefined)
-    return method === undefined
-      ? [b.intrinsic(instr, "js.value.undefined", [], r)]
-      : b.realmIntrinsic(objectPrototypeMethodId(method), r);
+  if (prototype === undefined || (own !== undefined && heldPrototype(b, kind) === undefined)) {
+    const method = name === undefined ? undefined : nativeObjectPrototypeMethod(name);
+    const pristine = own ?? (method === undefined ? undefined : objectPrototypeMethodId(method));
+    return pristine === undefined ? [b.intrinsic(instr, "js.value.undefined", [], r)] : b.realmIntrinsic(pristine, r);
+  }
   const base = b.fresh();
   return [
     ...b.realmIntrinsic(prototype, base),
-    ...objectRead(b, { ...access, base }, r, (why, s) => b.abort(instr, why, s)),
+    ...objectRead(b, { ...access, base, prototype }, r, (why, s) => b.abort(instr, why, s)),
   ];
 }

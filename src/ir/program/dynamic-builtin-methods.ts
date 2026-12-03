@@ -143,32 +143,36 @@ function errorToString(b: ChainBuilders, instr: IrInstr, receiver: IrValueId, pr
     );
 }
 
-/** §20.1.3.6 Object.prototype.toString's answer: the tag of `receiver`. */
+/** §20.1.3.6 Object.prototype.toString's answer: the tag of `receiver` (of `kinds`). */
 export const tagAnswer =
-  (b: ChainBuilders, program: LegalizationProgram, instr: IrInstr, receiver: IrValueId): Arm =>
+  (
+    b: ChainBuilders,
+    program: LegalizationProgram,
+    instr: IrInstr,
+    receiver: IrValueId,
+    kinds: readonly CarrierKind[] = b.kinds.kindsOf(receiver),
+  ): Arm =>
   (r) => {
     const tag = b.fresh();
-    return [...objectTagOf(b, program, instr, receiver, tag), carried(tag, r)];
+    return [...objectTagOf(b, program, instr, receiver, tag, kinds), carried(tag, r)];
   };
 
 /**
  * (#7574) Object.prototype's `toString` (§20.1.3.6, the tag of `receiver`) and `valueOf` (§20.1.3.7: ToObject of
  * `receiver`, the Object constructor's own (`toObjectOf`): its TypeError for `undefined` and `null`, which only a
  * `detached` call's `this` can be ({@link receiverKinds}), a primitive's wrapper where the realm holds its prototype,
- * else the run-time abort) called on `receiver` through `method`.
+ * else the run-time abort) called on `receiver` (of `kinds`) through `method`.
  */
 function objectPrototypeMethodTest(
   b: BuiltinMethodBuilders,
-  instr: IrInstr,
+  call: ConversionCall,
   program: LegalizationProgram,
   name: "valueOf" | "toString",
-  method: IrValueId,
-  receiver: IrValueId,
-  detached: boolean,
 ): BuiltinMethodTest {
+  const { instr, method, receiver } = call;
   const answer: Arm =
     name === "toString"
-      ? tagAnswer(b, program, instr, receiver)
+      ? tagAnswer(b, program, instr, receiver, thisOf(call, b.kinds.kindsOf(receiver)))
       : (r) =>
           b.kindChain(
             instr,
@@ -181,7 +185,7 @@ function objectPrototypeMethodTest(
                 ? object.instrs
                 : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
             },
-            receiverKinds(b, receiver, detached),
+            thisKinds(b, call),
             CARRIER,
           );
   return identityTest(b, instr, objectPrototypeMethodId(name), method, answer);
@@ -197,7 +201,19 @@ export interface ConversionCall {
   readonly receiver: IrValueId;
   readonly radix?: RadixArgument;
   readonly detached?: boolean;
+  /**
+   * (#7732) Kinds `this` provably does not hold beyond its value's: OrdinaryToPrimitive's receiver is the object it
+   * converts, never a BigInt. Excluding every primitive kind there would narrow every program's chains, and their bytes;
+   * excluding the BigInt alone leaves the programs that hold none as they were.
+   */
+  readonly notThis?: readonly CarrierKind[];
 }
+/** `kinds` without the kinds `call`'s `this` provably does not hold. */
+const thisOf = (call: ConversionCall, kinds: readonly CarrierKind[]): readonly CarrierKind[] =>
+  call.notThis === undefined ? kinds : kinds.filter((kind) => !call.notThis!.includes(kind));
+/** The kinds `this` of `call` may hold ({@link receiverKinds}). */
+const thisKinds = (b: ChainBuilders, call: ConversionCall): readonly CarrierKind[] =>
+  thisOf(call, receiverKinds(b, call.receiver, call.detached === true));
 /** A conversion method the realm holds: the catalog ids of its function objects, and its test at a call. */
 export interface ConversionMethod {
   readonly ids: readonly string[];
@@ -243,13 +259,13 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
       ? [
           {
             ids: [bigintMethodId(name)],
-            test: (b: BuiltinMethodBuilders, { instr, method, receiver, radix, detached }: ConversionCall) =>
+            test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
               identityTest(
                 b,
-                instr,
+                call.instr,
                 bigintMethodId(name),
-                method,
-                bigintMethodAnswer(b, instr, name, receiver, receiverKinds(b, receiver, detached === true), radix),
+                call.method,
+                bigintMethodAnswer(b, call.instr, name, call.receiver, thisKinds(b, call), call.radix),
               ),
           },
         ]
@@ -258,8 +274,7 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
       ? [
           {
             ids: [objectPrototypeMethodId(name)],
-            test: (b: BuiltinMethodBuilders, { instr, method, receiver, detached }: ConversionCall) =>
-              objectPrototypeMethodTest(b, instr, program, name, method, receiver, detached === true),
+            test: (b: BuiltinMethodBuilders, call: ConversionCall) => objectPrototypeMethodTest(b, call, program, name),
           },
         ]
       : []),

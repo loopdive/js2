@@ -151,7 +151,6 @@ export const DYNAMIC_VALUE_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.value.undefined",
   "native.js.value.unsupported",
   "native.js.value.unsupported_at",
-  "native.js.value.is_bigint",
 ] as const);
 
 export type DynamicValueRuntimeProviderId = (typeof DYNAMIC_VALUE_RUNTIME_PROVIDER_IDS)[number];
@@ -488,6 +487,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.bigint-from-string",
   "js.object.bigint-from-number",
   "js.object.bigint-to-string",
+  "js.object.is-bigint",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -563,6 +563,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.bigint-from-string",
   "native.js.object.bigint-from-number",
   "native.js.object.bigint-to-string",
+  "native.js.object.is-bigint",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 
