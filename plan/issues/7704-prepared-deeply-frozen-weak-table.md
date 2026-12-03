@@ -107,8 +107,14 @@ or a settled verdict:
 The scan sees literals only; a producer that freezes a parent over a child it got from elsewhere is not found by it.
 The instrumented N=60 run (below) is the evidence for that class on the measured path.
 
-**Trusted, stated** (validation off): for a frozen data-shaped root, a nested function, accessor or cycle is no longer
-refused and `preparedIrDataMismatch(x, x)` no longer walks. A Proxy over a frozen record, and a frozen array with holes
+**Trusted, stated** (validation off): a frozen record or array with a data prototype is taken as the root of a deeply
+frozen tree on its shape alone; its members are not looked at. The risk: a producer that freezes only the top of what
+it hands over (a frozen record holding an unfrozen array) breaks that promise unseen. `freezePreparedIrValue` then
+shares the record by reference instead of copying it, a settled verdict over it is kept, and a later write to the
+unfrozen member is not seen by any check: the compiler acts on a stale verdict and miscompiles silently, without an
+error. Nothing at run time guards against it; the evidence that no producer on the measured path does this is the
+instrumented run below, and validation on (tests, CI) re-proves every root. Likewise, for a frozen data-shaped root, a
+nested function, accessor or cycle is no longer refused and `preparedIrDataMismatch(x, x)` no longer walks. A Proxy over a frozen record, and a frozen array with holes
 or extra named properties, also pass by reference; no in-tree producer makes either. A collection forged with
 `Reflect.construct(m.constructor, [entries], Object)` is out of scope (#7380: no blocking on forged in-memory
 objects). That is the trust #7380 grants the compiler's own data; validation on re-proves it. Evidence that no
@@ -138,7 +144,11 @@ restored in `afterEach`): a produced copy is returned by identity; a `preparedIr
 trusted and is copied; a frozen array under an unfrozen root is shared while an unfrozen one is copied deeply;
 `freezePreparedIrRuntimeValue` freezes the children of a frozen top object and settles its map; a refusal part-way
 (a `Date` deep inside) leaves every collection on the path unsettled; an array-subclass member keeps its map
-unsettled and not immutable, with the switch off and on; with validation on nothing is trusted and the copy is equal.
+unsettled and not immutable, with the switch off and on; the copy path refuses an array subclass, and copies an array
+whose own `constructor` would redirect `map`'s species into a plain array with its holes kept; a `FrozenMap` subclass
+member (plain, and one whose iterator hides a mutable member) is refused by `freezePreparedIrRuntimeValue`, which
+neither walks nor settles it, and the map above it stays unsettled and not immutable with the switch off and on; with
+validation on nothing is trusted and the copy is equal.
 
 **Code-quality acceptance**: no new module, no new collection, no per-object state beyond one bit per frozen
 collection; one record/array prototype rule and one collection brand rule (the native `Map`/`Set` input tests are a
@@ -146,9 +156,9 @@ different question and stay).
 
 ## Result (2026-12-03, final head)
 
-Changed (against `origin/main`): `src/ir/program/data.ts` +83/−52, `src/shared/contracts/settled-verdict.ts` +24/−11,
+Changed (against `origin/main`): `src/ir/program/data.ts` +105/−57, `src/shared/contracts/settled-verdict.ts` +24/−11,
 `src/ir/prepared-component-dependencies.ts` +5/−5, `src/ir/program/abi.ts` +2/−2, `src/compiler/prepared-provider-census.ts`
-+2/−1, `src/shared/contracts/prepared-validation.ts` +2/−0, new test +103.
++2/−1, `src/shared/contracts/prepared-validation.ts` +2/−0, new test +144 (round 3).
 
 Base = this branch's changed `src/` files replaced by `origin/main`'s, everything else equal (file-copy A/B). Acorn
 probe `.tmp/acorn-ir.mts`, validation off, shared box:
@@ -179,6 +189,15 @@ probe `.tmp/acorn-ir.mts`, validation off, shared box:
 - **Round 2 (2026-12-03)**: NOT MET for R2-2 (a collection settled over an array with a foreign prototype), R2-1 (the
   setter reachable via `.constructor`), R2-3 (the prototype rule still inline three times; acceptance overstated) and
   R2-4 (tests); all fixed, with R2-5 (stop at settled collections; remaining walk cost stated) and the R2-6 nits.
+- **Round 3 (2026-12-03)**: F1 (bug: `freezePreparedIrRuntimeValue` tested the brand two ways, so a `FrozenMap`
+  subclass reached via `.constructor` was walked through its own iterator and the map above it settled) fixed: the
+  walk computes `genuineFrozenCollection` once per item, a branded non-genuine collection takes the record path and is
+  refused, and only the genuine collections walked are settled (stricter than base, which walked it but settled
+  nothing). F2 (bug: `copyChildren` copied an array subclass through `map`'s species, then settled the map above it)
+  fixed: an array with a foreign prototype is refused by the same `hasDataPrototype` rule as a record, and the copy is
+  built with `forEach` into a plain array, so neither a subclass nor an own `constructor` reaches it (holes are kept as
+  `map` kept them). F3 (a shallowly frozen record is trusted) accepted: the trust model is unchanged and the risk is
+  stated under "Trusted, stated". F4 (comment wrap) and F5 (the brand test evaluated twice on the stop test) fixed.
 
 ## Acceptance
 

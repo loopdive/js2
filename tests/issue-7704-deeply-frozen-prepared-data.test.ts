@@ -89,6 +89,47 @@ describe("#7704 an array with a foreign prototype is never vouched for", () => {
     expect(isDeeplyFrozenPreparedIrValue(members)).toBe(false);
     expect(isImmutablePreparedIrValue(members)).toBe(false);
   });
+
+  it.each([false, true])("refuses an array subclass on the copy path, self-checks %s", (validation) => {
+    setPreparedValidation(validation);
+    expect(() => freezePreparedIrValue(new Map([["rows", Rows.from([1])]]))).toThrow("unsupported mutable Rows");
+  });
+
+  it("copies an array with an own constructor as a plain array, holes kept", () => {
+    setPreparedValidation(false);
+    const rows = Object.defineProperty([1], "constructor", { value: Rows });
+    rows[2] = 3;
+    const copy = freezePreparedIrValue(new Map([["rows", rows]])) as ReadonlyMap<string, unknown[]>;
+    expect(Object.getPrototypeOf(copy.get("rows"))).toBe(Array.prototype);
+    expect(1 in copy.get("rows")!).toBe(false);
+  });
+});
+
+describe("#7704 a frozen collection subclass is never walked or settled", () => {
+  const FrozenMap = preparedIrReadonlyMap([]).constructor as new (
+    entries: Iterable<readonly [unknown, unknown]>,
+  ) => object;
+  const hidden = { mutable: 1 };
+  class Plain extends FrozenMap {}
+  class Liar extends FrozenMap {
+    *[Symbol.iterator]() {}
+    get() {
+      return hidden;
+    }
+  }
+  it.each([
+    ["plain", Plain],
+    ["liar-iterator", Liar],
+  ])("%s subclass member", (_name, Subclass) => {
+    setPreparedValidation(false);
+    const outer = preparedIrReadonlyMap([["inner", new Subclass([["k", hidden]])]]);
+    expect(() => freezePreparedIrRuntimeValue(outer)).toThrow("mutable or executable context state");
+    expect(Object.isFrozen(hidden)).toBe(false);
+    expect(isDeeplyFrozenPreparedIrValue(outer)).toBe(false);
+    expect(isImmutablePreparedIrValue(outer)).toBe(false);
+    setPreparedValidation(true);
+    expect(isImmutablePreparedIrValue(outer)).toBe(false);
+  });
 });
 
 describe("#7704 deeply frozen prepared data, self-checks on", () => {
