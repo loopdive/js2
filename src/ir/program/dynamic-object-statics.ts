@@ -14,7 +14,7 @@ import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId 
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 
@@ -163,8 +163,11 @@ function objectStatic(
   };
   const nullish = (kind: CarrierKind) => MEMBER_ACCESS_ARM[kind] === "type-error";
   /** (#7561) `then`, but the run-time abort for a key the realm lacks on `object` (`unlessUnheldOwnKey`). */
-  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) =>
-    unlessUnheldOwnKey(b, instr, b.program, object, key && constantArgumentOf(b.definitions, key), then);
+  const unlessUnheld = (object: IrValueId, key: IrValueId | undefined, then: Arm) => {
+    const known = key && constantArgumentOf(b.definitions, key);
+    const supported = unlessStringObject(b, instr, b.program, object, known, then);
+    return unlessUnheldOwnKey(b, instr, b.program, object, known, supported);
+  };
   const ownPropertiesOfString = `Object.${name} of a string: needs the String object's own properties`;
   /**
    * ObjectDefineProperties(object, properties) after ToObject(properties), answering `object`. A number or a Boolean
@@ -208,7 +211,9 @@ function objectStatic(
         first,
         (r) =>
           withKey(second, (key) =>
-            unlessUnheld(first, second, (s) => [realmCall("js.object.own-descriptor", [first, key], s)])(r),
+            unlessUnheldOwnKey(b, instr, b.program, first, constantArgumentOf(b.definitions, second), (s) => [
+              realmCall("js.object.own-descriptor", [first, key], s),
+            ])(r),
           ),
         (kind, r) =>
           nullish(kind)

@@ -42,7 +42,10 @@ import {
   buildBuiltinFunctionWriteOwnStrict,
   buildBuiltinFunctionOwnKeys,
 } from "../../../runtime/wasmgc/values/builtin-function-property-bodies.js";
-import { buildStringExoticIndexDefinition } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
+import {
+  buildStringExoticIndexDefinition,
+  buildStringVirtualOwnDescriptorDefinition,
+} from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import { buildStringKeyOrderDefinition } from "../../../runtime/wasmgc/values/string-own-keys-body.js";
 import {
   buildBuiltinFunctionLookup,
@@ -78,6 +81,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
   NATIVE_ERROR_CONSTRUCTORS,
+  NATIVE_WRAPPER_CONSTRUCTORS,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -97,8 +101,8 @@ export interface NativeBuiltinFunctionDependencies {
   /** (#7354 O2) The program's dispatchers a source getter / setter is called through (`nativeInvocationAccessorCalls`). */
   readonly accessorCalls?: { readonly get: FunctionReservation; readonly set: FunctionReservation };
   /**
-   * (#7561) Where the realm holds a wrapper prototype: #3518's wrappers, subtypes of the ordinary object whose own
-   * properties the plain storage holds (a String object's `length`; its indices are the IR's interim abort).
+   * (#7561) Where the realm holds a wrapper prototype: #3518's wrappers, subtypes of the ordinary object.
+   * A String object's length is stored. The lookup also reads its virtual indices.
    */
   readonly wrappers?: NativeRealmWrappers;
   readonly date?: TypeReservation;
@@ -152,6 +156,7 @@ export interface NativeBuiltinFunctionReservations {
   readonly requests: NativeBuiltinFunctionRequests;
   readonly entries: readonly Entry[];
   readonly functions: Readonly<Record<FunctionRole, FunctionReservation>>;
+  readonly stringVirtualOwn?: FunctionReservation;
   readonly globals: {
     readonly realm: GlobalReservation;
     readonly objectPrototype: GlobalReservation;
@@ -273,12 +278,13 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
-function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[] {
+function resourceKeys(requests: NativeBuiltinFunctionRequests, holdsString: boolean): readonly string[] {
   const key = requests.requirements.key;
   return [
     key + ":realm-type",
     ...["realm", "object-prototype", "state", "realm-ready"].map((role) => key + ":global:" + role),
     ...functionRoles.map((role) => key + ":function:" + role),
+    ...(holdsString ? [key + ":function:stringVirtualOwn"] : []),
     ...requests.requirements.intrinsics.flatMap((row) =>
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
@@ -293,7 +299,8 @@ export function reserveNativeBuiltinFunctionResources(
   if (d.date) tx.assertTypeReservation(d.date);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
-  const keys = Object.freeze(resourceKeys(d.requests));
+  const holdsString = d.wrappers?.selectors.includes(NATIVE_WRAPPER_CONSTRUCTORS.indexOf("String")) === true;
+  const keys = Object.freeze(resourceKeys(d.requests, holdsString));
   tx.assertReservationKeysAvailable(keys);
   const key = d.requests.requirements.key,
     realmType = tx.reserveType(key + ":realm-type", createBuiltinFunctionRealmType(key + ":realm"));
@@ -379,6 +386,18 @@ export function reserveNativeBuiltinFunctionResources(
       ]),
     ),
   ) as Readonly<Record<FunctionRole, FunctionReservation>>;
+  const stringVirtualOwn = holdsString
+    ? tx.reserveFunction(key + ":function:stringVirtualOwn", key + ":stringVirtualOwn", {
+        params: [
+          {
+            kind: "ref",
+            typeIdx: d.descriptorDependencies.storageDependencies.lookupDependencies.layouts.object.typeIndex,
+          },
+          ext,
+        ],
+        results: [{ kind: "ref_null", typeIdx: entryRef.typeIdx }],
+      })
+    : undefined;
   const globals = Object.freeze({ realm, objectPrototype, state, realmReady });
   const objects = Object.freeze(
     (d.requests.requirements.objects ?? []).map(({ id }) =>
@@ -389,6 +408,7 @@ export function reserveNativeBuiltinFunctionResources(
     requests: d.requests,
     entries: Object.freeze(entries),
     functions,
+    ...(stringVirtualOwn && { stringVirtualOwn }),
     globals,
     objects,
     ...(d.errorCreate ? { errorCreate: d.errorCreate } : {}),
@@ -403,6 +423,7 @@ export function reserveNativeBuiltinFunctionResources(
     keys,
     functions: Object.freeze([
       ...Object.values(functions),
+      ...(stringVirtualOwn ? [stringVirtualOwn] : []),
       ...entries.flatMap((row) => [row.algorithm, row.lifted, row.getter]),
       ...(d.errorCreate ? [d.errorCreate] : []),
     ]),
@@ -568,6 +589,7 @@ function operands(
     writeOwn: pack.functions.writeOwn.handle,
     getPrototypeOf: pack.functions.getPrototypeOf.handle,
     lookup: pack.functions.lookup.handle,
+    ...(pack.stringVirtualOwn && { stringVirtualOwn: pack.stringVirtualOwn.handle }),
     isExtensible: pack.functions.isExtensible.handle,
     sameValue: dd.sameValue.sameValue.handle,
     ...(wrappers && {
@@ -666,15 +688,25 @@ export function fillNativeBuiltinFunctionResources(
   fill("preventExtensions", buildBuiltinFunctionExtensibility(d, true));
   fill("writeOwn", buildBuiltinFunctionWriteOwn(d));
   fill("writeOwnStrict", buildBuiltinFunctionWriteOwnStrict(d));
-  fill(
-    "arrayIndex",
-    buildStringExoticIndexDefinition({
-      anyStrTypeIdx: lookup.strings.layout.anyStrTypeIdx,
-      nativeStrTypeIdx: lookup.strings.layout.nativeStrTypeIdx,
-      nativeStrDataTypeIdx: lookup.strings.layout.nativeStrDataTypeIdx,
-      flattenIdx: lookup.flatten.flatten.handle,
-    }),
-  );
+  const stringLayout = {
+    anyStrTypeIdx: lookup.strings.layout.anyStrTypeIdx,
+    nativeStrTypeIdx: lookup.strings.layout.nativeStrTypeIdx,
+    nativeStrDataTypeIdx: lookup.strings.layout.nativeStrDataTypeIdx,
+    flattenIdx: lookup.flatten.flatten.handle,
+  };
+  fill("arrayIndex", buildStringExoticIndexDefinition(stringLayout));
+  if (pack.stringVirtualOwn) {
+    tx.fillFunction(
+      pack.stringVirtualOwn,
+      buildStringVirtualOwnDescriptorDefinition({
+        ...stringLayout,
+        objectTypeIdx: d.objectTypeIdx,
+        stringObjectTypeIdx: tx.physicalIndex(owner.dependencies.wrappers!.layouts.types.String),
+        propEntryTypeIdx: d.entryTypeIdx,
+        indexIdx: pack.functions.arrayIndex.handle,
+      }),
+    );
+  }
   fill(
     "keyBefore",
     buildStringKeyOrderDefinition({

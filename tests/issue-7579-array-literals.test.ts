@@ -176,6 +176,15 @@ describe("#7579 — array literals and computed keys agree with node", () => {
   it.each(BOTH)("%s (at module level)", async (_label, body) => agrees(body), SLOW);
   it.each(BOTH)("%s (inside a function)", async (_label, body) => agrees(inFunction(body)), SLOW);
   it.each(MODULE)("%s", async (_label, body) => agrees(body), SLOW);
+  it.each([
+    ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
+    ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
+    ["a computed key past a String object's length", 'var s = new String("ab"), i = 2; var out = String(s[i]);'],
+    [
+      "a computed key where a String object may be",
+      'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
+    ],
+  ])("%s", async (_label, body) => agrees(body), SLOW);
 });
 
 describe("#7579 — what this slice leaves out aborts or refuses", () => {
@@ -192,18 +201,10 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ["a computed read of an absent name", 'var o = { a: 1 }, k = "b"; var out = String(o[k]);'],
     ["a computed write of a new name", 'var o = {}, k = "x"; o[k] = 1; var out = String(o.x);'],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
-    // A string's and a String object's index properties are not built (`stringOwnKey`, #7350 B3c).
-    ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
-    ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
-    ["a computed key past a String object's length", 'var s = new String("ab"), i = 2; var out = String(s[i]);'],
     // V8's message renders an object key its own way (`#<Object>`, a function's source, or nothing).
     [
       "a nullish receiver with an object key",
       'var n = null, k = {}, out = "no"; try { n[k]; } catch (e) { out = e.message; }',
-    ],
-    [
-      "a computed key where a String object may be",
-      'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
     ],
     ["arguments", "var f = function () { return arguments[0]; }; var out = String(f(3));"],
     [
