@@ -29,6 +29,8 @@ import {
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
+  CONSOLE_ID,
+  MATH_ID,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -106,7 +108,27 @@ interface RealmFamilyNames {
   readonly object: "Object";
   readonly function: "Function";
 }
-export type RealmFamily = keyof RealmFamilyNames | "math";
+/**
+ * (#7709) A realm plain object: its global name and catalog id, the family a program holds it with
+ * (`programObjects`), its own @@toStringTag, and `spelled`, a member the source must name for the program to hold it
+ * (Math's one modelled method).
+ */
+export interface RealmObject {
+  readonly name: string;
+  readonly id: string;
+  readonly family: "math" | "console";
+  readonly tag: string;
+  readonly spelled?: string;
+}
+/** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
+export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
+  { name: "Math", id: MATH_ID, family: "math", tag: "Math", spelled: "pow" },
+  { name: "console", id: CONSOLE_ID, family: "console", tag: "console" },
+];
+const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
+/** The realm's plain object the global `name` names, if it names one. */
+export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).

@@ -38,6 +38,7 @@ import {
   irStringConstDemand,
   irStringEqDemand,
   irStringLenDemand,
+  irStdoutAppendDemand,
 } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
@@ -275,12 +276,15 @@ function nativeGlobalMatches(emission: EmittedPreparedIrProgram, slots: readonly
   const type = completedValType(slots, declaration.valueType);
   return global.mutable === declaration.mutable && preparedIrDataMismatch(type, global.type) === undefined;
 }
+/** (#7709) The stdout sink (`console.log`'s line), which the native string output setup implements. */
+const STDOUT_APPEND_FEATURE: RuntimeFeature = "async.native.console-append";
 /** (#7354 Str) The string feature families a Prepared presentation selects (`preparedPresentationPolicy`). */
 const STRING_FEATURES: ReadonlySet<string> = new Set([
   ...STRING_CONST_RUNTIME_FEATURES,
   ...STRING_EQ_RUNTIME_FEATURES,
   ...STRING_LEN_RUNTIME_FEATURES,
   ...STRING_CONCAT_RUNTIME_FEATURES,
+  STDOUT_APPEND_FEATURE,
 ]);
 /**
  * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
@@ -297,6 +301,7 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
     [irStringLenDemand(functions), STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
+    [irStdoutAppendDemand(functions), STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
 }
@@ -304,6 +309,7 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
 const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
   "js.string.concat": ["output", "concat"],
+  [STDOUT_APPEND_FEATURE]: ["output", "stdout-append"],
 };
 
 function ownDataValue(value: object, key: PropertyKey): unknown {

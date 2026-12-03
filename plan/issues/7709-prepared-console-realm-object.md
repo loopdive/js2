@@ -98,3 +98,46 @@ grant here.
 - `check:prepared-bytes` changes only where a program uses `console` or
   `Math`'s held-object path is renamed (no byte change expected for Math);
   ordinary/gc bytes unchanged (`byte-diff-corpus.mts --corpus sample`).
+
+## Result (2026-12-03)
+
+Implemented on the plan's route. Deviations from the plan, and why:
+
+- **Five rungs, one algorithm** (plan: one rung over the five ids). A rung
+  matches a method-call site by its single `name`, so each method has its own
+  identity rung; all five run `consoleWrite`.
+- **No call through a value.** Console methods are not value builtins
+  (`VALUE_BUILTIN_NAMES`): the built-in caller hands its rungs a fixed
+  three-argument window and no argument count, so `var f = console.log;
+  f("x")` would print `x undefined undefined`. Such a call is refused
+  (`js.closure.call`). Follow-up: give the caller's rungs the argument vector.
+- **The held-object table** lives in `program/builtin-prototype-keys.ts`
+  (`REALM_OBJECT_ROWS`: name, id, family, @@toStringTag, and the member a
+  source must spell, Math's `pow`). It also drives `programObjects`,
+  `HELD_FAMILIES`, `admittedKinds` and the object tag, which removes the four
+  Math-only checks. `Object.prototype.toString.call(console)` is
+  `[object console]`, as in node.
+- **Step 5 lives in the presentation census**, not the backend: the native
+  string output setup already selected the stdout sink, but
+  `compiler/prepared-provider-census.ts` did not join the sink provider
+  (`async.native.console-append`). It is now one of the string output
+  features, demanded by a call of the sink (`irStdoutAppendDemand`, which shares
+  `callsIntrinsic` with `irStringCompareDemand`).
+- The catalog's Math and console rows share `plainObjectRows`.
+
+Known gaps: node's console methods are enumerable and its console has more
+members (`createTask`) and a non-root prototype; the realm's has neither.
+Array arguments still end at the existing array ToPrimitive abort.
+
+## Test Results
+
+- `tests/issue-7709-prepared-console.test.ts` (new, 4 tests) pass.
+- `tests/issue-3518-native-realm-requirements.test.ts`,
+  `tests/issue-7666-math-prepared.test.ts`,
+  `tests/issue-7354-r-provider-census.test.ts`,
+  `tests/issue-7354-str2c-formatter-census.test.ts` pass.
+- `tests/issue-3518-native-string-output-consumer.test.ts` "replays real
+  output in a fresh frontend-free child" fails on base `1d50c7fd` too
+  (unchanged by this change).
+- `check:prepared-bytes`: identical to base. `byte-diff-corpus --corpus
+  sample`: IDENTICAL (2226 binaries).

@@ -5,6 +5,8 @@
  * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray` and selected String.prototype methods. Their
  * steps (ToPropertyKey, ToString) can call the program's code, which only the program can run (`stringOf`).
  */
+import { IR_ASYNC_CONSOLE_LOG_STRING_FN } from "../core/async-callables.js";
+import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
@@ -56,6 +58,39 @@ export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
       power,
     ),
     b.intrinsic(instr, "js.number.box", [power], result),
+  ];
+}
+
+/**
+ * (#7709) The realm console's output methods (#6671): each argument's ToString, left to right, joined by spaces, as one
+ * line on the program's stdout. They answer `undefined`.
+ */
+export function consoleWrite(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const body: IrInstr[] = [];
+  const texts = args.map((value) => {
+    const text = b.fresh();
+    body.push(...b.stringOf(instr, value, text));
+    return text;
+  });
+  const [space, newline] = [b.fresh(), b.fresh()];
+  body.push(b.text(" ", space), b.text("\n", newline));
+  const line = [...texts.flatMap((text, index) => (index === 0 ? [text] : [space, text])), newline].reduce(
+    (left, right) => {
+      const joined = b.fresh();
+      body.push(b.concat(left, right, joined));
+      return joined;
+    },
+  );
+  return [
+    ...body,
+    {
+      kind: "call",
+      target: irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN),
+      args: [line],
+      result: null,
+      resultType: null,
+    },
+    b.intrinsic(instr, "js.value.undefined", [], result),
   ];
 }
 

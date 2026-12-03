@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -274,6 +275,9 @@ export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR
 
 export const MATH_ID = "%Math%";
 export const MATH_POW_ID = realmMethodId("Math", "pow");
+/** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
+export const CONSOLE_ID = "%console%";
+const CONSOLE_METHOD_IDS = CONSOLE_METHODS.map((name) => realmMethodId("console", name));
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
     callable(
@@ -298,6 +302,38 @@ const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
   legacy: true,
 });
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
+/**
+ * A plain object the realm serves under the global `name` (`Math`, (#7709) `console`): its native `methods` as own
+ * properties, each row held on its own. `identityOnly`: the members modelled, where the object has more.
+ */
+function plainObjectRows(
+  id: string,
+  name: string,
+  methods: readonly Method[],
+  identityOnly?: readonly string[],
+): NativeRealmIntrinsic[] {
+  const object: NativeRealmIntrinsic = {
+    id,
+    heldWith: id,
+    aliases: [id, name],
+    prototype: objectPrototype,
+    extensible: true,
+    immutablePrototype: false,
+    constructible: false,
+    normativeOptional: false,
+    legacy: false,
+    ...(identityOnly ? { identityOnly } : {}),
+    properties: methodProperties(name, methods),
+  };
+  const callables = methods.map(([method, length, requires]): NativeRealmIntrinsic => {
+    const methodId = realmMethodId(name, method);
+    return {
+      ...callable(methodId, method, length, `${name}.${method}`, requires, [], false, "native"),
+      heldWith: methodId,
+    };
+  });
+  return [object, ...callables];
+}
 /**
  * (#7609) §9.3.1 [[GlobalObject]], the value of `this` at script level. The realm models only its identity
  * (`identityOnly`, no property): its own properties are the script's bindings and the host's, which stay in their
@@ -565,6 +601,8 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   MATH_ID,
   MATH_POW_ID,
+  CONSOLE_ID,
+  ...CONSOLE_METHOD_IDS,
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
 ]);
@@ -900,23 +938,12 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     globalObjectRow,
     ...arrayRows(),
     ...dateRows(),
-    {
-      id: MATH_ID,
-      heldWith: MATH_ID,
-      aliases: [MATH_ID, "Math"],
-      prototype: objectPrototype,
-      extensible: true,
-      immutablePrototype: false,
-      constructible: false,
-      normativeOptional: false,
-      legacy: false,
-      identityOnly: ["pow"],
-      properties: [reference("pow", MATH_POW_ID)],
-    },
-    {
-      ...callable(MATH_POW_ID, "pow", 2, "Math.pow", ["ToNumber", "Number::exponentiate"], [], false, "native"),
-      heldWith: MATH_POW_ID,
-    },
+    ...plainObjectRows(MATH_ID, "Math", [["pow", 2, ["ToNumber", "Number::exponentiate"]]], ["pow"]),
+    ...plainObjectRows(
+      CONSOLE_ID,
+      "console",
+      CONSOLE_METHODS.map((name): Method => [name, 0, ["ToString"]]),
+    ),
   ];
   return rows.map((row) => ({
     ...row,
