@@ -29,6 +29,7 @@ import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
+  canMakeWrapper,
   holdsFamily,
   type CarrierKind,
   type LegalizationProgram,
@@ -185,7 +186,7 @@ function objectPrototypeMethodTest(
                   b.intrinsic(instr, "js.value.undefined", [], s),
                 );
               const object = toObjectOf(b, receiver, kind, s);
-              return object && (object.wrapper === undefined || program.objects.wrappers.has(object.wrapper))
+              return object && canMakeWrapper(program.objects, object.wrapper)
                 ? object.instrs
                 : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
             },

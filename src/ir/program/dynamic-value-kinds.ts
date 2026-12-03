@@ -208,6 +208,14 @@ export interface ProgramObjects {
 }
 
 /**
+ * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
+ * ToObject does not box): a String object only where the program may hold String objects, since holding
+ * String.prototype alone does not make one; any other wrapper where its prototype is held.
+ */
+export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
+  wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
+
+/**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
  * (`dynamic-builtin-call.ts`), so the caller exists: the source spells a Function.prototype method held by name (every
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a

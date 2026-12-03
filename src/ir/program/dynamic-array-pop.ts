@@ -6,6 +6,7 @@ import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { readArrayLikeLength } from "./dynamic-function-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { canMakeWrapper } from "./dynamic-value-kinds.js";
 import { realmCall, typeError, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
@@ -45,7 +46,7 @@ export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrV
       if (kind === "string") return failOnString(r);
       const converted = toObjectOf(b, receiver, kind, r);
       if (!converted) return fail("Cannot convert undefined or null to object", r);
-      if (converted.wrapper && !b.program.objects.wrappers.has(converted.wrapper))
+      if (!canMakeWrapper(b.program.objects, converted.wrapper))
         return b.abort(instr, "Array.prototype.pop receiver needs an unheld primitive wrapper", r);
       return converted.instrs;
     },

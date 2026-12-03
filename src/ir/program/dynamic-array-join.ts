@@ -5,6 +5,7 @@ import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { readArrayLikeLength } from "./dynamic-function-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { canMakeWrapper } from "./dynamic-value-kinds.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
@@ -53,7 +54,7 @@ export function arrayJoin(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
           "Cannot convert undefined or null to object",
           b.intrinsic(instr, "js.value.undefined", [], r),
         );
-      if (converted.wrapper && !b.program.objects.wrappers.has(converted.wrapper))
+      if (!canMakeWrapper(b.program.objects, converted.wrapper))
         return b.abort(instr, "Array.prototype.join receiver needs an unheld primitive wrapper", r);
       return converted.instrs;
     },
