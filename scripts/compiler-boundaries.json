@@ -499,7 +499,8 @@
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
-        "src/runtime/wasmgc/values/regexp-test-body.ts"
+        "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/realm-regexp-result.ts"
       ],
       "minModules": 103
     },
@@ -1929,7 +1930,8 @@
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
-        "src/runtime/wasmgc/values/regexp-test-body.ts"
+        "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/realm-regexp-result.ts"
       ],
       "minModules": 4
     },
@@ -2191,6 +2193,14 @@
       "destination": "ir-core",
       "owner": "7372",
       "nextBoundary": "The two run-time steps of an Annex B block function (instantiation at scope entry, the var write at evaluation), called from from-ast; moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/conditional-carrier-join.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7686",
+      "nextBoundary": "The Prepared-lane carrier join of a conditional's lowered arms, called from from-ast's lowerConditionalBranches; moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/program-source-direct-calls.ts",
@@ -17776,6 +17786,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18251,6 +18266,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-test-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-regexp-result.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

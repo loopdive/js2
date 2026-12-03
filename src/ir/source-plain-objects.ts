@@ -20,7 +20,8 @@
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
-import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
+import { holdsRegExpExec, type ProgramObjects } from "./program/dynamic-value-kinds.js";
+import { parseRegExpLiteralText } from "../shared/regexp-static.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -28,6 +29,7 @@ import {
   type RealmGlobals,
 } from "./realm-static-call.js";
 import {
+  BUILTIN_RUNG_NAMES,
   HELD_OBJECT_STATICS,
   PROTOTYPE_METHOD_NAMES,
   VALUE_BUILTIN_NAMES,
@@ -38,9 +40,23 @@ import {
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
-import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
-import { isScriptThis } from "./this-binding.js";
+import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
+
+/**
+ * (#7715) A literal's pattern that may hold a named group `(?<name>…)`: every one does, and a lookbehind `(?<=` /
+ * `(?<!` does not. An escaped `\(?<` or one inside a class also matches, which only withholds `exec`.
+ */
+const MAY_NAME_GROUP = /\(\?<[^=!]/;
+/**
+ * (#7715) Whether a match of the literal `text` may have a part the realm's `exec` does not build: a named group's
+ * `groups` object, or the `d` flag's `indices`.
+ */
+const hasUnbuiltMatchParts = (text: string): boolean => {
+  const { pattern, flags } = parseRegExpLiteralText(text);
+  return MAY_NAME_GROUP.test(pattern) || flags.includes("d");
+};
 
 /**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
@@ -67,6 +83,7 @@ export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
   readsDeclarationValue: boolean,
   globals: RealmGlobals,
+  topLevelThis: TopLevelThisPlan = planTopLevelThis(),
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -76,6 +93,8 @@ export function programObjects(
   let globalObject = false;
   let deletes = false;
   let createsFromPrototype = false;
+  let regexpUnbuiltMatchParts = false;
+  let namesExec = false;
   let readsMath = false;
   let namesPow = false;
   let readsString = false;
@@ -134,7 +153,10 @@ export function programObjects(
       readsMath = true;
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
-    if (ts.isRegularExpressionLiteral(node)) realmFamilies.add("regexp");
+    if (ts.isRegularExpressionLiteral(node)) {
+      realmFamilies.add("regexp");
+      regexpUnbuiltMatchParts ||= hasUnbuiltMatchParts(node.text);
+    }
     // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
     const access = node.parent;
     if (
@@ -161,13 +183,14 @@ export function programObjects(
       ts.isAccessor(node) ||
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
-    globalObject ||= isScriptThis(node);
+    globalObject ||= topLevelThis(node) === "script";
     if (ts.isPropertyAccessExpression(node)) namesPow ||= node.name.text === "pow";
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       namesPow ||= node.argumentExpression.text === "pow";
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
+      namesExec ||= node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
     }
     ts.forEachChild(node, visit);
@@ -178,8 +201,15 @@ export function programObjects(
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
+  // Borrowed pop boxes Boolean and Number receivers, which can escape through an inherited length accessor.
+  if (methodValues.has(BUILTIN_RUNG_NAMES.arrayPop) && realmFamilies.has("array")) {
+    wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
+    wrappers.add(WRAPPER_OF_PRIMITIVE.number);
+  }
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   if (escapes || staticValues.has("getOwnPropertyNames")) realmFamilies.add("array");
+  // (#7715) The realm's `exec` answers an Array, so a program that can call it holds the Array family.
+  if (namesExec && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,
@@ -192,5 +222,6 @@ export function programObjects(
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,
     createsFromPrototype,
+    regexpUnbuiltMatchParts,
   };
 }

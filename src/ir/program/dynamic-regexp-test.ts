@@ -1,4 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * The realm's RegExp.prototype methods, `test` and (#7715) `exec`, despite the module's name (#7722's; the rename
+ * follows once both have landed): `test` is RegExpExec, which honours a program's own `exec`; `exec` is
+ * RegExpBuiltinExec. Both convert the subject ({@link subjectString}); `exec`, and `test` where `exec` is the built-in,
+ * brand the receiver ({@link requireRegExp}) and match from its `lastIndex` in the realm ({@link builtinExec}). The
+ * realm contract differs: a Boolean for `test`, the match Array or `null` for `exec`.
+ */
 import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
@@ -8,6 +15,7 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { REGEXP_EXEC_ID } from "./builtin-prototype-keys.js";
+import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 const OBJECT_KINDS = ["object", "function"] as const;
@@ -19,8 +27,7 @@ export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: I
   const incompatible = (r: IrValueId): IrInstr[] =>
     regexpTypeError(b, call, "RegExp.prototype.test requires an object receiver", r);
   const object: Arm = (r) => {
-    const [text, subject, name, key, exec, callable, different, override] = [
-      b.fresh(),
+    const [subject, name, key, exec, callable, different, override] = [
       b.fresh(),
       b.fresh(),
       b.fresh(),
@@ -29,11 +36,10 @@ export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: I
       b.fresh(),
       b.fresh(),
     ];
-    const fallback = (s: IrValueId) => builtinFallback(b, call, subject, s);
+    const fallback: Arm = (s) => requireRegExp(b, call, (t) => builtinTest(b, call, subject, t), s);
     const native = identityTest(b, instr, REGEXP_EXEC_ID, exec, fallback);
     return [
-      ...(call.args[0] === undefined ? [b.text("undefined", text)] : b.stringOf(instr, call.args[0], text)),
-      carried(text, subject),
+      ...subjectString(b, call, subject),
       b.text("exec", name),
       carried(name, key),
       realmCall("js.object.get", [receiver, key, receiver], exec),
@@ -48,6 +54,17 @@ export function regexpTest(b: ObjectStaticBuilders, call: BuiltinCall, result: I
   return [...b.anyKind(instr, objects, receiver, isObject), b.branch(isObject, object, incompatible, result, CARRIER)];
 }
 
+/** RegExp.prototype.exec is RegExpBuiltinExec on a branded receiver: the brand, then ToString, then the match. */
+export function regexpExec(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+  const subject = b.fresh();
+  return requireRegExp(
+    b,
+    call,
+    (r) => [...subjectString(b, call, subject), ...builtinExec(b, call, subject, "js.object.regexp-exec", r)],
+    result,
+  );
+}
+
 function regexpTypeError(
   b: ObjectStaticBuilders,
   { instr }: BuiltinCall,
@@ -55,6 +72,15 @@ function regexpTypeError(
   result: IrValueId,
 ): IrInstr[] {
   return typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(instr, "js.value.undefined", [], result));
+}
+
+/** ToString of the call's first argument (`undefined` where it has none) into the carrier `subject`. */
+function subjectString(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, subject: IrValueId): IrInstr[] {
+  const text = b.fresh();
+  return [
+    ...(args[0] === undefined ? [b.text("undefined", text)] : b.stringOf(instr, args[0], text)),
+    carried(text, subject),
+  ];
 }
 
 /** RegExpExec accepts a callable's object or null result and throws for all other values. */
@@ -94,41 +120,47 @@ function testExecResult(
   ];
 }
 
-/** The non-callable-exec fallback checks for the internal matcher before entering RegExpBuiltinExec. */
-function builtinFallback(b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValueId, result: IrValueId): IrInstr[] {
+/** RequireInternalSlot(R, [[RegExpMatcher]]): `branded` where the receiver is a realm RegExp, else the TypeError. */
+function requireRegExp(b: ObjectStaticBuilders, call: BuiltinCall, branded: Arm, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
   const incompatible: Arm = (r) => regexpTypeError(b, call, "RegExp exec requires a RegExp receiver", r);
-  const matcher = (r: IrValueId): IrInstr[] => {
-    const branded = b.fresh();
-    return [
-      realmCall("js.object.is-regexp", [receiver], branded),
-      b.branch(branded, (s) => builtinMatch(b, call, subject, s), incompatible, r, CARRIER),
-    ];
-  };
-  return b.kindChain(
-    instr,
-    receiver,
-    result,
-    (kind, r) => (kind === "object" ? matcher(r) : incompatible(r)),
-    OBJECT_KINDS,
-    CARRIER,
-  );
+  const [isObject, isRegExp] = [b.fresh(), b.fresh()];
+  const object: Arm = (r) => [
+    realmCall("js.object.is-regexp", [receiver], isRegExp),
+    b.branch(isRegExp, branded, incompatible, r, CARRIER),
+  ];
+  return [
+    ...b.anyKind(instr, ["object"], receiver, isObject),
+    b.branch(isObject, object, incompatible, result, CARRIER),
+  ];
 }
 
 /** The built-in exec's hit/miss result when the caller observes only its nullness. */
-function builtinMatch(
+function builtinTest(b: ObjectStaticBuilders, call: BuiltinCall, subject: IrValueId, result: IrValueId): IrInstr[] {
+  const matched = b.fresh();
+  return [
+    ...builtinExec(b, call, subject, "js.object.regexp-match", matched),
+    b.intrinsic(call.instr, "js.boolean.box", [matched], result),
+  ];
+}
+
+/**
+ * RegExpBuiltinExec past the brand and ToString: [[Get]] and ToNumber of the receiver's `lastIndex` (the realm
+ * completes ToLength), then the realm's match `contract` of `subject` from it.
+ */
+function builtinExec(
   b: ObjectStaticBuilders,
   { instr, receiver }: BuiltinCall,
   subject: IrValueId,
+  contract: (typeof REGEXP_MATCH_CONTRACTS)[number],
   result: IrValueId,
-) {
-  const [name, key, index, start, matched] = [b.fresh(), b.fresh(), b.fresh(), b.fresh(), b.fresh()];
+): IrInstr[] {
+  const [name, key, index, start] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   return [
     b.text("lastIndex", name),
     carried(name, key),
     realmCall("js.object.get", [receiver, key, receiver], index),
     ...b.toNumber(instr, index, start),
-    realmCall("js.object.regexp-match", [receiver, subject, start], matched),
-    b.intrinsic(instr, "js.boolean.box", [matched], result),
+    realmCall(contract, [receiver, subject, start], result),
   ];
 }
