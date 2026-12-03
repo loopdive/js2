@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7486, #7561, #7574, #7557) The run-time aborts of an own-property query the realm could answer "absent" for a
- * property it lacks: of the root, of Function.prototype, and of a String object's virtual index properties.
+ * property it lacks: of the root, of Function.prototype, and of a String object's virtual index properties; (#7710)
+ * and the query itself, HasOwnProperty of a value of each kind, which `hasOwnProperty`, `propertyIsEnumerable` and
+ * `Object.hasOwn` share.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
@@ -13,8 +15,8 @@ import {
 } from "./builtin-prototype-keys.js";
 import { stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { booleanConst, boxedBoolean, type ChainBuilders } from "./dynamic-value-chains.js";
+import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -23,6 +25,42 @@ type Arm = (result: IrValueId) => IrInstr[];
 const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
 const FUNCTION_PROTOTYPE_OWN = "an own-property operation on Function.prototype with a key the realm's may lack";
 const STRING_OBJECT_OWN = "an own-property operation on a String object with a key that may be an index";
+
+/**
+ * An own-property query: HasOwnProperty of `object`'s ToObject with the key carrier `key` (`known`: its constant, if
+ * any), requiring the enumerable attribute too where `enumerable`; `operation` names it in an abort.
+ */
+export interface OwnPropertyQuery {
+  readonly object: IrValueId;
+  readonly key: IrValueId;
+  readonly known: string | undefined;
+  readonly enumerable: boolean;
+  readonly operation: string;
+}
+
+/**
+ * The answer of `query` where its object holds `kind`, never `undefined` or `null` (the caller's ToObject threw), as a
+ * boxed Boolean: an ordinary object's or a function's own properties are the kernel's (behind
+ * {@link unlessUnheldOwnKey}); a number's, a Boolean's or (#7732) a BigInt's wrapper owns none; a string's own `length`
+ * and indices need the String exotic the realm lacks: the run-time abort.
+ */
+export const ownPropertyOfKind =
+  (b: ChainBuilders, instr: IrInstr, program: LegalizationProgram, query: OwnPropertyQuery) =>
+  (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+    const { object, key, known, enumerable, operation } = query;
+    switch (MEMBER_ACCESS_ARM[kind]) {
+      case "object":
+      case "function": {
+        const own: Arm = (s) =>
+          boxedBoolean(b, instr, (t) => b.selectorCall("js.object.has-own", [object, key], Number(enumerable), t), s);
+        return unlessUnheldOwnKey(b, instr, program, object, known, own)(r);
+      }
+      default:
+        return kind !== "string"
+          ? boxedBoolean(b, instr, (t) => [booleanConst(false, t)], r)
+          : b.abort(instr, `${operation} on a string: needs its own length and index properties`, r);
+    }
+  };
 
 /**
  * An own-property query of `object` with `key` (when it is a constant) that the realm could answer "absent" for a

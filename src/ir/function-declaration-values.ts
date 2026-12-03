@@ -3,7 +3,8 @@
  * (#7354 F1b) A top-level function declaration read as a value on the Prepared path (`var g = f`, `f.x = 1`,
  * `typeof f`). The declaration's own unit stays what a call of the name reaches; the value is one closure per
  * declaration, made by its script's module-init before the first statement (GlobalDeclarationInstantiation,
- * §16.1.7: the function object exists before any code of the script runs) and kept in a dynamic home.
+ * §16.1.7: the function object exists before any code of the script runs; (#7685) for an ES module, its
+ * InitializeEnvironment, §16.2.1.6.4) and kept in a dynamic home.
  * Every read of the name is that home's read, so two reads are the same value. The closure's function is a
  * trampoline that calls the declaration's unit with its own arguments and puts the result into the carrier.
  *
@@ -67,8 +68,7 @@ export function functionDeclarationsReadAsValues(
   startupSources: readonly ts.SourceFile[],
 ): readonly ts.FunctionDeclaration[] {
   const source = startupSources[0]!;
-  // An ES module's declarations are no global bindings; an export names the unit (the export join's question).
-  if (startupSources.length !== 1 || ts.isExternalModule(source)) return [];
+  if (startupSources.length !== 1) return [];
   const read = new Set<ts.Declaration>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && readsValue(node)) {
@@ -86,11 +86,16 @@ export function functionDeclarationsReadAsValues(
   );
 }
 
+/**
+ * Whether `identifier` reads its binding's value: not the declaration's own name, not a call's callee (the direct
+ * call), and not an export specifier (`export { f }` names the unit, the export join's question).
+ */
 function readsValue(identifier: ts.Identifier): boolean {
   const { parent } = identifier;
   return !(
     (ts.isFunctionDeclaration(parent) && parent.name === identifier) ||
-    (ts.isCallExpression(parent) && parent.expression === identifier)
+    (ts.isCallExpression(parent) && parent.expression === identifier) ||
+    ts.isExportSpecifier(parent)
   );
 }
 
