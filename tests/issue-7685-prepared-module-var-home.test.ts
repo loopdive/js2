@@ -150,9 +150,8 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
     );
   });
 
-  it("refuses a module's top-level this by name instead of reading the global object", async () => {
-    expect(await refusal(`var t = typeof this;`, moduleOptions())).toContain(
-      "'this' reference outside an instance method body",
-    );
+  // Since #7609 (planTopLevelThis) a module's top-level `this` answers `undefined`; it was refused here before.
+  it("reads a module's top-level this as undefined, never the global object", async () => {
+    await agreesAsModule(`var t = typeof this; var out = t;`);
   });
 });
