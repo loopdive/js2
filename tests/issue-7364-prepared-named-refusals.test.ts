@@ -39,9 +39,14 @@ describe("#7364 — Prepared-path refusals instead of invariant crashes", () => 
     ]);
   });
 
-  // (#7689) The literal builds; `RegExp.prototype.exec` is not a realm function yet (#7369 R2).
-  it("refuses a built literal's .exec by the call's name", async () => {
-    const result = await compile('var m = /a/.exec("a");', options(), undefined, "refuse");
+  // (#7689) The literal builds. (#7715) `RegExp.prototype.exec` is a realm function, but the realm builds no named
+  // group's `groups` object and no `d` flag's `indices`, so a program whose literal may need either holds no `exec`:
+  // the call is refused.
+  it.each([
+    ["a named-group", 'var m = /(?<y>a)/.exec("a");'],
+    ["a `d`-flag", 'var m = /a(b)/d.exec("ab");'],
+  ])("refuses %s literal's .exec by the call's name", async (_, source) => {
+    const result = await compile(source, options(), undefined, "refuse");
     expect(result.success).toBe(false);
     expect(result.errors.map((error) => error.message)).toEqual([
       "dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic",

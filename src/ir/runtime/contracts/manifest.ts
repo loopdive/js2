@@ -477,8 +477,16 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-regexp",
   "js.object.is-regexp",
   "js.object.regexp-match",
+  "js.object.regexp-exec",
+  "js.object.parse-int",
+  "js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
+/** (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match and `exec`'s Array. */
+export const REGEXP_MATCH_CONTRACTS = Object.freeze([
+  "js.object.regexp-match",
+  "js.object.regexp-exec",
+] as const satisfies readonly OrdinaryObjectRuntimeFeature[]);
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
   "native.js.object.create-null",
@@ -522,6 +530,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-regexp",
   "native.js.object.is-regexp",
   "native.js.object.regexp-match",
+  "native.js.object.regexp-exec",
+  "native.js.object.parse-int",
+  "native.js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

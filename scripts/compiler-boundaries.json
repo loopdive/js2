@@ -499,7 +499,8 @@
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
-        "src/runtime/wasmgc/values/regexp-test-body.ts"
+        "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/realm-regexp-result.ts"
       ],
       "minModules": 103
     },
@@ -1929,7 +1930,8 @@
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
-        "src/runtime/wasmgc/values/regexp-test-body.ts"
+        "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/realm-regexp-result.ts"
       ],
       "minModules": 4
     },
@@ -17784,6 +17786,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-constructors.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18269,6 +18276,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-test-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-regexp-result.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

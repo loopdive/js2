@@ -180,8 +180,9 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
   };
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
   // its target's (§10.4.1.2), which the dispatcher's call of it is not: the run-time abort.
+  // The held builtin identity checks also work in programs that declare no source function objects.
   const methods = [
-    ...(bindsFunctions(b.program)
+    ...(b.program.objects.functions && bindsFunctions(b.program)
       ? [() => boundFunctionTest(b, callee, () => (r) => b.abort(instr, "new on a bound function", r))]
       : []),
     ...b.nonConstructors.map((id) => () => identityTest(b, instr, id, callee, notConstructor)),
@@ -190,7 +191,7 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
     ...isFunction.instrs,
     b.branch(
       isFunction.cond,
-      b.program.objects.functions ? builtinMethodChain(b, methods, source, CARRIER) : builtin,
+      builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER),
       notConstructor,
       result,
       CARRIER,

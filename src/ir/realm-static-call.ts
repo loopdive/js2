@@ -10,10 +10,12 @@
  * (#7580) The fold reads no member, and stays right where `Object` is a value because the kernel aborts every write
  * that would change a static the realm holds (`NativeRealmIntrinsic.fixed`), whatever route obtained the object.
  * (#7350 B3a) Beside it, a constant a realm constructor holds (`Number.MAX_VALUE`) and the conversion calls of the
- * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`).
+ * wrapper constructors' source-bound plans (`Number(v)`, `Boolean(v)`), (#7697) and those of `parseInt` / `parseFloat`.
  */
 import { ts } from "../ts-api.js";
-import { irRuntimeFuncRef } from "./callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
+import { coerceIrNumeric } from "./numeric-slot-coercion.js";
+import { coerceIrValueToExternref } from "./value-coercion.js";
 import { asVal, irDynamic, irVal, type IrValueId } from "./nodes.js";
 import {
   createsFunctionObjects,
@@ -160,6 +162,35 @@ export function lowerRealmConversionCall(
   // ToBoolean is `!!v`: `dyn.truthy` answers an i32, which each negation makes a JS Boolean.
   const not = (v: IrValueId) => b.emitUnary("i32.eqz", v, irVal({ kind: "i32", boolean: true }));
   return not(not(b.emitDynTruthy(carried)));
+}
+
+export type RealmParseName = "parseInt" | "parseFloat";
+
+/**
+ * (#7697) A source-bound `parseInt(s, r)` / `parseFloat(s)` (`prepare-number-conversion.ts`): every argument evaluated
+ * in source order, then ToString of the first (absent, "undefined"), then for `parseInt` ToInt32 of the radix (absent,
+ * 0: no radix), then the realm's parse (`js.object.parse-int` / `parse-float`). `toStringOf` is `String(v)`'s conversion
+ * of an evaluated operand (from-ast's).
+ */
+export function lowerRealmParseCall(
+  call: ts.CallExpression,
+  host: FunctionObjectLoweringHost,
+  name: RealmParseName,
+  toStringOf: (value: IrValueId, operand: ts.Expression) => IrValueId,
+): IrValueId {
+  const b = host.builder;
+  const values = call.arguments.map((argument) => host.lowerExpression(argument));
+  const [string, radix] = call.arguments;
+  const text = string ? toStringOf(values[0]!, string) : b.emitStringConst("undefined");
+  const f64 = irVal({ kind: "f64" });
+  const args = [coerceIrValueToExternref(b, text)];
+  if (name === "parseInt" && radix === undefined) args.push(b.emitConst({ kind: "f64", value: 0 }, f64));
+  else if (name === "parseInt") {
+    const int32 = coerceIrNumeric(b, realmToNumber(values[1]!, radix, host), irVal({ kind: "i32", int32: true }), true);
+    args.push(b.emitUnary("f64.convert_i32_s", int32!, f64));
+  }
+  const contract = name === "parseInt" ? "js.object.parse-int" : "js.object.parse-float";
+  return b.emitCall(irIntrinsicFuncRef(contract), args, f64)!;
 }
 
 /**
