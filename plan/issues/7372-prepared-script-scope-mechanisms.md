@@ -528,6 +528,21 @@ write proof:
 - Prepared suites: 2,171/2,173 before these test updates. The 2 failures were that Fa pin and the
   `issue-7354-o-objects` case that also fails on main.
 
+#### Cancelled script var copies (2026-12-03, base `84e82a7326f1`)
+
+When the Annex B early-error check cancels a block function's script `var` copy,
+the block still has a lexical binding. A reference outside the block now goes
+through the ordinary global lookup and its existing absence proof. The global
+analysis records nested lexical bindings for value analysis without treating
+them as potential global declarations. Prepared startup records each block
+function home separately and checks its name and source span before lowering.
+
+The matched official Required Prepared Standalone cohort improved from 57/105 to
+65/105. ES5 improved from 8/56 to 16/56, with zero lost passes across the six
+reported edition groups. Both runs excluded the same staging proposal. The
+Annex B and startup suites passed 39 tests, and six JS-host and six direct
+Standalone Wasm comparisons were byte-identical to the base.
+
 ### Slice 3 — sloppy write to an undeclared name (planned)
 
 PutValue on an unresolvable reference in sloppy code creates a global object property. Plan: the name gets a

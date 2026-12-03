@@ -6,7 +6,7 @@ import { irUnitCallableBindingId } from "./callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId } from "./identity.js";
 import { functionValueBindings } from "./function-declaration-values.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "./annexb-block-function-values.js";
-import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
+import { annexBBlockFunctions, type AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { moduleBindingDeclarations } from "./module-bindings.js";
 import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import type { ScriptVarModel } from "../shared/var-declaration-lists.js";
@@ -514,7 +514,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     invocation: invocationPolicy(executable, input.target, input.deferTopLevelInit, input.called === true),
     gaps: Object.freeze(gaps),
   });
-  verifyIrModuleInitPlan(plan, sourceFile);
+  verifyIrModuleInitPlan(plan, sourceFile, (input.blockFunctions?.length ?? 0) > 0);
   return plan;
 }
 
@@ -572,7 +572,28 @@ function nestedVarBindings(
 }
 
 /** Fail closed on malformed or non-canonical plan data before any body uses it. */
-export function verifyIrModuleInitPlan(plan: IrModuleInitPlan, sourceFile: ts.SourceFile): void {
+export function verifyIrModuleInitPlan(
+  plan: IrModuleInitPlan,
+  sourceFile: ts.SourceFile,
+  expectsBlockHomes = false,
+): void {
+  const homes = plan.bindings.filter((binding) => binding.declarationKind === "block-function");
+  if (expectsBlockHomes || homes.length > 0) {
+    const declarations = annexBBlockFunctions(sourceFile).map((entry) => entry.declaration);
+    if (
+      homes.length !== declarations.length ||
+      homes.some((home, index) => {
+        const fn = declarations[index]!;
+        return (
+          home.start !== fn.getStart(sourceFile) ||
+          home.end !== fn.end ||
+          home.names.length !== 1 ||
+          home.names[0] !== fn.name.text
+        );
+      })
+    )
+      throw new IrModuleInitPlanInvariantError("source-record-mismatch", "block function homes differ from source");
+  }
   const bindingIds = new Set<IrBindingId>();
   for (const binding of plan.bindings) {
     if (binding.start < 0 || binding.end < binding.start || binding.end > sourceFile.end) {
