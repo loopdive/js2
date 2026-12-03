@@ -494,7 +494,7 @@ import {
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
-import { bindEntryThis, lowerThis } from "./this-binding.js";
+import { bindEntryThis, lowerThis, type TopLevelThisPlan } from "./this-binding.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -808,8 +808,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
     readonly get: IrFuncRef;
     readonly has: IrFuncRef;
   } | null;
-  /** (#7609) The `this` expression reads the realm's global object (`this-binding.ts`). */
-  globalObjectThis?(expr: ts.Expression): boolean;
+  /** (#7609) The source's top-level `this` binding. */
+  topLevelThis?: TopLevelThisPlan;
   /**
    * (#7377) The script-var model of a module-init unit (`ScriptVarModel`): which `var` lists declare script vars
    * the unit writes in place. Every resolver that lowers a module-init unit names its pipeline's model; without
