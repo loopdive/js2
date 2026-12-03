@@ -1589,7 +1589,7 @@ export function prepareIrProgramSources(
     });
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
-    const contractOptions = { literalFunctionSites: code.functionSites.size > 0, numberFormatOwner: entryId };
+    const contractOptions = { literalCode: code, numberFormatOwner: entryId };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);

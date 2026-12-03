@@ -74,6 +74,7 @@ import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
 import { readsOwnArgumentsLength } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
+import type { LiteralDynamicCodeReceipt } from "./literal-dynamic-code.js";
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
@@ -410,8 +411,9 @@ export interface RefusalOwners {
  * `startupSources` are the sources startup runs, every one but the literal dynamic-code sources (#7487). The answers
  * that need the program's only script to run first are asked over them: the script-var homes
  * (`irOwnedScriptVarHome`), the function declarations read as values, the Annex B block functions and the static
- * function values. Every other answer here reads the whole program. (#7487) `literalFunctionSites`: the program has a
- * literal `Function` site, which makes a value of its source's declaration as a declaration read as a value does.
+ * function values. Every other answer here reads the whole program. (#7487) `literalCode`: the program's literal
+ * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
+ * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  */
 export function programDynamicContracts(
@@ -427,9 +429,12 @@ export function programDynamicContracts(
   allocations: AllocSiteRegistry,
   startupSources: readonly ts.SourceFile[],
   {
-    literalFunctionSites = false,
+    literalCode,
     numberFormatOwner,
-  }: { readonly literalFunctionSites?: boolean; readonly numberFormatOwner: IrSourceId },
+  }: {
+    readonly literalCode?: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites">;
+    readonly numberFormatOwner: IrSourceId;
+  },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
@@ -443,7 +448,9 @@ export function programDynamicContracts(
   };
   const source = programObjects(
     sourceFiles,
-    functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
+    functionDeclarationValues.length > 0 ||
+      blockFunctions.length > 0 ||
+      (functionObjects && (literalCode?.functionSites.size ?? 0) > 0),
     globals,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
@@ -481,7 +488,7 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles),
+          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalSiteCallees(literalCode)),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
@@ -567,6 +574,15 @@ function receiverBindings(
   };
   sourceFiles.forEach(visit);
   return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal };
+}
+
+/** The callee of each literal dynamic-code site: the `eval` or `Function` reference whose text the program holds. */
+function literalSiteCallees(
+  code: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites"> | undefined,
+): ReadonlySet<ts.Node> {
+  return new Set(
+    [...(code?.evalCalls.keys() ?? []), ...(code?.functionSites.keys() ?? [])].map((site) => site.expression),
+  );
 }
 
 /**
