@@ -31,7 +31,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { buildStringBuffer, buildStringBufferPut } from "../../../runtime/wasmgc/values/string-char-code-bodies.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { OrdinaryObjectRuntimeFeature } from "../../../ir/runtime/contracts/manifest.js";
+import type { OrdinaryObjectRuntimeFeature, OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import {
   buildSourceObjectCreateDefinition,
   buildSourceObjectCreateWithPrototypeDefinition,
@@ -239,7 +239,12 @@ function toBooleanDefinition(
  * An adapter (the contract signature it reserves, its body over the realm's packs and the helpers it calls) or a
  * bound realm function.
  */
-type Row =
+type Row = {
+  /**
+   * (#7574, #7710) The body, or (#7715) the bound function, formats array index keys (the realm arrays' `indexKey`).
+   */
+  readonly formatsIndexKeys?: true;
+} & (
   | {
       readonly signature: Signature;
       readonly body: Body;
@@ -252,7 +257,14 @@ type Row =
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
-    };
+    }
+);
+/** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
+const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
+  signature: { params: [EXTERNREF], results: [EXTERNREF] },
+  body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
+  formatsIndexKeys: true,
+});
 /** The realm string literals RegExpBuiltinExec reads: the `lastIndex` key and its errors' messages and name. */
 const REGEXP_MATCH_LITERALS = [
   "lastIndex",
@@ -273,10 +285,11 @@ const ROWS = {
     binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
     literals: REGEXP_MATCH_LITERALS,
   },
-  // (#7715) The match Array's own keys beyond its indices.
+  // (#7715) The match Array's own keys beyond its indices; its elements are keyed by index like an own-key list's.
   "js.object.regexp-exec": {
     binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
+    formatsIndexKeys: true,
   },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
@@ -581,10 +594,8 @@ const ROWS = {
     body: ({ kernel }, tx) =>
       buildStringBufferPut(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
   },
-  "js.object.own-names": {
-    signature: { params: [EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays),
-  },
+  "js.object.own-names": ownKeyListRow("js.object.own-names"),
+  "js.object.own-enumerable-names": ownKeyListRow("js.object.own-enumerable-names"),
   "js.object.for-in-keys": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) =>
@@ -635,6 +646,12 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row: Row = ROWS[feature];
   return "body" in row ? row : undefined;
 };
+/** (#7574, #7710) Whether a served contract's body formats array index keys, which the realm arrays then reserve. */
+export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
+  features.filter(isServed).some((feature) => {
+    const row: Row = ROWS[feature];
+    return row.formatsIndexKeys === true;
+  });
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [

@@ -30,7 +30,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
-import { REGEXP_MATCH_CONTRACTS } from "../runtime/contracts/manifest.js";
+import { OWN_KEY_LIST_CONTRACTS, REGEXP_MATCH_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
@@ -230,10 +230,13 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
-/** The contracts that create an array: ArrayCreate, a list of own names and (#7715) a RegExp match result. */
+/**
+ * The contracts that create an array: ArrayCreate, (#7574, #7710) a list of own keys and (#7715) a RegExp match
+ * result.
+ */
 const ARRAY_CREATING: ReadonlySet<string> = new Set([
   "js.object.create-array",
-  "js.object.own-names",
+  ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
