@@ -26,6 +26,8 @@ import {
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   provesConstructorOwnMiss,
+  UNHELD_ACCESS,
+  V8_ERROR_KEYS,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
@@ -256,19 +258,6 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
 /** A string's own `length` and indexed characters, which come with arrays (#7352). */
 const stringOwnKey = (kind: CarrierKind, name: string): string | undefined =>
   kind === "string" && (name === "length" || isArrayIndexKey(name)) ? "its own length and index properties" : undefined;
-
-/**
- * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
- * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
- * error a read of one refuses by name: the realm answers the specification (absent), the engine the test runs
- * beside answers V8's, and neither answer may pass for the other.
- */
-const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
-  "stack",
-  "captureStackTrace",
-  "stackTraceLimit",
-  "prepareStackTrace",
-]);
 
 /** The read of the instruction's key off its once-evaluated receiver into `result`. */
 export function dynamicMemberRead(b: MemberAccessBuilders, member: MemberGet, result: IrValueId): IrInstr[] {
@@ -520,17 +509,17 @@ function ordinaryMemberDelete(
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
- * key is written to). (#7692) Where the receiver's chain lacks a string key, the realm answers whether it names such a
- * member of a built-in object on that chain (`js.object.unheld`; for a write, only one that would stop the write from
- * creating the receiver's own property): then the access is the run-time abort, else the key is absent (a read
- * answers `undefined`, a write creates it). A key the chain holds is answered exactly, and a primitive's string is
- * never a member's name.
+ * key is written to). (#7692) Where the receiver's chain lacks a string key, the realm answers whether such a member
+ * would answer the access in the realm's stead (`js.object.unheld`, by the access: `UNHELD_ACCESS`): then the access
+ * is the run-time abort, else the key is absent (a read answers `undefined`, a write creates it, a delete answers
+ * `true`). A key the chain holds is answered exactly, and a primitive's string is never a member's name.
  */
 function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?: boolean): Access {
   const { instr, recv } = site;
   const deleting = strictDelete !== undefined;
   const resultType = deleting ? BOOLEAN : b.carrier;
   const write = instr.kind === "dyn.member_set" ? instr : undefined;
+  const mode = deleting ? "delete" : write === undefined ? "read" : "write";
   const unread = (r: IrValueId): IrInstr =>
     deleting ? booleanConst(false, r) : b.intrinsic(instr, "js.value.undefined", [], r);
   /** The key as the one `kind` an arm of its chain holds, so a conversion of it there is that kind's alone. */
@@ -563,7 +552,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
       const [found, unheld] = [b.fresh(), b.fresh()];
       const absent = (t: IrValueId) => [
-        ...b.selectorCall("js.object.unheld", [recv, key], Number(write !== undefined), unheld),
+        ...b.selectorCall("js.object.unheld", [recv, key], UNHELD_ACCESS[mode], unheld),
         b.branch(
           unheld,
           (u) => abort(UNPINNED_KEY, u),
@@ -618,7 +607,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       ),
     ];
   };
-  const operation = `member ${deleting ? "delete" : write === undefined ? "read" : "write"} with a computed key`;
+  const operation = `member ${mode} with a computed key`;
   return {
     operation,
     resultType,

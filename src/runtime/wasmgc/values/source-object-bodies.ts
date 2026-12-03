@@ -4,13 +4,15 @@
  * of the realm kernel's own algorithm, so no object algorithm is written twice.
  */
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import { UNHELD_ACCESS, type UnheldKeys } from "../../contracts/native-realm-catalog.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   abortWhereFixed,
   buildAccessorCall,
   findInStorage,
-  testListedPair,
+  ifSameValue,
+  testEachKey,
   type AccessorCallOperands,
 } from "./builtin-function-property-bodies.js";
 import { kernelGetInto } from "./kernel-get-body.js";
@@ -294,62 +296,68 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
   };
 }
 
-/** (#7692) A held built-in object (the instructions pushing it) and keys the realm left out of it. */
-export interface UnheldKeys {
-  readonly object: readonly Instr[];
-  readonly keys: readonly (readonly Instr[])[];
-  readonly blocksWrite: boolean;
-}
-
 /**
- * (#7692) `js.object.unheld(object, key, write) -> i32`: whether `key`, which the object's chain lacks, names a member
- * the realm left out of a built-in object on that chain (`unheld`), walked with the kernel's [[GetPrototypeOf]] step.
- * For a write (`write` 1) past the receiver only a key that blocks an inherited write counts: OrdinarySet creates the
- * receiver's own property for any other. A link the kernel cannot follow aborts.
+ * (#7692) `js.object.unheld(object, key, selector) -> i32`: whether a member the realm left out (`unheld`) would answer
+ * the access `selector` names (`UNHELD_ACCESS`) of `key`, which `object`'s chain lacks: one of V8's error keys on any
+ * object, else one of a held object's keys on the chain walked with the kernel's [[GetPrototypeOf]] step. Every key of
+ * the object counts at `object` itself and, for a read, past it; past it a write counts only those that stop it
+ * creating `object`'s own property (each object's first `blocking`), and a delete none. A link the kernel cannot
+ * follow aborts.
  */
 export function buildSourceObjectUnheldDefinition(
   d: BuiltinFunctionPrototypeOperands,
-  unheld: readonly UnheldKeys[],
+  unheld: UnheldKeys<readonly Instr[], readonly Instr[]>,
 ): SourceObjectDefinition {
-  const [cursor, next, every] = [3, 4, 5];
-  const found: Instr[] = [
-    { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 1 }, { op: "return" }] },
+  const [selector, cursor, next, allKeys] = [2, 3, 4, 5];
+  const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
+  const tests = (keys: readonly (readonly Instr[])[]): Instr[] =>
+    testEachKey(d.sameValue, 1, keys, [{ op: "if", blockType: { kind: "empty" }, then: answer(1) }]);
+  /** The tests of `keys` where every key counts (`allKeys`: at `object`, or for a read). */
+  const allKeysTests = (keys: readonly (readonly Instr[])[]): Instr[] =>
+    keys.length === 0
+      ? []
+      : [
+          { op: "local.get", index: allKeys },
+          { op: "if", blockType: { kind: "empty" }, then: tests(keys) },
+        ];
+  const isAccess = (access: number): Instr[] => [
+    { op: "local.get", index: selector },
+    { op: "i32.const", value: access },
+    { op: "i32.eq" },
   ];
   const abort: Instr[] = [{ op: "unreachable" }];
   return {
     locals: [
       { name: "cursor", type: { kind: "externref" } },
       { name: "next", type: { kind: "externref" } },
-      { name: "every", type: { kind: "i32" } },
+      { name: "allKeys", type: { kind: "i32" } },
     ],
     body: [
+      ...tests(unheld.anyReceiver),
       { op: "local.get", index: 0 },
       { op: "local.set", index: cursor },
       { op: "i32.const", value: 1 },
-      { op: "local.set", index: every },
+      { op: "local.set", index: allKeys },
       {
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...unheld.flatMap(({ object, keys, blocksWrite }) =>
-            testListedPair(
-              d.sameValue,
-              cursor,
-              object,
-              1,
-              keys,
-              blocksWrite ? found : [{ op: "local.get", index: every }, { op: "i32.and" }, ...found],
-            ),
+          ...unheld.objects.flatMap(({ object, keys, blocking }) =>
+            ifSameValue(d.sameValue, cursor, object, [
+              ...tests(keys.slice(0, blocking)),
+              ...allKeysTests(keys.slice(blocking)),
+            ]),
           ),
+          ...isAccess(UNHELD_ACCESS.delete),
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           ...buildBuiltinFunctionParentStep(d, cursor, next, abort, abort),
           { op: "local.get", index: next },
           { op: "ref.is_null" },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
           { op: "local.get", index: next },
           { op: "local.set", index: cursor },
-          { op: "local.get", index: 2 },
-          { op: "i32.eqz" },
-          { op: "local.set", index: every },
+          ...isAccess(UNHELD_ACCESS.read),
+          { op: "local.set", index: allKeys },
           { op: "br", depth: 0 },
         ],
       },

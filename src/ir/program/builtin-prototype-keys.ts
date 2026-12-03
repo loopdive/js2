@@ -25,6 +25,7 @@ import {
   REALM_BRAND,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   NATIVE_STRING_PROTOTYPE_ALGORITHMS,
+  UNHELD_ACCESS,
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
@@ -93,6 +94,18 @@ export const NATIVE_STRING_METHOD_NAMES: ReadonlySet<string> = new Set(NATIVE_ST
 /** (#7354 G1) The catalog ids of `%Error%` and of `Error.prototype.toString`. */
 export const ERROR_ID = "%Error%";
 export const ERROR_TO_STRING_ID = realmMethodId("Error.prototype", "toString");
+/**
+ * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
+ * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
+ * error an access of one refuses by name or (#7692) aborts at run time: the realm answers the specification (absent),
+ * the engine the test runs beside answers V8's, and neither answer may pass for the other.
+ */
+export const V8_ERROR_KEYS: ReadonlySet<string> = new Set([
+  "stack",
+  "captureStackTrace",
+  "stackTraceLimit",
+  "prepareStackTrace",
+]);
 /** (#7609) The catalog id of the global object. */
 export { GLOBAL_OBJECT_ID, provesConstructorOwnMiss } from "../../runtime/contracts/native-realm-catalog.js";
 
@@ -221,10 +234,10 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
 );
 
 /**
- * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, and (#7574) the catalog id of the
- * realm's root, for every IR reader.
+ * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, (#7692) `js.object.unheld`, and
+ * (#7574) the catalog id of the realm's root, for every IR reader.
  */
-export { OBJECT_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
+export { OBJECT_PROTOTYPE_ID, REALM_BRAND, UNHELD_ACCESS, WRAPPER_DATA };
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
 export const WRAPPER_OF_PRIMITIVE = {

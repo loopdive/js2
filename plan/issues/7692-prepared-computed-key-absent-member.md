@@ -4,7 +4,7 @@ title: "Prepared path: a run-time string key the receiver's chain lacks is an or
 status: in-progress
 sprint: current
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 priority: high
 horizon: m
 feasibility: medium
@@ -70,15 +70,27 @@ but its accessor is a writable data property"). So a write is blocked only by an
 **non-writable data** member (`__proto__` on Object.prototype); `d["toString"] = v` on `{}` creates an own property
 whether or not the realm holds `Object.prototype.toString`.
 
+For a **delete**, OrdinaryDelete reads only the receiver's own property (§10.1.10.1): `delete o["toString"]` on `{}`
+answers `true` whether or not the realm holds `Object.prototype.toString`, so only a member the realm left out of the
+receiver itself counts (`delete Array.prototype[k]` with `k = "map"`).
+
+V8's own error keys (`stack`, `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`, `V8_ERROR_KEYS`) are no
+catalog member, yet node answers them. A constant key refuses them where a value may be an error (`b.errors`); the
+computed path must not answer them as absent either, so where the realm holds the Error family they count as left
+out on any receiver, for every access (a write would make an enumerable own property where V8 keeps a
+non-enumerable one; a delete is aborted too, the safe answer).
+
 ## Implementation Plan
 
 Target structure (code quality is an acceptance criterion, see below):
 
 1. **Pure data, backend independent** — `src/ir/program/native-realm-requirements.ts`, next to `heldCatalogRows`
-   (which it reuses): `unheldMemberKeys(description)` → for each held row that is not `identityOnly`, the string keys
-   the catalog row has and the held row lacks, each marked with whether it blocks a write (accessor or non-writable
-   data). Rows with no such key are omitted. No second walk of the catalog elsewhere.
-2. **One new realm contract** `js.object.unheld(receiver, key, write: i32) → boolean`, declared next to its siblings
+   (whose held-value test, `heldValueIds`, it reuses): `unheldKeysOf(description)` → for each held object that is not
+   `identityOnly`, the string keys of its catalog row the kernel does not seed, the write-blocking ones (accessor or
+   non-writable data) first, plus V8's error keys where the Error family is held. Rows with no such key are omitted.
+   No second walk of the catalog elsewhere.
+2. **One new realm contract** `js.object.unheld(receiver, key, selector: i32) → boolean` (selector: the access,
+   `UNHELD_ACCESS = { read, write, delete }` next to `WRAPPER_DATA` in the catalog module), declared next to its siblings
    (`src/ir/runtime/ordinary-object-callables.ts`, `src/ir/runtime/contracts/manifest.ts`), bound in
    `src/backend/wasmgc/resources/native-source-objects.ts` in the same shape as `js.object.has` / `js.object.has-own`,
    body in `src/runtime/wasmgc/values/` beside the bodies it resembles. The body walks the receiver's chain with the
@@ -86,8 +98,9 @@ Target structure (code quality is an acceptance criterion, see below):
    singleton and then the key against its unheld keys (`sameValue`), the per-singleton key-list shape
    `provenOwnMisses` already uses (`builtin-function-property-bodies.ts`). If that shape can be shared with
    `provenOwnMisses` (one "singleton → key literals" operand type and one emitter of "is this (object, key) pair
-   listed"), share it instead of writing a second one. With `write` set only the write-blocking keys count. The
-   contract, its literals and its function exist only in a realm whose program uses it (as for every other contract).
+   listed"), share it instead of writing a second one. Every key counts at the receiver; past it a read counts every
+   key, a write only the write-blocking ones, a delete none. The contract, its literals, its function and its key data
+   exist only in a realm whose program uses it (as for every other contract).
 3. **IR** — `src/ir/program/dynamic-member-access.ts`, `computedAccess`: on a chain miss, ask `js.object.unheld`;
    where it answers true keep the existing run-time abort (same reason text, `UNPINNED_KEY`), else the absent arm (a
    read answers `undefined`, a write is `putValue`, a delete is `ordinaryMemberDelete`). `canonicalNumeric` is
@@ -132,3 +145,57 @@ objects' index keys, symbol keys, holding more built-in members.
   `npm run -s check:prepared-bytes`: a difference is expected only for corpus programs with a computed string-key
   access (the per-site numeric round trip is replaced by one realm call); every other program byte-identical.
   Ordinary pipeline and gc bytes unchanged (`scripts/byte-diff-corpus.mts --corpus sample`).
+
+## Result
+
+What was built (branch head after the review fixes; base `origin/main` `1eb1cc19`):
+
+- **Key data**, `src/ir/program/native-realm-requirements.ts`: `unheldKeysOf(description)` → `UnheldKeys` (the shared
+  type, `src/runtime/contracts/native-realm-catalog.ts`, generic over how a key and an object are named), or
+  `undefined` where the program never calls `js.object.unheld` (the one gate the literal plan and the kernel share).
+  Per held, non-identity-only object: its catalog row's string keys the kernel does not seed, the write-blocking ones
+  (accessor, read-only data) first with their count `blocking`; plus `anyReceiver`, V8's error keys where the realm
+  holds the Error family.
+- **One "the realm holds this value" answer**: `heldValueIds(description)` and the predicate `refersWithin(ids,
+  property)`, used by `heldCatalogRows`, `unheldKeysOf`, the kernel's seeding (`realmEntryOf`,
+  `src/backend/wasmgc/program/native-realm-families.ts`, which replaces the closure in `native-realm.ts`) and the
+  literal plan (`planNativeRealmLiterals`, whose local predicate is gone). The literal plan passes the held _row_ ids,
+  not the held values: a row every realm holds keeps the keys of its methods the realm holds no value of, which keeps
+  the literal table, and so every program's bytes, unchanged. What the kernel seeds and what `unheldKeysOf` lists are
+  tied by an invariant test (three realms: disjoint, and together the catalog row's string keys).
+- **Contract** `js.object.unheld(receiver, key, selector) → i32`, selector `UNHELD_ACCESS` (`{ read, write, delete }`,
+  catalog module, re-exported by `builtin-prototype-keys.ts` beside `WRAPPER_DATA`): declared in
+  `src/ir/runtime/ordinary-object-callables.ts` / `manifest.ts`, bound in
+  `src/backend/wasmgc/resources/native-source-objects.ts` (an optional dependency `unheld?`, like `wrappers?`/`date?`),
+  body `buildSourceObjectUnheldDefinition` in `src/runtime/wasmgc/values/source-object-bodies.ts`.
+- **Body**: V8's keys are tested once, before the walk; then one identity test per held object per chain step, inside
+  it the blocking keys, then the other keys under one guard (`allKeys`: set at the receiver, and past it only for a
+  read). A delete answers after the receiver. The (object, key) test is two shared emitters, `ifSameValue` and
+  `testEachKey` (`builtin-function-property-bodies.ts`), which `abortUnknownOwnMiss` also uses with unchanged bytes.
+- **IR**: `computedAccess` (`src/ir/program/dynamic-member-access.ts`) calls the contract on a chain miss with the
+  access's mode (`UNHELD_ACCESS[mode]`); `canonicalNumeric` and the `toNumber` builder are removed.
+
+Selector modes: **read** — a left-out key anywhere on the chain; **write** — any left-out key of the receiver, past it
+only one that stops OrdinarySet creating the receiver's own property (§10.1.9.2); **delete** — only a left-out key of
+the receiver itself (OrdinaryDelete, §10.1.10.1).
+
+V8-key rule: `V8_ERROR_KEYS` moved from `dynamic-member-access.ts` to `builtin-prototype-keys.ts` (one list). Where the
+realm holds `%Error%` (the condition behind the legalization's `errors`), a computed read, write or delete of one of
+them aborts on any receiver, as a constant key refuses it. Before the fix `typeof get(new Error("m"), "stack")` and
+`get(Error, "captureStackTrace")` answered `undefined` (a wrong answer).
+
+Pre-existing test expectations changed:
+
+| test                                                               | change                                                                                                                                       | reason                                                                                                                                                                             |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/issue-7579-array-literals.test.ts` "a computed read of an absent name", "a computed write of a new name" | abort rows → one agrees row | #7692 itself: an absent name is absent |
+| `tests/issue-7579-array-literals.test.ts` "for-in over a literal in a function" | abort row → agrees row | already returned node's answer on main `d93a7ae7` (the for-in snapshot, #7377), unrelated to #7692 |
+| `tests/issue-7471-prepared-delete.test.ts` "an unpinned computed string key" | `delete o[k]` with `k = "a"` → `delete Array.prototype[k]` with `k = "map"`, still the abort with the same reason; node runs the rows in a fresh realm | a key the receiver lacks now answers `true`; the row keeps a real abort through a member the realm left out of the receiver itself |
+
+Deviations from the plan: the key data is per object with a write-blocking prefix rather than per key with a flag;
+the set is the catalog keys the kernel does not seed (an accessor counts unless seeded), not "catalog row minus
+`heldCatalogRows` row" (`heldCatalogRows` keeps every property of a row every realm holds); V8's error keys and the
+delete mode were added after review.
+
+Left out (unchanged, still the run-time abort or a refusal): `k in o` with a run-time key (aborts at its own site; a
+test row pins it), a primitive receiver, String objects' index keys, arguments objects, symbol keys.

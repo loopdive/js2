@@ -19,14 +19,17 @@ import {
   realmMethodId,
   type NativeRealmIntrinsic,
   type NativeRealmProperty,
+  type UnheldKeys,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
+  ERROR_ID,
   ERROR_TO_STRING_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   OBJECT_PROTOTYPE_ID,
   objectPrototypeMethodId,
   objectStaticId,
+  V8_ERROR_KEYS,
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
@@ -379,56 +382,59 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * every realm is a function value only where the realm holds it (`intrinsics`, as P1's methods and `Object`'s statics).
  */
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
-  const { rows, holds } = heldRows(description);
-  return rows.map((row) => {
-    const properties = row.properties.filter(holds);
+  const values = heldValueIds(description);
+  return heldRows(description).map((row) => {
+    const properties = row.properties.filter((property) => refersWithin(values, property));
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
-/** The catalog rows the realm `description` holds, as far as a realm models each, and whether it holds a value. */
-function heldRows(description: NativeRealmDescription) {
-  const rows = description.catalog.intrinsics.flatMap((row) =>
+/** The catalog rows the realm `description` holds, each as far as a realm models it. */
+const heldRows = (description: NativeRealmDescription): readonly NativeRealmIntrinsic[] =>
+  description.catalog.intrinsics.flatMap((row) =>
     row.heldWith === undefined || description.intrinsics.includes(row.heldWith) ? [modelledRow(row)] : [],
   );
+/**
+ * (#7692) The ids of the catalog rows whose value the realm `description` holds: a held row's, but a callable's of every
+ * realm only where the realm holds it (`intrinsics`, the bootstrap pair). The one answer to whether the realm holds a
+ * built-in value: `heldCatalogRows` keeps, and the kernel seeds (`realmEntryOf`), a reference to exactly these.
+ */
+export function heldValueIds(description: NativeRealmDescription): ReadonlySet<string> {
   const values = new Set([...description.catalog.bootstrap, ...description.intrinsics]);
-  const ids = new Set(
-    rows.flatMap(({ id, heldWith, callable }) =>
+  return new Set(
+    heldRows(description).flatMap(({ id, heldWith, callable }) =>
       callable !== undefined && heldWith === undefined && !values.has(id) ? [] : [id],
     ),
   );
-  const holds = (property: NativeRealmProperty): boolean =>
-    property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
-  return { rows, holds };
 }
-/** (#7692) A string key of a held built-in object that its realm left out, and whether it blocks an inherited write. */
-export interface UnheldMember {
-  readonly key: string;
-  readonly blocksWrite: boolean;
-}
+/** Whether `property` refers to no catalog row outside `ids`: any but a data property whose value is another row. */
+export const refersWithin = (ids: ReadonlySet<string>, property: NativeRealmProperty): boolean =>
+  property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
 /**
- * (#7692) By held built-in object, the string keys the catalog gives it that the realm `description` left out: a
- * computed key a receiver's chain lacks may name one (`js.object.unheld`). They are the row's keys but those of the
- * data properties whose value the realm holds (`holds`): `heldCatalogRows` keeps every property of a row every realm
- * holds (the root, Function.prototype), so its rows cannot answer this. An accessor counts as left out, since the
- * kernel seeds one only where a key can name it (`familyProperties`), and a seeded one is found on the chain before
- * this list is read. An identity-only row is omitted: an own miss in one aborts in the kernel. A key blocks an
- * inherited write where OrdinarySet would not create a property on the receiver (§10.1.9.2): an accessor's or a
- * read-only data property's.
+ * (#7692) The keys the realm left out (`UnheldKeys`, by catalog id), where its program asks for them: a computed key a
+ * receiver's chain lacks may name one, which would answer the access in the realm's stead (`js.object.unheld`). A
+ * data property is left out where its value is a row the realm does not hold, an accessor unless the kernel seeds it
+ * (`familyProperties`: (#7489) where the program can reach one and the realm holds both its functions), and (#7354
+ * G1) `V8_ERROR_KEYS` where the realm holds the Error family. An identity-only row is omitted: an own miss in one
+ * aborts in the kernel. A key stops an inherited write where OrdinarySet would not create the receiver's own property
+ * (§10.1.9.2): an accessor's or a read-only data property's.
  */
-export function unheldMembers(
-  description: NativeRealmDescription,
-): readonly { readonly id: string; readonly members: readonly UnheldMember[] }[] {
-  const { rows, holds } = heldRows(description);
-  return rows.flatMap(({ id, identityOnly, properties }) => {
-    const members = identityOnly
-      ? []
-      : properties.flatMap((property) =>
-          property.key.kind === "string" && (property.kind === "accessor" || !holds(property))
-            ? [{ key: property.key.value, blocksWrite: property.kind === "accessor" || !property.writable }]
-            : [],
-        );
-    return members.length === 0 ? [] : [{ id, members }];
+export function unheldKeysOf(description: NativeRealmDescription): UnheldKeys | undefined {
+  if (!description.objectUses.some((use) => use.feature === "js.object.unheld")) return undefined;
+  const values = heldValueIds(description);
+  const seeded = (property: NativeRealmProperty): boolean =>
+    property.kind === "data"
+      ? refersWithin(values, property)
+      : description.restrictedFunctionAccessors && values.has(property.get) && values.has(property.set);
+  const blocksWrite = (property: NativeRealmProperty): boolean => property.kind === "accessor" || !property.writable;
+  const objects = heldRows(description).flatMap(({ id, identityOnly, properties }) => {
+    if (identityOnly || !values.has(id)) return [];
+    const unheld = properties.filter((property) => property.key.kind === "string" && !seeded(property));
+    if (unheld.length === 0) return [];
+    const blocking = unheld.filter(blocksWrite);
+    const keys = [...blocking, ...unheld.filter((property) => !blocksWrite(property))].map(({ key }) => key.value);
+    return [{ object: id, keys, blocking: blocking.length }];
   });
+  return { anyReceiver: values.has(ERROR_ID) ? [...V8_ERROR_KEYS] : [], objects };
 }
 function calculate(
   program: PreparedIrProgram,

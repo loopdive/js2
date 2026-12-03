@@ -2,8 +2,8 @@
 //
 // #7579 (array PR B) — array literals and computed member keys on the Prepared path. A literal is the realm's array
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
-// (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where it
-// names a member the realm left out of a built-in object on that chain. What stays out (iteration, spread,
+// (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
+// member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
 // destructuring, method bodies, ToPrimitive of an array) refuses or aborts.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must

@@ -79,6 +79,7 @@ import {
   OBJECT_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   realmMethodId,
+  type UnheldKeys,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   buildWrapperCreateDefinition,
@@ -97,7 +98,6 @@ import type { NativeObjectDescriptorReservations } from "./native-object-descrip
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
-import type { unheldMembers } from "../../../ir/program/native-realm-requirements.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 
 export interface NativeSourceObjectDependencies {
@@ -113,8 +113,8 @@ export interface NativeSourceObjectDependencies {
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
   readonly date?: TypeReservation;
-  /** (#7692) The members the realm left out of the built-in objects it holds. */
-  readonly unheld: ReturnType<typeof unheldMembers>;
+  /** (#7692) Where the program asks for them: the keys the realm left out of the built-in objects it holds. */
+  readonly unheld?: UnheldKeys;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -484,18 +484,21 @@ const ROWS = {
         findOwn: kernel.functions.findOwn.handle,
       }),
   },
-  // (#7692) One (object, keys) group per held object and write-blocking bit, each key a realm literal.
+  // (#7692) Each key a realm literal, each held object read once the realm is initialized.
   "js.object.unheld": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: (dependencies, tx) => {
+      const { kernel, unheld } = dependencies;
+      if (!unheld) fail("missing the realm's unheld keys");
       const key = literalKey(tx, dependencies);
-      const groups = dependencies.unheld.flatMap(({ id, members }) =>
-        [true, false].flatMap((blocksWrite) => {
-          const keys = members.filter((member) => member.blocksWrite === blocksWrite).map((member) => key(member.key));
-          return keys.length === 0 ? [] : [{ object: heldObject(tx, dependencies.kernel, id), keys, blocksWrite }];
-        }),
-      );
-      return buildSourceObjectUnheldDefinition(nativeBuiltinFunctionOperands(tx, dependencies.kernel), groups);
+      return buildSourceObjectUnheldDefinition(nativeBuiltinFunctionOperands(tx, kernel), {
+        anyReceiver: unheld.anyReceiver.map(key),
+        objects: unheld.objects.map(({ object, keys, blocking }) => ({
+          object: heldObject(tx, kernel, object),
+          keys: keys.map(key),
+          blocking,
+        })),
+      });
     },
   },
   "js.object.delete": { binds: ({ kernel }) => kernel.functions.deleteOwn },

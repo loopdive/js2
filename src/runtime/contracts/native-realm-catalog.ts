@@ -217,6 +217,27 @@ export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[numb
  */
 export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
 /**
+ * (#7692) The access `js.object.unheld(object, key, selector)` asks for, of a key `object`'s chain lacks: whether a
+ * member the realm left out answers it in the realm's stead. A read meets one anywhere on the chain; a write one of
+ * `object`'s own, or past it one that stops OrdinarySet creating `object`'s own property (§10.1.9.2); a delete only
+ * one of `object`'s own (OrdinaryDelete, §10.1.10.1).
+ */
+export const UNHELD_ACCESS = { read: 0, write: 1, delete: 2 } as const;
+/**
+ * (#7692) What `js.object.unheld` knows of a realm: the string keys it left out of the built-in objects it holds, as
+ * catalog data (keys, catalog ids) or as the instructions pushing each.
+ */
+export interface UnheldKeys<Key = string, HeldObject = string> {
+  /** V8's own error keys where the realm holds the Error family: the engine's, on any receiver. */
+  readonly anyReceiver: readonly Key[];
+  /** By held object, the keys of its row the kernel does not seed: the `blocking` that stop an inherited write first. */
+  readonly objects: readonly {
+    readonly object: HeldObject;
+    readonly keys: readonly Key[];
+    readonly blocking: number;
+  }[];
+}
+/**
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */

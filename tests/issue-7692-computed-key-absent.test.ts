@@ -1,14 +1,35 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7692 — on the Prepared path a run-time string key the receiver's chain lacks is an ordinary absent key (a read
-// answers `undefined`, a write creates it, a delete answers `true`), unless it names a member the realm left out of a
-// built-in object on that chain (`js.object.unheld`): then the access is the run-time abort, never a wrong answer. A
-// write counts only a left-out member that would stop it creating the receiver's own property (`__proto__`).
+// answers `undefined`, a write creates it, a delete answers `true`), unless a member the realm left out of a built-in
+// object would answer it in the realm's stead (`js.object.unheld`): then the access is the run-time abort, never a
+// wrong answer. A read counts such a member anywhere on the chain; a write one of the receiver's own or one that would
+// stop it creating the receiver's own property (`__proto__`); a delete only one of the receiver's own. V8's own error
+// keys (`stack`, ...) count on any receiver where the program may hold an error.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Sub-checks are batched per program: each compile costs seconds.
-import { describe, it } from "vitest";
+// The keys `js.object.unheld` tests are checked against what the kernel seeds, for several realms.
+import { describe, expect, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  modelledRow,
+  NATIVE_REALM_CATALOG,
+  NATIVE_VALUE_INTRINSICS,
+  OBJECT_PROTOTYPE_ID,
+} from "../src/runtime/contracts/native-realm-catalog.js";
+import {
+  heldCatalogRows,
+  heldValueIds,
+  unheldKeysOf,
+  type NativeRealmDescription,
+} from "../src/ir/program/native-realm-requirements.js";
+import {
+  familyObjects,
+  familyProperties,
+  isRootMethod,
+  realmEntryOf,
+} from "../src/backend/wasmgc/program/native-realm-families.js";
 
 const SLOW = 300_000;
 const UNPINNED_KEY =
@@ -73,6 +94,17 @@ for (var i = 0; i < words.length; i++) kw(words[i]);
 function look(name) { var t = keywords[name]; if (t === undefined) return "-"; return t.label; }
 var out = look("with") + look("catch") + look("map") + look("constructor") + look("toString") + look("nope");`,
     ],
+    // OrdinaryDelete reads only the receiver's own property (§10.1.10.1): an inherited member left out is no matter.
+    [
+      "a delete of an inherited member's key the realm left out",
+      `var o = {}, a = [1]; ${runTimeKey("k", "toString")} ${runTimeKey("m", "map")}
+var out = String(delete o[k]) + String(delete a[m]);`,
+    ],
+    // An inherited writable data property does not stop OrdinarySet creating the receiver's own (§10.1.9.2 step 2).
+    [
+      "a write over an inherited member the realm left out, past the root",
+      `var a = [1]; ${runTimeKey("k", "map")} a[k] = 5; var out = String(a[k]) + a.hasOwnProperty(k);`,
+    ],
   ])("%s", async (_label, body) => agrees(body), SLOW);
 });
 
@@ -93,13 +125,43 @@ describe("#7692 — a run-time key naming a member the realm left out aborts", (
       "a Function.prototype method the program does not spell",
       `var f = function () {}; ${runTimeKey("k", "apply")} var out = typeof f[k];`,
     ],
-    ["a delete of an unheld member's key", `var d = {}; ${runTimeKey("k", "toString")} var out = String(delete d[k]);`],
-    // On the built-in object itself the write would replace the left-out member, keeping its attributes.
+    ["a __proto__ read (an accessor)", `var d = {}; ${runTimeKey("k", "__proto__")} var out = typeof d[k];`],
+    // On the built-in object itself the write would replace the left-out member, keeping its attributes, and the
+    // delete would remove it.
     [
       "a write of a member the realm left out of the receiver itself",
       `var p = Array.prototype; ${runTimeKey("k", "map")} p[k] = 1; var out = String(p[k]);`,
     ],
+    [
+      "a delete of a member the realm left out of the receiver itself",
+      `${runTimeKey("k", "map")} var out = String(delete Array.prototype[k]);`,
+    ],
+    // V8's own error keys, which node answers and the realm (the specification) lacks, as a constant key refuses them.
+    [
+      "an error's V8 stack",
+      `function get(r, k) { return r[k]; } var e = new Error("m"); var out = typeof get(e, "stack");`,
+    ],
+    [
+      "the Error constructor's V8 statics",
+      `function get(r, k) { return r[k]; }
+var out = typeof get(Error, "captureStackTrace") + typeof get(Error, "stackTraceLimit");`,
+    ],
+    [
+      "a write of an error's V8 stack",
+      `function put(r, k, v) { r[k] = v; } var e = new Error("m"); put(e, "stack", "x"); var out = e.message;`,
+    ],
+    [
+      "a delete of an error's V8 stack",
+      `function del(r, k) { return delete r[k]; } var e = new Error("m"); var out = String(del(e, "stack"));`,
+    ],
   ])("%s", async (_label, body) => aborts(body, UNPINNED_KEY), SLOW);
+
+  // Outside #7692: `in` with a run-time key still ends at its own run-time abort, before any `js.object.unheld`.
+  it(
+    "`k in o` with a run-time key (its own abort, unchanged)",
+    () => aborts(`function has(o, k) { return k in o; } ${runTimeKey("k", "a")} var out = String(has({ a: 1 }, k));`),
+    SLOW,
+  );
 
   // An identity-only object (a constructor) aborts in the kernel on an own miss, before the realm is asked. (`Math` is
   // no value on the Prepared path: a computed read of it is refused before it runs.)
@@ -108,4 +170,116 @@ describe("#7692 — a run-time key naming a member the realm left out aborts", (
     (ctor) => aborts(`${runTimeKey("k", "zzz")} var out = String(${ctor}[k]);`),
     SLOW,
   );
+});
+
+const catalogRow = (id: string) => modelledRow(NATIVE_REALM_CATALOG.intrinsics.find((row) => row.id === id)!);
+
+/** A realm holding the values `ids`, whose program asks `js.object.unheld`: only the fields the derivations read. */
+function realm(ids: readonly string[], restrictedFunctionAccessors: boolean): NativeRealmDescription {
+  const intrinsics = NATIVE_VALUE_INTRINSICS.filter((id) => ids.includes(id));
+  if (intrinsics.length !== ids.length) throw Error("a value id the realm cannot hold");
+  return {
+    catalog: NATIVE_REALM_CATALOG,
+    intrinsics,
+    restrictedFunctionAccessors,
+    objectUses: [{ feature: "js.object.unheld" }],
+  } as unknown as NativeRealmDescription;
+}
+
+/** The string keys the kernel seeds on each object of `description`, as `beginRealm` (native-realm.ts) builds them. */
+function seededKeys(description: NativeRealmDescription): ReadonlyMap<string, ReadonlySet<string>> {
+  const held = heldCatalogRows(description);
+  const entryOf = realmEntryOf(description);
+  const seeded = new Map<string, Set<string>>();
+  const add = (id: string, keys: readonly string[]) => seeded.set(id, new Set([...(seeded.get(id) ?? []), ...keys]));
+  // A function value: the kernel's own `length` and `name`, and its row's held properties.
+  for (const row of held)
+    if (row.callable && entryOf(row.id) !== undefined)
+      add(row.id, [
+        "length",
+        "name",
+        ...familyProperties(row, entryOf, description.restrictedFunctionAccessors).map(({ key }) => key),
+      ]);
+  const { objects = [], root = [] } = familyObjects(held, entryOf);
+  for (const { id, properties } of objects)
+    add(
+      id,
+      properties.map(({ key }) => key),
+    );
+  // The root: its family members' keys, and (#7580) those of the methods of every realm's root held as values.
+  const methods = catalogRow(OBJECT_PROTOTYPE_ID).properties.flatMap(({ key, ...property }) => {
+    const method = property.kind === "data" && property.value.kind === "intrinsic" ? property.value.id : "";
+    const row = held.find(({ id }) => id === method);
+    return row && isRootMethod(held, row) && entryOf(row.id) !== undefined ? [key.value] : [];
+  });
+  add(OBJECT_PROTOTYPE_ID, [...root.map(({ key }) => key), ...methods]);
+  return seeded;
+}
+
+describe("#7692 — the unheld keys are exactly the catalog keys the kernel does not seed", () => {
+  it.each([
+    ["the bootstrap alone", realm([], false)],
+    [
+      "Object and Function with root methods and Function.prototype's accessors",
+      realm(
+        [
+          "%Object%",
+          OBJECT_PROTOTYPE_ID,
+          "%Object.prototype.toString%",
+          "%Object.prototype.hasOwnProperty%",
+          "%Function%",
+          "%Function.prototype.call%",
+        ],
+        true,
+      ),
+    ],
+    [
+      "errors, arrays and String wrappers",
+      realm(
+        [
+          "%Error%",
+          "%TypeError%",
+          "%RangeError%",
+          "%Error.prototype.toString%",
+          "%String%",
+          "%String.prototype%",
+          "%String.prototype.valueOf%",
+          "%String.prototype.toString%",
+          "%Array%",
+          "%Array.prototype%",
+          "%Array.isArray%",
+          "%Array.prototype.join%",
+        ],
+        false,
+      ),
+    ],
+  ])("%s", (_label, description) => {
+    const unheld = unheldKeysOf(description)!;
+    const left = new Map(unheld.objects.map(({ object, keys }) => [object, keys]));
+    const seeded = seededKeys(description);
+    const values = heldValueIds(description);
+    // For each held object: (keys the kernel seeds) and (unheld keys) are disjoint, and together the row's string keys.
+    for (const row of heldCatalogRows(description)) {
+      if (row.identityOnly || !values.has(row.id)) continue;
+      const [own, out] = [seeded.get(row.id) ?? new Set<string>(), left.get(row.id) ?? []];
+      expect(
+        out.filter((key) => own.has(key)),
+        row.id,
+      ).toEqual([]);
+      expect(new Set([...own, ...out]), row.id).toEqual(
+        new Set(catalogRow(row.id).properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []))),
+      );
+    }
+    // The keys that stop an inherited write come first: an accessor's or a read-only data property's.
+    for (const { object, keys, blocking } of unheld.objects) {
+      const blocks = keys.map((name) => {
+        const property = catalogRow(object).properties.find(({ key }) => key.value === name)!;
+        return property.kind === "accessor" || !property.writable;
+      });
+      expect(blocks, object).toEqual(keys.map((_key, index) => index < blocking));
+    }
+    expect(unheld.anyReceiver).toEqual(
+      values.has("%Error%") ? ["stack", "captureStackTrace", "stackTraceLimit", "prepareStackTrace"] : [],
+    );
+  });
 });
