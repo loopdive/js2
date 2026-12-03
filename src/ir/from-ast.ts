@@ -45,6 +45,7 @@ import {
 import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
 import * as functionObjects from "./function-object-lowering.js";
+import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
 import { expressionIsDefinitelyBoolean } from "./select-expression-structure.js";
 import { skipTransparentExpressions, unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
@@ -367,7 +368,7 @@ import {
   type WrapperAmbience,
   type WrapperConstruction,
 } from "./wrapper-construction.js";
-import { collectPatternBindingNames, readsOwnArgumentsLength, resolvesToSourceBinding } from "./analysis/ast-scope.js";
+import { collectPatternBindingNames, readsOwnArgumentsEntry, resolvesToSourceBinding } from "./analysis/ast-scope.js";
 import * as argumentObject from "./arguments-object.js";
 import {
   isPatternDeclaration,
@@ -1097,8 +1098,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   readonly closureCodeStrictness?: CodeStrictness;
   /** (#7354 C2) Some closure binds its own `this`: every call of a closure value is the dispatcher's. */
   closuresBindReceivers?(): boolean;
-  /** A Prepared function expression reads the actual count installed by its caller. */
-  closuresReadArgumentsLength?(): boolean;
+  /** A Prepared function expression reads the actual count (and extras) installed by its caller. */
+  closuresReadArgumentsEntry?(): boolean;
   /**
    * (#7354 O7) A named member of a dynamic value takes a compound write (`o.x += v`, `o.x++`): one `dyn.member_get`,
    * one `dyn.member_set`, legalized by the realm. The ordinary pipeline keeps its refusal.
@@ -6900,11 +6901,14 @@ function lowerIndexedArgument(
   return argumentObject.indexedArgumentAccess(
     access,
     cx,
-    (name, value) => {
-      if (value === undefined || !rhs) return boxed(name);
-      const binding = cx.scope.get(name.text);
-      if (!binding) demoteToLegacy("body-shape-rejected", "mapped index lost its parameter storage");
-      return storeIdentifierWrite(name, { kind: "scope", binding }, { source: rhs, lower: () => value }, cx);
+    {
+      parameter: (name, value) => {
+        if (value === undefined || !rhs) return boxed(name);
+        const binding = cx.scope.get(name.text);
+        if (!binding) demoteToLegacy("body-shape-rejected", "mapped index lost its parameter storage");
+        return storeIdentifierWrite(name, { kind: "scope", binding }, { source: rhs, lower: () => value }, cx);
+      },
+      key: (key) => lowerExpr(key, cx, IR_F64),
     },
     operation === "delete" ? operation : rhs && (() => boxed(rhs)),
   );
@@ -8016,7 +8020,7 @@ function lowerClosureCall(
     }
     args.push(argVal);
   }
-  if (cx.resolver?.closuresReadArgumentsLength?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
+  if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(expandedArgExprs.length);
   return cx.builder.emitClosureCall(callee, args, signature.returnType);
 }
 
@@ -13781,14 +13785,7 @@ function lowerCarrierConditional(expr: ts.ConditionalExpression, cx: LowerCtx): 
         lowerDiscardedExpression(peeled.expression, armCx);
         return armCx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
       }
-      const value = lowerExpr(arm, armCx, irDynamic());
-      const type = cx.builder.typeOf(value);
-      if (type.kind === "dynamic") return value;
-      const boxed = boxConcreteToDynamic(value, type, arm, armCx);
-      if (boxed === null) {
-        demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: conditional arm has no carrier in ${cx.funcName}`);
-      }
-      return boxed;
+      return lowerExpr(arm, armCx, irDynamic());
     },
     () => irDynamic(),
   );
@@ -13843,7 +13840,20 @@ function lowerConditionalBranches(
   const elseBody = cx.builder.collectBodyInstrs(() => {
     whenFalse = lowerArm(expr.whenFalse, elseCx, ttype);
   });
-  const joined = resultType(ttype, cx.builder.typeOf(whenFalse));
+  const ftype = cx.builder.typeOf(whenFalse);
+  const joined =
+    functionObjects.onPreparedDynamicLane(cx.resolver) && joinsOnCarrier(ttype, ftype)
+      ? irDynamic()
+      : resultType(ttype, ftype);
+  if (joined.kind === "dynamic")
+    [whenTrue, whenFalse] = [
+      [thenBody, whenTrue, expr.whenTrue, thenCx] as const,
+      [elseBody, whenFalse, expr.whenFalse, elseCx] as const,
+    ].map(
+      ([body, value, arm, armCx]) =>
+        armOnCarrier(cx.builder, { body, value, box: (v, t) => boxConcreteToDynamic(v, t, arm, armCx) }) ??
+        demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: conditional arm has no carrier in ${cx.funcName}`),
+    ) as [IrValueId, IrValueId];
   joinScopeStringEncodingFacts(cx.scope, [thenCx.scope, elseCx.scope]);
   return cx.builder.emitIfElse({
     cond,
@@ -14021,7 +14031,7 @@ function emitUnaryToNumber(
       randType.shape.fields.find((field) => field.name === "toString");
     if (method?.type.kind === "closure" && method.type.signature.params.length === 0) {
       const closure = cx.builder.emitObjectGet(rand, method.name, method.type);
-      if (cx.resolver?.closuresReadArgumentsLength?.()) cx.builder.emitDynPublishArgc(0);
+      if (cx.resolver?.closuresReadArgumentsEntry?.()) cx.builder.emitDynPublishArgc(0);
       const primitive = cx.builder.emitClosureCall(closure, [], method.type.signature.returnType);
       if (primitive === null || method.type.signature.returnType === null) {
         // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
@@ -15549,7 +15559,7 @@ function tryLowerUndefinedCompare(expr: ts.BinaryExpression, op: ts.SyntaxKind, 
   // Arguments and dynamic vectors carry undefined. A typed index needs a bounds proof.
   if (
     ts.isElementAccessExpression(other) &&
-    argumentObject.plannedArgumentIndex(other, cx.argumentsFrame) === undefined &&
+    argumentObject.plannedArgumentRead(other, cx.argumentsFrame) === undefined &&
     !isProvenInBoundsIr(other, cx) &&
     !isScriptVarVec(other.expression, cx) &&
     !(ts.isIdentifier(other.expression) && bindingHoldsDynamic(other.expression, cx))
@@ -16231,7 +16241,7 @@ function lowerDynamicClosure(expr: IrClosureLiteral, cx: LowerCtx): IrValueId | 
   return signature
     ? lowerClosureExpressionWithSignature(expr, signature, undefined, cx, {
         writtenParameterSlots: true,
-        readsArgumentsLength: readsOwnArgumentsLength(expr),
+        readsArgumentsEntry: readsOwnArgumentsEntry(expr),
         ...cx.resolver?.closureCodeStrictness?.(expr),
       })
     : null;
@@ -16521,7 +16531,7 @@ function liftClosureBody(
     domCallbackAuthority,
     functionMemberClosure,
     writtenParameterSlots,
-    readsArgumentsLength,
+    readsArgumentsEntry,
     functionCodeStrict,
     ambientThisStrict: thisStrict,
   }: ExactClosureLoweringOptions = {},
@@ -16561,11 +16571,13 @@ function liftClosureBody(
     initializer: ts.Expression;
   }[] = [];
   const defaultParamStart = signature.defaultParamStart ?? signature.params.length;
+  const parameterValues: IrValueId[] = [];
   for (let i = 0; i < expr.parameters.length; i++) {
     const p = expr.parameters[i]!;
     const t = signature.params[i]!;
     const name = ts.isIdentifier(p.name) ? p.name.text : `__pattern_param_${i}`;
     const v = builder.addParam(name, t);
+    parameterValues.push(v);
     if (ts.isIdentifier(p.name) && i >= defaultParamStart && p.initializer) {
       pendingDefaults.push({ name, rawValue: v, type: t, initializer: p.initializer });
     } else if (ts.isIdentifier(p.name)) scope.set(name, { kind: "local", value: v, type: t });
@@ -16580,6 +16592,8 @@ function liftClosureBody(
   };
   if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, closureSubtype);
   argumentObject.refuseArgumentsObjectUse(expr, cx.unselected, liftedName);
+  const scaffold = (cause: ts.Node, emit: () => void): void =>
+    sourceScope ? withGeneratedSourceSite(sourceScope, "binding-scaffold", cause, emit) : emit();
 
   builder.openBlock();
   if (functionMemberClosure) {
@@ -16601,16 +16615,11 @@ function liftClosureBody(
         if (dynamic === null) throw new Error("function-member closure entry adapter returned void");
         scope.set((parameter.name as ts.Identifier).text, { kind: "local", value: dynamic, type: irDynamic() });
       };
-      if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", parameter, bindParameter);
-      else bindParameter();
+      scaffold(parameter, bindParameter);
     }
   }
   // (#7106 Stage 4, #7354 C2) A lifted closure that reads its own `this` binds it at entry too.
-  if (thisStrict !== undefined) {
-    const bindThis = (): void => bindEntryThis(scope, builder, thisStrict);
-    if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", expr, bindThis);
-    else bindThis();
-  }
+  if (thisStrict !== undefined) scaffold(expr, () => bindEntryThis(scope, builder, thisStrict));
   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '` in assert.js's `sameValue`,
   // `if (a === undefined) a = 3` in a function value) reads through mutable storage, seeded from its entry value:
   // the slot a top-level function's reassigned parameter gets. Any other closure keeps its parameters immutable.
@@ -16621,26 +16630,24 @@ function liftClosureBody(
       const binding = scope.get(parameter.name.text);
       if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
       const param = { name: parameter.name.text, type: binding.type, value: binding.value };
-      const seed = (): void =>
-        lowerMutableParameterStorage(param, { resolver: cx.resolver }, liftedName, scope, builder);
-      if (sourceScope) withGeneratedSourceSite(sourceScope, "binding-scaffold", parameter, seed);
-      else seed();
+      scaffold(parameter, () =>
+        lowerMutableParameterStorage(param, { resolver: cx.resolver }, liftedName, scope, builder),
+      );
     }
   }
 
   // Read each capture out of __self (captureFieldTypes is parallel to captures, at index 0..N-1).
-  if (sourceScope)
-    withGeneratedSourceSite(sourceScope, "binding-scaffold", expr, () =>
-      lowerClosureCaptureBindings(captures, captureFieldTypes, selfV, builder, scope),
-    );
-  else lowerClosureCaptureBindings(captures, captureFieldTypes, selfV, builder, scope);
+  scaffold(expr, () => lowerClosureCaptureBindings(captures, captureFieldTypes, selfV, builder, scope));
 
+  // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
+  const argumentsFrame = readsArgumentsEntry
+    ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
+    : undefined;
+  if (argumentsFrame) argumentsFrame.count = builder.emitDynArgumentsLength(expr.parameters.length);
   const innerCx: LowerCtx = {
     ...sourceScope,
     builder,
-    ...(readsArgumentsLength
-      ? { argumentsFrame: { count: builder.emitDynArgumentsLength(expr.parameters.length) } }
-      : {}),
+    ...(argumentsFrame ? { argumentsFrame } : {}),
     scope,
     funcName: liftedName,
     ownerUnitId: cx.ownerUnitId,
@@ -16688,13 +16695,8 @@ function liftClosureBody(
     allocRegistry: cx.allocRegistry,
   };
 
-  for (const pending of pendingDefaults) {
-    if (sourceScope)
-      withGeneratedSourceSite(sourceScope, "binding-scaffold", pending.initializer, () =>
-        lowerClosureDefaultBinding(pending, builder, innerCx, scope, liftedName),
-      );
-    else lowerClosureDefaultBinding(pending, builder, innerCx, scope, liftedName);
-  }
+  for (const pending of pendingDefaults)
+    scaffold(pending.initializer, () => lowerClosureDefaultBinding(pending, builder, innerCx, scope, liftedName));
 
   for (const pending of pendingDestructures) {
     lowerBindingPattern(pending.pattern, pending.value, false, innerCx);
