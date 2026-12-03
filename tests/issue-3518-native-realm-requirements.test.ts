@@ -96,11 +96,17 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
+      "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.indexOf%",
+      "%String.prototype.lastIndexOf%",
+      "%String.prototype.slice%",
+      "%String.prototype.substring%",
       "%String.prototype.toString%",
       "%String.prototype.trim%",
       "%String.prototype.valueOf%",
+      // (#7693) Annex B's substr is listed after the standard members
+      "%String.prototype.substr%",
       "%Number%",
       "%Number.prototype.toString%",
       "%Number.prototype.valueOf%",
