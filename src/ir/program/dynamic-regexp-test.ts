@@ -105,7 +105,7 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
     const start = b.fresh();
     return [
       { kind: "const", value: { kind: "f64", value: 0 }, result: start, resultType: F64 },
-      realmMatch(contract, search, subject, start, [template], r),
+      realmCall(contract, [search, subject, start, template], r),
     ];
   };
   const builtin: Arm = (r) => [
@@ -281,18 +281,6 @@ function builtinExec<C extends MatchContract>(
     carried(name, key),
     realmCall("js.object.get", [regexp, key, regexp], index),
     ...b.toNumber(instr, index, start),
-    realmMatch(contract, regexp, subject, start, trailing, result),
+    realmCall(contract, [regexp, subject, start, ...trailing], result),
   ];
-}
-
-/** The realm's match `contract` of `subject` by `regexp` from the search position `start`. */
-function realmMatch<C extends MatchContract>(
-  contract: C,
-  regexp: IrValueId,
-  subject: IrValueId,
-  start: IrValueId,
-  trailing: TrailingOperands<C>,
-  result: IrValueId,
-): IrInstr {
-  return realmCall(contract, [regexp, subject, start, ...trailing], result);
 }

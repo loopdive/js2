@@ -501,7 +501,8 @@
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
-        "src/runtime/wasmgc/values/realm-regexp-replace.ts"
+        "src/runtime/wasmgc/values/realm-regexp-replace.ts",
+        "src/runtime/wasmgc/values/regexp-shared-instrs.ts"
       ],
       "minModules": 103
     },
@@ -1933,7 +1934,8 @@
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
-        "src/runtime/wasmgc/values/realm-regexp-replace.ts"
+        "src/runtime/wasmgc/values/realm-regexp-replace.ts",
+        "src/runtime/wasmgc/values/regexp-shared-instrs.ts"
       ],
       "minModules": 4
     },
@@ -18273,6 +18275,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/realm-regexp-replace.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-shared-instrs.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

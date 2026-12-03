@@ -62,7 +62,7 @@
  * import: every one of these is already part of the standalone object runtime.
  */
 import type { Instr, ValType } from "../ir/types.js";
-import { advanceStringIndexInstrs } from "../runtime/wasmgc/values/regexp-test-body.js";
+import { advanceStringIndexInstrs } from "../runtime/wasmgc/values/regexp-shared-instrs.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";

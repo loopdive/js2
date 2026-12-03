@@ -10,12 +10,9 @@
  *
  * The result is one growable UTF-16 array. The subject between matches, each substitution and each `$`-free run of
  * the template are copied in as a segment (data, start, count), so no intermediate string is made.
- *
- * Also the flags read the IR makes first (`__realm_regexp_global`, {@link regExpGlobalBody}).
  */
-import { REGEXP_GLOBAL_ANSWER } from "../../contracts/native-realm-catalog.js";
 import { RE_FLAG_G, RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
-import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import {
   blockLoop,
   i32Const as int,
@@ -24,14 +21,9 @@ import {
   localSet as set,
   localTee as tee,
 } from "./emit-idioms.js";
-import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
-import {
-  advanceStringIndexInstrs,
-  regExpFlagSet,
-  type RegExpBuiltinExecOperands,
-  type RegExpBuiltinMatch,
-} from "./regexp-test-body.js";
+import { advanceStringIndexInstrs, regExpFlagSet } from "./regexp-shared-instrs.js";
+import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-test-body.js";
 
 export interface RegExpReplaceOperands extends Omit<RegExpBuiltinExecOperands, "search"> {
   /** Pushes the flat replacement template, ToString(replaceValue). */
@@ -47,48 +39,6 @@ const sub = (): Instr => ({ op: "i32.sub" });
 const I32 = { kind: "i32" } as const;
 const DOLLAR = "$".charCodeAt(0);
 const LOCALS = ["length", "next", "start", "end", "from", "count", "t", "step", "run", "index", "code"] as const;
-
-/**
- * `__realm_regexp_global(regexp) -> i32`: whether the RegExp is global, read from its matcher, where its only own
- * property is `lastIndex` (which it is created with and cannot lose). Any other own property may be a `flags`,
- * `global` or `unicode` that Get(R, "flags") would see instead, so the answer is `shadowed`.
- */
-export function regExpGlobalBody(d: {
-  readonly object: TypeHandle;
-  readonly matcherField: number;
-  readonly carrier: TypeHandle;
-}): {
-  locals: LocalDef[];
-  body: Instr[];
-} {
-  const [object, matcher] = [1, 2];
-  return {
-    locals: [
-      { name: "object", type: { kind: "ref", typeIdx: d.object } },
-      { name: "matcher", type: { kind: "ref", typeIdx: d.carrier } },
-    ],
-    body: [
-      get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.object },
-      tee(object),
-      { op: "struct.get", typeIdx: d.object, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
-      int(1),
-      { op: "i32.eq" },
-      {
-        op: "if",
-        blockType: { kind: "val", type: I32 },
-        then: [
-          get(object),
-          { op: "struct.get", typeIdx: d.object, fieldIdx: d.matcherField },
-          set(matcher),
-          ...regExpFlagSet(matcher, d.carrier, RE_FLAG_G),
-        ],
-        else: [int(REGEXP_GLOBAL_ANSWER.shadowed)],
-      },
-    ],
-  };
-}
 
 /**
  * The function's locals and its reads of them. `out[0, length)` is the result so far; `segment[from, from + count)`
