@@ -81,7 +81,7 @@ export function reserveNativeRegExpPatternCompiler(
     results: [matcher],
   });
 
-  function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: readonly Instr[] }): void {
+  function fill(dependencies: { readonly exceptionTag: number; readonly throwSyntax: () => Instr[] }): void {
     tag = dependencies.exceptionTag;
     for (const { token, body } of helpers) tx.fillFunction(token, body());
     tx.fillFunction(
@@ -90,7 +90,7 @@ export function reserveNativeRegExpPatternCompiler(
         flatStringTypeIdx: layout.nativeStrTypeIdx,
         regexpTypeIdx: carrier.typeIndex,
         flattenFuncIdx: flatten.flatten.handle,
-        throwSyntax: [...dependencies.throwSyntax],
+        throwSyntax: dependencies.throwSyntax(),
         afterCreate: [{ op: "call", funcIdx: escapeSource.handle }],
       }),
     );

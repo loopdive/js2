@@ -182,7 +182,12 @@ export const raisedErrors = (uses: readonly Use[]): readonly RaisedErrorName[] =
   );
 /** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
-const CHAIN_FEATURES: ReadonlySet<string> = new Set(["js.object.get", "js.object.set", "js.object.has"]);
+const CHAIN_FEATURES: ReadonlySet<string> = new Set([
+  "js.object.get",
+  "js.object.set",
+  "js.object.has",
+  "js.object.computed-known",
+]);
 const readsRestrictedFunctionKey = (use: Use): boolean =>
   CHAIN_FEATURES.has(use.feature) && RESTRICTED_FUNCTION_KEYS.includes(use.constantKey);
 /** Whether some function of `program` binds a caught value: the one way a thrown error becomes a program value. */

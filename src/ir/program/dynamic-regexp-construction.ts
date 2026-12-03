@@ -10,12 +10,11 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isRealmRegExp } from "./dynamic-regexp-test.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { holdsRegExpExec } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
+import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
 function initializerString(
@@ -25,16 +24,12 @@ function initializerString(
   result: IrValueId,
 ): IrInstr[] {
   const text = b.fresh();
-  const empty: Arm = (r) => [b.text("", r)];
-  if (value === undefined) return [...empty(text), carried(text, result)];
-  const converted: Arm = (r) => b.stringOf(instr, value, r);
-  if (!b.kinds.kindsOf(value).includes("undefined")) return [...converted(text), carried(text, result)];
-  const isUndefined = b.fresh();
-  return [
-    ...b.anyKind(instr, ["undefined"], value, isUndefined),
-    b.branch(isUndefined, empty, converted, text),
-    carried(text, result),
-  ];
+  const absent: Arm = (r) => [b.text("", r)];
+  const present =
+    (held: IrValueId): Arm =>
+    (r) =>
+      b.stringOf(instr, held, r);
+  return [...unlessUndefined(b, instr, value, { absent, present }, text, STRING), carried(text, result)];
 }
 
 /** Construct a RegExp from evaluated arguments: the pattern's and the flags' strings, then the realm's object. */

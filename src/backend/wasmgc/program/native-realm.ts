@@ -50,7 +50,6 @@ import {
   assertNativeStringValueReservationInput,
   planNativeStringValuePhysical,
   reserveNativeStringValueResources,
-  nativeStringValueReservationInventory,
   requireCompletedNativeStringValues,
   type NativeStringValueReservationInput,
   type NativeStringValueReservations,
@@ -289,7 +288,6 @@ function current(tx: PhysicalModuleReservations, pack: NativeRealmReservations):
   assertFoundationVectors(owner.input, owner.vectorPlan);
   if (owner.input.realmRequirements !== pack.requirements) fail("substituted realm input identity");
   requireNativeVectorTypeReservations(tx, owner.vectors, owner.vectorPlan);
-  nativeStringValueReservationInventory(tx, pack.strings);
   nativeInvocationSubstrateReservationInventory(tx, pack.substrate);
   requireNativeBuiltinFunctionRequests(tx, pack.requests);
   if (owner.population) {
@@ -781,9 +779,9 @@ function fillRealmRegExp(
     return builtinThrow(kernel, error.handle, kernel.text(message));
   };
   const throwSyntax = () => realmThrow("SyntaxError", "Invalid regular expression");
-  k.regexpCompiler?.fill({ exceptionTag: kernel.exceptionTag, throwSyntax: throwSyntax() });
+  k.regexpCompiler?.fill({ exceptionTag: kernel.exceptionTag, throwSyntax });
   regexp.fill({
-    ...(k.regexpCompiler ? { construction: { throwSyntax, undefinedValue: () => builtinUndefined(kernel) } } : {}),
+    construction: { throwSyntax, undefinedValue: () => builtinUndefined(kernel) },
     prototype: prototype.global,
     initialize: k.kernel.functions.initialize,
     createMatcher: pack.strings.regexp.literals.matcher,

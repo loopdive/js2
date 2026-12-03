@@ -54,6 +54,12 @@ export interface LiteralDynamicCodeReceipt {
   readonly dependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
 }
 
+/** The program's literal sites, by kind. */
+export type LiteralDynamicCodeSites = Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites">;
+
+/** A program without literal sites. */
+export const NO_LITERAL_DYNAMIC_CODE: LiteralDynamicCodeSites = { evalCalls: new Map(), functionSites: new Map() };
+
 /** The script a qualifying site's text becomes: its name and its text. */
 export interface LiteralDynamicCodeText {
   readonly kind: LiteralDynamicCodeKind;
@@ -162,7 +168,7 @@ const NOT_PRISTINE: Readonly<Record<LiteralDynamicCodeKind, string>> = {
  * gave it, so census rows compare across the move.
  */
 export function literalDynamicCodeSiteRefusal(
-  code: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites">,
+  code: LiteralDynamicCodeSites,
   contracts: Pick<ProgramDynamicContracts, "resolver" | "ambientThisMayBeGlobal">,
 ): IrUnsupportedError | undefined {
   const kinds = [
@@ -173,6 +179,14 @@ export function literalDynamicCodeSiteRefusal(
     for (const site of sites)
       if (!builtinIsPristine(site.expression as ts.Identifier, contracts)) return siteRefusal(NOT_PRISTINE[kind]);
   return undefined;
+}
+
+/**
+ * (#7706) The callee of each site: the `eval` or `Function` reference whose text the program holds as a source, so it
+ * runs no code the program's sources do not show.
+ */
+export function literalDynamicCodeCallees(code: LiteralDynamicCodeSites): ReadonlySet<ts.Node> {
+  return new Set([...code.evalCalls.keys(), ...code.functionSites.keys()].map((site) => site.expression));
 }
 
 /**

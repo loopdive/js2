@@ -338,7 +338,8 @@ it("#7354 F0 keeps a goal-dependent early error when the goal is unstated", asyn
 // compiles; an illegal one is kept (and refused where it lowers) in every option set whose goal could be the one
 // that rejects it. `await 0` in a plain function is rejected under both goals.
 const SCRIPT_ONLY = "var g = function () { return import.meta; };";
-const MODULE_ONLY = "var g = function () { var await; };";
+// (#7763) A trailing `var` lowers now, so the kept body also reads `new.target`, which refuses as LEGAL's would.
+const MODULE_ONLY = "var g = function () { var await; return new.target; };";
 const BOTH = "var g = function () { await 0; };";
 const LEGAL = "var g = function () { return new.target; };";
 /** The runner's options with the goal flags replaced (`undefined` leaves one unstated). */
