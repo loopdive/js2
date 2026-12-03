@@ -2,8 +2,8 @@
 //
 // #7352 (array PR A) — `Array` as a realm value on the Prepared path: `Array` and `Array.prototype` as values,
 // `Array(…)` / `new Array(…)`, `Array.isArray` called and held, `length`, constant index keys, the "Array" tag,
-// `instanceof Array`, `constructor`. What PR A leaves out (for-of, every Array.prototype method body, ToPrimitive of
-// an array) refuses or aborts; literals and computed keys are #7579's (tests/issue-7579-array-literals.test.ts).
+// `instanceof Array`, `constructor` and `Array.prototype.join`. For-of and Array ToPrimitive still refuse or abort;
+// literals and computed keys are #7579's (tests/issue-7579-array-literals.test.ts).
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -83,6 +83,10 @@ try { var a = Array(); a.length = 4294967296; } catch (e) { out += e.name; }`,
     "delete of an array's elements and its length",
     'var a = new Array(1, 2, 3);\nvar out = "" + delete a["1"] + a["1"] + delete a[0] + a[0] + delete a.length + a.length;',
   ],
+  [
+    "join as a direct method and through call",
+    'var out = Array(1, 2).join("-") + ":" + Array.prototype.join.call(Array(1, 2));',
+  ],
 ];
 
 describe("#7352 — Array as a realm value agrees with node", () => {
@@ -115,15 +119,11 @@ describe("#7352 — a call of a value that is not callable", () => {
   const caught = (statements: string) =>
     `var out = "none"; try { ${statements} } catch (e) { out = String(e instanceof TypeError); }`;
   it.each(NOT_CALLABLE)("%s: the TypeError", async (_label, statements) => agrees(caught(statements)), SLOW);
-  it.each(NOT_CALLABLE.slice(0, 3))(
+  it.each(NOT_CALLABLE)(
     "%s: the TypeError without a source function",
     async (_label, statements) => agreesWithNode(caught(statements), true, runnerOptions(), freshRealmOut),
     SLOW,
   );
-  // Without a source function a call no built-in test answers refuses at compile time: no dispatcher exists.
-  it("an own join of an array, unread: refuses without a source function", async () => {
-    expect(await refusal(caught(NOT_CALLABLE[3]![1]), runnerOptions())).not.toBe("");
-  });
   it(
     "the arguments are evaluated before the TypeError",
     () =>
@@ -143,7 +143,7 @@ describe("#7352 — a call of a value that is not callable", () => {
 });
 
 describe("#7352 — what PR A leaves out refuses or aborts", () => {
-  // An array's `toString` is Array.prototype's (`join`), which the realm does not hold yet: ToPrimitive tests the
+  // The realm still lacks Array.prototype's `toString`: ToPrimitive tests the
   // brand first and aborts before any read, whatever the array's chain holds.
   it.each([
     ["concatenation", 'var a = Array(1, 2); var out = "" + a;'],
@@ -151,8 +151,6 @@ describe("#7352 — what PR A leaves out refuses or aborts", () => {
     ["a comparison", "var f = function (x) { return x < 3; }; var out = String(f(Array(1)));"],
     ["Number()", "var out = String(Number(new Array(2)));"],
     ["an own toString", 'var a = Array(1); a.toString = function () { return "own"; }; var out = String(a);'],
-    ["a call of a held method", 'var out = Array(1, 2).join("-");'],
-    ["a held method called through call", "var out = Array.prototype.join.call(Array(1, 2));"],
     ["a string length value", 'var a = Array(1, 2); a.length = "1"; var out = String(a.length);'],
     [
       "for-of over an array",
