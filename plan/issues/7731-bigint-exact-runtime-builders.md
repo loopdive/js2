@@ -224,6 +224,38 @@ All pass, with no budget grant:
 `scripts/compiler-boundaries.json` lists the two new files as `native-runtime`. It also records the remaining
 boundary of `bigint-wide-parse.ts`, `bigint-format-native.ts` and `bigint-wide.ts`.
 
+### Release-review fixes (2026-12-03, PR #7770 review on head `95040514`)
+
+- **Counter loops.** `skipLeadingWhitespace`, the limb scan's digit loop and the i64 scanner's digit loop now call
+  `counterLoopInstrs`. The trailing scan in `trimStringBounds` is the only hand-written whitespace loop left; both
+  scans share `breakUnlessWhitespace`, so the 7-parameter `scanWhitespace` is gone.
+- **One slot table.** `localSlotTable(base, { KEY: LocalDef, … })` (`emit-idioms.ts`) derives the slot indices and
+  the `LocalDef[]` from one ordered table. The limb scan, the i64 scanner and both formatters use it. The
+  `SCAN_SLOTS` tuple, the `O_*` offsets and the fixed slot objects are gone. Local names and types are unchanged.
+- **Nits.** `bigint-wide-parse.ts` uses its `get`/`set` throughout. The `$NativeString` field constants and
+  `nativeStringBoundsInstrs` now follow `createNativeStringShape`. The private `get`/`set`/`i32c` copies are
+  noted in #7741.
+
+Bytes, against `95040514` (a `git archive` of that head):
+
+| Check | Result |
+|---|---|
+| `byte-diff-corpus --corpus sample --compare` | IDENTICAL: 2,222 identical binaries, 522 compile errors on both, 0 differ, 0 crash, 0 order-dependent |
+| `.tmp/bigint-bytes.mts`, standalone | 14/14 sha256 equal |
+| `check:prepared-bytes` | 804/804 rows identical |
+
+Scoped tests: `issue-6656*`, `issue-6642*` and `issue-1644*`, the shared-module suites, and the passing standalone
+JSON and parse-number suites. That is 24 files: 338 passed, 15 skipped.
+
+Gates pass:
+
+- loc and func budgets, against the merge base and with `LOC_GATE_BASE=ecfa2adb`;
+- coercion-sites, oracle-ratchet and dead-exports;
+- compiler-boundaries inventory;
+- typecheck and lint.
+
+Net −68 lines across the changed source files.
+
 ## Follow-up
 
 The two StringToBigInt scanners are not folded, because folding changes legacy bytes. That work is filed as

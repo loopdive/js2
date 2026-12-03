@@ -103,6 +103,20 @@ export function createNativeStringType(layout: NativeStringLayout): TypeDef {
     createNativeStringShape({ kind: "ref", typeIdx: layout.nativeStrDataTypeIdx }, layout.anyStrTypeIdx),
   );
 }
+
+export function createNativeStringShape<R, P>(data: R, parent: P): StringStructShape<R, P> {
+  return {
+    kind: "struct",
+    name: "NativeString",
+    fields: [
+      { name: "len", type: { kind: "i32" }, mutable: false },
+      { name: "off", type: { kind: "i32" }, mutable: false },
+      { name: "data", type: data, mutable: false },
+    ],
+    parent,
+  };
+}
+
 /** `$NativeString` field indices, in `createNativeStringShape`'s order. */
 const NATIVE_STR_FIELD_LEN = 0;
 const NATIVE_STR_FIELD_OFF = 1;
@@ -130,19 +144,6 @@ export function nativeStringBoundsInstrs(
     { op: "i32.add" },
     { op: "local.set", index: end },
   ];
-}
-
-export function createNativeStringShape<R, P>(data: R, parent: P): StringStructShape<R, P> {
-  return {
-    kind: "struct",
-    name: "NativeString",
-    fields: [
-      { name: "len", type: { kind: "i32" }, mutable: false },
-      { name: "off", type: { kind: "i32" }, mutable: false },
-      { name: "data", type: data, mutable: false },
-    ],
-    parent,
-  };
 }
 
 export function createConsStringType(layout: NativeStringLayout): TypeDef {

@@ -7,7 +7,7 @@
 import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import type { BigIntCarrierTypes } from "./bigint-carrier-body.js";
 import { WIDE_FIELD_MAG, WIDE_FIELD_SIGN } from "./bigint-carrier-layouts.js";
-import { whileLoopInstrs } from "./emit-idioms.js";
+import { localSlotTable, whileLoopInstrs } from "./emit-idioms.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 const I32: ValType = { kind: "i32" };
@@ -16,10 +16,32 @@ const I64: ValType = { kind: "i64" };
 const P_VALUE = 0;
 const P_RADIX = 1;
 
-/** Locals of the i64 formatter. */
-const NARROW_SLOTS = { BUF: 2, CURSOR: 3, MAGNITUDE: 4, DIGIT: 5 } as const;
-/** Locals of the wide formatter. */
-const WIDE_SLOTS = { WIDE: 2, WORK: 3, N: 4, BUF: 5, CURSOR: 6, I: 7, REM: 8, CUR: 9, DIGIT: 10, CAP: 11 } as const;
+/** The i64 formatter's locals, after its two parameters. */
+function narrowSlots(layout: NativeStringLayout) {
+  return localSlotTable(P_RADIX + 1, {
+    BUF: { name: "buffer", type: { kind: "ref", typeIdx: layout.nativeStrDataTypeIdx } },
+    CURSOR: { name: "cursor", type: I32 },
+    MAGNITUDE: { name: "magnitude", type: I64 },
+    DIGIT: { name: "digit", type: I32 },
+  });
+}
+
+/** The wide formatter's locals, after its two parameters. */
+function wideSlots(layout: NativeStringLayout, carriers: BigIntCarrierTypes) {
+  return localSlotTable(P_RADIX + 1, {
+    WIDE: { name: "wide", type: { kind: "ref_null", typeIdx: carriers.wide } },
+    WORK: { name: "work", type: { kind: "ref_null", typeIdx: carriers.limbs } },
+    N: { name: "n", type: I32 },
+    BUF: { name: "buf", type: { kind: "ref_null", typeIdx: layout.nativeStrDataTypeIdx } },
+    CURSOR: { name: "cursor", type: I32 },
+    I: { name: "i", type: I32 },
+    REM: { name: "rem", type: I64 },
+    CUR: { name: "cur", type: I64 },
+    DIGIT: { name: "digit", type: I32 },
+    CAP: { name: "cap", type: I32 },
+  });
+}
+type WideAt = ReturnType<typeof wideSlots>["at"];
 
 /** The i64 buffer: sign + 64 binary digits + spare. */
 const BUFFER_CAPACITY = 66;
@@ -74,7 +96,8 @@ function stringFromCursor(layout: NativeStringLayout, buf: number, cursor: numbe
 
 /** `bigint_toString_radix(i64, i32) -> externref`: the signed i64 `value` in `radix`. */
 export function buildI64ToStringRadixDefinition(layout: NativeStringLayout): { locals: LocalDef[]; body: Instr[] } {
-  const { BUF, CURSOR, MAGNITUDE, DIGIT } = NARROW_SLOTS;
+  const { at, locals } = narrowSlots(layout);
+  const { BUF, CURSOR, MAGNITUDE, DIGIT } = at;
   const data = layout.nativeStrDataTypeIdx;
   const write = (code: Instr[]): Instr[] => writeAtCursor(data, BUF, CURSOR, code);
   const body: Instr[] = [
@@ -125,20 +148,12 @@ export function buildI64ToStringRadixDefinition(layout: NativeStringLayout): { l
     ...stringFromCursor(layout, BUF, CURSOR, [i32c(BUFFER_CAPACITY - 1)]),
     { op: "return" },
   ];
-  return {
-    locals: [
-      { name: "buffer", type: { kind: "ref", typeIdx: data } },
-      { name: "cursor", type: I32 },
-      { name: "magnitude", type: I64 },
-      { name: "digit", type: I32 },
-    ],
-    body,
-  };
+  return { locals, body };
 }
 
 /** `n -= 1` while the top limb `work[n - 1]` is zero. */
-function trimLeadingZeroLimbs(carriers: BigIntCarrierTypes): Instr[] {
-  const { WORK, N } = WIDE_SLOTS;
+function trimLeadingZeroLimbs(carriers: BigIntCarrierTypes, at: WideAt): Instr[] {
+  const { WORK, N } = at;
   return whileLoopInstrs([
     get(N),
     { op: "i32.eqz" },
@@ -157,8 +172,8 @@ function trimLeadingZeroLimbs(carriers: BigIntCarrierTypes): Instr[] {
 }
 
 /** One short division of `work[0..n)` by the radix, most significant limb first; the remainder is the next digit. */
-function divideStep(layout: NativeStringLayout, carriers: BigIntCarrierTypes): Instr[] {
-  const { WORK, N, BUF, CURSOR, I, REM, CUR, DIGIT } = WIDE_SLOTS;
+function divideStep(layout: NativeStringLayout, carriers: BigIntCarrierTypes, at: WideAt): Instr[] {
+  const { WORK, N, BUF, CURSOR, I, REM, CUR, DIGIT } = at;
   return [
     { op: "i64.const", value: 0n },
     set(REM),
@@ -210,7 +225,8 @@ export function buildWideBigIntToStringRadixDefinition(
   layout: NativeStringLayout,
   carriers: BigIntCarrierTypes,
 ): { locals: LocalDef[]; body: Instr[] } {
-  const { WIDE, WORK, N, BUF, CURSOR, CAP } = WIDE_SLOTS;
+  const { at, locals } = wideSlots(layout, carriers);
+  const { WIDE, WORK, N, BUF, CURSOR, CAP } = at;
   const data = layout.nativeStrDataTypeIdx;
   const capMinusOne = (): Instr[] => [get(CAP), i32c(1), { op: "i32.sub" }];
   const body: Instr[] = [
@@ -241,11 +257,11 @@ export function buildWideBigIntToStringRadixDefinition(
     ...capMinusOne(),
     set(CURSOR),
     ...whileLoopInstrs([
-      ...trimLeadingZeroLimbs(carriers),
+      ...trimLeadingZeroLimbs(carriers, at),
       get(N),
       { op: "i32.eqz" },
       { op: "br_if", depth: 1 },
-      ...divideStep(layout, carriers),
+      ...divideStep(layout, carriers, at),
     ]),
     get(WIDE),
     { op: "struct.get", typeIdx: carriers.wide, fieldIdx: WIDE_FIELD_SIGN },
@@ -254,19 +270,5 @@ export function buildWideBigIntToStringRadixDefinition(
     { op: "if", blockType: { kind: "empty" }, then: writeAtCursor(data, BUF, CURSOR, [i32c(45)]) },
     ...stringFromCursor(layout, BUF, CURSOR, capMinusOne()),
   ];
-  return {
-    locals: [
-      { name: "wide", type: { kind: "ref_null", typeIdx: carriers.wide } },
-      { name: "work", type: { kind: "ref_null", typeIdx: carriers.limbs } },
-      { name: "n", type: I32 },
-      { name: "buf", type: { kind: "ref_null", typeIdx: data } },
-      { name: "cursor", type: I32 },
-      { name: "i", type: I32 },
-      { name: "rem", type: I64 },
-      { name: "cur", type: I64 },
-      { name: "digit", type: I32 },
-      { name: "cap", type: I32 },
-    ],
-    body,
-  };
+  return { locals, body };
 }
