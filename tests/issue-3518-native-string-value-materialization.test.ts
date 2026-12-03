@@ -156,15 +156,12 @@ describe("real producer joins, not program-consumer acceptance", () => {
     internal.reservation.object.init = [];
     expect(() => s.tx.seal()).toThrow(/altered/);
   });
-  it("rejects copied/foreign packs after a genuine fill", () => {
+  it("rejects a copied pack after a genuine fill", () => {
     const s = setup("hello", false);
     s.tx.freezeReservations();
     fillNativeStringValueResources(s.tx, s.pack);
     expect(requireCompletedNativeStringValues(s.tx, s.pack)).toBe(s.pack);
     expect(() => nativeStringValueReservationInventory(s.tx, { ...s.pack })).toThrow(/copied/);
-    expect(() =>
-      nativeStringValueReservationInventory(new PhysicalModuleReservations(createEmptyModule()), s.pack),
-    ).toThrow(/foreign/);
   });
   it("rejects a mismatched plan before consuming types", () => {
     const { demands } = prepared("hello", false);

@@ -32,3 +32,39 @@ it(
     ),
   300_000,
 );
+
+it(
+  "allows constant index reads, writes and deletes without virtual String indices",
+  () =>
+    agreesWithNode(
+      `function change(object) {
+  var read = object[1];
+  object[1] = 7;
+  var written = object[1];
+  return read + ":" + written + ":" + delete object[1] + ":" + typeof object[1];
+}
+var array = [0, 3];
+var object = { 1: 4 };
+var empty = new String("");
+var out = change(array) + "|" + change(object) + "|" + change(empty);`,
+      true,
+      runnerOptions(),
+    ),
+  300_000,
+);
+
+it.each([
+  ["read", "return object[1];"],
+  ["write", "object[1] = 7;"],
+  ["delete", "delete object[1];"],
+])(
+  "retains the String wrapper guard for a constant index %s",
+  async (operation, statement) => {
+    await abortsAtRunTime(
+      `function access(object) { ${statement} } access(new String("abc"));`,
+      runnerOptions(),
+      `member ${operation} '1' of an object that may be a String object: needs its index properties`,
+    );
+  },
+  300_000,
+);
