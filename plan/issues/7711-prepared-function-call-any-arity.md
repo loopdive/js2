@@ -1,7 +1,8 @@
 ---
 id: 7711
 title: "Prepared path: Function.prototype.call with any number of arguments (no fixed cap)"
-status: in-progress
+status: done
+completed: 2026-12-03
 created: 2026-12-03
 updated: 2026-12-03
 priority: high
@@ -102,8 +103,11 @@ bound [[Call]] end in the same `apply-arguments` call; no new callable kind.
   `js.closure.apply-arguments`), which the bound [[Call]] shares; `CALL_ARGUMENTS`,
   the `__call_fn_method_N` ladder and `CallerCall.values` are gone, and the caller
   reads `BUILTIN_ARGUMENTS` elements in every program. `buildArgumentsDefinition`
-  takes a null tail as an empty one. The `apply-arguments` / `arguments`
-  callables are demanded by their call sites, so no gate changed. Net −12 src LOC.
+  takes a null tail as an empty one (no allocation: the head's array is the
+  zero-length copy source). The `apply-arguments` / `arguments`
+  callables are demanded by their call sites, so no gate changed. `CallerCall`
+  narrows `BuiltinCall.argumentVector` instead of a duplicate `vector` field.
+  Net −3 src LOC (LOC gate, base `63877b0e`).
 - Repro runs (base: `RuntimeError: unreachable`). Bytes, local probe
   2026-12-03 on `841c7db7`: a three-argument `f.call` program 51 636 → 51 530 B.
 - Tests (local, 2026-12-03): `issue-7711-function-call-arity` 3/3;
@@ -113,3 +117,13 @@ bound [[Call]] end in the same `apply-arguments` call; no new callable kind.
   "missing body" abort rows in `issue-7560-apply` and `issue-7560-bind` also
   failed on base `841c7db7`: #7716 gave `Array.prototype.join` a body, so they
   now use `reverse`, which the realm still lacks.
+- Bytes (2026-12-03, head `d6f6c94b` vs `origin/main` `63877b0e`):
+  `check:prepared-bytes` identical (its fixtures do not spell `call`);
+  `byte-diff-corpus --corpus sample` IDENTICAL (2226 binaries).
+- Adversarial review (fresh agent): no blockers or correctness bugs (probes vs
+  node: strict/sloppy `this`, `arguments.length`, non-callable receiver,
+  built-in and bound callees, `call.call`, `call.apply`, throws; 300k-call loop
+  179 ms head vs 183 ms base). Fixed: per-call empty-array allocation,
+  duplicate vector field, tuple parameter, stale test header. Left: the inline
+  null-carrier constant repeats a pattern in four other modules (pre-existing;
+  follow-up cleanup).
