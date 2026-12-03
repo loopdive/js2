@@ -3,7 +3,7 @@
 import { ts } from "../ts-api.js";
 import { sourceBooleanAnyResult } from "../frontend/boolean-return-boundary.js";
 import { prepareSourceClosureInvocations } from "./source-closure-invocation.js";
-import { checkerScalar, programDynamicContracts, type ProgramDynamicContracts } from "./source-dynamic-contracts.js";
+import { checkerScalar, programDynamicContracts, type DynamicSourceInput } from "./source-dynamic-contracts.js";
 import { lowerSourceUnit, type SourceUnitLowering } from "./program-source-units.js";
 import type { AbortBodies } from "./abort-bodies.js";
 import type { TypedIrProgramInput } from "./program/input-contracts.js";
@@ -841,16 +841,14 @@ function createSourceMapProjector(
   });
 }
 
-export interface IrProgramSourceInput {
+export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly sourceMap?: IrSourceMapCaptureRequest;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
-  readonly checker: ts.TypeChecker;
   readonly oracle?: TypeOracle;
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;
-  readonly codeStrictness?: (node: ts.Node) => boolean;
   /**
    * (#7354 U) Present: a function whose body cannot be lowered gets the run-time abort as its body and is recorded
    * here (`abort-bodies.ts`). Absent: the program is refused. Only the test262 Prepared entry switches it on.
@@ -1367,7 +1365,7 @@ function prepareSourceFunctionSignatures(
   nativeFamily: NativeAsyncSourceFamilies | undefined,
   signatures: Map<IrUnitId, IrDirectCallSignature>,
   bodyResults: Map<IrUnitId, IrType | null>,
-  dynamic: ProgramDynamicContracts,
+  dynamic: ReturnType<typeof programDynamicContracts>,
   diagnostic: SourceDiagnosticOwner,
 ): void {
   for (const unit of inventory.terminalUnits) {

@@ -40,7 +40,7 @@ import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
-import { isScriptThis } from "./this-binding.js";
+import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 /**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
@@ -67,6 +67,7 @@ export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
   readsDeclarationValue: boolean,
   globals: RealmGlobals,
+  topLevelThis: TopLevelThisPlan = planTopLevelThis(),
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -160,7 +161,7 @@ export function programObjects(
       ts.isAccessor(node) ||
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
-    globalObject ||= isScriptThis(node);
+    globalObject ||= topLevelThis(node) === "script";
     if (ts.isPropertyAccessExpression(node)) namesPow ||= node.name.text === "pow";
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       namesPow ||= node.argumentExpression.text === "pow";
