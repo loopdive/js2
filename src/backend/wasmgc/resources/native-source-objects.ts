@@ -250,6 +250,8 @@ type Row =
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
+      /** (#7715) The bound function formats array index keys (RegExp exec's match Array). */
+      readonly formatsIndexKeys?: true;
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
@@ -288,6 +290,7 @@ const ROWS = {
   "js.object.regexp-exec": {
     binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
+    formatsIndexKeys: true,
   },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
@@ -626,13 +629,14 @@ export function nativeSourceObjectResourceKey(
   return isServed(feature) ? servedKey(realmKey, feature) : undefined;
 }
 
+const rowOf = (feature: NativeSourceObjectFeature): Row => ROWS[feature];
 const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Body }> | undefined => {
-  const row: Row = ROWS[feature];
+  const row = rowOf(feature);
   return "body" in row ? row : undefined;
 };
-/** (#7574, #7710) Whether a served contract's body formats array index keys, which the realm arrays then reserve. */
+/** (#7574, #7710, #7715) Whether a served contract formats array index keys, which the realm arrays then reserve. */
 export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
-  features.some((feature) => isServed(feature) && adapterOf(feature)?.formatsIndexKeys === true);
+  features.some((feature) => isServed(feature) && rowOf(feature).formatsIndexKeys === true);
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [

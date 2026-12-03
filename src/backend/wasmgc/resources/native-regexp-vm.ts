@@ -142,6 +142,7 @@ export function reserveNativeStaticRegExpVm(
         stackPoolGlobalIdx,
         capsDummyGlobalIdx,
         reuseFrames: true,
+        typedLocalJoins: true,
         linearSafeFuncIdx: undefined,
         stepCapThrow,
       }),

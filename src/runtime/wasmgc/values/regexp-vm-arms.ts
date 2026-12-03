@@ -37,6 +37,12 @@ export interface RegExpRunOperands {
   /** Rewrite a dead frame in its stack slot instead of allocating one per SPLIT. */
   reuseFrames: boolean;
   /**
+   * Set the non-nullable `stack` and `snap` locals once, after a value-typed `if`, instead of in each arm: the
+   * physical realm module (`native-regexp-vm.ts`) needs it for the validator. The legacy module keeps the per-arm
+   * sets, so its gc output stays byte-identical (CLAUDE.md, JS-environment bytes) until that change is approved.
+   */
+  typedLocalJoins: boolean;
+  /**
    * `__regex_linear_safe`, when the target has the linear fallback: a program
    * it accepts returns `REGEXP_RUN_BUDGET_EXHAUSTED` instead of throwing.
    */
@@ -119,27 +125,40 @@ export function runLocals(operands: Operands): LocalDef[] {
 // snapshot allocation nor the restore copy — the snapshot is the shared
 // `capsDummyGlobalIdx` array instead.
 function snapshotCaps(operands: Operands, intoLocal: number): Instr[] {
-  const { i32ArrayTypeIdx: i32Arr, capsDummyGlobalIdx } = operands;
-  return [
+  const { i32ArrayTypeIdx: i32Arr, capsDummyGlobalIdx, typedLocalJoins } = operands;
+  const copy: Instr[] = [
+    // array.copy(dst=SNAP, dstIdx=0, src=CAPS, srcIdx=0, len=NSLOTS)
+    { op: "i32.const", value: 0 },
+    { op: "local.get", index: CAPS },
+    { op: "i32.const", value: 0 },
     { op: "local.get", index: NSLOTS },
-    { op: "i32.const", value: 2 },
-    { op: "i32.gt_s" },
+    { op: "array.copy", dstTypeIdx: i32Arr, srcTypeIdx: i32Arr },
+  ];
+  const fresh: Instr[] = [
+    // SNAP = array.new_default(NSLOTS)
+    { op: "local.get", index: NSLOTS },
+    { op: "array.new_default", typeIdx: i32Arr },
+  ];
+  const guard: Instr[] = [{ op: "local.get", index: NSLOTS }, { op: "i32.const", value: 2 }, { op: "i32.gt_s" }];
+  if (!typedLocalJoins)
+    return [
+      ...guard,
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [...fresh, { op: "local.set", index: intoLocal }, { op: "local.get", index: intoLocal }, ...copy],
+        else: [
+          { op: "global.get", index: capsDummyGlobalIdx },
+          { op: "local.set", index: intoLocal },
+        ],
+      },
+    ];
+  return [
+    ...guard,
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "ref", typeIdx: i32Arr } },
-      then: [
-        // SNAP = array.new_default(NSLOTS)
-        { op: "local.get", index: NSLOTS },
-        { op: "array.new_default", typeIdx: i32Arr },
-        { op: "local.tee", index: intoLocal },
-        // array.copy(dst=SNAP, dstIdx=0, src=CAPS, srcIdx=0, len=NSLOTS)
-        { op: "i32.const", value: 0 },
-        { op: "local.get", index: CAPS },
-        { op: "i32.const", value: 0 },
-        { op: "local.get", index: NSLOTS },
-        { op: "array.copy", dstTypeIdx: i32Arr, srcTypeIdx: i32Arr },
-        { op: "local.get", index: intoLocal },
-      ],
+      then: [...fresh, { op: "local.tee", index: intoLocal }, ...copy, { op: "local.get", index: intoLocal }],
       else: [{ op: "global.get", index: capsDummyGlobalIdx }],
     },
     { op: "local.set", index: intoLocal },
