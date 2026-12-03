@@ -91,3 +91,52 @@ parser or formatter.
    - No grant is expected; any grant is justified here, dated.
 4. **Gates.** loc, func, coercion, oracle-ratchet, dead-exports, compiler-boundaries inventory and typecheck all
    pass.
+
+## Result
+
+Measured 2026-12-03 on branch head over base `35620698` (main `bd05368b` plus the plan commit). The base tree was a
+file copy of `src/` with the three codegen files taken from `HEAD`.
+
+### Exported builders
+
+- `buildBigIntCtorCarrierRescan(types: ScanTypes, flatten: FuncHandle): { locals: LocalDef[]; body: Instr[] }` in
+  `src/runtime/wasmgc/values/bigint-wide-parse-body.ts`, with
+  `ScanTypes = { str, data, limbs, wide, narrow, anyStr: TypeHandle }`. The body expects the operand's validated low
+  64 bits (i64) on the stack and param 0 the `externref` operand; the caller prepends its validating call. The
+  locals are slots 1..16; a caller's own locals go after them.
+- `buildI64ToStringRadixBody(types: BigIntStringTypes): { locals; body }` and
+  `buildWideBigIntToStringRadixBody(types: WideBigIntStringTypes): { locals; body }` in
+  `src/runtime/wasmgc/values/bigint-to-string-bodies.ts`, with `BigIntStringTypes = { nativeStr, data }` and
+  `WideBigIntStringTypes = BigIntStringTypes & { wide, limbs }`.
+
+The two formatters' copies of "write a char at the cursor" and "digit to char code" became one helper each
+(`writeAtCursor`, `digitChar`) in the new file; the emitted instructions are unchanged.
+
+### Bytes
+
+| Check | Result |
+|---|---|
+| `.tmp/bigint-bytes.mts`, standalone, `.ts` and `.js` entries: wide `BigInt("0b1" + "0".repeat(128))`, wide `.toString(16)`, `(255n).toString(2)`, `String(BigInt(x))`, and all of them in one module (all three helpers present in the binary) | 10/10 sha256 identical |
+| `npm run -s check:prepared-bytes` (804 rows, base vs head) | identical |
+| `byte-diff-corpus.mts --corpus sample` (2,744 compiles; default and wasi; test262 input from a shallow clone of tc39/test262 HEAD, the submodule was not checked out) | IDENTICAL: 2,222 identical binaries, 522 compile errors equal on both, 0 differ, 0 crash, 0 order-dependent |
+
+### Tests
+
+`npm test -- tests/issue-6656*.test.ts tests/issue-6642*.test.ts tests/issue-1644*.test.ts`: 11 files, 70 tests
+pass.
+
+### Line counts
+
+| File | Before | After |
+|---|---|---|
+| `src/codegen/bigint-wide-parse.ts` | 400 | 71 |
+| `src/codegen/bigint-format-native.ts` | 168 | 57 |
+| `src/codegen/bigint-wide.ts` | 939 | 755 |
+| `src/runtime/wasmgc/values/bigint-wide-parse-body.ts` | new | 349 |
+| `src/runtime/wasmgc/values/bigint-to-string-bodies.ts` | new | 324 |
+
+### Gates
+
+loc (merge-base and `LOC_GATE_BASE=bd05368b`), func (both bases), coercion, oracle-ratchet, dead-exports,
+compiler-boundaries inventory (`inventoryValid: true`, no errors), typecheck, lint and prettier pass. No budget
+grant.
