@@ -87,7 +87,7 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
       b.abort(instr, `String.prototype.replace ${detail}`, r);
   const notRegExp = unsupported("with a search value that is not a RegExp");
   if (search === undefined || !holdsFamily(b.program, "regexp")) return notRegExp(result);
-  if (b.program.objects.regexpUnbuiltMatchParts)
+  if (b.program.objects.regexpUnbuiltMatchParts.has("groups"))
     return unsupported("in a program whose RegExp literals may name a group")(result);
   const [subject, template] = [b.fresh(), b.fresh()];
   const [flags, shadowed, isGlobal] = [b.fresh(), b.fresh(), b.fresh()];

@@ -1,14 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7700) The RegExp instruction pieces the realm's bodies and the legacy codegen share: a flag test of a matcher
- * ({@link regExpFlagSet}), AdvanceStringIndex ({@link advanceStringIndexInstrs}, which the codegen exec, split and
- * replace protocols import) and the flags read String.prototype.replace makes first ({@link regExpGlobalBody}).
+ * ({@link regExpFlagSet}) and AdvanceStringIndex ({@link advanceStringIndexInstrs}, which the codegen exec, split and
+ * replace protocols import).
  */
-import { REGEXP_GLOBAL_ANSWER } from "../../contracts/native-realm-catalog.js";
-import { RE_FLAG_G } from "../../contracts/regexp-bytecode.js";
-import type { Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
-import { i32Const as int, localGet as get, localSet as set, localTee as tee } from "./emit-idioms.js";
-import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
+import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import { i32Const as int, localGet as get } from "./emit-idioms.js";
 import { RE_FIELD_FLAGS } from "./regexp-carrier-layouts.js";
 
 const I32 = { kind: "i32" } as const;
@@ -95,43 +92,4 @@ export function advanceStringIndexInstrs(
       else: next1,
     },
   ];
-}
-
-/**
- * `__realm_regexp_global(regexp) -> i32`: whether the RegExp is global, read from its matcher, where its only own
- * property is `lastIndex` (which it is created with and cannot lose). Any other own property may be a `flags`,
- * `global` or `unicode` that Get(R, "flags") would see instead, so the answer is `shadowed`.
- */
-export function regExpGlobalBody(d: {
-  readonly object: TypeHandle;
-  readonly matcherField: number;
-  readonly carrier: TypeHandle;
-}): { locals: LocalDef[]; body: Instr[] } {
-  const [object, matcher] = [1, 2];
-  return {
-    locals: [
-      { name: "object", type: { kind: "ref", typeIdx: d.object } },
-      { name: "matcher", type: { kind: "ref", typeIdx: d.carrier } },
-    ],
-    body: [
-      get(0),
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: d.object },
-      tee(object),
-      { op: "struct.get", typeIdx: d.object, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
-      int(1),
-      { op: "i32.eq" },
-      {
-        op: "if",
-        blockType: { kind: "val", type: I32 },
-        then: [
-          get(object),
-          { op: "struct.get", typeIdx: d.object, fieldIdx: d.matcherField },
-          set(matcher),
-          ...regExpFlagSet(matcher, d.carrier, RE_FLAG_G),
-        ],
-        else: [int(REGEXP_GLOBAL_ANSWER.shadowed)],
-      },
-    ],
-  };
 }

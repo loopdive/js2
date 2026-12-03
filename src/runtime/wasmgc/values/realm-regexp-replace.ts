@@ -10,9 +10,12 @@
  *
  * The result is one growable UTF-16 array. The subject between matches, each substitution and each `$`-free run of
  * the template are copied in as a segment (data, start, count), so no intermediate string is made.
+ *
+ * Also the flags read the IR makes first (`__realm_regexp_global`, {@link regExpGlobalBody}).
  */
+import { REGEXP_GLOBAL_ANSWER } from "../../contracts/native-realm-catalog.js";
 import { RE_FLAG_G, RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
-import type { Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import type { Instr, LocalDef, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
 import {
   blockLoop,
   i32Const as int,
@@ -21,6 +24,7 @@ import {
   localSet as set,
   localTee as tee,
 } from "./emit-idioms.js";
+import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
 import { advanceStringIndexInstrs, regExpFlagSet } from "./regexp-shared-instrs.js";
 import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-test-body.js";
@@ -88,9 +92,12 @@ function replaceFrame(
       ...a,
       add(),
       set(named.from),
+      // count = b - a, with a read back as from - offset.
       ...b,
-      ...structuredClone(a),
+      get(named.from),
       sub(),
+      ...frame.field(string, 1),
+      add(),
       set(named.count),
     ],
   };
@@ -336,4 +343,43 @@ function capture(f: ReplaceFrame): Instr[] {
       [get(step), set(count)],
     ),
   ];
+}
+
+/**
+ * `__realm_regexp_global(regexp) -> i32`: whether the RegExp is global, read from its matcher, where its only own
+ * property is `lastIndex` (which it is created with and cannot lose). Any other own property may be a `flags`,
+ * `global` or `unicode` that Get(R, "flags") would see instead, so the answer is `shadowed`.
+ */
+export function regExpGlobalBody(d: {
+  readonly object: TypeHandle;
+  readonly matcherField: number;
+  readonly carrier: TypeHandle;
+}): { locals: LocalDef[]; body: Instr[] } {
+  const [object, matcher] = [1, 2];
+  return {
+    locals: [
+      { name: "object", type: { kind: "ref", typeIdx: d.object } },
+      { name: "matcher", type: { kind: "ref", typeIdx: d.carrier } },
+    ],
+    body: [
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: d.object },
+      tee(object),
+      { op: "struct.get", typeIdx: d.object, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
+      int(1),
+      { op: "i32.eq" },
+      {
+        op: "if",
+        blockType: { kind: "val", type: I32 },
+        then: [
+          get(object),
+          { op: "struct.get", typeIdx: d.object, fieldIdx: d.matcherField },
+          set(matcher),
+          ...regExpFlagSet(matcher, d.carrier, RE_FLAG_G),
+        ],
+        else: [int(REGEXP_GLOBAL_ANSWER.shadowed)],
+      },
+    ],
+  };
 }

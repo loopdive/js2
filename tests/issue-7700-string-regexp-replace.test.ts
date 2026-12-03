@@ -10,6 +10,7 @@ import {
   abortBodies,
   abortsAtRunTime,
   agreesWithNode,
+  freshRealmOut,
   preparedOptions,
   runPrepared,
   throwsAsNode,
@@ -75,7 +76,10 @@ out += "," + r("abc", /b/g, "$") + r("abc", /b/, "$x$") + r("abc", /b/, "$<n>");
 out += "," + r("2026-12-03", /(\\d+)-(\\d+)-(\\d+)/, "$3.$2.$1") + r("ab", /(a)(x)?/, "[$2|$1]");
 out += "," + r("ab", /(a)/, "$0$00$01$10$9");
 out += "," + r("abcdefghijk", /(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)/, "$11-$10-$1-$012");
-out += "," + "x-y".replace(/-/g, "$'$\`");`),
+out += "," + "x-y".replace(/-/g, "$'$\`");
+// A \`d\` literal withholds exec (its indices are unbuilt) but not replace, which never reads them.
+var withIndices = /a/d;
+out += "," + r("aa", /a/g, "b") + withIndices.test("a");`),
   SLOW,
 );
 
@@ -146,6 +150,14 @@ it(
       `var named = /(?<x>a)/; function r(s) { return s.replace(/a/g, "b"); } var out = r("aa") + named.test("a");`,
       deferred(),
       "String.prototype.replace in a program whose RegExp literals may name a group",
+    );
+    // RegExp.prototype.exec replaced through the prototype: RegExpExec would call it. Node runs this in a fresh realm,
+    // so this worker's RegExp.prototype stays intact.
+    await abortsAtRunTime(
+      `var p = /x/.constructor.prototype; p.exec = function () { return null; }; var out = "aba".replace(/a/, "c");`,
+      deferred(),
+      "String.prototype.replace through a RegExp whose exec the program replaced",
+      freshRealmOut,
     );
   },
   SLOW,

@@ -1,7 +1,8 @@
 ---
 id: 7700
 title: "Prepared IR path: String.prototype.replace / split / match with a RegExp (acorn M1)"
-status: in-progress
+status: done
+completed: 2026-12-03
 sprint: current
 created: 2026-12-03
 updated: 2026-12-03
@@ -43,7 +44,7 @@ On #7733's head `1967f8d3`, which carries #7722's RegExp literals and native mat
 Coordination: Session B (Codex) was asked on #7526 (2026-12-03) whether its unpushed tree already serves these
 forms. If it does, this plan is shelved.
 
-## Status: in progress (2026-12-03, lane L7700o)
+## Status: slice 1 done (2026-12-03, lane L7700o); split and match are later slices
 
 Session B (Codex) first asked us to hold this slice (03:26Z), then released it on #7526 at
 [06:23:50Z](https://github.com/loopdive/js2/pull/7526): "please take the narrow #7700 `replace(<RegExp>, <string>)`
@@ -160,11 +161,10 @@ a fail. The ordinary pipeline's typed literal replace (`__str_replace`) is untou
 - A RegExp with any own property besides `lastIndex` aborts, including keys that cannot change the answer
   (`re.foo = 1`). A deleted extra property still counts, because the check reads the object's insert count. This is
   conservative (an abort, never a wrong answer).
-- The invariant test the plan named could not be written. No program on this path reaches `RegExp.prototype`: the
-  `RegExp` identifier is not in scope, `Object.getPrototypeOf` is refused (#7350 B3bc), and `__proto__` aborts. So
-  the realm's matcher flags and its own `exec` are what Get(R, "flags") and Get(R, "exec") see. The override arm of
-  `execDispatch` is kept for `replace` as it is for `test`; it becomes reachable once #7699 brings the `RegExp`
-  constructor.
+- A program reaches `RegExp.prototype` through `/x/.constructor.prototype`. Writing its `exec` takes the override
+  arm of `execDispatch` today, which is the named abort "…through a RegExp whose exec the program replaced" (tested,
+  review round 3). The other prototype keys still abort in the kernel. The flags are read from the matcher, and an
+  own property on the instance is the `shadowed` abort.
 - A Symbol in `lastIndex` cannot be tested here (`Symbol(…)` has no Prepared plan); with the round-1 change a
   global RegExp never converts it.
 
@@ -191,13 +191,27 @@ a fail. The ordinary pipeline's typed literal replace (`__str_replace`) is untou
 - `regExpFlagSet`, `advanceStringIndexInstrs` and `regExpGlobalBody` live in the new
   `src/runtime/wasmgc/values/regexp-shared-instrs.ts`. The codegen protocols import from there, and its bodies use the
   emit idioms.
-- `REGEXP_GLOBAL_ANSWER` lists `notGlobal: 0` too. A note beside it says the shadow check covers own properties only,
+- A note beside `REGEXP_GLOBAL_ANSWER` says the shadow check covers own properties only,
   and that a lane adding `setPrototypeOf` or `__proto__` must extend it.
 - The insert and grow bodies read the count through `ORDINARY_OBJECT_COUNT_FIELD`.
 - `realmMatch` is inlined.
 
 Re-measured against base `06e47f57`: `check:prepared-bytes` has all 804 rows identical, and `byte-diff-corpus --corpus
 sample` is IDENTICAL (2226 binaries, 0 differ). The standalone, web and wasi RegExp probes are byte-identical too.
+
+**Review round 3, release (2026-12-03).**
+
+- The `execDispatch` override arm is reachable, through `/x/.constructor.prototype.exec`. The test now has that row,
+  run in a fresh node realm.
+- `ProgramObjects.regexpUnbuiltMatchParts` is now the set of unbuilt parts (`groups`, `indices`). `exec` still needs
+  it empty. `replace` aborts only for `groups`, so a program with a `d` literal now replaces (tested).
+- `regExpGlobalBody` moved back to the realm side (`realm-regexp-replace.ts`); `regexp-shared-instrs.ts` keeps only
+  what legacy codegen shares.
+- `REGEXP_GLOBAL_ANSWER.notGlobal` is removed, since nothing read it.
+- `segmentOf` reads its start operand once (count = b − (from − offset)), so it needs no clone.
+
+Measured against the #7761 head `fa7f5686`: `check:prepared-bytes` is identical (804 rows). The #7700, #7715, #3518,
+#7369, #7689 and #7364 tests all pass (7 + 55).
 
 **Measured (2026-12-03, this branch).**
 
