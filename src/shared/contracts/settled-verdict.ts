@@ -116,26 +116,46 @@ export interface PreparedIrSettledVerdicts {
   settledChecks<Input extends object, Output = void>(): PreparedIrSettledChecks<Input, Output>;
 }
 
+/**
+ * The path from `value` to its first part that can still change (a function, an accessor, an object that is neither a
+ * collection `collectionMembers` lists nor an `isFrozenDataNode`), or undefined when there is none. `""` is `value`
+ * itself. A node `known` accepts is not walked; a cycle is walked once.
+ */
+export function firstMutablePart(
+  value: unknown,
+  collectionMembers: FrozenCollectionMembers,
+  known: DeeplyFrozen,
+): string | undefined {
+  const visited = new Set<object>();
+  const mutablePart = (item: unknown): string | undefined => {
+    if (typeof item === "function") return "";
+    if (item === null || typeof item !== "object" || visited.has(item) || known(item)) return undefined;
+    visited.add(item);
+    const members = collectionMembers(item);
+    if (members) {
+      for (const [index, member] of members.entries()) {
+        const path = mutablePart(member);
+        if (path !== undefined) return `[member ${index}]${path}`;
+      }
+      return undefined;
+    }
+    if (!isFrozenDataNode(item)) return "";
+    for (const key of Reflect.ownKeys(item)) {
+      const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
+      const path = "value" in descriptor ? mutablePart(descriptor.value) : "";
+      if (path !== undefined) return `.${String(key)}${path}`;
+    }
+    return undefined;
+  };
+  return mutablePart(value);
+}
+
 export function preparedIrSettledVerdicts(
   collectionMembers: FrozenCollectionMembers,
   deeplyFrozen: DeeplyFrozen,
 ): PreparedIrSettledVerdicts {
-  const isImmutable = (value: unknown): boolean => {
-    const visited = new Set<object>();
-    const immutable = (item: unknown): boolean => {
-      if (typeof item === "function") return false;
-      if (item === null || typeof item !== "object" || visited.has(item) || deeplyFrozen(item)) return true;
-      visited.add(item);
-      const members = collectionMembers(item);
-      if (members) return members.every(immutable);
-      if (!isFrozenDataNode(item)) return false;
-      return Reflect.ownKeys(item).every((key) => {
-        const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
-        return "value" in descriptor && immutable(descriptor.value);
-      });
-    };
-    return immutable(value);
-  };
+  const isImmutable = (value: unknown): boolean =>
+    firstMutablePart(value, collectionMembers, deeplyFrozen) === undefined;
   const checkUnlessSettled = (holder: PreparedIrSettlement, input: unknown, check: () => void): void => {
     const prototypes = normalPrototypeState();
     if (prototypes && holder.settled === prototypes) return;

@@ -113,29 +113,40 @@ it hands over (a frozen record holding an unfrozen array) breaks that promise un
 shares the record by reference instead of copying it, a settled verdict over it is kept, and a later write to the
 unfrozen member is not seen by any check: the compiler acts on a stale verdict and miscompiles silently, without an
 error. Nothing at run time guards against it; the evidence that no producer on the measured path does this is the
-instrumented run below, and validation on (tests, CI) re-proves every root. Likewise, for a frozen data-shaped root, a
-nested function, accessor or cycle is no longer refused and `preparedIrDataMismatch(x, x)` no longer walks. A Proxy over a frozen record, and a frozen array with holes
+instrumented run below; with validation on (tests, CI) every trusted root is walked and a part under it that can
+still change throws (see below). Likewise, with validation off, for a frozen data-shaped root, a nested function,
+accessor or cycle is no longer refused and `preparedIrDataMismatch(x, x)` no longer walks; with validation on the walk
+refuses a function or accessor, while a cycle stays accepted. A Proxy over a frozen record, and a frozen array with holes
 or extra named properties, also pass by reference; no in-tree producer makes either. A collection forged with
 `Reflect.construct(m.constructor, [entries], Object)` is out of scope (#7380: no blocking on forged in-memory
-objects). That is the trust #7380 grants the compiler's own data; validation on re-proves it. Evidence that no
+objects). That is the trust #7380 grants the compiler's own data; validation on enforces it. Evidence that no
 producer on the measured path breaks the bottom-up rule: an instrumented N=60 run compared the table's answer with the
 shape answer at every query; every query where only the shape said "deeply frozen" was confirmed deep by a full walk
 at the copy, compare and settled-verdict sites (1.2 M + 0.17 M + 1.0 M queries, 0 shallow); the only shallow roots
 were the two inside `freezePreparedIrRuntimeValue`'s own walk, which it still descends into.
 
-**With the self-checks on** (`JS2WASM_VALIDATE_PREPARED=1`, tests and CI) `isDeeplyFrozenPreparedIrValue` answers
-false for every value: no root is taken on trust, `immutableCopy` copies, `preparedIrDataMismatch` walks, the settled
-verdicts' `isImmutable` walks its whole input, and the census compares every slot (the dense role index only narrows
-the slots before the same `preparedIrDataMismatch` filter, so it selects the same rows in the same order; the census
-tests pass). Without that switch, the structural answer failed 15 tests that alter compiler data under a frozen wrapper
-after authentication (`isImmutablePreparedIrValue` exactness and the currentness rechecks in
-`issue-7354-perf-string-authentication`, `issue-7354-perf2-settled-checks`, `issue-3518-native-object-get-owner`, and
-the forged `units` map). Cost of the exact walks: the validated `check:prepared-bytes` run took 149 s wall / 109 s user
-against 124 s / 94 s on base (one run each, box load 12).
+**With the self-checks on** (`JS2WASM_VALIDATE_PREPARED=1`, tests and CI; round 4) the shape answer is checked, not
+bypassed: when it is true, `checkFrozenBottomUp` walks the tree (a genuine frozen collection through its members,
+anything else through `isFrozenDataNode` over data properties only) and throws `PreparedIrProgramInvariantError`
+(`invalid-prepared-data`) naming the path to the first part that can still change, e.g.
+`a root frozen as prepared data holds a part that can still change at (root).rows.0.cells`. After the walk passes,
+the checked answer (true) is returned, so the self-checks take the same copy, compare and census paths as production:
+`check:prepared-bytes` is identical with the switch on and off. The walk is `firstMutablePart` in
+`settled-verdict.ts`, the one walk the settled verdicts' `isImmutable` also runs (it stops at known roots; the check
+stops at none). Each tree is walked once per question; the validated `check:prepared-bytes` took 116 s against 127 s
+for round 3's re-copy (one run each, idle 4-core box).
 
-**Removed with #7380 5b** (lead decision, review round 1): the validation-only branch in
-`isDeeplyFrozenPreparedIrValue` and the 15 forged-data test cases above leave together with the settled verdicts. Until
-then, in production the settle decisions at `native-string-output-requirements.ts` (`settledAtIssue` at issue,
+The 14 test cases that built a frozen record over data that can still change and expected a currentness re-check at
+every later use (`isImmutablePreparedIrValue` exactness and the currentness rechecks in
+`issue-7354-perf-string-authentication`, `issue-7354-perf2-settled-checks`, `issue-3518-native-object-get-owner`, and
+the forged `units` map) now expect that throw at the named path. Their producers (`deriveNativeObjectAccessRequirements`,
+`deriveNativeStringOutputRequirements`, `deriveNativeValueResourcePlan`, the formatter requirements record) freeze a
+record over a borrowed program or options object: with validation off such a record is still settled on trust, so the
+production compiler relies on its own program and options being frozen bottom-up, which `check:prepared-bytes` with
+the switch on confirms for its 804 programs (no throw).
+
+**Removed with #7380 5b** (lead decision, review round 1): the forged-data test cases above leave together with the
+settled verdicts. Until then, in production the settle decisions at `native-string-output-requirements.ts` (`settledAtIssue` at issue,
 `checkUnlessSettled` at use) and `native-value-resources.ts` (same pair) are unconditional: their inputs are frozen
 roots (`Object.freeze([...])` of prepared data), so they settle at issue.
 
@@ -148,7 +159,8 @@ unsettled and not immutable, with the switch off and on; the copy path refuses a
 whose own `constructor` would redirect `map`'s species into a plain array with its holes kept; a `FrozenMap` subclass
 member (plain, and one whose iterator hides a mutable member) is refused by `freezePreparedIrRuntimeValue`, which
 neither walks nor settles it, and the map above it stays unsettled and not immutable with the switch off and on; with
-validation on nothing is trusted and the copy is equal.
+validation on a checked root is returned by identity, and a frozen record over a mutable array, a frozen array over a
+mutable record, an accessor and a function each throw the invariant error naming the path.
 
 **Code-quality acceptance**: no new module, no new collection, no per-object state beyond one bit per frozen
 collection; one record/array prototype rule and one collection brand rule (the native `Map`/`Set` input tests are a
@@ -180,24 +192,23 @@ probe `.tmp/acorn-ir.mts`, validation off, shared box:
 - No table remains: `deeplyFrozen` is gone, and `nativeCollectionBrand.cache` is written only by the validation-only
   probe. N=300 was not re-measured after the review rounds.
 
-### Re-measured on current main (2026-12-03, lane L7716, after round 3)
+### Re-measured on current main (2026-12-03, release review, after round 3)
 
-- **Base:** main `af945049`. **Head:** `bc8bf2df`, which is round 3 merged with that main.
-- **Probe:** acorn script cut after N=200 top-level statements. RegExp literals and `new RegExp(...)` are peeled to
-  `(void 0)`, as `tests/dogfood/acorn-prepared-walls.mjs --peel regexp-literal,new-regexp` does, because main now
-  stops at the RegExp literal first.
-- **Setup:** Prepared entry, standalone, validation off. Sequential runs on an otherwise idle 4-core box, load ≤ 1.3.
-  Peak RSS is from `process.resourceUsage().maxRSS`.
+Acorn N=200, RegExp peeled, validation off, base = merge-base `af945049`, runs in the order base/head/head/base on a
+4-core 16 GB box (reviewer's runs, PR #7777 release review):
 
-| run | base time | head time | base peak RSS | head peak RSS | sha1 (both) |
-| --- | ---: | ---: | ---: | ---: | --- |
-| 1 | 189.2 s | 144.4 s | 2.78 GB | 3.02 GB | `b02cd9988765` |
-| 2 | 178.6 s | 140.6 s | 2.71 GB | 3.16 GB | `b02cd9988765` |
+| run | time | peak RSS (`maxRSS`) | binary |
+| --- | ---: | ---: | ---: |
+| base 1 | 137.5 s | 3,074 MB | 1,358,877 B |
+| head 1 | 97.2 s | 2,699 MB | 1,358,877 B |
+| head 2 | 92.4 s | 2,637 MB | 1,358,877 B |
+| base 2 | 123.0 s | 3,607 MB | 1,358,877 B |
 
-- **Time:** about −22%, and the binary is identical.
-- **Peak RSS:** +0.24 to +0.45 GB (+9 to +17%). This **contradicts** round 2's 2.48 → 2.08 GB at N=200. The cause is
-  not investigated. A plausible one is that faster allocation lets more garbage accumulate before a major GC; with
-  `maxRSS` a single number per run, the probe cannot separate that from retained memory. It is stated here as measured.
+- **Live heap:** the largest heap after a mark-compact (`--trace-gc`) is base 813 MB, head 695 MB (−15%).
+- `maxRSS` is GC-timing noise at this size: base's own two runs differ by 0.5 GB. The +9–17% peak RSS of an earlier
+  re-measurement (lane L7716: time 189/179 s → 144/141 s) is within that noise; head retains less memory.
+- **Shape trust, instrumented** over `check:prepared-bytes` (804 programs, validation off): 247,567 answers of
+  `isDeeplyFrozenPreparedIrValue` were true, each re-checked by a full walk: 0 shallow.
 
 ## Review
 
@@ -217,6 +228,13 @@ probe `.tmp/acorn-ir.mts`, validation off, shared box:
   built with `forEach` into a plain array, so neither a subclass nor an own `constructor` reaches it (holes are kept as
   `map` kept them). F3 (a shallowly frozen record is trusted) accepted: the trust model is unchanged and the risk is
   stated under "Trusted, stated". F4 (comment wrap) and F5 (the brand test evaluated twice on the stop test) fixed.
+- **Round 4 (2026-12-03, release review)**: REQUEST_CHANGES on F3 (the bottom-up rule was never checked; validation on
+  bypassed the trust and hid a violation). Fixed: with validation on, a true shape answer is checked by a full walk
+  (`firstMutablePart`, shared with the settled verdicts' `isImmutable`) that throws `PreparedIrProgramInvariantError`
+  naming the first part that can still change, and the checked answer is returned; the 14 forged-data test cases now
+  expect that throw; the "validation re-proves every root" claim corrected here and in `prepared-validation.ts`. Nit:
+  `copyChildren` copies an array with an index loop that keeps holes (an own `forEach` can no longer redirect it).
+  The re-measurement above replaced with the reviewer's numbers.
 
 ## Acceptance
 

@@ -4,7 +4,7 @@ import { IR_CLASS_SHAPE_CELL } from "../core/types.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import type { RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
 import { preparedValidationEnabled } from "../../shared/contracts/prepared-validation.js";
-import { hasDataPrototype, isFrozenDataNode } from "../../shared/contracts/settled-verdict.js";
+import { firstMutablePart, hasDataPrototype, isFrozenDataNode } from "../../shared/contracts/settled-verdict.js";
 
 // Bound in `FrozenCollection`'s static block: module-local functions, not class properties reachable via `.constructor`.
 let settleMembers: <T extends FrozenCollection>(collection: T) => T;
@@ -230,7 +230,8 @@ const setRecordPrototype = Object.setPrototypeOf;
  * bottom-up, children before their parent; on that constraint the root stands for its tree and is passed on by
  * reference, never copied or walked again. So with the self-checks off a nested function, accessor or cycle under such
  * a root is not refused and `preparedIrDataMismatch(x, x)` does not walk: the trust #7380 grants the compiler's own
- * data. With the self-checks on no root is trusted: every reader copies or walks, which re-proves the constraint.
+ * data. With the self-checks on, every trusted root is walked first and a part that can still change under it throws
+ * (`checkFrozenBottomUp`), so each test run enforces the constraint on every producer it reaches.
  */
 export function isDeeplyFrozenPreparedIrValue(value: object): boolean {
   return trustedDeeplyFrozen(value, genuineFrozenCollection(value));
@@ -238,8 +239,17 @@ export function isDeeplyFrozenPreparedIrValue(value: object): boolean {
 
 /** `isDeeplyFrozenPreparedIrValue` for a caller that already knows `value`'s `genuineFrozenCollection` kind. */
 function trustedDeeplyFrozen(value: object, kind: FrozenCollectionKind | undefined): boolean {
-  if (preparedValidationEnabled()) return false;
-  return kind ? membersFrozen(value as FrozenCollection) : isFrozenDataNode(value);
+  const trusted = kind ? membersFrozen(value as FrozenCollection) : isFrozenDataNode(value);
+  if (trusted && preparedValidationEnabled()) checkFrozenBottomUp(value);
+  return trusted;
+}
+
+/** Throws when `root`, trusted by its shape, holds a part that can still change: its producer did not freeze bottom-up. */
+function checkFrozenBottomUp(root: object): void {
+  const path = firstMutablePart(root, preparedIrFrozenCollectionMembers, () => false);
+  if (path !== undefined) {
+    invalidPreparedData(`a root frozen as prepared data holds a part that can still change at (root)${path}`);
+  }
 }
 
 function immutableCopy(value: unknown, ancestors: Set<object>, activeCopies: Map<object, unknown>): unknown {
@@ -266,9 +276,9 @@ function copyChildren(value: object, ancestors: Set<object>, activeCopies: Map<o
     invalidPreparedData(`prepared data contains unsupported mutable ${prototype?.constructor?.name ?? "object"}`);
   }
   if (Array.isArray(value)) {
-    // Not `map`: its species lookup reads `value.constructor`, which an own property can still redirect.
+    // Not `map` or `forEach`: an own property of `value` can redirect either (`map` also through `constructor`).
     const copy = new Array<unknown>(value.length);
-    value.forEach((item, index) => (copy[index] = copyItem(item)));
+    for (let index = 0; index < value.length; index++) if (index in value) copy[index] = copyItem(value[index]);
     return Object.freeze(copy);
   }
   // Establish the null prototype before copying any fields while allowing compact layouts for small records.

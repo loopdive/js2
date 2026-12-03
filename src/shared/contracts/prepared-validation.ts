@@ -3,8 +3,8 @@
 // The one switch for the Prepared path's self-checks (#7380). They re-prove that the compiler's own in-memory data
 // was not altered by another compiler module, a fault no source program can cause, so a production compile skips
 // them. Tests and CI run them: `vitest.config.ts` sets `JS2WASM_VALIDATE_PREPARED=1` unless the caller set it.
-// With the switch on, prepared data is also re-copied and re-walked instead of trusted by its frozen shape
-// (`isDeeplyFrozenPreparedIrValue`, #7704), so the checks see data altered under a frozen wrapper.
+// With the switch on, a root trusted by its frozen shape (`isDeeplyFrozenPreparedIrValue`, #7704) is walked first, and
+// a part under it that can still change throws: the checks enforce that every producer freezes bottom-up.
 //
 // The environment is read here and nowhere else. It is read directly rather than through `src/env.ts` `readEnv`
 // because the foundation layer imports nothing outside itself (`scripts/compiler-boundaries.json`), and both

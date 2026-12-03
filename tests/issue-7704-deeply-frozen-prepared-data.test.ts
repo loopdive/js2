@@ -2,7 +2,8 @@
 //
 // #7704 — deeply frozen prepared data is read from the value, not from a table of every frozen object. With the
 // self-checks off a frozen data root is trusted and passed by reference; a frozen collection is trusted only when its
-// members were settled by a producer. With them on, nothing is trusted.
+// members were settled by a producer. With them on, the same roots are trusted only after a walk proves them deeply
+// frozen, and a root over a part that can still change throws.
 import { afterEach, describe, expect, it } from "vitest";
 import {
   freezePreparedIrRuntimeValue,
@@ -133,12 +134,31 @@ describe("#7704 a frozen collection subclass is never walked or settled", () => 
 });
 
 describe("#7704 deeply frozen prepared data, self-checks on", () => {
-  it("trusts no root and still returns an equal value", () => {
+  it("trusts a root its walk proved deeply frozen, as with them off", () => {
     setPreparedValidation(true);
-    const copy = freezePreparedIrValue({ rows: [{ name: "a" }] });
-    expect(isDeeplyFrozenPreparedIrValue(copy as object)).toBe(false);
-    const again = freezePreparedIrValue(copy);
-    expect(again).not.toBe(copy);
-    expect(preparedIrDataMismatch(again, copy)).toBeUndefined();
+    const copy = freezePreparedIrValue({ rows: [{ name: "a" }], keys: new Map([["k", { v: 1 }]]) });
+    expect(isDeeplyFrozenPreparedIrValue(copy as object)).toBe(true);
+    expect(freezePreparedIrValue(copy)).toBe(copy);
+    expect(preparedIrDataMismatch(copy, copy)).toBeUndefined();
+  });
+
+  it("throws on a frozen record over a mutable array and names the node", () => {
+    setPreparedValidation(true);
+    const shallow = Object.freeze({ rows: Object.freeze([Object.freeze({ cells: [1] })]) });
+    const message = "a root frozen as prepared data holds a part that can still change at (root).rows.0.cells";
+    expect(() => isDeeplyFrozenPreparedIrValue(shallow)).toThrow(message);
+    expect(() => freezePreparedIrValue({ shallow })).toThrow(message);
+  });
+
+  it("throws on a frozen array over a mutable record, the case the self-checks-off test shares", () => {
+    setPreparedValidation(true);
+    expect(() => freezePreparedIrValue({ rows: Object.freeze([{ value: 1 }]) })).toThrow("at (root).0");
+  });
+
+  it("throws on an accessor or a function under a frozen root", () => {
+    setPreparedValidation(true);
+    const accessor = Object.freeze(Object.defineProperty({}, "value", { get: () => 1, enumerable: true }));
+    expect(() => isDeeplyFrozenPreparedIrValue(Object.freeze({ accessor }))).toThrow("at (root).accessor.value");
+    expect(() => isDeeplyFrozenPreparedIrValue(Object.freeze([() => 1]))).toThrow("at (root).0");
   });
 });

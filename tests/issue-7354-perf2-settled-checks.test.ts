@@ -135,21 +135,19 @@ describe("#7354 Perf2 — checkUnlessSettled", () => {
   it("settles at issue only input that can no longer change", () => {
     expect(settledAtIssue(Object.freeze({ value: 1 })).settled).toBeDefined();
     expect(settledAtIssue({ value: 1 }).settled).toBeUndefined();
-    expect(settledAtIssue(Object.freeze({ nested: { value: 1 } })).settled).toBeUndefined();
+    // #7704: a frozen record is the root of deeply frozen data by its producer's promise; the self-checks enforce it.
+    expect(() => settledAtIssue(Object.freeze({ nested: { value: 1 } }))).toThrow("can still change at (root).nested");
   });
 });
 
 describe("#7354 Perf2 — output requirements", () => {
-  it("refuses options changed after issue when they were not frozen", () => {
+  // #7704: the issue freezes a tuple over the options, so options that can still change break the bottom-up rule.
+  it("refuses options that were not frozen at issue", () => {
     const program = concatProgram();
     const demands = collectNativeStringValueDemands(program, program.runtime[0]!);
-    const options = { emptyIdentity: true };
-    const requirements = deriveNativeStringOutputRequirements(demands, options);
-    if ("kind" in requirements) throw new Error(requirements.detail);
-    assertNativeStringOutputRequirementsCurrent(requirements);
-    assertNativeStringOutputRequirementsCurrent(requirements);
-    options.emptyIdentity = false;
-    expect(() => assertNativeStringOutputRequirementsCurrent(requirements)).toThrow(/stale output selections/);
+    expect(() => deriveNativeStringOutputRequirements(demands, { emptyIdentity: true })).toThrow(
+      "can still change at (root).1",
+    );
   });
 
   it("refuses a copied requirements record after the issued one settled", () => {
@@ -220,18 +218,13 @@ describe("#7354 Perf2 — the native value plan's currentness", () => {
     return { program, projection: program.runtime[0]! };
   }
 
-  it("refuses a mutable source changed after issue, at every later use", () => {
+  // #7704: the issue freezes its source record over the program, so a program that can still change breaks the
+  // bottom-up rule.
+  it("refuses a source that can still change at issue", () => {
     const { program, projection } = prepare();
-    const mutable = { ...program };
-    const plan = deriveNativeValueResourcePlan(mutable, projection, "primitive-only");
-    assertNativeValueResourcePlan(plan);
-    const entry = program.inventory.sources.find((source) => source.kind === "entry")!;
-    mutable.inventory = {
-      ...program.inventory,
-      sources: [{ ...entry, id: `${entry.id}?` }],
-    } as typeof program.inventory;
-    expect(() => assertNativeValueResourcePlan(plan)).toThrow("stale selected native value requirements");
-    expect(() => assertNativeValueResourcePlan(plan)).toThrow("stale selected native value requirements");
+    expect(() => deriveNativeValueResourcePlan({ ...program }, projection, "primitive-only")).toThrow(
+      "can still change at (root).1.program",
+    );
   });
 
   it("accepts the plan of a frozen program at every use", () => {
@@ -262,31 +255,22 @@ function asyncExample(): PreparedIrProgram {
 const changeable = (program: PreparedIrProgram) =>
   ({ ...program }) as { -readonly [K in keyof PreparedIrProgram]: PreparedIrProgram[K] };
 
+// #7704: both requirement records are frozen over their program, so a program that can still change breaks the
+// producers' bottom-up rule and the self-checks refuse it at its first settled-verdict question.
 describe("#7354 Perf2 — formatter and object-access currentness over a program that can still change", () => {
-  it("refuses formatter requirements after their program changed, at every later use", () => {
+  it("refuses formatter requirements over such a program at their first use", () => {
     const program = changeable(asyncExample());
     const input = { program, projection: program.runtime[0]!, integerBeforeScratch: false };
     const requirements = deriveNativeNumberFormatRequirements(input)!;
-    assertNativeNumberFormatRequirementsCurrent(input, requirements);
-    program.ir = { ...program.ir, functions: [] };
     expect(() => assertNativeNumberFormatRequirementsCurrent(input, requirements)).toThrow(
-      "missing complete owner population",
-    );
-    expect(() => assertNativeNumberFormatRequirementsCurrent(input, requirements)).toThrow(
-      "missing complete owner population",
+      "can still change at (root).program",
     );
   });
 
-  it("refuses object-access requirements after their program changed, at every later use", () => {
+  it("refuses object-access requirements over such a program at issue", () => {
     const program = changeable(asyncExample());
-    const requirements = deriveNativeObjectAccessRequirements(program, program.runtime[0]!);
-    assertNativeObjectAccessRequirementsCurrent(requirements);
-    program.ir = { ...program.ir, functions: [] };
-    expect(() => assertNativeObjectAccessRequirementsCurrent(requirements)).toThrow(
-      "missing complete owner population",
-    );
-    expect(() => assertNativeObjectAccessRequirementsCurrent(requirements)).toThrow(
-      "missing complete owner population",
+    expect(() => deriveNativeObjectAccessRequirements(program, program.runtime[0]!)).toThrow(
+      "can still change at (root).demands.program",
     );
   });
 });
