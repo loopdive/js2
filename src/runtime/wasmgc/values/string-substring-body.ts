@@ -18,7 +18,7 @@ export function buildStringSubstringDefinition(
     flattenHandle,
     ["source"],
     {
-      params: 3,
+      params: ["source", "start", "end"],
       locals: [
         { name: "sOff", type: { kind: "i32" } },
         { name: "sLen", type: { kind: "i32" } },
@@ -27,71 +27,71 @@ export function buildStringSubstringDefinition(
     carrierStringType,
   );
   const s = params.sources[0]!;
-  // params: s(0), start(1), end(2); locals: sOff(3), sLen(4)
+  const { start, end, sOff, sLen } = params.slots;
   const body: Instr[] = [
     // sOff = s.off
     { op: "local.get", index: s },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
-    { op: "local.set", index: 3 },
+    { op: "local.set", index: sOff },
 
     // sLen = s.len
     { op: "local.get", index: s },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
-    { op: "local.set", index: 4 },
+    { op: "local.set", index: sLen },
 
     // Clamp start: max(0, min(start, sLen))
-    { op: "local.get", index: 1 },
+    { op: "local.get", index: start },
     { op: "i32.const", value: 0 },
-    { op: "local.get", index: 1 },
+    { op: "local.get", index: start },
     { op: "i32.const", value: 0 },
     { op: "i32.gt_s" },
     { op: "select" },
-    { op: "local.tee", index: 1 }, // start = max(0, start)
-    { op: "local.get", index: 4 },
-    { op: "local.get", index: 1 },
-    { op: "local.get", index: 4 },
+    { op: "local.tee", index: start }, // start = max(0, start)
+    { op: "local.get", index: sLen },
+    { op: "local.get", index: start },
+    { op: "local.get", index: sLen },
     { op: "i32.lt_s" },
     { op: "select" },
-    { op: "local.set", index: 1 }, // start = min(start, sLen)
+    { op: "local.set", index: start }, // start = min(start, sLen)
 
     // Clamp end: max(0, min(end, sLen))
-    { op: "local.get", index: 2 },
+    { op: "local.get", index: end },
     { op: "i32.const", value: 0 },
-    { op: "local.get", index: 2 },
+    { op: "local.get", index: end },
     { op: "i32.const", value: 0 },
     { op: "i32.gt_s" },
     { op: "select" },
-    { op: "local.tee", index: 2 }, // end = max(0, end)
-    { op: "local.get", index: 4 },
-    { op: "local.get", index: 2 },
-    { op: "local.get", index: 4 },
+    { op: "local.tee", index: end }, // end = max(0, end)
+    { op: "local.get", index: sLen },
+    { op: "local.get", index: end },
+    { op: "local.get", index: sLen },
     { op: "i32.lt_s" },
     { op: "select" },
-    { op: "local.set", index: 2 }, // end = min(end, sLen)
+    { op: "local.set", index: end }, // end = min(end, sLen)
 
     // Swap if start > end (JS substring semantics)
-    { op: "local.get", index: 1 },
-    { op: "local.get", index: 2 },
+    { op: "local.get", index: start },
+    { op: "local.get", index: end },
     { op: "i32.gt_s" },
     {
       op: "if",
       blockType: { kind: "empty" },
       then: [
-        { op: "local.get", index: 2 },
-        { op: "local.get", index: 1 },
-        { op: "local.set", index: 2 },
-        { op: "local.set", index: 1 },
+        { op: "local.get", index: end },
+        { op: "local.get", index: start },
+        { op: "local.set", index: end },
+        { op: "local.set", index: start },
       ],
     },
 
     // struct.new(len = end - start, off = sOff + start, s.data)
-    { op: "local.get", index: 2 }, // end
-    { op: "local.get", index: 1 }, // start
+    { op: "local.get", index: end },
+    { op: "local.get", index: start },
     { op: "i32.sub" }, // len = end - start
-    { op: "local.get", index: 3 }, // sOff
-    { op: "local.get", index: 1 }, // start
+    { op: "local.get", index: sOff },
+    { op: "local.get", index: start },
     { op: "i32.add" }, // off = sOff + start
-    { op: "local.get", index: s }, // s
+    { op: "local.get", index: s },
     { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 }, // s.data
     { op: "struct.new", typeIdx: strTypeIdx },
     // The carrier ABI answers an externref.

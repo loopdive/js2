@@ -17,7 +17,8 @@ import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { article, type CarrierKind } from "./dynamic-value-kinds.js";
 
-type Abort = (reason: string, result: IrValueId) => IrInstr[];
+/** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
+export type Abort = (reason: string, result: IrValueId) => IrInstr[];
 
 /** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
 export function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
@@ -66,15 +67,8 @@ export function objectRead(b: MemberAccessBuilders, access: PropertyGet, r: IrVa
  * (`primitiveBase`), with the primitive as receiver; where the program holds none, Object.prototype's method the key
  * names (no program can change a pristine prototype, M1), else absent.
  */
-export function primitiveRead(
-  b: MemberAccessBuilders,
-  instr: IrInstr,
-  recv: IrValueId,
-  key: IrValueId,
-  kind: CarrierKind,
-  name: string | undefined,
-  r: IrValueId,
-): IrInstr[] {
+export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: PropertyGet, r: IrValueId): IrInstr[] {
+  const { kind, name } = access;
   const prototype = primitiveBase(b, kind);
   const method = name === undefined ? undefined : nativeObjectPrototypeMethod(name);
   if (prototype === undefined)
@@ -84,6 +78,6 @@ export function primitiveRead(
   const base = b.fresh();
   return [
     ...b.realmIntrinsic(prototype, base),
-    ...objectRead(b, { base, recv, key, kind, name }, r, (why, s) => b.abort(instr, why, s)),
+    ...objectRead(b, { ...access, base }, r, (why, s) => b.abort(instr, why, s)),
   ];
 }

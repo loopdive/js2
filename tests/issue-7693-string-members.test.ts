@@ -140,6 +140,23 @@ var out = f({ 0: "z" });`,
   ])("%s", (_label, body) => agrees(body), SLOW);
 });
 
+describe("#7693 — a write of a string's own key beside a String method's name", () => {
+  // Spelling .slice holds String.prototype, which has a `length` of its own; the string's own read-only key shadows it.
+  it.each([
+    [
+      "sloppy: the write is ignored",
+      `function w(s) { s.length = 9; s[0] = "z"; return s.length + s[0]; }
+var out = w("abc") + "|" + "abc".slice(1);`,
+    ],
+    [
+      "strict: the write throws a TypeError",
+      `function w(s) { "use strict"; try { s.length = 9; return "no"; } catch (e) { return String(e instanceof TypeError); } }
+function v(s) { "use strict"; try { s[0] = "z"; return "no"; } catch (e) { return String(e instanceof TypeError); } }
+var out = w("abc") + "|" + v("abc") + "|" + "abc".slice(1);`,
+    ],
+  ])("%s", (_label, body) => agrees(body), SLOW);
+});
+
 describe("#7693 — a string's Number key that is no index reads through the prototype chain", () => {
   it.each([
     [

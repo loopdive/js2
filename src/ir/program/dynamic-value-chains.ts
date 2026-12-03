@@ -78,6 +78,9 @@ export function knownKinds(
 }
 export type KnownKinds = ReturnType<typeof knownKinds>;
 
+/** One arm of a chain or a branch: its instructions, answering into `result`. */
+export type Arm = (result: IrValueId) => IrInstr[];
+
 /** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
 export type AbortSite = (reason: string) => number | undefined;
 
@@ -109,7 +112,7 @@ export function chainBuilders(
    * a fresh value when none is given (`cond`).
    */
   const disjunction = (
-    tests: readonly ((result: IrValueId) => IrInstr[])[],
+    tests: readonly Arm[],
     result?: IrValueId,
   ): { readonly instrs: IrInstr[]; readonly cond: IrValueId } => {
     if (tests.length === 1) {
@@ -184,13 +187,7 @@ export function chainBuilders(
     resultType: STRING,
     alloc: allocations.fresh("string", STRING),
   });
-  const branch = (
-    cond: IrValueId,
-    then: (r: IrValueId) => IrInstr[],
-    else_: (r: IrValueId) => IrInstr[],
-    result: IrValueId,
-    resultType: IrType = STRING,
-  ): IrInstr => {
+  const branch = (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType: IrType = STRING): IrInstr => {
     const thenValue = fresh();
     const elseValue = fresh();
     return {
