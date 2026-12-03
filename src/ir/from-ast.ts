@@ -3373,12 +3373,8 @@ interface LowerCtx extends FrontendSourceScope, functionObjects.FunctionValueLow
   /**
    * (#2856) Early-return barrier. Set `true` for statement buffers where a
    * Wasm-`return`-based early exit is UNSOUND: for-of bodies (an iterator-
-   * protocol drive would skip its `iter.return` cleanup) and try/catch/
-   * finally bodies (a Wasm return skips the inlined finally). `lowerStmt`'s
-   * ReturnStatement arm throws (→ clean legacy demote) when set. Plain
-   * while/for/do bodies inherit the surrounding value, so a loop nested
-   * inside a try correctly stays barred. Mirrored by the selector's
-   * `earlyReturnBarrierDepth` so accepted shapes always lower.
+   * protocol drive would skip IteratorClose). Nested statements inherit this
+   * barrier, matching the selector's `earlyReturnBarrierDepth`.
    */
   readonly noEarlyReturn?: boolean;
   /**
@@ -12967,11 +12963,9 @@ function lowerEarlyReturn(stmt: ts.ReturnStatement, cx: LowerCtx): void {
     );
   }
   if (cx.noEarlyReturn) {
-    // Inside try/catch/finally (would skip inlined finally) or an
-    // iterator-protocol for-of body (would skip iter.return cleanup).
     demoteToLegacy(
       "return-type-legacy-coupling",
-      `ir/from-ast: early return inside try/for-of-iter not in IR scope (${cx.funcName})`,
+      `ir/from-ast: early return across iterator cleanup is not in IR scope (${cx.funcName})`,
     );
   }
   if (cx.returnType === null) {
@@ -16883,18 +16877,9 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   // stale ASCII evidence cannot cross an exceptional edge.
   const tryMayWriteScope = conservativeStringEncodingScope(stmt.tryBlock, cx);
 
-  // (#5165 S2) The try/catch region bars early returns ONLY when a `finally`
-  // is present — that is the sole thing a Wasm `return` would skip (an
-  // exception handler does not intercept it). Mirrors the selector's
-  // `earlyReturnBarrierDepth`-vs-`earlyReturnLoopDepth` split in
-  // `isPhase1TryStatementInScope`. An enclosing barrier (a for-of iterator
-  // body, an outer finally-bearing try) still propagates through
-  // `cx.noEarlyReturn`, so a nested finally-less try inherits the bar.
-  const regionBarsEarlyReturn = cx.noEarlyReturn === true || stmt.finallyBlock !== undefined;
-
   // ── Try body ────────────────────────────────────────────────────────
   const tryScope = new Map(cx.scope);
-  const tryCx: LowerCtx = { ...cx, scope: tryScope, noEarlyReturn: regionBarsEarlyReturn };
+  const tryCx: LowerCtx = { ...cx, scope: tryScope };
   const tryBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.tryBlock.statements, tryCx));
 
   // ── Catch handler ───────────────────────────────────────────────────
@@ -16927,7 +16912,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
       // Destructuring catch — selector should have rejected this.
       demoteToLegacy("body-shape-rejected", `ir/from-ast: destructuring catch param not in slice 9 (${cx.funcName})`);
     }
-    const catchCx: LowerCtx = { ...cx, scope: catchScope, noEarlyReturn: regionBarsEarlyReturn };
+    const catchCx: LowerCtx = { ...cx, scope: catchScope };
     const catchBody = cx.builder.collectBodyInstrs(() =>
       lowerBlockStatements(stmt.catchClause!.block.statements, catchCx),
     );
@@ -16949,7 +16934,7 @@ function lowerTryStatement(stmt: ts.TryStatement, cx: LowerCtx): void {
   let continuationScope = joinedTryScope;
   if (stmt.finallyBlock) {
     const finallyScope = new Map(joinedTryScope);
-    const finallyCx: LowerCtx = { ...cx, scope: finallyScope, noEarlyReturn: true };
+    const finallyCx: LowerCtx = { ...cx, scope: finallyScope };
     finallyBody = cx.builder.collectBodyInstrs(() => lowerBlockStatements(stmt.finallyBlock!.statements, finallyCx));
     continuationScope = finallyScope;
   }
