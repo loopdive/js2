@@ -8232,18 +8232,11 @@ function lowerNestedFuncCall(
 // ---------------------------------------------------------------------------
 
 /**
- * Slice 4 (#1169d): lower a `new ClassName(args)` expression.
- *
- * The class shape is looked up against `cx.classShapes`. Argument types
- * must match the constructor's declared `constructorParams`. Generic
- * type-arguments are normally rejected by the selector; #3517 admits only a
- * checker-certified direct module `const Map<K, V>` initializer because those
- * arguments are erased and its extern storage/constructor ABI is already
- * proven.
- *
- * Returns the SSA value of the constructed instance — its IrType is
- * `{ kind: "class", shape }` so subsequent property accesses / method
- * calls dispatch correctly.
+ * Lower `new <callee>(args)` by the first route that claims it: the recognized built-in constructions, a callee that
+ * is a value (`dyn.construct`), a host extern class, then a source class shape from `cx.classShapes` (#1169d), whose
+ * arguments must match its declared `constructorParams`. Generic type-arguments are normally rejected by the
+ * selector; #3517 admits only a checker-certified direct module `const Map<K, V>` initializer because those
+ * arguments are erased and its extern storage/constructor ABI is already proven.
  */
 function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
@@ -8267,19 +8260,9 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   // (#7106 lever R) A host-free lane builds a static `new RegExp(…)` in-module, as it builds a literal.
   if (nativeStaticRegExpBuilt(expr, cx.resolver)) return lowerRegExpLiteral(expr, cx);
   if (!ts.isIdentifier(expr.expression)) {
-    const member = peelParensExpr(expr.expression);
-    if (
-      functionObjects.onPreparedDynamicLane(cx.resolver) &&
-      (ts.isElementAccessExpression(member) ||
-        (ts.isPropertyAccessExpression(member) && ts.isIdentifier(member.name))) &&
-      !ts.isOptionalChain(member) &&
-      member.expression.kind !== ts.SyntaxKind.SuperKeyword
-    ) {
-      const host = functionObjectLoweringHost(cx);
-      const value = host.lowerExpression(expr.expression);
-      const callee = functionObjects.concreteIntoDynamic(value, expr.expression, host);
-      return functionObjects.lowerDynamicConstruct(expr, host, callee);
-    }
+    // (#7688) Where functions are objects, a callee that is no name (`new this(…)`, `new a.b(…)`) is a value.
+    if (functionObjects.createsFunctionObjects(cx.resolver))
+      return functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
     demoteToLegacy(
       "unknown-class-construction",
       `ir/from-ast: only direct constructor names supported in slice 4 (${cx.funcName})`,
