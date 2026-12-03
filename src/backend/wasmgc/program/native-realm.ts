@@ -10,6 +10,7 @@ import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
   raisesRangeError,
+  unheldKeysOf,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
@@ -43,7 +44,13 @@ import {
   type NativeStringValueReservations,
 } from "./native-string-values.js";
 import { readNativeRealmLiteralInput } from "./native-realm-literals.js";
-import { familyObjects, familyProperties, holdsFixedProperty, isRootMethod } from "./native-realm-families.js";
+import {
+  familyObjects,
+  familyProperties,
+  holdsFixedProperty,
+  isRootMethod,
+  realmEntryOf,
+} from "./native-realm-families.js";
 import {
   fillNativeRealmArrays,
   nativeRealmArrayInventory,
@@ -321,15 +328,8 @@ function beginRealm(
     declareNativeInvocationSubstrateResources(shared, vectors.base ? { vectorBaseKey: vectors.base.key } : {}),
   );
   const catalog = requirements.description.catalog,
-    held = heldCatalogRows(requirements.description);
-  // (#7489) The realm's entry or object for a catalog id: a bootstrap function's entry is named by its behavior.
-  const entryOf = (id: string): string | undefined => {
-    if (catalog.bootstrap.includes(id))
-      return catalog.intrinsics.find((row) => row.id === id)?.callable?.implementation;
-    return requirements.description.intrinsics.includes(id) || held.some((row) => row.id === id && !row.callable)
-      ? id
-      : undefined;
-  };
+    held = heldCatalogRows(requirements.description),
+    entryOf = realmEntryOf(requirements.description);
   // The bootstrap's two functions, then (#7354 P1, G1) the function values the program can reach: one entry each
   // ((#7561) a held prototype and (#7609) the global object are objects, `familyObjects`). A family member's call
   // through the dispatcher is the run-time abort, whatever its catalog implementation
@@ -550,6 +550,7 @@ function reserveKernelResources(
     ...(date ? { date } : {}),
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
+  const unheld = unheldKeysOf(pack.requirements.description);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
     values: number.values,
     layouts,
@@ -561,6 +562,7 @@ function reserveKernelResources(
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
     ...(date ? { date } : {}),
+    ...(unheld ? { unheld } : {}),
   });
   return {
     equality,

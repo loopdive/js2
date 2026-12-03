@@ -41,6 +41,7 @@ import {
   buildSourceObjectHasDefinition,
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
+  buildSourceObjectUnheldDefinition,
   sourceObjectCreate,
   type SourceObjectCreateOperands,
   type SourceObjectDefinition,
@@ -78,6 +79,7 @@ import {
   OBJECT_PROTOTYPE_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   realmMethodId,
+  type UnheldKeys,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import {
   buildWrapperCreateDefinition,
@@ -111,6 +113,8 @@ export interface NativeSourceObjectDependencies {
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
   readonly date?: TypeReservation;
+  /** (#7692) Where the program asks for them: the keys the realm left out of the built-in objects it holds. */
+  readonly unheld?: UnheldKeys;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -126,6 +130,21 @@ function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependen
 function literalKey(tx: PhysicalModuleReservations, { kernel }: NativeSourceObjectDependencies) {
   const strings = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
   return (text: string): Instr[] => [...nativeStringLiteralInstrs(tx, strings, text), { op: "extern.convert_any" }];
+}
+/**
+ * The held realm object `id`, once the realm is initialized: (#7574) the root, (#7561) a family's ordinary object, or a
+ * built-in function object (the bootstrap's Function.prototype included) through its entry's getter.
+ */
+function heldObject(tx: PhysicalModuleReservations, kernel: NativeBuiltinFunctionReservations, id: string): Instr[] {
+  if (id === OBJECT_PROTOTYPE_ID) return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
+  const d = nativeBuiltinFunctionOperands(tx, kernel);
+  const object = d.objects.find((row) => row.id === id);
+  return object
+    ? [
+        { op: "call", funcIdx: d.initializer },
+        { op: "global.get", index: object.global },
+      ]
+    : [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
 }
 /** (#7561) The wrapper methods `wrapper-data` answers, in `WRAPPER_DATA` order, and V8's wrong-receiver message. */
 const WRAPPER_METHODS = ["valueOf", "toString"] as const;
@@ -390,36 +409,24 @@ const ROWS = {
     signature: { params: [I32], results: [EXTERNREF] },
     body: ({ kernel }, tx) => {
       const d = nativeBuiltinFunctionOperands(tx, kernel);
-      // (#7561, #7609) A held object (a prototype, the global object), (#7574) and the realm's root, is read after the
-      // realm's initialization.
+      // (#7561, #7609) A held object (a prototype, the global object), (#7574) and the realm's root where the program
+      // can obtain it. (#7557) Function.prototype, the bootstrap entry (named by its behavior, aliased by its id), is a
+      // program value where the realm seeds it with a function value it holds (its `constructor`, `call`).
       const { root, intrinsics } = kernel.requests.requirements;
-      const value = (id: string): readonly Instr[] | undefined => {
-        if (id === OBJECT_PROTOTYPE_ID && root)
-          return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
-        // (#7557) Function.prototype is the bootstrap entry (named by its behavior, aliased by its id): a program
-        // value where the realm seeds it with a function value it holds (its `constructor`, `call`).
-        const held =
-          id === FUNCTION_PROTOTYPE_ID
+      const isValue = (id: string): boolean =>
+        id === OBJECT_PROTOTYPE_ID
+          ? root !== undefined
+          : id === FUNCTION_PROTOTYPE_ID
             ? intrinsics.some(
                 (row) =>
                   row.behavior === "function-prototype" &&
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
-            : kernel.entries.some((entry) => entry.id === id);
-        if (held) return [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
-        const object = d.objects.find((row) => row.id === id);
-        return (
-          object && [
-            { op: "call", funcIdx: d.initializer },
-            { op: "global.get", index: object.global },
-          ]
-        );
-      };
+            : kernel.entries.some((entry) => entry.id === id) || d.objects.some((row) => row.id === id);
       return buildSourceObjectIntrinsicDefinition({
-        values: NATIVE_VALUE_INTRINSICS.flatMap((id, selector) => {
-          const instrs = value(id);
-          return instrs ? [{ selector, value: instrs }] : [];
-        }),
+        values: NATIVE_VALUE_INTRINSICS.flatMap((id, selector) =>
+          isValue(id) ? [{ selector, value: heldObject(tx, kernel, id) }] : [],
+        ),
       });
     },
   },
@@ -476,6 +483,24 @@ const ROWS = {
         entryTypeIdx: layouts.propEntry.typeIndex,
         findOwn: kernel.functions.findOwn.handle,
       }),
+  },
+  // (#7692) Each key a realm literal, each held object read once the realm is initialized.
+  "js.object.unheld": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+    body: (dependencies, tx) => {
+      const { kernel, unheld } = dependencies;
+      if (!unheld) fail("missing the realm's unheld keys");
+      const key = literalKey(tx, dependencies);
+      const operands = { ...nativeBuiltinFunctionOperands(tx, kernel), findOwn: kernel.functions.findOwn.handle };
+      return buildSourceObjectUnheldDefinition(operands, {
+        anyReceiver: unheld.anyReceiver.map(key),
+        objects: unheld.objects.map(({ object, keys, blocking }) => ({
+          object: heldObject(tx, kernel, object),
+          keys: keys.map(key),
+          blocking,
+        })),
+      });
+    },
   },
   "js.object.delete": { binds: ({ kernel }) => kernel.functions.deleteOwn },
   "js.object.string-buffer": {

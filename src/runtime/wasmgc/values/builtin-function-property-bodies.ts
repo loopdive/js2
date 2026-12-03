@@ -100,25 +100,40 @@ export function findInStorage(
         call(d.findOrdinary),
       ];
 }
+/**
+ * `then` where SameValue holds of the local `subject` and the value `value` pushes. (#7692) With {@link testEachKey},
+ * the test of a listed (object, key) pair the proven own misses and the realm's unheld keys share.
+ */
+export const ifSameValue = (
+  sameValue: FuncHandle,
+  subject: number,
+  value: readonly Instr[],
+  then: Instr[],
+): Instr[] => [get(subject), ...structuredClone(value), call(sameValue), { op: "if", blockType: empty, then }];
+/** `matched` (which takes an i32) after each SameValue of the local `key` and one of `keys`. */
+export const testEachKey = (
+  sameValue: FuncHandle,
+  key: number,
+  keys: readonly (readonly Instr[])[],
+  matched: readonly Instr[],
+): Instr[] =>
+  keys.flatMap((listed): Instr[] => [
+    get(key),
+    ...structuredClone(listed),
+    call(sameValue),
+    ...structuredClone(matched),
+  ]);
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
   if (!d.provenOwnMisses.length) return abortIfIdentityOnly(d, storage);
-  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
-    get(0),
-    { op: "global.get", index: singleton },
-    { op: "extern.convert_any" },
-    call(d.sameValue),
-    {
-      op: "if",
-      blockType: empty,
-      then: keys.flatMap((key): Instr[] => [
-        get(1),
-        ...structuredClone(key),
-        call(d.sameValue),
-        { op: "br_if", depth: 1 },
-      ]),
-    },
-  ]);
+  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }) =>
+    ifSameValue(
+      d.sameValue,
+      0,
+      [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }],
+      testEachKey(d.sameValue, 1, keys, [{ op: "br_if", depth: 1 }]),
+    ),
+  );
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
     { op: "block", blockType: empty, body: [...proven, { op: "unreachable" }] },
   ]);

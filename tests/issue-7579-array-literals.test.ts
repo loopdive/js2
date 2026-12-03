@@ -2,9 +2,9 @@
 //
 // #7579 (array PR B) — array literals and computed member keys on the Prepared path. A literal is the realm's array
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
-// (ToString of a primitive; an object key aborts) and a string key the receiver's chain lacks aborts unless it is a
-// canonical numeric string. What stays out (iteration, spread, destructuring, method bodies, ToPrimitive of an array)
-// refuses or aborts.
+// (ToString of a primitive; an object key aborts) and (#7692) a string key the receiver's chain lacks aborts where a
+// member the realm left out of a built-in object would answer the access. What stays out (iteration, spread,
+// destructuring, method bodies, ToPrimitive of an array) refuses or aborts.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
 // throw (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the harness does.
@@ -170,6 +170,16 @@ var s = function () { "use strict"; try { a[i] = 2; } catch (e) { return e.name;
 var b = [1]; Object.defineProperty(b, "length", { writable: false }); var j = 3; b[j] = 2;
 var out = s() + a[0] + b.length + String(b[3]);`,
   ],
+  // (#7692) A name no built-in object on the chain has is absent: a read answers undefined, a write creates it.
+  [
+    "a computed read of an absent name and a computed write of a new name",
+    'var o = { a: 1 }, k = "b", p = {}, x = "x"; p[x] = 1; var out = String(o[k]) + String(p.x);',
+  ],
+  // Already answered on main before #7692 (the for-in snapshot, #7377): this row used to pin an abort that no longer happens.
+  [
+    "for-in over a literal in a function",
+    'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
+  ],
 ];
 
 describe("#7579 — array literals and computed keys agree with node", () => {
@@ -189,8 +199,6 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       'var key = { toString: function () { return "reverse"; } }; var out = typeof [][key];',
     ],
     ["a computed read of a member the realm did not materialise", 'var k = "reverse"; var out = typeof [][k];'],
-    ["a computed read of an absent name", 'var o = { a: 1 }, k = "b"; var out = String(o[k]);'],
-    ["a computed write of a new name", 'var o = {}, k = "x"; o[k] = 1; var out = String(o.x);'],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
     // A string's and a String object's index properties are not built (`stringOwnKey`, #7350 B3c).
     ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],

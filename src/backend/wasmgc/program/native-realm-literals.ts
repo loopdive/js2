@@ -3,10 +3,11 @@ import { REALM_ARRAY_LITERALS } from "../../../runtime/wasmgc/values/realm-array
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  refersWithin,
+  unheldKeysOf,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
-import type { NativeRealmProperty } from "../../../runtime/contracts/native-realm-catalog.js";
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
 import { NATIVE_OBJECT_DESCRIPTOR_LITERALS } from "../resources/native-object-descriptors.js";
 import { nativeSourceObjectLiterals } from "../resources/native-source-objects.js";
@@ -34,9 +35,11 @@ export function planNativeRealmLiterals(
   const prior = cache.get(requirements)?.get(utf8Storage);
   if (prior) return prior;
   const heldRows = heldCatalogRows(requirements.description);
+  // A key is a literal where its value is a held row, not only a held value (`heldValueIds`): a row every realm holds
+  // keeps the keys of its methods the realm holds no value of, which the kernel does not seed, so that the literal
+  // table, and with it every program's bytes, is what it was before (#7580) told the two apart.
   const heldIds = new Set(heldRows.map((row) => row.id));
-  const unheldMember = (property: NativeRealmProperty): boolean =>
-    property.kind === "data" && property.value.kind === "intrinsic" && !heldIds.has(property.value.id);
+  const unheld = unheldKeysOf(requirements.description);
   const texts = [
     ...new Set([
       "TypeError",
@@ -44,6 +47,8 @@ export function planNativeRealmLiterals(
       ...NATIVE_BUILTIN_FUNCTION_LITERALS,
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
       ...nativeSourceObjectLiterals(requirements.description.objectUses.map((use) => use.feature)),
+      // (#7692) The keys the realm left out, where the program asks whether a key names one.
+      ...(unheld ? [...unheld.anyReceiver, ...unheld.objects.flatMap(({ keys }) => keys)] : []),
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
@@ -51,7 +56,7 @@ export function planNativeRealmLiterals(
         ...(row.callable ? [row.callable.initialName] : []),
         // (#7354 A1) A key whose value the realm does not hold is no property it seeds (`Array.prototype.map`).
         ...row.properties
-          .filter((property) => !unheldMember(property))
+          .filter((property) => refersWithin(heldIds, property))
           .flatMap((property) => [
             ...(property.key.kind === "string" ? [property.key.value] : []),
             ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),

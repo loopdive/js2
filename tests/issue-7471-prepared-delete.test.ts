@@ -150,13 +150,15 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
       "member delete 'arguments' of a function needs a sloppy function's own arguments object",
     ],
     [
+      // (#7692) A key the receiver lacks answers `true`, but for a member the realm left out of the receiver itself.
       "an unpinned computed string key",
-      'var o = {}; var k = "a"; var x = delete o[k];',
+      'var k = "map"; var x = delete Array.prototype[k];',
       "a computed string key the receiver's chain lacks: it may name a built-in member the realm did not hold",
     ],
   ])(
     "ends %s at the run-time abort (#7486: its reason)",
-    (_label, source, reason) => abortsAtRunTime(source, runnerOptions(), reason),
+    // In a fresh realm: a row deletes a built-in's member.
+    (_label, source, reason) => abortsAtRunTime(source, runnerOptions(), reason, (body) => runInNewContext(body, {})),
     180_000,
   );
 
