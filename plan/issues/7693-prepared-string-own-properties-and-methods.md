@@ -269,3 +269,18 @@ Follow-ups:
   parameters are typed as frame parameter names. Bytes unchanged.
 - Merge of main: #7750 (a dynamic string's `length`) conflicted in the constant read's primitive arm; this PR's
   own-key read already answers `length`, so the branch's side is kept and #7750's test still passes.
+
+## Notes carried from sibling PRs (2026-12-03, lane L7716)
+
+These are recorded here because #7756's branch was in the merge queue, where a push would have taken it out.
+
+- **#7756 nit:** `src/ir/from-ast.ts` imports `function-object-lowering.js` twice: as the namespace `functionObjects`
+  and with a named `carrierOperand` import. Fold the named import into the namespace.
+- **#7756 gap:** inside a function body, `var f = null || function () {…}` folds to a plain closure local, and
+  `typeof f` refuses there with "typeof of non-static IrType (closure()->dynamic) is deferred". The module-level form
+  answers. This was already on main before #7756.
+- **Function-local closure property** (reported by #7756's review, measured on main `c091df9b`):
+  `function f(){ var g = function(){}; g.p = 5; return g.p }` refuses the whole program at acceptance with "physical
+  setup cannot be materialized … js.closure.call:0 needs runtime function materialization". A module-level function
+  value, a local function declaration and a constructor static all work. Acorn has no such write (integration lane:
+  AST scan), so the acorn yield is 0. The test262 yield is not measured.
