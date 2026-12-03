@@ -16,7 +16,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
 import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 
@@ -50,22 +50,15 @@ export function dynamicArrayLiteral(b: ChainBuilders, instr: Extract<IrInstr, { 
 /** An array of `values` under the indices 0, 1, …, each key written where its value is defined. */
 function arrayOfValues(b: ChainBuilders, values: readonly IrValueId[], result: IrValueId): IrInstr[] {
   const length = b.fresh();
-  const indexKey: KeyOf = (index) => {
+  const constantKey: KeyOf = (index) => {
     const [text, key] = [b.fresh(), b.fresh()];
     return [[b.text(String(index), text), carried(text, key)], key];
   };
-  return [number(values.length, length), ...arrayOf(b, length, values, indexKey, result)];
+  return [numberConst(values.length, length), ...arrayOf(b, length, values, constantKey, result)];
 }
 
 /** The instructions that write the key of the value at `index`, and the key. */
 type KeyOf = (index: number) => readonly [IrInstr[], IrValueId];
-
-const number = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result,
-  resultType: F64,
-});
 
 /**
  * ArrayCreate(`length`), then each of `values` CreateDataPropertyOrThrow under its key (§13.2.4.1 step 5, §23.1.1.1
@@ -81,7 +74,7 @@ function arrayOf(
   const word = b.fresh();
   return [
     realmCall("js.object.create-array", [length], result),
-    ...(values.length > 0 ? [number(FULL_DATA_DESCRIPTOR, word)] : []),
+    ...(values.length > 0 ? [numberConst(FULL_DATA_DESCRIPTOR, word)] : []),
     ...values.flatMap((value, index): IrInstr[] => {
       const [instrs, key] = keyOf(index);
       return [...instrs, realmCall("js.object.define-data", [result, key, value, word])];

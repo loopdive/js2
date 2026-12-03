@@ -36,6 +36,7 @@ import type { NativeWrapperConstructor } from "../../runtime/contracts/native-re
 import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
+  TO_OBJECT,
   accessFunctionArguments,
   realmCall,
   realmConstructorOf,
@@ -526,7 +527,7 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
       kind === "function" && name === "arguments"
         ? "a sloppy function's own arguments object"
         : stringOwnKey(kind, name),
-    nullish: (_kind, r, throwTypeError) => throwTypeError("Cannot convert undefined or null to object", r),
+    nullish: (_kind, r, throwTypeError) => throwTypeError(TO_OBJECT, r),
     unread: (r) => booleanConst(false, r),
     object: (r, abort, throwTypeError) =>
       guardStringObjectIndices(b, site, access, name, r, abort, (s) => remove("object", s, throwTypeError)),
@@ -673,7 +674,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     // V8's message names the key: a primitive's string. An object's or a function's is V8's own rendering of it
     // (`#<Object>`, a source text, or nothing), which the realm lacks.
     nullish: (receiver, r, throwTypeError) => {
-      if (deleting) return throwTypeError("Cannot convert undefined or null to object", r);
+      if (deleting) return throwTypeError(TO_OBJECT, r);
       const [verb, naming] = write === undefined ? ["read", "reading"] : ["set", "setting"];
       const byKey = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
         const arm = MEMBER_ACCESS_ARM[kind];

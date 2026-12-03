@@ -16,7 +16,7 @@ import { rangeErrorOf, realmCall, syntaxErrorOf, typeErrorThen } from "./dynamic
 import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, type CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, booleanOf, carried, f64Const } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 import { radixToString, type RadixArgument } from "./number-to-string-radix.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -40,7 +40,7 @@ const format = (value: IrValueId, radix: IrValueId, result: IrValueId): IrInstr 
 /** (#7732) ToString of the BigInt `value`: its exact radix-10 format, a native string, into `result`. */
 export function bigintText(b: ChainBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
   const [ten, text] = [b.fresh(), b.fresh()];
-  return [f64Const(10, ten), format(value, ten, text), b.intrinsic(instr, "js.value.as_string", [text], result)];
+  return [numberConst(10, ten), format(value, ten, text), b.intrinsic(instr, "js.value.as_string", [text], result)];
 }
 
 /** StringToBigInt of the string `value`: the realm's exact carrier, or the SyntaxError V8 throws. */
@@ -86,8 +86,8 @@ function fromNumber(
   const convert: Arm = (r) => {
     const [low, high, atLeast, below, narrow] = Array.from({ length: 5 }, b.fresh);
     return [
-      f64Const(-(2 ** 63), low),
-      f64Const(2 ** 63, high),
+      numberConst(-(2 ** 63), low),
+      numberConst(2 ** 63, high),
       booleanOf("f64.le", low, x, atLeast),
       booleanOf("f64.lt", x, high, below),
       booleanOf("i32.and", atLeast, below, narrow),
@@ -105,7 +105,7 @@ function fromNumber(
     { kind: "unary", op: "f64.floor", rand: x, result: floor, resultType: F64 },
     booleanOf("f64.eq", x, floor, whole),
     { kind: "unary", op: "f64.abs", rand: x, result: magnitude, resultType: F64 },
-    f64Const(Number.MAX_VALUE, max),
+    numberConst(Number.MAX_VALUE, max),
     booleanOf("f64.le", magnitude, max, finite),
     booleanOf("i32.and", whole, finite, integral),
     b.branch(integral, convert, rangeError, result, CARRIER),
@@ -167,7 +167,7 @@ export function bigintMethodAnswer(
     if (typeof formatRadix !== "number") return (r) => [format(receiver, formatRadix.value, r)];
     return (r) => {
       const held = b.fresh();
-      return [f64Const(formatRadix, held), format(receiver, held, r)];
+      return [numberConst(formatRadix, held), format(receiver, held, r)];
     };
   };
   const text = radixToString(b, instr, radix ?? 10, "BigInt.prototype.toString", formatted(10), formatted);

@@ -19,7 +19,7 @@ import { realmErrorThen } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, f64Const } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, booleanOf, carried, numberConst } from "./dynamic-value-types.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 
@@ -125,8 +125,8 @@ function runTimeRadix(
       b.fresh,
     );
     const other = (s: IrValueId): IrInstr[] => [
-      f64Const(2, low),
-      f64Const(36, high),
+      numberConst(2, low),
+      numberConst(36, high),
       { kind: "unary", op: "f64.floor", rand: value, result: floor, resultType: F64 },
       booleanOf("f64.le", low, value, atLeast),
       booleanOf("f64.le", value, high, atMost),
@@ -137,7 +137,7 @@ function runTimeRadix(
     ];
     return [
       b.intrinsic(instr, "js.number.unbox", [radix], value),
-      f64Const(10, ten),
+      numberConst(10, ten),
       booleanOf("f64.eq", value, ten, isTen),
       b.branch(isTen, decimal, other, r, CARRIER),
     ];
