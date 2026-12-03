@@ -30,7 +30,7 @@ Implement the algorithm in `src/ir/program/dynamic-array-concat.ts` and register
 
 The Prepared method dispatches by the identity of the callee. It boxes the receiver, reads an array receiver's constructor before copying elements, and creates a fresh realm array. It checks the array brand for each item, snapshots its length and visits present indices with HasProperty, Get and CreateDataProperty. A final length write preserves trailing holes. Borrowed calls read every supplied argument from the closure argument vector.
 
-In the closed symbol-free realm, the intrinsic Array species selects Array. An object or function constructor without a species selects Array too. An invalid primitive constructor throws the realm TypeError. The Prepared path refuses concat when the source names Symbol. User-defined species and explicit spreadability remain outside the supported realm.
+In the closed symbol-free realm, the intrinsic Array species selects Array. An object or function constructor without a species selects Array too. An invalid primitive constructor throws the realm TypeError. The new concat algorithm is omitted for realms that name Symbol, preserving the existing behavior for a read of the builtin and leaving those call paths outside this change. User-defined species and explicit spreadability remain outside the supported realm.
 
 ## Verification
 
@@ -38,4 +38,4 @@ On December 3, 2026, the complete official concat directory on Test262 `b363f29d
 
 The 9,029-file frozen ES5-and-earlier manifest contains nine of those 69 files. Eight now pass, up from zero. The ninth, `S15.4.4.4_A1_T4.js`, remains a frontend refusal for an unconverted dynamic value in an array literal. The five other gains are outside that edition manifest.
 
-Four differential tests cover accessors that delete future elements, inherited destination setters, boxed receivers, borrowed calls, constructor exceptions and ordinary constructor objects without species. A separate typed concat control retained byte-identical Wasm and WAT on the ordinary JS-host and standalone paths.
+Five differential tests cover accessors that delete future elements, inherited destination setters, boxed receivers, borrowed calls, constructor exceptions and ordinary constructor objects without species. A separate typed concat control retained byte-identical Wasm and WAT on the ordinary JS-host and standalone paths.

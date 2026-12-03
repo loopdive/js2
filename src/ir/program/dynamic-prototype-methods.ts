@@ -161,9 +161,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "array")
       ? [
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
-          ...BUILTIN_RUNG_NAMES.array.map((name) =>
-            identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
-          ),
+          ...BUILTIN_RUNG_NAMES.array
+            .filter((name) => name !== "concat" || !objects.namesSymbol)
+            .map((name) => identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name })),
         ]
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {

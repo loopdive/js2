@@ -58,3 +58,11 @@ it("creates ordinary arrays when an assigned object or function has no species",
     runnerOptions(),
     freshRealmOut,
   ));
+
+it("reads the builtin without invoking it when a source variable shadows Symbol", () =>
+  agreesWithNode(
+    'var Symbol = 1; var a = []; var fn = a.concat; if (typeof fn !== "function" || Symbol !== 1) throw 3; var out = "ok";',
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  ));

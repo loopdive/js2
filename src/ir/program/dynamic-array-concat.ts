@@ -7,7 +7,6 @@ import { arrayLikeReceiver, indexKey, setLength } from "./dynamic-array-like.js"
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { closureCall, getNamed, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
 
 const METHOD = "concat";
@@ -46,7 +45,6 @@ function createResult(
 
 /** §23.1.3.2: create the result first, snapshot each spread length, and copy present elements with Has/Get/Define. */
 export function arrayConcat(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  if (b.program.objects.namesSymbol) gap("Array.prototype.concat in a program that names 'Symbol'");
   const { instr, args, argumentVector } = call;
   const arrayBrand = (value: IrValueId, answer: IrValueId) =>
     b.kindChain(
