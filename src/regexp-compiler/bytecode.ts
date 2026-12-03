@@ -47,13 +47,14 @@ export interface CompiledRegex {
   groupNames: Map<string, number>;
 }
 
+import { RE_FLAG_G, RE_FLAG_Y } from "../runtime/contracts/regexp-bytecode.js";
+export { RE_FLAG_G, RE_FLAG_Y };
+
 /** Flags bitfield bit positions (mirrors the spec flag order). */
-export const RE_FLAG_G = 1;
 export const RE_FLAG_I = 2;
 export const RE_FLAG_M = 4;
 export const RE_FLAG_S = 8;
 export const RE_FLAG_U = 16;
-export const RE_FLAG_Y = 32;
 export const RE_FLAG_D = 64;
 export const RE_FLAG_V = 128;
 
