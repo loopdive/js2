@@ -54,7 +54,7 @@ import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayJoin } from "./dynamic-array-join.js";
@@ -162,10 +162,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "regexp")
       ? [
           identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
-          // The realm builds no named group's `groups` object: such a program's exec call stays refused.
-          ...(objects.regexpNamedGroups
-            ? []
-            : [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })]),
+          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {

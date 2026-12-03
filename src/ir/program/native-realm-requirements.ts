@@ -31,6 +31,7 @@ import {
 } from "./builtin-prototype-keys.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { forEachInstrDeep } from "../core/nodes.js";
+import { REGEXP_MATCH_CONTRACTS } from "../runtime/contracts/manifest.js";
 import { irNumberConversionCallableDeclaration } from "../runtime/number-conversion-callable.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
@@ -162,11 +163,7 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
     uses.some((use) => ids.includes(intrinsicOf(use) ?? "") || names.includes(use.constantKey ?? "")) ? ids : [],
   );
 /** The contracts that can raise a RangeError: its creation, and (#7715) a match past the VM's step budget. */
-const RANGE_ERROR_FEATURES: ReadonlySet<string> = new Set([
-  "js.object.create-range-error",
-  "js.object.regexp-match",
-  "js.object.regexp-exec",
-]);
+const RANGE_ERROR_FEATURES: ReadonlySet<string> = new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]);
 /**
  * (#7350 B3e) Whether the program raises a RangeError (`js.object.create-range-error`): only then does the realm
  * reserve its constructor and, where the Error family is held, pin %RangeError%.
@@ -337,12 +334,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   {
     members: familyIntrinsics(["RegExp"]),
-    contracts: new Set([
-      "js.object.create-regexp",
-      "js.object.is-regexp",
-      "js.object.regexp-match",
-      "js.object.regexp-exec",
-    ]),
+    contracts: new Set(["js.object.create-regexp", "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
     pinned: pinnedMembers([
       {

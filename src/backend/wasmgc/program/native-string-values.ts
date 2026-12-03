@@ -17,6 +17,7 @@ import {
 import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
+import { REGEXP_MATCH_CONTRACTS } from "../../../ir/runtime/contracts/manifest.js";
 import {
   collectNativeStringValueDemands,
   nativeStringsReachCarrier,
@@ -281,11 +282,7 @@ export function selectNativeLiteralDemand(
 }
 
 /** The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives. */
-const REGEXP_MATCHING: ReadonlySet<string> = new Set([
-  "js.object.is-regexp",
-  "js.object.regexp-match",
-  "js.object.regexp-exec",
-]);
+const REGEXP_MATCHING: ReadonlySet<string> = new Set(["js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]);
 
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(

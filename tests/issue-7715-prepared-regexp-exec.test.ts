@@ -58,7 +58,8 @@ var m3 = n.exec("xxab");
 out += "," + m3.index + m3[1] + n.lastIndex + (n.exec("zzz") === null) + n.lastIndex;
 var m4 = /(a)|(b)/.exec("b");
 out += "," + m4.length + m4[1] + m4[2] + m4.hasOwnProperty("index") + m4.hasOwnProperty("groups");
-out += m4.propertyIsEnumerable("input") + (m4.groups === undefined) + Array.isArray(m4);`),
+out += m4.propertyIsEnumerable("input") + (m4.groups === undefined) + Array.isArray(m4);
+out += "," + /a(b)/.exec("zab").join("/");`),
   SLOW,
 );
 

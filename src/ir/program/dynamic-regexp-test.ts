@@ -15,6 +15,7 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { REGEXP_EXEC_ID } from "./builtin-prototype-keys.js";
+import type { REGEXP_MATCH_CONTRACTS } from "../runtime/contracts/manifest.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
 const OBJECT_KINDS = ["object", "function"] as const;
@@ -151,7 +152,7 @@ function builtinExec(
   b: ObjectStaticBuilders,
   { instr, receiver }: BuiltinCall,
   subject: IrValueId,
-  contract: "js.object.regexp-match" | "js.object.regexp-exec",
+  contract: (typeof REGEXP_MATCH_CONTRACTS)[number],
   result: IrValueId,
 ): IrInstr[] {
   const [name, key, index, start] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];

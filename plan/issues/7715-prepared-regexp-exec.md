@@ -111,11 +111,11 @@ Measured 2026-12-03 on this branch (`l7715-impl` over `8f23de82`), standalone, s
 | --- | --- | --- |
 | Catalog | `src/runtime/contracts/native-realm-catalog.ts` | `REGEXP_EXEC_METHOD` joins `NATIVE_MEMBERS["RegExp.prototype"]`: the exec row is `native`. |
 | IR rung | `src/ir/program/dynamic-regexp-test.ts` | `regexpExec` beside `regexpTest`. Shared: `requireRegExp` (object kind, `js.object.is-regexp`, else TypeError), `subjectString` (ToString of the argument) and `builtinExec` (lastIndex [[Get]] + ToNumber, then the realm contract). `test` keeps its RegExpExec shape; its built-in fallback is `requireRegExp` + `builtinTest`. |
-| Registration | `src/ir/program/dynamic-prototype-methods.ts` | `identityRung(REGEXP_EXEC_ID, regexpExec, …)` next to the test rung under `holdsFamily(program, "regexp")`, withheld where `ProgramObjects.regexpNamedGroups`. |
-| Named groups | `src/ir/source-plain-objects.ts`, `src/ir/program/dynamic-value-kinds.ts` | `regexpNamedGroups`: some literal's text matches `(?<` not followed by `=`/`!` (conservative). Such a program holds no exec rung, so its exec call is the existing refusal (top level: a compile refusal; in a function: an abort body; through the dispatcher: the realm caller's trap), never a wrong `groups`. |
-| Realm callable | `ordinary-object-callables.ts`, `contracts/manifest.ts`, `native-realm-requirements.ts`, `native-source-objects.ts`, `native-string-values.ts`, `native-realm.ts` | `js.object.regexp-exec(receiver, subject, lastIndex: f64) -> externref`. It is in the RegExp family's contracts and in the Array family's (`ARRAY_CREATING`, which also drives the pinned Array.prototype), raises RangeError like `regexp-match` (`RANGE_ERROR_FEATURES`), and makes the realm reserve the array index-key formatter. |
+| Registration | `src/ir/program/dynamic-prototype-methods.ts` | `identityRung(REGEXP_EXEC_ID, regexpExec, …)` next to the test rung under `holdsFamily(program, "regexp")`, withheld where `ProgramObjects.regexpUnbuiltMatchParts` (`holdsRegExpExec`). |
+| Unbuilt match parts | `src/ir/source-plain-objects.ts`, `src/ir/program/dynamic-value-kinds.ts` | `regexpUnbuiltMatchParts`: some literal's pattern matches `(?<` not followed by `=`/`!` (conservative), or its flags hold `d`. Such a program holds no exec rung (`holdsRegExpExec`), so its exec call is the existing refusal (top level: a compile refusal; in a function: an abort body; through the dispatcher: the realm caller's trap), never a wrong `groups` or a missing `indices`. Where `holdsRegExpExec` and the source spells `exec`, the walk also adds the Array family, so the IR holds what the realm holds (`m.join` has its rung). |
+| Realm callable | `ordinary-object-callables.ts`, `contracts/manifest.ts` (also `REGEXP_MATCH_CONTRACTS`, the match/exec pair the requirement sets share), `native-realm-requirements.ts`, `native-source-objects.ts`, `native-string-values.ts`, `native-realm.ts` | `js.object.regexp-exec(receiver, subject, lastIndex: f64) -> externref`. It is in the RegExp family's contracts and in the Array family's (`ARRAY_CREATING`, which also drives the pinned Array.prototype), raises RangeError like `regexp-match` (`RANGE_ERROR_FEATURES`), and makes the realm reserve the array index-key formatter. |
 | Match core | `src/runtime/wasmgc/values/regexp-test-body.ts` | `emitRegExpBuiltinExec` returns `{ matched, captures }`; the dead `releaseCaptures` hook is gone. |
-| Materializer | `src/runtime/wasmgc/values/realm-regexp-result.ts` (new) | `null` on a miss; else ArrayCreate(nGroups), element i the view `(end - start, offset + start, data)` over the flat subject (no copy) or `undefined` for slot -1, then `index`, `input`, `groups: undefined`, all through the realm array define with the CreateDataProperty word. |
+| Materializer | `src/runtime/wasmgc/values/realm-regexp-result.ts` (new) | `null` on a miss; else ArrayCreate(nGroups), element i the view `(end - start, offset + start, data)` over the flat subject (no copy) or `undefined` for slot -1, then `index`, `input`, `groups: undefined`, all through `createArrayDataProperty` (`realm-array-bodies.ts`, now shared with own-names). |
 | Realm wiring | `src/backend/wasmgc/resources/native-realm-regexp.ts` | `reserveNativeRealmRegExpMatch` reserves `__realm_regexp_match` only where `test` is used and `__realm_regexp_exec` only where `exec` is; both bodies come from one `builtinExecBody(tail)`. |
 
 How `.test` avoided the "program with no function value" abort: a site call `o.m(…)` is answered by the rungs named `m`
@@ -132,12 +132,18 @@ How `.test` avoided the "program with no function value" abort: a site call `o.m
 non-global lastIndex, an unmatched group, `index`/`input`/`groups` own and enumerable, `Array.isArray`, a non-RegExp
 object receiver's TypeError, ToString once, and `.test` with and without a user `exec`. In
 `tests/issue-7364-prepared-named-refusals.test.ts` the case that pinned `/a/.exec` as refused now pins the named-group
-refusal (`/(?<y>a)/.exec("a")`, same refusal text).
+refusal (`/(?<y>a)/.exec("a")`, same refusal text), and a second case pins the `d` flag's (`/a(b)/d.exec("ab")`). The
+agreement test also covers `m.join("/")`.
 `tests/issue-7369-native-regexp-vm.test.ts` and `tests/issue-7689-prepared-regexp-values.test.ts`: 16/16 pass.
 
 ### Byte identity
 
-- `check:prepared-bytes`: 804 rows, identical to the base (no proving program uses `exec`).
+- `check:prepared-bytes`: 804 rows, identical to the base (no proving program uses `.test` or `.exec`).
+- `.test` on the strict Prepared entry, base `8f23de82` vs this branch: a literal receiver (53,892 bytes) and a
+  non-RegExp receiver through the built-in fallback (58,110 bytes) are byte-identical, so the fallback's new shape
+  (`requireRegExp`) costs nothing. A program with a user `exec` override grows 55,120 → 55,387 bytes: it spells `exec`,
+  so the walk now holds the Array family (with that one line disabled it is identical again). The added Array
+  resources change no answer.
 - Ordinary pipeline, `byte-diff-corpus --corpus sample`: IDENTICAL against the base worktree (2,744 compiles: 2,222 identical binaries, 522 failing
   identically on both, 0 differ; test262 sample at stride 20 from a shallow test262 checkout, plus the examples on
   default and wasi).
@@ -150,4 +156,8 @@ refusal (`/(?<y>a)/.exec("a")`, same refusal text).
   (`stringOwnKey`, "its own length and index properties"), independent of exec. The acorn test reads `m[0]` instead.
 - `RegExp.prototype.exec.call(…)` needs the `RegExp` identifier (#7699's lane) and `exec` in `BUILTIN_RUNG_NAMES`
   (a call through a value); `test` is not there either. The TypeError test uses `Object.create(/a/).exec("a")`.
-- `groups` for named groups and the `d` flag.
+- `groups` for named groups and the `d` flag's `indices` (both refused).
+- #7699 must feed the same unbuilt-match-parts flag (or the realm exec must refuse such a matcher) before new RegExp
+  objects reach exec.
+- #7722 matcher bug (shared by `.test`, not fixed here): `/./gu` with `lastIndex = 1` on `"😀x"` answers index 2 /
+  lastIndex 3, where node answers 0 / 2.
