@@ -14,9 +14,20 @@
  * and lets the whole program live in one WasmGC `array i32`.
  */
 
-// The opcodes (`ReOp`) and `INSTR_WIDTH` are a contract with the Wasm VM bodies,
-// which sit below this compiler in the layering, so they are defined in
+// The opcodes (`ReOp`), `INSTR_WIDTH` and the flag bits are a contract with the
+// Wasm VM bodies and the run-time pattern compiler, which sit below this
+// compiler in the layering, so they are defined in
 // `src/runtime/contracts/regexp-bytecode.ts`.
+import {
+  RE_FLAG_D,
+  RE_FLAG_G,
+  RE_FLAG_I,
+  RE_FLAG_M,
+  RE_FLAG_S,
+  RE_FLAG_U,
+  RE_FLAG_V,
+  RE_FLAG_Y,
+} from "../runtime/contracts/regexp-bytecode.js";
 
 /** A fully compiled regex program ready to embed in a `$NativeRegExp`. */
 export interface CompiledRegex {
@@ -46,16 +57,6 @@ export interface CompiledRegex {
    */
   groupNames: Map<string, number>;
 }
-
-/** Flags bitfield bit positions (mirrors the spec flag order). */
-export const RE_FLAG_G = 1;
-export const RE_FLAG_I = 2;
-export const RE_FLAG_M = 4;
-export const RE_FLAG_S = 8;
-export const RE_FLAG_U = 16;
-export const RE_FLAG_Y = 32;
-export const RE_FLAG_D = 64;
-export const RE_FLAG_V = 128;
 
 /** Parse a JS flags string into the bitfield. Throws on duplicate/unknown. */
 export function parseFlags(flags: string): number {
