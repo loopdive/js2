@@ -37,8 +37,13 @@ import {
   isStatementPosition,
   isStrictMode,
   isUsingDeclarationStatement,
+  STRICT_RESERVED_WORDS,
 } from "./predicates.js";
-import { validateArrayAssignmentPattern, validateObjectAssignmentPattern } from "./assignment.js";
+import {
+  validateArrayAssignmentPattern,
+  validateForInOfTarget,
+  validateObjectAssignmentPattern,
+} from "./assignment.js";
 import {
   checkDuplicateDefaultClause,
   checkDuplicateLexicalDeclarations,
@@ -124,25 +129,6 @@ const COMPOUND_ASSIGNMENT_OPS = [
   ts.SyntaxKind.BarBarEqualsToken,
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ];
-
-const STRICT_RESERVED_WORDS = new Set([
-  "implements",
-  "interface",
-  // (#6491 r2) `let` completes §13.1.1's strict-mode list. It was the only
-  // member missing, and it is the one the corpus actually exercises:
-  // `var let = 1` (`future-reserved-words/let-strict.js`) and `class let {}` /
-  // `var C = class let {}` (`{statements,expressions}/class/class-name-ident-let.js`,
-  // strict because a ClassDeclaration's body and name are always strict code).
-  // Safe against false positives by construction: a `let` DECLARATION parses as
-  // a keyword, not an Identifier node, so only `let` used AS a name reaches
-  // here, and property names / labels are already excluded above.
-  "let",
-  "package",
-  "private",
-  "protected",
-  "public",
-  "static",
-]);
 
 /**
  * (#6491 r2) Is `node` the BindingIdentifier an import introduces?
@@ -299,21 +285,8 @@ on([ts.SyntaxKind.BinaryExpression], (ctx, node) => {
   }
 });
 
-// Check for-in/for-of with non-simple assignment target as LHS
 on([ts.SyntaxKind.ForInStatement, ts.SyntaxKind.ForOfStatement], (ctx, node) => {
-  if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) {
-    const lhs = node.initializer as ts.Expression;
-    const isCallTarget = isCallExpressionTarget(lhs);
-    if (isInvalidAssignmentTarget(lhs, /* allowDestructuring */ true) && !(isCallTarget && !isStrictMode(node))) {
-      ctx.addError(node.initializer, "Invalid left-hand side in for-in/for-of");
-    }
-    // When LHS is an array or object literal, validate it as AssignmentPattern
-    if (ts.isArrayLiteralExpression(lhs)) {
-      validateArrayAssignmentPattern(ctx, lhs, isStrictMode(node));
-    } else if (ts.isObjectLiteralExpression(lhs)) {
-      validateObjectAssignmentPattern(ctx, lhs, isStrictMode(node));
-    }
-  }
+  if (ts.isForInStatement(node) || ts.isForOfStatement(node)) validateForInOfTarget(ctx, node);
 });
 
 // Check duplicate parameters in strict mode functions
