@@ -309,8 +309,8 @@ class T262PathComparison extends HTMLElement {
       !this.hasAttribute("without-annex-b")
     ) {
       const checkpoint = element("p", "note");
-      const results = element("a", "", "7,919 of 9,029 files passed (87.71%)");
-      results.download = "es5-standalone-ir-2026-12-03.tsv.gz";
+      const results = element("a", "", "8,062 of 9,029 files passed (89.29%)");
+      results.download = "es5-standalone-ir-2026-12-03-frozen.tsv.gz";
       results.href = base + "/../checkpoints/" + results.download;
       results.title = "Download per-file Test262 results (compressed TSV)";
       checkpoint.append("Development build · Standalone IR (WasmGC) · ES5 and earlier · 3 Dec 2026 · ", results);
