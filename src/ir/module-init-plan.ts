@@ -539,8 +539,8 @@ function redeclaredScriptVarOrdinals(
 
 /**
  * (#7372) The bindings of the script `var`s a nested modelled list declares (a block, branch, loop, `try` or
- * `switch` of top-level code) and of pattern leaves, where they are module-init globals (in a script, not an ES
- * module: `isModuleInitGlobalDeclaration`): their ordinals follow every top-level statement's
+ * `switch` of top-level code) and of pattern leaves, where they are module-init globals
+ * (`isModuleInitGlobalDeclaration`): their ordinals follow every top-level statement's
  * (`moduleBindingDeclarationOrder`), and each is `undefined` from instantiation, as a top-level `var` is.
  */
 function nestedVarBindings(

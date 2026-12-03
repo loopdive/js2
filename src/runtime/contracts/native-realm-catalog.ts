@@ -152,6 +152,8 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "defineProperty",
   "getOwnPropertyDescriptor",
   "getOwnPropertyNames",
+  "hasOwn",
+  "keys",
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 /** (#7580) The native `Object` statics a realm can hold as function values. */

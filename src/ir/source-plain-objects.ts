@@ -40,6 +40,7 @@ import {
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
+import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
@@ -154,7 +155,7 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
       objectStatic !== undefined;
-    if (objectStatic === "getOwnPropertyNames") realmFamilies.add("array");
+    if (isOwnKeyListStatic(objectStatic)) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
     createsFromPrototype ||= objectStatic === "create";
     functions ||=
@@ -186,7 +187,7 @@ export function programObjects(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
   }
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
-  if (escapes || staticValues.has("getOwnPropertyNames")) realmFamilies.add("array");
+  if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,
