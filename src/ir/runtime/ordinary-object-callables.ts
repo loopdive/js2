@@ -127,7 +127,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
-  "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL], [EXTERNAL]),
+  "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
 });
 

@@ -82,3 +82,43 @@ it("rounds decimal input once, including exact midpoints and discarded nonzero t
     freshRealmOut,
   );
 }, 180000);
+
+it("calls a reviver on the holder in postorder with the original primitive token where still applicable", async () => {
+  await agreesWithNode(
+    `
+var visited="", sources="", seenThis=false, p=JSON.parse;
+var result=p('{"a":1.20,"b":[3,4],"c":5}',function(key,v,context){
+  visited+="|"+key;
+  if (key==="a") { seenThis=this.b.length===2; this.c=9; return v+1; }
+  if (key==="0") { sources+=context.source; return undefined; }
+  if (key==="1") return v+1;
+  if (key==="c") { sources+=typeof context.source; return v; }
+  return v;
+});
+var rootSource=p("  -0e3 ",function(k,v,c){return c.source;});
+var out=String(visited==="|a|0|1|b|c|" && sources==="3undefined" && seenThis
+  && result.a===2.2 && result.b.length===2 && !(0 in result.b) && result.b[1]===5 && result.c===9 && rootSource==="-0e3");`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180000);
+
+it("visits substituted function properties, ignores rejected definitions and propagates callback exceptions", async () => {
+  await agreesWithNode(
+    `
+var visit=JSON.parse, f=function(){}; f.x=5;
+var result=visit('[1,2,3]',function(k,v) {
+  if(k==="0"){this[1]=f; Object.defineProperty(this,"2",{configurable:false});}
+  if(k==="x")return v+1;
+  if(k==="2")return 33;
+  return v;
+});
+var thrown={},caught;
+try {visit('[1]',function(){throw thrown;});} catch(e) {caught=e;}
+var out=String(result[1]===f && f.x===6 && result[2]===3 && caught===thrown);`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180000);

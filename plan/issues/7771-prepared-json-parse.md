@@ -4,7 +4,7 @@ title: "Run JSON.parse on Prepared Standalone realm values"
 status: in-review
 sprint: Backlog
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-04
 priority: high
 horizon: m
 feasibility: hard
@@ -39,13 +39,24 @@ unimplemented built-in identity dispatch.
 
 ## Result
 
-The direct compiler and Prepared now share the recursive JSON grammar and UTF-16
-string reader. The Prepared binding uses its own ordinary object descriptors,
-Array exotic objects, primitive values, decimal string scanner and SyntaxError
-constructor. The realm dispatches the resolved function identity after reading
-the method. A replaced method executes normally. A callable reviver currently
-reaches an explicit unsupported operation after parsing. Implementing
-InternalizeJSONProperty needs its own change.
+The direct compiler and Prepared share the recursive JSON grammar and UTF-16
+string reader. The Prepared binding creates objects, arrays, primitive values
+and SyntaxError instances in the executing realm. Its bounded decimal
+conversion rounds binary64 exactly, including halfway and subnormal values.
+The built-in caller dispatches the resolved function identity. Replacing the
+method and detaching the original method both follow ordinary call semantics.
+
+Callable revivers run after successful parsing. The parser retains private
+records of the original values and tokens for these calls. Each callback
+receives its holder as the receiver and its key, current value and fresh
+context as arguments. The walker snapshots array lengths or enumerable own
+names, visits children before the parent, and honors modifications to future
+properties. Primitive source text is available when the current value still
+matches the recorded value.
+
+The initial signed parser at `4d624b7e2740` produced these original-harness
+results before independent review found the array-family, decimal-rounding and
+callable-reviver defects. These numbers describe that development build.
 
 | Prepared Standalone, original harness | Stock passes | Candidate passes |
 | --- | ---: | ---: |
@@ -63,7 +74,7 @@ descriptor, including its value and all three attributes.
 
 The stock comparison used main `d1a2714297e8` on 2026-12-03. Both the JS-host
 GC and direct Standalone lanes emitted identical binary and WAT hashes for
-three programs including parsing with and without a reviver. Two new
-node-agreement tests include wrong-expectation twins. In six nearby test
+three programs including parsing with and without a reviver. Six end-to-end
+Node-agreement tests include wrong-expectation twins for the reviewed fixes. In six nearby test
 suites, 180 cases passed and one was skipped. The remaining JSON.stringify
 replacer assertion also failed on stock.

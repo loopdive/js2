@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { reserveJsonReviver, fillJsonReviver } from "./native-json-reviver.js";
+import { createJsonContainer, unwrapJsonMember } from "../../../runtime/wasmgc/values/json-reviver-bodies.js";
 import {
   decimalMulAdd,
   decimalCompare,
@@ -8,8 +10,10 @@ import {
 } from "../../../runtime/wasmgc/values/decimal-to-binary64.js";
 import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
 import { buildJsonParseBodies, createJsonParseCursorType } from "../../../runtime/wasmgc/values/json-parse-bodies.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../../../runtime/wasmgc/values/ordinary-object-descriptor-common.js";
-import { sourceObjectCreate } from "../../../runtime/wasmgc/values/source-object-bodies.js";
+import {
+  CREATE_DATA_PROPERTY as DATA,
+  sourceObjectCreate,
+} from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { NativeSourceObjectDependencies } from "./native-source-objects.js";
@@ -19,14 +23,6 @@ import { nativeBuiltinFunctionOperands } from "./native-builtin-functions.js";
 const extern: ValType = { kind: "externref" },
   any: ValType = { kind: "anyref" },
   i32: ValType = { kind: "i32" };
-const DATA =
-  flags.writableSpecified |
-  flags.enumerableSpecified |
-  flags.configurableSpecified |
-  flags.hasValue |
-  flags.writable |
-  flags.enumerable |
-  flags.configurable;
 const local = (index: number): Instr => ({ op: "local.get", index });
 const call = (funcIdx: number): Instr => ({ op: "call", funcIdx });
 
@@ -39,7 +35,12 @@ export function reserveJsonParser(
   const strings = nativeBuiltinFunctionRequestDependencies(tx, deps.kernel.requests).strings.layout;
   const fn = (name: string, params: ValType[], results: ValType[]) =>
     tx.reserveFunction(key + name, key + name, { params, results });
-  const cursor = tx.reserveType(key + "cursor", createJsonParseCursorType(strings.nativeStrDataTypeIdx));
+  const shape = createJsonParseCursorType(strings.nativeStrDataTypeIdx);
+  const cursor = tx.reserveType(key + "cursor", {
+    ...shape,
+    fields: [...shape.fields, { name: "capture", type: i32, mutable: false }],
+  });
+  const reviver = reserveJsonReviver(tx, key, strings.nativeStrDataTypeIdx);
   const limbs = tx.reserveType(key + "decimal-limbs", {
     kind: "array",
     name: "$DecimalMagnitude",
@@ -61,13 +62,13 @@ export function reserveJsonParser(
   const f = {
     value: fn("value", [any], [any]),
     string: fn("string", [any], [{ kind: "ref", typeIdx: strings.nativeStrTypeIdx }]),
-    text: fn("text", [extern], [any]),
-    object: fn("object", [], [extern]),
-    array: fn("array", [], [extern]),
+    text: fn("text", [extern, i32], [any]),
+    object: fn("object", [i32], [extern]),
+    array: fn("array", [i32], [extern]),
     define: fn("define", [extern, extern, extern], []),
     append: fn("append", [extern, extern, i32], []),
   };
-  return { cursor, f, decimal, limbs };
+  return { cursor, f, decimal, limbs, reviver };
 }
 
 export function fillJsonParser(
@@ -108,6 +109,7 @@ export function fillJsonParser(
     appendElement: f.append.handle,
     indexedAppend: true,
     checkSimpleEscapes: true,
+    finishRecord: p.reviver.f.finish.handle,
     numberFromSpan: decimal.fromSpan.handle,
     flattenIdx: flatten.flatten.handle,
     valueFuncIdx: f.value.handle,
@@ -125,22 +127,37 @@ export function fillJsonParser(
       locals: bodies[role].locals.map(({ type }, i) => ({ name: role + i, type })),
       body: bodies[role].body,
     });
-  tx.fillFunction(f.object, {
-    locals: [],
-    body: sourceObjectCreate({
-      objectTypeIdx: deps.layouts.object.typeIndex,
-      objectPrototype: kernel.functions.objectPrototype.handle,
-      createWithPrototype: deps.storage.createWithPrototype.handle,
-    }),
-  });
-  tx.fillFunction(f.array, { locals: [], body: [{ op: "f64.const", value: 0 }, call(arrays.create.handle)] });
+  const record = p.reviver.record.typeIndex;
+  fillJsonReviver(tx, p.reviver, deps, f.object.handle, f.text.handle);
+  tx.fillFunction(
+    f.object,
+    createJsonContainer(
+      sourceObjectCreate({
+        objectTypeIdx: deps.layouts.object.typeIndex,
+        objectPrototype: kernel.functions.objectPrototype.handle,
+        createWithPrototype: deps.storage.createWithPrototype.handle,
+      }),
+      record,
+      k,
+    ),
+  );
+  tx.fillFunction(f.array, createJsonContainer([{ op: "f64.const", value: 0 }, call(arrays.create.handle)], record, k));
   tx.fillFunction(f.define, {
     locals: [],
-    body: [local(0), local(1), local(2), { op: "f64.const", value: DATA }, call(k.defineDataBody), { op: "drop" }],
+    body: [
+      ...unwrapJsonMember(record, k, 0, 2, [local(1)]),
+      local(0),
+      local(1),
+      local(2),
+      { op: "f64.const", value: DATA },
+      call(k.defineDataBody),
+      { op: "drop" },
+    ],
   });
   tx.fillFunction(f.append, {
     locals: [],
     body: [
+      ...unwrapJsonMember(record, k, 0, 1, [local(2), call(arrays.indexKey.handle)]),
       local(0),
       local(2),
       call(arrays.indexKey.handle),

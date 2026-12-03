@@ -73,22 +73,11 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
   if (holdsJsonParse(b.program)) {
     tests.unshift(() =>
       identityTest(b, instr, JSON_PARSE_ID, callee, (result) => {
-        const [text, boxedText, parsed] = [b.fresh(), b.fresh(), b.fresh()];
+        const [text, boxedText] = [b.fresh(), b.fresh()];
         return [
           ...b.stringOf(instr, args[0]!, text),
           carried(text, boxedText),
-          realmCall("js.object.json-parse", [boxedText], parsed),
-          ...b.kindChain(
-            instr,
-            args[1]!,
-            result,
-            (kind, r) =>
-              kind === "function"
-                ? b.abort(instr, "JSON.parse with callable reviver requires InternalizeJSONProperty", r)
-                : [carried(parsed, r)],
-            b.kinds.kindsOf(args[1]!),
-            CARRIER,
-          ),
+          realmCall("js.object.json-parse", [boxedText, args[1]!], result),
         ];
       }),
     );
