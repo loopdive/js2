@@ -72,7 +72,7 @@ import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsLength } from "./analysis/ast-scope.js";
+import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   isReceiverBindingFunction,
@@ -558,7 +558,7 @@ function receiverBindings(
   const visit = (node: ts.Node): void => {
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsLength ||= readsOwnArgumentsLength(node);
+      closuresReadArgumentsLength ||= readsOwnArgumentsEntry(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
         functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);

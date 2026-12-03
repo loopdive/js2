@@ -344,6 +344,8 @@ interface ArgumentsUsePlan {
   writes: ReadonlySet<number>;
   deletes: ReadonlySet<number>;
   extras: ReadonlySet<number>;
+  /** (#7717) Some read's key is evaluated at run time. */
+  computedReads: boolean;
 }
 const argumentsObjectUses = new WeakMap<ts.SignatureDeclaration, ArgumentsUsePlan>();
 export function ownArgumentsObjectUse(fn: ts.SignatureDeclaration): ArgumentsObjectUse {
@@ -359,6 +361,7 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   if (cached !== undefined) return cached;
   let use: ArgumentsObjectUse = "none";
   let initializesArguments = false;
+  let computedReads = false;
   const writes = new Set<number>();
   const deletes = new Set<number>();
   const extras = new Set<number>();
@@ -371,38 +374,51 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
         initializesArguments ||= decl.initializer !== undefined;
       } else if (use !== "other") {
         const access = node.parent;
-        const index = literalArgumentIndex(access, fn);
+        const key = argumentElementKey(access, fn);
+        const index = typeof key === "number" ? key : undefined;
         if (index !== undefined && index >= fn.parameters.length) extras.add(index);
         const target = ts.isElementAccessExpression(access) ? outermostParenthesized(access) : access;
         const operation = target.parent;
+        const deleted = ts.isDeleteExpression(operation) && operation.expression === target;
         if (withinWith(node, fn)) use = "other";
         else if (
           index !== undefined &&
-          ((ts.isBinaryExpression(operation) &&
-            operation.left === access &&
-            operation.operatorToken.kind === ts.SyntaxKind.EqualsToken) ||
-            (ts.isDeleteExpression(operation) && operation.expression === target))
+          (deleted ||
+            (ts.isBinaryExpression(operation) &&
+              operation.left === access &&
+              operation.operatorToken.kind === ts.SyntaxKind.EqualsToken))
         ) {
-          (ts.isDeleteExpression(operation) ? deletes : writes).add(index);
+          (deleted ? deletes : writes).add(index);
           use = "indexed";
         } else if (occurrenceIsWriteTarget(access, false)) use = "other";
         else if (argumentsLengthReceiver(access) === node) use = use === "none" ? "length" : use;
-        else if (index !== undefined) use = "indexed";
-        else use = "other";
+        else if (index !== undefined || (key === "computed" && !deleted)) {
+          computedReads ||= key === "computed";
+          use = "indexed";
+        } else use = "other";
       }
     } else if (!isFunctionScopeBoundary(node) || ts.isArrowFunction(node)) forEachChild(node, visit);
   };
   forEachChild(fn, visit);
+  // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
+  // parameter. A nested declaration takes no entry count, so a computed key there stays a refusal.
+  const mutates = writes.size + deletes.size > 0;
+  const nested = ts.isFunctionDeclaration(fn) && ts.findAncestor(fn.parent, isFunctionScopeBoundary) !== undefined;
+  if ((computedReads && (mutates || nested)) || (ts.isFunctionExpression(fn) && mutates)) use = "other";
   if (initializesArguments && use !== "none") use = "other";
-  const plan = { use, writes, deletes, extras };
+  const plan = { use, writes, deletes, extras, computedReads };
   argumentsObjectUses.set(fn, plan);
   return plan;
 }
 
-/** Literal array index of a declaration with a simple, unique parameter list. */
-export function literalArgumentIndex(access: ts.Node, fn: ts.SignatureDeclaration): number | undefined {
+/**
+ * (#7717) The key of an element access on `fn`'s own `arguments` that its entry frame serves: a literal array index,
+ * or `"computed"` for a key evaluated at run time. The frame belongs to a function declaration or expression with
+ * simple, unique formals; a callee position (it observes the receiver) and a nested function's access are not served.
+ */
+export function argumentElementKey(access: ts.Node, fn: ts.SignatureDeclaration): number | "computed" | undefined {
   if (
-    !ts.isFunctionDeclaration(fn) ||
+    !(ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) ||
     !ts.isElementAccessExpression(access) ||
     access.questionDotToken ||
     !ts.isIdentifier(access.expression) ||
@@ -418,8 +434,11 @@ export function literalArgumentIndex(access: ts.Node, fn: ts.SignatureDeclaratio
     return undefined;
   for (let parent = access.parent; parent !== fn; parent = parent.parent)
     if (isFunctionScopeBoundary(parent) || ts.isSourceFile(parent)) return undefined;
+  if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken)) return undefined;
+  const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
+  if (new Set(names).size !== names.length) return undefined;
   const key = access.argumentExpression;
-  if (!ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return undefined;
+  if (!ts.isNumericLiteral(key) && !ts.isStringLiteralLike(key)) return "computed";
   const index = Number(key.text);
   if (
     !Number.isInteger(index) ||
@@ -428,14 +447,14 @@ export function literalArgumentIndex(access: ts.Node, fn: ts.SignatureDeclaratio
     (ts.isStringLiteralLike(key) && String(index) !== key.text)
   )
     return undefined;
-  if (!fn.parameters.every((p) => ts.isIdentifier(p.name) && !p.initializer && !p.dotDotDotToken)) return undefined;
-  const names = fn.parameters.map((p) => (p.name as ts.Identifier).text);
-  return new Set(names).size === names.length ? index : undefined;
+  return index;
 }
 
-/** A Prepared function expression that consumes its caller's actual argument count at entry. */
-export function readsOwnArgumentsLength(fn: ts.SignatureDeclaration): boolean {
-  return ts.isFunctionExpression(fn) && ownArgumentsObjectUse(fn) === "length";
+/** A Prepared function expression that consumes its caller's actual argument count (and extras) at entry. */
+export function readsOwnArgumentsEntry(fn: ts.SignatureDeclaration): boolean {
+  if (!ts.isFunctionExpression(fn)) return false;
+  const use = ownArgumentsObjectUse(fn);
+  return use === "length" || use === "indexed";
 }
 
 /** Whether `identifier` names a binding: a reference or a declared name, not a property name or a label. */
