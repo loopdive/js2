@@ -243,3 +243,76 @@ These are the places where the code showed a cleaner reuse than the plan, or sho
    - The adversarial review verdict is recorded in the PR.
 4. **Existing tests.** `tests/issue-7697-prepared-parse-number.test.ts` and the dynamic-value suites pass. An
    expectation changes only where BigInt now exists; each such change is listed in the PR.
+
+## Result
+
+Implemented on 2026-12-03 on top of 2cb2fdb6 (#7731 f2d34c91 merged into the plan commit). The branch then merged
+#7731's rework (62500cc0, then eee122cb) and main ecfa2adb. The realm's string-to-carrier row validates with
+`buildStringToBigIntBody`, whose flat-string slot it hands on, and ends in `buildExactBigIntFromStringBody` in the
+dedicated `bigint-from-string` function. That is one flatten. Deviations from the plan: "Where the code
+changed the plan" above.
+
+### Structure
+
+| Layer | Change |
+| --- | --- |
+| Kinds (`dynamic-value-kinds.ts`) | One `bigint` row per table. The bigint kind is admitted only where the program holds the `bigint` family. |
+| Legalization (`dynamic-bigint.ts`, new) | `BigInt(v)` / `new BigInt(v)` by the operand's kind; thisBigIntValue's `toString(radix)` / `valueOf`; a BigInt's ToString; the abort reasons (`BIGINT_ABORT`). |
+| Chains, comparisons | ToString's `bigint-format` arm. ToNumber's `abort` arm. `+`'s `abort` role (`roleTests` folds the concat test and the abort test into one helper). Loose equality of two BigInts. |
+| Member access, conversions | `FAMILY_PROTOTYPE_OF_PRIMITIVE` feeds `heldPrototype`. `BigInt.prototype` is a held family prototype. The `conversionMethods` rung. `Object(1n)` is a named abort. |
+| Catalog, realm requirements | `bigintRows()` in `dateRows`' shape, appended to `NATIVE_VALUE_INTRINSICS`. One `HELD_FAMILIES` row, with `throws: ["%SyntaxError%"]`. |
+| Front end | `BigInt` joins `REALM_CONSTRUCTORS`; `realmBuiltinOperand` gets one family name. `UNPROVIDED_GLOBAL` and the #7697 `converts` arm are removed. `from-ast.ts` does not change. |
+| Contracts | `js.value.is_bigint` (dynamic value). `js.object.bigint-from-string`, `-from-number` and `-to-string` (realm rows). |
+| Backend | `__js_is_bigint`. `__js_strict_eq`'s and `__is_truthy`'s BigInt arms (the wide arm is new and optional in `buildToBooleanBody`). Three source-object rows over `bigint-realm-bodies.ts` (new). Generic per-row `own` helpers, which absorb Date.UTC's `daysFromCivil`. |
+
+### Measurements
+
+| Check | Result |
+| --- | --- |
+| `npm run -s check:prepared-bytes` (804 rows) | Base 2cb2fdb6 (a file copy of `src/`) against head b94692c6: identical. No row names `BigInt`, so no row is listed. |
+| `byte-diff-corpus.mts --corpus sample` | Base is a file copy of `src/` at 2cb2fdb6; head is b94692c6; test262 input is a shallow clone of tc39/test262 HEAD in `.tmp/input`. Verdict IDENTICAL: 2,744 compiles; default 2,208 compiled and 510 failed on both; wasi 14 and 12; 0 differ, 0 crash, 0 order-dependent. |
+| Acorn vm (`.tmp/acorn-bigint-vm.mjs`: acorn 8.16.0 Script form plus the driver over `BASE_INPUTS` and `corpusInputs()`) | Without `BigInt`: 1 of 4,798 checks differ (2217, `corpus/literals.js ast.body[1].declarations[0].init.bigint`). With `BigInt`: 0 of 4,798. |
+
+### Tests
+
+- `tests/issue-7732-prepared-bigint.test.ts` (new): 9 tests pass.
+  - The acorn shapes.
+  - The integration lane's three repros.
+  - Exactness past 2^64, in radix 10, 16, 2 and 36.
+  - `===` / `!==` / `==`, ToBoolean and the object tag.
+  - SyntaxError, RangeError and TypeError, caught by name.
+  - Named aborts at `b + 1`, `b < c`, `b == 1` and `+b` (`abortsAtRunTime` with the reason).
+- `tests/issue-7697-prepared-parse-number.test.ts`: 11 tests pass. These expectations changed, because BigInt now exists:
+  - `typeof BigInt` is "function", not "undefined". The guard `typeof BigInt !== "undefined" ? BigInt(s) : null` answers `12`, not `null`.
+  - `BigInt(s)` and `var b = BigInt` now answer the BigInt and `typeof b === "function"`. Before, they threw `ReferenceError: BigInt is not defined`.
+  - The `if` and `&&` guards take their BigInt arm, not `null` / `false`.
+  - A store of `BigInt` on Object.prototype, directly, through an alias or by `defineProperty`: `typeof BigInt` answers node's "function". Before, it refused (`identifier "BigInt" is not in scope`). The global object's own `BigInt` shadows the key.
+  - Unchanged: a nested `function BigInt` is the program's own; a script's top-level `function BigInt` keeps its refusal.
+- `tests/issue-3518-native-realm-requirements.test.ts`: the native catalog list gains `%BigInt%`, `%BigInt.prototype.toString%` and `%BigInt.prototype.valueOf%`.
+- `tests/issue-7354-d1-dynamic-carrier.test.ts`: the dynamic-value selection gains `isBigInt` and `bigInts`.
+- The other dynamic-value and realm suites were run. Every failure in them fails identically on the base file copy, so none comes from this change:
+  - 3518 builtin-request literal authentication and 3518 object-realm declarations: 33 failures, `missing literal "toLocaleString"`.
+  - 7354 Str2-c: 1 failure.
+  - 7350 B3e: 16 failures (an abort-text mismatch, and rows that need the test262 harness).
+  - 7354 M refusals: 2 failures (G45 `in`, G45 for-in).
+  - 7574 and 7580: these need `test262/harness` in the checkout.
+  - These suites pass: 7354 D1, G1 spelled names, Ty, T, 7561 wrappers, M member access, O4, F1 to-primitive, G1 refusals and aborts, 7666, 7352, M2, O3, X, 3518 bigint bodies, booleans, own-property execution, and the same-value NaN payload.
+
+### Gates
+
+Run on b928ad9a, after merging #7731 eee122cb and main ecfa2adb. The main merge had one conflict, in
+`native-string-values.ts`, an import-only union.
+
+- These pass: loc and func (merge-base, and `LOC_GATE_BASE=ecfa2adb`), coercion, oracle-ratchet, dead-exports,
+  the compiler-boundaries inventory (`inventoryValid: true`, 0 errors), typecheck, lint and `check:ir-fallbacks`.
+- The commit hook ran the 15 root test files the merge changed, and all pass.
+- No budget grant is needed.
+
+### Left for follow-ups
+
+All of these are named aborts or refusals, so none gives a wrong answer:
+
+- BigInt arithmetic and comparison, and mixed-type `==` (#7526).
+- BigInt literals `1n` (refused as before).
+- `BigInt.asIntN` / `asUintN` (a refusal by name).
+- `toLocaleString`, BigInt wrapper objects, `BigInt(v)` of an object (ToPrimitive), and `BigInt(v)` of an integral number at or beyond 2^63.
