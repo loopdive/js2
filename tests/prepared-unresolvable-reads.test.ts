@@ -89,5 +89,5 @@ it.each([
     )
     .getTypeChecker();
   const read = (sources[0]!.statements[0] as ts.ExpressionStatement).expression as ts.Identifier;
-  expect(absentProgramGlobal(checker, sources)(read)).toBe(expected);
+  expect(absentProgramGlobal(checker, sources, new Set())(read)).toBe(expected);
 });
