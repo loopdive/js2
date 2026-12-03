@@ -95,3 +95,21 @@ bound [[Call]] end in the same `apply-arguments` call; no new callable kind.
 - `tests/issue-7557-function-call.test.ts`, `tests/issue-7560-apply.test.ts`,
   `tests/issue-7560-bind.test.ts` pass.
 - Gates green; ordinary/gc bytes identical; prepared byte delta reported.
+
+## Result
+
+- `call` now ends in `callSpliced` (`js.closure.arguments` then
+  `js.closure.apply-arguments`), which the bound [[Call]] shares; `CALL_ARGUMENTS`,
+  the `__call_fn_method_N` ladder and `CallerCall.values` are gone, and the caller
+  reads `BUILTIN_ARGUMENTS` elements in every program. `buildArgumentsDefinition`
+  takes a null tail as an empty one. The `apply-arguments` / `arguments`
+  callables are demanded by their call sites, so no gate changed. Net −12 src LOC.
+- Repro runs (base: `RuntimeError: unreachable`). Bytes, local probe
+  2026-12-03 on `841c7db7`: a three-argument `f.call` program 51 636 → 51 530 B.
+- Tests (local, 2026-12-03): `issue-7711-function-call-arity` 3/3;
+  `issue-7557-function-call` all pass (its >3-argument abort row removed);
+  `issue-7560-bind`'s "call bound to a function, called with more than three
+  arguments" abort row moved to an agreement in the #7711 test. The #7560
+  "missing body" abort rows in `issue-7560-apply` and `issue-7560-bind` also
+  failed on base `841c7db7`: #7716 gave `Array.prototype.join` a body, so they
+  now use `reverse`, which the realm still lacks.

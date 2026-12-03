@@ -2,8 +2,8 @@
 //
 // #7560 — `Function.prototype.bind` on the Prepared path, a rung of the realm's built-in caller (#7557): a bound
 // function is a function object whose calls reach the caller. `new` and `instanceof` of a bound function, the bodies
-// of `Array.prototype.join` / `push` and `call` with more than three arguments stay the run-time abort. `apply` is
-// tests/issue-7560-apply.test.ts.
+// of `Array.prototype` methods the realm lacks (`reverse`) stay the run-time abort. `apply` is tests/issue-7560-apply.test.ts; `call` bound
+// with more than three arguments is tests/issue-7711-function-call-arity.test.ts.
 //
 // Each program computes `out` and is checked against node in a fresh realm, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts). Every program calls a function expression, as the test262 harness does.
@@ -152,13 +152,9 @@ describe("#7560 — what ends at the run-time abort", () => {
     ["instanceof a bound function", "var F = function () {}; var B = F.bind(null); var o = new F(); o instanceof B;"],
     [
       "a bound Array.prototype method's missing body",
-      'var j = Function.prototype.call.bind(Array.prototype.join); var a = new Array(2); j(a, ",");',
+      "var r = Function.prototype.call.bind(Array.prototype.reverse); var a = Array(1, 2); r(a);",
     ],
     ["a sloppy target given undefined as its bound this", "var f = function () { return this; }; f.bind()();"],
-    [
-      "call bound to a function, called with more than three arguments after the receiver",
-      "var f = function () { return 1; }; var c = Function.prototype.call.bind(f); c({}, 1, 2, 3, 4);",
-    ],
     ["ToString of a bound function", "var f = function () {}; var b = f.bind(null); String(b);"],
   ])("%s", async (_label, body) => aborts(body), SLOW);
 });
