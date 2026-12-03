@@ -3,7 +3,7 @@ id: 7694
 title: "Prepared path: Array.prototype push and indexOf through one array-method table"
 status: in-progress
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -119,27 +119,65 @@ Target structure, mirroring how String.prototype algorithms are already listed
   wrapper reservation asks whether any name of the table is read as a value.
 - **Shared steps** (`dynamic-array-like.ts`): `arrayLikeReceiver` (ToObject,
   nullish TypeError, unheld-wrapper abort; a String or String object answers the
-  caller's `onString`: the TypeError for pop/push via `stringMutation`, the
-  named abort for indexOf, whose answer would need the String's index
-  properties the realm lacks), `lengthOfArrayLike`, `indexKey`, `setOrThrow`,
-  `deleteOrThrow`, `setLength`. pop now uses them and keeps only its own steps.
+  caller's `onString`), `lengthOfArrayLike` (it also hands a caller its 2^53 - 1
+  constant), `whereNonEmpty`, `indexKey`, `setOrThrow`, `deleteOrThrow`,
+  `setLength`, and the integer steps `nonNegative`, `toIntegerOrInfinity`,
+  `readArrayLikeLength`, which `Function.prototype.apply` (CreateListFromArrayLike)
+  imports from here. pop now uses them and keeps only its own steps.
+- **String receivers.** pop, and push without arguments, answer the TypeError
+  (`stringMutation`): their first write fails (pop's Delete of the last
+  character or Set of `length`, push's Set of `length`) before any observable
+  step. push *with* arguments would first Set the new index (on a primitive, a
+  setter on `String.prototype` fires; on a String object the index is defined)
+  and only then fail on `length`; the realm cannot define a String object's
+  index, so that call is the named run-time abort (`stringIndices`, the same
+  abort indexOf takes, whose answer needs the String's index properties). Through
+  `call`/`apply` the argument vector's count decides at run time.
 - **Loops.** Legalized code already loops: `String.fromCharCode` ran a
-  `while.loop` over a function slot. That loop is now `indexLoop`
-  (`dynamic-index-loop.ts`), used by fromCharCode, by push's argument vector
-  and by indexOf (with an early exit that leaves the slot at the found index).
-  The slot allocator moved from a `dynamicBuiltinCall` parameter onto the
-  legalization's builders (`indexSlot(name)`), so a rung can ask for one.
-  fromCharCode's instruction sequence and value numbering are unchanged.
+  `while.loop` over a function slot. That loop is now the core of
+  `dynamic-index-loop.ts`: `indexLoop` (a body per index: fromCharCode, push's
+  argument vector) and `indexSearch` (the first index where a test holds, the
+  test extending the loop's condition: indexOf). The slot allocator moved from a
+  `dynamicBuiltinCall` parameter onto the legalization's builders
+  (`indexSlot(name)`), so a rung can ask for one. fromCharCode's instruction
+  sequence and value numbering are unchanged.
 - **push through `call`/`apply`** reads the caller's argument vector: its count
-  bounds the length check, and `indexLoop` Sets each element. No abort needed.
+  bounds the length check, and `indexLoop` Sets each element.
 - **Cleanup.** `numberConst` in the leaf `dynamic-value-types.ts` replaces the
-  four private `number` helpers of the files touched here.
-- **Known gap.** push on a String *object* with arguments throws before it
-  defines the new index property; the spec defines it first and then throws on
-  `length`. Only a program that catches the error and inspects the String
-  object sees the difference.
-- **Measured.** `check:prepared-bytes` is identical to the base (all 804 rows).
-  `byte-diff-corpus --corpus sample` was not run: no test262 checkout here.
+  private `number` helpers and inline f64 constants of the files touched here
+  (`dynamic-date.ts`, `dynamic-object-statics.ts`, `builtin-method-algorithms.ts`).
+  `dynamic-realm-calls.ts` now holds the one `typeErrorAnswer` (a TypeError
+  whose arm answers `undefined`; eight copies replaced) with `TO_OBJECT`, and
+  `closureCall` and `getNamed`, which the array and Function.prototype modules
+  share.
+- `bind`'s `boundLength` keeps its own `f64.trunc`: its value is already a
+  Number (`js.number.unbox` under the `number` kind), so the shared
+  `toIntegerOrInfinity` (whose first step is the full ToNumber) would emit a
+  conversion that cannot run and change bind's bytes.
+- `scripts/compiler-boundaries.json`: the new modules form one block with the
+  array family, leaf first (`dynamic-index-loop`, `dynamic-array-like`), then
+  pop, push, indexOf, then the existing `dynamic-array-constructors`.
+- **pop's TypeError messages changed** (the order of Get, Delete and Set is
+  unchanged): "Array.prototype.pop cannot remove a character or set a String's
+  length" → "Array.prototype.pop cannot change a String's length or characters";
+  "Cannot set length in Array.prototype.pop" → "Cannot set property in
+  Array.prototype.pop". "Cannot delete property in Array.prototype.pop" and
+  ToObject's message are unchanged.
+- **Wrapper reservation** (`source-plain-objects.ts`) now fires when any of
+  pop, push or indexOf is read as a value, not pop alone.
+- **Cost.** Each named call site inlines the whole algorithm, and each indexOf
+  site has its own f64 slot. Not measured on acorn (a whole acorn compile takes
+  more than 20 minutes).
+- **Measured.** `check:prepared-bytes` is identical to the base (all 804 rows),
+  also after the review fixes. `byte-diff-corpus --corpus sample` was not run:
+  no test262 checkout here.
+- **Gaps met by the tests, outside push/indexOf:** in a program holding String
+  objects, an index read (`fixed[0]`) is the abort "member read '0' of an object
+  that may be a String object"; the String receivers and the element checks are
+  therefore separate programs. A getter that runs `delete this[1]` (or
+  `delete g[1]`) is the abort "member delete '1' of an object that may be a
+  String object", so the HasProperty-before-Get case with a deleting getter is
+  not in the tests.
 
 ## Follow-ups (not in this PR)
 
