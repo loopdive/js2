@@ -213,9 +213,11 @@ export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[numb
 /**
  * (#7561) What `js.object.wrapper-data(object, method, selector)` answers: an object's [[StringData]] /
  * [[NumberData]] / [[BooleanData]] (`undefined` for any other object), or thisXValue of `object` where `method` is a
- * held wrapper prototype's `valueOf` / `toString` (`null` for any other method).
+ * held wrapper prototype's `valueOf` / `toString` (`null` for any other method). `stringIndexChain` answers the
+ * data of the String wrapper that supplies the given virtual index, or `undefined`. Its second operand is the
+ * canonical key, so a preceding ordinary own property can finish the search.
  */
-export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
+export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2, stringIndexChain: 3 } as const;
 /**
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.

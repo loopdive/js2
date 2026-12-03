@@ -517,6 +517,9 @@ const ROWS = {
         kinds: held.kinds.map((row) => ({ ...row, methods: WRAPPER_METHODS.map((name) => method(row.kind, name)) })),
         undefinedGlobal: d.undefinedGlobal,
         sameValue: d.sameValue,
+        prototypes: d,
+        findOwn: kernel.functions.findOwn.handle,
+        arrayIndex: kernel.functions.arrayIndex.handle,
       });
     },
   },

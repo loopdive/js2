@@ -163,11 +163,17 @@ export function stringObjectHasIndices(
   instr: IrInstr,
   object: IrValueId,
   indexed: IrValueId,
+  inheritedKey?: IrValueId,
 ): IrInstr[] {
   const [absent, data, string, characters] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   return [
     { kind: "const", value: { kind: "null", ty: CARRIER }, result: absent, resultType: CARRIER },
-    ...b.selectorCall("js.object.wrapper-data", [object, absent], WRAPPER_DATA.slot, data),
+    ...b.selectorCall(
+      "js.object.wrapper-data",
+      [object, inheritedKey ?? absent],
+      inheritedKey === undefined ? WRAPPER_DATA.slot : WRAPPER_DATA.stringIndexChain,
+      data,
+    ),
     b.intrinsic(instr, "js.value.is_string", [data], string),
     b.intrinsic(instr, "js.value.to_boolean", [data], characters),
     { kind: "binary", op: "i32.and", lhs: string, rhs: characters, result: indexed, resultType: BOOLEAN },
