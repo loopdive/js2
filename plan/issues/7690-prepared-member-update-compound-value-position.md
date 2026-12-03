@@ -1,10 +1,11 @@
 ---
 id: 7690
 title: "Prepared path: member update and compound assignment used as a value"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
+completed: 2026-12-03
 assignee: ttraenkler/L7690
 priority: high
 horizon: s
@@ -138,3 +139,21 @@ program because a realm compile is slow):
   instead of `binary operator '**=' is capability-deferred`; the logical assignments keep the latter.
 - Not this issue's, seen in review: a computed key that is an object has its `toString` run by both the
   `dyn.member_get` and the `dyn.member_set` of one compound (#7354 O7 behaviour, statement position included).
+
+## Result (measured 2026-12-03, head of this branch on origin/main `67bd1bc0`)
+
+- The 11 minimal shapes: abort bodies before 1 each, after 0.
+- Acorn 8.16.0, the 7 census bodies compiled one at a time with stubs for their callees (`.tmp` probe, base
+  `67bd1bc0` vs head): all 7 lose this issue's detail. 4 compile with no abort body (lines 5506, 5943, 6058, 6162);
+  3 stop at another lane's wall: 5490 `assignment to "nextBreak" (dynamic<tag:1>) got dynamic<tag:3>` and 5958
+  `assignment to "chunkStart" (f64) got dynamic` (#7687), 6085 `RegExp literal has no provider` (#7689). The whole
+  file cannot be re-counted here: its compile stops at the first refusal (a RegExp literal in module init).
+- `scripts/prepared-byte-identity.mts`: 804 programs, base and head outputs identical (750 bytes, 53 refused,
+  1 threw).
+- `scripts/byte-diff-corpus.mts --corpus sample`: IDENTICAL, 0 of 2731 rows differ (2226 identical binaries).
+- `tests/issue-7690-member-update-value.test.ts` 9/9; `issue-7354-o7-compound-member` 16/16 and
+  `issue-7354-l0b-expressions` 6/6 unchanged. `issue-7354-l0b-statements` has one failure ("ends at the run-time
+  abort where the callee reads the arguments…") that fails the same way on base `d93a7ae7`.
+- `src/ir/from-ast.ts` net -6 lines; no budget grant.
+- Adversarial review: verdict "not met" on first pass (dispatch duplicated four times, stale headers, typed
+  property arm returning a slot's stored form). All three fixed; no correctness bug found.
