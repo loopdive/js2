@@ -37,6 +37,27 @@ import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-pro
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
 
+/**
+ * (#7608) The checker's own `globalThis`: the global scope as a namespace symbol, which no file declares (the lib names
+ * it nowhere), so the lib-declaration test of the pristine rule cannot answer it.
+ */
+function isCheckerGlobalThis(checker: ts.TypeChecker, identifier: ts.Identifier): boolean {
+  if (identifier.text !== "globalThis") return false;
+  const symbol = checker.getSymbolAtLocation(identifier);
+  return symbol !== undefined && (symbol.flags & ts.SymbolFlags.ValueModule) !== 0 && !symbol.declarations?.length;
+}
+
+/**
+ * (#7608) `node` reads the global object through the unchanged `globalThis`, as a value: the read #7609's script-level
+ * `this` shares (`dyn.global_object`). `isPristineGlobal` is this module's pristine rule.
+ */
+export function readsGlobalThisObject(
+  node: ts.Node,
+  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+): node is ts.Identifier {
+  return ts.isIdentifier(node) && node.text === "globalThis" && !isNonReferenceName(node) && isPristineGlobal(node);
+}
+
 const isAssignment = (kind: ts.SyntaxKind): boolean =>
   kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 
@@ -258,7 +279,8 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
   const { bindings, introductions, escaped, writes, createCallees } = bindingFacts(sourceFiles);
-  const pristine = (identifier: ts.Identifier) => !bindings.has(identifier.text) && libOnly(identifier);
+  const pristine = (identifier: ts.Identifier) =>
+    !bindings.has(identifier.text) && (libOnly(identifier) || isCheckerGlobalThis(checker, identifier));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);

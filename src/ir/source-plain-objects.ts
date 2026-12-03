@@ -20,6 +20,7 @@
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
+import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
 import {
   nativeObjectStaticCall,
@@ -162,7 +163,7 @@ export function programObjects(
       ts.isAccessor(node) ||
       isFunctionLocalDeclaration(node);
     namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
-    globalObject ||= topLevelThis(node) === "script";
+    globalObject ||= topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal);
     if (ts.isPropertyAccessExpression(node)) namesPow ||= node.name.text === "pow";
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       namesPow ||= node.argumentExpression.text === "pow";
