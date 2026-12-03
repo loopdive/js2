@@ -48,6 +48,8 @@ var out = a[i] + "|" + a.length + "|" + a[3] + String(a[5]) + "|" + b[0] + b[1] 
 ];
 
 const MODULE: readonly (readonly [string, string])[] = [
+  // (#7717) A closure's arguments object.
+  ["reads a closure's arguments object", "var f = function () { return arguments[0]; }; var out = String(f(3)) + f();"],
   [
     "enumerates a literal in function-local for-in order",
     'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
@@ -235,8 +237,6 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
   it.each([
     ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
     ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
-    // (#7717) A computed read of the arguments object, the run-time abort here before.
-    ["arguments", "var f = function () { return arguments[0]; }; var out = String(f(3));"],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
