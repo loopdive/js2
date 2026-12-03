@@ -121,7 +121,7 @@ describe("acorn self-parse by AST digest (#7719)", () => {
   it("hashes by 32-bit FNV-1a without Math.imul, and tells the value kinds apart", () => {
     expect(AST_DIGEST).not.toMatch(/Math|JSON/);
     expect(astDigest("x\u{1F600}")).toEqual({ count: 1, hash: fnv1a("s3:x\u{1F600}") });
-    const hashes = [null, undefined, 0, "0", false, [], {}].map((value) => astDigest(value).hash);
+    const hashes = [null, undefined, 0, -0, "0", false, [], {}].map((value) => astDigest(value).hash);
     expect(new Set(hashes).size).toBe(hashes.length);
   });
 
@@ -163,12 +163,32 @@ describe("acorn self-parse by AST digest (#7719)", () => {
     expect(runInNode(source)).toBe(differing[0] + 1);
   });
 
+  it("narrows a statement to its own per-field checks", () => {
+    const fields = generateDriver(acorn.oracle, [STATEMENTS]).checks;
+    const narrowed = generateDriver(acorn.oracle, [STATEMENTS], { statement: 1 });
+    expect(narrowed.checks.map(({ path }) => path)).toEqual(
+      fields.map(({ path }) => path).filter((path) => path.startsWith("ast.body[1].") || path === "error"),
+    );
+    expect(runInNode(narrowed.source)).toBe("completed");
+  });
+
   it.runIf(process.env.ACORN_PREPARED === "1")(
-    "compiled acorn parses the corpus like node-acorn on the Prepared path",
+    "compiled acorn parses the corpus and itself like node-acorn on the Prepared path",
     async () => {
-      const driver = generateDriver(acorn.oracle, [...BASE_INPUTS, ...corpusInputs()], { digest: true });
-      const found = await census(programForm(acorn, "script") + driver.source);
-      expect(found.run?.completed, summary(found)).toBe(true);
+      // `ACORN_PREPARED_FORM=module` switches to milestone M2 (#7714).
+      const form = process.env.ACORN_PREPARED_FORM ?? "script";
+      const inputs = [...BASE_INPUTS, ...corpusInputs(), selfParseInput(acorn)];
+      const compile = (breakCheck: boolean) =>
+        census(programForm(acorn, form) + generateDriver(acorn.oracle, inputs, { digest: true, breakCheck }).source);
+      const found = await compile(false);
+      // A standalone binary exports no exception tag, so the thrown check number cannot be read here.
+      const message = `${summary(found)}; to name the failing check, run \`pnpm run dogfood:acorn-prepared --corpus --self-parse --locate\``;
+      expect(found.abortBodies?.count, message).toBe(0);
+      expect(found.run?.completed, message).toBe(true);
+      const broken = await compile(true);
+      expect(broken.run?.completed, `a failing check passed, so the driver did not run: ${summary(broken)}`).toBe(
+        false,
+      );
     },
     1_800_000,
   );

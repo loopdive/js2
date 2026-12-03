@@ -65,7 +65,8 @@ function* checksOf(value, path) {
  * values folded and `hash` their 32-bit FNV-1a. A `count` mismatch means the tree's shape differs; a mismatch of
  * `hash` alone means a value differs. Each value folds a tag of its kind, so `null`, `undefined` and the primitives
  * stay distinct, and strings, keys and lengths fold length-prefixed, so no two walks share a fold. Numbers fold through
- * number-to-string, so a hash mismatch can come from the runtime's number formatting, not only from the parse.
+ * number-to-string, so a hash mismatch can come from the runtime's number formatting, not only from the parse; `-0`
+ * folds apart from `0`, which number-to-string would merge.
  * A literal's `value` is skipped, key included, when its `regex` or `bigint` field carries it: a side without RegExp
  * or BigInt sets it to `null`, and recognising it by field needs no RegExp or BigInt on the compiled side. The text
  * uses only what the Prepared path serves: no `Math.imul`, so the FNV prime 2^24 + 2^8 + 0x93 multiplies as two
@@ -83,7 +84,7 @@ export const AST_DIGEST = `function __astDigest(root) {
     if (value === null) fold("n");
     else if (value === undefined) fold("u");
     else if (typeof value === "string") fold("s" + value.length + ":" + value);
-    else if (typeof value === "number") fold("d" + value + ";");
+    else if (typeof value === "number") fold(value === 0 && 1 / value < 0 ? "d-0;" : "d" + value + ";");
     else if (typeof value === "boolean") fold(value ? "t" : "f");
     else if (Array.isArray(value)) {
       fold("a" + value.length + ";");
@@ -123,6 +124,12 @@ function* digestChecksOf(ast) {
   }
 }
 
+/** The checks of a parse's AST (`null` when it threw): one statement's fields, the digests, or every field. */
+function astChecksOf(ast, { digest, statement }) {
+  if (ast && statement !== undefined) return checksOf(ast.body[statement], `ast.body[${statement}]`);
+  return ast && digest ? digestChecksOf(ast) : checksOf(ast, "ast");
+}
+
 /** What `parse` did with an input: its AST, or the fields of the SyntaxError `raise` threw. */
 function outcomeOf(oracle, { source, options }) {
   try {
@@ -138,9 +145,15 @@ function outcomeOf(oracle, { source, options }) {
  * `throw n` reports. `limit` keeps only the first checks, which is how a caller bisects to the failing one;
  * `breakCheck` appends a check the oracle fails, to show that a completed run is not an empty one. `digest` checks a
  * valid input's statements by their digest (`AST_DIGEST`) instead of field by field, which keeps a large input's
- * driver small; a failing digest check names the first diverging top-level statement.
+ * driver small; a failing digest check names the first diverging top-level statement. `statement: i` checks only the
+ * fields of a valid input's `ast.body[i]`: it narrows a failing `digest[i]` check without generating the input's
+ * other per-field checks (the self-parse has 137,288).
  */
-export function generateDriver(oracle, inputs, { limit = Infinity, breakCheck = false, digest = false } = {}) {
+export function generateDriver(
+  oracle,
+  inputs,
+  { limit = Infinity, breakCheck = false, digest = false, statement } = {},
+) {
   const checks = [];
   const lines = digest ? [AST_DIGEST, "var ast, error, digest = [];"] : ["var ast, error;"];
   const emit = (input, { before, ...check }) => {
@@ -152,8 +165,7 @@ export function generateDriver(oracle, inputs, { limit = Infinity, breakCheck = 
     const call = `parse(${JSON.stringify(input.source)}, ${JSON.stringify(input.options)})`;
     lines.push(`ast = null; error = null; try { ast = ${call}; } catch (thrown) { error = thrown; }`);
     const outcome = outcomeOf(oracle, input);
-    const astChecks = digest && outcome.ast ? digestChecksOf(outcome.ast) : checksOf(outcome.ast, "ast");
-    for (const check of astChecks) emit(input, check);
+    for (const check of astChecksOf(outcome.ast, { digest, statement })) emit(input, check);
     for (const check of checksOf(outcome.error, "error")) emit(input, check);
   }
   if (breakCheck) emit(inputs[0], { path: "typeof parse", expected: JSON.stringify("not a function") });

@@ -22,7 +22,8 @@
 //                     it multiplies the checks (the corpus: 373 → 4,798) and the compile, so use it to narrow only
 //   --break           append one check the oracle fails: the run must then end in a throw
 //   --locate          when the run fails, recompile with fewer checks until the failing one is named; a failing
-//                     digest check is then narrowed to its field by the per-field driver of its one input
+//                     digest check is then narrowed to its field by the per-field checks of its one statement
+// The exit code is 1 unless the program compiles without abort bodies and its run completes.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -261,16 +262,19 @@ async function main() {
   const report = { program, census: await census(source) };
   if (values.locate && values.statements === undefined && report.census.run?.completed === false) {
     report.failingCheck = await failingCheckOf(peeled.text, driver);
-    // A digest check names a statement; its input's per-field driver names the field.
-    if (report.failingCheck.path?.startsWith("digest[")) {
+    // A digest check names a statement; the per-field checks of that one statement name the field.
+    const statement = /^digest\[(\d+)\]/.exec(report.failingCheck.path ?? "")?.[1];
+    if (statement !== undefined) {
       const [input] = inputs.filter(({ name }) => name === report.failingCheck.input);
       report.failingField = await failingCheckOf(peeled.text, (limit) =>
-        generateDriver(acorn.oracle, [input], { limit }),
+        generateDriver(acorn.oracle, [input], { limit, statement: Number(statement) }),
       );
     }
   }
   if (values.json) console.log(JSON.stringify(report, null, 1));
   else print(report);
+  const { compiled, abortBodies, run } = report.census;
+  if (!compiled || abortBodies.count > 0 || !run.completed) process.exitCode = 1;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();
