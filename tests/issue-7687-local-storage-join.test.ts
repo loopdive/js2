@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7687 — on the Prepared whole-program path a function-level local whose later store may be the dynamic value lives on
-// the dynamic carrier instead of refusing the store (typed-or-dynamic only: a typed store of another type still refuses
-// by name). Widening needs evidence: a later store the checker types a number or a Boolean keeps the local typed. A
-// cycle of locals passing only typed values among themselves stays typed (the least fixpoint over locals), and one
-// dynamic source in it widens all of it.
+// #7687 — on the Prepared whole-program path a function-level local a later store of which is evidently the dynamic
+// value (the checker types it `any`, or it reads a local known to hold one) lives on the dynamic carrier instead of
+// refusing the store. The join is typed-or-dynamic only, and needs evidence: a store the checker types keeps the local
+// typed, and a mismatch is refused by name as before. A cycle of locals passing only typed values among themselves
+// stays typed (the least fixpoint over the locals), and one dynamic source in it widens all of it.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import {
@@ -70,29 +70,27 @@ function h(n, s) { var a = 0, b = 1; for (var i = 0; i < n; i++) { var t = a + b
 out += show(f(10)) + "," + show(g(3, { v: 2 })) + "," + show(g(3, { v: "x" })) + ",";
 out += show(h(4, { v: 1 })) + "," + show(h(4, { v: "x" }));`;
 
-// Refused by name before #7687 (tests/issue-7354-h-script-var-dynamic-home.test.ts, issue-7354-t-truthiness-null):
-// the value of a script var's dynamic home, and an operand value of `&&`, stored into a local.
+// Refused by name before #7687 (tests/issue-7354-t-truthiness-null.test.ts): an operand value of `&&` stored into a
+// local.
 const MOVED_REFUSALS = `${SHOW}
-var e = f0(); var x = 1; function f0() { return x; } function k() { var t = 0; t = x; return t; }
 function and(b, c) { var r = 0; r = (b > 1) && c; return r; }
-out += show(e) + "," + show(k()) + "," + show(and(5, 7)) + "," + show(and(0, 7)) + "," + show(and(5, "c"));`;
+out += show(and(5, 7)) + "," + show(and(0, 7)) + "," + show(and(5, "c"));`;
 
-// More local shapes: a `let`, a local a closure stores into, `+=` on a widened local, a for-in head, a chain of three, a
-// local created by a call of a function without a result (`Void`).
+// More local shapes: a `let`, a local a closure stores into, `+=` on a widened local, a chain of three, a local created
+// by a call of a function without a result (`Void`).
 const MORE_LOCALS = `${SHOW}
 function lets(o) { let x = 0; x = o.p; return x; }
 function captured(o) { var c = 0; var g = function () { c = o.p; }; g(); return c; }
 function plusEq(o) { var s = 0; s = o.p; s += 1; return s; }
-function forIn(o) { var k = 0; for (k in o) { } return k; }
 function three(o) { var a = 0, b = 1, c = 2; for (var i = 0; i < 3; i = i + 1) { a = b; b = c; c = o.p; } return a + "|" + b + "|" + c; }
 function nothing() { }
 function voided(c) { var x = nothing(); if (c) { x = 1; } return x; }
 out += show(lets({ p: "s" })) + "," + show(lets({})) + "," + show(captured({ p: "s" })) + "," + show(captured({ p: 1 })) + ",";
-out += show(plusEq({ p: "s" })) + "," + show(plusEq({ p: 2 })) + "," + show(forIn({ q: 1 })) + "," + show(forIn({})) + ",";
+out += show(plusEq({ p: "s" })) + "," + show(plusEq({ p: 2 })) + ",";
 out += show(three({ p: "s" })) + "," + show(voided(true)) + "," + show(voided(false));`;
 
-// The fixpoint covers locals only: a cycle through a script var is answered by the var's home, where the local still
-// being answered counts as dynamic, so the local is widened although every value is a number (pinned below).
+// A script var's value is no evidence, whatever its home: a cycle of numbers through one keeps its local typed, as
+// before #7687 (pinned below).
 const SCRIPT_VAR_CYCLES = `${SHOW}
 var count = 0;
 function inc() { var cInc = 0; cInc = count + 1; count = cInc; return cInc; }
@@ -101,7 +99,7 @@ function swap() { var aSwap = 1; aSwap = g; g = aSwap; return aSwap; }
 inc();
 out += show(inc()) + "," + show(count) + "," + show(swap()) + "," + show(g);`;
 
-// A later store the checker types a number or a Boolean is no evidence of a dynamic value: these locals stay typed.
+// A later store the checker types is no evidence of a dynamic value: these locals stay typed.
 const TYPED_STORES = `var out = "";
 function len() { var nLen = 0; var s = "abc"; nLen = s.length; var mNext = nLen; mNext = mNext + 1; return mNext; }
 function bools(y) { var bNaN = false; bNaN = isNaN(y); var cAnd = true; cAnd = bNaN && y > 1; return bNaN + "," + cAnd; }
@@ -128,6 +126,12 @@ const TYPED_TS: readonly (readonly [string, string, string, number])[] = [
   ],
   ["a string length", "function f(s: string): number { let n = 0; n = s.length; return n; }", 'f("abc")', 3],
   [
+    "its own recursive result",
+    "function f(n: number) { let r = 0; if (n > 0) r = n + f(n - 1); return r; }\nfunction main(): number { return f(3); }",
+    "main()",
+    6,
+  ],
+  [
     "a copy of a local created with a string length",
     "function f(s: string): number { const b = s.length; let a = 0; a = b; return a; }",
     'f("abc")',
@@ -143,12 +147,12 @@ const TYPED_TS: readonly (readonly [string, string, string, number])[] = [
 
 describe("#7687 a local's storage is the join of its stores", () => {
   for (const [name, body] of [
-    ["a dynamic home's value and an && operand stored into a local", MOVED_REFUSALS],
+    ["an && operand stored into a local", MOVED_REFUSALS],
     ["number locals stored a call result and a member", NUMBER_LOCALS],
     ["Boolean locals stored a call result and an &&", BOOLEAN_LOCALS],
     ["void 0 / null locals stored a number and an object", SLOTLESS_LOCALS],
     ["typed and mixed copy cycles", CYCLES],
-    ["let, captured, +=, for-in, a chain of three, a void call", MORE_LOCALS],
+    ["let, captured, +=, a chain of three, a void call", MORE_LOCALS],
     ["a cycle through a script var", SCRIPT_VAR_CYCLES],
     ["locals stored typed values", TYPED_STORES],
   ] as const) {
@@ -173,7 +177,7 @@ describe("#7687 a local's storage is the join of its stores", () => {
     expect(await slots("t + s.v")).toEqual(["a:externref", "b:externref"]);
   }, 120_000);
 
-  it("keeps locals stored typed values typed; a cycle through a script var widens its local", async () => {
+  it("keeps locals stored typed values typed, a cycle through a script var too", async () => {
     expect(await slots(TYPED_STORES, ["nLen", "mNext", "bNaN", "cAnd", "iPost", "jPost"])).toEqual([
       "nLen:f64",
       "mNext:f64",
@@ -182,7 +186,7 @@ describe("#7687 a local's storage is the join of its stores", () => {
       "iPost:f64",
       "jPost:f64",
     ]);
-    expect(await slots(SCRIPT_VAR_CYCLES, ["cInc", "aSwap"])).toEqual(["cInc:externref", "aSwap:externref"]);
+    expect(await slots(SCRIPT_VAR_CYCLES, ["cInc", "aSwap"])).toEqual(["cInc:f64", "aSwap:f64"]);
   }, 120_000);
 
   it.each(TYPED_TS)(

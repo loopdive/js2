@@ -1,151 +1,124 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7687) Whether a function-level local holds the dynamic value on the native dynamic lane, for the provenance
- * (`source-dynamic-provenance.ts`), and whether from-ast widens it to the carrier for that.
+ * (#7687) Which function-level locals from-ast widens to the dynamic carrier on the native dynamic lane, for the
+ * provenance (`source-dynamic-provenance.ts`).
  *
  * from-ast types a local from the value it is created with (or its syntactic annotation, never a JSDoc tag:
  * `syntacticAnnotation`) unless the resolver hook `localNeedsDynamicCarrier` widens it: a hoisted `var` (read before
- * it is written), and a local stored into again whose first value has no typed slot on the lane or a later store of
- * which may be the dynamic value. The join is typed-or-dynamic only: a typed store of another type
- * (`var n = 0; n = "s"`) is still refused by name, by from-ast.
+ * it is written), a local stored into again whose first value has no typed slot on the lane, and a local a later
+ * store of which is evidently the dynamic value. The join is typed-or-dynamic only: a typed store of another type
+ * (`var n = 0; n = "s"`) is still refused by name, by from-ast, and so is a dynamic store there is no evidence for
+ * (a member of a value the checker types, a script `var`'s dynamic home, a function's dynamic result).
  *
  * The locals whose stores pass values among themselves are answered together, as the least fixpoint over them: all
- * start assumed typed, and one whose value may then be the dynamic value leaves the assumption, until none does. A
- * typed copy cycle (`t = a + b; a = b; b = t`) so stays typed, and one dynamic value anywhere in it widens all of it.
- * The fixpoint covers locals only: a cycle through a script `var` or a function result is answered by those
- * questions' own memo, where a local still being answered counts as dynamic (`var g = 1; … a = g; g = a;` widens
- * `a`).
+ * start assumed typed, and one that is then evidently dynamic leaves the assumption, until none does. A typed copy
+ * cycle (`t = a + b; a = b; b = t`) so stays typed, and one dynamic value anywhere in it widens all of it.
  */
 import { ts } from "../ts-api.js";
 import type { IdentifierWrite } from "../shared/binding-writes.js";
-import { preparedLaterWrites } from "./module-binding-script-var.js";
+import { preparedOtherWrites } from "./module-binding-script-var.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
 import { isHoistedVar } from "./function-hoisting.js";
 
-/**
- * A local's answer, one record so the resolver hook and the provenance cannot disagree: `evident`, there is evidence
- * that its value is the dynamic value; `carrier`, from-ast widens it to the carrier.
- */
+/** A local's answer: `evident`, its value is known to be the dynamic value; `carrier`, from-ast widens it. */
 export interface LocalStorage {
   readonly evident: boolean;
   readonly carrier: boolean;
 }
 
-/** A local still being answered counts as dynamic. */
-const PENDING: LocalStorage = { evident: true, carrier: true };
-const ANNOTATED: LocalStorage = { evident: false, carrier: false };
+const TYPED: LocalStorage = { evident: false, carrier: false };
 
 /** What a pass of the fixpoint does not change about a local. */
 interface LocalFacts {
   readonly declaration: ts.VariableDeclaration;
-  readonly annotated: boolean;
   readonly hoisted: boolean;
-  /**
-   * The stores after the declaration; `undefined` when unknown. A `const` has none that land (each throws), and
-   * from-ast never widens it.
-   */
-  readonly stores: readonly IdentifierWrite[] | undefined;
-  readonly slotlessInitializer: boolean;
-}
-
-/** The locals answered together: each `join`s assumed typed, and `solve` takes out those that may be dynamic. */
-class LocalGroup {
-  private readonly typed = new Set<ts.VariableDeclaration>();
-  private readonly members: LocalFacts[] = [];
-
-  constructor(private readonly answers: Map<ts.VariableDeclaration, LocalStorage>) {}
-
-  assumesTyped(declaration: ts.VariableDeclaration): boolean {
-    return this.typed.has(declaration);
-  }
-
-  join(facts: LocalFacts): void {
-    this.answers.set(facts.declaration, PENDING);
-    this.typed.add(facts.declaration);
-    this.members.push(facts);
-  }
-
-  /** Each pass answers every member (one joining meanwhile too), so the last answers all under the final assumption. */
-  solve(answer: (facts: LocalFacts) => LocalStorage): void {
-    const solved = new Map<ts.VariableDeclaration, LocalStorage>();
-    for (let changed = true; changed; ) {
-      changed = false;
-      for (const facts of this.members) {
-        const storage = answer(facts);
-        solved.set(facts.declaration, storage);
-        if (storage.evident && this.typed.delete(facts.declaration)) changed = true;
-      }
-    }
-    solved.forEach((storage, declaration) => this.answers.set(declaration, storage));
-  }
+  /** Created with a value the lane has no typed slot for, and stored into again (or its stores are unknown). */
+  readonly slotlessRewritten: boolean;
+  /** The stores other than the declaration's own. A `const` has none that land (each throws). */
+  readonly stores: readonly IdentifierWrite[];
 }
 
 export interface SourceDynamicLocals {
-  /** A read of the local inside a value being answered: a local not answered yet joins the group being solved. */
-  readonly read: (declaration: ts.VariableDeclaration) => boolean;
+  /** A read of the local inside a value being answered: a local not answered yet joins the locals being solved. */
+  readonly evident: (declaration: ts.VariableDeclaration) => boolean;
   /** The local's answer. */
   readonly storage: (declaration: ts.VariableDeclaration) => LocalStorage;
-  /** Runs `answer` outside the group being solved, where its members read as dynamic. */
-  readonly outside: <V>(answer: () => V) => V;
 }
 
-/**
- * The locals of a program. `initialEvident` answers an initializer, `storeEvident` a later store; `isolated` runs a
- * group's solution as a question of its own (the provenance's `once`).
- */
+/** The locals of a program. `initialEvident` answers an initializer, `storeEvident` a store. */
 export function sourceDynamicLocals(
   checker: ts.TypeChecker,
   dynamicCarrier: boolean,
   initialEvident: (initializer: ts.Expression) => boolean,
   storeEvident: (write: IdentifierWrite) => boolean,
-  isolated: <V>(answer: () => V) => V,
 ): SourceDynamicLocals {
   const answers = new Map<ts.VariableDeclaration, LocalStorage>();
-  let active: LocalGroup | undefined;
-  const within = <V>(group: LocalGroup | undefined, answer: () => V): V => {
-    const outer = active;
-    active = group;
-    try {
-      return answer();
-    } finally {
-      active = outer;
-    }
-  };
-  const facts = (declaration: ts.VariableDeclaration): LocalFacts => ({
-    declaration,
-    annotated: syntacticAnnotation(declaration) !== undefined,
-    hoisted: isHoistedVar(declaration, checker),
-    stores:
+  // The locals being solved, in joining order, and those of them still assumed typed.
+  let solving: LocalFacts[] | undefined;
+  const assumedTyped = new Set<ts.VariableDeclaration>();
+  const facts = (declaration: ts.VariableDeclaration): LocalFacts => {
+    const stores =
       ts.isIdentifier(declaration.name) && (declaration.parent.flags & ts.NodeFlags.Const) === 0
-        ? preparedLaterWrites(checker, declaration.name)
-        : [],
-    slotlessInitializer: slotlessInitializer(checker, declaration),
-  });
-  const answer = ({ declaration, annotated, hoisted, stores, slotlessInitializer }: LocalFacts): LocalStorage => {
-    if (annotated) return ANNOTATED;
-    const storesNeedCarrier =
-      stores === undefined || (stores.length > 0 && (slotlessInitializer || stores.some(storeEvident)));
-    const carrier = dynamicCarrier && (hoisted || storesNeedCarrier);
+        ? preparedOtherWrites(checker, declaration.name)
+        : [];
     return {
-      carrier,
-      evident: carrier || declaration.initializer === undefined || initialEvident(declaration.initializer),
+      declaration,
+      hoisted: isHoistedVar(declaration, checker),
+      slotlessRewritten: stores?.length !== 0 && slotlessInitializer(checker, declaration),
+      stores: stores ?? [],
     };
   };
+  const answer = ({ declaration, hoisted, slotlessRewritten, stores }: LocalFacts): LocalStorage => {
+    const carrier = dynamicCarrier && (hoisted || slotlessRewritten || stores.some(storeEvident));
+    const { initializer } = declaration;
+    // Without an initializer a local starts as `undefined`; a for-in or for-of head is bound by its loop.
+    const unbound = initializer === undefined && !isLoopHead(declaration);
+    return { carrier, evident: carrier || unbound || (initializer !== undefined && initialEvident(initializer)) };
+  };
+  const join = (declaration: ts.VariableDeclaration, members: LocalFacts[]): void => {
+    assumedTyped.add(declaration);
+    members.push(facts(declaration));
+  };
+  // Each pass answers every member (one joining meanwhile too), so the last answers all under the final assumption.
+  const solve = (first: ts.VariableDeclaration): void => {
+    const members: LocalFacts[] = [];
+    const solved = new Map<ts.VariableDeclaration, LocalStorage>();
+    solving = members;
+    join(first, members);
+    try {
+      for (let changed = true; changed; ) {
+        changed = false;
+        for (const member of members) {
+          const storage = answer(member);
+          solved.set(member.declaration, storage);
+          if (storage.evident && assumedTyped.delete(member.declaration)) changed = true;
+        }
+      }
+    } finally {
+      solving = undefined;
+      assumedTyped.clear();
+    }
+    solved.forEach((storage, declaration) => answers.set(declaration, storage));
+  };
   const storage = (declaration: ts.VariableDeclaration): LocalStorage => {
-    const known = answers.get(declaration);
-    if (known !== undefined) return known;
-    const group = new LocalGroup(answers);
-    group.join(facts(declaration));
-    isolated(() => within(group, () => group.solve(answer)));
+    if (syntacticAnnotation(declaration) !== undefined) return TYPED;
+    if (!answers.has(declaration)) solve(declaration);
     return answers.get(declaration)!;
   };
-  const read = (declaration: ts.VariableDeclaration): boolean => {
-    if (active?.assumesTyped(declaration)) return false;
-    if (active === undefined || answers.has(declaration)) return storage(declaration).evident;
-    active.join(facts(declaration));
+  const evident = (declaration: ts.VariableDeclaration): boolean => {
+    if (solving === undefined || answers.has(declaration)) return storage(declaration).evident;
+    if (syntacticAnnotation(declaration) !== undefined || assumedTyped.has(declaration)) return false;
+    // Not assumed typed and not answered: one of the locals being solved that left the assumption, or a new one.
+    if (solving.some((member) => member.declaration === declaration)) return true;
+    join(declaration, solving);
     return false;
   };
-  return { read, storage, outside: (answer) => within(undefined, answer) };
+  return { evident, storage };
+}
+
+function isLoopHead(declaration: ts.VariableDeclaration): boolean {
+  const loop = declaration.parent.parent;
+  return ts.isForInStatement(loop) || ts.isForOfStatement(loop);
 }
 
 /**

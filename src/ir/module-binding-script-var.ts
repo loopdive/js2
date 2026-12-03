@@ -50,7 +50,7 @@ export function scriptVarWrites(
  * path (module doc), or `undefined` when they are unknown ({@link identifierWrites}). Unlike {@link scriptVarWrites}
  * it does not decline under `with` / direct `eval`: on this path those refuse at their own site.
  */
-export function preparedLaterWrites(
+export function preparedOtherWrites(
   checker: ts.TypeChecker,
   name: ts.Identifier,
 ): readonly IdentifierWrite[] | undefined {
@@ -63,7 +63,7 @@ export function preparedLaterWrites(
  * script writes a script binding of its name when it is evaluated.
  */
 export function preparedBindingRewritten(checker: ts.TypeChecker, name: ts.Identifier): boolean {
-  const writes = preparedLaterWrites(checker, name);
+  const writes = preparedOtherWrites(checker, name);
   return (
     writes === undefined ||
     writes.length > 0 ||

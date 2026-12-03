@@ -11,9 +11,9 @@
  *
  * The analysis is fail-closed: an expression kind or a binding kind it does not model may be the dynamic value,
  * so its answer is never less dynamic than the IR's, only more (a typed value the carrier boxes). (#7687) The one
- * exception is what widens a function-level local (`source-dynamic-locals.ts`): there an unmodelled kind the checker
- * types a number or a Boolean is taken as typed, and so is a local created with one, because widening needs evidence
- * of a dynamic value, while leaving the local typed only lets from-ast refuse a mismatched store by name.
+ * exception is what widens a function-level local (`source-dynamic-locals.ts`): that needs evidence of a dynamic
+ * value (`evident`), because a local widened on a guess is boxed where from-ast lowers its stores typed, while one
+ * left typed only lets from-ast refuse a mismatched store by name.
  *
  * The questions are mutually recursive (a home depends on the values stored in it, a result on the values
  * returned). Each answer is computed once per program. A question met again while it is being answered counts
@@ -35,13 +35,12 @@ import { syntacticAnnotation } from "./select-expression-structure.js";
 
 type Carries = (expression: ts.Expression) => boolean;
 /**
- * What a walk takes for a value it cannot settle from the syntax: an expression kind it does not model, given the
- * checker's type of it, and a local, whose first value from-ast types by lowering it.
+ * What a walk asks of a value: `MAY_CARRY`, fail-closed, whether it may be the dynamic value; `EVIDENT`, whether it
+ * is known to be: the checker types it `any`, or it reads a dynamic parameter or a local known to hold one. The
+ * evident walk asks no program-wide question (a script `var`'s home, a function's result), so a local's answer
+ * depends on the locals of its function only.
  */
-interface Unsettled {
-  readonly unmodelled: (type: ts.Type) => boolean;
-  readonly local: (declaration: ts.VariableDeclaration) => boolean;
-}
+type Question = "may-carry" | "evident";
 
 export interface SourceDynamicProvenance {
   /** The resolver's `scriptVarHome` option. */
@@ -136,19 +135,17 @@ export function sourceDynamicProvenance(
       ownStores = outer;
     }
   };
-  // A question answered on its own assumes nothing typed, so no memo rests on an assumption.
-  const isolated = <V>(answer: () => V): V => answeringOwnStores(undefined, () => locals.outside(answer));
   const once = <K, V>(memo: Map<K, V>, key: K, pending: V, answer: () => V): V => {
     if (memo.has(key)) return memo.get(key)!;
     memo.set(key, pending);
-    const value = isolated(answer);
+    const value = answeringOwnStores(undefined, answer);
     memo.set(key, value);
     return value;
   };
   // Fail-closed: only a ToNumeric update (`++`, `-=`) is known to store a number; an element, a property or a key
-  // read out of a value may be anything.
-  const storeCarries = (write: IdentifierWrite, unsettled: Unsettled): boolean =>
-    write.kind === "value" ? walk(write.expr, unsettled) : write.kind !== "numeric";
+  // read out of a value may be anything, which is no evidence that it is the dynamic value.
+  const storeCarries = (write: IdentifierWrite, question: Question): boolean =>
+    write.kind === "value" ? walk(write.expr, question) : question === "may-carry" && write.kind !== "numeric";
   // Every store, the declaration's own included. Fail-closed: without a write list (`with`, direct `eval`) anything
   // may be stored. (#7372 2a-3) An Annex B block function of the name stores a function object.
   const storesCarry = (declaration: ts.VariableDeclaration): boolean => {
@@ -159,7 +156,7 @@ export function sourceDynamicProvenance(
       return true;
     return answeringOwnStores(
       declaration,
-      () => scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, FAIL_CLOSED)) ?? true,
+      () => scriptVarWrites(checker, declaration)?.some((write) => storeCarries(write, "may-carry")) ?? true,
     );
   };
   const classify = irOwnedScriptVarHome(checker, startupSources, dynamicCarrier ? storesCarry : undefined);
@@ -168,9 +165,8 @@ export function sourceDynamicProvenance(
   const locals = sourceDynamicLocals(
     checker,
     dynamicCarrier,
-    (initializer) => walk(initializer, EVIDENCE),
-    (write) => storeCarries(write, EVIDENCE),
-    isolated,
+    (initializer) => walk(initializer, "evident"),
+    (write) => storeCarries(write, "evident"),
   );
   // from-ast is the authority on a local's first value: an unannotated local it does not widen holds the dynamic
   // value exactly when that value may be it; one without an initializer (a catch binding too) starts as `undefined`.
@@ -184,17 +180,10 @@ export function sourceDynamicProvenance(
         syntacticAnnotation(declaration) === undefined &&
         (locals.storage(declaration).carrier ||
           declaration.initializer === undefined ||
-          walk(declaration.initializer, FAIL_CLOSED)),
+          walk(declaration.initializer, "may-carry")),
     );
-  const FAIL_CLOSED: Unsettled = { unmodelled: () => true, local: localCarries };
-  // (#7687) What widens a local: a value the checker types neither a number nor a Boolean, and a local known to hold
-  // the dynamic value. A guess would box a local that from-ast lowers typed (`n = s.length`, `a = n`).
-  const EVIDENCE: Unsettled = {
-    unmodelled: (type) => (type.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) === 0,
-    local: locals.read,
-  };
 
-  const bindingCarries = (node: ts.Identifier, unsettled: Unsettled): boolean => {
+  const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     if (declaration === undefined) return true;
     // An untyped or `any` parameter is checker `any` (above); a syntactically annotated one is typed by its
@@ -207,47 +196,49 @@ export function sourceDynamicProvenance(
     // A module-init global's storage is a global, whose home the classifier names: only a script `var` of the
     // program can have the dynamic home (a lexical, ES-module or ambient global is typed by its declaration, and
     // the resolver refuses a dynamic store into it). Any other variable is a local.
-    return isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")
-      ? moduleLiteralHomes.has(declaration) || scriptVarHome(declaration) === "dynamic"
-      : unsettled.local(declaration);
+    if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads"))
+      return question === "evident" ? locals.evident(declaration) : localCarries(declaration);
+    return (
+      question === "may-carry" && (moduleLiteralHomes.has(declaration) || scriptVarHome(declaration) === "dynamic")
+    );
   };
-  const callCarries = (call: ts.CallExpression, type: ts.Type, unsettled: Unsettled): boolean => {
+  const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
-    if (callee === undefined) return unsettled.unmodelled(type);
+    if (callee === undefined) return true;
     return once(results, callee, true, () => resultIsDynamic(callee, carries));
   };
-  const walk = (expression: ts.Expression, unsettled: Unsettled): boolean => {
+  const walk = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
-    const type = checker.getTypeAtLocation(node);
-    if (type === any) return true;
-    if (ts.isIdentifier(node)) return bindingCarries(node, unsettled);
-    if (ts.isCallExpression(node)) return callCarries(node, type, unsettled);
-    if (ts.isConditionalExpression(node)) return walk(node.whenTrue, unsettled) || walk(node.whenFalse, unsettled);
-    if (ts.isBinaryExpression(node)) return binaryCarries(node, unsettled);
+    if (checker.getTypeAtLocation(node) === any) return true;
+    if (ts.isIdentifier(node)) return bindingCarries(node, question);
+    if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
+    if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
+    // Nothing else is evidence: whatever the checker types, from-ast may lower it typed.
+    if (question === "evident") return false;
+    if (ts.isCallExpression(node)) return callCarries(node);
     // (#7350 B3a) A constant a realm constructor holds (`Number.MAX_VALUE`) is folded to its number.
     if (ts.isPropertyAccessExpression(node) && realmConstantRead(node, pristine) !== undefined) return false;
     switch (node.kind) {
-      // Number, Boolean and (#7354 Str) string literals, and the update and prefix operators whose result is a
-      // number or a Boolean whatever the operand (`-v`, `!v`, `++v`, `v++`). Every other kind (members, calls of
-      // anything but a source function, object and array literals, closures, templates, `this`, `void`) is not
-      // modelled yet.
+      // Number, Boolean and (#7354 Str) string literals, and the prefix operators whose result is a number or a
+      // Boolean whatever the operand (`-v`, `!v`, `++v`). Every other kind (members, calls of anything but a source
+      // function, object and array literals, closures, templates, `this`, `void`) is not modelled yet and may be the
+      // dynamic value.
       case ts.SyntaxKind.NumericLiteral:
       case ts.SyntaxKind.StringLiteral:
       case ts.SyntaxKind.TrueKeyword:
       case ts.SyntaxKind.FalseKeyword:
       case ts.SyntaxKind.PrefixUnaryExpression:
-      case ts.SyntaxKind.PostfixUnaryExpression:
       case ts.SyntaxKind.DeleteExpression:
         return false;
       default:
-        return unsettled.unmodelled(type);
+        return true;
     }
   };
-  const binaryCarries = (node: ts.BinaryExpression, unsettled: Unsettled): boolean => {
+  const binaryCarries = (node: ts.BinaryExpression, question: Question): boolean => {
     switch (node.operatorToken.kind) {
       case ts.SyntaxKind.CommaToken:
       case ts.SyntaxKind.EqualsToken:
-        return walk(node.right, unsettled);
+        return walk(node.right, question);
       // The value is one of the operands (`||`, `&&`, `??` and their assignments) or a dynamic `+` of them.
       case ts.SyntaxKind.BarBarToken:
       case ts.SyntaxKind.AmpersandAmpersandToken:
@@ -257,13 +248,13 @@ export function sourceDynamicProvenance(
       case ts.SyntaxKind.QuestionQuestionEqualsToken:
       case ts.SyntaxKind.PlusToken:
       case ts.SyntaxKind.PlusEqualsToken:
-        return walk(node.left, unsettled) || walk(node.right, unsettled);
+        return walk(node.left, question) || walk(node.right, question);
       default:
         // Every other binary operator answers a number, a BigInt or a Boolean.
         return false;
     }
   };
-  const carries: Carries = (expression) => walk(expression, FAIL_CLOSED);
+  const carries: Carries = (expression) => walk(expression, "may-carry");
   return {
     scriptVarHome,
     moduleLiteralVars: moduleLiteralHomes,

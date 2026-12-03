@@ -176,8 +176,12 @@ describe("#7354 H — the dynamic home of a script var", () => {
     // Each script's module-init stores `undefined` into its own globals; a script that runs first would read null.
     ["declared in one of two scripts", ["var u; u = 1;", "var v; v = 2;"], NO_HOME],
     ["on the gc target (no dynamic carrier)", "var x; x = 1;", NO_HOME],
-    // (#7687) An unannotated local the value of a dynamic home is stored into lives on the carrier
-    // (tests/issue-7687-local-storage-join.test.ts).
+    // The value of a dynamic home flowing into a typed position.
+    [
+      "stored into a typed local",
+      "var e = f(); var x = 1; function f() { return x; } function k() { var t = 0; t = x; return t; } k();",
+      'assignment to "t" (f64) got dynamic',
+    ],
     // (#7564) `Math.abs(x)` converts the dynamic home now (below).
     [
       "returned from an annotated number result (TypeScript)",
