@@ -13,7 +13,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
-  CALL_ARGUMENTS,
   argumentOf,
   closureCall,
   functionMethodRungs,
@@ -50,21 +49,16 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
 export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call, argumentIndexSlot: () => number): IrInstr[] {
   const [callee, receiver, vector] = instr.args as [IrValueId, IrValueId, IrValueId];
-  const calls = b.program.objects.prototypeMethodNames.has("call");
-  const reads = Array.from({ length: calls ? 1 + CALL_ARGUMENTS : BUILTIN_ARGUMENTS }, (_, index) =>
-    argumentOf(b, vector, index),
-  );
-  const values = reads.map((read) => read.value);
+  const reads = Array.from({ length: BUILTIN_ARGUMENTS }, (_, index) => argumentOf(b, vector, index));
+  const args = reads.map((read) => read.value);
   const call: CallerCall = {
     instr,
     callee,
     receiver,
-    args: values.slice(0, BUILTIN_ARGUMENTS),
-    radix: { value: values[0]! },
+    args,
+    radix: { value: args[0]! },
     detached: true,
     argumentVector: vector,
-    values,
-    vector,
   };
   const tests = [...functionMethodRungs(b.program), ...valueRungs(b.program)].map((rung) => () => rung.test(b, call));
   const fixed = (r: IrValueId): IrInstr[] => [
