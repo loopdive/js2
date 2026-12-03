@@ -1,10 +1,11 @@
 ---
 id: 7697
 title: "Prepared path: direct parseInt / parseFloat calls, and the BigInt guard (#7350 slice B2c-3)"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-02
-updated: 2026-12-02
+updated: 2026-12-03
+completed: 2026-12-03
 priority: high
 horizon: m
 feasibility: medium
@@ -13,7 +14,7 @@ task_type: implementation
 area: ir, compiler
 goal: ir-full-coverage
 depends_on: []
-related: [7684, 7350, 7354, 7525]
+related: [7684, 7350, 7354, 7525, 7708]
 # 2026-12-02: src/ir/from-ast.ts +12: two import names, the `preparedParseCall` member of `IrFromAstResolver`
 # (the interface lives in this file) with its doc line, the dispatch in `lowerPreparedConversionCall`, and the
 # split of `lowerToStringOperand` into lower + `toStringOfOperand` so the parse call shares `String(v)`'s
@@ -133,16 +134,20 @@ Landed as planned, with these differences:
   the absent-name rule to `builtin-global-binding.ts` and gave a read or call of an absent name a real
   `ReferenceError: X is not defined`. Merged onto it, `BigInt` is absent like any undeclared name: `BigInt(s)` and
   `var b = BigInt` throw `ReferenceError: BigInt is not defined`, what an engine without BigInt does, and the `if` and
-  `&&` guard forms work as well as `?:`. The plan's named-refusal helper had no reachable caller left and is removed
-  (no change to `identifier-read.ts` beyond the one predicate, none to the two `from-ast.ts` refusal sites).
+  `&&` guard forms work as well as `?:`. The plan's named-refusal helper had no reachable caller left and is removed.
+  The exception lives inside that rule (`builtinGlobalFacts.absent`, constant `UNPROVIDED_GLOBAL`): it relaxes only
+  the two checks a lib-declared name fails (the checker symbol, the provided-name list) and keeps every write and
+  escape guard, so `Object.prototype.BigInt = 5; typeof BigInt` refuses as on main. `identifier-read.ts` and
+  `source-dynamic-contracts.ts` have no diff; the flow rule's exemption is one more arm of the `converts` predicate
+  in `program-source-units.ts` (a call of an absent name types no operand).
+- A script's own top-level `var BigInt = function () {}` or `function BigInt() {}` refuses as before this issue
+  ("BigInt operand (#7526)" / "not in scope"); only a nested declaration, or a top-level non-function value, runs.
 - `src/ir/from-ast.ts` grows by 12 lines, not "the dispatch only": the review asked for one ToString conversion, so
   `lowerToStringOperand` is split into lower + `toStringOfOperand` (convert an evaluated value), which the parse call
   takes as a callback. Grant in the frontmatter.
 - `flattenStringParam` (new, `string-flatten-bodies.ts`) replaces the same four-instruction prelude in
   `string-trim-body.ts`, `string-number-bodies.ts`, `json-bodies.ts` and `string-exotic-bodies.ts`, and serves the two
   new rows. `to-primitive-method-bodies.ts` has the prelude over local 1, not the parameter, and keeps it.
-- The flow rule (`refuseImplicitDynamicFlows`) exempts the argument of a call of the unprovided global: the lib types
-  `BigInt(v)`'s parameter, and without the exemption acorn's guard refused its whole function before the fold ran.
 
 Measured (probe and tests on this branch):
 
@@ -163,7 +168,7 @@ Measured (probe and tests on this branch):
   branch (ordinary pipeline, known since #7350 B2c-1).
 
 Known limits, all in the shared native bodies (`parse-number-bodies.ts`, the ordinary standalone pipeline has them
-too) and newly reachable on this path; they need their own issue:
+too) and newly reachable on this path; tracked in #7708:
 
 - `parseInt` accumulates in f64, so a decimal string of 19 or more digits can be one ulp off
   (`parseInt("9223372036854775807")`); 16- and 20-digit probes agree.
@@ -176,11 +181,11 @@ with a spread argument or as `parseInt?.()` refuses by name (B2b).
 
 | # | finding | outcome |
 | --- | --- | --- |
-| 1, 2 | long-digit `parseInt`, `parseFloat("2.5e-324")` wrong in the shared body | not fixed here (changing the body changes the ordinary pipeline's bytes); documented above and in the test file, follow-up issue requested from the lead |
+| 1, 2 | long-digit `parseInt`, `parseFloat("2.5e-324")` wrong in the shared body | not fixed here (changing the body changes the ordinary pipeline's bytes); documented above and in the test file, follow-up #7708 |
 | 3 | second ToString helper (`realmToString`) | fixed: deleted, shares `toStringOfOperand` |
 | 4 | `flattenStringParam` had two users, copies remained | fixed: three more copies folded |
 | 5 | one-entry Map plus two functions for one name | fixed: one predicate; the detail helper is gone after the merge |
-| 6 | `absentCallee` exempted every absent callee | fixed: only the unprovided global |
+| 6 | `absentCallee` exempted every absent callee | superseded by the release review: the exemption asks the one absent rule |
 | 7 | `preparedParseCall` answers a name, siblings a boolean | rebutted: `preparedObjectCreateCall` is the precedent for a discriminant, and one plan keeps one dispatch; the union is one exported type on the IR side now |
 | 8 | refusal detail lacks `in <func>` | moot: no refusal detail remains |
 | 9 | radix round trip i32 → f64, unused `arg` local in the bodies | rebutted: both come from reusing B2c-1's body interface unchanged, which keeps the ordinary pipeline's bytes |
@@ -188,3 +193,10 @@ with a spread argument or as `parseInt?.()` refuses by name (B2b).
 
 Verified sound by the reviewer's probes (about 190 cases against node): ToInt32 of the radix, evaluation and
 conversion order, manifest index alignment, the scanner dependency, no program that ran before answers differently.
+
+### Release review (lead's reviewer, on `c7122ad6`): request changes — fixed
+
+Blocking: the merge resolution ORed the BigInt predicate onto main's absent rule and so skipped its write and escape
+guards (`Object.prototype.BigInt = 5; typeof BigInt` answered "undefined" where main refuses). Fixed as described
+above; three refusal rows added to the test (a store, a store through an alias, `defineProperty`). Optional findings
+taken: the predicate moved to `builtin-global-binding.ts`, status set, #7708 filed, the top-level `BigInt` note added.

@@ -65,7 +65,6 @@ import {
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
-import { isUnprovidedGlobal } from "./identifier-read.js";
 import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
@@ -470,7 +469,6 @@ export function programDynamicContracts(
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
-  const absent = absentProgramGlobal(checker, sourceFiles);
   return {
     ...provenance,
     functionDeclarationValues,
@@ -483,7 +481,7 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: (node) => absent(node) || unprovidedGlobal(node, globals.isPristineGlobal),
+          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
@@ -572,17 +570,6 @@ function receiverBindings(
 }
 
 /**
- * (#7697) `node` names the standard global this path lacks by design (`isUnprovidedGlobal`: `BigInt`, whose value kind
- * does not exist in the IR), and no source declares or writes it. The realm has no such global, as a pre-ES2020
- * engine: it is absent like a name nothing declares, so its `typeof` is "undefined" and any other read or call of it
- * throws a ReferenceError. This diverges from node until the IR has a BigInt value. A standard global this path will
- * provide but does not yet is not absent: every read of it, `typeof` included, refuses by name.
- */
-function unprovidedGlobal(node: ts.Identifier, isPristineGlobal: (identifier: ts.Identifier) => boolean): boolean {
-  return isUnprovidedGlobal(node.text) && isPristineGlobal(node);
-}
-
-/**
  * (#7354 D1) The one rule for a dynamic value leaving the dynamic domain. A
  * value that may be dynamic (`carries`: a checker `any`, or since #7354 H a
  * value read from a dynamic home) whose contextual type is not `any` (an
@@ -607,15 +594,9 @@ function refuseImplicitDynamicFlows(
   carrierReturns: ReadonlySet<ts.SignatureDeclaration>,
 ): void {
   const any = checker.getAnyType();
-  // (#7697) The lib types `BigInt(v)`'s argument, but the call never converts: it throws a ReferenceError.
-  const absentCallee = (call: ts.CallExpression) =>
-    ts.isIdentifier(call.expression) && unprovidedGlobal(call.expression, globals.isPristineGlobal);
   const visit = (node: ts.Node): void => {
     if ((ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node)) && aborted(node)) return;
-    const converted =
-      ts.isCallExpression(node.parent) &&
-      node.parent.expression !== node &&
-      (converts(node.parent) || absentCallee(node.parent));
+    const converted = ts.isCallExpression(node.parent) && node.parent.expression !== node && converts(node.parent);
     const exempt = (e: ts.Expression) =>
       passedOn(e) || converted || (ts.isCallExpression(e) && converts(e)) || realmBuiltinOperand(e, globals);
     if (ts.isExpression(node) && !exempt(node) && carries(node)) {

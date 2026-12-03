@@ -140,9 +140,6 @@ function isTypeofOperand(expr: ts.Identifier): boolean {
   return ts.isTypeOfExpression(node.parent);
 }
 
-/** (#7697) `BigInt`, the standard global this path lacks by design: the IR has no BigInt value (#7525). */
-export const isUnprovidedGlobal = (name: string): boolean => name === "BigInt";
-
 /**
  * Why a read of `identifier` has no binding. (#7354 Fa) A closure reading a local of its enclosing function that
  * is declared after the closure is created names that: the hoisted binding exists in JavaScript, but the closure

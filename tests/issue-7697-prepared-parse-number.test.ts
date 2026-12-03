@@ -3,7 +3,7 @@
 // (#7697) The Prepared path's direct `parseInt` / `parseFloat` calls, served by the realm, and its BigInt guard. The
 // operands are function parameters, so nothing folds at compile time.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { abortBodies, agreesWithNode, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { abortBodies, agreesWithNode, refusal, runPrepared, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -104,6 +104,21 @@ if (out !== "true:BigInt is not defined,true:BigInt is not defined,null,false") 
     expect(await runPrepared(source.replace("null,false", "1,1"))).toBe("threw");
   }, 120_000);
 
+  // The global object inherits Object.prototype, so a program that may install the key there keeps main's refusal:
+  // "undefined" would be wrong on any engine.
+  it.each([
+    ["a store on Object.prototype", `Object.prototype.BigInt = 5;`],
+    ["a store through an alias", `var o = Object.prototype; o.BigInt = 1;`],
+    ["defineProperty", `Object.defineProperty(Object.prototype, "BigInt", { value: 1 });`],
+  ])(
+    "keeps the refusal after %s",
+    async (_label, write) => {
+      expect(await refusal(`${write}\nvar out = typeof BigInt;`)).toContain('identifier "BigInt" is not in scope');
+    },
+    120_000,
+  );
+
+  // A script's own top-level `BigInt` (`var` or `function`) refuses as before #7697: only a nested declaration runs.
   it("leaves a program's own BigInt untouched", async () => {
     await agreesWithNode(`function k(s) {
   function BigInt(v) { return "mine:" + v; }
