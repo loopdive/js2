@@ -94,15 +94,16 @@ grant here.
   (not `builtin-method-algorithms.ts`), beside `dynamic-date.ts` and
   `dynamic-array-join.ts`. One per-argument path appends each argument's text
   to a line slot; the call's own arguments and the built-in caller's argument
-  vector (`forEachArgument`, shared with `String.fromCharCode`, in
-  `program/slot-instrs.ts`) both feed it.
+  vector (`forEachArgument`, shared with `String.fromCharCode`) both feed it.
 - **Rendering replaces the ToString scope decision above.** An argument prints
   as node prints a primitive: ToString of a string, boolean, `null`,
   `undefined` or number, except `-0`. What node prints otherwise is the
   run-time abort, never a ToString: an object or a function (node inspects
   it) and a first string argument holding a `util.format` directive (`%s %d
   %i %f %j %o %O %c %%`) followed by more arguments (node formats it); any
-  other `%` prints as it is. Full formatting stays B2.
+  other `%` prints as it is. Only the first of several arguments searches for
+  a directive, and a constant first string without one searches nothing.
+  Full formatting stays B2.
 - **Calls through a value** (`var f = console.log`, `console.log.call(…)`)
   are served through the built-in caller.
 
@@ -123,7 +124,9 @@ Implemented as planned, with the plan changes above. Further deviations:
 
 - **Five rungs, one algorithm** (plan: one rung over the five ids). A rung
   matches a method-call site by its single `name`, so each method has its own
-  identity rung (`BUILTIN_RUNG_NAMES.console`); all five run `consoleWrite`.
+  identity rung. The rungs of every realm plain object come from
+  `REALM_OBJECT_ROWS` (each object's methods, one algorithm per family:
+  `mathPow`, `consoleWrite`), as do their value names.
 - **The held-object table** is `REALM_OBJECT_ROWS` in
   `program/builtin-prototype-keys.ts`, read off the catalog rows: name, id
   (`intrinsicId(name)`, the catalog's own derivation), family, the row's
@@ -137,22 +140,26 @@ Implemented as planned, with the plan changes above. Further deviations:
 - **Step 5 lives in the presentation census**, not the backend: the native
   string output setup already selected the stdout sink, but
   `compiler/prepared-provider-census.ts` did not join its provider. It is now
-  one of the string output features (`NATIVE_STDOUT_APPEND_FEATURE`, one
-  constant for every site), demanded by a call of the sink
+  one of the features the native string setup implements
+  (`STRING_SETUP_FEATURES`; `NATIVE_STDOUT_APPEND_FEATURE`, one constant for
+  every site), demanded as output (`demandedOutputFeatures`) by a call of the sink
   (`irStdoutAppendDemand`, which shares `callsIntrinsic` with
   `irStringCompareDemand`).
-- The catalog's Math and console rows share `plainObjectRows`; the console ids
-  are appended to the positional `NATIVE_VALUE_INTRINSICS`.
-- `program/slot-instrs.ts` holds the loop instructions the legalized
-  built-ins share: f64 constants and slot access, `closureCall`,
-  `argumentCount` and `argumentOf` (moved down from
-  `dynamic-function-methods.ts`, so the module adds no import cycle),
-  `countedLoop` with `forEachArgument` over it, `emptyText` and `appendText`.
-  `Array.prototype.join`, `String.fromCharCode`, `Date.UTC`, the Array
-  constructors, `Function.prototype` methods and the console use them. The
-  "separator before every element but the first" step is not shared: join
-  tests `index > 0`, the console tests `index == 0` because it also needs that
-  answer for the format check.
+- The catalog describes Math and the console as `PlainObject`s; their rows
+  (`plainObjectRows`) and their `NATIVE_VALUE_INTRINSICS` entries
+  (`plainObjectIds`) come from that one description. The console's entries are
+  appended (the list is positional); Math's keep their positions.
+- `program/slot-instrs.ts` holds the instructions the legalized built-ins
+  write over the function's slots: f64 constants and slot access,
+  `countedLoop`, and a string accumulated in a carrier slot (`emptyText`,
+  `appendText`). The argument-vector helpers (`closureCall`, `argumentCount`,
+  `argumentOf`, `forEachArgument` over `countedLoop`) sit beside
+  `CALL_ARGUMENTS` in `dynamic-function-methods.ts`. `Array.prototype.join`,
+  `String.fromCharCode`, `Date.UTC`, the Array constructors,
+  `Function.prototype` methods and the console use them. The "separator before
+  every element but the first" step is not shared: join tests `index > 0`, the
+  console tests `index == 0` because it also needs that answer for the format
+  check.
 
 Known gaps: node's console has more members (`createTask`), enumerable
 methods and a non-root prototype; `call` passes at most three arguments (the

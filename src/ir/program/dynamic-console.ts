@@ -11,11 +11,13 @@ import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { constantArgumentOf } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import { TO_STRING_ARM, article } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { appendText, argumentCount, emptyText, forEachArgument, number, read, statement, when } from "./slot-instrs.js";
+import { argumentCount, forEachArgument } from "./dynamic-function-methods.js";
+import { appendText, emptyText, number, read, statement, when } from "./slot-instrs.js";
 
 const FORMAT = "console output of a format string: node formats it with util.format";
 
@@ -28,22 +30,24 @@ type Formats = boolean | IrValueId;
 export function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
   const output = b.slot("console line", { kind: "externref" });
-  const [space, newline, line, stored, text] = Array.from({ length: 5 }, b.fresh);
+  const [newline, line, stored, text] = Array.from({ length: 4 }, b.fresh);
   const append = (value: IrValueId, formats: Formats): IrInstr[] => {
     const rendered = b.fresh();
     return [...consoleText(b, instr, value, rendered, formats), ...appendText(b, instr, output, rendered)];
   };
-  const separate = () => appendText(b, instr, output, space);
+  const separate = (): IrInstr[] => {
+    const space = b.fresh();
+    return [b.text(" ", space), ...appendText(b, instr, output, space)];
+  };
   const appended =
     argumentVector === undefined
       ? args.flatMap((value, index) => [
           ...(index > 0 ? separate() : []),
-          ...append(value, index === 0 && args.length > 1),
+          ...append(value, index === 0 && formatsFirst(b, args)),
         ])
       : vectorArguments(b, argumentVector, append, separate);
   return [
     ...emptyText(b, output),
-    ...(argumentVector === undefined && args.length < 2 ? [] : [b.text(" ", space)]),
     ...appended,
     read(output, stored, CARRIER),
     b.intrinsic(instr, "js.value.as_string", [stored], text),
@@ -52,6 +56,16 @@ export function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result:
     { kind: "call", target: irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN), args: [line], ...statement },
     b.intrinsic(instr, "js.value.undefined", [], result),
   ];
+}
+
+/**
+ * Whether the call's first argument may be a format: there are more, and it is no constant string without a directive
+ * (`console.log("label:", x)` searches nothing).
+ */
+function formatsFirst(b: ObjectStaticBuilders, args: readonly IrValueId[]): boolean {
+  if (args.length < 2) return false;
+  const text = constantArgumentOf(b.definitions, args[0]!);
+  return text === undefined || FORMAT_DIRECTIVES.some((directive) => text.includes(directive));
 }
 
 /** Every argument the built-in caller's `vector` holds, through `append`, `separate` before all but the first. */
@@ -105,7 +119,10 @@ function consoleText(
 /** The directives node's `util.format` replaces; any other `%` prints as it is. */
 const FORMAT_DIRECTIVES = ["%s", "%d", "%i", "%f", "%j", "%o", "%O", "%c", "%%"];
 
-/** The string `value`, unless `formats` and it holds a directive. */
+/**
+ * The string `value`, unless `formats` and it holds a directive. `formats` is tested first, so only the first of several
+ * arguments searches for the directives.
+ */
 function unlessFormat(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -113,37 +130,27 @@ function unlessFormat(
   result: IrValueId,
   formats: true | IrValueId,
 ): IrInstr[] {
-  const start = b.fresh();
-  const tests = FORMAT_DIRECTIVES.map((directive) => {
-    const [needle, needleRef, found, holds] = Array.from({ length: 4 }, b.fresh);
-    const instrs: IrInstr[] = [
-      b.text(directive, needle),
-      carried(needle, needleRef),
-      realmCall("js.object.string-index-of", [value, needleRef, start], found),
-      { kind: "binary", op: "i32.ge_s", lhs: found, rhs: start, result: holds, resultType: BOOLEAN },
+  const plain = (r: IrValueId): IrInstr[] => [b.intrinsic(instr, "js.value.as_string", [value], r)];
+  const formatted = (r: IrValueId): IrInstr[] => {
+    const start = b.fresh();
+    const directive = b.disjunction(
+      FORMAT_DIRECTIVES.map((needle) => (holds) => {
+        const [text, textRef, found] = Array.from({ length: 3 }, b.fresh);
+        return [
+          b.text(needle, text),
+          carried(text, textRef),
+          realmCall("js.object.string-index-of", [value, textRef, start], found),
+          { kind: "binary", op: "i32.ge_s", lhs: found, rhs: start, result: holds, resultType: BOOLEAN },
+        ];
+      }),
+    );
+    return [
+      { kind: "const", value: { kind: "i32", value: 0 }, result: start, resultType: I32 },
+      ...directive.instrs,
+      b.branch(directive.cond, (s) => b.abortText(instr, FORMAT, s), plain, r),
     ];
-    return { instrs, holds };
-  });
-  const instrs: IrInstr[] = [
-    { kind: "const", value: { kind: "i32", value: 0 }, result: start, resultType: I32 },
-    ...tests.flatMap((test) => test.instrs),
-  ];
-  const either = (left: IrValueId, right: IrValueId, op: "i32.or" | "i32.and") => {
-    const both = b.fresh();
-    instrs.push({ kind: "binary", op, lhs: left, rhs: right, result: both, resultType: BOOLEAN });
-    return both;
   };
-  const directive = tests.map((test) => test.holds).reduce((left, right) => either(left, right, "i32.or"));
-  const format = formats === true ? directive : either(directive, formats, "i32.and");
-  return [
-    ...instrs,
-    b.branch(
-      format,
-      (r) => b.abortText(instr, FORMAT, r),
-      (r) => [b.intrinsic(instr, "js.value.as_string", [value], r)],
-      result,
-    ),
-  ];
+  return formats === true ? formatted(result) : [b.branch(formats, formatted, plain, result)];
 }
 
 function numberText(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {

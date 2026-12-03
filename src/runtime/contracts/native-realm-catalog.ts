@@ -274,12 +274,6 @@ export const realmMethodId = (parent: string, name: string) => `%${parent}.${nam
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
-
-export const MATH_ID = intrinsicId("Math");
-export const MATH_POW_ID = realmMethodId("Math", "pow");
-/** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
-export const CONSOLE_ID = intrinsicId("console");
-const CONSOLE_METHOD_IDS = CONSOLE_METHODS.map((name) => realmMethodId("console", name));
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
     callable(
@@ -305,15 +299,32 @@ const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
 });
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
 /**
- * A plain object the realm serves under the global `name` (`Math`, (#7709) `console`): its native `methods` as own
- * properties, each row held on its own. `identityOnly`: the members modelled, where the object has more.
+ * A plain object the realm serves under the global `name`: its native `methods` as own properties, each row held on its
+ * own. `identityOnly`: the members modelled, where the object has more.
  */
-function plainObjectRows(
-  name: string,
-  methods: readonly Method[],
-  identityOnly?: readonly string[],
-): NativeRealmIntrinsic[] {
-  const id = intrinsicId(name);
+interface PlainObject {
+  readonly name: string;
+  readonly methods: readonly Method[];
+  readonly identityOnly?: readonly string[];
+}
+const MATH: PlainObject = {
+  name: "Math",
+  methods: [["pow", 2, ["ToNumber", "Number::exponentiate"]]],
+  identityOnly: ["pow"],
+};
+/** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
+const CONSOLE: PlainObject = {
+  name: "console",
+  methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
+};
+/** A plain object's catalog ids: its own, then each method's. */
+const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
+  intrinsicId(name),
+  ...methods.map(([method]) => realmMethodId(name, method)),
+];
+function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
+  const { name, methods, identityOnly } = plain;
+  const [id, ...methodIds] = plainObjectIds(plain) as [string, ...string[]];
   const object: NativeRealmIntrinsic = {
     id,
     heldWith: id,
@@ -327,8 +338,8 @@ function plainObjectRows(
     ...(identityOnly ? { identityOnly } : {}),
     properties: methodProperties(name, methods),
   };
-  const callables = methods.map(([method, length, requires]): NativeRealmIntrinsic => {
-    const methodId = realmMethodId(name, method);
+  const callables = methods.map(([method, length, requires], index): NativeRealmIntrinsic => {
+    const methodId = methodIds[index]!;
     return {
       ...callable(methodId, method, length, `${name}.${method}`, requires, [], false, "native"),
       heldWith: methodId,
@@ -601,12 +612,10 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   DATE_ID,
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
-  MATH_ID,
-  MATH_POW_ID,
+  ...plainObjectIds(MATH),
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
-  CONSOLE_ID,
-  ...CONSOLE_METHOD_IDS,
+  ...plainObjectIds(CONSOLE),
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -940,11 +949,8 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     globalObjectRow,
     ...arrayRows(),
     ...dateRows(),
-    ...plainObjectRows("Math", [["pow", 2, ["ToNumber", "Number::exponentiate"]]], ["pow"]),
-    ...plainObjectRows(
-      "console",
-      CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
-    ),
+    ...plainObjectRows(MATH),
+    ...plainObjectRows(CONSOLE),
   ];
   return rows.map((row) => ({
     ...row,

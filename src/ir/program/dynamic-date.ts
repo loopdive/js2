@@ -9,7 +9,8 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorThen, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64 } from "./dynamic-value-types.js";
-import { argumentCount, closureCall, number } from "./slot-instrs.js";
+import { argumentCount, closureCall } from "./dynamic-function-methods.js";
+import { number } from "./slot-instrs.js";
 
 /** Arguments have already been evaluated. Coerce only the supplied calendar parts, in order. */
 function dateCalendarTime(

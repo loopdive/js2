@@ -10,7 +10,6 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
-import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import {
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
@@ -322,8 +321,9 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
 /**
  * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
- * `heldBuiltinRungs` that names its rungs from it: the source walk's `methodValues` reads the same table
- * ({@link VALUE_BUILTIN_NAMES}), so a rung and the walk cannot differ.
+ * `heldBuiltinRungs` that names its rungs from it, and (#7709) the realm plain objects' methods
+ * ({@link REALM_OBJECT_ROWS}): the source walk's `methodValues` reads the same names ({@link VALUE_BUILTIN_NAMES}), so
+ * a rung and the walk cannot differ.
  */
 export const BUILTIN_RUNG_NAMES = Object.freeze({
   call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
@@ -331,14 +331,15 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
-  math: "pow",
-  console: CONSOLE_METHODS,
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   arrayJoin: ARRAY_JOIN_METHOD,
   statics: HELD_OBJECT_STATICS,
 } as const);
-export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
+export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
+  ...Object.values(BUILTIN_RUNG_NAMES).flat(),
+  ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
+]);
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */
 export const wrapperMethodId = (wrapper: NativeWrapperConstructor, name: string): string =>

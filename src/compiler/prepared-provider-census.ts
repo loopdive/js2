@@ -277,8 +277,11 @@ function nativeGlobalMatches(emission: EmittedPreparedIrProgram, slots: readonly
   const type = completedValType(slots, declaration.valueType);
   return global.mutable === declaration.mutable && preparedIrDataMismatch(type, global.type) === undefined;
 }
-/** (#7354 Str) The string feature families a Prepared presentation selects (`preparedPresentationPolicy`). */
-const STRING_FEATURES: ReadonlySet<string> = new Set([
+/**
+ * The features the native string setup implements: (#7354 Str) the string feature families a Prepared presentation
+ * selects (`preparedPresentationPolicy`) and (#7709) its output, the stdout sink.
+ */
+const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
   ...STRING_CONST_RUNTIME_FEATURES,
   ...STRING_EQ_RUNTIME_FEATURES,
   ...STRING_LEN_RUNTIME_FEATURES,
@@ -288,9 +291,7 @@ const STRING_FEATURES: ReadonlySet<string> = new Set([
 /**
  * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
  * table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518 validator
- * relocation receipts pin; the first six rows below copy its string rows, written with the family constants.) (#7709)
- * The last row is not in that table: the manifest selects the stdout sink by the callable declaration of a call of it
- * (`NATIVE_STDOUT_APPEND_FEATURE`), and `irStdoutAppendDemand` scans for the same call.
+ * relocation receipts pin; these rows copy its string rows, written with the family constants.)
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
   const constant = irStringConstDemand(functions);
@@ -302,10 +303,15 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
     [irStringLenDemand(functions), STRING_LEN_RUNTIME_FEATURES[0]],
     [concat.immutable, STRING_CONCAT_RUNTIME_FEATURES[0]],
     [concat.owned, STRING_CONCAT_RUNTIME_FEATURES[1]],
-    [irStdoutAppendDemand(functions), NATIVE_STDOUT_APPEND_FEATURE],
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
 }
+/**
+ * (#7709) The output the executable projection demands: the stdout sink, which the manifest selects by the callable
+ * declaration of a call of it, the call `irStdoutAppendDemand` scans for.
+ */
+const demandedOutputFeatures = (functions: readonly IrFunction[]): RuntimeFeature[] =>
+  irStdoutAppendDemand(functions) ? [NATIVE_STDOUT_APPEND_FEATURE] : [];
 /** The setup function that implements a string provider the IR reaches through its own instruction, by role. */
 const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
@@ -410,7 +416,10 @@ function stringProvidersJoin(
   providers: readonly RuntimeProviderDefinition[],
   utf8Storage: boolean,
 ): boolean {
-  const demanded = demandedStringFeatures(projection.prepared.functions);
+  const demanded = [
+    ...demandedStringFeatures(projection.prepared.functions),
+    ...demandedOutputFeatures(projection.prepared.functions),
+  ];
   if (
     !samePopulation(
       providers.map((row) => row.feature),
@@ -464,7 +473,7 @@ function nativeRows(
     !slots.every((slot) => nativeGlobalMatches(emission, slots, slot))
   )
     return undefined;
-  const strings = providers.filter((row) => STRING_FEATURES.has(row.feature));
+  const strings = providers.filter((row) => STRING_SETUP_FEATURES.has(row.feature));
   const callables = providers.filter((row) => !strings.includes(row) && row.implementation.kind === "runtime-callable");
   const formatterCallables = formatterJoins(program, emission, formatted!);
   const answered: RuntimeProviderDefinition["implementation"][] = [...realmCallables, ...(formatterCallables ?? [])];
