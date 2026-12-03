@@ -2335,18 +2335,17 @@ function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): v
  * wins. Answers the declarations, whose statements need no more lowering.
  */
 function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Statement> {
-  const { declarations, parameters } = hoisting.functionEntry(body, cx.resolver);
-  if (declarations.some((d) => parameters.has(d.name!.text)))
+  const { declarations, parameters, names, overlapsNonSimpleParameters } = hoisting.functionEntry(
+    body,
+    cx.resolver,
+    cx.checker!,
+  );
+  if (overlapsNonSimpleParameters)
     demoteToLegacy(
       "body-shape-rejected",
-      `ir/from-ast: function declaration shares a parameter's name in ${cx.funcName}`,
+      `ir/from-ast: function declaration overlaps a non-simple parameter list in ${cx.funcName}`,
     );
-  const names = new Map([
-    ...hoisting.hoistedBodyNames(body, cx.checker!),
-    ...declarations.map((d) => [d.name!.text, "cell"] as const),
-  ]);
   for (const [name, storage] of names) {
-    if (parameters.has(name)) continue;
     if (storage === "cell") bindHoistedCell(name, { bodyVar: body }, cx);
     else bindUndefinedDynamicSlot(name, (initialize) => initialize(), cx, body);
   }
