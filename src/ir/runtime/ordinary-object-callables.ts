@@ -127,6 +127,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.regexp-match": declaration("js.object.regexp-match", [EXTERNAL, EXTERNAL, FLAGS], [BOOLEAN]),
   // (#7715) RegExpBuiltinExec's result from the same operands: the match Array, or `null`.
   "js.object.regexp-exec": declaration("js.object.regexp-exec", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
+  "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
 });
 
 /**

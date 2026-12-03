@@ -227,6 +227,7 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+export const ARRAY_POP_METHOD = "pop" as const;
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
@@ -242,7 +243,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
   // (#7352) IsArray is the realm's brand test. Its supported prototype methods share the realm caller.
   Array: ["isArray"],
-  "Array.prototype": [ARRAY_JOIN_METHOD],
+  "Array.prototype": [ARRAY_JOIN_METHOD, ARRAY_POP_METHOD],
   "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
@@ -519,7 +520,7 @@ const arrayMethods: readonly Method[] = (
     ["keys", 0],
     ["lastIndexOf", 1],
     ["map", 1],
-    ["pop", 0],
+    [ARRAY_POP_METHOD, 0],
     ["push", 1],
     ["reduce", 1],
     ["reduceRight", 1],
