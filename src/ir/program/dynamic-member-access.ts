@@ -41,7 +41,7 @@ import {
   type RealmErrorBuilders,
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { carried } from "./dynamic-value-types.js";
+import { carried, F64 } from "./dynamic-value-types.js";
 import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
@@ -328,7 +328,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
           ? "Function.prototype's properties"
           : undefined;
-      if (MEMBER_ACCESS_ARM[kind] !== "primitive") return undefined;
+      if (MEMBER_ACCESS_ARM[kind] !== "primitive" || (kind === "string" && name === "length")) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
       return (
         stringOwnKey(kind, name) ??
@@ -354,6 +354,15 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       ),
     // (#7561) [[Get]] on the held prototype, with the primitive as receiver.
     primitive: (kind, r) => {
+      if (kind === "string" && name === "length") {
+        const text = b.fresh();
+        const length = b.fresh();
+        return [
+          b.intrinsic(instr, "js.value.as_string", [instr.recv], text),
+          { kind: "string.len", value: text, result: length, resultType: F64 },
+          b.intrinsic(instr, "js.number.box", [length], r),
+        ];
+      }
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return inherited(r);
       const base = b.fresh();
