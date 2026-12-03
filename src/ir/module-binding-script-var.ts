@@ -3,7 +3,8 @@
  * The source facts a write-certified SCRIPT `var` home rests on, shared by
  * every certifier of one (#7252's class instance, #7292's string vec, #7274's
  * native buffers, #7354's IR-owned typed home): where the binding is written,
- * and whether a use reads a slot that has been written.
+ * and whether a use reads a slot that has been written. (#7685) The typed
+ * home's facts hold for an ES module's top-level `var` as for a script's.
  *
  * (#7354 H2) On the Prepared path a script binding (a top-level `var` or function declaration) is written only by
  * the identifier writes and (#7372 2a-3) the Annex B block-function evaluations of its name (§B.3.2.2,
@@ -109,7 +110,7 @@ function isCallable(node: ts.Node): boolean {
 export type NamedVariableDeclaration = ts.VariableDeclaration & { readonly name: ts.Identifier };
 
 /**
- * (#7354 V) True when no read of the script var `declaration` can run before its initializer: a typed slot has
+ * (#7354 V) True when no read of the top-level `var` `declaration` can run before its initializer: a typed slot has
  * no `undefined`, so a read of the hoisted binding would answer the slot's zero. The declaration is a top-level
  * statement's or (#7372) a top-level `for (;;)` head's, initialized, and every read either is placed after its
  * list outside every hoisted function, or sits in a hoisted function nothing before the list can call
@@ -159,10 +160,10 @@ function runsBeforeLaterTopLevelCode(declaration: ts.VariableDeclaration): boole
 /**
  * Whether code before `statementEnd` may call the hoisted function `fn`: the global object escapes (a computed
  * member of it may be `fn`), or its name is spelled (a reference, a member name, a string) outside `fn` anywhere
- * but where `placedAfter` the statement. (#7685) A spelling inside an `export`ed hoisted function that is itself
- * not callable before the statement runs no earlier than that function does (`via` holds the chain asked so far;
- * a cycle counts as callable). Only an exported one is followed: the same rule for every hoisted function would
- * retype script `var`s, which is its own change.
+ * but where `placedAfter` the statement. (#7685) In an ES module a spelling inside another hoisted function that is
+ * itself not callable before the statement runs no earlier than that function does (`via` holds the chain asked so
+ * far; a cycle counts as callable). The step is as sound for a script, where it would give 48 of the 804 proving
+ * programs a typed home (measured 2026-12-03): that retyping is its own change, not this rule's.
  */
 function callableBefore(
   fn: ts.FunctionDeclaration,
@@ -175,13 +176,9 @@ function callableBefore(
   const chain = new Set(via).add(fn);
   return spellingsOf(sourceFile, fn.name.text).some((node) => {
     if (isDescendantOf(node, fn) || placedAfter(node, statementEnd, isHoistedFunction)) return false;
-    const caller = ts.findAncestor(node.parent, isHoistedFunction);
-    return !(caller !== undefined && isExported(caller) && !callableBefore(caller, statementEnd, chain));
+    const caller = ts.isExternalModule(sourceFile) ? ts.findAncestor(node.parent, isHoistedFunction) : undefined;
+    return caller === undefined || callableBefore(caller, statementEnd, chain);
   });
-}
-
-function isExported(fn: ts.FunctionDeclaration): boolean {
-  return fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
 }
 
 const spellingIndexCache = new WeakMap<ts.SourceFile, ReadonlyMap<string, readonly ts.Node[]>>();

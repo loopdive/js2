@@ -2,11 +2,11 @@
 /**
  * (#7354 H) Where the checker's type of an expression is not its IR type on the native dynamic lane.
  *
- * A script `var` without a proven typed home lives in the dynamic carrier whatever the checker infers for it
+ * A top-level `var` without a proven typed home lives in the dynamic carrier whatever the checker infers for it
  * (`var z = 3` read by a hoisted function holds `undefined` first), and its value stays the dynamic value
  * through everything that passes it on unchanged: a local it initialises, a function result it is returned as,
- * a call of that function, another script `var` it is stored in. Every rule that fixes an IR type from the
- * checker asks here first: the script `var` home (a typed home also needs every stored value typed), the
+ * a call of that function, another such `var` it is stored in. Every rule that fixes an IR type from the
+ * checker asks here first: the `var` home (a typed home also needs every stored value typed), the
  * unannotated result contract, and the implicit-flow rule.
  *
  * The analysis is fail-closed: an expression kind or a binding kind it does not model may be the dynamic value,
@@ -41,7 +41,7 @@ export interface SourceDynamicProvenance {
 
 /**
  * The provenance of a program, over its `startupSources` (see `irOwnedScriptVarHome`); `pristine` is the program's
- * `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no script `var` gets the dynamic
+ * `pristineBuiltinGlobal`, over every source. Without a `dynamicCarrier` on the lane no `var` gets the dynamic
  * home. `resultIsDynamic` is the unannotated-result contract, which asks `carries` of each returned value;
  * `parameterIsDynamic` the parameter contract.
  */

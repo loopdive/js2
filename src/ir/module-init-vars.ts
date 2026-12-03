@@ -5,10 +5,11 @@
 // is backed by an exact persistent `__mod_<name>` global, so it needs no
 // hoisting support:
 //
-//   - a top-level `var` statement: its identifier declarations and, in a
-//     script, its pattern leaves;
-//   - a `var` statement or `for (;;)` `var` head in top-level control flow:
-//     its identifier declarations (levers L, L2) and, in a script, its leaves.
+//   - a top-level `var` statement: its identifier declarations and, where
+//     `isModuleInitGlobalDeclaration` says so, its pattern leaves;
+//   - a `var` statement or `for (;;)` `var` head in top-level control flow,
+//     under the same rule: its identifier declarations (levers L, L2) and its
+//     leaves.
 //
 // Every other `var` is hoisting the IR refuses. The ordinary module
 // selector still rejects duplicate declarations, missing initializers,
@@ -151,14 +152,19 @@ export function carrierLeafReads(
 }
 
 /**
- * Whether `declaration` binds a module-init global: a top-level `VariableStatement`'s own name, or (#7106 S5, L, L2)
- * a leaf, a `for` head's or a nested `var`'s name of a list `model` models, in a script or (#7685) an ES module (a
- * module's is a binding of its environment record, hoisted like a script's). The resolver, the startup plan and the
- * Prepared producer all ask this one rule.
+ * Whether `declaration` binds a module-init global: a top-level `VariableStatement`'s own name, in a script or an
+ * ES module, or (#7106 S5, L, L2) a leaf, a `for` head's or a nested `var`'s name of a list `model` models. In an ES
+ * module only the Prepared producer's model has those (#7685: its IR owns the binding's storage); the ordinary
+ * pipeline shares legacy's module slots, where a nested `var` is not one of them. The resolver, the startup plan and
+ * the Prepared producer all ask this one rule.
  */
 export function isModuleInitGlobalDeclaration(
   declaration: ts.VariableDeclaration | ts.BindingElement,
   model: ScriptVarModel,
 ): boolean {
-  return isTopLevelStatementDeclaration(declaration) || isModuleInitVarList(bindingDeclarationList(declaration), model);
+  if (isTopLevelStatementDeclaration(declaration)) return true;
+  return (
+    (model === "with-for-in-heads" || !ts.isExternalModule(declaration.getSourceFile())) &&
+    isModuleInitVarList(bindingDeclarationList(declaration), model)
+  );
 }

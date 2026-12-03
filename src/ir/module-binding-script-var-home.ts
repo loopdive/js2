@@ -27,7 +27,12 @@ import { GLOBAL_CONSTANTS } from "../shared/ambient-intrinsics.js";
 import { isJsPropertyDeclarationTarget } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
 import { type NamedVariableDeclaration, scriptVarReadsFollowInitializer } from "./module-binding-script-var.js";
-import { type IrModuleBindingDeclaration, type IrScriptVarHome, moduleBindingDeclarations } from "./module-bindings.js";
+import {
+  type IrModuleBindingDeclaration,
+  type IrScriptVarHome,
+  moduleBindingDeclarations,
+  sourceModuleExportsSymbol,
+} from "./module-bindings.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
 
@@ -36,8 +41,9 @@ import { moduleDeclares } from "./select-planned-closure-operands.js";
  * program's `startupSources`: every source but its literal dynamic-code sources (#7363 A3, #7487). Every script of a
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
  * file to be the program's only startup source: a read in another script or module that runs first would otherwise
- * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own globals, so a
- * script that runs first would read the carrier's null. A dynamic-code source breaks neither rule. A called eval
+ * go unseen. The dynamic home needs it too: each script's module-init stores the hoisted `undefined` into its own
+ * globals, so a script that runs first would read the carrier's null. (#7715) A leaf module's private `var` meets
+ * both in a program of several sources (`ownsStartup`). A dynamic-code source breaks neither rule. A called eval
  * source declares nothing; a `Function` source declares only its function, under a synthesized name no other code
  * spells. Neither stores into an identifier (a text that does is no site, `literal-dynamic-code.ts`: the write walks
  * see only the declaring file), so neither stores a hoisted `undefined`, owns a binding asked about here or writes
@@ -58,7 +64,13 @@ export function irOwnedScriptVarHome(
   // its initializer runs before any importer can call back into it.
   const ownsStartup = (declaration: NamedVariableDeclaration): boolean => {
     const source = declaration.getSourceFile();
-    return source === soleSource || (isLeafModule(source, resolvedDependencies) && !isExported(checker, declaration));
+    const binding = checker.getSymbolAtLocation(declaration.name);
+    return (
+      source === soleSource ||
+      (isLeafModule(source, resolvedDependencies) &&
+        binding !== undefined &&
+        !sourceModuleExportsSymbol(source, binding, checker))
+    );
   };
   return (declaration) => {
     if (!isNamedVariableDeclaration(declaration)) return undefined;
@@ -114,18 +126,6 @@ function isLeafModule(
         ts.isImportEqualsDeclaration(statement) ||
         (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
     )
-  );
-}
-
-/** Whether another module can import `declaration`'s binding. */
-function isExported(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
-  const module = checker.getSymbolAtLocation(declaration.getSourceFile());
-  const binding = checker.getSymbolAtLocation(declaration.name);
-  return (
-    module !== undefined &&
-    checker
-      .getExportsOfModule(module)
-      .some((symbol) => (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol) === binding)
   );
 }
 

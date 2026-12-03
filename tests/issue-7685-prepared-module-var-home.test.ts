@@ -66,13 +66,21 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
       var out = before + e;`);
   });
 
-  it("keeps a scalar var typed when only an exported function's callee reads it", async () => {
-    // Nothing in the module calls `main`, so `f` cannot run before `x`'s initializer: `main` returns a number.
-    const source = `export function main() { return f(); }\nfunction f() { return x; }\nvar x = 1;`;
-    expect(await abortBodies(source, moduleOptions())).toEqual([]);
+  it("keeps a scalar var typed when no caller chain of its reader can run before the initializer", async () => {
+    const typed = [
+      `export function main() { return f(); }\nfunction f() { return x; }\nvar x = 1;`,
+      `export function main() { return g(); }\nfunction g() { return f(); }\nfunction f() { return x; }\nvar x = 1;`,
+      `var n = 0; function bump() { n = n + 1; } function twice() { bump(); bump(); }
+       export function main() { twice(); return n; }`,
+      `var x = 1; function f() { return x; } function g() { return f(); } var y = g();
+       export function main() { return y; }`,
+    ];
+    for (const source of typed) expect(await abortBodies(source, moduleOptions())).toEqual([]);
+    // `early` runs the chain before `x`'s initializer: `x` is dynamic, and the typed result refuses it by name.
     expect(
       await abortBodies(
-        `export function main() { return f(); }\nvar early = main();\n${source.split("\n")[1]}\nvar x = 1;`,
+        `export function main() { return g(); }\nfunction g() { return f(); }\nvar early = g();
+         function f() { return x; }\nvar x = 1;`,
         moduleOptions(),
       ),
     ).toEqual(["main: a dynamic value flows into number without a conversion (ReturnStatement)"]);

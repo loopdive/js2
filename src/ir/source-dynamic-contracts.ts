@@ -621,16 +621,14 @@ function refuseImplicitDynamicFlows(
 }
 
 /**
- * (#7685) The result a returned `value` flows into where the checker gives it no contextual type: an unannotated
- * function declaration takes the type the checker infers for it unless its lowered result is the carrier
- * (`landsInCarrier`), so a dynamic value returned from an `export`ed one (`dynamicLane`) crosses into that type as
- * into an annotated one. An async or generator declaration's returned value is not its result.
+ * (#7685) The checker gives a value returned from an unannotated function no contextual type; the flow is then
+ * checked against the result it infers for the declaration, which is the declaration's contract unless its lowered
+ * result is the carrier (`landsInCarrier`). An async or generator declaration's returned value is not its result.
  */
 function inferredResult(checker: ts.TypeChecker, value: ts.Expression): ts.Type | undefined {
   const fn = ts.isReturnStatement(value.parent) ? ts.findAncestor(value.parent, ts.isFunctionLike) : undefined;
   return fn !== undefined &&
     ts.isFunctionDeclaration(fn) &&
-    fn.type === undefined &&
     fn.asteriskToken === undefined &&
     !fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
     ? checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(fn)!)

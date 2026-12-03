@@ -2093,7 +2093,11 @@ function containsOptionalChainSegment(node: ts.Node): boolean {
   return found;
 }
 
-function sourceModuleExportsSymbol(sourceFile: ts.SourceFile, symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
+export function sourceModuleExportsSymbol(
+  sourceFile: ts.SourceFile,
+  symbol: ts.Symbol,
+  checker: ts.TypeChecker,
+): boolean {
   const moduleSymbol = checker.getSymbolAtLocation(sourceFile);
   if (!moduleSymbol) return true;
   try {
