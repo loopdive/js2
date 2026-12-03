@@ -11,6 +11,7 @@
  */
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
+  BIGINT_PROTOTYPE_ID,
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
   ARRAY_JOIN_METHOD,
@@ -106,6 +107,7 @@ interface RealmFamilyNames {
   readonly date: "Date";
   readonly object: "Object";
   readonly function: "Function";
+  readonly bigint: "BigInt";
 }
 export type RealmFamily = keyof RealmFamilyNames | "math";
 /**
@@ -130,6 +132,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("date", ["Date"]),
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
+  ...constructors("bigint", ["BigInt"]),
 ]);
 
 /** (#7352) The catalog id of `Array.isArray`, a static the realm holds as a function value. */
@@ -227,6 +230,12 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
  * realm's root, for every IR reader.
  */
 export { OBJECT_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
+
+/**
+ * (#7732) The prototype of each primitive kind that comes with its realm family rather than as a wrapper's: the
+ * kind is admitted only where the program holds the family (`admittedKinds`), so the realm holds the prototype.
+ */
+export const FAMILY_PROTOTYPE_OF_PRIMITIVE: Readonly<Record<string, string>> = { bigint: BIGINT_PROTOTYPE_ID };
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
 export const WRAPPER_OF_PRIMITIVE = {
@@ -370,6 +379,7 @@ export const BUILTIN_REACHABLE_KEYS = {
   number: new Set([...UNPOPULATED_OBJECT_PROTOTYPE_KEYS, ...realmStringKeys("%Number.prototype%")]),
   boolean: new Set([...UNPOPULATED_OBJECT_PROTOTYPE_KEYS, ...realmStringKeys("%Boolean.prototype%")]),
   string: new Set([...UNPOPULATED_OBJECT_PROTOTYPE_KEYS, ...realmStringKeys("%String.prototype%")]),
+  bigint: new Set([...UNPOPULATED_OBJECT_PROTOTYPE_KEYS, ...realmStringKeys(BIGINT_PROTOTYPE_ID)]),
 } as const satisfies Readonly<Record<string, ReadonlySet<string>>>;
 
 /** A canonical array index (§6.1.7): a string's own indexed character. */
