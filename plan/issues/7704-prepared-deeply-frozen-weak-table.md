@@ -80,9 +80,37 @@ with the shape answer at every query; every query where only the shape said "dee
 full walk at the copy, compare and settled-verdict sites (1.2 M + 0.17 M + 1.0 M queries, 0 shallow); the only
 shallow roots were the two inside `freezePreparedIrRuntimeValue`'s own walk, which it still descends into.
 
-**Tests**: none leave. No test pins the table; behaviour tests run with validation on.
+**With the self-checks on** (`JS2WASM_VALIDATE_PREPARED=1`, tests and CI) `isDeeplyFrozenPreparedIrValue` answers
+false for every value: no root is taken on trust, `immutableCopy` copies, `preparedIrDataMismatch` walks, and the
+settled verdicts' `isImmutable` walks its whole input. Without that switch, the structural answer failed 15 tests
+that alter compiler data under a frozen wrapper after authentication (`isImmutablePreparedIrValue` exactness and the
+currentness rechecks in `issue-7354-perf-string-authentication`, `issue-7354-perf2-settled-checks`,
+`issue-3518-native-object-get-owner`, and the forged `units` map). Those are #7380 category-b tests, but deleting them
+belongs to the step that deletes the settled verdicts (5b), not to this one. Cost of the exact walks: the validated
+`check:prepared-bytes` run took 149 s wall / 109 s user against 124 s / 94 s on base (one run each, box load 12).
+
+**Tests**: none leave.
 
 **Code-quality acceptance**: `data.ts` shrinks; no new module, no new collection, no new export; no caller edited.
+
+## Result (2026-12-03, base `4a72c98d`)
+
+`src/ir/program/data.ts` +17/−22; no other src file. Acorn probe (`.tmp/acorn-ir.mts`, validation off; the box was
+shared, load 9–16, so wall times are noisy):
+
+| N | base | head | sha1 (both) |
+| ---: | ---: | ---: | --- |
+| 200 | 139.7 s wall, 122 s user, peak 2.39 GB | 174.3 s wall (load 13), 117 s user, peak 2.38 GB | `5f63db74cb0f` |
+| 300 | 371–428 s (#7695 lane, 2026-12-02); this lane's base run was OOM-killed | 251.7 s wall, 225 s user, peak 4.33 GB | `247196953771` |
+
+- `check:prepared-bytes` (804 rows): identical to base, with validation off and with it on.
+- Tests (validation on, batches of ≤4 files): every file importing `data.ts`, the settled verdicts or the census
+  passes, except failures that are identical on base (`issue-3518-native-number-format-resources` 3,
+  `issue-3518-program-codec-replay` 5, `issue-3518-checked-delay-combinator-reservations` 4,
+  `issue-3518-typed-program-source-free` 4). `issue-6915-linear-owned-ascii-append-copy-kernel` stops at a missing
+  evidence environment variable (`JS2WASM_APPEND_EXPECTED_PROVENANCE`); not run on base.
+- No table remains: `deeplyFrozen` is gone, and `nativeCollectionBrand.cache` is written only by the validation-only
+  probe.
 
 ## Acceptance
 

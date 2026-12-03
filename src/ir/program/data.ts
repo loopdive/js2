@@ -121,7 +121,7 @@ export function preparedIrDataMismatch(left: unknown, right: unknown): string | 
       return Object.is(expected, actual) ? undefined : "";
     }
     // Deeply frozen prepared data holds only data, so it equals itself without a walk.
-    if (expected === actual && deeplyFrozen.has(expected)) return undefined;
+    if (expected === actual && isDeeplyFrozenPreparedIrValue(expected)) return undefined;
     const first = firstPair.get(expected);
     if (first === actual) return undefined;
     if (first === undefined) firstPair.set(expected, actual);
@@ -193,21 +193,28 @@ function isRecursiveIrClassShape(value: object): boolean {
   );
 }
 
-/**
- * Every value `immutableCopy` returned and every object `freezePreparedIrRuntimeValue` froze. Each is deeply frozen
- * prepared data and freezing cannot be undone, so membership is permanent: copying such a value again would rebuild an
- * equal tree (it is returned as is), and a walk asking whether it can still change has its answer.
- */
-const deeplyFrozen = new WeakSet<object>();
 const setRecordPrototype = Object.setPrototypeOf;
 
+/**
+ * Whether `value` is deeply frozen prepared data: a frozen array or plain record, or a genuine frozen collection. Its
+ * producer froze it bottom-up (this module's copies and `freezePreparedIrRuntimeValue` freeze every child before its
+ * parent), so the frozen root stands for the whole tree and is passed on by reference, never copied or walked again
+ * (#7704: no table of such roots). With the self-checks on (#7380) no root is taken on trust: every reader copies or
+ * walks, so compiler data altered under a frozen wrapper is still caught.
+ */
 export function isDeeplyFrozenPreparedIrValue(value: object): boolean {
-  return deeplyFrozen.has(value);
+  if (preparedValidationEnabled() || !Object.isFrozen(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return (
+    prototype === null ||
+    prototype === (Array.isArray(value) ? Array.prototype : Object.prototype) ||
+    preparedIrFrozenCollectionMembers(value) !== undefined
+  );
 }
 
 function immutableCopy(value: unknown, ancestors: Set<object>, activeCopies: Map<object, unknown>): unknown {
   if (typeof value === "function") invalidPreparedData("prepared data cannot contain executable functions");
-  if (value === null || typeof value !== "object" || deeplyFrozen.has(value)) return value;
+  if (value === null || typeof value !== "object" || isDeeplyFrozenPreparedIrValue(value)) return value;
   if (ancestors.has(value)) {
     const recursiveShapeCopy = activeCopies.get(value);
     if (recursiveShapeCopy !== undefined && isRecursiveIrClassShape(value)) return recursiveShapeCopy;
@@ -216,7 +223,6 @@ function immutableCopy(value: unknown, ancestors: Set<object>, activeCopies: Map
   ancestors.add(value);
   const copy = copyChildren(value, ancestors, activeCopies);
   ancestors.delete(value);
-  deeplyFrozen.add(copy);
   return copy;
 }
 
@@ -246,9 +252,6 @@ function copyChildren(value: object, ancestors: Set<object>, activeCopies: Map<o
     });
   }
   activeCopies.delete(value);
-  // A fresh null-prototype record has no collection slot, now or ever: record the fact instead of probing for it.
-  const { apply, set, cache } = nativeCollectionBrand;
-  apply(set, cache, [copy, false]);
   return Object.freeze(copy);
 }
 
@@ -297,9 +300,6 @@ function hasNativeCollectionState(value: object): boolean {
 export function freezePreparedIrRuntimeValue<T>(value: T): T {
   const visited = new Set<object>();
   const active = new Set<object>();
-  // Whether every frozen object also has the shape the settled verdicts accept (a genuine frozen collection, or the
-  // array/record prototype); a foreign array prototype is frozen but must not be reported as deeply frozen data.
-  let settledShapes = true;
   const freeze = (item: unknown): void => {
     if (typeof item === "function") invalidPreparedData("runtime data cannot contain executable functions");
     if (item === null || typeof item !== "object") return;
@@ -308,16 +308,14 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
         invalidPreparedData("runtime data must be acyclic outside exact IR class shapes");
       return;
     }
-    if (visited.has(item) || deeplyFrozen.has(item)) return;
+    if (visited.has(item)) return;
     active.add(item);
     if (FrozenMap.branded(item)) {
-      settledShapes &&= preparedIrFrozenCollectionMembers(item) !== undefined;
       for (const [key, entry] of item) {
         freeze(key);
         freeze(entry);
       }
     } else if (FrozenSet.branded(item)) {
-      settledShapes &&= preparedIrFrozenCollectionMembers(item) !== undefined;
       for (const entry of item) freeze(entry);
     } else {
       const prototype = Object.getPrototypeOf(item);
@@ -326,7 +324,6 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
         (!Array.isArray(item) && prototype !== Object.prototype && prototype !== null)
       )
         invalidPreparedData("runtime data contains mutable or executable context state");
-      settledShapes &&= !Array.isArray(item) || prototype === Array.prototype || prototype === null;
       for (const key of Reflect.ownKeys(item)) {
         const descriptor = Object.getOwnPropertyDescriptor(item, key);
         if (!descriptor || !("value" in descriptor))
@@ -339,8 +336,6 @@ export function freezePreparedIrRuntimeValue<T>(value: T): T {
     visited.add(item);
   };
   freeze(value);
-  // Only after the whole walk: a refusal part-way leaves an ancestor of a visited object unfrozen.
-  if (settledShapes) for (const item of visited) deeplyFrozen.add(item);
   return value;
 }
 
