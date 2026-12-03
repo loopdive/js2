@@ -125,6 +125,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
+  // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
+  "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
 });
 
 /**

@@ -1,16 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ts } from "../ts-api.js";
+import { skipOuterExpressions } from "../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irTypeIsBoolean, irBool } from "./boolean-brand.js";
-import { asVal, irDynamic, type IrValueId } from "./nodes.js";
+import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { irRuntimeFuncRef } from "./callable-bindings.js";
-import { IrUnsupportedError } from "./outcomes.js";
+import { demoteToLegacy, IrUnsupportedError } from "./outcomes.js";
 import type { IrPrimitiveExpressionFamily } from "./module-bindings.js";
 import { emitThrowTypeErrorIf } from "./throw-type-error.js";
-import { IN_HAS_PROPERTY } from "../shared/contracts/in-operator-helper.js";
+import { IN_HAS_PROPERTY, IR_DYNAMIC_IN } from "../shared/contracts/in-operator-helper.js";
 
 /** Preserve the source brand at the native property-key boundary. */
-export function boxNativeInKey(
+function boxNativeInKey(
   builder: IrFunctionBuilder,
   value: IrValueId,
   family: IrPrimitiveExpressionFamily | undefined,
@@ -48,7 +50,7 @@ export function boxNativeInKey(
 }
 
 /** §13.10.1: validate the evaluated RHS before observable ToPropertyKey. */
-export function lowerNativeIn(builder: IrFunctionBuilder, key: IrValueId, receiver: IrValueId): IrValueId {
+function lowerNativeIn(builder: IrFunctionBuilder, key: IrValueId, receiver: IrValueId): IrValueId {
   const object = builder.emitTagTest(receiver, JS_TAG_IDS.Object);
   const callable = builder.emitTagTest(receiver, JS_TAG_IDS.Function);
   const valid = builder.emitBinary("i32.or", object, callable, irBool());
@@ -61,5 +63,63 @@ export function lowerNativeIn(builder: IrFunctionBuilder, key: IrValueId, receiv
   // ToPrimitive and descriptor reads) must not (#7304).
   const result = builder.emitCall(irRuntimeFuncRef(IN_HAS_PROPERTY), [receiver, propertyKey], irBool());
   if (result === null) throw new Error("HasProperty returned no value for native in");
+  return result;
+}
+
+/** The dynamic receiver slice with the pre-existing host and standalone runtime calls. */
+export function lowerRuntimeIn(
+  builder: IrFunctionBuilder,
+  expr: ts.BinaryExpression,
+  lane: {
+    readonly nativeKey: boolean;
+    readonly funcName: string;
+    lower(operand: ts.Expression, hint: IrType): IrValueId;
+    coerceKey(value: IrValueId): IrValueId;
+    familyOf(operand: ts.Expression): IrPrimitiveExpressionFamily | undefined;
+  },
+): IrValueId {
+  const rawKey = lane.lower(expr.left, irVal({ kind: "externref" }));
+  const key =
+    builder.typeOf(rawKey).kind === "dynamic"
+      ? rawKey
+      : lane.nativeKey
+        ? boxNativeInKey(builder, rawKey, lane.familyOf(expr.left))
+        : lane.coerceKey(rawKey);
+  const receiver = lane.lower(expr.right, irDynamic());
+  if (builder.typeOf(receiver).kind !== "dynamic")
+    demoteToLegacy(
+      "operand-coercion-unsupported",
+      `ir/from-ast: \`in\` receiver lost its dynamic carrier in ${lane.funcName}`,
+    );
+  if (lane.nativeKey) return lowerNativeIn(builder, key, receiver);
+  const result = builder.emitCall(irRuntimeFuncRef("__extern_has"), [receiver, key], irBool());
+  if (result === null) throw new Error(`ir/from-ast: __extern_has produced no result in ${lane.funcName}`);
+  return result;
+}
+
+/** Evaluate left then right, leaving validation and property-key conversion to the Prepared realm. */
+export function lowerPreparedIn(
+  builder: IrFunctionBuilder,
+  expr: ts.BinaryExpression,
+  lower: (operand: ts.Expression) => IrValueId,
+  box: (value: IrValueId, operand: ts.Expression) => IrValueId,
+  isUnresolvable: (operand: ts.Identifier) => boolean,
+): IrValueId {
+  if (ts.isPrivateIdentifier(expr.left))
+    throw new IrUnsupportedError("operand-coercion-unsupported", "build", "private brand checks need a Prepared plan");
+  const endsInThrow = (operand: ts.Expression): boolean => {
+    let tail = skipOuterExpressions(operand);
+    while (ts.isBinaryExpression(tail) && tail.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      tail = skipOuterExpressions(tail.right);
+    return ts.isIdentifier(tail) && isUnresolvable(tail);
+  };
+  const unread = () => builder.emitConst({ kind: "bool", value: false }, irBool());
+  const key = lower(expr.left);
+  if (endsInThrow(expr.left)) return unread();
+  const receiver = lower(expr.right);
+  if (endsInThrow(expr.right)) return unread();
+  const operands = [box(receiver, expr.right), box(key, expr.left)];
+  const result = builder.emitCall(irRuntimeFuncRef(IR_DYNAMIC_IN), operands, irBool());
+  if (result === null) throw new Error("Prepared has-property helper returned no value");
   return result;
 }
