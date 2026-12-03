@@ -3,26 +3,24 @@
  * (#7709) The realm console's output methods (#6671), called as `console.m(…)`, detached or through the built-in caller
  * (`console.log.call(console, v)`): each argument as node's console prints a primitive, joined by spaces, one line on
  * the program's stdout; they answer `undefined`. What node prints otherwise is the run-time abort, never a ToString:
- * an object or a function (node inspects it, `{ a: 1 }`), and a first string argument with a `%` followed by more
- * arguments (node formats it, `util.format`).
+ * an object or a function (node inspects it, `{ a: 1 }`), and a first string argument holding a `util.format`
+ * directive (`%s`, `%%`, …) followed by more arguments (node formats it).
  */
 import { IR_ASYNC_CONSOLE_LOG_STRING_FN } from "../core/async-callables.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
-import { IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { closureCall } from "./dynamic-function-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import { TO_STRING_ARM, article } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { appendText, forEachArgument, number, read, statement, when, write } from "./slot-instrs.js";
+import { appendText, argumentCount, emptyText, forEachArgument, number, read, statement, when } from "./slot-instrs.js";
 
 const FORMAT = "console output of a format string: node formats it with util.format";
 
 /**
- * Whether an argument is the first of several, so a string with a `%` is a format: a constant for the call's own
+ * Whether an argument is the first of several, so a string with a directive is a format: a constant for the call's own
  * arguments, else the value that holds it.
  */
 type Formats = boolean | IrValueId;
@@ -30,8 +28,7 @@ type Formats = boolean | IrValueId;
 export function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, args, argumentVector } = call;
   const output = b.slot("console line", { kind: "externref" });
-  const [empty, initial, space, newline, line, stored, text] = Array.from({ length: 7 }, b.fresh);
-  // One argument's text, appended to the line.
+  const [space, newline, line, stored, text] = Array.from({ length: 5 }, b.fresh);
   const append = (value: IrValueId, formats: Formats): IrInstr[] => {
     const rendered = b.fresh();
     return [...consoleText(b, instr, value, rendered, formats), ...appendText(b, instr, output, rendered)];
@@ -45,9 +42,7 @@ export function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result:
         ])
       : vectorArguments(b, argumentVector, append, separate);
   return [
-    b.text("", empty),
-    carried(empty, initial),
-    write(output, initial),
+    ...emptyText(b, output),
     ...(argumentVector === undefined && args.length < 2 ? [] : [b.text(" ", space)]),
     ...appended,
     read(output, stored, CARRIER),
@@ -66,18 +61,16 @@ function vectorArguments(
   append: (value: IrValueId, formats: Formats) => IrInstr[],
   separate: () => IrInstr[],
 ): IrInstr[] {
-  const [count, zero, one, many] = Array.from({ length: 4 }, b.fresh);
+  const count = b.fresh();
+  const slot = b.slot("console argument", { kind: "f64" });
   return [
-    closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
-    number(0, zero),
-    number(1, one),
-    { kind: "binary", op: "f64.gt", lhs: count, rhs: one, result: many, resultType: BOOLEAN },
-    ...forEachArgument(b, vector, count, b.slot("console argument", { kind: "f64" }), (argument, index) => {
-      const [first, later, formats] = Array.from({ length: 3 }, b.fresh);
+    argumentCount(vector, count),
+    ...forEachArgument(b, vector, count, slot, (argument, index, { zero, one }) => {
+      const [first, many, formats] = Array.from({ length: 3 }, b.fresh);
       return [
         { kind: "binary", op: "f64.eq", lhs: index, rhs: zero, result: first, resultType: BOOLEAN },
-        { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: later, resultType: BOOLEAN },
-        when(later, separate()),
+        when(first, [], separate()),
+        { kind: "binary", op: "f64.gt", lhs: count, rhs: one, result: many, resultType: BOOLEAN },
         { kind: "binary", op: "i32.and", lhs: first, rhs: many, result: formats, resultType: BOOLEAN },
         ...append(argument, formats),
       ];
@@ -109,7 +102,10 @@ function consoleText(
   );
 }
 
-/** The string `value`, unless it has a `%` and `formats`. */
+/** The directives node's `util.format` replaces; any other `%` prints as it is. */
+const FORMAT_DIRECTIVES = ["%s", "%d", "%i", "%f", "%j", "%o", "%O", "%c", "%%"];
+
+/** The string `value`, unless `formats` and it holds a directive. */
 function unlessFormat(
   b: ObjectStaticBuilders,
   instr: IrInstr,
@@ -117,22 +113,32 @@ function unlessFormat(
   result: IrValueId,
   formats: true | IrValueId,
 ): IrInstr[] {
-  const [text, textRef, percent, percentRef, start, found, hasPercent, format] = Array.from({ length: 8 }, b.fresh);
-  const and: IrInstr[] =
-    formats === true
-      ? []
-      : [{ kind: "binary", op: "i32.and", lhs: hasPercent, rhs: formats, result: format, resultType: BOOLEAN }];
-  return [
-    b.intrinsic(instr, "js.value.as_string", [value], text),
-    carried(text, textRef),
-    b.text("%", percent),
-    carried(percent, percentRef),
+  const start = b.fresh();
+  const tests = FORMAT_DIRECTIVES.map((directive) => {
+    const [needle, needleRef, found, holds] = Array.from({ length: 4 }, b.fresh);
+    const instrs: IrInstr[] = [
+      b.text(directive, needle),
+      carried(needle, needleRef),
+      realmCall("js.object.string-index-of", [value, needleRef, start], found),
+      { kind: "binary", op: "i32.ge_s", lhs: found, rhs: start, result: holds, resultType: BOOLEAN },
+    ];
+    return { instrs, holds };
+  });
+  const instrs: IrInstr[] = [
     { kind: "const", value: { kind: "i32", value: 0 }, result: start, resultType: I32 },
-    realmCall("js.object.string-index-of", [textRef, percentRef, start], found),
-    { kind: "binary", op: "i32.ge_s", lhs: found, rhs: start, result: hasPercent, resultType: BOOLEAN },
-    ...and,
+    ...tests.flatMap((test) => test.instrs),
+  ];
+  const either = (left: IrValueId, right: IrValueId, op: "i32.or" | "i32.and") => {
+    const both = b.fresh();
+    instrs.push({ kind: "binary", op, lhs: left, rhs: right, result: both, resultType: BOOLEAN });
+    return both;
+  };
+  const directive = tests.map((test) => test.holds).reduce((left, right) => either(left, right, "i32.or"));
+  const format = formats === true ? directive : either(directive, formats, "i32.and");
+  return [
+    ...instrs,
     b.branch(
-      formats === true ? hasPercent : format,
+      format,
       (r) => b.abortText(instr, FORMAT, r),
       (r) => [b.intrinsic(instr, "js.value.as_string", [value], r)],
       result,

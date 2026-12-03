@@ -279,7 +279,7 @@ export const MATH_ID = intrinsicId("Math");
 export const MATH_POW_ID = realmMethodId("Math", "pow");
 /** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
 export const CONSOLE_ID = intrinsicId("console");
-export const CONSOLE_METHOD_IDS = CONSOLE_METHODS.map((name) => realmMethodId("console", name));
+const CONSOLE_METHOD_IDS = CONSOLE_METHODS.map((name) => realmMethodId("console", name));
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
     callable(

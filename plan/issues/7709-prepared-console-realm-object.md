@@ -100,8 +100,9 @@ grant here.
   as node prints a primitive: ToString of a string, boolean, `null`,
   `undefined` or number, except `-0`. What node prints otherwise is the
   run-time abort, never a ToString: an object or a function (node inspects
-  it) and a first string argument with a `%` followed by more arguments (node
-  applies `util.format`). Full formatting stays B2.
+  it) and a first string argument holding a `util.format` directive (`%s %d
+  %i %f %j %o %O %c %%`) followed by more arguments (node formats it); any
+  other `%` prints as it is. Full formatting stays B2.
 - **Calls through a value** (`var f = console.log`, `console.log.call(…)`)
   are served through the built-in caller.
 
@@ -142,10 +143,16 @@ Implemented as planned, with the plan changes above. Further deviations:
   `irStringCompareDemand`).
 - The catalog's Math and console rows share `plainObjectRows`; the console ids
   are appended to the positional `NATIVE_VALUE_INTRINSICS`.
-- `program/slot-instrs.ts` also replaces the local f64-constant and slot
-  helpers of `dynamic-array-join.ts`, `dynamic-builtin-call.ts`,
-  `dynamic-function-methods.ts`, `dynamic-array-constructors.ts` and
-  `dynamic-date.ts`.
+- `program/slot-instrs.ts` holds the loop instructions the legalized
+  built-ins share: f64 constants and slot access, `closureCall`,
+  `argumentCount` and `argumentOf` (moved down from
+  `dynamic-function-methods.ts`, so the module adds no import cycle),
+  `countedLoop` with `forEachArgument` over it, `emptyText` and `appendText`.
+  `Array.prototype.join`, `String.fromCharCode`, `Date.UTC`, the Array
+  constructors, `Function.prototype` methods and the console use them. The
+  "separator before every element but the first" step is not shared: join
+  tests `index > 0`, the console tests `index == 0` because it also needs that
+  answer for the format check.
 
 Known gaps: node's console has more members (`createTask`), enumerable
 methods and a non-root prototype; `call` passes at most three arguments (the
