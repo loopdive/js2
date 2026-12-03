@@ -292,7 +292,7 @@ export function buildExtraArgumentBody(state: ClosureArgumentState, undefinedVal
 }
 
 /** (#7717) The entry-time extras whole (an argument vector, or null) before the length helper consumes the packet. */
-export function buildArgumentsExtrasBody(state: Pick<ClosureArgumentState, "extrasArgv">): Instr[] {
+export function buildExtrasVectorBody(state: Pick<ClosureArgumentState, "extrasArgv">): Instr[] {
   return [{ op: "global.get", index: state.extrasArgv }, { op: "extern.convert_any" }];
 }
 

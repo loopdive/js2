@@ -60,12 +60,31 @@ describe("#7717 — run-time arguments keys", () => {
   it.each([
     ["a string key", "function f(a) { var k = '0'; return arguments[k]; } var g = f; g(1);"],
     ["a string argument as the key", "function f(a, k) { return arguments[k]; } var g = f; g(1, '0');"],
+    ["a boolean argument as the key", "function f(a, k) { return arguments[k]; } var g = f; g(1, true);"],
     [
       "an absent position Object.prototype has",
       "function f(a) { var i = 5; return arguments[i]; } var g = f; Object.prototype[5] = 1;" +
         " try { g(1); } finally { delete Object.prototype[5]; }",
     ],
   ])("%s ends at the run-time abort", (_label, source) => abortsAtRunTime(source, runnerOptions()), SLOW);
+
+  it(
+    'a boolean key on the i32 carrier (it names the property "true", not a position) demotes',
+    async () => {
+      const demoted = (name: string) => `${name}: a computed arguments key must be a number or a dynamic value`;
+      expect(
+        await abortBodies(
+          "function t(a, b) { return arguments[true]; }" +
+            " function v(a, b) { var k = true; return arguments[k]; }" +
+            " function c(a, b) { return arguments[a > b]; }" +
+            " var e = function (a, b) { var k = false; return arguments[!k]; };" +
+            " var keep = [t, v, c, e];",
+          runnerOptions(),
+        ),
+      ).toEqual([...["t", "v", "c"].map(demoted), demoted("<module-init>__closure_3")]);
+    },
+    SLOW,
+  );
 
   it(
     "uses the entry frame does not serve keep their abort reason",

@@ -67,7 +67,7 @@ import {
 import {
   buildArgumentsCountBody,
   buildExtraArgumentBody,
-  buildArgumentsExtrasBody,
+  buildExtrasVectorBody,
   buildPublishArgcBody,
   buildPublishExtraArgumentsBody,
 } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
@@ -106,7 +106,7 @@ export interface NativeInvocationReservations {
   readonly argumentsLength?: FunctionReservation;
   readonly publishArgc?: FunctionReservation;
   readonly argumentExtra?: FunctionReservation;
-  readonly argumentsExtras?: FunctionReservation;
+  readonly extrasVector?: FunctionReservation;
   readonly publishExtras: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly isUndefined: FunctionReservation;
   readonly methods: readonly { readonly arity: number; readonly function: FunctionReservation }[];
@@ -251,7 +251,7 @@ export function reserveNativeInvocationResources(
     ...(requirements.argumentsLength ? [key("arguments-length")] : []),
     ...(requirements.publishArgc ? [key("publish-argc")] : []),
     ...(requirements.argumentExtra ? [key("argument-extra")] : []),
-    ...(requirements.argumentsExtras ? [key("arguments-extras")] : []),
+    ...(requirements.extrasVector ? [key("extras-vector")] : []),
     ...requirements.publishExtrasArities.map((arity) => key(`publish-extras:${arity}`)),
     ...requirements.methodArities.map((arity) => key(`method:${arity}`)),
     ...(requirements.applyVector ? [key("apply-vector")] : []),
@@ -300,8 +300,8 @@ export function reserveNativeInvocationResources(
         results: [{ kind: "externref" }],
       })
     : undefined;
-  const argumentsExtras = requirements.argumentsExtras
-    ? tx.reserveFunction(key("arguments-extras"), "__closure_arguments_extras", {
+  const extrasVector = requirements.extrasVector
+    ? tx.reserveFunction(key("extras-vector"), "__closure_extras_vector", {
         params: [],
         results: [{ kind: "externref" }],
       })
@@ -370,7 +370,7 @@ export function reserveNativeInvocationResources(
     ...(argumentsLength ? { argumentsLength } : {}),
     ...(publishArgc ? { publishArgc } : {}),
     ...(argumentExtra ? { argumentExtra } : {}),
-    ...(argumentsExtras ? { argumentsExtras } : {}),
+    ...(extrasVector ? { extrasVector } : {}),
     publishExtras,
     isUndefined,
     methods,
@@ -396,7 +396,7 @@ export function reserveNativeInvocationResources(
       ...(argumentsLength ? [argumentsLength] : []),
       ...(publishArgc ? [publishArgc] : []),
       ...(argumentExtra ? [argumentExtra] : []),
-      ...(argumentsExtras ? [argumentsExtras] : []),
+      ...(extrasVector ? [extrasVector] : []),
       ...publishExtras.map((row) => row.function),
       isUndefined,
       ...methods.map((row) => row.function),
@@ -631,8 +631,7 @@ export function fillNativeInvocationResources(
       locals: [],
       body: buildExtraArgumentBody(state, pack.undefinedValue.handle),
     });
-  if (pack.argumentsExtras)
-    tx.fillFunction(pack.argumentsExtras, { locals: [], body: buildArgumentsExtrasBody(state) });
+  if (pack.extrasVector) tx.fillFunction(pack.extrasVector, { locals: [], body: buildExtrasVectorBody(state) });
   for (const row of pack.publishExtras)
     tx.fillFunction(row.function, { locals: [], body: buildPublishExtraArgumentsBody(state, row.arity) });
   if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });

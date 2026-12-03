@@ -20,7 +20,7 @@ import type { IrFunctionBuilder } from "./builder.js";
 import {
   IR_CLOSURE_ARGUMENT,
   IR_CLOSURE_ARGUMENT_EXTRA,
-  IR_CLOSURE_ARGUMENTS_EXTRAS,
+  IR_CLOSURE_EXTRAS_VECTOR,
 } from "./core/closure-invocation-callables.js";
 import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
 import { OBJECT_PROTOTYPE_ID, realmIntrinsicSelector } from "./program/builtin-prototype-keys.js";
@@ -33,14 +33,18 @@ interface MutablePosition {
   readonly value: number;
   readonly state: number;
 }
+/** (#7717) What a run-time key reads beyond the formals: the entry's extras as an argument vector. */
+interface ComputedReads {
+  readonly extrasVector: IrValueId;
+}
 export interface ArgumentsFrame {
   count?: IrValueId;
   readonly indexed?: {
     owner: ts.SignatureDeclaration;
     incoming: readonly IrValueId[];
     extras: ReadonlyMap<number, IrValueId>;
-    /** (#7717) The entry's extras as an argument vector, taken when some read's key is computed. */
-    extrasVector?: IrValueId;
+    /** Present exactly when some read's key is computed; every formal is then the dynamic carrier. */
+    computed?: ComputedReads;
     strict: boolean;
     slots: ReadonlyMap<number, MutablePosition>;
   };
@@ -52,6 +56,8 @@ interface ArgumentSourceLowering {
   parameter(id: ts.Identifier, value?: IrValueId): IrValueId;
   key(expr: ts.Expression): IrValueId;
 }
+
+const ENTRY_REQUIRED = "indexed argument requires a dynamic parameter and its entry count";
 
 /**
  * Everything an indexed read takes at entry, before a nested call can replace it. (#7717) A function expression's
@@ -77,18 +83,20 @@ export function functionArgumentsFrame(
     }
     const extraValues = new Map<number, IrValueId>();
     for (const index of extras) {
-      const offset = positionState(builder, (index - incoming.length) | 0);
+      const offset = i32Const(builder, (index - incoming.length) | 0);
       extraValues.set(index, builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_EXTRA), [offset], irDynamic())!);
     }
-    const extrasVector = computedReads
-      ? builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENTS_EXTRAS), [], irVal({ kind: "externref" }))!
-      : undefined;
+    if (computedReads && incoming.some((value) => builder.typeOf(value).kind !== "dynamic"))
+      demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
+    const computed = computedReads && {
+      extrasVector: builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!,
+    };
     return {
       indexed: {
         owner: fn,
         incoming,
         extras: extraValues,
-        ...(extrasVector === undefined ? {} : { extrasVector }),
+        ...(computed ? { computed } : {}),
         strict: options.functionCodeStrict,
         slots,
       },
@@ -130,19 +138,17 @@ const initial = 0;
 const stored = 1;
 const deleted = 2;
 
-function positionState(builder: IrFunctionBuilder, state: number): IrValueId {
-  return builder.emitConst({ kind: "i32", value: state }, irVal({ kind: "i32" }));
+function i32Const(builder: IrFunctionBuilder, value: number): IrValueId {
+  return builder.emitConst({ kind: "i32", value }, irVal({ kind: "i32" }));
 }
 
-const unsupported = (builder: IrFunctionBuilder): IrValueId =>
-  builder.emitBox(builder.emitIntrinsic("js.value.unsupported", []), irDynamic());
+function unsupported(builder: IrFunctionBuilder): IrValueId {
+  return builder.emitBox(builder.emitIntrinsic("js.value.unsupported", []), irDynamic());
+}
 
 /** A missing position reads through to Object.prototype, which only the run-time abort answers when it has `key`. */
 function checkedMissingArgument(builder: IrFunctionBuilder, key: () => IrValueId, absent: () => IrValueId): IrValueId {
-  const selector = builder.emitConst(
-    { kind: "i32", value: realmIntrinsicSelector(OBJECT_PROTOTYPE_ID) },
-    irVal({ kind: "i32" }),
-  );
+  const selector = i32Const(builder, realmIntrinsicSelector(OBJECT_PROTOTYPE_ID));
   const proto = builder.emitCall(irIntrinsicFuncRef("js.object.intrinsic"), [selector], irVal({ kind: "externref" }))!;
   const inherited = builder.emitCall(
     irIntrinsicFuncRef("js.object.has"),
@@ -152,31 +158,19 @@ function checkedMissingArgument(builder: IrFunctionBuilder, key: () => IrValueId
   return builder.emitIfElseValue(inherited, () => unsupported(builder), absent, irDynamic());
 }
 
-/** The entry count, with the entry values a read takes from; each must be the dynamic carrier. */
-function entryCount(frame: ArgumentsFrame, entries: readonly (IrValueId | undefined)[], builder: IrFunctionBuilder) {
-  if (
-    frame.count === undefined ||
-    entries.some((entry) => entry === undefined || builder.typeOf(entry).kind !== "dynamic")
-  )
-    demoteToLegacy("body-shape-rejected", "indexed argument requires a dynamic parameter and its entry count");
+/** The count the frame took at entry; a frame without one (a constructor's) serves no indexed read. */
+function entryCount(frame: ArgumentsFrame): IrValueId {
+  if (frame.count === undefined) demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
   return frame.count;
 }
 
-/** The parameter a supplied sloppy position shares its value with; none for strict code or an extra position. */
-function mappedParameter(args: IndexedArguments, index: number, site: ts.Node, checker: ts.TypeChecker | undefined) {
-  if (args.strict || index >= args.incoming.length) return undefined;
-  const name = args.owner.parameters[index]!.name as ts.Identifier;
-  const symbol = checker?.getSymbolAtLocation(name);
-  if (!symbol || checker?.resolveName(name.text, site, ts.SymbolFlags.Value, false) !== symbol)
-    demoteToLegacy("body-shape-rejected", "mapped arguments index needs the original parameter binding");
-  return name;
-}
-
-/** The key of a read whose receiver belongs to this invocation's indexed plan: a literal position, or `"computed"`. */
+/** The key of a read whose receiver belongs to this invocation's indexed plan: a literal position, or computed. */
 export function plannedArgumentRead(expr: ts.ElementAccessExpression, frame: ArgumentsFrame | undefined) {
-  const owner = frame?.indexed?.owner;
-  if (!owner || !ts.isIdentifier(expr.expression) || argumentsObjectOwner(expr.expression) !== owner) return undefined;
-  return argumentElementKey(expr, owner);
+  const args = frame?.indexed;
+  if (!args || !ts.isIdentifier(expr.expression) || argumentsObjectOwner(expr.expression) !== args.owner)
+    return undefined;
+  const key = argumentElementKey(expr, args.owner);
+  return key === "computed" ? args.computed : key;
 }
 
 interface ArgumentReadScope {
@@ -184,6 +178,31 @@ interface ArgumentReadScope {
   readonly builder: IrFunctionBuilder;
   readonly checker?: ts.TypeChecker;
   readonly funcName: string;
+}
+/** One planned read: its site, the frame it reads, and how the caller lowers what it names. */
+interface ArgumentRead {
+  readonly expr: ts.ElementAccessExpression;
+  readonly args: IndexedArguments;
+  readonly scope: ArgumentReadScope;
+  readonly source: ArgumentSourceLowering;
+}
+
+/**
+ * A supplied position: the parameter a sloppy formal shares its value with (written with `rhs`), else `unmapped`
+ * (strict code, an extra position).
+ */
+function suppliedPosition(
+  { expr, args, scope: { checker }, source }: ArgumentRead,
+  index: number,
+  unmapped: () => IrValueId,
+  rhs?: IrValueId,
+): IrValueId {
+  if (args.strict || index >= args.incoming.length) return unmapped();
+  const name = args.owner.parameters[index]!.name as ts.Identifier;
+  const symbol = checker?.getSymbolAtLocation(name);
+  if (!symbol || checker?.resolveName(name.text, expr, ts.SymbolFlags.Value, false) !== symbol)
+    demoteToLegacy("body-shape-rejected", "mapped arguments index needs the original parameter binding");
+  return source.parameter(name, rhs);
 }
 
 /** Strict arguments preserve the incoming value. Sloppy simple parameters share their current binding. */
@@ -193,32 +212,33 @@ export function indexedArgumentAccess(
   source: ArgumentSourceLowering,
   operation?: "delete" | (() => IrValueId),
 ): IrValueId | undefined {
-  const { argumentsFrame: frame, builder, checker, funcName } = scope;
+  const { argumentsFrame: frame, builder, funcName } = scope;
   if (operation === undefined) {
     const length = argumentsLengthRead(expr, frame?.count, funcName);
     if (length !== undefined) return length;
   }
   const args = frame?.indexed;
-  if (!args) return undefined;
   const index = plannedArgumentRead(expr, frame);
-  if (index === undefined) return undefined;
-  if (index === "computed")
-    return computedArgumentRead(expr, args, entryCount(frame, args.incoming, builder), scope, source);
+  if (!args || index === undefined) return undefined;
+  const site: ArgumentRead = { expr, args, scope, source };
+  if (typeof index !== "number") return computedArgumentRead(site, index.extrasVector, entryCount(frame));
   const slot = args.slots.get(index);
   if (operation !== undefined && !slot)
     demoteToLegacy("body-shape-rejected", "indexed mutation without a writable arguments position");
   if (operation === "delete") {
-    builder.emitSlotWrite(slot!.state, positionState(builder, deleted));
+    builder.emitSlotWrite(slot!.state, i32Const(builder, deleted));
     return builder.emitConst({ kind: "i32", value: 1 }, irBool());
   }
 
   const entry = args.incoming[index] ?? args.extras.get(index);
-  const count = entryCount(frame, [entry], builder);
+  const count = entryCount(frame);
+  if (entry === undefined || builder.typeOf(entry).kind !== "dynamic")
+    demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
   const rhs = operation?.();
   const detached = (read: () => IrValueId) => {
     if (rhs === undefined) return read();
     builder.emitSlotWrite(slot!.value, rhs);
-    builder.emitSlotWrite(slot!.state, positionState(builder, stored));
+    builder.emitSlotWrite(slot!.state, i32Const(builder, stored));
     return rhs;
   };
   const missing = () =>
@@ -230,24 +250,17 @@ export function indexedArgumentAccess(
   const fromEntry = () => {
     const offset = builder.emitConst({ kind: "f64", value: index }, irVal({ kind: "f64" }));
     const supplied = builder.emitBinary("f64.gt", count, offset, irBool());
-    return builder.emitIfElseValue(
-      supplied,
-      () => {
-        const name = mappedParameter(args, index, expr, checker);
-        return name ? source.parameter(name, rhs) : detached(() => entry!);
-      },
-      missing,
-      irDynamic(),
-    );
+    const read = () => suppliedPosition(site, index, () => detached(() => entry), rhs);
+    return builder.emitIfElseValue(supplied, read, missing, irDynamic());
   };
   if (!slot) return fromEntry();
   const state = builder.emitSlotRead(slot.state);
   return builder.emitIfElseValue(
-    builder.emitBinary("i32.eq", state, positionState(builder, initial), irBool()),
+    builder.emitBinary("i32.eq", state, i32Const(builder, initial), irBool()),
     fromEntry,
     () =>
       builder.emitIfElseValue(
-        builder.emitBinary("i32.eq", state, positionState(builder, deleted), irBool()),
+        builder.emitBinary("i32.eq", state, i32Const(builder, deleted), irBool()),
         missing,
         () => detached(() => builder.emitSlotReadAs(slot.value, irDynamic())),
         irDynamic(),
@@ -256,23 +269,15 @@ export function indexedArgumentAccess(
   );
 }
 
-const F64 = irVal({ kind: "f64" });
-const I32 = irVal({ kind: "i32" });
-
 /**
- * (#7717) A read whose key is evaluated at run time, in a function with no indexed writes. A key that is not a Number
- * (a string may name `length` or a non-index property) is the run-time abort.
+ * (#7717) A read whose key is evaluated at run time, in a function with no indexed writes. A dynamic key that is not
+ * a Number (a string may name `length` or a non-index property) is the run-time abort. An `i32` key demotes: it may
+ * be a boolean (`arguments[a > b]` names the property "true"), and no brand proves an `i32` a Number.
  */
-function computedArgumentRead(
-  expr: ts.ElementAccessExpression,
-  args: IndexedArguments,
-  count: IrValueId,
-  scope: ArgumentReadScope,
-  source: ArgumentSourceLowering,
-): IrValueId {
-  const { builder } = scope;
-  const key = source.key(expr.argumentExpression);
-  const read = (number: IrValueId) => numberKeyRead(expr, number, args, count, scope, source);
+function computedArgumentRead(site: ArgumentRead, extrasVector: IrValueId, count: IrValueId): IrValueId {
+  const { builder } = site.scope;
+  const key = site.source.key(site.expr.argumentExpression);
+  const read = (number: IrValueId) => numberKeyRead(site, number, extrasVector, count);
   const type = builder.typeOf(key);
   if (type.kind === "dynamic")
     return builder.emitIfElseValue(
@@ -281,45 +286,32 @@ function computedArgumentRead(
       () => unsupported(builder),
       irDynamic(),
     );
-  if (type.kind !== "val" || (type.val.kind !== "f64" && type.val.kind !== "i32"))
+  if (type.kind !== "val" || type.val.kind !== "f64")
     demoteToLegacy("body-shape-rejected", "a computed arguments key must be a number or a dynamic value");
-  return read(type.val.kind === "i32" ? builder.emitUnary("f64.convert_i32_s", key, F64) : key);
+  return read(key);
 }
 
 /** A Number key's position: a supplied formal, a supplied extra (from the entry's argument vector), or a missing one. */
-function numberKeyRead(
-  expr: ts.ElementAccessExpression,
-  number: IrValueId,
-  args: IndexedArguments,
-  count: IrValueId,
-  { builder, checker }: ArgumentReadScope,
-  source: ArgumentSourceLowering,
-): IrValueId {
+function numberKeyRead(site: ArgumentRead, number: IrValueId, extrasVector: IrValueId, count: IrValueId): IrValueId {
+  const { builder } = site.scope;
   const index = emitVecIndex(number, false, { builder });
-  const position = builder.emitUnary("f64.convert_i32_s", index, F64);
+  const position = builder.emitUnary("f64.convert_i32_s", index, irVal({ kind: "f64" }));
   const supplied = builder.emitBinary(
     "i32.and",
-    builder.emitBinary("i32.ge_s", index, builder.emitConst({ kind: "i32", value: 0 }, I32), irBool()),
+    builder.emitBinary("i32.ge_s", index, i32Const(builder, 0), irBool()),
     builder.emitBinary("f64.lt", position, count, irBool()),
     irBool(),
   );
-  const formals = args.incoming.length;
+  const formals = site.args.incoming.length;
   const suppliedAt = (formal: number): IrValueId => {
     if (formal === formals) {
-      const offset = builder.emitBinary(
-        "f64.sub",
-        position,
-        builder.emitConst({ kind: "f64", value: formals }, F64),
-        F64,
-      );
-      return builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT), [args.extrasVector!, offset], irDynamic())!;
+      const base = builder.emitConst({ kind: "f64", value: formals }, irVal({ kind: "f64" }));
+      const offset = builder.emitBinary("f64.sub", position, base, irVal({ kind: "f64" }));
+      return builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT), [extrasVector, offset], irDynamic())!;
     }
     return builder.emitIfElseValue(
-      builder.emitBinary("i32.eq", index, builder.emitConst({ kind: "i32", value: formal }, I32), irBool()),
-      () => {
-        const name = mappedParameter(args, formal, expr, checker);
-        return name ? source.parameter(name) : args.incoming[formal]!;
-      },
+      builder.emitBinary("i32.eq", index, i32Const(builder, formal), irBool()),
+      () => suppliedPosition(site, formal, () => site.args.incoming[formal]!),
       () => suppliedAt(formal + 1),
       irDynamic(),
     );

@@ -401,7 +401,10 @@ export function argumentsUsePlan(fn: ts.SignatureDeclaration): ArgumentsUsePlan 
   };
   forEachChild(fn, visit);
   // (#7717) Positions are tracked for literal keys only, and only a declaration maps a written position to its
-  // parameter. A nested declaration takes no entry count, so a computed key there stays a refusal.
+  // parameter. A nested declaration is lifted as a closure that builds no arguments frame, so no indexed read in it
+  // is served. Its literal reads stay "indexed" as before #7717 (a caller's over-arity call is planned, the read
+  // aborts its body); a computed read keeps the "other" it had before, the caller-side refusal and abort reason.
+  // Either symmetric rule would change existing Prepared output for a shape this issue does not serve.
   const mutates = writes.size + deletes.size > 0;
   const nested = ts.isFunctionDeclaration(fn) && ts.findAncestor(fn.parent, isFunctionScopeBoundary) !== undefined;
   if ((computedReads && (mutates || nested)) || (ts.isFunctionExpression(fn) && mutates)) use = "other";
