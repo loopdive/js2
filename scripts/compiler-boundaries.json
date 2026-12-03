@@ -16001,7 +16001,7 @@
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "nextBoundary": "The wide radix formatter body moved to runtime/wasmgc/values/bigint-to-string-bodies.ts (#7731). What remains is AST-driven compile-time BigInt folding, the context-bound carrier helpers (__bigint_from_u64, negate, compare, equality) and their function registration; separate the folding from the backend and move the registration with an issued native BigInt dependency."
     },
     {
       "path": "src/codegen/builtin-constructor-prepared.ts",

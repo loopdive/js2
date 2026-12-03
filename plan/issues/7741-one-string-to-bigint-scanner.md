@@ -44,3 +44,12 @@ Two runtime builders scan the same grammar (§7.1.14 StringIntegerLiteral): whit
 1. One grammar implementation under `src/runtime/wasmgc/values/`.
 2. test262 `BigInt` and StringToBigInt rows are unchanged on the standalone and IR lanes.
 3. The `tests/issue-6642*` and `tests/issue-6656*` suites pass, along with #7732's Prepared BigInt tests.
+
+## Also in scope: string idioms #7731 could not fold byte-identically
+
+#7731 added `nativeStringBoundsInstrs` (`string-layouts.ts`) and `skipLeadingWhitespace` (`string-whitespace.ts`). It
+folded every site whose instruction sequence is identical; these differ in order, so folding them moves bytes:
+
+- `parseFloat`'s prelude in `src/runtime/wasmgc/values/parse-number-bodies.ts` (`buildParseFloatDefinition`) loads
+  `data`, then `len`, then `off`, and adds them in the order `len + off`. The shared loader reads `off` before `len`
+  and adds `off + len`. Folding changes the order of two `struct.get`s and two `local.get`s.

@@ -104,9 +104,14 @@ export function buildStringToBigIntLocals(layout: NativeStringLayout): LocalDef[
  * Scan the `$AnyString` in `anyLocal` (an `anyref`-typed local already holding
  * `any.convert_extern` of the operand) as a StringIntegerLiteral.
  *
- * Leaves ONE `i64` on the stack. On a grammar violation it splices `onInvalid`
- * (the caller's SyntaxError throw) instead — the caller owns the error
- * machinery so this leaf module keeps no dependency on the import registry.
+ * Leaves ONE `i64` on the stack: the value wrapped to 64 bits. On a grammar
+ * violation it splices `onInvalid` (the caller's SyntaxError throw) instead —
+ * the caller owns the error machinery so this leaf module keeps no dependency
+ * on the import registry.
+ *
+ * The flattened `$NativeString` stays in local `base`, the first slot, so an
+ * exact scan (`buildExactBigIntFromStringBody`) can follow without flattening
+ * again.
  *
  * @param base index of the first of `buildStringToBigIntLocals`' slots.
  */
@@ -160,7 +165,7 @@ export function buildStringToBigIntBody(
     { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
     { op: "call", funcIdx: flattenHandle },
     set(O_FLAT),
-    ...nativeStringBoundsInstrs(layout, L(O_FLAT), L(O_DATA), L(O_I), L(O_END)),
+    ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, L(O_FLAT), L(O_DATA), L(O_I), L(O_END)),
 
     ...trimStringBounds(dataTypeIdx, L(O_DATA), L(O_I), L(O_END), L(O_C)),
 

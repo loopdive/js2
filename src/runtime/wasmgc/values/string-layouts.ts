@@ -104,13 +104,13 @@ export function createNativeStringType(layout: NativeStringLayout): TypeDef {
   );
 }
 /** `$NativeString` field indices, in `createNativeStringShape`'s order. */
-export const NATIVE_STR_FIELD_LEN = 0;
-export const NATIVE_STR_FIELD_OFF = 1;
-export const NATIVE_STR_FIELD_DATA = 2;
+const NATIVE_STR_FIELD_LEN = 0;
+const NATIVE_STR_FIELD_OFF = 1;
+const NATIVE_STR_FIELD_DATA = 2;
 
 /** `data = flat.data; start = flat.off; end = flat.off + flat.len`: the code units of the flat string in `flat`. */
 export function nativeStringBoundsInstrs(
-  layout: NativeStringLayout,
+  nativeStrTypeIdx: number,
   flat: number,
   data: number,
   start: number,
@@ -118,7 +118,7 @@ export function nativeStringBoundsInstrs(
 ): Instr[] {
   const field = (fieldIdx: number): Instr[] => [
     { op: "local.get", index: flat },
-    { op: "struct.get", typeIdx: layout.nativeStrTypeIdx, fieldIdx },
+    { op: "struct.get", typeIdx: nativeStrTypeIdx, fieldIdx },
   ];
   return [
     ...field(NATIVE_STR_FIELD_DATA),
