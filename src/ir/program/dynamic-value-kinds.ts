@@ -267,6 +267,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
         REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family)) ||
+        holdsFamily(program, "regexp") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins),

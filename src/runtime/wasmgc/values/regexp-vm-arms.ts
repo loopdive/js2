@@ -126,25 +126,23 @@ function snapshotCaps(operands: Operands, intoLocal: number): Instr[] {
     { op: "i32.gt_s" },
     {
       op: "if",
-      blockType: { kind: "empty" },
+      blockType: { kind: "val", type: { kind: "ref", typeIdx: i32Arr } },
       then: [
         // SNAP = array.new_default(NSLOTS)
         { op: "local.get", index: NSLOTS },
         { op: "array.new_default", typeIdx: i32Arr },
-        { op: "local.set", index: intoLocal },
+        { op: "local.tee", index: intoLocal },
         // array.copy(dst=SNAP, dstIdx=0, src=CAPS, srcIdx=0, len=NSLOTS)
-        { op: "local.get", index: intoLocal },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: CAPS },
         { op: "i32.const", value: 0 },
         { op: "local.get", index: NSLOTS },
         { op: "array.copy", dstTypeIdx: i32Arr, srcTypeIdx: i32Arr },
+        { op: "local.get", index: intoLocal },
       ],
-      else: [
-        { op: "global.get", index: capsDummyGlobalIdx },
-        { op: "local.set", index: intoLocal },
-      ],
+      else: [{ op: "global.get", index: capsDummyGlobalIdx }],
     },
+    { op: "local.set", index: intoLocal },
   ];
 }
 

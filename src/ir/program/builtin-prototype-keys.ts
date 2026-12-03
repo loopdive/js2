@@ -138,7 +138,7 @@ const REALM_OBJECT_METHODS = new Map(
 );
 /** The realm plain object whose method `name` is, if one's is: its value is that object's, held only with it. */
 export const realmObjectOfMethod = (name: string): RealmObject | undefined => REALM_OBJECT_METHODS.get(name);
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"];
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "regexp";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -167,6 +167,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
 export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
+export { REGEXP_EXEC_ID, REGEXP_TEST_ID, REGEXP_TEST_METHOD } from "../../runtime/contracts/native-realm-catalog.js";
 /** (#7557, #7560) Function.prototype's methods the realm holds by name (`call`, `apply`, `bind`), and one's catalog id. */
 export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.prototype"];
 export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];

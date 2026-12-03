@@ -21,7 +21,7 @@ import {
   requiredPreparedFrontendFailure,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { abortsAtRunTime, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, ENGINE_REFUSED_REGEXP, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 // The elision is measured by where the path refuses: these programs keep or drop a binding whose function body
 // refuses. (#7354 U) Under abort bodies that body would compile to the run-time abort instead, so they are compiled
@@ -136,7 +136,9 @@ const KEPT = [
     "var x = +(() => 1); var r = 1;",
     "closure must have a return type annotation",
   ],
-  ["its `+` converts a RegExp", "var x = +/a/; var r = 1;", "RegExp literal has no provider"],
+  // (#7689) `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype rows (its ToPrimitive
+  // has no provider yet); a literal the in-module engine does not compile still reaches the named refusal.
+  ["its `+` converts a RegExp", `var x = +${ENGINE_REFUSED_REGEXP}; var r = 1;`, "RegExp literal has no provider"],
   // A script `var valueOf = …` would make it a call.
   ["its `+` converts the global object", "var x = +globalThis; var r = 1;", 'identifier "globalThis"'],
   ["literal eval source names it", `${DEAD} eval("o");`, CLOSURE],
@@ -146,7 +148,6 @@ const KEPT = [
     "var m = { f: function () { return new.target; } }; var p = { m: 1 }; if (p.m !== 1) throw 1;",
     CLOSURE,
   ],
-  ["the test262 shim's `print` is called", `${SHIM}print("x");`, 'identifier "console" is not in scope'],
 ] as const;
 
 // Kept bindings whose initializer lowers now (`-` of an object or a function value, #7663): the program runs as node's.
@@ -236,6 +237,11 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
   // Each row keeps the dead-looking binding, so it still reaches the refusal its initializer causes.
   it.each(KEPT)("keeps a binding when %s", async (_name, source, message) => {
     expect(await refusal(source)).toContain(message);
+  });
+
+  // (#7709) The shim's `print` calls the realm's `console.log`: had the binding been dropped, the call would refuse.
+  it("keeps the test262 shim's `print` when it is called", async () => {
+    expect(await run(`${SHIM}print("x");`)).toBe("returned");
   });
 
   it("keeps a binding whose `-` runs a throwing valueOf", async () => {
@@ -410,6 +416,7 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
     ...RUNS.map(([, template]) => template.replace("@", "1")),
     ...KEPT.map(([, source]) => source),
     ...KEPT_RUNS.map(([, template]) => template.replace("@", "1")),
+    `${SHIM}print("x");`,
     KEPT_THROW,
     ...REFLECTS.map(([, source]) => source),
     REFLECT_ABORT,

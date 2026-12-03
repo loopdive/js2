@@ -55,6 +55,8 @@ import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js"
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { regexpTest } from "./dynamic-regexp-test.js";
+import { REGEXP_TEST_ID, REGEXP_TEST_METHOD } from "./builtin-prototype-keys.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -160,6 +162,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           }),
         ]
       : []),
+    ...(holdsFamily(program, "regexp") ? [identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD })] : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;
       return native === undefined

@@ -230,6 +230,8 @@
         "src/ir/program/native-value-resources.ts",
         "src/ir/program/native-string-value-demands.ts",
         "src/ir/program/runtime-support.ts",
+        "src/ir/program/regexp-literal-support.ts",
+        "src/ir/program/dynamic-regexp-test.ts",
         "src/ir/program/formatter-support.ts",
         "src/ir/program/native-number-format-requirements.ts",
         "src/ir/program/async-frame-setup.ts",
@@ -298,6 +300,8 @@
         "src/regexp-compiler/unicode.ts",
         "src/regexp-compiler/unicode-string-properties.ts",
         "src/regexp-compiler/unicode-string-data.generated.ts",
+        "src/regexp-compiler/source.ts",
+        "src/regexp-compiler/literal-table.ts",
         "src/regexp-compiler/static-pair.ts"
       ],
       "minModules": 8
@@ -330,6 +334,9 @@
         "src/backend/wasmgc/resources/native-string-output.ts",
         "src/backend/wasmgc/resources/native-object-layouts.ts",
         "src/backend/wasmgc/resources/native-string-equality.ts",
+        "src/backend/wasmgc/resources/native-regexp-vm.ts",
+        "src/backend/wasmgc/resources/native-regexp-literals.ts",
+        "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-symbol-carrier.ts",
         "src/backend/wasmgc/resources/native-booleans.ts",
         "src/backend/wasmgc/resources/native-source-closures.ts",
@@ -491,7 +498,8 @@
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
-        "src/runtime/wasmgc/values/regexp-search-body.ts"
+        "src/runtime/wasmgc/values/regexp-search-body.ts",
+        "src/runtime/wasmgc/values/regexp-test-body.ts"
       ],
       "minModules": 103
     },
@@ -1920,7 +1928,8 @@
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
-        "src/runtime/wasmgc/values/regexp-search-body.ts"
+        "src/runtime/wasmgc/values/regexp-search-body.ts",
+        "src/runtime/wasmgc/values/regexp-test-body.ts"
       ],
       "minModules": 4
     },
@@ -9741,6 +9750,16 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/regexp-compiler/literal-table.ts",
+      "state": "clean",
+      "layer": "regexp-compiler"
+    },
+    {
+      "path": "src/regexp-compiler/source.ts",
+      "state": "clean",
+      "layer": "regexp-compiler"
+    },
+    {
       "path": "src/regexp-compiler/static-pair.ts",
       "state": "clean",
       "layer": "regexp-compiler"
@@ -15192,6 +15211,11 @@
       "nextBoundary": "Separate the existing mixed source-preparation type and stdlib template dependencies from the canonical typed support producer. The broader src/frontend/ts/index.ts boundary remains unfulfilled."
     },
     {
+      "path": "src/ir/program/regexp-literal-support.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/runtime-support.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -15499,6 +15523,21 @@
     },
     {
       "path": "src/backend/wasmgc/resources/native-string-equality.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-regexp.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-regexp-literals.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-regexp-vm.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -17657,6 +17696,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-regexp-test.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18212,6 +18256,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-test-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

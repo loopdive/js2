@@ -24,7 +24,11 @@ import {
   REGEXP_FRAME_STRUCT_NAME,
 } from "../runtime/wasmgc/values/regexp-carrier-layouts.js";
 import { buildRegExpSearchBody } from "../runtime/wasmgc/values/regexp-search-body.js";
-import { buildRegExpClassMatchBody, buildRegExpRunBody } from "../runtime/wasmgc/values/regexp-vm-bodies.js";
+import {
+  buildRegExpClassMatchBody,
+  buildRegExpRunBody,
+  regExpVmSignatures,
+} from "../runtime/wasmgc/values/regexp-vm-bodies.js";
 import type { CodegenContext } from "./context/types.js";
 import { ensureLateImport } from "./expressions/late-imports.js";
 import { emitWasiErrorConstructor } from "./registry/error-types.js";
@@ -123,13 +127,20 @@ export function ensureFrameTypes(ctx: CodegenContext): [number, number] {
   return [frameIdx, frameArrIdx];
 }
 
+function regExpSignatures(i32Array: number, stringData: number) {
+  return regExpVmSignatures({
+    i32Array: { kind: "ref", typeIdx: i32Array } satisfies ValType,
+    stringData: { kind: "ref", typeIdx: stringData } satisfies ValType,
+  });
+}
+
 /** Register `__regex_class_match(classTable, offset, c, negated) -> i32`. */
 export function emitClassMatch(ctx: CodegenContext): number {
   const existing = ctx.nativeRegexHelpers.get("__regex_class_match");
   if (existing !== undefined) return existing;
   const i32Arr = regexI32ArrayType(ctx);
-  const i32ArrRef: ValType = { kind: "ref", typeIdx: i32Arr };
-  const typeIdx = addFuncType(ctx, [i32ArrRef, { kind: "i32" }, { kind: "i32" }, { kind: "i32" }], [{ kind: "i32" }]);
+  const { classMatch } = regExpSignatures(i32Arr, ctx.nativeStrDataTypeIdx);
+  const typeIdx = addFuncType(ctx, classMatch.params, classMatch.results);
   const funcIdx = mintDefinedFunc(ctx);
   ctx.nativeRegexHelpers.set("__regex_class_match", funcIdx);
   const { locals, body } = buildRegExpClassMatchBody({ i32ArrayTypeIdx: i32Arr });
@@ -155,25 +166,8 @@ export function ensureRegexRun(ctx: CodegenContext): number {
   const [frameIdx, frameArrIdx] = ensureFrameTypes(ctx);
   const i32Arr = regexI32ArrayType(ctx);
   const strDataIdx = ctx.nativeStrDataTypeIdx; // array i16
-  const i32ArrRef: ValType = { kind: "ref", typeIdx: i32Arr };
-  const strDataRef: ValType = { kind: "ref", typeIdx: strDataIdx };
-
-  const typeIdx = addFuncType(
-    ctx,
-    [
-      i32ArrRef, // prog
-      i32ArrRef, // classTable
-      { kind: "i32" }, // nSlots
-      strDataRef, // strData
-      { kind: "i32" }, // strOff
-      { kind: "i32" }, // strLen
-      { kind: "i32" }, // startIdx
-      i32ArrRef, // caps
-      { kind: "i32" }, // entryPc (#1911 — 0 for the main program)
-      { kind: "i32" }, // dir (#1911 — +1 forward, -1 lookbehind)
-    ],
-    [{ kind: "i32" }],
-  );
+  const { run } = regExpSignatures(i32Arr, strDataIdx);
+  const typeIdx = addFuncType(ctx, run.params, run.results);
   const funcIdx = mintDefinedFunc(ctx);
   ctx.nativeRegexHelpers.set("__regex_run", funcIdx);
 
@@ -251,23 +245,8 @@ export function ensureRegexSearch(ctx: CodegenContext): number {
   const runIdx = ensureRegexRun(ctx);
   const i32Arr = regexI32ArrayType(ctx);
   const strDataIdx = ctx.nativeStrDataTypeIdx;
-  const i32ArrRef: ValType = { kind: "ref", typeIdx: i32Arr };
-  const strDataRef: ValType = { kind: "ref", typeIdx: strDataIdx };
-  const typeIdx = addFuncType(
-    ctx,
-    [
-      i32ArrRef, // prog
-      i32ArrRef, // classTable
-      { kind: "i32" }, // nSlots
-      strDataRef, // strData
-      { kind: "i32" }, // strOff
-      { kind: "i32" }, // strLen
-      { kind: "i32" }, // startIdx
-      { kind: "i32" }, // sticky
-      i32ArrRef, // caps
-    ],
-    [{ kind: "i32" }],
-  );
+  const { search } = regExpSignatures(i32Arr, strDataIdx);
+  const typeIdx = addFuncType(ctx, search.params, search.results);
   const funcIdx = mintDefinedFunc(ctx);
   ctx.nativeRegexHelpers.set("__regex_search", funcIdx);
   const { locals, body } = buildRegExpSearchBody({
