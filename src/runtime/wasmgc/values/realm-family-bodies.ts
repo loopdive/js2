@@ -43,8 +43,6 @@ export interface RealmFamilyOperands {
   /** (#7489) The kernel's accessor define `(object, key, getter, setter, word) -> object`. */
   readonly defineAccessorBody: FuncHandle;
   readonly boxNumber: FuncHandle;
-  /** The realm's `undefined`: (#7739) the setter of a getter-only accessor. */
-  readonly undefinedGlobal: number;
   /** A realm string literal as an externref. */
   readonly text: (value: string) => Instr[];
   readonly entries: readonly {
@@ -69,7 +67,7 @@ export interface RealmFamilyOperands {
     readonly properties: readonly RealmFamilyProperty[];
     /** (#7609) The catalog models only the object's identity (the global object). */
     readonly identityOnly?: true;
-    /** (#7739) With `identityOnly`: the function that aborts, its name naming this object (`abortUnmodelledKey`). */
+    /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
     readonly unmodelledAbort?: FuncHandle;
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
@@ -127,7 +125,10 @@ export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
   });
 }
 
-/** The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's or (#7739) `undefined`. */
+/**
+ * The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's, or (#7739) for a getter-only
+ * one the descriptor body's absent-setter slot (`ref.null.extern`, not JavaScript `undefined`).
+ */
 function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
   switch (property.value.kind) {
     case "string":
@@ -141,10 +142,7 @@ function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
       return intrinsic(d, property.value.id);
     case "accessor": {
       const { get, set } = property.value;
-      return [
-        ...intrinsic(d, get),
-        ...(set === undefined ? [global(d.undefinedGlobal), { op: "extern.convert_any" } as Instr] : intrinsic(d, set)),
-      ];
+      return [...intrinsic(d, get), ...(set === undefined ? [{ op: "ref.null.extern" } as Instr] : intrinsic(d, set))];
     }
   }
 }

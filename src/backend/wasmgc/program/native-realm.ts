@@ -173,6 +173,7 @@ import {
 import {
   reserveNativeSourceObjectResources,
   fillNativeSourceObjectResources,
+  nativeSourceObjectToBoolean,
   nativeSourceObjectReservationInventory,
   requireCompletedNativeSourceObjects,
   nativeSourceObjectsFormatIndexKeys,
@@ -622,6 +623,7 @@ function reserveKernelResources(
     ...(date ? { date } : {}),
     ...(regexp ? { regexp } : {}),
     ...(regexpMatch ? { regexpMatch } : {}),
+    ...(heldAccessors.includes("flags") ? { toBooleanUser: true as const } : {}),
   });
   return {
     equality,
@@ -819,9 +821,11 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
           .functions[1]!,
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
+    const toBoolean = nativeSourceObjectToBoolean(tx, k.sourceObjects);
     k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       get: k.kernel.functions.get.handle,
-      values: pack.strings.number!.values.types,
+      ...(toBoolean ? { toBoolean: toBoolean.handle } : {}),
+      boxedBoolean: pack.strings.number!.values.types.boxedBoolean,
       layout: pack.strings.number!.flatten.stringPack.layout,
       ...(k.regexp ? { regexp: k.regexp } : {}),
     });

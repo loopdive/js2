@@ -146,15 +146,21 @@ export function nativeRealmOwnPropertyNamesDefinition(
   // A partial intrinsic's property bag cannot answer a complete own-name query. It answers an enumerable one: every
   // property it leaves out is a catalog row, and the catalog's are all non-enumerable (`NativeRealmProperty`).
   const enumerableOnly = contract === "js.object.own-enumerable-names";
-  const partialReceivers: Instr[][] = enumerableOnly
+  const partialReceivers = enumerableOnly
     ? []
     : [
         ...d.objects
           .filter((row) => hasUnheldNames(row.id, row.properties, false))
-          .map(({ global }): Instr[] => [{ op: "global.get", index: global }]),
+          .map(({ global, unmodelledAbort }) => ({
+            receiver: [{ op: "global.get", index: global }] as Instr[],
+            ...(unmodelledAbort !== undefined && { abort: unmodelledAbort }),
+          })),
         ...d.entries
           .filter((row) => hasUnheldNames(row.id, row.properties, true))
-          .map(({ singleton }): Instr[] => [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }]),
+          .map(({ singleton, unmodelledAbort }) => ({
+            receiver: [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }] as Instr[],
+            ...(unmodelledAbort !== undefined && { abort: unmodelledAbort }),
+          })),
       ];
   return buildOwnPropertyNamesDefinition({
     ...d,

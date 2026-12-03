@@ -7,12 +7,14 @@
  *
  * - the empty pattern is `(?:)`;
  * - `/` outside a class is `\/`;
- * - a LineTerminator, alone or escaped, is its escape sequence (`\n`, `\r`, ` `, ` `).
+ * - a LineTerminator, alone or escaped, is its escape sequence (`RE_LINE_TERMINATOR_ESCAPES`: `\n`, `\r`,
+ *   `\u2028`, `\u2029`).
  *
- * Idempotent, so a pattern that is already a `source` keeps its text. Two walks over the pattern: the first counts the
- * output's code units, the second writes them.
+ * Idempotent: a pattern that is already its own escape keeps its string. Otherwise two walks over the pattern: the
+ * first counts the output's code units (and whether any differs), the second writes them.
  */
 import type { FuncHandle, TypeHandle } from "../../../../wasm/model/instructions.js";
+import { RE_LINE_TERMINATOR_ESCAPES } from "../../../contracts/regexp-bytecode.js";
 import { RE_FIELD_SOURCE } from "../regexp-carrier-layouts.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import type { RegExpFlatStringTypes } from "./construction.js";
@@ -29,6 +31,7 @@ import {
   inc,
   lt,
   resolveLabels,
+  ret,
   set,
   whileLoop,
   type X,
@@ -43,12 +46,6 @@ export interface RegExpEscapeSourceOperands extends RegExpFlatStringTypes {
 
 const BACKSLASH = 0x5c;
 const SLASH = 0x2f;
-const LINE_TERMINATORS: readonly (readonly [unit: number, sequence: string])[] = [
-  [0x0a, "\\n"],
-  [0x0d, "\\r"],
-  [0x2028, "\\u2028"],
-  [0x2029, "\\u2029"],
-];
 const units = (text: string): X[] => Array.from(text, (ch) => c(ch.charCodeAt(0)));
 
 /** The pattern a walk reads: its length, and its code unit at an index. */
@@ -63,31 +60,34 @@ interface WalkLocals {
   readonly inClass: number;
 }
 
-/** One walk over the pattern, handing the code units each step outputs to `put`. */
-function escapeWalk(pattern: Pattern, l: WalkLocals, put: (out: X[]) => X): X {
+/**
+ * One walk over the pattern, handing the code units each step outputs to `put`, and whether they differ from the
+ * units the step read (`changed`).
+ */
+function escapeWalk(pattern: Pattern, l: WalkLocals, put: (out: X[], changed: boolean) => X): X {
   const lineTerminatorOr = (otherwise: X): X =>
-    LINE_TERMINATORS.reduceRight<X>(
-      (rest, [unit, sequence]) => if_(eq(get(l.unit), c(unit)), put(units(sequence)), rest),
+    RE_LINE_TERMINATOR_ESCAPES.reduceRight<X>(
+      (rest, [unit, sequence]) => if_(eq(get(l.unit), c(unit)), put(units(sequence), true), rest),
       otherwise,
     );
   const escapedPair: X = [
     ...inc(l.index),
     ...set(l.unit, pattern.unitAt(get(l.index))),
-    ...lineTerminatorOr(put([c(BACKSLASH), get(l.unit)])),
+    ...lineTerminatorOr(put([c(BACKSLASH), get(l.unit)], false)),
   ];
   const single: X = [
     ...if_(eq(get(l.unit), c(0x5b)), set(l.inClass, c(1))),
     ...if_(eq(get(l.unit), c(0x5d)), set(l.inClass, c(0))),
     ...if_(
       andThen(eq(get(l.unit), c(SLASH)), eqz(get(l.inClass))),
-      put([c(BACKSLASH), c(SLASH)]),
-      lineTerminatorOr(put([get(l.unit)])),
+      put([c(BACKSLASH), c(SLASH)], true),
+      lineTerminatorOr(put([get(l.unit)], false)),
     ),
   ];
   return [
     ...set(l.index, c(0)),
     ...set(l.inClass, c(0)),
-    ...if_(eqz(pattern.length()), put(units("(?:)"))),
+    ...if_(eqz(pattern.length()), put(units("(?:)"), true)),
     ...whileLoop("units", lt(get(l.index), pattern.length()), [
       ...set(l.unit, pattern.unitAt(get(l.index))),
       ...if_(
@@ -105,7 +105,7 @@ export function buildRegExpEscapeSourceBody(d: RegExpEscapeSourceOperands): RegE
   const L = new Locals(1);
   const FLAT = L.add("flat", { kind: "ref", typeIdx: d.flatStringTypeIdx });
   const walkLocals = { index: L.add("index"), unit: L.add("unit"), inClass: L.add("inClass") };
-  const LENGTH = L.add("length");
+  const [LENGTH, CHANGED] = [L.add("length"), L.add("changed")];
   const OUT = L.add("out", { kind: "ref_null", typeIdx: d.stringDataTypeIdx });
   const flat = (field: number): X => [
     ...get(FLAT),
@@ -115,7 +115,7 @@ export function buildRegExpEscapeSourceBody(d: RegExpEscapeSourceOperands): RegE
     length: () => flat(0),
     unitAt: (index) => [...flat(2), ...add(flat(1), index), { op: "array.get_u", typeIdx: d.stringDataTypeIdx }],
   };
-  const count = (out: X[]): X => inc(LENGTH, out.length);
+  const count = (out: X[], changed: boolean): X => [...inc(LENGTH, out.length), ...(changed ? set(CHANGED, c(1)) : [])];
   const write = (out: X[]): X =>
     out.flatMap((unit) => [
       ...get(OUT),
@@ -133,6 +133,8 @@ export function buildRegExpEscapeSourceBody(d: RegExpEscapeSourceOperands): RegE
       ]),
     ),
     ...escapeWalk(pattern, walkLocals, count),
+    // A pattern that is already its own escape keeps its string.
+    ...if_(eqz(get(CHANGED)), ret(get(REGEXP))),
     ...set(OUT, [...get(LENGTH), { op: "array.new_default", typeIdx: d.stringDataTypeIdx }]),
     ...set(LENGTH, c(0)),
     ...escapeWalk(pattern, walkLocals, write),

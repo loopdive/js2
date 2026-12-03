@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { RE_FLAGS } from "./regexp-bytecode.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -240,20 +241,10 @@ export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
 /**
- * (#7739) %RegExp.prototype%'s getter-only accessors (§22.2.6): `flags`, the flag getters with their flag character in
- * `flags`' order, and `source`, whose answer for %RegExp.prototype% itself is `"(?:)"`.
+ * (#7739) %RegExp.prototype%'s getter-only accessors (§22.2.6): `flags`, the flag getters (`RE_FLAGS`, in `flags`'
+ * order) and `source`, whose answer for %RegExp.prototype% itself is `"(?:)"`.
  */
-export const REGEXP_FLAG_GETTERS = [
-  ["hasIndices", "d"],
-  ["global", "g"],
-  ["ignoreCase", "i"],
-  ["multiline", "m"],
-  ["dotAll", "s"],
-  ["unicode", "u"],
-  ["unicodeSets", "v"],
-  ["sticky", "y"],
-] as const;
-export const REGEXP_ACCESSORS = ["flags", ...REGEXP_FLAG_GETTERS.map(([name]) => name), "source"] as const;
+export const REGEXP_ACCESSORS = ["flags", ...RE_FLAGS.map(([getter]) => getter), "source"] as const;
 export type RegExpAccessor = (typeof REGEXP_ACCESSORS)[number];
 export const regexpGetterId = (name: RegExpAccessor) => `%get RegExp.prototype.${name}%`;
 export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpGetterId);

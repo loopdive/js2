@@ -33,6 +33,7 @@ import {
 } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildBuiltinFunctionFindOwn,
+  buildUnmodelledDispatch,
   buildBuiltinFunctionHasOwn,
   buildBuiltinFunctionDefine,
   buildBuiltinFunctionGetOwn,
@@ -164,8 +165,14 @@ export interface NativeBuiltinFunctionReservations {
   };
   /** (#7354 G1) The held families' ordinary objects, by catalog id. */
   readonly objects: readonly { readonly id: string; readonly global: GlobalReservation }[];
-  /** (#7739) The named abort of each identity-only entry and object, by catalog id (`abortUnmodelledKey`). */
-  readonly unmodelled: readonly { readonly id: string; readonly abort: FunctionReservation }[];
+  /**
+   * (#7739) Where the realm holds an identity-only or fixed row: the named abort of each, by catalog id, and the
+   * dispatch to them (`buildUnmodelledDispatch`).
+   */
+  readonly unmodelled?: {
+    readonly dispatch: FunctionReservation;
+    readonly rows: readonly { readonly id: string; readonly abort: FunctionReservation }[];
+  };
   readonly errorCreate?: FunctionReservation;
   readonly realmType: TypeReservation;
   readonly exception: TagReservation | TagImportReservation;
@@ -294,10 +301,10 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
-/** (#7739) The catalog ids of the identity-only entries and objects, each of which gets a named abort. */
-const identityOnlyIds = (requests: NativeBuiltinFunctionRequests): string[] =>
-  [...requests.requirements.intrinsics, ...(requests.requirements.objects ?? [])]
-    .filter((row) => row.identityOnly)
+/** (#7739) The catalog ids of the identity-only and fixed entries and objects, each of which gets a named abort. */
+const unmodelledIds = ({ requirements }: NativeBuiltinFunctionRequests): string[] =>
+  [...requirements.intrinsics, ...(requirements.objects ?? [])]
+    .filter((row) => row.identityOnly || ("fixed" in row && row.fixed))
     .map((row) => row.id);
 function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[] {
   const key = requests.requirements.key;
@@ -309,7 +316,8 @@ function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[
       ["type", "singleton", "algorithm", "lifted", "getter"].map((role) => key + ":" + row.id + ":" + role),
     ),
     ...(requests.requirements.objects ?? []).map((row) => key + ":object:" + row.id),
-    ...identityOnlyIds(requests).map((id) => key + ":unmodelled:" + id),
+    ...unmodelledIds(requests).map((id) => key + ":unmodelled:" + id),
+    ...(unmodelledIds(requests).length ? [key + ":unmodelled"] : []),
   ];
 }
 export function reserveNativeBuiltinFunctionResources(
@@ -413,24 +421,25 @@ export function reserveNativeBuiltinFunctionResources(
       Object.freeze({ id, global: tx.reserveGlobal(key + ":object:" + id, key + ":" + id, ext, true) }),
     ),
   );
-  const unmodelled = Object.freeze(
-    identityOnlyIds(d.requests).map((id) =>
-      Object.freeze({
-        id,
-        abort: tx.reserveFunction(key + ":unmodelled:" + id, key + ":unmodelled-own-key:" + id, {
-          params: [],
-          results: [],
-        }),
-      }),
-    ),
+  const unmodelledRows = unmodelledIds(d.requests).map((id) =>
+    Object.freeze({
+      id,
+      abort: tx.reserveFunction(key + ":unmodelled:" + id, key + ":unmodelled:" + id, { params: [], results: [] }),
+    }),
   );
+  const unmodelled = unmodelledRows.length
+    ? Object.freeze({
+        dispatch: tx.reserveFunction(key + ":unmodelled", key + ":unmodelled", { params: [ext], results: [] }),
+        rows: Object.freeze(unmodelledRows),
+      })
+    : undefined;
   const pack = Object.freeze({
     requests: d.requests,
     entries: Object.freeze(entries),
     functions,
     globals,
     objects,
-    unmodelled,
+    ...(unmodelled ? { unmodelled } : {}),
     ...(d.errorCreate ? { errorCreate: d.errorCreate } : {}),
     realmType,
     exception: d.exception,
@@ -444,7 +453,7 @@ export function reserveNativeBuiltinFunctionResources(
     functions: Object.freeze([
       ...Object.values(functions),
       ...entries.flatMap((row) => [row.algorithm, row.lifted, row.getter]),
-      ...unmodelled.map((row) => row.abort),
+      ...(unmodelled ? [unmodelled.dispatch, ...unmodelled.rows.map((row) => row.abort)] : []),
       ...(d.errorCreate ? [d.errorCreate] : []),
     ]),
     globals: Object.freeze([
@@ -535,7 +544,7 @@ function operands(
     wrappers = owner.dependencies.wrappers,
     algorithms = owner.dependencies.algorithms;
   const unmodelledAbort = (id: string) => {
-    const row = pack.unmodelled.find((candidate) => candidate.id === id);
+    const row = pack.unmodelled?.rows.find((candidate) => candidate.id === id);
     return row && { unmodelledAbort: row.abort.handle };
   };
   const lookup = dd.storageDependencies.lookupDependencies,
@@ -619,6 +628,7 @@ function operands(
     lookup: pack.functions.lookup.handle,
     isExtensible: pack.functions.isExtensible.handle,
     sameValue: dd.sameValue.sameValue.handle,
+    ...(pack.unmodelled && { unmodelled: pack.unmodelled.dispatch.handle }),
     ...(wrappers && {
       wrapperAllocation: (id, primitiveData, prototype) =>
         wrapperOfConstant(
@@ -666,7 +676,8 @@ export function fillNativeBuiltinFunctionResources(
   tx.fillGlobal(pack.globals.state, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(pack.globals.realmReady, [{ op: "i32.const", value: 0 }]);
   for (const { global } of pack.objects) tx.fillGlobal(global, [{ op: "ref.null.extern" }]);
-  for (const { abort } of pack.unmodelled) tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
+  for (const { abort } of pack.unmodelled?.rows ?? [])
+    tx.fillFunction(abort, { locals: [], body: [{ op: "unreachable" }] });
   if (pack.errorCreate) tx.fillFunction(pack.errorCreate, buildErrorCreateDefinition(errorCreateOperands(d)));
   pack.entries.forEach((entry, index) => {
     tx.fillGlobal(entry.singleton, [{ op: "ref.null", typeIdx: entry.type.typeIndex }]);
@@ -704,6 +715,7 @@ export function fillNativeBuiltinFunctionResources(
       { op: "extern.convert_any" },
     ],
   });
+  if (pack.unmodelled) tx.fillFunction(pack.unmodelled.dispatch, buildUnmodelledDispatch(d));
   fill("findOwn", buildBuiltinFunctionFindOwn(d));
   fill("hasOwn", buildBuiltinFunctionHasOwn(d));
   fill("getOwn", buildBuiltinFunctionGetOwn(d));

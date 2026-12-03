@@ -125,6 +125,8 @@ export interface NativeSourceObjectDependencies {
   readonly date?: TypeReservation;
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
+  /** (#7739) A realm body outside these adapters calls ToBoolean (`RegExp.prototype.flags`): reserve it here too. */
+  readonly toBooleanUser?: true;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -216,11 +218,8 @@ const RECORD_SIGNATURES = {
   toBoolean: { params: [EXTERNREF], results: [I32] },
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-/**
- * ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's value types and its
- * AnyString. (#7739) Also `RegExp.prototype.flags`' reads.
- */
-export function realmToBooleanDefinition(
+/** ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's types. */
+function realmToBooleanDefinition(
   types: NativeSourceObjectDependencies["values"]["types"],
   anyStringTypeIdx: number,
 ): SourceObjectDefinition {
@@ -664,8 +663,10 @@ export interface NativeSourceObjectReservations {
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly daysFromCivil?: FunctionReservation;
-  /** The record helpers, when a served adapter reads descriptors. */
-  readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
+  /** ToBoolean, when a served adapter reads descriptors or (#7739) another realm body calls it (`toBooleanUser`). */
+  readonly toBoolean?: FunctionReservation;
+  /** ToPropertyDescriptor, when a served adapter reads descriptors. */
+  readonly toPropertyDescriptor?: FunctionReservation;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -706,9 +707,9 @@ export function reserveNativeSourceObjectResources(
     const { params, results } = RECORD_SIGNATURES[name];
     return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
   };
-  const helpers = served.some(({ feature }) => adapterOf(feature)?.readsDescriptors)
-    ? { toBoolean: reserveHelper("toBoolean"), toPropertyDescriptor: reserveHelper("toPropertyDescriptor") }
-    : undefined;
+  const readsDescriptors = served.some(({ feature }) => adapterOf(feature)?.readsDescriptors);
+  const toBoolean = readsDescriptors || dependencies.toBooleanUser ? reserveHelper("toBoolean") : undefined;
+  const toPropertyDescriptor = readsDescriptors ? reserveHelper("toPropertyDescriptor") : undefined;
   const calendarKey = realmKey + ":source-objects:helper:days-from-civil";
   const i64 = { kind: "i64" } as const;
   const daysFromCivil = served.some(({ feature }) => feature === "js.object.date-utc")
@@ -717,7 +718,8 @@ export function reserveNativeSourceObjectResources(
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
-    helpers,
+    toBoolean,
+    toPropertyDescriptor,
     daysFromCivil,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
@@ -731,12 +733,21 @@ export function nativeSourceObjectReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
-  const { helpers, daysFromCivil } = requireOwner(tx, pack);
+  const { daysFromCivil } = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
     ...(daysFromCivil ? [daysFromCivil] : []),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...helperTokens(requireOwner(tx, pack)),
   ];
+}
+/** The helpers the owner reserved, in reservation order. */
+const helperTokens = ({ toBoolean, toPropertyDescriptor }: Owner): FunctionReservation[] => [
+  ...(toBoolean ? [toBoolean] : []),
+  ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
+];
+/** (#7739) The realm's ToBoolean, for a realm body outside the adapters (`toBooleanUser`). */
+export function nativeSourceObjectToBoolean(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
+  return requireOwner(tx, pack).toBoolean;
 }
 
 export function fillNativeSourceObjectResources(
@@ -745,24 +756,24 @@ export function fillNativeSourceObjectResources(
 ): void {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
-  const { helpers } = owner;
-  const handles: Helpers = helpers && {
-    toBoolean: helpers.toBoolean.handle,
-    toPropertyDescriptor: helpers.toPropertyDescriptor.handle,
+  const { toBoolean, toPropertyDescriptor } = owner;
+  const handles: Helpers = toPropertyDescriptor && {
+    toBoolean: toBoolean!.handle,
+    toPropertyDescriptor: toPropertyDescriptor.handle,
   };
-  if (helpers) {
+  if (toBoolean)
     tx.fillFunction(
-      helpers.toBoolean,
+      toBoolean,
       realmToBooleanDefinition(
         owner.dependencies.values.types,
         nativeBuiltinFunctionRequestDependencies(tx, owner.dependencies.kernel.requests).strings.layout.anyStrTypeIdx,
       ),
     );
+  if (toPropertyDescriptor)
     tx.fillFunction(
-      helpers.toPropertyDescriptor,
-      buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
+      toPropertyDescriptor,
+      buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), toBoolean!.handle),
     );
-  }
   if (owner.daysFromCivil) tx.fillFunction(owner.daysFromCivil, buildDateDaysFromCivil());
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
@@ -778,11 +789,10 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
-  const { helpers } = owner;
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...helperTokens(owner),
   ])
     tx.assertCompletedReservation(token);
   return pack;
