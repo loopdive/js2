@@ -9,33 +9,7 @@ import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { unlessStringObject } from "./own-property-guards.js";
-
-const statement = { result: null, resultType: null };
-const number = (value: number, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "f64", value },
-  result,
-  resultType: F64,
-});
-const read = (slotIndex: number, result: IrValueId, resultType = F64): IrInstr => ({
-  kind: "slot.read",
-  slotIndex,
-  result,
-  resultType,
-});
-const write = (slotIndex: number, value: IrValueId): IrInstr => ({
-  kind: "slot.write",
-  slotIndex,
-  value,
-  ...statement,
-});
-const when = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr[] = []): IrInstr => ({
-  kind: "if.stmt",
-  cond,
-  then,
-  else: otherwise,
-  ...statement,
-});
+import { appendText, number, read, statement, when, write } from "./slot-instrs.js";
 
 /** Array.prototype.join (including borrowed calls) reads the actual receiver before visiting its indexed properties. */
 export function arrayJoin(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
@@ -79,16 +53,7 @@ function joinElements(
   );
   const output = b.slot("join output", { kind: "externref" });
   const i = b.slot("join index", { kind: "f64" });
-  const append = (text: IrValueId): IrInstr[] => {
-    const [stored, previous, joined, carrier] = Array.from({ length: 4 }, b.fresh);
-    return [
-      read(output, stored, CARRIER),
-      b.intrinsic(instr, "js.value.as_string", [stored], previous),
-      b.concat(previous, text, joined),
-      carried(joined, carrier),
-      write(output, carrier),
-    ];
-  };
+  const append = (text: IrValueId): IrInstr[] => appendText(b, instr, output, text);
   const defaultSeparator = (r: IrValueId) => [b.text(",", r)];
   const separatorConversion = () => {
     if (separator === undefined) return defaultSeparator(separatorText);

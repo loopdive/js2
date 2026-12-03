@@ -103,41 +103,57 @@ grant here.
 
 Implemented on the plan's route. Deviations from the plan, and why:
 
+- **Rendering is node's, not ToString** (plan: ToString via `stringOf`). An
+  argument prints as node's console prints a primitive: ToString of a string,
+  boolean, `null`, `undefined`, a number, except `-0`. Node prints an object or
+  a function by inspection, which the realm does not model: such an argument
+  is the run-time abort (`console output of an object: node prints it by
+  inspection`), so no user `toString` runs. The ordinary IR's renderer
+  (`IR_CONSOLE_FORMAT_VALUE_FN`) is not reusable here: it is a legacy-codegen
+  helper over the legacy `any` string representation (`ensureAnyToStringHelper`),
+  with no provider in the Prepared native setup and no carrier ABI; the
+  Prepared rule is the same rule for the values both print.
 - **Five rungs, one algorithm** (plan: one rung over the five ids). A rung
   matches a method-call site by its single `name`, so each method has its own
-  identity rung; all five run `consoleWrite`.
-- **No call through a value.** Console methods are not value builtins
-  (`VALUE_BUILTIN_NAMES`): the built-in caller hands its rungs a fixed
-  three-argument window and no argument count, so `var f = console.log;
-  f("x")` would print `x undefined undefined`. Such a call is refused
-  (`js.closure.call`). Follow-up: give the caller's rungs the argument vector.
-- **The held-object table** lives in `program/builtin-prototype-keys.ts`
-  (`REALM_OBJECT_ROWS`: name, id, family, @@toStringTag, and the member a
-  source must spell, Math's `pow`). It also drives `programObjects`,
-  `HELD_FAMILIES`, `admittedKinds` and the object tag, which removes the four
-  Math-only checks. `Object.prototype.toString.call(console)` is
-  `[object console]`, as in node.
+  identity rung (`BUILTIN_RUNG_NAMES.console`); all five run `consoleWrite`
+  (`program/dynamic-console.ts`).
+- **Calls through a value work.** `var f = console.log; f(x)` and
+  `console.log.call(console, x)` reach the built-in caller, which hands the
+  rung the argument vector; `consoleWrite` then joins every argument the vector
+  holds. A console method name is a value builtin only where the program holds
+  the console (`RealmObject.values`), so `var log` keeps its bytes.
+- **The held-object table** is `REALM_OBJECT_ROWS` in
+  `program/builtin-prototype-keys.ts` (name, `%name%` id, family, the member a
+  source must spell for Math, the value names for console). It drives
+  `programObjects`, `HELD_FAMILIES`, `admittedKinds` and the object tag (a
+  realm object's @@toStringTag is its name), which removes the four Math-only
+  checks.
 - **Step 5 lives in the presentation census**, not the backend: the native
   string output setup already selected the stdout sink, but
-  `compiler/prepared-provider-census.ts` did not join the sink provider
+  `compiler/prepared-provider-census.ts` did not join its provider
   (`async.native.console-append`). It is now one of the string output
   features, demanded by a call of the sink (`irStdoutAppendDemand`, which shares
   `callsIntrinsic` with `irStringCompareDemand`).
-- The catalog's Math and console rows share `plainObjectRows`.
+- The catalog's Math and console rows share `plainObjectRows`; the console ids
+  are appended to `NATIVE_VALUE_INTRINSICS` (positional selectors).
+- `program/slot-instrs.ts` holds the slot-loop instructions `Array.prototype.join`
+  and the console share (moved out of `dynamic-array-join.ts`).
 
-Known gaps: node's console methods are enumerable and its console has more
-members (`createTask`) and a non-root prototype; the realm's has neither.
-Array arguments still end at the existing array ToPrimitive abort.
+Known gaps: node's console has more members (`createTask`), enumerable
+methods and a non-root prototype; `call` passes at most three arguments (the
+existing `CALL_ARGUMENTS` abort). The fromCharCode loop in
+`dynamic-builtin-call.ts` could also use `slot-instrs.ts` (not folded here).
 
 ## Test Results
 
-- `tests/issue-7709-prepared-console.test.ts` (new, 4 tests) pass.
+- `tests/issue-7709-prepared-console.test.ts` (6 tests, output compared with
+  real node, stdout and stderr in order) pass.
 - `tests/issue-3518-native-realm-requirements.test.ts`,
+  `tests/issue-3518-prepared-native-main-lowering.test.ts`,
   `tests/issue-7666-math-prepared.test.ts`,
   `tests/issue-7354-r-provider-census.test.ts`,
   `tests/issue-7354-str2c-formatter-census.test.ts` pass.
 - `tests/issue-3518-native-string-output-consumer.test.ts` "replays real
-  output in a fresh frontend-free child" fails on base `1d50c7fd` too
-  (unchanged by this change).
-- `check:prepared-bytes`: identical to base. `byte-diff-corpus --corpus
-  sample`: IDENTICAL (2226 binaries).
+  output in a fresh frontend-free child" fails on base too (unchanged).
+- `check:prepared-bytes`: identical to main `bf8a71fe`. `byte-diff-corpus
+  --corpus sample`: IDENTICAL.

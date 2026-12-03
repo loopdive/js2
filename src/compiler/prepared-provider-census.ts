@@ -289,7 +289,9 @@ const STRING_FEATURES: ReadonlySet<string> = new Set([
 /**
  * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
  * table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518 validator
- * relocation receipts pin; these four rows restate its string rows with the family constants.)
+ * relocation receipts pin; the string rows restate its string rows with the family constants.) (#7709) The manifest
+ * selects the stdout sink by the callable declaration of a call of it (`async.native.console-append`), not by that
+ * table: `irStdoutAppendDemand` scans for the same call.
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
   const constant = irStringConstDemand(functions);

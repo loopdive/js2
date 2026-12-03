@@ -1,29 +1,36 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7709) On the Prepared path `console` is the standalone realm's console object (#6671), like `Math`: an object
-// whose log/warn/error/info/debug write each argument's ToString, joined by spaces, as one stdout line.
-import { runInNewContext } from "node:vm";
+// whose log/warn/error/info/debug print their primitive arguments as node does, joined by spaces, as one stdout line.
+import { spawnSync } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
+  abortsAtRunTime,
   agreesWithNode,
   preparedOptions,
-  refusal,
   runPrepared,
+  runnerOptions,
   yieldToRpc,
 } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
-/** node's console lines for `source`, each argument by ToString (the realm console's rendering, B1). */
-function nodeStdout(source: string): string {
-  let out = "";
-  const write = (...args: unknown[]) => {
-    out += args.map(String).join(" ") + "\n";
-  };
-  runInNewContext(source, { console: { log: write, warn: write, error: write, info: write, debug: write } });
-  return out;
+/** What node itself prints for `source`, stdout and stderr in order (the realm has one sink for both). */
+function nodeOutput(source: string): string {
+  const file = join(mkdtempSync(join(tmpdir(), "issue-7709-")), "out.txt");
+  const fd = openSync(file, "w");
+  try {
+    const child = spawnSync(process.execPath, ["-e", source], { stdio: ["ignore", fd, fd] });
+    expect(child.status).toBe(0);
+  } finally {
+    closeSync(fd);
+  }
+  return readFileSync(file, "utf8");
 }
 
 /** The Prepared program's stdout after its top-level code ran. */
@@ -36,6 +43,11 @@ async function preparedStdout(source: string): Promise<string> {
   const length = (exports.__stdout_prepare as () => number)();
   const char = exports.__stdout_char as (index: number) => number;
   return String.fromCharCode(...Array.from({ length }, (_, index) => char(index)));
+}
+
+/** `source` prints what node prints. */
+async function printsAsNode(source: string): Promise<void> {
+  expect(await preparedStdout(source)).toBe(nodeOutput(source));
 }
 
 describe("#7709 console on the Prepared path", () => {
@@ -55,21 +67,31 @@ var out = String(w({}));`);
     expect(await runPrepared(`if (console.createTask === undefined) throw 1;`)).toBe("threw");
   }, 120_000);
 
-  it("writes each call's arguments as one line", async () => {
-    const source = `console.log("hi");
-console.warn(1, "a");
+  it("prints each call's primitive arguments as one line, as node does", async () => {
+    await printsAsNode(`console.log("hi");
+console.warn(1, "a", -0, 0, NaN, 1.5);
 console.error();
-console.info(true, null, undefined, -0, 1.5);
-console.debug({ toString: function () { return "T"; } });
-function f(o) { if (o.x) console.log("x is", o.x); }
-f({ x: 2 });`;
-    const expected = nodeStdout(source);
-    expect(expected).toBe("hi\n1 a\n\ntrue null undefined 0 1.5\nT\nx is 2\n");
-    expect(await preparedStdout(source)).toBe(expected);
+console.info(true, null, undefined);
+function f(o) { if (o.x) console.debug("x is", o.x); }
+f({ x: 2 });`);
   }, 120_000);
 
-  it("refuses a console method called through a value, and an undeclared global's read still throws", async () => {
-    expect(await refusal(`var f = console.log; f("x");`)).toContain("js.closure.call");
+  it("prints through a detached method and through call", async () => {
+    await printsAsNode(`var f = console.log;
+f("x", 2);
+f();
+console.warn.call(console, "c", -0, "d");`);
+  }, 120_000);
+
+  it("aborts on an object argument, which node prints by inspection", async () => {
+    await abortsAtRunTime(
+      `console.log({ a: 1 });`,
+      runnerOptions(),
+      "console output of an object: node prints it by inspection",
+    );
+  }, 120_000);
+
+  it("still throws for a read of an undeclared global", async () => {
     expect(() => new Function("nosuch.x;")()).toThrow(ReferenceError);
     expect(await runPrepared("nosuch.x;")).toBe("threw");
   }, 120_000);

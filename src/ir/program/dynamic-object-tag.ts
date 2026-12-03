@@ -49,7 +49,7 @@ export function objectTagOf(
   );
 }
 
-/** Objects with an own @@toStringTag: the realm knows its plain objects' tags; the global object's is the host's. */
+/** Objects with an own @@toStringTag: a realm plain object's is its name; the global object's is the host's. */
 function objectTag(
   b: ChainBuilders,
   program: LegalizationProgram,
@@ -63,8 +63,8 @@ function objectTag(
       id: GLOBAL_OBJECT_ID,
       answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
     });
-  for (const { id, family, tag } of REALM_OBJECT_ROWS)
-    if (holdsFamily(program, family)) tagged.push({ id, answer: (r) => [b.text(`[object ${tag}]`, r)] });
+  for (const { id, family, name } of REALM_OBJECT_ROWS)
+    if (holdsFamily(program, family)) tagged.push({ id, answer: (r) => [b.text(`[object ${name}]`, r)] });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, answer }) =>

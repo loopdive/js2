@@ -277,7 +277,7 @@ export const MATH_ID = "%Math%";
 export const MATH_POW_ID = realmMethodId("Math", "pow");
 /** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
 export const CONSOLE_ID = "%console%";
-const CONSOLE_METHOD_IDS = CONSOLE_METHODS.map((name) => realmMethodId("console", name));
+export const CONSOLE_METHOD_IDS = CONSOLE_METHODS.map((name) => realmMethodId("console", name));
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
     callable(
@@ -601,10 +601,10 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   MATH_ID,
   MATH_POW_ID,
-  CONSOLE_ID,
-  ...CONSOLE_METHOD_IDS,
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
+  CONSOLE_ID,
+  ...CONSOLE_METHOD_IDS,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -942,7 +942,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...plainObjectRows(
       CONSOLE_ID,
       "console",
-      CONSOLE_METHODS.map((name): Method => [name, 0, ["ToString"]]),
+      CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
     ),
   ];
   return rows.map((row) => ({

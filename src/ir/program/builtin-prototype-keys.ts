@@ -10,6 +10,7 @@
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import {
   DATE_TIME_METHODS,
   HELD_OBJECT_STATICS,
@@ -29,8 +30,6 @@ import {
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
-  CONSOLE_ID,
-  MATH_ID,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -109,21 +108,27 @@ interface RealmFamilyNames {
   readonly function: "Function";
 }
 /**
- * (#7709) A realm plain object: its global name and catalog id, the family a program holds it with
- * (`programObjects`), its own @@toStringTag, and `spelled`, a member the source must name for the program to hold it
- * (Math's one modelled method).
+ * (#7709) A realm plain object: its global name and catalog id (`%name%`, as a constructor's), the family a program
+ * holds it with (`programObjects`), `spelled`, a member the source must name for the program to hold it (Math's one
+ * modelled method), and `values`, the method names that are value builtins (`VALUE_BUILTIN_NAMES`) only where the
+ * program holds it (`var log` reads no console method). Its own @@toStringTag is its name.
  */
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
   readonly family: "math" | "console";
-  readonly tag: string;
   readonly spelled?: string;
+  readonly values?: readonly string[];
 }
+const realmObject = (
+  name: string,
+  family: RealmObject["family"],
+  members: Pick<RealmObject, "spelled" | "values"> = {},
+): RealmObject => ({ name, id: `%${name}%`, family, ...members });
 /** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
 export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
-  { name: "Math", id: MATH_ID, family: "math", tag: "Math", spelled: "pow" },
-  { name: "console", id: CONSOLE_ID, family: "console", tag: "console" },
+  realmObject("Math", "math", { spelled: "pow" }),
+  realmObject("console", "console", { values: CONSOLE_METHODS }),
 ];
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
@@ -318,6 +323,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   math: "pow",
+  console: CONSOLE_METHODS,
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   arrayJoin: ARRAY_JOIN_METHOD,

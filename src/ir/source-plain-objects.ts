@@ -35,6 +35,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
   realmObjectOf,
+  REALM_OBJECT_ROWS,
   type RealmFamily,
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
@@ -84,24 +85,17 @@ export function programObjects(
   let namesFromCharCode = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
-  // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
-  // through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a label or a binding of the
-  // same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`), which reaches no object.
-  const constructorRead = (node: ts.Identifier) => {
+  // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
+  // reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a
+  // label or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
+  // which reaches no object.
+  const realmRead = (node: ts.Identifier) => {
     const ctor = realmConstructorId(node.text);
-    if (ctor === undefined || isNonReferenceName(node) || !globals.isPristineGlobal(node)) return undefined;
-    const { folded, member } = realmReceiverRead(node, globals);
-    return folded ? undefined : { ctor, member };
-  };
-  // (#7709) The realm plain object `node` reads as the unchanged global, unless the front end folds the read.
-  const realmObjectRead = (node: ts.Identifier) => {
     const object = realmObjectOf(node.text);
-    return object === undefined ||
-      isNonReferenceName(node) ||
-      !globals.isPristineGlobal(node) ||
-      realmReceiverRead(node, globals).folded
-      ? undefined
-      : object;
+    if ((ctor === undefined && object === undefined) || isNonReferenceName(node) || !globals.isPristineGlobal(node))
+      return undefined;
+    const { folded, member } = realmReceiverRead(node, globals);
+    return folded ? undefined : { ctor, object, member };
   };
   // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
   const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
@@ -132,12 +126,11 @@ export function programObjects(
       wrappers.add("String");
       realmFamilies.add("wrapper");
     }
-    const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
+    const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     readsString ||= ctor?.name === "String";
-    const realmObject = ts.isIdentifier(node) ? realmObjectRead(node) : undefined;
-    if (realmObject !== undefined) realmObjects.add(realmObject);
+    if (read?.object !== undefined) realmObjects.add(read.object);
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
@@ -180,6 +173,8 @@ export function programObjects(
   sourceFiles.forEach(visit);
   for (const { family, spelled } of realmObjects)
     if (spelled === undefined || memberNames.has(spelled)) realmFamilies.add(family);
+  for (const { family, values = [] } of REALM_OBJECT_ROWS)
+    if (!realmFamilies.has(family)) values.forEach((name) => methodValues.delete(name));
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))

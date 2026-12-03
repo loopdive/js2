@@ -33,7 +33,6 @@ import {
   isArray,
   indexOf,
   charCodeAt,
-  consoleWrite,
   mathPow,
   ownProperty,
   prototypeOf,
@@ -47,8 +46,8 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { CONSOLE_METHOD_IDS, MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { consoleWrite } from "./dynamic-console.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -138,10 +137,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "math")
       ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
       : []),
-    // (#7709) Called as `console.m(…)` only: no console method is a value builtin (`VALUE_BUILTIN_NAMES`), since the
-    // built-in caller passes its rungs no argument count, so a call through one has no rung and is refused.
     ...(holdsFamily(program, "console")
-      ? CONSOLE_METHODS.map((name) => identityRung(realmMethodId("console", name), consoleWrite, { name }))
+      ? BUILTIN_RUNG_NAMES.console.map((name, index) =>
+          identityRung(CONSOLE_METHOD_IDS[index]!, consoleWrite, { name, thisless: true }),
+        )
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
