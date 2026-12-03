@@ -95,6 +95,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%URIError%",
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
+      "%String.fromCharCode%",
+      "%String.prototype.charCodeAt%",
+      "%String.prototype.indexOf%",
       "%String.prototype.toString%",
       "%String.prototype.trim%",
       "%String.prototype.valueOf%",
@@ -106,6 +109,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.valueOf%",
       "%Array%",
       "%Array.isArray%",
+      "%Array.prototype.join%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
