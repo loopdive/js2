@@ -263,6 +263,9 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  */
 export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
+/** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */
+export const holdsRealmObject = (program: LegalizationProgram): boolean =>
+  REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));
 
 /**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
@@ -279,7 +282,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "error") ||
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
-        REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family)) ||
+        holdsRealmObject(program) ||
         holdsFamily(program, "regexp") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&

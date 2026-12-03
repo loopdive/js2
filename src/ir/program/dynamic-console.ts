@@ -75,16 +75,17 @@ function vectorArguments(
   append: (value: IrValueId, formats: Formats) => IrInstr[],
   separate: () => IrInstr[],
 ): IrInstr[] {
-  const count = b.fresh();
+  const [count, one, many] = Array.from({ length: 3 }, b.fresh);
   const slot = b.slot("console argument", { kind: "f64" });
   return [
     argumentCount(vector, count),
-    ...forEachArgument(b, vector, count, slot, (argument, index, { zero, one }) => {
-      const [first, many, formats] = Array.from({ length: 3 }, b.fresh);
+    number(1, one),
+    { kind: "binary", op: "f64.gt", lhs: count, rhs: one, result: many, resultType: BOOLEAN },
+    ...forEachArgument(b, vector, count, slot, (argument, index, { zero }) => {
+      const [first, formats] = [b.fresh(), b.fresh()];
       return [
         { kind: "binary", op: "f64.eq", lhs: index, rhs: zero, result: first, resultType: BOOLEAN },
         when(first, [], separate()),
-        { kind: "binary", op: "f64.gt", lhs: count, rhs: one, result: many, resultType: BOOLEAN },
         { kind: "binary", op: "i32.and", lhs: first, rhs: many, result: formats, resultType: BOOLEAN },
         ...append(argument, formats),
       ];

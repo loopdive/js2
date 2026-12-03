@@ -51,6 +51,8 @@ console implementation, no new arm in `tryLowerConsoleMethodCall`.
    name in `CONSOLE_METHODS` (`src/shared/contracts/console-output.ts`, the
    list behind `IR_CONSOLE_METHODS`); callables `"native"`, variadic. Other
    members absent (`console.createTask` reads `undefined`, as in #6671).
+   **Superseded 2026-12-03 (lead decision):** a member the realm does not
+   model aborts at run time; see "Unmodelled members" below.
 2. **Family opt-in**: a `"console"` realm family
    (`program/builtin-prototype-keys.ts`, `program/native-realm-requirements.ts`),
    held when the source reads a pristine `console` (`source-plain-objects.ts`).
@@ -112,7 +114,8 @@ grant here.
 
 - The acorn repro compiles and agrees with node (`agreesWithNode`).
 - `typeof console === "object"`, `console.warn` truthy,
-  `console.createTask === undefined`, `console.log("hi")` prints `hi`.
+  `console.log("hi")` prints `hi`. (2026-12-03: `console.createTask` and any
+  other unmodelled member abort at run time instead of reading `undefined`.)
 - A read of an undeclared, non-provided global still refuses or throws
   ReferenceError.
 - `check:prepared-bytes` changes only where a program uses `console` or
@@ -126,8 +129,26 @@ Implemented as planned, with the plan changes above. Further deviations:
 - **Five rungs, one algorithm** (plan: one rung over the five ids). A rung
   matches a method-call site by its single `name`, so each method has its own
   identity rung. The rungs of every realm plain object come from
-  `REALM_OBJECT_ROWS` (each object's methods, one algorithm per family:
-  `mathPow`, `consoleWrite`), as do their value names.
+  `REALM_OBJECT_ROWS` (each object's methods, each with its algorithm by
+  catalog id: `mathPow`, `consoleWrite`), as do their value names, which map
+  a name to every object that has a method of it.
+- **Unmodelled members abort (lead decision, 2026-12-03).** The console row
+  is identity-only over its five methods, as Math's is over `pow`: the realm
+  models those members only, and a read of any other key is the realm's
+  unmodelled-member abort (`BUILTIN_IDENTITY_ONLY_FLAG`), never `undefined`.
+  That covers members node has (`console.table`, `console.createTask`), keys
+  node's console lacks too (`console.nosuch`: a host console's member set is
+  the host's, so the realm cannot prove the miss and aborts), the inherited
+  ones (`propertyIsEnumerable`, ToPrimitive's `toString`, so
+  `String(console)` aborts like `String(Math)`), and a walk of its keys
+  (`for-in`). As for Math, the program holds the console only where it reads
+  `console` and names one of the modelled members (`typeof console` alone is
+  still refused at compile time, as before this issue).
+- **The console's own attributes.** Its methods are enumerable, writable and
+  configurable, as in node (`PlainObject.enumerable`, carried to the kernel's
+  descriptor word); Math's stay non-enumerable. Where a realm plain object is
+  held, ToPrimitive of an object reaches the object tag; the console and Math
+  abort before it, at their unmodelled `toString`.
 - **The held-object table** is `REALM_OBJECT_ROWS` in
   `program/builtin-prototype-keys.ts`, read off the catalog rows: name, id
   (`intrinsicId(name)`, the catalog's own derivation), family, the row's
@@ -162,13 +183,13 @@ Implemented as planned, with the plan changes above. Further deviations:
   console tests `index == 0` because it also needs that answer for the format
   check.
 
-Known gaps: node's console has more members (`createTask`), enumerable
-methods and a non-root prototype; `call` passes at most three arguments (the
+Known gaps: node's console has more members (`createTask`, which abort) and
+a non-root prototype; `call` passes at most three arguments (the
 existing `CALL_ARGUMENTS` abort).
 
 ## Test Results
 
-- `tests/issue-7709-prepared-console.test.ts` (7 tests, output compared with
+- `tests/issue-7709-prepared-console.test.ts` (14 tests, output compared with
   real node, stdout and stderr in order) pass.
 - `tests/issue-3518-native-realm-requirements.test.ts`,
   `tests/issue-3518-prepared-native-main-lowering.test.ts`,

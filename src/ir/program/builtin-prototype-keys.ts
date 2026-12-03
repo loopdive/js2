@@ -133,11 +133,12 @@ export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
 export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
-const REALM_OBJECT_METHODS = new Map(
-  REALM_OBJECT_ROWS.flatMap((row) => row.methods.map((name) => [name, row] as const)),
-);
-/** The realm plain object whose method `name` is, if one's is: its value is that object's, held only with it. */
-export const realmObjectOfMethod = (name: string): RealmObject | undefined => REALM_OBJECT_METHODS.get(name);
+/**
+ * The realm plain objects that have a method `name` (`log` is the console's, and would be Math's too): a value read
+ * under that name is one of theirs, held only with its object.
+ */
+export const realmObjectsOfMethod = (name: string): readonly RealmObject[] =>
+  REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name));
 export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "regexp";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
