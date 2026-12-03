@@ -470,7 +470,16 @@ export function programDynamicContracts(
   const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   const propertyVars =
     nativeDynamicLane(policy) && startupSources.length === 1 && sourceFiles.length === 1
-      ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
+      ? scriptVarProperties(
+          checker,
+          startupSources[0]!,
+          sourceFiles,
+          (node) => topLevelThis(node) === "script",
+          (callee) =>
+            ts.isIdentifier(callee) &&
+            (callee.text === "String" || callee.text === "Number") &&
+            globals.isPristineGlobal(callee),
+        )
       : undefined;
   const source = programObjects(
     sourceFiles,

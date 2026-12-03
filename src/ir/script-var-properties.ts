@@ -5,7 +5,7 @@ import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import { isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { ts } from "../ts-api.js";
 import { moduleInitBindings } from "./module-init-vars.js";
-import { REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
+import { BUILTIN_RUNG_NAMES, REALM_GLOBAL_NAMES } from "./program/builtin-prototype-keys.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
 
 /** Connect var declarations to their property on the one fresh Script realm. */
@@ -14,9 +14,11 @@ export function scriptVarProperties(
   script: ts.SourceFile,
   sources: readonly ts.SourceFile[],
   isGlobalObject: (node: ts.Expression) => boolean,
+  coercesArgument: (callee: ts.Expression) => boolean,
 ) {
   const declarations = new Set<ts.VariableDeclaration>();
   const names = new Set<string>();
+  const implicit = new Set<string>();
   if (!script.isDeclarationFile) {
     const observed = new Set<string>();
     let dynamicScope = false;
@@ -38,6 +40,17 @@ export function scriptVarProperties(
         isGlobalObject(skipOuterExpressions(node.right))
       ) {
         keyOf(node.left);
+      } else if (
+        (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+        node.arguments?.length &&
+        isGlobalObject(skipOuterExpressions(node.arguments[0]!)) &&
+        coercesArgument(skipOuterExpressions(node.expression))
+      ) {
+        // OrdinaryToPrimitive reads both methods from the live receiver.
+        for (const name of BUILTIN_RUNG_NAMES.conversions) {
+          observed.add(name);
+          implicit.add(name);
+        }
       } else if (
         ts.isCallExpression(node) &&
         node.arguments.length >= 2 &&
@@ -98,10 +111,13 @@ export function scriptVarProperties(
     resolves: (node: ts.Identifier) => {
       if (!names.has(node.text) || isNonReferenceName(node)) return false;
       const symbol = checker.getSymbolAtLocation(node);
+      const resolved = symbol?.declarations;
+      if (!resolved?.length) return false;
+      // The checker can prefer a declaration-file global over a real Script var.
+      // An intervening source binding still keeps its own scope.
       return (
-        symbol?.declarations?.some(
-          (declaration) => ts.isVariableDeclaration(declaration) && declarations.has(declaration),
-        ) === true
+        resolved.some((declaration) => ts.isVariableDeclaration(declaration) && declarations.has(declaration)) ||
+        (implicit.has(node.text) && resolved.every((declaration) => declaration.getSourceFile().isDeclarationFile))
       );
     },
   };
