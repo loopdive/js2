@@ -108,6 +108,31 @@ local instead. Checks:
 - ES5 on the IR path: `TEST262_COMPILER_PATH=ir npx tsx scripts/run-test262-paths.mts <list> --standalone` on a
   sample of ES5 rows whose source reassigns a function local (≥ 300 rows), base against branch: no pass → not-pass.
 
+### Design as built (2026-12-03, after two adversarial reviews)
+
+The plan above was too broad in one point and is superseded there. Its item 1 widened a local when a later store
+"may be the dynamic value" by the provenance's fail-closed `carries`. That boxes locals from-ast lowers typed
+(`n = s.length`, `x = Math.sqrt(y)`), and in a typed TypeScript function the flow rule then refuses the function: a
+regression the first review found. As built:
+
+- **Only evidence widens.** A later store widens a local when the stored value is evidently dynamic: the checker types
+  it `any`, or it reads a dynamic parameter or a local that is itself evidently dynamic (through `?:`, `||`, `&&`,
+  `??`, `+`, `,`, `=`). Nothing else is evidence: a member of a value the checker types, a script `var` whatever its
+  home, a function's result, a non-`value` write (destructuring, loop head). Without evidence the local stays typed
+  and from-ast refuses a mismatched store by name, exactly as on main. Not widening is always safe.
+- **The belief stays fail-closed.** `carries` of a local (what the flow rule asks) is unchanged from main except that
+  a widened local carries. The two questions are one walk with a `Question` parameter (`"may-carry"` / `"evident"`).
+- **The evident walk asks nothing outside the function** (no function result, no script-var home), so a local's
+  answer depends only on the locals of its function, is independent of query order, and needs no isolation from the
+  program-wide memos. The second review found the earlier form order-dependent and wrong for recursion.
+- **Module split.** The local join is `src/ir/source-dynamic-locals.ts` (137 lines, boundaries entry added);
+  `source-dynamic-provenance.ts` keeps the walk and the program-wide questions.
+- **Write list.** The local join reads `preparedOtherWrites` (the binding's writes other than its own declaration,
+  `module-binding-script-var.ts`), on which `preparedBindingRewritten` is now defined, not `scriptVarWrites`: that
+  one declines for the whole file under `with` / direct `eval`, which on this path refuse at their own site.
+- **`self`.** The script var's own-read rule is kept as it was, as the `ownStores` binding the walk reads, since the
+  walk's parameter is now the question.
+
 ### Acceptance
 
 Correctness (`tests/issue-7687-local-storage-join.test.ts`, through `tests/helpers/prepared-node-agreement.ts`,
@@ -118,10 +143,11 @@ programs batched per the helper's note on compile time):
   member) compiles with no abort body and agrees with node, including the run where the stored value is not of the
   initial type (`ch = state.current()` returning a string, `undefined`, an object);
 - a mixed cycle (`a = b; b = s.v;`) agrees with node;
-- a typed copy cycle (`var t = a + b; a = b; b = t;`) compiles to the same bytes as on base;
+- a typed copy cycle (`var t = a + b; a = b; b = t;`) keeps its slots `f64` (asserted on the WAT; the binary is
+  5 814 bytes on base and on the branch, measured);
 - a syntactically annotated local stored a dynamic value still refuses by name (TypeScript source).
 
-Code quality: one write-classification predicate for script vars and locals; no `self` parameter left; no new
+Code quality: one write-classification predicate for script vars and locals; one walk for both questions; no new
 resolver hook; no function over the func budget and no `loc-budget-allow` / `func-budget-allow` grant; the new code
 reads as part of the provenance (same naming, comments say why).
 
@@ -139,61 +165,43 @@ Two walls of the class are other mechanisms and are not in this PR:
 
 ## Result
 
-**What changed** (`src/ir/source-dynamic-provenance.ts`, plus one export in `src/ir/module-binding-script-var.ts`):
+Branch `claude/inspiring-gates-0vbz2g-7687`. Base for every comparison: the same tree with the two changed source
+files taken from main (file copy).
 
-- One write predicate, `storeCarries` (a `value` write carries when its expression does; every other kind but
-  `numeric` is fail-closed dynamic), shared by the script-var join `storesCarry` and the new local join
-  `laterStoresNeedCarrier`.
-- `self` is gone. An `Assumption` (`typed`, and for locals the `group` being answered) replaces it: a script var's
-  `storesCarry` assumes the var itself typed (the old `x = x + 1` rule); a local is answered by `answerLocals`,
-  the least fixpoint over the local and every local its stores read (a local first read meanwhile joins the group,
-  assumed typed). A pass answers every member; a member whose value may then be dynamic leaves `typed`; the loop
-  stops when a pass removes none, so the last pass answers all members under the final assumption. `once` runs
-  every memoized question (results, homes, a fresh local group) with no assumption, so a member still being
-  answered reads as dynamic there and no memo keeps an answer resting on the assumption.
-- The memo holds one `LocalStorage` record per local (`carries`, `carrier`); `localNeedsDynamicCarrier` and
-  `carries` both read it, so the hook and the provenance cannot disagree.
-- `rewrittenStringLocal` became `slotlessValue` (a string, `undefined`, `null` or `void` first value), one arm of
-  `laterStoresNeedCarrier`. The local's write list is `preparedBindingWrites` (the identifier writes
-  `preparedBindingRewritten` already used, now exported), not `scriptVarWrites`: the latter declines for a whole
-  file with `with` / direct `eval`, which would widen every local of such a file; on the Prepared path those routes
-  refuse at their own site (the module's invariant).
-- `isScriptVar` folds the duplicated top-level / module-init test of `bindingCarries` and the old local rule.
+**What changed.** `src/ir/source-dynamic-locals.ts` (new): which locals from-ast widens, as the least fixpoint over the
+locals of a function. `src/ir/source-dynamic-provenance.ts`: the walk takes a question; a local's belief reads the
+local's carrier. `src/ir/module-binding-script-var.ts`: `preparedOtherWrites`. No change in `from-ast.ts`, in the flow
+rule or in any refusal text.
 
-**Measured** (worktree on origin/main `d93a7ae7` + plan commit `dd9b00c0a4`, 2026-12-02; base = same tree with the
-two src files copied back from `HEAD`):
+**Measured, 2026-12-03, head `40893ada91` (before the last merge of main `9c7f9f6e7a`):**
 
-| Check | Base | After |
+| Check | Base | Branch |
 | --- | --- | --- |
-| 10 wall programs (`.tmp/walls.js`, the brief's shapes) | 10 compile with 1 abort body each | 10 compile, 0 abort bodies |
-| typed copy cycle `var t = a + b; a = b; b = t;` | 5 814 bytes | 5 814 bytes |
-| `x = x + 1` / `x = x + y; y = x` loops | 5 798 / 5 810 bytes | 5 798 / 5 810 bytes |
-| mixed cycle `b = s.v` | 1 abort body | 0 abort bodies |
-| `check:prepared-bytes` (803 rows) | — | 3 rows differ, see below |
-| ES5 IR-path sample, 475 rows, `--standalone` | 357 pass / 118 fail | 357 pass / 118 fail, output identical |
+| 10 wall programs (acorn shapes, `.tmp/walls.js`) | 10 abort | 0 abort bodies |
+| acorn `isInAstralSet`, `getLineInfo` standalone | abort (lead's census, not rerun here) | compile, run |
+| typed copy cycle / `x = x + 1` / `x = x + y; y = x` | 5 814 / 5 798 / 5 810 bytes | identical |
+| TypeScript typed locals (`Math.sqrt`, `.length`, copy, recursion) | compile, `f64` | identical bytes |
+| script-var cycle (`c = count + 1; count = c`) | `f64` | `f64` |
 
-The 3 differing prepared-bytes rows are each a function that aborted with this issue's wall on base and compiles with
-no abort body now (probed through `test262-prepared-entry`):
+Still refused, as on main (no evidence): a local stored a member of an object the checker types
+(`var s = { v: 3 }; … b = s.v`), a script `var` of dynamic home, a predeclared for-in head.
 
-- row 41 `function k() { var t = 0; t = x; … }` (`x` a dynamic script home): base `assignment to "t" (f64) got dynamic`;
-- row 145 `var r = 0; … r = r + i` with `i` a hoisted repeated for-head `var`: base `assignment to "r" (f64) got dynamic`;
-- row 630 (`entry.ts`) `var r = 0; r = (b > 1) && c;`: base `assignment to "r" (f64) got dynamic`.
+**Tests.** `tests/issue-7687-local-storage-join.test.ts`, 17 tests. Expectations changed in three existing files,
+each because the refusal correctly moved:
 
-ES5 sample: the 139 ES5 files whose source reassigns an indented `var` after a `function`, plus 336 rows with a
-function-level `var` thinned deterministically (`.tmp/sample.mts`, not committed).
+- `tests/issue-7354-d1-dynamic-carrier.test.ts`: `let n = 0; n = id(1); return n;` now refuses at the annotated
+  `number` result (`flows into number … (ReturnStatement)`), not at the store.
+- `tests/issue-7354-t-truthiness-null.test.ts`: `r = (b > 1) && c` into a local now runs (moved to the new file).
+- `tests/issue-7354-h2-hoisted-var-declaration.test.ts`: the repeated for-head program now runs (returns 4).
 
-**Test expectations changed** (each refusal moved because the local now lives on the carrier):
+Six tests in `tests/issue-7354-u-abort-bodies.test.ts` (2) and `tests/issue-7363-prepared-eval-refusal.test.ts` (4)
+fail on the branch and identically on the base tree.
 
-- `tests/issue-7354-d1-dynamic-carrier.test.ts`: `let n = 0; n = id(1); return n;` in `main(): number` refuses at the
-  annotated result (`flows into number … (ReturnStatement)`) instead of at the store; row relabelled.
-- `tests/issue-7354-h-script-var-dynamic-home.test.ts`: "stored into a typed local" (`t = x`) no longer refuses;
-  row removed, the program runs in the new test's `MOVED_REFUSALS`.
-- `tests/issue-7354-t-truthiness-null.test.ts`: "flowing into a typed local" (`r = (b > 1) && c`) no longer refuses;
-  row removed, the program runs in `MOVED_REFUSALS`.
-- `tests/issue-7354-h2-hoisted-var-declaration.test.ts`: the repeated for-head program runs and returns 4 (positive
-  and wrong-answer runs); the now-unused `refusal` helper is removed.
+**Reviews.** Two adversarial rounds with fresh context. Round 1: NOT MET (regression on typed TypeScript locals,
+unsplit module, two duplicated predicates) — fixed. Round 2: NOT MET (evidence still followed fail-closed program-wide
+questions: recursion, order dependence; non-value writes and array/object stores counted as evidence; dead isolation
+machinery) — fixed by the narrower rule above, which removed that machinery. Rebutted: "belief and evidence are the
+same formula twice" (they are the two questions, deliberately different: fail-closed against known).
 
-New: `tests/issue-7687-local-storage-join.test.ts` (7 tests; 6 of them fail on base): the wall shapes with stored
-values of another type (string, `undefined`, object), Boolean and `void 0`/`null` locals, the moved refusals, typed
-and mixed cycles agreeing with node, the copy cycle's `a`/`b` slots staying `f64` (WAT) while one dynamic source makes
-them `externref`, and an annotated TypeScript local still refusing by name.
+**Found, not in this slice.** `elts.push(x)` of a dynamic value onto `var elts = []` compiles with no abort body and
+traps at run time, on main as on the branch (acorn `parseExprList`).
