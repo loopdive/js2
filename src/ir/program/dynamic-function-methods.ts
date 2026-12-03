@@ -3,10 +3,9 @@
  * (#7557, #7560) §20.2.3 Function.prototype's `call`, `apply` and `bind` and a bound function's [[Call]] (§10.4.1.1), as
  * rungs of the realm's built-in caller (`dynamic-builtin-call.ts`), each only where the source spells the method's
  * name. Every one ends in Call(F, thisArg, list), which throws the dispatcher's TypeError for a value that is not
- * callable and hands a built-in or bound callee back to the caller. `call` passes the arguments the caller already
- * read through the dispatcher's methods, which every program that calls has. A list of run-time length (`apply`'s, a
- * bound function's) goes through the dispatcher over an argument vector (`js.closure.apply-arguments`), which only a
- * program that spells `apply` or `bind` carries. `apply`'s list is CreateListFromArrayLike (§7.3.19): the runtime's
+ * callable and hands a built-in or bound callee back to the caller. Each list (`call`'s arguments after `thisArg`,
+ * `apply`'s, a bound function's) has a run-time length and goes through the dispatcher over an argument vector
+ * (`js.closure.apply-arguments`). `apply`'s list is CreateListFromArrayLike (§7.3.19): the runtime's
  * loop (`js.closure.argument-list`) asks the caller for each element ({@link listElementTest}), because Get and the
  * key's string are the program's.
  */
@@ -18,14 +17,12 @@ import {
   IR_CLOSURE_ARGUMENT_LIST,
   IR_CLOSURE_ARGUMENTS,
   IR_CLOSURE_BIND,
-  irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { functionPrototypeMethodId, type FunctionPrototypeMethod } from "./builtin-prototype-keys.js";
 import {
   bindsFunctions,
   boundFunctionTest,
-  builtinMethodChain,
   functionMethodTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
@@ -36,35 +33,50 @@ import { closureCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-rea
 import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
+import { countedLoop, number, type LoopConstants } from "./slot-instrs.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
 type Arm = (result: IrValueId) => IrInstr[];
-/** The caller's call: a {@link BuiltinCall} with its argument vector and the vector's first elements. */
-export interface CallerCall extends BuiltinCall {
-  readonly vector: IrValueId;
-  readonly values: readonly IrValueId[];
-}
+/** The caller's call: a {@link BuiltinCall} that always has its argument vector. */
+export type CallerCall = BuiltinCall & { readonly argumentVector: IrValueId };
 /** A rung only the caller tests (`BuiltinRung`, over a {@link CallerCall}). */
 export type CallerRung = Pick<BuiltinRung, "name" | "ids"> & {
   readonly test: (b: FunctionMethodBuilders, call: CallerCall) => BuiltinMethodTest;
 };
 
-/** The most arguments after `thisArg` a `call` passes on; a call with more is the run-time abort. */
-export const CALL_ARGUMENTS = 3;
 /**
  * The most elements `apply` reads off an array-like; a longer one is the run-time abort (an engine's own limit is
  * above it, and its RangeError is not modelled).
  */
 const LIST_LIMIT = 10_000;
 
+export { closureCall };
+/** The number of elements of the argument vector `vector`, into `result`. */
+export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
+  closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
+
+/** {@link countedLoop} over the built-in caller's argument `vector` of `count` elements: `body` gets each element. */
+export function forEachArgument(
+  b: ObjectStaticBuilders,
+  vector: IrValueId,
+  count: IrValueId,
+  slot: number,
+  body: (argument: IrValueId, index: IrValueId, constants: LoopConstants) => IrInstr[],
+): IrInstr[] {
+  return countedLoop(b, count, slot, (index, constants) => {
+    const argument = b.fresh();
+    return [closureCall(IR_CLOSURE_ARGUMENT, [vector, index], argument), ...body(argument, index, constants)];
+  });
+}
+
 /** Element `index` of the argument vector `vector` (`undefined` past its end). */
 export function argumentOf(b: ObjectStaticBuilders, vector: IrValueId, index: number) {
   const [position, value] = [b.fresh(), b.fresh()];
-  return { value, instrs: [numberConst(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
+  return { value, instrs: [number(index, position), closureCall(IR_CLOSURE_ARGUMENT, [vector, position], value)] };
 }
 
 /** `then` where the call's `this` is callable, else a TypeError, into `result` (IsCallable(func), `apply`'s and `bind`'s step 2). */
@@ -77,38 +89,36 @@ function whereCallable(b: ObjectStaticBuilders, call: BuiltinCall, then: Arm, re
 }
 
 /**
- * §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, args), the dispatcher's call of `this`
- * with as many of `values` (the vector's first elements) as the vector holds after `thisArg`.
+ * Call(`callee`, `thisArg`, list) into `result`, where list is `head`'s elements from `from` followed by `tail`'s
+ * (null: none).
  */
-function call(b: ObjectStaticBuilders, { instr, receiver, values, vector }: CallerCall, result: IrValueId): IrInstr[] {
-  const count = b.fresh();
-  const passing = Array.from({ length: CALL_ARGUMENTS + 1 }, (_, passed) => (): BuiltinMethodTest => {
-    const [bound, cond] = [b.fresh(), b.fresh()];
-    return {
-      instrs: [
-        numberConst(passed + 1, bound),
-        { kind: "binary", op: "f64.le", lhs: count, rhs: bound, result: cond, resultType: BOOLEAN },
-      ],
-      cond,
-      answer: (r) => [
-        {
-          kind: "call",
-          target: irClosureMethodReference(passed),
-          args: [values[0]!, receiver, ...values.slice(1, 1 + passed)],
-          result: r,
-          resultType: CARRIER,
-        },
-      ],
-    };
-  });
+function callSpliced(
+  b: ObjectStaticBuilders,
+  callee: IrValueId,
+  thisArg: IrValueId,
+  head: IrValueId,
+  from: number,
+  tail: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [start, list] = [b.fresh(), b.fresh()];
   return [
-    closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
-    ...builtinMethodChain(
-      b,
-      passing,
-      (r) => b.abort(instr, `Function.prototype.call with more than ${CALL_ARGUMENTS} arguments after thisArg`, r),
-      CARRIER,
-    )(result),
+    number(from, start),
+    closureCall(IR_CLOSURE_ARGUMENTS, [head, start, tail], list),
+    closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [callee, thisArg, list], result),
+  ];
+}
+
+/** §20.2.3.3 Function.prototype.call(thisArg, ...args): Call(`this`, thisArg, the vector's elements after it). */
+function call(
+  b: ObjectStaticBuilders,
+  { receiver, args, argumentVector: vector }: CallerCall,
+  result: IrValueId,
+): IrInstr[] {
+  const none = b.fresh();
+  return [
+    { kind: "const", value: { kind: "null", ty: CARRIER }, result: none, resultType: CARRIER },
+    ...callSpliced(b, receiver, args[0]!, vector, 1, none, result),
   ];
 }
 
@@ -116,15 +126,17 @@ function call(b: ObjectStaticBuilders, { instr, receiver, values, vector }: Call
  * A bound function's [[Call]] (§10.4.1.1): Call of its target with its bound `this` and its bound arguments followed
  * by the call's (`vector`'s). `record` is `[target, boundThis, ...boundArgs]`.
  */
-function boundCall(b: ObjectStaticBuilders, record: IrValueId, { vector }: CallerCall, result: IrValueId): IrInstr[] {
+function boundCall(
+  b: ObjectStaticBuilders,
+  record: IrValueId,
+  { argumentVector: vector }: CallerCall,
+  result: IrValueId,
+): IrInstr[] {
   const [target, thisArg] = [argumentOf(b, record, 0), argumentOf(b, record, 1)];
-  const [start, list] = [b.fresh(), b.fresh()];
   return [
     ...target.instrs,
     ...thisArg.instrs,
-    numberConst(2, start),
-    closureCall(IR_CLOSURE_ARGUMENTS, [record, start, vector], list),
-    closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [target.value, thisArg.value, list], result),
+    ...callSpliced(b, target.value, thisArg.value, record, 2, vector, result),
   ];
 }
 
@@ -133,7 +145,10 @@ function boundCall(b: ObjectStaticBuilders, record: IrValueId, { vector }: Calle
  * the program passes one), the array-like as `this` and the index as its one argument answers
  * Get(this, ToString(index)).
  */
-function listElementTest(b: ObjectStaticBuilders, { instr, callee, receiver, vector }: CallerCall): BuiltinMethodTest {
+function listElementTest(
+  b: ObjectStaticBuilders,
+  { instr, callee, receiver, argumentVector: vector }: CallerCall,
+): BuiltinMethodTest {
   const cond = b.fresh();
   return {
     instrs: [{ kind: "unary", op: "ref.is_null", rand: callee, result: cond, resultType: BOOLEAN }],
@@ -170,13 +185,13 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
   };
   const none: Arm = (r) => {
     const zero = b.fresh();
-    return [numberConst(0, zero), ...callWith(zero, r)];
+    return [number(0, zero), ...callWith(zero, r)];
   };
   const arrayLike: Arm = (r) => {
     const [count, limit, short] = Array.from({ length: 3 }, b.fresh);
     return [
       ...readArrayLikeLength(b, instr, argArray, count).instrs,
-      numberConst(LIST_LIMIT, limit),
+      number(LIST_LIMIT, limit),
       { kind: "binary", op: "f64.le", lhs: count, rhs: limit, result: short, resultType: BOOLEAN },
       b.branch(
         short,
@@ -208,7 +223,7 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
  * `caller`).
  */
 function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrInstr[] {
-  const { vector } = call;
+  const { argumentVector: vector } = call;
   const create: Arm = (r) => {
     const [bound, length, name, nameValue, no] = Array.from({ length: 5 }, b.fresh);
     return [
@@ -233,7 +248,7 @@ function boundLength(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValue
   const [value, has, count, one, after, bound] = Array.from({ length: 6 }, b.fresh);
   const length = getNamed(b, receiver, "length", value);
   const remaining = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    if (kind !== "number") return [numberConst(0, r)];
+    if (kind !== "number") return [number(0, r)];
     const [target, whole, left] = [b.fresh(), b.fresh(), b.fresh()];
     return [
       b.intrinsic(instr, "js.number.unbox", [value], target),
@@ -245,14 +260,14 @@ function boundLength(b: ObjectStaticBuilders, call: BuiltinCall, vector: IrValue
   return [
     ...length.instrs,
     closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
-    numberConst(1, one),
+    number(1, one),
     { kind: "binary", op: "f64.sub", lhs: count, rhs: one, result: after, resultType: F64 },
     ...nonNegative(b, after, bound),
     ...b.selectorCall("js.object.has-own", [receiver, length.key], 0, has),
     b.branch(
       has,
       (r) => [length.get, ...b.kindChain(instr, value, r, remaining, b.kinds.kindsOf(value), F64)],
-      (r) => [numberConst(0, r)],
+      (r) => [number(0, r)],
       result,
       F64,
     ),

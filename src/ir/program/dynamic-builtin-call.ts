@@ -8,22 +8,21 @@
  * existed. None of them has a [[Construct]] ({@link heldNonConstructors}).
  */
 import { STRING_FROM_CHAR_CODE, STRING_FROM_CHAR_CODE_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
-  CALL_ARGUMENTS,
+  argumentCount,
   argumentOf,
+  forEachArgument,
   functionMethodRungs,
   type CallerCall,
   type FunctionMethodBuilders,
 } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { closureCall, realmCall } from "./dynamic-realm-calls.js";
-import { indexLoop } from "./dynamic-index-loop.js";
-import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import { CARRIER, F64, carried } from "./dynamic-value-types.js";
 
 /** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
 const BUILTIN_ARGUMENTS = 3;
@@ -50,21 +49,16 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
 export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrInstr[] {
   const [callee, receiver, vector] = instr.args as [IrValueId, IrValueId, IrValueId];
-  const calls = b.program.objects.prototypeMethodNames.has("call");
-  const reads = Array.from({ length: calls ? 1 + CALL_ARGUMENTS : BUILTIN_ARGUMENTS }, (_, index) =>
-    argumentOf(b, vector, index),
-  );
-  const values = reads.map((read) => read.value);
+  const reads = Array.from({ length: BUILTIN_ARGUMENTS }, (_, index) => argumentOf(b, vector, index));
+  const args = reads.map((read) => read.value);
   const call: CallerCall = {
     instr,
     callee,
     receiver,
-    args: values.slice(0, BUILTIN_ARGUMENTS),
-    radix: { value: values[0]! },
+    args,
+    radix: { value: args[0]! },
     detached: true,
     argumentVector: vector,
-    values,
-    vector,
   };
   const tests = [...functionMethodRungs(b.program), ...valueRungs(b.program)].map((rung) => () => rung.test(b, call));
   const fixed = (r: IrValueId): IrInstr[] => [
@@ -79,23 +73,32 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrIn
   if (!holdsFromCharCode(b.program)) return fixed(instr.result!);
   return builtinMethodChain(
     b,
-    [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))],
+    [
+      () =>
+        identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) =>
+          fromCharCode(b, instr, vector, r, b.slot("fromCharCodeIndex", { kind: "f64" })),
+        ),
+    ],
     fixed,
     CARRIER,
   )(instr.result!);
 }
 
 /** Convert the argument vector left to right into one preallocated UTF-16 array. */
-function fromCharCode(b: FunctionMethodBuilders, instr: Call, vector: IrValueId, result: IrValueId): IrInstr[] {
-  const [count, buffer, zero] = [b.fresh(), b.fresh(), b.fresh()];
+function fromCharCode(
+  b: FunctionMethodBuilders,
+  instr: Call,
+  vector: IrValueId,
+  result: IrValueId,
+  indexSlot: number,
+): IrInstr[] {
+  const [count, buffer] = [b.fresh(), b.fresh()];
   return [
-    closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], count, F64),
+    argumentCount(vector, count),
     realmCall("js.object.string-buffer", [count], buffer),
-    numberConst(0, zero),
-    ...indexLoop(b, "fromCharCode index", zero, count, (index) => {
-      const [argument, numeric] = [b.fresh(), b.fresh()];
+    ...forEachArgument(b, vector, count, indexSlot, (argument, index) => {
+      const numeric = b.fresh();
       return [
-        closureCall(IR_CLOSURE_ARGUMENT, [vector, index], argument),
         ...b.toNumber(instr, argument, numeric),
         realmCall("js.object.string-buffer-put", [buffer, index, numeric]),
       ];

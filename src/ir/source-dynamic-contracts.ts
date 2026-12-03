@@ -43,6 +43,7 @@ import {
 import { legalizeDynamicAllocations } from "./program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
+import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
   absentProgramGlobal,
@@ -73,14 +74,14 @@ import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsLength } from "./analysis/ast-scope.js";
+import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
   readsAmbientThisGlobal,
 } from "../shared/body-references-own-this.js";
-import { isScriptThis } from "./this-binding.js";
+import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
@@ -340,7 +341,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
-    readonly holdsMathObject?: () => boolean;
+    readonly heldRealmObject?: (name: string) => string | undefined;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -348,7 +349,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
      * installs no receiver, so then every call of a closure value is the dispatcher's, which installs one.
      */
     readonly closuresBindReceivers?: () => boolean;
-    readonly closuresReadArgumentsLength?: () => boolean;
+    readonly closuresReadArgumentsEntry?: () => boolean;
     /** (#7354 O7) A dynamic value's named member takes a compound write (from-ast `lowerDynamicMemberCompound`). */
     readonly dynamicCompoundMemberWrites?: () => boolean;
     /** (#7354 C2) {@link ProgramDynamicContracts.codeStrictness} of a function expression. */
@@ -367,8 +368,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly dynamicDeleteBoxesExternref?: () => boolean;
     /** (#7377) for-in over a dynamic receiver through the realm's key snapshot (`FOR_IN_PLAN`). */
     readonly dynamicForInPlan?: () => typeof FOR_IN_PLAN;
-    /** (#7609) A `this` of script code reads the realm's global object (`isScriptThis`). */
-    readonly globalObjectThis?: (expr: ts.Expression) => boolean;
+    /** (#7609) The source's top-level `this` binding. */
+    readonly topLevelThis?: TopLevelThisPlan;
   };
   /**
    * (#7363 A4) Some sloppy function binds ambient `this`, which a plain call makes the global object, and lets it
@@ -406,6 +407,18 @@ export interface RefusalOwners {
   readonly abortSite: (fn: IrFunction, reason: string) => number | undefined;
 }
 
+export interface DynamicSourceInput {
+  readonly checker: ts.TypeChecker;
+  readonly policy: SourcePolicy;
+  readonly entrySource?: ts.SourceFile;
+  /** Explicit goal for the entry only. */
+  readonly entrySourceGoal?: "script" | "module";
+  readonly codeStrictness?: (node: ts.Node) => boolean;
+  readonly inventoryOptions?: {
+    readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
+  };
+}
+
 /**
  * `allocations` is the producer's registry: (#7354 Fa) the legalization re-types the closure sites in it. `input` is
  * the producer's: its checker, policy and the compiler's answer to the strictness of a piece of code. (#7363 A3)
@@ -417,14 +430,7 @@ export interface RefusalOwners {
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
  */
 export function programDynamicContracts(
-  input: {
-    readonly checker: ts.TypeChecker;
-    readonly policy: SourcePolicy;
-    readonly codeStrictness?: (node: ts.Node) => boolean;
-    readonly inventoryOptions?: {
-      readonly resolvedDependencies?: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]>;
-    };
-  },
+  input: DynamicSourceInput,
   sourceFiles: readonly ts.SourceFile[],
   allocations: AllocSiteRegistry,
   startupSources: readonly ts.SourceFile[],
@@ -443,10 +449,12 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   const source = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 || blockFunctions.length > 0 || (functionObjects && literalFunctionSites),
     globals,
+    topLevelThis,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
@@ -488,18 +496,21 @@ export function programDynamicContracts(
           staticFunctionValue: (declaration) =>
             !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
-          closuresReadArgumentsLength: () => receivers.closuresReadArgumentsLength,
+          closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
-          holdsMathObject: () => objects.realmFamilies.has("math"),
+          heldRealmObject: (name) => {
+            const object = realmObjectOf(name);
+            return object && objects.realmFamilies.has(object.family) ? object.id : undefined;
+          },
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,
           dynamicDeleteSymbol: (site) => irDynamicDeleteHelperName(input.codeStrictness?.(site) !== false),
           dynamicDeleteBoxesExternref: () => true,
           dynamicForInPlan: () => FOR_IN_PLAN,
-          globalObjectThis: isScriptThis,
+          topLevelThis,
         }
       : {},
     result: (declaration) =>
@@ -551,16 +562,16 @@ function receiverBindings(
   codeStrictness: CodeStrictness,
 ): {
   readonly closuresBindReceivers: boolean;
-  readonly closuresReadArgumentsLength: boolean;
+  readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
 } {
   let closuresBindReceivers = false;
-  let closuresReadArgumentsLength = false;
+  let closuresReadArgumentsEntry = false;
   let ambientThisMayBeGlobal = false;
   const visit = (node: ts.Node): void => {
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsLength ||= readsOwnArgumentsLength(node);
+      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
         functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
@@ -568,7 +579,7 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return { closuresBindReceivers, closuresReadArgumentsLength, ambientThisMayBeGlobal };
+  return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal };
 }
 
 /**

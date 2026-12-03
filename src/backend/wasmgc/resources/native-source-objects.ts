@@ -23,7 +23,7 @@ import type {
 } from "../../../wasm/physical/module-reservations.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import { buildDateDaysFromCivil, buildDateUTC } from "../../../runtime/wasmgc/values/date-calendar-bodies.js";
-import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { buildComputedPropertyKnown } from "../../../runtime/wasmgc/values/builtin-function-prototype-bodies.js";
 import {
   createRealmDate,
   readRealmDateTime,
@@ -78,6 +78,8 @@ import {
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
+  DATE_PROTOTYPE_ID,
+  NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
@@ -103,6 +105,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
@@ -120,10 +123,15 @@ export interface NativeSourceObjectDependencies {
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
   readonly date?: TypeReservation;
+  readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
+  readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
 const F64 = { kind: "f64" } as const;
+const ROOT_KEYS = NATIVE_REALM_CATALOG.intrinsics
+  .find((row) => row.id === OBJECT_PROTOTYPE_ID)!
+  .properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
 function createOperands({ layouts, storage, kernel }: NativeSourceObjectDependencies): SourceObjectCreateOperands {
   return {
     objectTypeIdx: layouts.object.typeIndex,
@@ -243,8 +251,31 @@ type Row =
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
+/** The realm string literals RegExpBuiltinExec reads: the `lastIndex` key and its errors' messages and name. */
+const REGEXP_MATCH_LITERALS = [
+  "lastIndex",
+  "Cannot assign to read only property 'lastIndex'",
+  "RegExp exceeded the native step budget",
+  "RangeError",
+];
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
+  "js.object.create-regexp": {
+    binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
+    literals: ["lastIndex"],
+  },
+  "js.object.is-regexp": {
+    binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
+  },
+  "js.object.regexp-match": {
+    binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
+    literals: REGEXP_MATCH_LITERALS,
+  },
+  // (#7715) The match Array's own keys beyond its indices.
+  "js.object.regexp-exec": {
+    binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
+    literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
+  },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
     body: (_dependencies, _tx, _helpers, daysFromCivil): SourceObjectDefinition => {
@@ -348,6 +379,16 @@ const ROWS = {
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
+  },
+  "js.object.computed-known": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    literals: ROOT_KEYS,
+    body: (dependencies, tx) =>
+      buildComputedPropertyKnown(
+        nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+        dependencies.kernel.functions.has.handle,
+        ROOT_KEYS.map(literalKey(tx, dependencies)),
+      ),
   },
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
