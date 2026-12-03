@@ -1,7 +1,8 @@
 ---
 id: 7717
 title: "Prepared path: run-time-index arguments reads (declaration and function-expression frames)"
-status: in-progress
+status: done
+completed: 2026-12-03
 created: 2026-12-03
 updated: 2026-12-03
 priority: high
@@ -55,7 +56,7 @@ The extras vector is non-null whenever a read reaches it (idx in [formals, count
 
 ### Changes
 1. ast-scope.ts: split `literalArgumentIndex` into `argumentElementKey(access, fn): number | "computed" | undefined` + simple-formals predicate (receiver/callee-position/nesting/unique-formal checks stay in one place); owners FunctionDeclaration | FunctionExpression; `ArgumentsUsePlan.computedReads: boolean`; computed key in read position → "indexed"; after the walk → "other" if computedReads with writes/deletes, or an FE has any write/delete. Rename `readsOwnArgumentsLength` → `readsOwnArgumentsEntry` (FE with "length" or "indexed"), feeding the program-wide flag (source-dynamic-contracts.ts ~561, so typed closure calls publish argc to an indexed FE) and from-ast ~16240.
-2. arguments-object.ts (199 lines; target ≤ 290): frame owner widened; `extrasVector` taken in the prologue via new callable `js.closure.extras-vector`, only when computedReads, BEFORE the count (reading the count clears __extra_args); extract `suppliedPosition`/`missingPosition` from `indexedArgumentAccess` (which must get shorter); `checkedMissingArgument` takes the key as IrValueId (literal caller passes the same string const as today → same bytes); add `computedArgumentRead` next to `indexedArgumentAccess`; `plannedArgumentIndex` → `plannedArgumentRead(expr, frame): number | "computed" | undefined` (also used by the undefined-compare guard from-ast ~15558); factor the js.value.unsupported box into one helper; `functionArgumentsFrame` drops its isFunctionDeclaration guard.
+2. arguments-object.ts (199 lines; target ≤ 290): frame owner widened; `extrasVector` taken in the prologue via new callable `js.closure.extras-vector`, only when computedReads, BEFORE the count (reading the count clears __extra_args); extract `suppliedPosition`/`missingPosition` from `indexedArgumentAccess` (which must get shorter); `checkedMissingArgument` takes the key as IrValueId (literal caller passes the same string const as today → same bytes); add `computedArgumentRead` next to `indexedArgumentAccess`; `plannedArgumentIndex` → `plannedArgumentRead(expr, frame): number | ComputedReads | undefined` (as built; the plan said `"computed"`) (also used by the undefined-compare guard from-ast ~15558); factor the js.value.unsupported box into one helper; `functionArgumentsFrame` drops its isFunctionDeclaration guard.
 3. from-ast.ts: lowerFunction (~2075) unchanged behaviour (decls); lowerClosureExpressionWithSignature (~16647) calls functionArgumentsFrame(expr, incoming, {unselected, functionCodeStrict, resolver}, builder) then the count, replacing the inline `{ count }`; option `readsArgumentsLength` → `readsArgumentsEntry` (promise-delay-lowering.ts ~73); `lowerIndexedArgument` (~6893) dispatches to the computed arm.
 4. direct-call-arity.ts ~59: `publishExtras = over && use === "indexed" && (extras.size > 0 || computedReads)`.
 5. New callable `js.closure.extras-vector` () -> externref, body `global.get __extra_args; extern.convert_any`, next to `argument-extra` in the same shape in: ir/core/closure-invocation-callables.ts, ir/runtime/closure-invocation-callables.ts (FIXED table), ir/runtime/contracts/manifest.ts, ir/program/native-invocation-requirements.ts, backend/wasmgc/resources/native-invocation.ts, body in runtime/wasmgc/values/closure-invocation-bodies.ts. Verify using `argument` does not pull in install-builtin-caller.
@@ -91,6 +92,22 @@ Take the extras vector before emitDynArgumentsLength (it clears __extra_args). D
   renamed `closuresReadArgumentsEntry`.
 - A nested declaration keeps its asymmetric rule (literal reads "indexed", computed "other"): both shapes abort in
   the lifted closure, which builds no frame; the rule keeps each one's pre-#7717 output.
+
+## Result (2026-12-03)
+
+- Shape A (acorn `Parser.extend` as a method) and shape B (declaration called
+  over arity) run on the Prepared standalone path; S8.8_A2_T3's function agrees
+  with node. A boolean key (i32 carrier) demotes; a non-Number dynamic key is the
+  run-time abort.
+- Tests: `issue-7717-prepared-computed-arguments` 23/23,
+  `issue-7562-prepared-arguments` 54/54 (one classification row now `"indexed"`
+  for an evaluated key, intended), `arguments-object` pass; `check:ir-fallbacks` OK.
+- Bytes vs origin/main `c091df9b`: `byte-diff-corpus --corpus sample` IDENTICAL
+  (2226); `check:prepared-bytes` 804/804 rows identical.
+- `arguments-object.ts` 327 lines (plan target ≤ 290 not met; gates pass, no grant).
+- Found, unrelated (fails on main too): `a[i|0]` on a plain array after a loop
+  throws PreparedIrProgramInvariantError "i32.trunc_sat_f64_s operand must be f64,
+  got externref".
 
 ## Follow-up (not this issue)
 
