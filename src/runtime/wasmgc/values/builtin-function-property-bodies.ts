@@ -11,6 +11,7 @@ import {
 } from "./builtin-function-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly entryTypeIdx: number;
@@ -100,9 +101,56 @@ export function findInStorage(
         call(d.findOrdinary),
       ];
 }
+/**
+ * (#7739) The abort of an unknown own miss on the identity-only storage (an `$Object`) `storage` leaves: a call of the
+ * named abort of the entry or object it is, so a trap's innermost frame names the catalog row the realm does not model.
+ * The identity mark is set on those alone, so the final `unreachable` only closes the sequence.
+ */
+function abortUnmodelledKey(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
+  const entries = d.entries.flatMap(({ unmodelledAbort, singleton, typeIdx }) =>
+    unmodelledAbort === undefined
+      ? []
+      : [
+          {
+            abort: unmodelledAbort,
+            target: [
+              { op: "global.get", index: singleton },
+              { op: "ref.as_non_null" },
+              { op: "struct.get", typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+              { op: "any.convert_extern" },
+              { op: "ref.cast", typeIdx: d.objectTypeIdx },
+            ] as Instr[],
+          },
+        ],
+  );
+  const objects = d.objects.flatMap(({ unmodelledAbort, global }) =>
+    unmodelledAbort === undefined
+      ? []
+      : [
+          {
+            abort: unmodelledAbort,
+            target: [
+              { op: "global.get", index: global },
+              { op: "any.convert_extern" },
+              { op: "ref.cast", typeIdx: d.objectTypeIdx },
+            ] as Instr[],
+          },
+        ],
+  );
+  return [
+    ...[...entries, ...objects].flatMap(({ abort, target }): Instr[] => [
+      ...structuredClone(storage),
+      ...target,
+      { op: "ref.eq" },
+      { op: "if", blockType: empty, then: [call(abort)] },
+    ]),
+    { op: "unreachable" },
+  ];
+}
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
-  if (!d.provenOwnMisses.length) return abortIfIdentityOnly(d, storage);
+  if (!d.provenOwnMisses.length)
+    return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledKey(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
@@ -120,7 +168,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     },
   ]);
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
-    { op: "block", blockType: empty, body: [...proven, { op: "unreachable" }] },
+    { op: "block", blockType: empty, body: [...proven, ...abortUnmodelledKey(d, storage)] },
   ]);
 }
 

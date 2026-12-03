@@ -216,20 +216,23 @@ const RECORD_SIGNATURES = {
   toBoolean: { params: [EXTERNREF], results: [I32] },
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-/** ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's types. */
-function toBooleanDefinition(
-  { values, kernel }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
+/**
+ * ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's value types and its
+ * AnyString. (#7739) Also `RegExp.prototype.flags`' reads.
+ */
+export function realmToBooleanDefinition(
+  types: NativeSourceObjectDependencies["values"]["types"],
+  anyStringTypeIdx: number,
 ): SourceObjectDefinition {
   return {
     locals: buildToBooleanLocals(),
     body: buildToBooleanBody({
-      anyValueTypeIdx: values.types.anyValue.typeIndex,
+      anyValueTypeIdx: types.anyValue.typeIndex,
       internalizeOnce: true,
-      boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
-      boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
+      boxNumberTypeIdx: types.boxedNumber.typeIndex,
+      boxBooleanTypeIdx: types.boxedBoolean.typeIndex,
       bigIntTypeIdx: undefined,
-      anyStringTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      anyStringTypeIdx,
     }),
   };
 }
@@ -755,7 +758,13 @@ export function fillNativeSourceObjectResources(
     toPropertyDescriptor: helpers.toPropertyDescriptor.handle,
   };
   if (helpers) {
-    tx.fillFunction(helpers.toBoolean, toBooleanDefinition(owner.dependencies, tx));
+    tx.fillFunction(
+      helpers.toBoolean,
+      realmToBooleanDefinition(
+        owner.dependencies.values.types,
+        nativeBuiltinFunctionRequestDependencies(tx, owner.dependencies.kernel.requests).strings.layout.anyStrTypeIdx,
+      ),
+    );
     tx.fillFunction(
       helpers.toPropertyDescriptor,
       buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
