@@ -92,10 +92,11 @@ export function reserveNativeErrorResources(
     }),
   });
   const errors = names.map(reserveNew);
+  const token = (name: ErrorName) => errors.find((error) => error.name === name)!.token;
   const pack = Object.freeze({
     type,
-    newTypeError: errors[0]!.token,
-    raised: Object.freeze(Object.fromEntries(errors.slice(1).map(({ name, token }) => [name, token]))),
+    newTypeError: token("TypeError"),
+    raised: Object.freeze(Object.fromEntries((requirements.raises ?? []).map((name) => [name, token(name)]))),
   });
   owners.set(pack, {
     tx,

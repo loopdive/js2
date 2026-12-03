@@ -84,13 +84,12 @@ function record(input: unknown, allowed: readonly string[], required = allowed):
   for (const key of required) if (!Object.hasOwn(fields, key)) fail("missing data field " + key);
   return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value]));
 }
+const RAISED_ORDER: readonly string[] = Object.keys(NATIVE_ERROR_TAGS).filter((name) => name !== "TypeError");
 /** A list of distinct raised errors in `NATIVE_ERROR_TAGS` order, the order their constructors are reserved in. */
 function isRaisedErrorList(value: unknown): value is readonly RaisedErrorName[] {
-  const order = Object.keys(NATIVE_ERROR_TAGS).filter((name) => name !== "TypeError");
-  return (
-    Array.isArray(value) &&
-    value.every((name, index) => order.indexOf(name) > (index === 0 ? -1 : order.indexOf(value[index - 1])))
-  );
+  if (!Array.isArray(value)) return false;
+  const positions = value.map((name) => RAISED_ORDER.indexOf(name));
+  return positions.every((position, index) => position >= 0 && (index === 0 || positions[index - 1]! < position));
 }
 function dataTree(value: unknown, seen = new Set<object>()): void {
   if (typeof value === "function" || typeof value === "symbol") fail("non-data declaration value");

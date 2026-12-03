@@ -54,6 +54,7 @@ const LAST_INDEX_DESCRIPTOR =
 export function declareNativeRealmRegExpResources(
   key: string,
   keys: { readonly object: string; readonly propMap: string; readonly matcher: string },
+  constructs: boolean,
 ): NativeResourceRecipe {
   const objectKey = key + ":object";
   const declarations: NativeStringValueDeclaration[] = [
@@ -81,6 +82,17 @@ export function declareNativeRealmRegExpResources(
       name: "__realm_is_regexp",
       signature: { params: [{ kind: "externref" }], results: [{ kind: "i32" }] },
     },
+    ...(constructs
+      ? ([
+          {
+            key: key + ":construct",
+            role: ["realm-regexp", "construct"],
+            space: "function",
+            name: "__realm_regexp_construct",
+            signature: { params: [{ kind: "externref" }, { kind: "externref" }], results: [{ kind: "externref" }] },
+          },
+        ] satisfies NativeStringValueDeclaration[])
+      : []),
   ];
   return freezeNativeResourceRecipe({
     declarations,
@@ -104,19 +116,19 @@ export function reserveNativeRealmRegExpResources(
   },
 ) {
   const { object, propMap, matcher, compiler } = inputs;
-  const recipe = declareNativeRealmRegExpResources(key, {
-    object: object.key,
-    propMap: propMap.key,
-    matcher: matcher.key,
-  });
+  const recipe = declareNativeRealmRegExpResources(
+    key,
+    { object: object.key, propMap: propMap.key, matcher: matcher.key },
+    compiler !== undefined,
+  );
   const records = executeNativeResourceRecipe(tx, recipe, new Map([object, propMap, matcher].map((t) => [t.key, t])));
   const carrier = requireNativeDeclaredReservation(records, key + ":object", "type");
   const create = requireNativeDeclaredReservation(records, key + ":create", "function");
   const isRegExp = requireNativeDeclaredReservation(records, key + ":is-regexp", "function");
-  const EXT = { kind: "externref" } as const;
-  const construct = compiler
-    ? tx.reserveFunction(key + ":construct", "__realm_regexp_construct", { params: [EXT, EXT], results: [EXT] })
-    : undefined;
+  const construction = compiler && {
+    compiler,
+    construct: requireNativeDeclaredReservation(records, key + ":construct", "function"),
+  };
 
   function fill(dependencies: {
     readonly initialize: FunctionReservation;
@@ -125,7 +137,7 @@ export function reserveNativeRealmRegExpResources(
     readonly lastIndexKey: readonly Instr[];
     readonly boxNumber: FunctionReservation;
     readonly defineData: FunctionReservation;
-    /** (#7699) Where the realm constructs: the flatten of a string, and a SyntaxError's throw. */
+    /** (#7699) Where the realm constructs: its SyntaxError's throw and its `undefined`. */
     readonly construction?: NativeRealmRegExpConstruction;
   }) {
     const { initialize, prototype, createMatcher, lastIndexKey, boxNumber, defineData } = dependencies;
@@ -147,7 +159,7 @@ export function reserveNativeRealmRegExpResources(
       { op: "local.get", index: local },
     ];
     tx.fillFunction(create, {
-      locals: [{ name: "regexp", type: EXT }],
+      locals: [{ name: "regexp", type: { kind: "externref" } }],
       body: realmObject(
         [
           { op: "local.get", index: 0 },
@@ -156,10 +168,11 @@ export function reserveNativeRealmRegExpResources(
         1,
       ),
     });
-    if (construct && compiler) {
-      if (!dependencies.construction) throw new Error("native RegExp construction requires its dependencies");
-      tx.fillFunction(construct, constructBody(compiler, dependencies.construction, realmObject));
-    }
+    if (construction)
+      tx.fillFunction(
+        construction.construct,
+        constructBody(construction.compiler, dependencies.construction!, realmObject),
+      );
     tx.fillFunction(isRegExp, {
       locals: [],
       body: [
@@ -169,20 +182,19 @@ export function reserveNativeRealmRegExpResources(
       ],
     });
   }
-  return Object.freeze({ recipe, carrier, create, isRegExp, construct, fill });
+  return Object.freeze({ recipe, carrier, create, isRegExp, construct: construction?.construct, fill });
 }
 
 export interface NativeRealmRegExpConstruction {
-  readonly flatten: FunctionReservation;
-  readonly anyStringTypeIdx: number;
   readonly throwSyntax: () => Instr[];
+  readonly undefinedValue: () => Instr[];
 }
 
 /**
  * (#7699) `__realm_regexp_construct(pattern, flags)` over two strings: the flag parse (a SyntaxError for an unknown or
  * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object. Where
  * the realm's `exec` builds no `groups` or `indices` (the compiler's `mayNameGroup`), a `d` flag or a pattern that may
- * name a group answers `null` too.
+ * name a group answers `undefined`, so the caller's abort names that cause apart from the compiler's `null`.
  */
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
@@ -190,48 +202,50 @@ function constructBody(
   realmObject: (matcher: readonly Instr[], local: number) => Instr[],
 ): { locals: LocalDef[]; body: Instr[] } {
   const [bits, pattern, matcher, regexp] = [2, 3, 4, 5];
-  const string = (param: number): Instr[] => [
+  const flat = (param: number): Instr[] => [
     { op: "local.get", index: param },
     { op: "any.convert_extern" },
-    { op: "ref.cast", typeIdx: d.anyStringTypeIdx },
+    { op: "ref.cast", typeIdx: compiler.layout.anyStrTypeIdx },
+    { op: "call", funcIdx: compiler.flatten.handle },
   ];
-  const refuseIf = (cond: Instr[]): Instr[] => [
+  const answerIf = (cond: Instr[], answer: Instr[]): Instr[] => [
     ...cond,
-    { op: "if", blockType: { kind: "empty" }, then: [{ op: "ref.null.extern" }, { op: "return" }], else: [] },
+    { op: "if", blockType: { kind: "empty" }, then: [...answer, { op: "return" }], else: [] },
   ];
   return {
     locals: [
       { name: "bits", type: { kind: "i32" } },
-      { name: "pattern", type: { kind: "ref", typeIdx: d.anyStringTypeIdx } },
+      { name: "pattern", type: { kind: "ref", typeIdx: compiler.layout.nativeStrTypeIdx } },
       { name: "matcher", type: { kind: "ref_null", typeIdx: compiler.carrier.typeIndex } },
       { name: "regexp", type: { kind: "externref" } },
     ],
     body: [
-      ...string(1),
-      { op: "call", funcIdx: d.flatten.handle },
+      ...flat(1),
       { op: "call", funcIdx: compiler.flagBits.handle },
       { op: "local.tee", index: bits },
       { op: "i32.const", value: -1 },
       { op: "i32.eq" },
       { op: "if", blockType: { kind: "empty" }, then: d.throwSyntax(), else: [] },
-      ...string(0),
+      ...flat(0),
       { op: "local.set", index: pattern },
       ...(compiler.mayNameGroup
-        ? refuseIf([
-            { op: "local.get", index: bits },
-            { op: "i32.const", value: RE_FLAG_D },
-            { op: "i32.and" },
-            { op: "local.get", index: pattern },
-            { op: "call", funcIdx: d.flatten.handle },
-            { op: "call", funcIdx: compiler.mayNameGroup.handle },
-            { op: "i32.or" },
-          ])
+        ? answerIf(
+            [
+              { op: "local.get", index: bits },
+              { op: "i32.const", value: RE_FLAG_D },
+              { op: "i32.and" },
+              { op: "local.get", index: pattern },
+              { op: "call", funcIdx: compiler.mayNameGroup.handle },
+              { op: "i32.or" },
+            ],
+            d.undefinedValue(),
+          )
         : []),
       { op: "local.get", index: pattern },
       { op: "local.get", index: bits },
       { op: "call", funcIdx: compiler.driver.handle },
       { op: "local.tee", index: matcher },
-      ...refuseIf([{ op: "ref.is_null" }]),
+      ...answerIf([{ op: "ref.is_null" }], [{ op: "ref.null.extern" }]),
       ...realmObject([{ op: "local.get", index: matcher }, { op: "ref.as_non_null" }], regexp),
     ],
   };

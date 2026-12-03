@@ -76,14 +76,16 @@ function makeRxEnv(ctx: CodegenContext): RxEnv {
     tag: ensureExnTag(ctx),
     fn,
     propertySpans: regexPropertySpans(ctx),
-    define: (name, definition) =>
+    define: (name, signature, build) => {
+      const { locals, body } = build();
       pushDefinedFunc(ctx, fn[name], {
-        name: definition.name,
-        typeIdx: addFuncType(ctx, definition.params, definition.results),
-        locals: definition.locals,
-        body: definition.body,
+        name: signature.name,
+        typeIdx: addFuncType(ctx, signature.params, signature.results),
+        locals,
+        body,
         exported: false,
-      }),
+      });
+    },
   };
 }
 
