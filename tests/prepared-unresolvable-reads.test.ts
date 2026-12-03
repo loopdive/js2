@@ -54,11 +54,21 @@ it("keeps a sloppy assignment that could introduce the global out of the absent-
   expect(await refusal("missingHome = 1; var out = missingHome;")).toContain("missingHome");
 });
 
+it("preserves the value and storage of a bound self-assignment", async () => {
+  await agreesWithNode('var n = 7; var out = String(n = n) + ":" + n;', true, runnerOptions(), freshRealmOut);
+});
+
 it.each([
   ["", true],
   ["var missingOperand;", false],
   ["if (true) { function missingOperand() {} }", false],
   ["missingOperand = 1;", false],
+  ["missingOperand = missingOperand;", true],
+  ["missingOperand = (missingOperand);", true],
+  ["missingOperand = 1; missingOperand = missingOperand;", false],
+  ["var missingOperand = 1; missingOperand = missingOperand;", false],
+  ["missingOperand = other = missingOperand;", false],
+  ["with ({}) { missingOperand = missingOperand; }", false],
   ['this["missing" + "Operand"] = 1;', false],
   ['eval("var missingOperand");', false],
   ["Object.assign(Object.prototype, { missingOperand: 1 });", false],

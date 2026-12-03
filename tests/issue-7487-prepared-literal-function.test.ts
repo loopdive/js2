@@ -21,6 +21,7 @@ import {
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
+import { agreesWithNode } from "./helpers/prepared-node-agreement.js";
 
 const options = {
   wholeProgram: Object.freeze({ kind: "prepared-program-required" as const, version: 1 as const }),
@@ -32,7 +33,6 @@ const options = {
   fileName: "test.js",
   allowJs: true,
 } as Test262CompileOptions;
-const NO_SITE_PLAN = 'ir/from-ast: direct call to "Function" has no exact AST-site plan in <module-init>';
 const NO_EVAL_PROVIDER = "ir/from-ast: eval statement has no eval provider in <module-init>";
 // (#7624) A pristine `Function` call that is no site reaches the realm's built-in `Function`, which has no Prepared
 // intrinsic for dynamic code.
@@ -285,10 +285,13 @@ describe("#7487 — a pristine site evaluates to a fresh function object", () =>
     ]);
   });
 
+  // Since #7688 (a script var named like a lib global) the shadowing binding's call compiles as an ordinary call.
   it("leaves a shadowing `var Function` an ordinary call", async () => {
-    expect(
-      errorsOf(await compile('var Function = function () {};\nFunction("return 1");', options, undefined, "refuse")),
-    ).toEqual([NO_SITE_PLAN]);
+    await agreesWithNode(
+      'var Function = function () { return 7; };\nvar out = String(Function("return 1"));',
+      true,
+      options,
+    );
   });
 
   it("keeps today's refusal for a site that is none", async () => {
@@ -323,10 +326,9 @@ describe("#7487 — claimed only when the source's unit lowered (#7363 A4's admi
 });
 
 describe("#7487 — gaps left by name", () => {
-  it("constructs a parenthesized site only through a binding (today's constructor-name refusal)", async () => {
-    expect(errorsOf(await compile('new (Function("this.a = 1"))();', options, undefined, "refuse"))).toEqual([
-      "ir/from-ast: only direct constructor names supported in slice 4 (<module-init>)",
-    ]);
+  // Since #7688 (`new` on any callee value) a parenthesized site is constructed directly.
+  it("constructs a parenthesized site directly", async () => {
+    await agreesWithNode('var o = new (Function("this.a = 1"))();\nvar out = String(o.a) + typeof o;', true, options);
   });
 
   // Not a named refusal yet: `Function.prototype.toString` does not exist on this path, and a function object made

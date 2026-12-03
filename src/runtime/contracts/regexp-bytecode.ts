@@ -14,6 +14,16 @@
  * and lets the whole program live in one WasmGC `array i32`.
  */
 
+/** Flags bitfield bit positions (mirrors the spec flag order). */
+export const RE_FLAG_G = 1;
+export const RE_FLAG_I = 2;
+export const RE_FLAG_M = 4;
+export const RE_FLAG_S = 8;
+export const RE_FLAG_U = 16;
+export const RE_FLAG_Y = 32;
+export const RE_FLAG_D = 64;
+export const RE_FLAG_V = 128;
+
 /** Instruction opcodes. Values are stable — they are baked into the emitted
  *  Wasm VM dispatch (`__regex_run`). Do not renumber without updating both. */
 export enum ReOp {
