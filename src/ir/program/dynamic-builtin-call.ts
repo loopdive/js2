@@ -13,6 +13,9 @@ import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
   CALL_ARGUMENTS,
+  argumentCount,
+  argumentOf,
+  forEachArgument,
   functionMethodRungs,
   type CallerCall,
   type FunctionMethodBuilders,
@@ -21,7 +24,6 @@ import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-proto
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { argumentCount, argumentOf, forEachArgument } from "./slot-instrs.js";
 
 /** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
 const BUILTIN_ARGUMENTS = 3;

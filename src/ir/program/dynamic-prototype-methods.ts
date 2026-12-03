@@ -27,6 +27,8 @@ import {
   objectPrototypeMethodId,
   objectStaticId,
   realmMethodId,
+  REALM_OBJECT_ROWS,
+  type RealmObject,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
 import {
@@ -46,7 +48,6 @@ import {
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorThen } from "./dynamic-realm-calls.js";
@@ -55,6 +56,7 @@ import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js"
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayPop } from "./dynamic-array-pop.js";
 import { regexpTest } from "./dynamic-regexp-test.js";
 import { REGEXP_TEST_ID, REGEXP_TEST_METHOD } from "./builtin-prototype-keys.js";
 
@@ -71,6 +73,11 @@ export interface BuiltinRung {
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+/** The one algorithm of every method of a realm plain object (`Math.pow`, (#7709) the console's output methods). */
+const REALM_OBJECT_ALGORITHMS: Readonly<Record<RealmObject["family"], Algorithm>> = {
+  math: mathPow,
+  console: consoleWrite,
+};
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
@@ -136,14 +143,14 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         ]
       : []),
-    ...(holdsFamily(program, "math")
-      ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
-      : []),
-    ...(holdsFamily(program, "console")
-      ? BUILTIN_RUNG_NAMES.console.map((name) =>
-          identityRung(realmMethodId("console", name), consoleWrite, { name, thisless: true }),
-        )
-      : []),
+    ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
+      object.methods.map((name) =>
+        identityRung(realmMethodId(object.name, name), REALM_OBJECT_ALGORITHMS[object.family], {
+          name,
+          thisless: true,
+        }),
+      ),
+    ),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
         ({ ids, test }): BuiltinRung => ({
@@ -159,6 +166,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
           identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayJoin), arrayJoin, {
             name: BUILTIN_RUNG_NAMES.arrayJoin,
+          }),
+          identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayPop), arrayPop, {
+            name: BUILTIN_RUNG_NAMES.arrayPop,
           }),
         ]
       : []),

@@ -413,6 +413,15 @@ export function buildStringCopyTreeDefinition(
     body,
   };
 }
+/** The flat string of param 0, a primitive string carried as `externref`: what a realm string adapter reads. */
+export function flattenStringParam(anyStrTypeIdx: number, flatten: FuncHandle): Instr[] {
+  return [
+    { op: "local.get", index: 0 },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: anyStrTypeIdx },
+    { op: "call", funcIdx: flatten },
+  ];
+}
 export interface StringFlattenResources {
   readonly copyTree: FuncHandle;
   readonly emptyLiteralGlobalIndex: number;
