@@ -1,0 +1,196 @@
+---
+id: 7700
+title: "Prepared IR path: String.prototype.replace / split / match with a RegExp (acorn M1)"
+status: in-progress
+sprint: current
+created: 2026-12-03
+updated: 2026-12-03
+priority: high
+horizon: m
+feasibility: medium
+reasoning_effort: high
+task_type: implementation
+area: ir
+goal: ir-full-coverage
+depends_on: [7689]
+related: [7684, 7369, 7689, 7693, 7694, 7699, 7698]
+---
+
+# #7700 — `replace` / `split` / `match` with a RegExp on the Prepared path
+
+## Problem (measured)
+
+Acorn (umbrella #7684) calls these methods at 8 sites (`tests/dogfood/.acorn/package/dist/acorn.mjs`, 2026-12-03).
+**Every site takes a RegExp; none takes a string**, so a slice for the string-argument forms would fix nothing in
+acorn.
+
+| Form | Sites | Where | On M1's path |
+| --- | --- | --- | --- |
+| `s.replace(/re/g, "lit")` | 6 | l.279 `wordsRegexp` (`/ /g`, `"\|"`); l.3181 `parseLiteral` bigint raw, l.5886 `stringToNumber`, l.5895 `stringToBigInt` (`/_/g`, `""`); l.3317, l.3322 `parseTemplateElement` (`/\r\n?/g`, `"\n"`) | `wordsRegexp`: every parse (the Parser constructor builds `keywords` and the reserved-word sets). `stringToNumber`: INT's next stop. |
+| `s.split(lineBreak)` | 1 | l.536 Parser constructor, only with `startPos` | no (that is `parseExpressionAt`) |
+| `s.match(/^[0-7]+/)[0]` | 1 | l.6119 `readEscapedChar`, legacy octal escapes | corpus-dependent; needs the match-result array |
+
+On #7733's head `1967f8d3`, which carries #7722's RegExp literals and native matcher:
+
+- A dynamic receiver (`function n(str){ return str.replace(/_/g, ""); }`) compiles, and `n` becomes an abort body:
+  `dynamic operation js.closure.call:2 in a program that creates no function value has no Prepared intrinsic`.
+  `String.prototype.replace` is not a native algorithm (`NATIVE_STRING_PROTOTYPE_ALGORITHMS` = trim, indexOf,
+  charCodeAt).
+- A literal receiver refuses the whole program: `method call .replace(...) on string not in slice 4`.
+
+`new RegExp(string)` (acorn l.42, l.43, l.243, l.279) is a separate wall, #7699 (lane L7689).
+
+Coordination: Session B (Codex) was asked on #7526 (2026-12-03) whether its unpushed tree already serves these
+forms. If it does, this plan is shelved.
+
+## Status: in progress (2026-12-03, lane L7700o)
+
+Session B (Codex) first asked us to hold this slice (03:26Z), then released it on #7526 at
+[06:23:50Z](https://github.com/loopdive/js2/pull/7526): "please take the narrow #7700 `replace(<RegExp>, <string>)`
+slice ... I release the hold on the replace slice; your lane can publish it independently". Its local lowering
+(`src/ir/program/dynamic-string-replace.ts`) is not reachable from this lane; we asked for it on #7526 and lift it, with
+credit, if it arrives before publication.
+
+**Base.** Main (`658d7dbd`) has no Prepared RegExp support. This branch stacks on #7715 (`claude/inspiring-gates-0vbz2g-7715`,
+`80a96fe6`), which carries #7722 and #7733, merged with main. It goes to the queue only after those land.
+
+**Measured 2026-12-03 on that merged tree:** `function n(str){ return str.replace(/_/g, ""); }` compiles and traps at
+run time (`RuntimeError: unreachable`, the Prepared abort), acorn's INT tree 7 stops at the same site
+(`stringToNumber`, abort site 1639).
+
+## Implementation Plan — slice 1: `replace(<RegExp>, <string>)`
+
+Covers 6 of the 8 sites, including both on M1's path.
+
+**Target structure**
+
+1. **Catalog** (`src/runtime/contracts/native-realm-catalog.ts`): add `"replace"` to
+   `NATIVE_STRING_PROTOTYPE_ALGORITHMS`. The method table, the receiver dispatch (`stringMethodReceiver`) and the
+   held-prototype requirements already follow from that list, as they do for `indexOf`.
+2. **IR algorithm**: `replace` sits next to its siblings `trim` / `indexOf` / `charCodeAt`, in the same shape. Because
+   `builtin-method-algorithms.ts` is at 262 lines, the RegExp half goes in the existing RegExp module
+   (`src/ir/program/dynamic-regexp-test.ts`, renamed `dynamic-regexp-methods.ts` if it then holds more than `test`).
+   - RequireObjectCoercible(this), through `stringMethodReceiver`.
+   - `searchValue` a realm RegExp (`js.object.is-regexp`) whose `exec` is the realm's own. This is the same
+     `identityTest(REGEXP_EXEC_ID)` that `regexpTest` uses, so the two share one helper rather than a copy. Then:
+     ToString(this), ToString(replaceValue), then the realm call below.
+   - Every other `searchValue`, or an `exec` the program replaced: the run-time abort, named. String search,
+     `Symbol.replace` and a user `exec` are out of this slice.
+   - A function `replaceValue`: the run-time abort (acorn passes none).
+3. **Realm contract** `js.object.regexp-replace(regexp, subject, replacement) -> string`: RegExpBuiltinExec's
+   search loop on the existing native VM (`emitRegExpBuiltinTest`'s `search` call and captures), shaped as
+   RegExp.prototype[@@replace] for the built-in exec.
+   - `g` set: lastIndex starts at 0, the loop runs until no match, an empty match advances one code unit, and
+     lastIndex ends at 0.
+   - `g` not set: one match from lastIndex per RegExpBuiltinExec (0 unless `y`).
+   - The output is built with the realm's string buffer (`js.object.string-buffer` / `-put`).
+   - A `$` in the replacement: GetSubstitution's `$$`, `$&`, `` $` ``, `$'`; `$n` aborts in this slice. Acorn's
+     replacements contain no `$`.
+4. **Reuse**: the VM search, captures, flag fields and lastIndex access come from `emitRegExpBuiltinExec`
+   (`src/runtime/wasmgc/values/regexp-test-body.ts`, shared by `test` and #7715's `exec`). Replace is a third tail of
+   `reserveNativeRealmRegExpMatch`'s `builtinExecBody` family (`src/backend/wasmgc/resources/native-realm-regexp.ts`),
+   its body in a sibling of `realm-regexp-result.ts`, and a third row of `REGEXP_MATCH_CONTRACTS`. On the IR side it
+   reuses `requireRegExp`, `subjectString` and `builtinExec` of `dynamic-regexp-test.ts`, not copies.
+
+**Known gap, stated:** the IR reads `ToNumber(lastIndex)` before the realm call, as `test`/`exec` do. For a global
+RegExp the spec sets `lastIndex` to 0 without reading it, so a program whose `lastIndex` holds an object with
+`valueOf` (or a Symbol) observes one extra conversion. Acorn never does this.
+
+**Invariant relied on, the same one `regexpTest` uses.** The realm's `RegExp.prototype` holds only `exec` and `test`.
+A program write to any other key of it aborts in the kernel. So reading the flags from the matcher's internal field
+equals `Get(rx, "flags")`. The implementation verifies this with a test.
+
+**Out of slice 1** (later slices, each measured first):
+
+- `split(RegExp)`, which needs an array result (#7694's representation);
+- `match(RegExp)`, which needs the exec result array, also left out by #7722;
+- string-search `replace`.
+
+**Code-quality acceptance**
+
+- One shared search prologue for test and replace.
+- One `exec`-identity guard.
+- `replace` is a row in the string algorithm table, not a new dispatch path.
+- No file over its budget without a dated grant.
+
+**Byte identity**: the ordinary pipeline and gc are not touched. `check:prepared-bytes` changes only where a program
+calls `replace`.
+
+## Result — slice 1 (2026-12-03, branch `claude/inspiring-gates-0vbz2g-7700-impl`)
+
+**What was built, by module.**
+
+| Module | Change |
+| --- | --- |
+| `src/runtime/contracts/native-realm-catalog.ts` | `"replace"` in `NATIVE_STRING_PROTOTYPE_ALGORITHMS`; `js.object.regexp-replace` the third row of `REGEXP_MATCH_CONTRACTS` (so the RangeError, RegExp-family and VM-demand sets follow it, as for `exec`). |
+| `src/ir/program/builtin-method-algorithms.ts` | `replace`: `stringMethodReceiver` (RequireObjectCoercible) around `regexpReplace`, in its siblings' shape (+6 lines). |
+| `src/ir/program/dynamic-prototype-methods.ts` | `replace` in `STRING_ALGORITHMS`: a row, no new dispatch path. |
+| `src/ir/program/dynamic-regexp-test.ts` | `regexpReplace`. Shared, not copied: `requireRegExp` now brands any value with a caller's failure arm (`requireReceiverRegExp` keeps the TypeError for `test`/`exec`); `subjectString` became `stringArgument` (ToString of any optional value); `execDispatch` is the one `identityTest(REGEXP_EXEC_ID)` guard, used by `test` and `replace`; `builtinExec` passes `replace`'s template as a fourth operand. |
+| `src/runtime/wasmgc/values/realm-regexp-replace.ts` (new) | The realm body: the search loop around the shared core, GetSubstitution, AdvanceStringIndex, the growable output. |
+| `src/backend/wasmgc/resources/native-realm-regexp.ts` | `__realm_regexp_replace`, reserved only where the contract is used. `builtinExecBody` now hands its tail the core's instructions (`core`) instead of emitting them first, so `replace` can place them in a loop; `test`/`exec` place them first, as before. |
+| `native-source-objects.ts`, `native-realm.ts`, `ordinary-object-callables.ts`, `contracts/manifest.ts` | The contract's row, use flag, declaration and provider id, beside `regexp-exec`'s. |
+| `src/runtime/contracts/regexp-bytecode.ts` | `RE_FLAG_U` / `RE_FLAG_V` moved here from `regexp-compiler/bytecode.ts` (re-exported there), so the runtime can test fullUnicode without importing the compiler. |
+
+**Deviations from the plan.**
+
+- Contract operand order is `(regexp, subject, lastIndex f64, replacement)`, not `(…, replacement, lastIndex)`: the
+  shared prologue then reads the subject and `lastIndex` from the same parameters for all three contracts.
+- The output is not built with `js.object.string-buffer`: that buffer has a fixed, known length. The realm body keeps
+  one growable UTF-16 array (doubling, `array.copy` per segment) and wraps it as a flat string at the end.
+- `$n` / `$nn` are implemented (from the VM's capture slots, ES2023 GetSubstitution, including `$0`, `$00` and the
+  two-digit fallback), not aborted.
+- `$<`: the realm leaves it literal, which is right only where namedCaptures is undefined. So `replace` in a program
+  whose literals may name a group (`ProgramObjects.regexpUnbuiltMatchParts`, the flag that withholds `exec`) is the
+  named run-time abort.
+- Global search: the realm sets its position to 0 itself instead of writing `lastIndex` first. Each RegExpBuiltinExec
+  in the loop writes it (a non-writable `lastIndex` still throws TypeError on the first search), and the final miss
+  leaves 0.
+
+**Run-time aborts (named, `String.prototype.replace …`):** a search value that is not a RegExp (or a program that holds
+no RegExp), a function replacement, a RegExp whose `exec` the program replaced, a program whose literals may name a
+group.
+
+A side effect on the Prepared path: `"abc".replace("b", "x")` used to refuse the whole program (`not in slice 4`). It
+now compiles, and that call aborts at run time under the first name. Both outcomes are a fail, so no verdict moves to
+a fail. The ordinary pipeline's typed literal replace (`__str_replace`) is untouched.
+
+**Known gaps, stated.**
+
+- As planned: for a global RegExp the IR still reads `ToNumber(lastIndex)` once.
+- The flags are the matcher's own. An own `flags` / `global` / `unicode` property defined on an instance is not
+  consulted. (node 22 agrees for an own `flags`; an own `global` would differ.) The invariant test the plan named could
+  not be written: `Object.getPrototypeOf(/a/)` is refused on this path (#7350 B3bc), so a program cannot reach
+  `RegExp.prototype` to write it.
+- `exec` is read once per call, not once per search, so an accessor `exec` is called once.
+
+**Measured (2026-12-03, this branch).**
+
+- The issue's repro returns. The literal receiver (`"a b".replace(/ /g, "|")`) compiles and returns. Before this
+  change it refused the whole program: `method call .replace(...) on string not in slice 4`. The catalog row fixes it
+  through `primitiveRealmStringMethodCall`.
+- `tests/issue-7700-string-regexp-replace.test.ts`: 7 tests pass, all `agreesWithNode` where they return. They cover
+  acorn's three replacements (function and literal receivers), non-global, `/x*/g`, the empty pattern under `u` across
+  a surrogate pair, sticky, `gy`, no match, `lastIndex` after the call, `$$ $& $\` $'`, `$n`/`$nn`/`$0`/`$00`, literal
+  `$`, ToString order, a missing replacement, a non-writable `lastIndex`, the undefined/null-receiver TypeError, and
+  the four aborts.
+- Sibling suites pass: #7715, #7689, #7369 and #3518 (52 tests, with this file).
+- `check:prepared-bytes`: all 804 rows are identical to the base (`06e47f57`). A program using `test` and `exec` compiles
+  to identical bytes on base and head.
+- Byte identity of the ordinary pipeline: `byte-diff-corpus --corpus sample` (base `06e47f57`, test262 at the
+  submodule pin `b363f29d`) reports IDENTICAL: 2226 identical binaries, 0 rows differ, 0 crashes. The
+  default target has 2212 compiled and 493 failing on both trees; wasi has 14 compiled and 12 failing on both.
+- Not measured here: the acorn run (`wordsRegexp`, `stringToNumber`). The acorn package is not in this checkout; that
+  measurement belongs to the integration lane.
+- Not yet done: the adversarial review that the IR quality rule requires before release.
+
+## Acceptance
+
+- `tests/issue-7700-string-regexp-replace.test.ts`, with `agreesWithNode`. Each of these, with a dynamic receiver
+  and with a literal receiver:
+  - acorn's three replacements verbatim;
+  - non-global; empty match (`/x*/g`); sticky; `$$` / `$&`;
+  - lastIndex after the call;
+  - null receiver TypeError;
+  - an overridden `exec` aborts.
+- Acorn: `wordsRegexp` and `stringToNumber` no longer stop the run (integration lane).
+- Gates, `check:prepared-bytes`, and `byte-diff-corpus --corpus sample` identical.

@@ -236,11 +236,20 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+/**
+ * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array and (#7700)
+ * String.prototype.replace's string. Kept here, below both the IR and the backend, so neither imports the other for it.
+ */
+export const REGEXP_MATCH_CONTRACTS = Object.freeze([
+  "js.object.regexp-match",
+  "js.object.regexp-exec",
+  "js.object.regexp-replace",
+] as const);
 export const ARRAY_POP_METHOD = "pop" as const;
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
-export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf", "charCodeAt"] as const;
+export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf", "charCodeAt", "replace"] as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,

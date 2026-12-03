@@ -19,6 +19,7 @@ import {
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
+import { regExpReplaceResult } from "../../../runtime/wasmgc/values/realm-regexp-replace.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
@@ -163,7 +164,7 @@ export function reserveNativeRealmRegExpMatch(
   literals: ReturnType<typeof reserveNativeRegExpLiteralResources>,
   words: TypeReservation,
   flatten: NativeStringFlattenReservations,
-  uses: { readonly test: boolean; readonly exec: boolean },
+  uses: { readonly test: boolean; readonly exec: boolean; readonly replace: boolean },
 ) {
   const { layout, types } = flatten.stringPack;
   const text = types.find((type) => type.typeIndex === layout.nativeStrDataTypeIdx);
@@ -178,6 +179,10 @@ export function reserveNativeRealmRegExpMatch(
     results: [I32],
   });
   const exec = uses.exec ? tx.reserveFunction(key + ":exec", "__realm_regexp_exec", matchSignature(EXT)) : undefined;
+  const { params } = matchSignature(EXT);
+  const replace = uses.replace
+    ? tx.reserveFunction(key + ":replace", "__realm_regexp_replace", { params: [...params, EXT], results: [EXT] })
+    : undefined;
   function fill(dependencies: {
     readonly kernel: Parameters<typeof buildSourceObjectSetDefinition>[0] &
       Pick<BuiltinFunctionBodyOperands, "text" | "boxNumber" | "typeError" | "exceptionTag" | "undefinedGlobal">;
@@ -190,15 +195,19 @@ export function reserveNativeRealmRegExpMatch(
     if (match)
       tx.fillFunction(
         match,
-        builtinExecBody(kernel, ({ matched }) => [{ op: "local.get", index: matched }]),
+        builtinExecBody(kernel, params.length, ({ core, match: { matched } }) => [
+          ...core,
+          { op: "local.get", index: matched },
+        ]),
       );
     if (exec) {
       if (!arrays?.indexKey) throw new Error("native RegExp exec requires the realm's arrays");
       const { create, define, indexKey } = arrays;
       tx.fillFunction(
         exec,
-        builtinExecBody(kernel, (result, operands, allocate) =>
-          regExpExecResult(
+        builtinExecBody(kernel, params.length, ({ core, match }, operands, allocate) => [
+          ...core,
+          ...regExpExecResult(
             {
               ...operands,
               input: [{ op: "local.get", index: 1 }],
@@ -209,39 +218,60 @@ export function reserveNativeRealmRegExpMatch(
               defineArray: define.handle,
               indexKey: indexKey.handle,
             },
-            result,
+            match,
+            allocate,
+          ),
+        ]),
+      );
+    }
+    if (replace)
+      tx.fillFunction(
+        replace,
+        builtinExecBody(kernel, params.length + 1, (core, operands, allocate) =>
+          regExpReplaceResult(
+            { ...operands, replacement: flat(params.length), units: layout.nativeStrDataTypeIdx, position: 2 },
+            core,
             allocate,
           ),
         ),
       );
-    }
   }
-  /** One realm function: brand cast and flatten, the shared RegExpBuiltinExec, then `tail` over its match. */
+  /** The flat string of the string parameter `index`. */
+  function flat(index: number): Instr[] {
+    return [
+      { op: "local.get", index },
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
+      { op: "call", funcIdx: flatten.flatten.handle },
+    ];
+  }
+  /**
+   * One realm function of `parameters` parameters: brand cast and flatten, then `tail`, which places the shared
+   * RegExpBuiltinExec (`core`, reading `lastIndex` from parameter 2) and reads the match it leaves.
+   */
   function builtinExecBody(
     kernel: Parameters<typeof fill>[0]["kernel"],
+    parameters: number,
     tail: (
-      result: RegExpBuiltinMatch,
+      exec: { readonly core: readonly Instr[]; readonly match: RegExpBuiltinMatch },
       operands: Omit<RegExpBuiltinExecOperands, "search">,
       allocate: (name: string, type: ValType) => number,
     ) => Instr[],
   ): { locals: LocalDef[]; body: Instr[] } {
     const locals: LocalDef[] = [];
-    const body: Instr[] = [];
-    const allocate = (name: string, type: ValType) => locals.push({ name, type }) + 2;
+    const core: Instr[] = [];
+    const allocate = (name: string, type: ValType) => locals.push({ name, type }) + parameters - 1;
     const matcher = allocate("matcher", { kind: "ref", typeIdx: literals.carrier.typeIndex });
     const subject = allocate("subject", { kind: "ref", typeIdx: layout.nativeStrTypeIdx });
-    body.push(
+    const body: Instr[] = [
       { op: "local.get", index: 0 },
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: regexp.carrier.typeIndex },
       { op: "struct.get", typeIdx: regexp.carrier.typeIndex, fieldIdx: REALM_REGEXP_MATCHER_FIELD },
       { op: "local.set", index: matcher },
-      { op: "local.get", index: 1 },
-      { op: "any.convert_extern" },
-      { op: "ref.cast", typeIdx: layout.anyStrTypeIdx },
-      { op: "call", funcIdx: flatten.flatten.handle },
+      ...flat(1),
       { op: "local.set", index: subject },
-    );
+    ];
     const operands = {
       regexp: matcher,
       subject,
@@ -252,11 +282,11 @@ export function reserveNativeRealmRegExpMatch(
     const result = emitRegExpBuiltinExec(
       { ...operands, search: vm.search.handle },
       {
-        emit: (...instructions) => body.push(...instructions),
+        emit: (...instructions) => core.push(...instructions),
         local: allocate,
         acquireCaptures: (slots) => {
           const captures = allocate("captures", { kind: "ref", typeIdx: words.typeIndex });
-          body.push(
+          core.push(
             { op: "i32.const", value: -1 },
             { op: "local.get", index: slots },
             { op: "array.new", typeIdx: words.typeIndex },
@@ -284,15 +314,16 @@ export function reserveNativeRealmRegExpMatch(
         },
       },
     );
-    body.push(...tail(result, operands, allocate));
+    body.push(...tail({ core, match: result }, operands, allocate));
     return { locals, body };
   }
   return Object.freeze({
     match,
     exec,
+    replace,
     fill,
     globals: vm.globals,
     types: vm.types,
-    functions: Object.freeze([...vm.functions, setProperty, ...(match ? [match] : []), ...(exec ? [exec] : [])]),
+    functions: Object.freeze([...vm.functions, setProperty, ...[match, exec, replace].filter((f) => f !== undefined)]),
   });
 }

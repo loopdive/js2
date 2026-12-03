@@ -276,6 +276,10 @@ const ROWS = {
     binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
   },
+  "js.object.regexp-replace": {
+    binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
+    literals: REGEXP_MATCH_LITERALS,
+  },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
     body: (_dependencies, _tx, _helpers, daysFromCivil): SourceObjectDefinition => {

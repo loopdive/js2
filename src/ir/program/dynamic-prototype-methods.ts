@@ -41,6 +41,7 @@ import {
   mathPow,
   ownProperty,
   prototypeOf,
+  replace,
   trim,
   type BuiltinCall,
   type Call,
@@ -114,7 +115,7 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf, charCodeAt };
+const STRING_ALGORITHMS = { trim, indexOf, charCodeAt, replace };
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
