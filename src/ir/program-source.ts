@@ -1606,7 +1606,6 @@ export function prepareIrProgramSources(
         allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         scriptVarHome: dynamicContracts.scriptVarHome,
-        preparedModuleLiteralVars: dynamicContracts.moduleLiteralVars,
         scriptVarModel: "with-for-in-heads",
       },
       identity,

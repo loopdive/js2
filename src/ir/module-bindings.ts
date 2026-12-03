@@ -968,7 +968,6 @@ export interface IrModuleBindingResolverOptions {
    * `var` has a home: scripts stay excluded (the pre-#7105 rule).
    */
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
-  readonly preparedModuleLiteralVars?: ReadonlySet<ts.VariableDeclaration>;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
 }
@@ -2771,22 +2770,13 @@ export function makeIrModuleBindingResolver(
     }
     return { declaration, mutable: true, valueKind: { kind: "dynamic" } };
   };
-  const preparedModuleLiteralBinding = (node: ts.Identifier): IrLegacyModuleBindingIdentity | undefined => {
-    const vars = options.preparedModuleLiteralVars;
-    if (!vars?.size) return undefined;
-    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-    return declaration && ts.isVariableDeclaration(declaration) && vars.has(declaration)
-      ? { declaration, mutable: true, valueKind: { kind: "dynamic" } }
-      : undefined;
-  };
   const inspectDirectBinding = (node: ts.Identifier, writeValue?: ts.Expression): IrModuleBindingInspection => {
     const ownerUnitId = ownerAt(node);
     const inspected = legacy.inspectDirectBinding(node, writeValue);
     const identity =
       inspected.kind === "supported"
         ? inspected.identity
-        : (preparedModuleLiteralBinding(node) ??
-          nestedAccessorDynamicBinding(ownerUnitId, node, inspected, writeValue));
+        : nestedAccessorDynamicBinding(ownerUnitId, node, inspected, writeValue);
     if (identity) {
       return { kind: "supported", identity: { ...identity, ownerUnitId, ...bindingIdentity(identity) } };
     }
@@ -2806,7 +2796,7 @@ export function makeIrModuleBindingResolver(
     inspectDirectBinding,
     isDirectModuleBinding(node: ts.Identifier): boolean {
       ownerAt(node);
-      return preparedModuleLiteralBinding(node) !== undefined || legacy.isDirectModuleBinding(node);
+      return legacy.isDirectModuleBinding(node);
     },
     isAmbientBinding(node: ts.Identifier): boolean {
       ownerAt(node);

@@ -18,11 +18,7 @@
  * own direct read inside the values it stores (`x = x + 1`): if every other value is typed, so is that one.
  */
 import { ts } from "../ts-api.js";
-import {
-  isModuleInitVarList,
-  isTopLevelStatementDeclaration,
-  isVarDeclarationList,
-} from "../shared/var-declaration-lists.js";
+import { isModuleInitVarList, isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
@@ -37,60 +33,10 @@ type Carries = (expression: ts.Expression) => boolean;
 export interface SourceDynamicProvenance {
   /** The resolver's `scriptVarHome` option. */
   readonly scriptVarHome: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
-  readonly moduleLiteralVars: ReadonlySet<ts.VariableDeclaration>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
   /** (#7354 L0b) The resolver's `localNeedsDynamicCarrier`: {@link rewrittenStringLocal} on the lane. */
   readonly localNeedsDynamicCarrier: (declaration: ts.VariableDeclaration) => boolean;
-}
-
-/** A leaf module runs its initializer before any importing module can call back into it. */
-function leafModule(
-  source: ts.SourceFile,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
-): boolean {
-  return (
-    ts.isExternalModule(source) &&
-    !resolvedDependencies?.get(source)?.length &&
-    !source.statements.some(
-      (statement) =>
-        ts.isImportDeclaration(statement) ||
-        ts.isImportEqualsDeclaration(statement) ||
-        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
-    )
-  );
-}
-
-/** A module-private `var` with a supported literal needs its value and initial undefined in one carrier. */
-function collectModuleLiteralVars(
-  checker: ts.TypeChecker,
-  sources: readonly ts.SourceFile[],
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
-): ReadonlySet<ts.VariableDeclaration> {
-  const vars = new Set<ts.VariableDeclaration>();
-  for (const source of sources) {
-    if (!leafModule(source, resolvedDependencies)) continue;
-    const module = checker.getSymbolAtLocation(source);
-    if (!module) continue;
-    const exported = new Set(
-      checker
-        .getExportsOfModule(module)
-        .map((symbol) => (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol)),
-    );
-    for (const statement of source.statements) {
-      if (!ts.isVariableStatement(statement) || !isVarDeclarationList(statement.declarationList)) continue;
-      if (statement.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.DeclareKeyword)) continue;
-      for (const declaration of statement.declarationList.declarations) {
-        if (declaration.type || !ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
-        const initializer = skipOuterExpressions(declaration.initializer);
-        if (!ts.isArrayLiteralExpression(initializer) && !ts.isStringLiteralLike(initializer)) continue;
-        const symbol = checker.getSymbolAtLocation(declaration.name);
-        if (symbol?.declarations?.length === 1 && symbol.valueDeclaration === declaration && !exported.has(symbol))
-          vars.add(declaration);
-      }
-    }
-  }
-  return vars;
 }
 
 /**
@@ -109,11 +55,6 @@ export function sourceDynamicProvenance(
   parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
   const any = checker.getAnyType();
-  const moduleLiteralHomes = collectModuleLiteralVars(
-    checker,
-    dynamicCarrier ? startupSources : [],
-    resolvedDependencies,
-  );
   const homes = new Map<IrModuleBindingDeclaration, IrScriptVarHome | undefined>();
   const locals = new Map<ts.VariableDeclaration, boolean>();
   const results = new Map<ts.FunctionDeclaration, boolean>();
@@ -134,7 +75,12 @@ export function sourceDynamicProvenance(
       write.kind === "value" ? carries(write.expr, declaration) : write.kind !== "numeric",
     ) ??
       true);
-  const classify = irOwnedScriptVarHome(checker, startupSources, dynamicCarrier ? storesCarry : undefined);
+  const classify = irOwnedScriptVarHome(
+    checker,
+    startupSources,
+    resolvedDependencies,
+    dynamicCarrier ? storesCarry : undefined,
+  );
   const scriptVarHome = (declaration: IrModuleBindingDeclaration) =>
     once(homes, declaration, "dynamic", () => classify(declaration));
   // from-ast is the authority on a local: it types the local from the value it is created with (or its syntactic
@@ -170,7 +116,7 @@ export function sourceDynamicProvenance(
     // resolver refuses a dynamic store into it). (#7372) So is a `var` nested in top-level code. Any other variable
     // is a local.
     if (isTopLevelStatementDeclaration(declaration) || isModuleInitVarList(declaration.parent, "with-for-in-heads"))
-      return moduleLiteralHomes.has(declaration) || scriptVarHome(declaration) === "dynamic";
+      return scriptVarHome(declaration) === "dynamic";
     return localCarries(declaration);
   };
   const callCarries = (call: ts.CallExpression): boolean => {
@@ -226,7 +172,6 @@ export function sourceDynamicProvenance(
   };
   return {
     scriptVarHome,
-    moduleLiteralVars: moduleLiteralHomes,
     carries: (expression) => carries(expression),
     localNeedsDynamicCarrier,
   };

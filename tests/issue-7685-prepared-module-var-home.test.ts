@@ -6,6 +6,7 @@
 // shares those semantics (a `var` is no global-object property, top-level `this` is `undefined`).
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compileMulti } from "../src/test262/test262-prepared-entry.js";
+import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { abortBodies, agreesWithNode, preparedOptions, refusal } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -77,18 +78,19 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
     ).toEqual(["main: a dynamic value flows into number without a conversion (ReturnStatement)"]);
   });
 
-  it("refuses a nested var of a module that is not the program's only source", async () => {
-    const result = await compileMulti(
-      {
-        "entry.ts": `import { d } from "./dep"; export function f(): number { return d(); }`,
-        "dep.ts": `var e = 1; if (e === 1) { var w = 5; } export function d(): number { return e + w; }`,
-      },
-      "entry.ts",
-      { ...preparedOptions(), fileName: undefined },
-    );
-    expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain(
-      "module binding w has no exact typed storage: not-direct",
+  it("homes a leaf module's nested var and refuses an importing module's", async () => {
+    const leaf = `function r() { return typeof w; } var e = r(); if (e !== "undefined") throw 2; else { var w = 5; }
+      export function d() { return Number(w); }`;
+    const program = (entry: string) =>
+      compileMulti({ "entry.ts": entry, "leaf.mjs": leaf }, "entry.ts", { ...preparedOptions(), fileName: undefined });
+    const homed = await program(`import { d } from "./leaf.mjs"; if (d() !== 5) throw 1;`);
+    expect(homed.errors.map((error) => error.message)).toEqual([]);
+    instantiatePreparedArtifact(homed);
+    const wrong = await program(`import { d } from "./leaf.mjs"; if (d() !== 6) throw 1;`);
+    expect(() => instantiatePreparedArtifact(wrong)).toThrow(WebAssembly.Exception);
+    const refused = await program(`import { d } from "./leaf.mjs"; if (d() === 5) { var q = 1; }`);
+    expect(refused.errors.map((error) => error.message).join("\n")).toContain(
+      "module binding q has no exact typed storage: not-direct",
     );
   });
 

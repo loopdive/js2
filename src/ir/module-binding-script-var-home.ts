@@ -50,9 +50,16 @@ import { moduleDeclares } from "./select-planned-closure-operands.js";
 export function irOwnedScriptVarHome(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
+  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   storesDynamic?: (declaration: ts.VariableDeclaration) => boolean,
 ): (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined {
   const soleSource = startupSources.length === 1 ? startupSources[0] : undefined;
+  // (#7715) A leaf module's private `var` is as unseen as a sole source's: only the module's own code spells it, and
+  // its initializer runs before any importer can call back into it.
+  const ownsStartup = (declaration: NamedVariableDeclaration): boolean => {
+    const source = declaration.getSourceFile();
+    return source === soleSource || (isLeafModule(source, resolvedDependencies) && !isExported(checker, declaration));
+  };
   return (declaration) => {
     if (!isNamedVariableDeclaration(declaration)) return undefined;
     // A `var` only: the resolver asks for nothing else, but the dynamic provenance asks for every top-level
@@ -68,7 +75,7 @@ export function irOwnedScriptVarHome(
       );
     // A script `var` of a non-writable global value property never stores; a module's of that name keeps the
     // resolver's scalar rule.
-    if (declaration.getSourceFile() !== soleSource || GLOBAL_CONSTANTS.has(declaration.name.text)) return undefined;
+    if (!ownsStartup(declaration) || GLOBAL_CONSTANTS.has(declaration.name.text)) return undefined;
     // (#7372 1b) A repeated `var` is one binding: the home is its first declarator's (the resolver's canonical one),
     // each later one a write. A JS property declaration on the binding (`o.p = v`, `Object.defineProperty(o, …)`)
     // declares no binding; the call itself is refused by name where from-ast meets it (#7364).
@@ -91,6 +98,35 @@ export function irOwnedScriptVarHome(
     // (#7372) A `var` nested in top-level code has the same global; its reads never follow a proven initializer.
     return storesDynamic && !annotated ? "dynamic" : undefined;
   };
+}
+
+/** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
+function isLeafModule(
+  source: ts.SourceFile,
+  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+): boolean {
+  return (
+    ts.isExternalModule(source) &&
+    !resolvedDependencies?.get(source)?.length &&
+    !source.statements.some(
+      (statement) =>
+        ts.isImportDeclaration(statement) ||
+        ts.isImportEqualsDeclaration(statement) ||
+        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
+    )
+  );
+}
+
+/** Whether another module can import `declaration`'s binding. */
+function isExported(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
+  const module = checker.getSymbolAtLocation(declaration.getSourceFile());
+  const binding = checker.getSymbolAtLocation(declaration.name);
+  return (
+    module !== undefined &&
+    checker
+      .getExportsOfModule(module)
+      .some((symbol) => (symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol) === binding)
+  );
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {
