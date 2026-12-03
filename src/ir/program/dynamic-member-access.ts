@@ -43,6 +43,7 @@ import {
 import { gap } from "./dynamic-value-gap.js";
 import { carried } from "./dynamic-value-types.js";
 import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
+import { isStringOwnKey, stringComputedRead, stringConstantRead } from "./string-own-properties.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
@@ -254,10 +255,6 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
   return b.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType);
 }
 
-/** A string's own `length` and indexed characters, which come with arrays (#7352). */
-const stringOwnKey = (kind: CarrierKind, name: string): string | undefined =>
-  kind === "string" && (name === "length" || isArrayIndexKey(name)) ? "its own length and index properties" : undefined;
-
 /**
  * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
  * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
@@ -328,14 +325,12 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
           ? "Function.prototype's properties"
           : undefined;
-      if (MEMBER_ACCESS_ARM[kind] !== "primitive") return undefined;
+      // (#7693) A string's own keys (its `length`) shadow String.prototype's.
+      if (MEMBER_ACCESS_ARM[kind] !== "primitive" || (kind === "string" && isStringOwnKey(name))) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
-      return (
-        stringOwnKey(kind, name) ??
-        (reachable.has(name) && heldPrototype(b, kind) === undefined
-          ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
-          : undefined)
-      );
+      return reachable.has(name) && heldPrototype(b, kind) === undefined
+        ? `${WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE]}.prototype's properties`
+        : undefined;
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
@@ -352,15 +347,15 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         (s) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s)],
         abort,
       ),
-    // (#7561) [[Get]] on the held prototype, with the primitive as receiver.
+    // (#7561) [[Get]] on the held prototype, with the primitive as receiver, past (#7693) a string's own keys.
     primitive: (kind, r) => {
       const prototype = primitiveBase(b, kind);
-      if (prototype === undefined) return inherited(r);
-      const base = b.fresh();
-      return [
-        ...b.realmIntrinsic(prototype, base),
-        ...objectRead(base, kind, r, (reason, s) => b.abort(instr, reason, s)),
-      ];
+      const read = (s: IrValueId): IrInstr[] => {
+        if (prototype === undefined) return inherited(s);
+        const base = b.fresh();
+        return [...b.realmIntrinsic(prototype, base), ...objectRead(base, kind, s, (why, t) => b.abort(instr, why, t))];
+      };
+      return kind === "string" ? stringConstantRead(b, instr, instr.recv, name, read, r) : read(r);
     },
   };
   return memberAccess(b, memberSite(instr), access, result);
@@ -477,7 +472,9 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     missing: (kind) =>
       kind === "function" && name === "arguments"
         ? "a sloppy function's own arguments object"
-        : stringOwnKey(kind, name),
+        : kind === "string" && isStringOwnKey(name)
+          ? "its own length and index properties"
+          : undefined,
     nullish: (_kind, r, throwTypeError) => throwTypeError("Cannot convert undefined or null to object", r),
     unread: (r) => booleanConst(false, r),
     object: (r, abort, throwTypeError) =>
@@ -516,8 +513,8 @@ function ordinaryMemberDelete(
  * (#7579) A read, write or delete whose key is computed, over the key's kinds: a string is the key; any other value is the
  * program's ToString of it (ToPropertyKey: `"1"`, `"true"`, `"null"`, an object's ToPrimitive, which runs at the
  * access, so after a write's value and once per access of a compound, as V8 does; an array's aborts). A primitive
- * receiver is the run-time abort, and so is an object where the program can make a String object, whose index keys
- * the realm lacks.
+ * receiver is the run-time abort but for (#7693) a string read by a Number, and so is an object where the program can
+ * make a String object, whose index keys the realm lacks.
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
@@ -656,10 +653,12 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       ];
     },
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
-    primitive: (kind, r, _throw) =>
-      deleting
-        ? [...b.abort(instr, `${operation} of ${article(kind)}`, b.fresh()), unread(r)]
-        : b.abort(instr, `${operation} of ${article(kind)}`, r),
+    primitive: (kind, r) => {
+      const abort = (s: IrValueId) => b.abort(instr, `${operation} of ${article(kind)}`, s);
+      if (deleting) return [...abort(b.fresh()), unread(r)];
+      if (kind !== "string" || write !== undefined) return abort(r);
+      return stringComputedRead(b, instr, recv, site.key, primitiveBase(b, kind), abort, r);
+    },
   };
 }
 

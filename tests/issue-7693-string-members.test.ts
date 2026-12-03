@@ -1,0 +1,121 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7693 — a string's own `length` and index keys, and String.prototype's slice, charAt, lastIndexOf, substr and
+// substring on the Prepared standalone path, each on a dynamic receiver (a parameter, `this.input`) and a typed one (a
+// script var, a literal). Each program computes `out` and is checked against node, with a wrong answer that must throw
+// (tests/helpers/prepared-node-agreement.ts).
+import { describe, it } from "vitest";
+import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+const SLOW = 300_000;
+const agrees = (body: string) => agreesWithNode(body, true, runnerOptions());
+/** `f(…)`'s answers, each followed by a bar. */
+const each = (f: string, ...calls: string[]) => calls.map((args) => `${f}(${args}) + "|"`).join(" + ");
+
+describe("#7693 — a string's own length and index keys agree with node", () => {
+  it.each([
+    [
+      "length: ASCII, empty, a surrogate pair, a concatenation, a typed string, this.input",
+      `function len(s) { return s.length; }
+function P(input) { this.input = input; this.pos = 1; }
+P.prototype.rest = function () { return this.input.length - this.pos; };
+var typed = "abcdef";
+var out = ${each("len", '"abc"', '""', '"a\\ud83d\\ude00"', '"ab" + "cde"')} + typed.length + "|" + new P("abcd").rest();`,
+    ],
+    [
+      "index: constant and computed, in range, out of range, negative, fractional, NaN, a lone surrogate half",
+      `function at(s, i) { return s[i]; }
+function first(s) { return s[0] + s[1] + s[5]; }
+var typed = "xyz"; var i = 1;
+var out = ${each("at", '"abc", 2', '"abc", 3', '"abc", -1', '"abc", 1.5', '"abc", NaN', '"abc", -0', '"\\ud83d\\ude00", 0', '"abc", Infinity', '"abc", 4294967296')}
+  + first("abc") + first("\\ud83d\\ude00") + typed[i] + typed[0] + typed[2];`,
+    ],
+    [
+      "index: a key the string does not own reads through String.prototype",
+      `String.prototype[-1] = "M"; String.prototype[1.5] = "H"; String.prototype.x = "X";
+function at(s, i) { return s[i]; }
+function x(s) { return s.x + s[9]; }
+var out = at("abc", -1) + at("abc", 1.5) + at("abc", 7) + at("abc", 1) + x("abc");`,
+    ],
+  ])("%s", (_label, body) => agrees(body), SLOW);
+});
+
+describe("#7693 — String.prototype methods agree with node", () => {
+  it.each([
+    [
+      "slice: no arguments, one, two, negative bounds, end undefined, start past end, NaN, ±Infinity, typed",
+      `function sl(s, a, b) { return s.slice(a, b); }
+function none(s) { return s.slice() + "|" + s.slice(2) + "|"; }
+var typed = "abcdef";
+var out = ${each("sl", '"abcdef", 1, 3', '"abcdef", -2', '"abcdef", -4, -1', '"abcdef", 2, undefined', '"abcdef", 4, 1', '"abcdef", NaN, 2', '"abcdef", -Infinity, Infinity', '"abcdef", Infinity')}
+  + none("abcdef") + typed.slice(1) + "|" + typed.slice(-3, -1) + "|" + "abcdef".slice(2, 4);`,
+    ],
+    [
+      "charAt: in range, out of range, negative, absent, Infinity, fractional, a surrogate half, typed",
+      `function ch(s, i) { return s.charAt(i); }
+function none(s) { return s.charAt(); }
+var typed = "xyz";
+var out = ${each("ch", '"abc", 1', '"abc", 3', '"abc", -1', '"abc", Infinity', '"abc", -Infinity', '"abc", 1.7', '"a\\ud83d\\ude00", 1', '"abc", 4294967296')}
+  + none("abc") + typed.charAt(2) + typed.charAt(9);`,
+    ],
+    [
+      "lastIndexOf: found, not found, a position, position undefined and NaN, an empty needle, absent arguments",
+      `function li(s, x, p) { return s.lastIndexOf(x, p); }
+function none(s) { return s.lastIndexOf(); }
+var typed = "abcb";
+var out = ${each("li", '"abcb", "b"', '"abcb", "z"', '"abcb", "b", 2', '"abcb", "b", undefined', '"abcb", "b", NaN', '"abcb", ""', '"abcb", "", 2', '"abcb", "b", -5', '"abcb", "a", -5', '"abcb", "b", Infinity')}
+  + none("an undefined") + typed.lastIndexOf("b", 2);`,
+    ],
+    [
+      "substr and substring: negative start, absent and undefined length or end, swapped bounds, typed",
+      `function sr(s, a, b) { return s.substr(a, b); }
+function sg(s, a, b) { return s.substring(a, b); }
+var typed = "abcdef";
+var out = ${each("sr", '"abcdef", 1, 3', '"abcdef", -3', '"abcdef", -3, 2', '"abcdef", 2, -1', '"abcdef", 2, undefined', '"abcdef", 9', '"abcdef", 0, Infinity', '"abcdef", -Infinity, 2')}
+  + ${each("sg", '"abcdef", 1, 3', '"abcdef", 3, 1', '"abcdef", -3', '"abcdef", 2, undefined', '"abcdef", NaN, 2', '"abcdef", 9, 2')}
+  + typed.substr(2, 2) + typed.substring(4, 1);`,
+    ],
+    [
+      "indexOf and charCodeAt still agree; arguments convert left to right after the receiver",
+      `var log = "";
+var a = { valueOf: function () { log += "a"; return 1; } };
+var e = { valueOf: function () { log += "e"; return 3; } };
+function io(s, x) { return s.indexOf(x); }
+function cc(s, i) { return s.charCodeAt(i); }
+function conv(s) { return s.slice(a, e) + s.substr(a, e) + s.substring(e, a) + s.charAt(a) + s.lastIndexOf("b", e); }
+var out = ${each("io", '"abc", "z"', '"abc", "c"')} + ${each("cc", '"abc", 5', '"abc", 1')} + conv("abcdef") + log;`,
+    ],
+    [
+      "a method called on undefined or null throws the TypeError",
+      `function te(g) { try { g(); return "none"; } catch (e) { return e instanceof TypeError ? "TE" : "other"; } }
+var sl = String.prototype.slice, ch = String.prototype.charAt, li = String.prototype.lastIndexOf;
+var sr = String.prototype.substr, sg = String.prototype.substring;
+var out = te(function () { sl.call(undefined, 1); }) + te(function () { ch.call(null); })
+  + te(function () { li.call(undefined, "a"); }) + te(function () { sr.call(null, 1); })
+  + te(function () { sg.call(undefined, 1, 2); }) + sl.call("abc", 1);`,
+    ],
+    [
+      "acorn's shapes",
+      `function Parser(input) { this.input = input; this.pos = 0; this.start = 1; this.end = 4; }
+Parser.prototype.read = function () {
+  var word = this.input.slice(this.start, this.end), p = 6;
+  return word + (this.input[this.pos] === "{") + (this.input.lastIndexOf("\\n", p - 1) + 1)
+    + this.input.charAt(this.end) + word.length;
+};
+var out = new Parser("{abc\\nde").read();`,
+    ],
+  ])("%s", (_label, body) => agrees(body), SLOW);
+});
+
+describe("#7693 — out of scope stays the run-time abort", () => {
+  it(
+    "a computed string key on a string",
+    () =>
+      abortsAtRunTime(
+        'function at(s, k) { return s[k]; }\nvar r = at("abc", "length");',
+        runnerOptions(),
+        "member read with a computed key of a string",
+      ),
+    SLOW,
+  );
+});

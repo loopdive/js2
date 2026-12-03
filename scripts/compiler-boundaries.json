@@ -17823,6 +17823,21 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/string-method-algorithms.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-own-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-positions.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-function-methods.ts",
       "state": "clean",
       "layer": "ir-program"

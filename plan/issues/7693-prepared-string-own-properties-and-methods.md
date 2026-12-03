@@ -1,7 +1,7 @@
 ---
 id: 7693
 title: "Prepared path: a dynamic string's own length and index keys, and slice/charAt/lastIndexOf/substr/substring"
-status: in-progress
+status: in-review
 created: 2026-12-02
 updated: 2026-12-02
 priority: high
@@ -168,3 +168,34 @@ typed receivers:
 
 Existing tests that pin the old abort text (`needs its own length and index properties`) move only where the read
 now answers; each moved expectation is named in the PR.
+
+## Result
+
+Implemented as planned (A, B, C), in three commits on the branch: the moved legacy bodies, the method table, the own
+keys with the tests.
+
+- **Legacy bodies moved, not copied.** `__str_substring` → `src/runtime/wasmgc/values/string-substring-body.ts`,
+  `__str_lastIndexOf` → `string-last-index-of-body.ts`, each with indexOf's carrier option. The carrier cast and
+  flatten preamble of a string parameter is one helper, `flatStringParams` (`string-equality-body.ts`), which indexOf
+  now uses too. Legacy (gc / standalone / wasi) bytes unchanged.
+- **One table.** `src/ir/program/string-method-algorithms.ts`: a row per method (`trim`, `indexOf`, `lastIndexOf`,
+  `charCodeAt`, `charAt`, `slice`, `substr`, `substring`) over one algorithm (receiver check, ToString, conversions
+  left to right, one native call, the answer). `builtin-method-algorithms.ts` lost its three String functions
+  (262 → 162 lines); `dynamic-prototype-methods.ts` has no per-method table any more. Prepared bytes of programs that
+  call trim / indexOf / charCodeAt are unchanged (checked against `d93a7ae7`).
+- **Own keys.** `src/ir/program/string-own-properties.ts` answers `length`, a constant index key and a computed Number
+  key; `dynamic-member-access.ts` only calls it (698 → 697 lines).
+
+Adjustments to the plan:
+
+- The index arithmetic lives in its own module, `src/ir/program/string-positions.ts`, used by both new modules (the
+  plan put it in the method module, which the own-key module would then have imported for it).
+- An `undefined` end (`slice`, `substring`) or count (`substr`) is +∞ rather than the length: the substring callable
+  clamps it, so no row needs the length for it, and the test needs no branch: ToNumber of `undefined` runs no code, so
+  the conversion runs first and a `select` takes +∞ where the argument is `undefined`.
+- The one-unit substring shared by `charAt` and an own index key is the `unitEnd` position helper with the substring
+  callable, not a separate builder.
+
+Follow-ups (out of scope, still the run-time abort): a computed string key on a string receiver (`s["length"]`, a
+`for-in` key); `hasOwnProperty` / `in` / `delete` of a string's own keys and a String object's index keys (#7350 B3c);
+`replace` / `split` with a string pattern.
