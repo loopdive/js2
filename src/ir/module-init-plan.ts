@@ -72,6 +72,7 @@ export interface BuildIrModuleInitPlanInput {
   readonly called?: boolean;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
+  readonly scriptVarProperty?: (declaration: ts.VariableDeclaration) => boolean;
   /** (#7372 2a) The script's Annex B block functions, whose homes follow the function values' (`blockFunctionBindings`). */
   readonly blockFunctions?: readonly AnnexBBlockFunction[];
 }
@@ -273,17 +274,20 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
       for (const declaration of statement.declarationList.declarations) {
         const canonical = redeclared.get(declaration);
         if (canonical !== undefined) {
-          statementBindingIds.push(irModuleGlobalBindingId(sourceId, canonical));
+          if (!input.scriptVarProperty?.(declaration))
+            statementBindingIds.push(irModuleGlobalBindingId(sourceId, canonical));
           declarationOrdinal++;
           continue;
         }
         const names = bindingNames(declaration.name);
         const identifier = ts.isIdentifier(declaration.name);
-        const globalBindingId = identifier ? irModuleGlobalBindingId(sourceId, declarationOrdinal) : null;
+        const objectProperty = input.scriptVarProperty?.(declaration) === true;
+        const globalBindingId =
+          identifier && !objectProperty ? irModuleGlobalBindingId(sourceId, declarationOrdinal) : null;
         const tdzBindingId = identifier ? irModuleTdzGlobalBindingId(sourceId, declarationOrdinal) : null;
-        if (identifier && globalBindingId) {
+        if (globalBindingId) {
           statementBindingIds.push(globalBindingId);
-        } else {
+        } else if (!identifier) {
           const { start, end } = sourceRange(declaration, sourceFile);
           gaps.push(
             frozen({
@@ -302,6 +306,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
             declarationKind: kind,
             mutable: kind !== "const",
             initialization: kind === "var" ? "undefined-at-instantiation" : "tdz",
+            ...(objectProperty ? { objectProperty: true as const } : {}),
             globalBindingId,
             tdzBindingId: kind === "var" ? null : tdzBindingId,
             start,
