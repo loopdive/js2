@@ -2827,6 +2827,11 @@
       "layer": "runtime-contracts"
     },
     {
+      "path": "src/ir/core/switch-table.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
       "path": "src/ir/core/binding-key-primitives.ts",
       "state": "clean",
       "layer": "ir-core"
