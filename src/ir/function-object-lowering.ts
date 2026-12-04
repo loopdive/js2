@@ -3,6 +3,7 @@
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
 import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
+import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -184,14 +185,16 @@ export function emitFunctionObjectInit(
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
   const isConstructor = isConstructorFunction(fn);
   const ownsCaller = isConstructor && !functionCodeStrict(fn, resolver);
+  const identity = asciiPrefixMethodIdentity(fn);
   builder.emitCall(
-    irIntrinsicFuncRef("js.object.init-function"),
+    irIntrinsicFuncRef(identity ? "js.object.init-ascii-method" : "js.object.init-function"),
     [
       builder.emitCoerceToExternref(builder.emitCallablePack(closure, type.signature)),
       builder.emitCoerceToExternref(builder.emitStringConst(name)),
       builder.emitConst({ kind: "f64", value: expectedArgumentCountOfParams(fn.parameters) }, irVal({ kind: "f64" })),
       builder.emitConst({ kind: "bool", value: isConstructor }, irVal({ kind: "i32", boolean: true })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
+      ...(identity ? [builder.emitCoerceToExternref(builder.emitStringConst(identity))] : []),
     ],
     null,
   );
