@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dynamicDateConstruction } from "./dynamic-date.js";
+import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
 
 /**
  * (#7354 D1) Dynamic-value legalization for the Prepared standalone WasmGC source program.
@@ -12,7 +13,7 @@ import { dynamicDateConstruction } from "./dynamic-date.js";
  * name instead of reaching the backend.
  *
  * Soundness rests on the admitted value set: only numbers, booleans, native strings (#7354 Str), `undefined`, `null`,
- * (#7354 O2) ordinary objects and (Fa) function values can enter a dynamic value here (every other box refuses,
+ * (#7354 O2) ordinary objects, (Fa) function values and (#7732) the realm's BigInt carriers can enter a dynamic value here (every other box refuses,
  * `carrierKindOf`), and the runtime functions behind the intrinsics are exact for that set. The kinds and each
  * operation's answer per kind are `dynamic-value-kinds.ts`; the instruction builders are `dynamic-value-chains.ts`.
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
@@ -160,6 +161,7 @@ export function legalizeDynamicValues(
     kindsOf: kinds.kindsOf,
     errors,
     wrappers: program.objects.wrappers,
+    bigintPrototype: program.objects.bigintPrototype,
     stringOf,
     toNumber,
     root: holdsFamily(program, "object"),
@@ -198,6 +200,8 @@ export function legalizeDynamicValues(
       // (#7557) CreateDynamicFunction parses source text: the eval lane's.
       case "function":
         return gap("Function(…) (dynamic code)");
+      case "bigint":
+        return dynamicBigIntConstruction(objectStatics, instr, args);
     }
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";

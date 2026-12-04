@@ -77,6 +77,7 @@ export function programObjects(
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   let globalObject = false;
+  let bigintPrototype = false;
   let deletes = false;
   let createsFromPrototype = false;
   let readsMath = false;
@@ -144,6 +145,7 @@ export function programObjects(
       ((ts.isNewExpression(access) && access.expression === node) || read?.member === "prototype")
     )
       wrappers.add(ctor.name);
+    bigintPrototype ||= ctor?.family === "bigint" && read?.member === "prototype";
     if (ctor?.family === "object") {
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && HELD_OBJECT_STATICS.includes(read.member)) staticValues.add(read.member);
@@ -200,6 +202,7 @@ export function programObjects(
     globalObject,
     realmFamilies,
     wrappers,
+    bigintPrototype,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,
     createsFromPrototype,

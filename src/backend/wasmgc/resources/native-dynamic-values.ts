@@ -17,6 +17,7 @@ import type {
 import type { IrInstrIntrinsic } from "../../../ir/core/nodes.js";
 import type { NativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import { buildObjectSameValueBody } from "../../../runtime/wasmgc/values/object-same-value-body.js";
+import type { NativeBigIntReservations } from "./native-bigint.js";
 import { buildStringCompareDefinition } from "../../../runtime/wasmgc/values/string-compare-body.js";
 import type { NativeStringLayout } from "../../../runtime/wasmgc/values/string-layouts.js";
 import { buildClosureRootTest } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
@@ -68,6 +69,8 @@ export interface NativeDynamicValueSelection {
   readonly unsupported: boolean;
   /** (#7486) The run-time abort that records its site's id in the exported global `__js_value_unsupported_site`. */
   readonly unsupportedAt: boolean;
+  /** (#7732) The realm's BigInt carriers can reach the carrier: strict equality and ToBoolean take their arms. */
+  readonly bigInts: boolean;
 }
 
 /**
@@ -78,6 +81,7 @@ export interface NativeDynamicValueSelection {
 export function selectNativeDynamicValues(
   intrinsics: readonly IrInstrIntrinsic[],
   stringsCarried: boolean,
+  bigIntsCarried: boolean,
 ): NativeDynamicValueSelection | undefined {
   const has = (id: string) => intrinsics.some((instruction) => instruction.id === id);
   const selection = {
@@ -97,6 +101,7 @@ export function selectNativeDynamicValues(
     isFunction: has("js.value.is_function"),
     unsupported: has("js.value.unsupported"),
     unsupportedAt: has("js.value.unsupported_at"),
+    bigInts: bigIntsCarried && (has("js.value.strict_eq") || has("js.value.to_boolean")),
   };
   return Object.values(selection).some(Boolean) ? selection : undefined;
 }
@@ -188,6 +193,13 @@ const stringEquality = (strings: NativeDynamicValueStrings, equals: FunctionRese
 });
 /** No string arm: no native string reaches the carrier. */
 const NO_STRING_EQUALITY = { anyStrTypeIdx: -1, strFlattenIdx: undefined, strEqualsIdx: undefined } as const;
+/** (#7732) Strict equality's BigInt arm: the realm's exact carrier equality. */
+const bigIntEquality = (bigints: NativeBigIntReservations) => ({
+  typeofBigIdx: bigints.isBigInt.handle,
+  bigint: { kind: "carrier" as const, equalIdx: bigints.equal.handle },
+});
+/** No BigInt arm: no BigInt reaches the carrier. */
+const NO_BIGINT_EQUALITY = { typeofBigIdx: undefined, bigint: undefined } as const;
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly values: NativeValueReservations;
@@ -195,6 +207,7 @@ interface Owner {
   readonly booleans: NativeBooleanReservations | undefined;
   readonly requirements: NativeValueResourcePlan;
   readonly dependencies: NativeValueDependencies;
+  readonly selection: NativeDynamicValueSelection;
   filled: boolean;
   published: boolean;
 }
@@ -241,20 +254,37 @@ export function reserveNativeDynamicValueResources(
       ? { unsupportedSite: requireNativeDeclaredReservation(records, key + ":unsupported-site", "global") }
       : {}),
   });
-  owners.set(pack, { tx, values, strings, booleans, requirements, dependencies, filled: false, published: false });
+  owners.set(pack, {
+    tx,
+    values,
+    strings,
+    booleans,
+    requirements,
+    dependencies,
+    selection,
+    filled: false,
+    published: false,
+  });
   return pack;
 }
 
-/** `closureRoot` is the source closures' wrapper root, when the program has a closure. */
+/**
+ * `closureRoot` is the source closures' wrapper root, when the program has a closure; (#7732) `bigints` the realm's
+ * BigInt carriers, which strict equality's BigInt arm and ToBoolean's read.
+ */
 export function fillNativeDynamicValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeDynamicValueReservations,
   closureRoot: TypeReservation | undefined,
+  bigints: NativeBigIntReservations | undefined,
 ): void {
   const owner = owners.get(pack);
   if (!owner || owner.tx !== tx) fail("foreign resource owner");
   if (owner.filled) fail("duplicate fill");
   const { values, booleans, strings } = owner;
+  const bigIntArms = owner.selection.bigInts
+    ? (bigints ?? fail("BigInt arms require the realm's carriers"))
+    : undefined;
   requireCompletedNativeValues(tx, values, owner.requirements, owner.dependencies);
   if (pack.strictEq) {
     requireCompletedNativeBooleans(tx, booleans!, values, owner.requirements, owner.dependencies);
@@ -263,9 +293,9 @@ export function fillNativeDynamicValueResources(
         { name: "aa", type: { kind: "anyref" } },
         { name: "ba", type: { kind: "anyref" } },
       ],
-      // IsStrictlyEqual (§7.2.15) is SameValue's dispatch with Number::equal. No BigInt enters a Prepared dynamic
-      // value, so the BigInt arm is absent; (#7354 T) the null reference takes the body's null arm; (#7354 Str)
-      // the string arm compares code units whenever a native string can reach the carrier.
+      // IsStrictlyEqual (§7.2.15) is SameValue's dispatch with Number::equal. (#7732) The BigInt arm is the realm's
+      // exact carrier equality, where a BigInt can reach the carrier; (#7354 T) the null reference takes the body's
+      // null arm; (#7354 Str) the string arm compares code units whenever a native string can reach the carrier.
       body: buildObjectSameValueBody({
         typeofNumIdx: values.functions.isNumber.handle,
         typeofBoolIdx: booleans!.isBoolean.handle,
@@ -273,14 +303,15 @@ export function fillNativeDynamicValueResources(
         unboxBoolIdx: booleans!.unboxBoolean.handle,
         numberEquality: "number-equal",
         ...(strings?.equals ? stringEquality(strings, strings.equals) : NO_STRING_EQUALITY),
+        ...(bigIntArms ? bigIntEquality(bigIntArms) : NO_BIGINT_EQUALITY),
       }),
     });
   }
   // The reservation passes `strings` whenever the string compare is selected (native-string-values.ts).
   if (pack.stringCompare)
     tx.fillFunction(pack.stringCompare, buildStringCompareDefinition(strings!.layout, strings!.flatten.handle));
-  // The admitted carriers are the number and Boolean boxes, the `undefined` singleton, the null reference and
-  // (#7354 Str) a native string, falsy when empty; no BigInt reaches a Prepared dynamic value, so that arm is absent.
+  // The admitted carriers are the number and Boolean boxes, the `undefined` singleton, the null reference,
+  // (#7354 Str) a native string, falsy when empty, and (#7732) the realm's BigInt carriers where they can reach it.
   const carrierStrings = owner.dependencies.strings;
   if (pack.toBoolean)
     tx.fillFunction(pack.toBoolean, {
@@ -290,7 +321,8 @@ export function fillNativeDynamicValueResources(
         internalizeOnce: true,
         boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
         boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-        bigIntTypeIdx: undefined,
+        bigIntTypeIdx: bigIntArms?.type.typeIndex,
+        ...(bigIntArms ? { wideBigIntTypeIdx: bigIntArms.wide.typeIndex } : {}),
         anyStringTypeIdx:
           carrierStrings.kind === "native-string" ? carrierStrings.stringPack.layout.anyStrTypeIdx : undefined,
       }),

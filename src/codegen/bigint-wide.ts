@@ -60,6 +60,7 @@ import {
   buildBigIntCarrierCompareDefinition,
   buildBigIntCarrierEqualityDefinition,
 } from "../runtime/wasmgc/values/bigint-carrier-body.js";
+import { buildWideBigIntToStringRadixDefinition } from "../runtime/wasmgc/values/bigint-to-string-bodies.js";
 import { ts } from "../ts-api.js";
 import type { Instr, ValType } from "../ir/types.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
@@ -68,8 +69,10 @@ import { compileExpression } from "./shared.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { emitNativeBigIntFormat } from "./bigint-format-native.js";
 import { ensureNativeStringHelpers } from "./native-strings.js";
+import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { addFuncType } from "./registry/types.js";
 import { addUnionImports } from "./registry/imports.js";
+import { wideTypes } from "./bigint-carrier-types.js";
 
 const I64_MIN = -(1n << 63n);
 const I64_MAX = (1n << 63n) - 1n;
@@ -89,13 +92,6 @@ export function registerWideBigIntTypes(ctx: CodegenContext, bigIntStructIdx: nu
   ctx.mod.types.push(buildWideBigIntType(bigIntStructIdx, limbsIdx));
   ctx.nativeBigIntLimbsTypeIdx = limbsIdx;
   ctx.nativeBigIntWideTypeIdx = wideIdx;
-}
-
-function wideTypes(ctx: CodegenContext): { wide: number; limbs: number; narrow: number } | undefined {
-  const wide = ctx.nativeBigIntWideTypeIdx;
-  const limbs = ctx.nativeBigIntLimbsTypeIdx;
-  if (wide === undefined || limbs === undefined || ctx.nativeBigIntTypeIdx < 0) return undefined;
-  return { wide, limbs, narrow: ctx.nativeBigIntTypeIdx };
 }
 
 // ── compile-time evaluation ────────────────────────────────────────────────
@@ -545,210 +541,20 @@ function ensureBigIntCarrierNeg(ctx: CodegenContext): number | undefined {
   );
 }
 
-/**
- * `bigint_wide_toString_radix(anyref, i32) -> externref` — exact ToString of a
- * `$BigIntWide` in radix 2..36, by repeated short division of a copy of the
- * magnitude. The argument must already be known to be a `$BigIntWide`.
- */
+/** Register `bigint_wide_toString_radix(anyref, i32) -> externref`, the exact `$BigIntWide` ToString. */
 function ensureWideFormatter(ctx: CodegenContext): number | undefined {
   const existing = ctx.funcMap.get("bigint_wide_toString_radix");
   if (existing !== undefined) return existing;
   const types = wideTypes(ctx);
   if (types === undefined || !ctx.nativeStrings || ctx.nativeStrTypeIdx < 0) return undefined;
   ensureNativeStringHelpers(ctx);
-  const data = ctx.nativeStrDataTypeIdx;
-  const P_VALUE = 0;
-  const P_RADIX = 1;
-  const WIDE = 2;
-  const WORK = 3;
-  const N = 4;
-  const BUF = 5;
-  const CURSOR = 6;
-  const I = 7;
-  const REM = 8;
-  const CUR = 9;
-  const DIGIT = 10;
-  const CAP = 11;
-  const write = (code: Instr[]): Instr[] => [
-    { op: "local.get", index: BUF },
-    { op: "local.get", index: CURSOR },
-    ...code,
-    { op: "array.set", typeIdx: data },
-    { op: "local.get", index: CURSOR },
-    { op: "i32.const", value: 1 },
-    { op: "i32.sub" },
-    { op: "local.set", index: CURSOR },
-  ];
-  const trim: Instr = {
-    op: "block",
-    blockType: { kind: "empty" },
-    body: [
-      {
-        op: "loop",
-        blockType: { kind: "empty" },
-        body: [
-          { op: "local.get", index: N },
-          { op: "i32.eqz" },
-          { op: "br_if", depth: 1 },
-          { op: "local.get", index: WORK },
-          { op: "local.get", index: N },
-          { op: "i32.const", value: 1 },
-          { op: "i32.sub" },
-          { op: "array.get", typeIdx: types.limbs },
-          { op: "br_if", depth: 1 },
-          { op: "local.get", index: N },
-          { op: "i32.const", value: 1 },
-          { op: "i32.sub" },
-          { op: "local.set", index: N },
-          { op: "br", depth: 0 },
-        ],
-      },
-    ],
-  };
-  // One short division of WORK[0..N) by the radix; the remainder is a digit.
-  const divide: Instr[] = [
-    { op: "i64.const", value: 0n },
-    { op: "local.set", index: REM },
-    { op: "local.get", index: N },
-    { op: "local.set", index: I },
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            { op: "local.get", index: I },
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 },
-            { op: "local.get", index: I },
-            { op: "i32.const", value: 1 },
-            { op: "i32.sub" },
-            { op: "local.set", index: I },
-            { op: "local.get", index: REM },
-            { op: "i64.const", value: 32n },
-            { op: "i64.shl" },
-            { op: "local.get", index: WORK },
-            { op: "local.get", index: I },
-            { op: "array.get", typeIdx: types.limbs },
-            { op: "i64.extend_i32_u" },
-            { op: "i64.or" },
-            { op: "local.set", index: CUR },
-            { op: "local.get", index: WORK },
-            { op: "local.get", index: I },
-            { op: "local.get", index: CUR },
-            { op: "local.get", index: P_RADIX },
-            { op: "i64.extend_i32_u" },
-            { op: "i64.div_u" },
-            { op: "i32.wrap_i64" },
-            { op: "array.set", typeIdx: types.limbs },
-            { op: "local.get", index: CUR },
-            { op: "local.get", index: P_RADIX },
-            { op: "i64.extend_i32_u" },
-            { op: "i64.rem_u" },
-            { op: "local.set", index: REM },
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-    { op: "local.get", index: REM },
-    { op: "i32.wrap_i64" },
-    { op: "local.set", index: DIGIT },
-    ...write([
-      { op: "local.get", index: DIGIT },
-      { op: "i32.const", value: 10 },
-      { op: "i32.lt_u" },
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i32" } },
-        then: [{ op: "local.get", index: DIGIT }, { op: "i32.const", value: 48 }, { op: "i32.add" }],
-        else: [{ op: "local.get", index: DIGIT }, { op: "i32.const", value: 87 }, { op: "i32.add" }],
-      },
-    ]),
-  ];
-  const body: Instr[] = [
-    { op: "local.get", index: P_VALUE },
-    { op: "ref.cast", typeIdx: types.wide },
-    { op: "local.tee", index: WIDE },
-    { op: "struct.get", typeIdx: types.wide, fieldIdx: WIDE_FIELD_MAG },
-    { op: "array.len" },
-    { op: "local.tee", index: N },
-    { op: "array.new_default", typeIdx: types.limbs },
-    { op: "local.set", index: WORK },
-    { op: "local.get", index: WORK },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: WIDE },
-    { op: "struct.get", typeIdx: types.wide, fieldIdx: WIDE_FIELD_MAG },
-    { op: "i32.const", value: 0 },
-    { op: "local.get", index: N },
-    { op: "array.copy", dstTypeIdx: types.limbs, srcTypeIdx: types.limbs },
-    // radix 2 needs 32 digits per limb, plus the sign and one spare.
-    { op: "local.get", index: N },
-    { op: "i32.const", value: 32 },
-    { op: "i32.mul" },
-    { op: "i32.const", value: 2 },
-    { op: "i32.add" },
-    { op: "local.tee", index: CAP },
-    { op: "array.new_default", typeIdx: data },
-    { op: "local.set", index: BUF },
-    { op: "local.get", index: CAP },
-    { op: "i32.const", value: 1 },
-    { op: "i32.sub" },
-    { op: "local.set", index: CURSOR },
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [
-        {
-          op: "loop",
-          blockType: { kind: "empty" },
-          body: [
-            trim,
-            { op: "local.get", index: N },
-            { op: "i32.eqz" },
-            { op: "br_if", depth: 1 },
-            ...divide,
-            { op: "br", depth: 0 },
-          ],
-        },
-      ],
-    },
-    { op: "local.get", index: WIDE },
-    { op: "struct.get", typeIdx: types.wide, fieldIdx: WIDE_FIELD_SIGN },
-    { op: "i32.const", value: 0 },
-    { op: "i32.lt_s" },
-    { op: "if", blockType: { kind: "empty" }, then: write([{ op: "i32.const", value: 45 }]) },
-    { op: "local.get", index: CAP },
-    { op: "i32.const", value: 1 },
-    { op: "i32.sub" },
-    { op: "local.get", index: CURSOR },
-    { op: "i32.sub" },
-    { op: "local.get", index: CURSOR },
-    { op: "i32.const", value: 1 },
-    { op: "i32.add" },
-    { op: "local.get", index: BUF },
-    { op: "struct.new", typeIdx: ctx.nativeStrTypeIdx },
-    { op: "extern.convert_any" },
-  ];
+  const { locals, body } = buildWideBigIntToStringRadixDefinition(nativeStringLayoutOf(ctx), types);
   return pushHelper(
     ctx,
     "bigint_wide_toString_radix",
     [{ kind: "anyref" }, { kind: "i32" }],
     [{ kind: "externref" }],
-    [
-      { name: "wide", type: { kind: "ref_null", typeIdx: types.wide } },
-      { name: "work", type: { kind: "ref_null", typeIdx: types.limbs } },
-      { name: "n", type: { kind: "i32" } },
-      { name: "buf", type: { kind: "ref_null", typeIdx: data } },
-      { name: "cursor", type: { kind: "i32" } },
-      { name: "i", type: { kind: "i32" } },
-      { name: "rem", type: { kind: "i64" } },
-      { name: "cur", type: { kind: "i64" } },
-      { name: "digit", type: { kind: "i32" } },
-      { name: "cap", type: { kind: "i32" } },
-    ],
+    locals,
     body,
   );
 }

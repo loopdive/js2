@@ -2,7 +2,7 @@
 
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FieldDef, ArrayTypeDef } from "../../../wasm/model/module-records.js";
-import type { ValType } from "../../../wasm/model/instructions.js";
+import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 
 type StringScalar = Exclude<ValType, { kind: "ref" | "ref_null" }>;
 interface StringStructShape<R, P> {
@@ -103,6 +103,7 @@ export function createNativeStringType(layout: NativeStringLayout): TypeDef {
     createNativeStringShape({ kind: "ref", typeIdx: layout.nativeStrDataTypeIdx }, layout.anyStrTypeIdx),
   );
 }
+
 export function createNativeStringShape<R, P>(data: R, parent: P): StringStructShape<R, P> {
   return {
     kind: "struct",
@@ -114,6 +115,35 @@ export function createNativeStringShape<R, P>(data: R, parent: P): StringStructS
     ],
     parent,
   };
+}
+
+/** `$NativeString` field indices, in `createNativeStringShape`'s order. */
+const NATIVE_STR_FIELD_LEN = 0;
+const NATIVE_STR_FIELD_OFF = 1;
+const NATIVE_STR_FIELD_DATA = 2;
+
+/** `data = flat.data; start = flat.off; end = flat.off + flat.len`: the code units of the flat string in `flat`. */
+export function nativeStringBoundsInstrs(
+  nativeStrTypeIdx: number,
+  flat: number,
+  data: number,
+  start: number,
+  end: number,
+): Instr[] {
+  const field = (fieldIdx: number): Instr[] => [
+    { op: "local.get", index: flat },
+    { op: "struct.get", typeIdx: nativeStrTypeIdx, fieldIdx },
+  ];
+  return [
+    ...field(NATIVE_STR_FIELD_DATA),
+    { op: "local.set", index: data },
+    ...field(NATIVE_STR_FIELD_OFF),
+    { op: "local.set", index: start },
+    ...field(NATIVE_STR_FIELD_LEN),
+    { op: "local.get", index: start },
+    { op: "i32.add" },
+    { op: "local.set", index: end },
+  ];
 }
 
 export function createConsStringType(layout: NativeStringLayout): TypeDef {
