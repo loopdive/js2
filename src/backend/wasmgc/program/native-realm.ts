@@ -174,7 +174,6 @@ import {
 import {
   reserveNativeSourceObjectResources,
   fillNativeSourceObjectResources,
-  nativeSourceObjectToBoolean,
   nativeSourceObjectReservationInventory,
   requireCompletedNativeSourceObjects,
   nativeSourceObjectsFormatIndexKeys,
@@ -387,9 +386,11 @@ function beginRealm(
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     };
   });
+  const builtinRows = { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) };
+  const needsOwnNames = requirements.description.objectUses.some(({ feature }) => feature === "js.object.own-names");
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
-    { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) },
+    needsOwnNames ? { ...builtinRows, completeOwnNames: true } : builtinRows,
     {
       arguments: substrate.arguments,
       argumentPlan: substrate.argumentPlan,
@@ -645,7 +646,7 @@ function reserveKernelResources(
     ...(date ? { date } : {}),
     ...(regexp ? { regexp } : {}),
     ...(regexpMatch ? { regexpMatch } : {}),
-    ...(heldAccessors.includes("flags") ? { toBooleanUser: true as const } : {}),
+    ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
     ...(asciiMethodBag ? { asciiMethodBag } : {}),
   });
   return {
@@ -847,7 +848,7 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
           .functions[1]!,
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
-    const toBoolean = nativeSourceObjectToBoolean(tx, k.sourceObjects);
+    const toBoolean = pack.strings.number?.dynamicValues?.toBoolean;
     k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
       get: k.kernel.functions.get.handle,
       ...(toBoolean ? { toBoolean: toBoolean.handle } : {}),

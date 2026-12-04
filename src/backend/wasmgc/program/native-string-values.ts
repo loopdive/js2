@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { BIGINT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { nativeSourceObjectReadsDescriptor } from "../resources/native-source-objects.js";
+import { BIGINT_ID, regexpGetterId } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
@@ -347,6 +348,8 @@ export function planNativeStringValuePhysical(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
     realmRequirements?.description.intrinsics.includes(BIGINT_ID) === true,
+    realmRequirements?.description.intrinsics.includes(regexpGetterId("flags")) ||
+      objectUses.some(({ feature }) => nativeSourceObjectReadsDescriptor(feature)),
   );
   const numeric =
     invocation ||

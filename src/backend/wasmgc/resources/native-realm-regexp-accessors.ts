@@ -42,7 +42,7 @@ export function reserveNativeRealmRegExpAccessors(
     d: {
       /** The kernel's [[Get]]. */
       readonly get: FuncHandle;
-      /** The realm's ToBoolean (`nativeSourceObjectToBoolean`), where it holds `flags`. */
+      /** The dynamic value owner's ToBoolean, where it holds `flags`. */
       readonly toBoolean?: FuncHandle;
       readonly boxedBoolean: TypeReservation;
       readonly layout: NativeStringLayout;

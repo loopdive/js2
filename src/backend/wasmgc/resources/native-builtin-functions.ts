@@ -301,11 +301,15 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   same(declaration.signature, { params: [ext, ext, ext, f64], results: [ext] }, "wrong descriptor return-target ABI");
   return inventory;
 }
-/** (#7739) The catalog ids of the identity-only and fixed entries and objects, each of which gets a named abort. */
-const unmodelledIds = ({ requirements }: NativeBuiltinFunctionRequests): string[] =>
-  [...requirements.intrinsics, ...(requirements.objects ?? [])]
-    .filter((row) => row.identityOnly || ("fixed" in row && row.fixed))
-    .map((row) => row.id);
+/** Named refusals for incomplete rows reached by kernel operations or a complete own-name query. */
+const unmodelledIds = ({ requirements, partialOwnNames }: NativeBuiltinFunctionRequests): string[] => [
+  ...new Set([
+    ...[...requirements.intrinsics, ...(requirements.objects ?? [])]
+      .filter((row) => row.identityOnly || ("fixed" in row && row.fixed))
+      .map((row) => row.id),
+    ...partialOwnNames,
+  ]),
+];
 function resourceKeys(requests: NativeBuiltinFunctionRequests): readonly string[] {
   const key = requests.requirements.key;
   return [

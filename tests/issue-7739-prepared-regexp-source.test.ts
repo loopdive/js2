@@ -114,3 +114,24 @@ try { out += r.flags; } catch (e) { out += e instanceof RangeError; }`,
     ),
   SLOW,
 );
+
+it(
+  "flag getters and property descriptors use ToBoolean on all realm carriers",
+  async () =>
+    agreesWithNode(
+      `var r=/a/, calls="", out="";
+Object.defineProperty(RegExp.prototype,"global",{get:function(){calls+="g";return BigInt("0");}});
+Object.defineProperty(r,"ignoreCase",{value:BigInt("1")});
+Object.defineProperty(r,"multiline",{value:BigInt("18446744073709551616")});
+Object.defineProperty(r,"sticky",{value:{}});
+out=r.flags+"|"+calls;
+var o={};
+Object.defineProperty(o,"a",{value:1,enumerable:BigInt("0")});
+Object.defineProperty(o,"b",{value:2,enumerable:BigInt("18446744073709551616")});
+out+="|"+Object.keys(o).join(",");`,
+      true,
+      { ...preparedOptions(), skipSemanticDiagnostics: true },
+      freshRealmOut,
+    ),
+  SLOW,
+);
