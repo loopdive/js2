@@ -12,6 +12,13 @@ sprint: current
 goal: ir-full-coverage
 parent: 7354
 related: [7694, 7380, 7608]
+loc-budget-allow:
+  # 2026-12-04: +2 lines of wiring in the source producer, which alone holds
+  # the planning identity (the entry's initializer) and the program's function
+  # and derived-unit lists: one names the helpers' owner, one calls the lift.
+  # The lift itself is `liftSourceToPrimitiveHelpers` in
+  # src/ir/program-source-units.ts and src/ir/to-primitive-helpers.ts.
+  - src/ir/program-source.ts
 ---
 
 # One shared OrdinaryToPrimitive per program

@@ -11,7 +11,15 @@ import {
 import { ts } from "../ts-api.js";
 import type { BlockFunctionHomes } from "./annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../frontend/boolean-return-boundary.js";
-import { checkerAny, checkerScalar, type ProgramDynamicContracts } from "./source-dynamic-contracts.js";
+import {
+  checkerAny,
+  checkerScalar,
+  type ProgramDynamicContracts,
+  type RefusalOwners,
+} from "./source-dynamic-contracts.js";
+import type { LiftedHelperHost } from "./lifted-helper-function.js";
+import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
+import { liftToPrimitiveHelpers } from "./to-primitive-helpers.js";
 import type { TypeOracle } from "../checker/oracle.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapContext } from "./from-ast.js";
@@ -224,11 +232,7 @@ function lowerUnitOnce(
   const functions = dynamicContracts.legalize(
     sourceRoots,
     [lowered.main, ...lowered.lifted],
-    {
-      declarationOf: (id) => identity.declarationByUnitId.get(id),
-      aborted: (fn) => abortBodies?.has(fn) === true,
-      abortSite: (fn, reason) => abortBodies?.site(fn, reason),
-    },
+    refusalOwners(lowering, abortBodies),
     (call) =>
       [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
         (plan) => plan?.(call) === true,
@@ -240,6 +244,38 @@ function lowerUnitOnce(
           resolver.unresolvedNameIsAbsent?.(call.expression) === true)),
   );
   return { lowered, functions };
+}
+
+const refusalOwners = ({ identity }: SourceUnitLowering, abortBodies: AbortBodies | undefined): RefusalOwners => ({
+  declarationOf: (id) => identity.declarationByUnitId.get(id),
+  aborted: (fn) => abortBodies?.has(fn) === true,
+  abortSite: (fn, reason) => abortBodies?.site(fn, reason),
+});
+
+/**
+ * (#7777) The shared OrdinaryToPrimitive helpers the lowered `functions` call (`to-primitive-helpers.ts`), lifted
+ * into the entry's initializer `owner` after its own derived functions, with their provenance.
+ */
+export function liftSourceToPrimitiveHelpers(
+  lowering: SourceUnitLowering,
+  owner: IrUnitId,
+  functions: IrFunction[],
+  derivedUnits: ProgramAbiDerivedUnitRecord[],
+): void {
+  const { sourceId } = lowering.identity.terminalByUnitId.get(owner)!;
+  const ordinals = derivedUnits.filter((unit) => unit.parentId === owner).map((unit) => unit.ordinal);
+  const host: LiftedHelperHost = {
+    ownerUnitId: owner,
+    liftedCounter: { value: Math.max(-1, ...ordinals) + 1 },
+    lifted: [],
+    liftedUnitProvenance: [],
+    allocRegistry: lowering.allocations,
+  };
+  const owners = refusalOwners(lowering, lowering.abortBodies);
+  const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalize([], [helper], owners, () => false)[0]!;
+  liftToPrimitiveHelpers(functions, host, legalize);
+  for (const provenance of host.liftedUnitProvenance)
+    derivedUnits.push({ ...provenance, sourceId, terminalOwnerId: owner });
 }
 
 const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({

@@ -4,7 +4,7 @@ import { ts } from "../ts-api.js";
 import { sourceBooleanAnyResult } from "../frontend/boolean-return-boundary.js";
 import { prepareSourceClosureInvocations } from "./source-closure-invocation.js";
 import { checkerScalar, programDynamicContracts, type DynamicSourceInput } from "./source-dynamic-contracts.js";
-import { lowerSourceUnit, type SourceUnitLowering } from "./program-source-units.js";
+import { liftSourceToPrimitiveHelpers, lowerSourceUnit, type SourceUnitLowering } from "./program-source-units.js";
 import type { AbortBodies } from "./abort-bodies.js";
 import type { TypedIrProgramInput } from "./program/input-contracts.js";
 import { legalizeDynamicGlobals } from "./program/dynamic-value-legalization.js";
@@ -1587,7 +1587,8 @@ export function prepareIrProgramSources(
     });
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
-    const contractOptions = { literalCode: code, numberFormatOwner: entryId };
+    const toPrimitiveOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
+    const contractOptions = { literalCode: code, numberFormatOwner: entryId, toPrimitiveOwner };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);
@@ -1747,6 +1748,7 @@ export function prepareIrProgramSources(
       if (derivedSourceRows !== undefined) appendSourceMapDerivedRows(derivedSourceRows, lowered, identity, unit);
     }
     nativeFamily?.assertCurrent();
+    if (toPrimitiveOwner) liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);
     if (nativeDelay)
       validateNativePromiseDelaySourceLowering(
         identity,

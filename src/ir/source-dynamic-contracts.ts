@@ -441,6 +441,8 @@ export interface DynamicSourceInput {
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
+ * (#7777) `toPrimitiveOwner`: the unit that holds the program's shared OrdinaryToPrimitive, the entry's initializer; a
+ * program whose entry has none converts in place.
  */
 export function programDynamicContracts(
   input: DynamicSourceInput,
@@ -450,9 +452,11 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
+    toPrimitiveOwner,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
+    readonly toPrimitiveOwner?: IrUnitId;
   },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
@@ -556,6 +560,8 @@ export function programDynamicContracts(
           objects,
           catches: sourceFiles.some(readsCatchPayload),
           sharedBuiltinCaller: builtinCaller,
+          // (#7777) The algorithm refuses a program that names `Symbol`: in place, the refusal is the site's function's.
+          sharedToPrimitive: toPrimitiveOwner !== undefined && !objects.namesSymbol,
           // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
           numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
         },
