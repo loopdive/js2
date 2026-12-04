@@ -80,6 +80,7 @@ export function reserveNativeRegExpPatternCompiler(
     tx.fillFunction(
       driver,
       buildRegExpPatternCompilerDriverBody(E, {
+        indexedWordAlternatives: true,
         flatStringTypeIdx: layout.nativeStrTypeIdx,
         regexpTypeIdx: carrier.typeIndex,
         flattenFuncIdx: flatten.flatten.handle,
