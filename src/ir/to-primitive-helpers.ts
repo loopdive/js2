@@ -6,33 +6,34 @@
  * hold: a variant no site calls has no function, so it asks nothing of the program (its algorithm calls through the
  * dispatcher, which a program with a closure that is not dispatchable cannot hold).
  */
-import { liftHelperFunction, type LiftedHelperHost } from "./lifted-helper-function.js";
+import { liftHelperFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "./nodes.js";
 import { retargetCalls } from "./program/retarget-calls.js";
-import { toPrimitiveHelper, toPrimitiveName, toPrimitiveVariantOfHelper } from "./program/to-primitive-variants.js";
+import { toPrimitiveName, toPrimitiveVariantOfHelper } from "./program/to-primitive-variants.js";
 
 /**
- * Lift the helpers `functions` call into `host` and retarget each call of a variant's helper symbol to its function,
- * in place. `legalize` is the dynamic-value legalization of a lifted helper, whose own algorithm may convert too.
+ * `functions` with each call of a variant's helper symbol retargeted to that variant's function, followed by those
+ * functions: lifted into `host` on a variant's first call and legalized by `legalize`. A helper's own algorithm may
+ * convert too, which lifts the helper it calls.
  */
 export function liftToPrimitiveHelpers(
-  functions: IrFunction[],
-  host: LiftedHelperHost,
+  functions: readonly IrFunction[],
+  host: LiftedFunctionHost,
   legalize: (helper: IrFunction) => IrFunction,
-): void {
+): IrFunction[] {
   const helpers = new Map<string, IrFuncRef>();
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
-    const variant = binding.kind === "runtime" ? toPrimitiveVariantOfHelper(binding.symbol) : undefined;
+    if (binding.kind !== "runtime") return undefined;
+    const variant = toPrimitiveVariantOfHelper(binding.symbol);
     if (variant === undefined) return undefined;
     const name = toPrimitiveName(variant);
-    const lifted = helpers.get(name) ?? liftHelperFunction(host, name, toPrimitiveHelper(variant), ["value"]);
-    helpers.set(name, lifted);
+    let lifted = helpers.get(name);
+    if (lifted === undefined) helpers.set(name, (lifted = liftHelperFunction(host, name, binding.symbol, ["value"])));
     return lifted;
   };
-  functions.forEach((fn, index) => {
-    functions[index] = retargetCalls(fn, helperOf);
-  });
+  const retargeted = functions.map((fn) => retargetCalls(fn, helperOf));
   // `host.lifted` grows while a helper's own calls are retargeted.
   for (let next = 0; next < host.lifted.length; next++)
-    functions.push(retargetCalls(legalize(host.lifted[next]!), helperOf));
+    retargeted.push(retargetCalls(legalize(host.lifted[next]!), helperOf));
+  return retargeted;
 }

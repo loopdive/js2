@@ -12,6 +12,7 @@ import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } 
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
+import { gap } from "./dynamic-value-gap.js";
 import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
 import { toPrimitiveHelper, toPrimitiveVariant, type ToPrimitiveVariant } from "./to-primitive-variants.js";
 import { isArrayLiteralCall, realmCall } from "./dynamic-realm-calls.js";
@@ -377,13 +378,18 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : {}),
     };
-    return ordinaryToPrimitive(b, program, value, variant, result);
+    return ordinaryToPrimitive(b, value, variant, result);
   };
-  /** The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. */
+  /**
+   * The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. Either
+   * way `@@toPrimitive` goes unread, so a program that names `Symbol` refuses here, in the converting function.
+   */
   const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+    if (program.objects.namesSymbol) gap("ToPrimitive of an object in a program that names 'Symbol'");
     if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
     const target = irRuntimeFuncRef(toPrimitiveHelper(variant));
-    return [{ kind: "call" as const, target, args: [value], result, resultType: CARRIER }];
+    const site = instr.site === undefined ? {} : { site: instr.site };
+    return [{ kind: "call" as const, target, args: [value], result, resultType: CARRIER, ...site }];
   };
   const toStringArm = (instr: IrInstr, kind: CarrierKind, value: IrValueId, result: IrValueId): IrInstr[] => {
     switch (TO_STRING_ARM[kind]) {

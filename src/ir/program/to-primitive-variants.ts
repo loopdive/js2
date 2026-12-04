@@ -7,39 +7,37 @@
  */
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 
-export interface ToPrimitiveVariant {
-  /** Which of OrdinaryToPrimitive's two receivers the value is. */
-  readonly receiver: "object" | "function";
-  /** ToPrimitive's hint (§7.1.1): `string` for ToString, `number` for ToNumber and `default` for `+`. */
-  readonly hint: "string" | "number" | "default";
-}
-
 /**
- * The hints whose algorithm is a receiver's own. `default` reads the methods in `number`'s order, so an object's is
- * `number`'s; a function's differs in the answer of its source text, which ToNumber reads as NaN and `+` needs.
+ * A receiver of OrdinaryToPrimitive with a hint (§7.1.1: `string` for ToString, `number` for ToNumber, `default` for
+ * `+`) whose algorithm is its own. `default` reads the methods in `number`'s order, so an object's is `number`'s; a
+ * function's differs in the answer of its source text, which ToNumber reads as NaN and `+` needs.
  */
-const OWN_HINTS: Readonly<Record<ToPrimitiveVariant["receiver"], readonly ToPrimitiveVariant["hint"][]>> = {
-  object: ["string", "number"],
-  function: ["string", "number", "default"],
-};
+export type ToPrimitiveVariant =
+  | { readonly receiver: "object"; readonly hint: "string" | "number" }
+  | { readonly receiver: "function"; readonly hint: "string" | "number" | "default" };
+
+const VARIANTS: readonly ToPrimitiveVariant[] = [
+  { receiver: "object", hint: "string" },
+  { receiver: "object", hint: "number" },
+  { receiver: "function", hint: "string" },
+  { receiver: "function", hint: "number" },
+  { receiver: "function", hint: "default" },
+];
 
 /** The variant that converts a value of the object kind `kind` under `hint`. */
-export function toPrimitiveVariant(kind: CarrierKind, hint: ToPrimitiveVariant["hint"]): ToPrimitiveVariant {
-  const receiver = kind === "function" ? "function" : "object";
-  return { receiver, hint: OWN_HINTS[receiver].includes(hint) ? hint : "number" };
+export function toPrimitiveVariant(kind: CarrierKind, hint: "string" | "number" | "default"): ToPrimitiveVariant {
+  if (kind === "function") return { receiver: "function", hint };
+  return { receiver: "object", hint: hint === "string" ? "string" : "number" };
 }
 
-/** The name of a variant's function; its helper symbol is the name under the front end's `__ir` prefix. */
+/** The name of a variant's function. */
 export const toPrimitiveName = ({ receiver, hint }: ToPrimitiveVariant): string => `__to_primitive_${receiver}_${hint}`;
 
 /** The front end's helper symbol for a variant: a call of it converts its operand, a carrier value, to a primitive. */
-export const toPrimitiveHelper = (variant: ToPrimitiveVariant): string => `__ir${toPrimitiveName(variant)}`;
+export const toPrimitiveHelper = ({ receiver, hint }: ToPrimitiveVariant): string =>
+  `__ir_to_primitive_${receiver}_${hint}`;
 
-const VARIANT_OF_HELPER = new Map(
-  (Object.keys(OWN_HINTS) as ToPrimitiveVariant["receiver"][])
-    .flatMap((receiver) => OWN_HINTS[receiver].map((hint): ToPrimitiveVariant => ({ receiver, hint })))
-    .map((variant) => [toPrimitiveHelper(variant), variant]),
-);
+const VARIANT_OF_HELPER = new Map(VARIANTS.map((variant) => [toPrimitiveHelper(variant), variant]));
 
 /** The variant a helper symbol converts by, if it is one. */
 export const toPrimitiveVariantOfHelper = (symbol: string): ToPrimitiveVariant | undefined =>

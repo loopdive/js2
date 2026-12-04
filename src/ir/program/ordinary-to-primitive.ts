@@ -23,9 +23,7 @@
  */
 import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
-import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { realmCall, typeError, type RealmErrorBuilders } from "./dynamic-realm-calls.js";
-import { gap } from "./dynamic-value-gap.js";
 import { builtinMethodChain, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { carried } from "./dynamic-value-types.js";
 import type { ToPrimitiveVariant } from "./to-primitive-variants.js";
@@ -84,12 +82,10 @@ export interface ToPrimitiveBuilders extends RealmErrorBuilders {
  */
 export function ordinaryToPrimitive(
   b: ToPrimitiveBuilders,
-  program: LegalizationProgram,
   object: IrValueId,
   { receiver: kind, hint }: ToPrimitiveVariant,
   result: IrValueId,
 ): IrInstr[] {
-  if (program.objects.namesSymbol) gap("ToPrimitive of an object in a program that names 'Symbol'");
   // Without a callable kind `valueOf` is skipped whether held or not, so it is not consulted at all: the answers are
   // the same.
   const names = !b.isCallable ? ["toString"] : hint === "string" ? ["toString", "valueOf"] : ["valueOf", "toString"];

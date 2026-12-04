@@ -13,13 +13,6 @@ sprint: current
 goal: ir-full-coverage
 parent: 7354
 related: [7694, 7380, 7608]
-loc-budget-allow:
-  # 2026-12-04: +2 lines of wiring in the source producer, which alone holds
-  # the planning identity (the entry's initializer) and the program's function
-  # and derived-unit lists: one names the helpers' owner, one calls the lift.
-  # The lift itself is `liftSourceToPrimitiveHelpers` in
-  # src/ir/program-source-units.ts and src/ir/to-primitive-helpers.ts.
-  - src/ir/program-source.ts
 ---
 
 # One shared OrdinaryToPrimitive per program
@@ -179,12 +172,11 @@ not built, so it was not measured: it needs a realm slot, an install function an
 call intrinsic in the backend, and adds one dispatch per conversion. The direct call
 meets every acceptance number below.
 
-**What still converts in place.**
+**What still converts in place.** A program whose entry has no initializer (a script
+of declarations only): there is no unit to own a helper.
 
-- A program whose entry has no initializer (a script of declarations only): there is
-  no unit to own a helper.
-- A program that names `Symbol`: the algorithm refuses it by name, and in place the
-  refusal stays the converting function's (which gets the abort body).
+A program that names `Symbol` refuses at the conversion site, in the converting
+function, whether or not it shares the algorithm (changed in the review, finding 1).
 
 **Code.**
 
@@ -192,10 +184,11 @@ meets every acceptance number below.
 | --- | --- |
 | `src/ir/program/to-primitive-variants.ts` (new) | the variants and their helper symbols |
 | `src/ir/to-primitive-helpers.ts` (new) | the lift and the retargeting |
-| `src/ir/lifted-helper-function.ts` (new) | the builder the lift shares with `realm-builtin-caller.ts` |
+| `src/ir/lifted-helper-function.ts` (new) | `liftFunction`, the one builder of a pass's derived function (the helpers, the built-in caller, the initializer's chunks, a declaration's value trampoline) |
 | `src/ir/program/retarget-calls.ts` (new) | call retargeting, shared with `number-to-string-target.ts` |
 | `src/ir/program/ordinary-to-primitive.ts` | answers a carrier only; `ToPrimitiveAnswer` is gone |
-| `src/ir/program/dynamic-value-chains.ts` | a site is a call plus its finish; 548 → 542 lines |
+| `src/ir/program/dynamic-value-chains.ts` | a site is a call plus its finish; 548 lines before and after |
+| `src/ir/source-dynamic-contracts.ts` | `legalizeDerived`, the legalization of a function lowered from no source |
 | `src/ir/program-source-units.ts` | `liftSourceToPrimitiveHelpers`, the producer's step |
 
 ## Result (2026-12-04)
@@ -251,3 +244,35 @@ change: `issue-1716` (5), `issue-3912-fast-number-stringify` (2), `issue-7194` (
 **Not measured.** The yield on the 899 ES5 files that include `propertyHelper.js`
 needs a CI IR-path run; the sample above only shows that no verdict moved in 40 of
 them and that the slowest compile of the 40 took 25.8 s with other jobs running.
+
+## Review (2026-12-04)
+
+Adversarial review of `866d8b4248` with fresh context. Verdict: **quality goal not met,
+narrowly: 0 must-fix, 5 should-fix.** Outcome per finding, at the head that carries
+this section:
+
+| # | finding | outcome |
+| --- | --- | --- |
+| 1 | The `Symbol` refusal was mirrored in `sharedToPrimitive` | Fixed. The site wrapper `toPrimitive` raises the gap before it chooses call or body; `sharedToPrimitive` means only that an owner exists; `ordinaryToPrimitive` lost its `program` parameter. |
+| 2 | A helper was legalized through the per-unit entry, with a whole-program scan and a dead `converts` | Fixed. `ProgramDynamicContracts.legalizeDerived(fn, owners)` runs the retarget, `legalizeDynamicValues` and `legalizeDynamicAllocations` only. Both entries share `legalizeOwnDynamicValues` and `ownedGap`, and the program's answers are built once instead of at every unit. |
+| 3 | A refusal in the lift had no active unit | Fixed. The producer sets `diagnostic.active` to the owner first. |
+| 4 | `liftToPrimitiveHelpers` wrote its argument | Fixed. It returns the retargeted functions followed by the helpers; the producer replaces its list. The map is written on a miss only. |
+| 5a | The helpers' first ordinal is rebuilt from `derivedUnits` | Rebutted, with the invariant in the doc comment of `liftSourceToPrimitiveHelpers`. The initializer's counter is a local of `lowerFunctionAstToIr`; returning it would grow `from-ast.ts`, and an initializer lowered before the unit loop does not come back through that result. A derived unit's id is its parent and ordinal, and `derivedUnits` holds every one the initializer made. |
+| 5b | The provenance push was a copy | Fixed. `appendLiftedSourceProvenance` moved to `program-source-units.ts` and serves both. `program-source.ts` is 11 lines shorter than on main, so its LOC grant is gone. |
+| 6 | Two hosts repeated the lift host's fields | Fixed. `FunctionValueHost` and `ModuleInitChunkHost` extend `LiftedFunctionHost`. |
+| 7 | `liftChunkFunction` was a third copy of the lift | Fixed, and `liftTrampoline` (`function-declaration-values.ts`) with it: all four go through `liftFunction`. |
+| 8 | Helper symbol `__ir__to_primitive_…` | Fixed: `__ir_to_primitive_<receiver>_<hint>`. The function's name is unchanged. |
+| 9 | `ToPrimitiveVariant` admitted an object with hint `default` | Fixed: a union of the five. |
+| 10 | The helper call dropped `instr.site` | Fixed. |
+| 11 | (left as is by the review) | No change. |
+
+Measured again at that head (2026-12-04, same container, base main `53b8df2169`):
+
+- The two samples, base and branch alternately: `15.2.3.6-4-86.js` + `propertyHelper.js`
+  49.9 s and 48.3 s, 643,072 B on base; 19.4 s and 20.3 s, 279,409 B on the branch; both
+  run. `15.2.3.6-4-348.js`: 4.3 s, 105,405 B on base; 3.3 s, 88,340 B on the branch.
+- `check:prepared-bytes`: all 804 rows equal to the head before the review, so the same
+  2 rows differ from base.
+- `scripts/prove-emit-identity.mjs`: identical, 60 hashes.
+- The 127 test files: 3,213 of 3,242 pass; the 29 failures are the same tests as on base.
+- The 80-file verdict sample was not run again: the Prepared bytes did not change.

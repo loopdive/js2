@@ -17,7 +17,8 @@ import {
   type ProgramDynamicContracts,
   type RefusalOwners,
 } from "./source-dynamic-contracts.js";
-import type { LiftedHelperHost } from "./lifted-helper-function.js";
+import type { IrDerivedUnitProvenance } from "./identity.js";
+import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
 import { liftToPrimitiveHelpers } from "./to-primitive-helpers.js";
 import type { TypeOracle } from "../checker/oracle.js";
@@ -252,19 +253,44 @@ const refusalOwners = ({ identity }: SourceUnitLowering, abortBodies: AbortBodie
   abortSite: (fn, reason) => abortBodies?.site(fn, reason),
 });
 
+/** Preserve exact original lifted provenance before admitting derived records. */
+export function appendLiftedSourceProvenance(
+  provenanceRecords: readonly IrDerivedUnitProvenance[],
+  inventory: IrUnitInventory,
+  unit: IrUnitInventory["terminalUnits"][number],
+  derivedUnits: ProgramAbiDerivedUnitRecord[],
+): void {
+  for (const provenance of provenanceRecords) {
+    if ("sourceUnit" in provenance) {
+      const sourceUnit = inventory.allUnits.find((record) => record.id === provenance.id);
+      if (
+        !sourceUnit ||
+        sourceUnit.sourceId !== unit.sourceId ||
+        sourceUnit.lexicalOwnerId !== provenance.parentId ||
+        sourceUnit.ordinal !== provenance.ordinal
+      )
+        throw new PreparedIrProgramInvariantError(
+          "invalid-prepared-data",
+          `lifted source ${provenance.id} contradicts the original inventory`,
+        );
+    } else derivedUnits.push({ ...provenance, sourceId: unit.sourceId, terminalOwnerId: unit.id });
+  }
+}
+
 /**
- * (#7777) The shared OrdinaryToPrimitive helpers the lowered `functions` call (`to-primitive-helpers.ts`), lifted
- * into the entry's initializer `owner` after its own derived functions, with their provenance.
+ * (#7777) The lowered `functions` with their shared OrdinaryToPrimitive helpers (`to-primitive-helpers.ts`), lifted
+ * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
+ * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
+ * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
  */
 export function liftSourceToPrimitiveHelpers(
   lowering: SourceUnitLowering,
   owner: IrUnitId,
-  functions: IrFunction[],
-  derivedUnits: ProgramAbiDerivedUnitRecord[],
-): void {
-  const { sourceId } = lowering.identity.terminalByUnitId.get(owner)!;
+  functions: readonly IrFunction[],
+  derivedUnits: readonly ProgramAbiDerivedUnitRecord[],
+): { readonly functions: IrFunction[]; readonly provenance: readonly IrDerivedUnitProvenance[] } {
   const ordinals = derivedUnits.filter((unit) => unit.parentId === owner).map((unit) => unit.ordinal);
-  const host: LiftedHelperHost = {
+  const host: LiftedFunctionHost = {
     ownerUnitId: owner,
     liftedCounter: { value: Math.max(-1, ...ordinals) + 1 },
     lifted: [],
@@ -272,10 +298,8 @@ export function liftSourceToPrimitiveHelpers(
     allocRegistry: lowering.allocations,
   };
   const owners = refusalOwners(lowering, lowering.abortBodies);
-  const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalize([], [helper], owners, () => false)[0]!;
-  liftToPrimitiveHelpers(functions, host, legalize);
-  for (const provenance of host.liftedUnitProvenance)
-    derivedUnits.push({ ...provenance, sourceId, terminalOwnerId: owner });
+  const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
+  return { functions: liftToPrimitiveHelpers(functions, host, legalize), provenance: host.liftedUnitProvenance };
 }
 
 const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({
