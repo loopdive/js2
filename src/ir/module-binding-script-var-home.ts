@@ -23,6 +23,7 @@
  * allocation chose (including legacy's own zero for an unwritten typed slot),
  * so a common core would either change legacy's answer or inherit its zero.
  */
+import { isLeafModule } from "./module-init-vars.js";
 import { GLOBAL_CONSTANTS } from "../shared/ambient-intrinsics.js";
 import { isJsPropertyDeclarationTarget } from "../shared/binding-writes.js";
 import { ts } from "../ts-api.js";
@@ -110,23 +111,6 @@ export function irOwnedScriptVarHome(
     // (#7372) A `var` nested in top-level code has the same global; its reads never follow a proven initializer.
     return storesDynamic && !annotated ? "dynamic" : undefined;
   };
-}
-
-/** An ES module that imports and re-exports nothing: its initializer runs before every module that imports it. */
-function isLeafModule(
-  source: ts.SourceFile,
-  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
-): boolean {
-  return (
-    ts.isExternalModule(source) &&
-    !resolvedDependencies?.get(source)?.length &&
-    !source.statements.some(
-      (statement) =>
-        ts.isImportDeclaration(statement) ||
-        ts.isImportEqualsDeclaration(statement) ||
-        (ts.isExportDeclaration(statement) && statement.moduleSpecifier !== undefined),
-    )
-  );
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {
