@@ -18,6 +18,7 @@
  * (`staticValues`), every held one where `Object` is handed on (`var O = Object`, `f(Object)`), else those a read
  * names.
  */
+import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import type { ProgramObjects } from "./program/dynamic-value-kinds.js";
@@ -70,6 +71,7 @@ export function programObjects(
   readsDeclarationValue: boolean,
   globals: RealmGlobals,
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
+  isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -162,7 +164,11 @@ export function programObjects(
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
       isFunctionLocalDeclaration(node);
-    namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
+    namesSymbol ||=
+      ts.isIdentifier(node) &&
+      node.text === "Symbol" &&
+      !isNonReferenceName(node) &&
+      !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
     globalObject ||= topLevelThis(node) === "script";
     if (ts.isPropertyAccessExpression(node)) namesPow ||= node.name.text === "pow";
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
