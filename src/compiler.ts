@@ -1599,7 +1599,6 @@ const TOLERATED_SYNTAX_CODES = new Set([
   8038, // "Decorators may not appear after 'export' or 'export default'" (#376)
   1184, // "Modifiers cannot appear here" — valid JS patterns in test262 (#537)
   1109, // "Expression expected" — valid JS patterns in test262 (#537)
-  1135, // "Argument expression expected" — valid JS patterns in test262 (#537)
   1262, // "Identifier expected. 'X' is a reserved word at the top-level of a module" — await as identifier (#537)
   1435, // "Unknown keyword or identifier. Did you mean 'X'?" — yield in nested generator contexts (#521)
   1503, // "This regular expression flag is only available when targeting 'es2024'" (#654)
