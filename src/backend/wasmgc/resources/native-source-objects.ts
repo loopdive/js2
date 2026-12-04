@@ -240,8 +240,6 @@ type Row =
       readonly body: Body;
       /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
       readonly readsDescriptors?: true;
-      /** (#7574, #7710) The body formats array index keys (the realm arrays' `indexKey`). */
-      readonly formatsIndexKeys?: true;
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
     }
@@ -254,7 +252,6 @@ type Row =
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
-  formatsIndexKeys: true,
 });
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
@@ -599,9 +596,6 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row: Row = ROWS[feature];
   return "body" in row ? row : undefined;
 };
-/** (#7574, #7710) Whether a served contract's body formats array index keys, which the realm arrays then reserve. */
-export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
-  features.some((feature) => isServed(feature) && adapterOf(feature)?.formatsIndexKeys === true);
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [
