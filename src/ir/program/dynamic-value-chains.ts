@@ -339,6 +339,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     kind: CarrierKind,
     answer: ToPrimitiveAnswer,
   ): IrInstr[] => {
+    const converting = receiverKind(kind);
     const b = {
       carrier: CARRIER,
       fresh,
@@ -353,7 +354,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           instr,
           method,
           receiver: object,
-          converting: true,
+          converting,
         }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
@@ -364,7 +365,11 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
           : program.objects.deletes || holdsRealmObject(program)
-            ? { rootToString: (object: IrValueId, r: IrValueId) => tagAnswer(builders, program, instr, object)(r) }
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
+              {
+                rootToString: (object: IrValueId, r: IrValueId) =>
+                  tagAnswer(builders, program, instr, object, ["object"])(r),
+              }
             : {}),
       ...(holdsFamily(program, "function")
         ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
@@ -382,7 +387,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : {}),
     };
-    return ordinaryToPrimitive(b, program, value, hint, result, receiverKind(kind), answer);
+    return ordinaryToPrimitive(b, program, value, hint, result, converting, answer);
   };
   const toStringArm = (instr: IrInstr, kind: CarrierKind, value: IrValueId, result: IrValueId): IrInstr[] => {
     switch (TO_STRING_ARM[kind]) {
