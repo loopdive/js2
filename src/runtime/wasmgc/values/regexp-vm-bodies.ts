@@ -58,6 +58,18 @@ import {
   TOP,
 } from "./regexp-vm-arms.js";
 
+/** Shared VM signatures for physical reservations and direct registration. */
+export function regExpVmSignatures<R>(refs: { readonly i32Array: R; readonly stringData: R }) {
+  const { i32Array, stringData } = refs;
+  const i32 = { kind: "i32" } as const;
+  const program = [i32Array, i32Array, i32, stringData, i32, i32, i32]; // prog, classes, slots, data, offset, length, start
+  return {
+    classMatch: { params: [i32Array, i32, i32, i32], results: [i32] },
+    run: { params: [...program, i32Array, i32, i32], results: [i32] }, // captures, entry PC, direction
+    search: { params: [...program, i32, i32Array], results: [i32] }, // sticky, captures
+  };
+}
+
 export interface RegExpVmBody {
   locals: LocalDef[];
   body: Instr[];
@@ -212,6 +224,58 @@ const INITIAL_STACK_CAP = 64;
 
 /** `__regex_run`'s result when a linear-safe program exhausted its step budget. */
 export const REGEXP_RUN_BUDGET_EXHAUSTED = -1;
+
+/**
+ * STACK = the pooled backtrack stack, or a fresh one of INITIAL_STACK_CAP frames; CAP_USED = its length. See
+ * `typedLocalJoins` for why the legacy module keeps the per-arm form.
+ */
+function stackCheckout(operands: Readonly<RegExpRunOperands>): Instr[] {
+  const { frameArrayTypeIdx: frameArrIdx, stackPoolGlobalIdx } = operands;
+  const pooled: Instr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "ref.as_non_null" }];
+  const release: Instr[] = [
+    { op: "ref.null", typeIdx: frameArrIdx },
+    { op: "global.set", index: stackPoolGlobalIdx },
+  ];
+  const fresh: Instr[] = [
+    { op: "i32.const", value: INITIAL_STACK_CAP },
+    { op: "array.new_default", typeIdx: frameArrIdx },
+  ];
+  const isEmpty: Instr[] = [{ op: "global.get", index: stackPoolGlobalIdx }, { op: "ref.is_null" }];
+  if (!operands.typedLocalJoins)
+    return [
+      ...isEmpty,
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          ...fresh,
+          { op: "local.set", index: STACK },
+          { op: "i32.const", value: INITIAL_STACK_CAP },
+          { op: "local.set", index: CAP_USED },
+        ],
+        else: [
+          ...pooled,
+          { op: "local.set", index: STACK },
+          { op: "local.get", index: STACK },
+          { op: "array.len" },
+          { op: "local.set", index: CAP_USED },
+          ...release,
+        ],
+      },
+    ];
+  return [
+    ...isEmpty,
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "ref", typeIdx: frameArrIdx } },
+      then: fresh,
+      else: [...pooled, ...release],
+    },
+    { op: "local.tee", index: STACK },
+    { op: "array.len" },
+    { op: "local.set", index: CAP_USED },
+  ];
+}
 
 /** `prog[pc*3 + k]`: slot `k` of the instruction at `PC`. */
 function readProg(i32Arr: TypeHandle, k: number): Instr[] {
@@ -541,30 +605,7 @@ export function buildRegExpRunBody(operands: Readonly<RegExpRunOperands>): RegEx
     { op: "i32.const", value: REGEX_STEP_CAP },
     { op: "i32.add" },
     { op: "local.set", index: BUDGET },
-    // stack = pool checkout ?? array.new_default(INITIAL_STACK_CAP); top=0
-    { op: "global.get", index: stackPoolGlobalIdx },
-    { op: "ref.is_null" },
-    {
-      op: "if",
-      blockType: { kind: "empty" },
-      then: [
-        { op: "i32.const", value: INITIAL_STACK_CAP },
-        { op: "array.new_default", typeIdx: frameArrIdx },
-        { op: "local.set", index: STACK },
-        { op: "i32.const", value: INITIAL_STACK_CAP },
-        { op: "local.set", index: CAP_USED },
-      ],
-      else: [
-        { op: "global.get", index: stackPoolGlobalIdx },
-        { op: "ref.as_non_null" },
-        { op: "local.set", index: STACK },
-        { op: "local.get", index: STACK },
-        { op: "array.len" },
-        { op: "local.set", index: CAP_USED },
-        { op: "ref.null", typeIdx: frameArrIdx },
-        { op: "global.set", index: stackPoolGlobalIdx },
-      ],
-    },
+    ...stackCheckout(operands),
     { op: "i32.const", value: 0 },
     { op: "local.set", index: TOP },
     {

@@ -474,6 +474,10 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.key-list-get",
   "js.object.create-array",
   "js.object.create-range-error",
+  "js.object.create-regexp",
+  "js.object.is-regexp",
+  "js.object.regexp-match",
+  "js.object.regexp-exec",
   "js.object.parse-int",
   "js.object.parse-float",
 ] as const);
@@ -535,6 +539,10 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.key-list-get",
   "native.js.object.create-array",
   "native.js.object.create-range-error",
+  "native.js.object.create-regexp",
+  "native.js.object.is-regexp",
+  "native.js.object.regexp-match",
+  "native.js.object.regexp-exec",
   "native.js.object.parse-int",
   "native.js.object.parse-float",
 ] as const);

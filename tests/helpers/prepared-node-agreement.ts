@@ -164,5 +164,8 @@ export async function refusal(source: string, options: Test262CompileOptions = p
   return errors(result).join("\n");
 }
 
+/** (#7689) A RegExp literal the in-module engine does not compile: its repeat exceeds `MAX_REPEAT_EXPANSION` (1000). */
+export const ENGINE_REFUSED_REGEXP = "/a{1001}/";
+
 /** The gap wrapper of the dynamic-value legalization around `operation`. */
 export const gapText = (operation: string) => `dynamic operation ${operation} has no Prepared intrinsic`;

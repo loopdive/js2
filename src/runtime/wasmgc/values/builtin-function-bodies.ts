@@ -90,7 +90,7 @@ const OBJECT_PROTOTYPE_METHOD_WORD =
 const get = (index: number): Instr => ({ op: "local.get", index });
 const global = (index: number): Instr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
-export function builtinUndefined(d: BuiltinFunctionBodyOperands): Instr[] {
+export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }
 /** Throw a TypeError carrying `message` (an externref string) on the kernel's exception tag. */
