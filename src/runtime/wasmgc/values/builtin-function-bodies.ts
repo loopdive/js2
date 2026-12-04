@@ -90,6 +90,17 @@ const OBJECT_PROTOTYPE_METHOD_WORD =
 const get = (index: number): Instr => ({ op: "local.get", index });
 const global = (index: number): Instr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+const BUILTIN_REALM_INITIALIZED = 2;
+
+/** Reentry and a previous initialization failure must still go through the initializer. */
+export function ensureBuiltinRealm(d: Pick<BuiltinFunctionBodyOperands, "state" | "initializer">): Instr[] {
+  return [
+    global(d.state),
+    { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
+    { op: "i32.ne" },
+    { op: "if", blockType: { kind: "empty" }, then: [call(d.initializer)] },
+  ];
+}
 export function builtinUndefined(d: BuiltinFunctionBodyOperands): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }
@@ -121,7 +132,7 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
   return {
     locals: [{ name: "candidate", type: { kind: "anyref" } }],
     body: [
-      call(d.initializer),
+      ...ensureBuiltinRealm(d),
       get(0),
       { op: "any.convert_extern" },
       { op: "local.tee", index: 1 },
@@ -298,7 +309,7 @@ export function buildBuiltinFunctionInitializer(d: BuiltinFunctionBodyOperands):
           ...allocate,
           ...seed,
           ...realmFamilySeed(d),
-          { op: "i32.const", value: 2 },
+          { op: "i32.const", value: BUILTIN_REALM_INITIALIZED },
           { op: "global.set", index: d.state },
         ],
         [
@@ -323,7 +334,7 @@ export function buildBuiltinFunctionSingletonDefinition(
 ): BuiltinFunctionDefinition {
   return {
     locals: [],
-    body: [call(d.initializer), global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
+    body: [...ensureBuiltinRealm(d), global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }],
   };
 }
 /** No source argc/this/extras or active-realm global is touched by this transport. */
