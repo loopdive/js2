@@ -155,7 +155,7 @@ export function assertPhysicalResources(module: PhysicalModuleStorage): void {
   }
 }
 
-function functionIndex(module: PhysicalModuleStorage, handle: FuncHandle): number {
+export function physicalFunctionIndex(module: PhysicalModuleStorage, handle: FuncHandle): number {
   if (handle >= STABLE_FUNC_BASE) {
     const position = module.funcOrdinalToPosition[handle - STABLE_FUNC_BASE];
     if (position === undefined) fail(`unresolved function handle ${handle}`);
@@ -174,7 +174,7 @@ export function assertPhysicalInstructions(
 ): void {
   for (const instr of body) {
     if ("funcIdx" in instr) {
-      const index = functionIndex(module, instr.funcIdx);
+      const index = physicalFunctionIndex(module, instr.funcIdx);
       if (instr.op === "ref.func") refTargets?.add(index);
     }
     if ("typeIdx" in instr && !(ABSTRACT_HEAP_OPS.has(instr.op) && ABSTRACT_HEAP_TYPES.has(instr.typeIdx))) {
@@ -227,14 +227,14 @@ export function assertPhysicalInstructions(
 /** Every `ref.func` in a function body names a function an element, global, export or declaration publishes. */
 export function assertDeclaredFunctionReferences(module: PhysicalModuleStorage): void {
   const declared = new Set<number>();
-  for (const handle of module.declaredFuncRefs) declared.add(functionIndex(module, handle));
+  for (const handle of module.declaredFuncRefs) declared.add(physicalFunctionIndex(module, handle));
   for (const element of module.elements) {
-    for (const handle of element.funcIndices) declared.add(functionIndex(module, handle));
+    for (const handle of element.funcIndices) declared.add(physicalFunctionIndex(module, handle));
     assertPhysicalInstructions(module, element.offset, declared);
   }
   for (const global of module.globals) assertPhysicalInstructions(module, global.init, declared);
   for (const exported of module.exports) {
-    if (exported.desc.kind === "func") declared.add(functionIndex(module, exported.desc.index));
+    if (exported.desc.kind === "func") declared.add(physicalFunctionIndex(module, exported.desc.index));
   }
   // Startup alone and other function bodies are not declaration routes (the #4257 emitter contract).
   for (const fn of module.functions) {
@@ -273,7 +273,7 @@ export function assertStartSignature(module: PhysicalModuleStorage, typeIdx: num
 
 function assertStart(module: PhysicalModuleStorage): void {
   if (module.startFuncIdx === undefined) return;
-  const index = functionIndex(module, module.startFuncIdx);
+  const index = physicalFunctionIndex(module, module.startFuncIdx);
   const imports = module.imports.filter((record) => record.desc.kind === "func");
   assertStartSignature(
     module,
