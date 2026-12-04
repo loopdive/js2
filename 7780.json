@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "",
-  "reserved_at": "2026-12-04T01:53:54Z",
-  "claimed_at": "2026-12-04T01:53:54Z",
-  "updated_at": "2026-12-04T01:53:54Z",
-  "write_id": "28470-yxkho8tn",
-  "pr_scan": "ok"
+  "branch": "codex/7780-ordinary-key-length",
+  "claimed_at": "2026-12-04T01:54:37Z",
+  "updated_at": "2026-12-04T01:54:37Z",
+  "write_id": "29407-d32wmu40"
 }
