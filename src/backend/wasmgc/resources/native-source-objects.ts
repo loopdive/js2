@@ -117,7 +117,10 @@ import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from ".
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
-import type { NativeObjectDescriptorReservations } from "./native-object-descriptors.js";
+import {
+  nativeDescriptorStringWrapperType,
+  type NativeObjectDescriptorReservations,
+} from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -537,8 +540,12 @@ const ROWS = {
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel, arrays }, tx) =>
-      buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel), arrays?.define.handle),
+    body: ({ kernel, arrays, descriptors }, tx) =>
+      buildSourceObjectSetDefinition(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        arrays?.define.handle,
+        nativeDescriptorStringWrapperType(tx, descriptors),
+      ),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
