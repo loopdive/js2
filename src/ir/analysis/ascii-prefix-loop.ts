@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import { ts } from "../ts-api.js";
-import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../shared/binding-writes.js";
+import { ts } from "../../ts-api.js";
+import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
 interface PrefixPlan {
   readonly position: string;

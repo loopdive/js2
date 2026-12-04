@@ -199,7 +199,19 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /**
+   * (#7715) Whether a match of a RegExp literal of the source may have a part the realm's `exec` does not build (a
+   * named group's `groups`, the `d` flag's `indices`): such a program holds no `exec` ({@link holdsRegExpExec}).
+   */
+  readonly regexpUnbuiltMatchParts: boolean;
 }
+
+/**
+ * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
+ * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
+ */
+export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
+  objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts;
 
 /**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
@@ -240,6 +252,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   methodValues: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
+  regexpUnbuiltMatchParts: false,
 });
 
 /**
@@ -267,6 +280,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
         holdsFamily(program, "math") ||
+        holdsFamily(program, "regexp") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins),

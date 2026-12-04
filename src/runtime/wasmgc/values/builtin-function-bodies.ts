@@ -90,7 +90,7 @@ const OBJECT_PROTOTYPE_METHOD_WORD =
 const get = (index: number): Instr => ({ op: "local.get", index });
 const global = (index: number): Instr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
-export function builtinUndefined(d: BuiltinFunctionBodyOperands): Instr[] {
+export function builtinUndefined(d: Pick<BuiltinFunctionBodyOperands, "undefinedGlobal">): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }
 /** Throw a TypeError carrying `message` (an externref string) on the kernel's exception tag. */
@@ -124,7 +124,24 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
       call(d.initializer),
       get(0),
       { op: "any.convert_extern" },
-      { op: "local.set", index: 1 },
+      { op: "local.tee", index: 1 },
+      { op: "ref.test", typeIdx: d.rootTypeIdx },
+      { op: "i32.eqz" },
+      { op: "if", blockType: { kind: "empty" }, then: [{ op: "i32.const", value: 0 }, { op: "return" }] },
+      // Only a metadata carrier can be a builtin. Other closure layouts are ordinary source functions.
+      {
+        op: "block",
+        blockType: { kind: "empty" },
+        body: [
+          ...metadataTypes.flatMap((typeIdx): Instr[] => [
+            get(1),
+            { op: "ref.test", typeIdx },
+            { op: "br_if", depth: 0 },
+          ]),
+          { op: "i32.const", value: sourceClosureOrdinal(d) },
+          { op: "return" },
+        ],
+      },
       ...d.entries.flatMap((entry, index): Instr[] => [
         get(1),
         { op: "ref.test", typeIdx: entry.typeIdx },
@@ -157,20 +174,7 @@ export function buildBuiltinFunctionMatchDefinition(d: BuiltinFunctionBodyOperan
           ],
         },
       ]),
-      get(1),
-      { op: "ref.test", typeIdx: d.rootTypeIdx },
-      ...metadataTypes.flatMap((typeIdx): Instr[] => [
-        get(1),
-        { op: "ref.test", typeIdx },
-        { op: "i32.eqz" },
-        { op: "i32.and" },
-      ]),
-      {
-        op: "if",
-        blockType: { kind: "val", type: { kind: "i32" } },
-        then: [{ op: "i32.const", value: sourceClosureOrdinal(d) }],
-        else: [{ op: "i32.const", value: 0 }],
-      },
+      { op: "i32.const", value: 0 },
     ],
   };
 }

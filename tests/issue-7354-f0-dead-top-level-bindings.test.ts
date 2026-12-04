@@ -21,7 +21,7 @@ import {
   requiredPreparedFrontendFailure,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { abortsAtRunTime, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { abortsAtRunTime, ENGINE_REFUSED_REGEXP, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 // The elision is measured by where the path refuses: these programs keep or drop a binding whose function body
 // refuses. (#7354 U) Under abort bodies that body would compile to the run-time abort instead, so they are compiled
@@ -136,7 +136,9 @@ const KEPT = [
     "var x = +(() => 1); var r = 1;",
     "closure must have a return type annotation",
   ],
-  ["its `+` converts a RegExp", "var x = +/a/; var r = 1;", "RegExp literal has no provider"],
+  // (#7689) `+/a/` builds now and traps, unnamed, in the realm's `unavailable` RegExp.prototype rows (its ToPrimitive
+  // has no provider yet); a literal the in-module engine does not compile still reaches the named refusal.
+  ["its `+` converts a RegExp", `var x = +${ENGINE_REFUSED_REGEXP}; var r = 1;`, "RegExp literal has no provider"],
   // A script `var valueOf = …` would make it a call.
   ["its `+` converts the global object", "var x = +globalThis; var r = 1;", 'identifier "globalThis"'],
   ["literal eval source names it", `${DEAD} eval("o");`, CLOSURE],
@@ -324,11 +326,13 @@ it("#7354 F0 leaves `let undefined;` a run-time SyntaxError of the ordinary comp
 });
 
 // A caller that does not state the goal: `import.meta` is an early error only in a Script, so the statement is
-// kept rather than bet on the Module reading (it then refuses where the binding lowers).
+// kept rather than bet on the Module reading (it then refuses where the binding lowers). (#7742) `g` has a home now,
+// so the kept closure lowers and refuses at `import.meta` itself; a dropped statement would compile.
 it("#7354 F0 keeps a goal-dependent early error when the goal is unstated", async () => {
   const { inferModuleStrictArguments: _m, scriptGoal: _s, ...unstated } = options() as Record<string, unknown>;
   const result = await compile("var g = function () { return import.meta; };", unstated as Test262CompileOptions);
-  expect(messages(result).join("\n")).toContain("module binding g has no exact typed storage");
+  expect(result.success).toBe(false);
+  expect(messages(result).join("\n")).toContain("unsupported expression kind MetaProperty in <module-init>__closure_0");
 });
 
 // Review round 3: the early errors that pin a dead binding are walked under the Script and the Module goal
@@ -336,7 +340,8 @@ it("#7354 F0 keeps a goal-dependent early error when the goal is unstated", asyn
 // compiles; an illegal one is kept (and refused where it lowers) in every option set whose goal could be the one
 // that rejects it. `await 0` in a plain function is rejected under both goals.
 const SCRIPT_ONLY = "var g = function () { return import.meta; };";
-const MODULE_ONLY = "var g = function () { var await; };";
+// (#7763) A trailing `var` lowers now, so the kept body also reads `new.target`, which refuses as LEGAL's would.
+const MODULE_ONLY = "var g = function () { var await; return new.target; };";
 const BOTH = "var g = function () { await 0; };";
 const LEGAL = "var g = function () { return new.target; };";
 /** The runner's options with the goal flags replaced (`undefined` leaves one unstated). */

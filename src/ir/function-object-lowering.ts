@@ -3,7 +3,7 @@
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
 import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
-import { asciiPrefixMethodIdentity } from "../frontend/ascii-prefix-loop.js";
+import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";

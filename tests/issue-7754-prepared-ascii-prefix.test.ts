@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
 import { ts } from "../src/ts-api.js";
-import { planAsciiPrefix } from "../src/frontend/ascii-prefix-loop.js";
+import { planAsciiPrefix } from "../src/ir/analysis/ascii-prefix-loop.js";
 import { compileMulti, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 
 const subject =
