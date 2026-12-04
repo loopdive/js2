@@ -1,0 +1,185 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * The steps the Array.prototype algorithms (`NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`) share over any array-like `this`:
+ * ToObject of the receiver, LengthOfArrayLike (whose read of `length` CreateListFromArrayLike shares,
+ * `dynamic-function-methods.ts`), the key of an index, and Set / DeletePropertyOrThrow with `true`.
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { receiverKinds } from "./dynamic-builtin-methods.js";
+import { toObjectOf } from "./dynamic-object-constructors.js";
+import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
+import { BOOLEAN, CARRIER, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
+import { unlessStringObject } from "./own-property-guards.js";
+
+type Arm = (result: IrValueId) => IrInstr[];
+
+/**
+ * The answer of pop, and of push without arguments, on a String or String object: their first write fails, as a
+ * String's `length` is non-writable and its characters are non-configurable (pop deletes its last character or Sets
+ * `length`, push Sets `length`), so the TypeError precedes any observable step.
+ */
+export const stringMutation =
+  (b: ObjectStaticBuilders, instr: IrInstr, method: string): Arm =>
+  (result) =>
+    typeErrorAnswer(b, instr, `Array.prototype.${method} cannot change a String's length or characters`, result);
+
+/**
+ * The `onString` of a method that reads a String's elements as an array-like (join): a String converts to its String
+ * object like any primitive, and a String object reads through {@link unlessStringObject}.
+ */
+export const STRING_ELEMENTS = Symbol("string elements");
+
+/**
+ * ToObject(`this`) of `call` into the object `body` reads, into `result`; a String or a String object answers
+ * `onString` instead (e.g. {@link stringMutation}), unless it is {@link STRING_ELEMENTS}. Null and undefined are
+ * ToObject's TypeError.
+ */
+export function arrayLikeReceiver(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  method: string,
+  onString: Arm | typeof STRING_ELEMENTS,
+  body: (object: IrValueId) => Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const { instr, receiver, detached } = call;
+  const object = b.fresh();
+  const toObject = b.kindChain(
+    instr,
+    receiver,
+    object,
+    (kind, r) => {
+      if (kind === "string" && onString !== STRING_ELEMENTS) return onString(r);
+      const converted = toObjectOf(b, receiver, kind, r);
+      if (!converted) return typeErrorAnswer(b, instr, TO_OBJECT, r);
+      if (converted.wrapper && !b.program.objects.wrappers.has(converted.wrapper))
+        return b.abort(instr, `Array.prototype.${method} receiver needs an unheld primitive wrapper`, r);
+      return converted.instrs;
+    },
+    receiverKinds(b, receiver, detached),
+    CARRIER,
+  );
+  if (onString === STRING_ELEMENTS)
+    return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];
+  if (!b.program.objects.wrappers.has("String")) return [...toObject, ...body(object)(result)];
+  const stringObject = isStringObject(b, instr, object);
+  return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
+}
+
+/** The instructions of a read of `length`, and the "length" key they build (for a later Set of it). */
+export interface LengthRead {
+  readonly instrs: IrInstr[];
+  readonly key: IrValueId;
+}
+
+/**
+ * Get(`object`, "length") truncated, at least 0, into `result`; the caller applies its limit. NaN and -0 become +0.
+ */
+export function readArrayLikeLength(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  result: IrValueId,
+): LengthRead {
+  const [value, whole] = [b.fresh(), b.fresh()];
+  const length = getNamed(b, object, "length", value);
+  return {
+    key: length.key,
+    instrs: [
+      ...length.instrs,
+      length.get,
+      ...truncatedNumber(b, instr, value, whole),
+      ...nonNegative(b, whole, result),
+    ],
+  };
+}
+
+/** LengthOfArrayLike(`object`) (§7.3.18): ToLength of its `length`, at most 2^53 - 1, into `result`. */
+export function lengthOfArrayLike(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  object: IrValueId,
+  result: IrValueId,
+): LengthRead {
+  const [unbounded, max] = [b.fresh(), b.fresh()];
+  const length = readArrayLikeLength(b, instr, object, unbounded);
+  return {
+    key: length.key,
+    instrs: [
+      ...length.instrs,
+      numberConst(Number.MAX_SAFE_INTEGER, max),
+      b.intrinsic(instr, "math.min", [unbounded, max], result),
+    ],
+  };
+}
+
+/** `positive` where the Number `value` is above 0, else `otherwise`, into the carrier `result`. */
+export function wherePositive(
+  b: ObjectStaticBuilders,
+  value: IrValueId,
+  positive: Arm,
+  otherwise: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [zero, above] = [b.fresh(), b.fresh()];
+  return [
+    numberConst(0, zero),
+    { kind: "binary", op: "f64.gt", lhs: value, rhs: zero, result: above, resultType: BOOLEAN },
+    b.branch(above, positive, otherwise, result, CARRIER),
+  ];
+}
+
+/** ToString(`index`) of an integral Number as a property key, into `key`. */
+export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValueId): IrInstr[] {
+  const text = b.fresh();
+  return [
+    { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },
+    carried(text, key),
+  ];
+}
+
+/** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */
+function requireSuccess(b: ObjectStaticBuilders, ok: IrValueId, message: string): IrInstr {
+  return statementIf(ok, [], typeError({ ...b, carrier: CARRIER }, message));
+}
+
+/** Set(`object`, `key`, `value`, true) by Array.prototype.<method>. */
+export function setOrThrow(
+  b: ObjectStaticBuilders,
+  method: string,
+  object: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const ok = b.fresh();
+  return [
+    realmCall("js.object.set", [object, key, value, object], ok),
+    requireSuccess(b, ok, `Cannot set property in Array.prototype.${method}`),
+  ];
+}
+
+/** DeletePropertyOrThrow(`object`, `key`) by Array.prototype.<method>. */
+export function deleteOrThrow(b: ObjectStaticBuilders, method: string, object: IrValueId, key: IrValueId): IrInstr[] {
+  const deleted = b.fresh();
+  return [
+    realmCall("js.object.delete", [object, key], deleted),
+    requireSuccess(b, deleted, `Cannot delete property in Array.prototype.${method}`),
+  ];
+}
+
+/** Set(`object`, "length", `length`, true) by Array.prototype.<method>, under the "length" key `key`. */
+export function setLength(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  method: string,
+  object: IrValueId,
+  key: IrValueId,
+  length: IrValueId,
+): IrInstr[] {
+  const boxed = b.fresh();
+  return [b.intrinsic(instr, "js.number.box", [length], boxed), ...setOrThrow(b, method, object, key, boxed)];
+}

@@ -1,15 +1,14 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorThen, type RealmConstruction } from "./dynamic-realm-calls.js";
+import { closureCall, realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64 } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 
 /** Arguments have already been evaluated. Coerce only the supplied calendar parts, in order. */
 function dateCalendarTime(
@@ -17,46 +16,24 @@ function dateCalendarTime(
   { instr, args, argumentVector }: Pick<BuiltinCall, "args" | "argumentVector"> & { instr: IrInstr },
   result: IrValueId,
 ): IrInstr[] {
-  const number = (value: number, r: IrValueId): IrInstr => ({
-    kind: "const",
-    value: { kind: "f64", value },
-    result: r,
-    resultType: F64,
-  });
   const body: IrInstr[] = [];
   const count = b.fresh();
-  if (argumentVector !== undefined)
-    body.push({
-      kind: "call",
-      target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_COUNT),
-      args: [argumentVector],
-      result: count,
-      resultType: F64,
-    });
+  if (argumentVector !== undefined) body.push(closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64));
   const parts = DATE_UTC_DEFAULTS.map((absent, index) => {
     const part = b.fresh();
     if (argumentVector === undefined) {
       const value = args[index];
-      body.push(...(value === undefined ? [number(absent, part)] : b.toNumber(instr, value, part)));
+      body.push(...(value === undefined ? [numberConst(absent, part)] : b.toNumber(instr, value, part)));
       return part;
     }
     const [position, present, value] = [b.fresh(), b.fresh(), b.fresh()];
     body.push(
-      number(index, position),
+      numberConst(index, position),
       { kind: "binary", op: "f64.lt", lhs: position, rhs: count, result: present, resultType: BOOLEAN },
       b.branch(
         present,
-        (r) => [
-          {
-            kind: "call",
-            target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT),
-            args: [argumentVector, position],
-            result: value,
-            resultType: CARRIER,
-          },
-          ...b.toNumber(instr, value, r),
-        ],
-        (r) => [number(absent, r)],
+        (r) => [closureCall(IR_CLOSURE_ARGUMENT, [argumentVector, position], value), ...b.toNumber(instr, value, r)],
+        (r) => [numberConst(absent, r)],
         part,
         F64,
       ),
@@ -120,12 +97,7 @@ export function dateTimeMethod(
   name: (typeof BUILTIN_RUNG_NAMES.dateTime)[number],
   result: IrValueId,
 ): IrInstr[] {
-  const wrongReceiver = (r: IrValueId) =>
-    typeErrorThen(
-      { ...b, carrier: CARRIER },
-      "this is not a Date object",
-      b.intrinsic(instr, "js.value.undefined", [], r),
-    );
+  const wrongReceiver = (r: IrValueId) => typeErrorAnswer(b, instr, "this is not a Date object", r);
   const access = (r: IrValueId): IrInstr[] => {
     const time = b.fresh();
     if (name !== "setTime")
