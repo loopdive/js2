@@ -3,6 +3,7 @@
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
 import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
+import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
 import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
@@ -446,7 +447,7 @@ export function lowerDynamicMemberCall(
       );
   const callee = cx.builder.emitDynMemberGet(receiver, key);
   return createsFunctionObjects(cx)
-    ? nativeClosureCall(callee, receiver, expr.arguments, cx)
+    ? nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access))
     : applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
 }
 
@@ -663,6 +664,7 @@ function nativeClosureCall(
   receiver: IrValueId,
   argumentSources: readonly ts.Expression[],
   cx: FunctionObjectLoweringHost,
+  prototypeMethod?: string,
 ): IrValueId {
   const { builder } = cx;
   const args = argumentSources.map((argument) =>
@@ -672,6 +674,7 @@ function nativeClosureCall(
     irClosureMethodReference(args.length),
     [builder.emitCoerceToExternref(receiver), builder.emitCoerceToExternref(callee), ...args],
     irDynamic(),
+    prototypeMethod,
   );
   // invariant (producer-promise): the dispatcher's contract has a result — #4502.
   if (result === null) throw new Error("native closure call returned void");

@@ -1392,7 +1392,7 @@ export function lowerIrFunctionBody<S, Slot>(
         // (a1) call family (#1584 §2a): route through the typed emitCall
         // primitive — byte-identical {op:"call"} on WasmGC, OP.CALL on bytecode.
         for (const a of instr.args) emitValue(a, out);
-        emitter.emitCall(resolver.resolveFunc(instr.target), out);
+        emitter.emitCall(resolver.resolveFunc(instr.target), out, instr.prototypeMethod);
         if (resolver.callResultAdapter?.(instr.target) === "native-string-from-externref") {
           const stringCarrier = resolver.resolveString?.();
           if (!stringCarrier || (stringCarrier.kind !== "ref" && stringCarrier.kind !== "ref_null")) {
@@ -2278,7 +2278,7 @@ export function lowerIrFunctionBody<S, Slot>(
         emitter.emitFuncRef(liftedIdx, out);
         emitter.emitClosureArityOperand?.(instr.signature.defaultParamStart ?? instr.signature.params.length, out);
         for (const cap of instr.captures) emitValue(cap, out);
-        emitter.emitClosureNew(sub, instr.captures.length, out);
+        emitter.emitClosureNew(sub, instr.captures.length, out, instr.prototypeMethod, liftedIdx);
         return;
       }
       case "closure.cap": {

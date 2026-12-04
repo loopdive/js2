@@ -652,6 +652,22 @@ export function fillNativeInvocationResources(
   owner.filled = true;
   return {
     globals: [state.currentThis, state.argc, state.extrasArgv],
+    sourceMethods: {
+      undefinedGlobal: state.undefinedGlobal,
+      dispatchers: pack.methods.map((row) => ({ handle: row.function.handle, arity: row.arity })),
+      targets: callables.entries
+        .filter(
+          (row) =>
+            row.signature.info.returnType?.kind === "externref" &&
+            row.signature.info.paramTypes.every((t) => t.kind === "externref"),
+        )
+        .map((row) => ({
+          handle: row.slot.handle,
+          allocation: row.shape.type.typeIndex,
+          self: row.signature.liftedSelfTypeIndex,
+          arity: row.signature.info.paramTypes.length,
+        })),
+    },
     argumentHelpers: [
       ...(pack.argumentsLength ? [pack.argumentsLength.handle] : []),
       ...pack.callerCallables.map((c) => c.function.handle),

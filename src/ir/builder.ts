@@ -278,7 +278,12 @@ export class IrFunctionBuilder {
     return result;
   }
 
-  emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
+  emitCall(
+    target: IrFuncRef,
+    args: readonly IrValueId[],
+    resultType: IrType | null,
+    prototypeMethod?: string,
+  ): IrValueId | null {
     let result: IrValueId | null = null;
     if (resultType !== null) {
       result = this.allocator.fresh();
@@ -289,7 +294,15 @@ export class IrFunctionBuilder {
     // emitted Wasm is unchanged), and gives the analysis an attachment point
     // for call-result origin rules (JSON.parse, string methods, …).
     const alloc = resultType?.kind === "string" ? this.allocId("string", resultType) : undefined;
-    this.pushInstr({ kind: "call", target, args: [...args], result, resultType, alloc });
+    this.pushInstr({
+      kind: "call",
+      target,
+      args: [...args],
+      result,
+      resultType,
+      alloc,
+      ...(prototypeMethod && { prototypeMethod }),
+    });
     return result;
   }
 
@@ -1141,7 +1154,9 @@ export class IrFunctionBuilder {
     signature: IrClosureSignature,
     captureFieldTypes: readonly IrType[],
     captures: readonly IrValueId[],
-    options: Pick<NonNullable<IrFunction["closureSubtype"]>, "hostOneShot" | "domCallbackAuthority"> = {},
+    options: Pick<NonNullable<IrFunction["closureSubtype"]>, "hostOneShot" | "domCallbackAuthority"> & {
+      readonly prototypeMethod?: string;
+    } = {},
   ): IrValueId {
     if (captureFieldTypes.length !== captures.length) {
       throw new Error(
@@ -1158,6 +1173,7 @@ export class IrFunctionBuilder {
       signature,
       captureFieldTypes: [...captureFieldTypes],
       captures: [...captures],
+      ...(options.prototypeMethod && { prototypeMethod: options.prototypeMethod }),
       ...(options.hostOneShot ? { hostOneShot: true } : {}),
       ...(options.domCallbackAuthority ? { domCallbackAuthority: options.domCallbackAuthority } : {}),
       result,
