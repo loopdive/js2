@@ -320,6 +320,8 @@
         "src/backend/wasmgc/resources/native-errors.ts",
         "src/backend/wasmgc/resources/native-values.ts",
         "src/backend/wasmgc/resources/native-string-number.ts",
+        "src/backend/wasmgc/resources/native-json-reviver.ts",
+        "src/backend/wasmgc/resources/native-json-parse.ts",
         "src/backend/wasmgc/resources/native-string-flatten.ts",
         "src/backend/wasmgc/resources/native-argument-vectors.ts",
         "src/backend/wasmgc/resources/native-closures.ts",
@@ -403,6 +405,11 @@
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
+        "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/decimal-to-binary64.ts",
+        "src/runtime/wasmgc/values/json-parse-string.ts",
+        "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+        "src/runtime/wasmgc/values/json-parse-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
         "src/runtime/wasmgc/values/number-bodies.ts",
         "src/runtime/wasmgc/values/string-number-grammar.ts",
@@ -2215,6 +2222,30 @@
       "nextBoundary": "The dense-array fill and reduction shapes from-ast lowers without a growing array; pure AST questions that move with from-ast's frontend half."
     },
     {
+      "path": "src/ir/delete-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7609-prepared-global-object-this",
+      "nextBoundary": "Move TypeScript delete operand analysis with the frontend part of from-ast and keep the resulting binding or property operation in IR."
+    },
+    {
+      "path": "src/ir/program-source-globals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7609-prepared-global-object-this",
+      "nextBoundary": "Move source declaration discovery with the frontend part of program-source and keep the planned storage type in IR."
+    },
+    {
+      "path": "src/ir/script-var-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7609-prepared-global-object-this",
+      "nextBoundary": "Move the TypeScript symbol and access analysis for observable Script variables with the frontend part of program-source."
+    },
+    {
       "path": "src/ir/identifier-read.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2532,6 +2563,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-json-reviver.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-json-parse.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-string-flatten.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2603,6 +2644,31 @@
     },
     {
       "path": "src/runtime/wasmgc/values/json-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-errors.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/decimal-to-binary64.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-string.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

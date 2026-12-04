@@ -119,7 +119,7 @@ interface RealmFamilyNames {
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
-  readonly family: "math" | "console";
+  readonly family: "math" | "console" | "json";
   readonly methods: readonly string[];
   readonly modelled?: readonly string[];
 }
@@ -132,6 +132,7 @@ const realmObject = (name: string, family: RealmObject["family"]): RealmObject =
 export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
   realmObject("Math", "math"),
   realmObject("console", "console"),
+  realmObject("JSON", "json"),
 ];
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
@@ -260,11 +261,13 @@ export function nativeConstantStatic(name: string, key: string): number | undefi
 
 /**
  * (#7354 G1) The global names the realm serves a built-in for (`Object`, `Function`, the Error constructors, (#7350
- * B3a) the wrapper constructors): the catalog's plain-name aliases.
+ * B3a) the wrapper constructors): the catalog's plain-name aliases, and (#7608) `globalThis`, the global object's
+ * own name for itself (its catalog row, `%GlobalObject%`, has no plain alias).
  */
-export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
-  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ aliases }) => aliases.filter((alias) => /^[A-Za-z]+$/.test(alias))),
-);
+export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  ...NATIVE_REALM_CATALOG.intrinsics.flatMap(({ aliases }) => aliases.filter((alias) => /^[A-Za-z]+$/.test(alias))),
+  "globalThis",
+]);
 
 /**
  * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, and (#7574) the catalog id of the
