@@ -15,6 +15,16 @@ const SLOW = 180_000;
 
 it.each([
   ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
+  [
+    "a partial String prototype's own names",
+    "var n = Object.getOwnPropertyNames(String.prototype);",
+    "%String.prototype%",
+  ],
+  [
+    "a partial Array prototype's own names",
+    "var n = Object.getOwnPropertyNames(Array.prototype);",
+    "%Array.prototype%",
+  ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
   ["an unmodelled Date.prototype key", "var f = new Date(0).toISOString;", "%Date.prototype%"],
   ["an unmodelled global object key", "var g = this.foo;", "%GlobalObject%"],

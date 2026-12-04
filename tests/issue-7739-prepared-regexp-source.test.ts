@@ -114,3 +114,24 @@ try { out += r.flags; } catch (e) { out += e instanceof RangeError; }`,
     ),
   SLOW,
 );
+
+it(
+  "flag getters and property descriptors use ToBoolean on primitive and object values",
+  async () =>
+    agreesWithNode(
+      `var r=/a/, calls="", out="";
+Object.defineProperty(RegExp.prototype,"global",{get:function(){calls+="g";return 0;}});
+Object.defineProperty(r,"ignoreCase",{value:"0"});
+Object.defineProperty(r,"multiline",{value:1});
+Object.defineProperty(r,"sticky",{value:{}});
+out=r.flags+"|"+calls;
+var o={};
+Object.defineProperty(o,"a",{value:1,enumerable:0});
+Object.defineProperty(o,"b",{value:2,enumerable:1});
+out+="|"+Object.keys(o).join(",");`,
+      true,
+      { ...preparedOptions(), skipSemanticDiagnostics: true },
+      freshRealmOut,
+    ),
+  SLOW,
+);

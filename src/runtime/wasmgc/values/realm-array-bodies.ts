@@ -151,7 +151,7 @@ export function buildOwnPropertyNamesDefinition(
     readonly anyStrTypeIdx: number;
     readonly sameValue: FuncHandle;
     /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
-    readonly partialReceivers: readonly { readonly receiver: readonly Instr[]; readonly abort?: FuncHandle }[];
+    readonly partialReceivers: readonly { readonly receiver: readonly Instr[]; readonly abort: FuncHandle }[];
     readonly enumerableOnly: boolean;
   },
 ): Definition {
@@ -186,7 +186,7 @@ export function buildOwnPropertyNamesDefinition(
         {
           op: "if",
           blockType: empty,
-          then: [...(abort === undefined ? [] : [call(abort)]), { op: "unreachable" } as Instr],
+          then: [call(abort), { op: "unreachable" }],
         },
       ]),
       f64(0),

@@ -103,10 +103,6 @@ Size: ~340 changed lines (planner's estimate, not measured).
   (`r.source`, `r.flags`), and reading the getters' `name`, `length` and `set`, agree with node.
 - **BigInt is not in the realm catalog.** `String(BigInt)` and `BigInt.call(null, "7")` through a value answer a
   ReferenceError that a `catch` sees, where node returns. That is a wrong answer, not a trap.
-- **Own names of a partial row without a named abort.** `Object.getOwnPropertyNames` of a row whose catalog lists
-  keys the realm does not hold, and which is not identity-only, still ends at a bare `unreachable`
-  (`realm-array-bodies.ts`, `partialReceivers`). The identity-only rows (%RegExp.prototype%, the constructors, â€¦) now
-  end at their named abort.
 
 ## Scope widened (lead, 2026-12-03)
 
@@ -141,9 +137,8 @@ acorn M1 also traps on `.flags` and `.global`. The getter mechanism of steps 1â€
   - The prototype test is the kernel's SameValue. The TypeError reuses the kernel's "incompatible native builtin
     function" literal.
   - `flags` has its own builder, `buildRegExpFlagsBody`, because its shape differs.
-  - Its ToBoolean is the realm's one function. `native-source-objects.ts` reserves it when an adapter reads
-    descriptors or, through `toBooleanUser`, when the realm holds `flags`. `nativeSourceObjectToBoolean` hands it to
-    the getter.
+  - The Prepared plan requests the dynamic value owner's ToBoolean when the realm holds `flags` or converts property
+    descriptors. Both consumers share the emitted function.
 - **Step 1, absent setter.** The request side needed no validation change beyond the type (`set?`). A getter-only
   accessor's absent setter is the descriptor body's absent-setter slot, `ref.null.extern`, as the prototype seeder
   writes it.
@@ -173,7 +168,7 @@ Adversarial review (fresh context, 2026-12-03), verdict **FAIL**. Each finding w
 | 1 | DEFECT: a sloppy-mode write to a getter-only accessor threw | Fixed: the absent setter is `ref.null.extern`; the `undefinedGlobal` operand of `RealmFamilyOperands` is gone. A sloppy row and a strict row are tested. |
 | 2 | Two filled ToBoolean copies | Fixed: one, reserved by the source-object pack (`toBooleanUser`), handed to `flags`. |
 | 3 | Two parallel flag-order tables | Fixed: one `RE_FLAGS` table of `[getter, char, bit]` in `src/runtime/contracts`. |
-| 4 | Raw traps left in `abortIfUnmodelled`, `abortWhereFixed` and own names | Fixed: all go through the named row abort. One case is left, the own names of a partial row that is not identity-only; it is listed in Follow-up. |
+| 4 | Raw traps left in `abortIfUnmodelled`, `abortWhereFixed` and own names | Fixed: all go through the named row abort. The remaining partial-row case was closed during integration testing below. |
 | 5 | Result wrongly said `get.call(r)` ends at a bare `unreachable` | Corrected: it ends at an IR-recorded site. Follow-up states the `.call` gap. |
 | nit | `storage` re-emitted per row | Fixed: one kernel dispatch function evaluates it once. |
 | nit | `ref.eq` always true for a single row | Fixed: one row is called directly. |
@@ -184,7 +179,14 @@ Adversarial review (fresh context, 2026-12-03), verdict **FAIL**. Each finding w
 | nit | Tests missing rows | Fixed: %GlobalObject%, %Date.prototype%, own names and fixed-write abort rows; the getters' name, length and `set`; a prototype-redefined `global` in `flags`; a throwing flag getter. |
 | nit | Follow-up entries missing | Fixed: both added. |
 
-The review fixes are in commit `d7151554`.
+The initial review fixes are in commit `d7151554`. Integration testing closed the three delta-review findings:
+
+- An inherited getter returning zero leaves its flag clear. A nonempty string, a nonzero number and an object set
+  their flags. The same conversion controls descriptor attributes. The integrated compiler in #7821 also tests
+  zero, nonzero and wide BigInts from its additional BigInt implementation.
+- Complete own-name queries for partial String and Array prototypes now call their catalog row's named abort.
+  Enumerable keys and ordinary objects keep their own-key behavior.
+- The compile-time flag parser reads `RE_FLAGS` alongside the runtime pattern compiler.
 
 ## Result
 
