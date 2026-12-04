@@ -49,6 +49,7 @@
  *    is computed to a fixpoint so a live statement's mentions always revive
  *    everything it references.
  */
+import { constantStringValue } from "./shared/literal-string-value.js";
 import { forEachChild, ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { subtreeHasEarlyError } from "./compiler/early-errors/index.js"; // (#4464)
@@ -306,6 +307,7 @@ export function elideDeadTopLevelBindings(
   scriptKind: ts.ScriptKind = ts.ScriptKind.TS,
   pinnedOffsets: readonly number[] = [],
   observeScriptVars = false,
+  foldLiteralEvalAdditions = false,
 ): DeadBindingElisionResult {
   // Cheap pre-check before paying for a parse: no var/let/const, nothing to do.
   if (!/\b(?:var|let|const)\b/.test(source)) return identityResult(source);
@@ -493,8 +495,15 @@ export function elideDeadTopLevelBindings(
         const args = node.arguments ?? [];
         if (kind === "eval") {
           const sourceArg = args[0];
-          if (sourceArg && ts.isStringLiteralLike(sourceArg)) {
-            recordLiteralDynamicSource(sourceArg.text, node.getStart(sf));
+          const value =
+            sourceArg &&
+            (foldLiteralEvalAdditions
+              ? constantStringValue(sourceArg)
+              : ts.isStringLiteralLike(sourceArg)
+                ? sourceArg.text
+                : undefined);
+          if (value !== undefined) {
+            recordLiteralDynamicSource(value, node.getStart(sf));
           } else if (sourceArg) {
             unknownDynamicCodePositions.push(node.getStart(sf));
           }

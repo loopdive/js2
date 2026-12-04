@@ -74,6 +74,8 @@ export function elideDeadBindings(
   if (!pinned) return files;
   const goal = preparedSourceOptions(options).entrySourceGoal;
   const observeScriptVars = profile.target === "standalone" && (goal === "script" || (goal !== "module" && !ts.isExternalModule(source)));
-  const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars);
+  const foldLiteralEvalAdditions =
+    options.allowJs === true && profile.backend === "wasmgc" && profile.target === "standalone" && goal === "script";
+  const elided = elideDeadTopLevelBindings(files[file]!, scriptKind, pinned, observeScriptVars, foldLiteralEvalAdditions);
   return elided.elided.length === 0 ? files : { [file]: elided.source };
 }

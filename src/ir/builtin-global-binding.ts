@@ -12,6 +12,8 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { resolvesToSourceBinding } from "./analysis/ast-scope.js";
+import { resolvesInFunctionVarEnvironment, isFunctionLocalDeclaration } from "./analysis/function-var-environment.js";
 import { ts } from "../ts-api.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import {
@@ -205,7 +207,8 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   };
   const assigns = (target: ts.Expression, value: ts.Expression, introduces: boolean): void => {
     const name = skipOuterExpressions(target);
-    if (ts.isIdentifier(name)) bind(name.text, { kind: "assigned", value }, introduces);
+    if (ts.isIdentifier(name))
+      bind(name.text, { kind: "assigned", value }, introduces && !resolvesInFunctionVarEnvironment(name));
     else targetsAny(target, introduces);
   };
   const visit = (node: ts.Node): void => {
@@ -213,7 +216,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isIdentifier(node)) {
       const binding = declaredBinding(node);
-      if (binding) bind(node.text, binding);
+      if (binding) bind(node.text, binding, !isFunctionLocalDeclaration(node));
       if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
     }
     memberWrites(node, (write) => writes.push(write));
@@ -277,6 +280,8 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         !ambiguousGlobalReads &&
         writtenKeys?.has("__proto__") === false &&
         !introductions.has(name) &&
+        !resolvesInFunctionVarEnvironment(identifier) &&
+        !resolvesToSourceBinding(identifier) &&
         writtenKeys?.has(name) === false &&
         !isProvidedGlobalName(name) &&
         !REALM_GLOBAL_NAMES.has(name) &&
