@@ -23,6 +23,7 @@ import { ts } from "../ts-api.js";
 import { isNonReferenceName, outermostParenthesized } from "../shared/binding-writes.js";
 import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
+import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import {
   nativeObjectStaticCall,
   objectTagCallReceiver,
@@ -202,7 +203,7 @@ export function programObjects(
       node.text === "Symbol" &&
       !isNonReferenceName(node) &&
       !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
-    globalObject ||= topLevelThis(node) === "script";
+    globalObject ||= topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal);
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       memberNames.add(node.argumentExpression.text);
