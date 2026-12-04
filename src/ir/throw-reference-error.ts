@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { NATIVE_ERROR_CONSTRUCTORS } from "../runtime/contracts/native-realm-catalog.js";
+import { realmConstructorId } from "./program/builtin-prototype-keys.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irIntrinsicFuncRef, irRuntimeFuncRef } from "./callable-bindings.js";
 import { irVal } from "./nodes.js";
@@ -13,7 +13,7 @@ export function emitBindingReferenceError(builder: IrFunctionBuilder, name: stri
         [
           builder.emitCoerceToExternref(builder.emitStringConst(`Cannot access '${name}' before initialization`)),
           builder.emitConst(
-            { kind: "i32", value: NATIVE_ERROR_CONSTRUCTORS.indexOf("ReferenceError") },
+            { kind: "i32", value: realmConstructorId("ReferenceError")!.selector },
             irVal({ kind: "i32" }),
           ),
         ],
