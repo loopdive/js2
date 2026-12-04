@@ -76,9 +76,12 @@ carry about ±3 s of noise:
 
 **Open points to settle before code.**
 
-1. **Abort sites.** `answer.unsupported` and the built-in-only abort today name the
-   conversion site (`owners.abortSite`). Inside the shared function they name the
-   helper. Check whether any verdict or test asserts the per-site text.
+1. **Abort sites.** `abortText` (`dynamic-value-chains.ts`) keys a site by function
+   and reason (`abortBodies.site(fn, reason)`), not by instruction. Inside the shared
+   function the reason text stays the same and the owning function becomes the
+   helper. 10 tests assert these reason texts, among them `issue-1525`, `issue-7579`
+   and `issue-3912`: they assert the text, not the owner. The helper needs a site
+   owner that `abortBodies` accepts.
 2. **Sealing.** #7380's self-authentication (closure and descriptor inventories) must
    accept a legalization-synthesized unit. Check with the #7380 owner before code.
 3. **Hint `default`.** `+` uses hint `number`. Confirm that a single `number` function
