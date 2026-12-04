@@ -280,6 +280,7 @@ export function buildBuiltinFunctionEntryGet(
   entry: number,
   receiver: number,
   getter: number,
+  foundStatus: () => readonly Instr[] = () => [n(1)],
 ): Instr[] {
   return [
     ...entryField(d, entry, 2),
@@ -293,13 +294,13 @@ export function buildBuiltinFunctionEntryGet(
         { op: "extern.convert_any" },
         { op: "local.tee", index: getter },
         { op: "ref.is_null" },
-        { op: "if", blockType: empty, then: [n(1), ...builtinUndefined(d), { op: "return" }] },
-        n(1),
+        { op: "if", blockType: empty, then: [...foundStatus(), ...builtinUndefined(d), { op: "return" }] },
+        ...foundStatus(),
         ...buildAccessorCall(d, getter, receiver),
         { op: "return" },
       ],
     },
-    n(1),
+    ...foundStatus(),
     ...entryField(d, entry, 1),
     { op: "extern.convert_any" },
   ];

@@ -505,6 +505,7 @@
         "src/runtime/wasmgc/values/builtin-function-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts",
+        "src/runtime/wasmgc/values/hinted-data-get.ts",
         "src/runtime/wasmgc/values/create-list-from-array-like-body.ts",
         "src/runtime/wasmgc/values/function-prototype-invoker-bodies.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
@@ -17404,6 +17405,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/hinted-data-get.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

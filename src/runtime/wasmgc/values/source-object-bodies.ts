@@ -14,7 +14,6 @@ import {
   type AccessorCallOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
-import { kernelGetInto } from "./kernel-get-body.js";
 import {
   buildBuiltinFunctionParentStep,
   type BuiltinFunctionPrototypeOperands,
@@ -154,22 +153,6 @@ export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands
       },
       { op: "unreachable" },
     ],
-  };
-}
-
-/**
- * `js.object.get(object, key, receiver)`: the kernel's [[Get]], whose absent answer already is `undefined`. Its
- * "incomplete parent" state is a miss at the realm's Object.prototype, which does not hold the specification's
- * properties yet: (#7354 O4) every caller refuses the keys Object.prototype defines (`builtin-prototype-keys.ts`), so
- * a miss there is a true miss and answers `undefined` too. (#7354 O2) A getter has run inside the kernel (status 1).
- * Its "unknown carrier" state (3), and any status outside the kernel's four, traps: every caller passes an ordinary
- * or function object of this realm.
- */
-export function buildSourceObjectGetDefinition(d: { readonly get: FuncHandle }): SourceObjectDefinition {
-  const operands: Instr[] = [0, 1, 2].map((index) => ({ op: "local.get", index }));
-  return {
-    locals: [{ name: "value", type: { kind: "externref" } }],
-    body: [...kernelGetInto(d.get, operands, 3), { op: "local.get", index: 3 }],
   };
 }
 

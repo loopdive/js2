@@ -11,14 +11,11 @@ import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
   findInStorage,
-  entryField,
-  holdsIdentityOnlyObject,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
-import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
-import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
-import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { BUILTIN_FUNCTION_PROTOTYPE_FIELD } from "./builtin-function-layouts.js";
+import { checkKernelGetStatus } from "./kernel-get-body.js";
+import { buildHintedDataGet } from "./hinted-data-get.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
@@ -142,83 +139,40 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
     ],
   };
 }
-export function buildBuiltinFunctionGet(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
-  const entry = 3,
-    key = 6,
-    map = 7;
-  const miss: Instr = { op: "br_if", depth: 0 };
-  const mask: Instr[] = [get(map), { op: "array.len" }, n(1), { op: "i32.sub" }];
-  const objectField = (fieldIdx: number): Instr[] => [
-    ...object(d, 0),
-    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
-  ];
-  const ownData: Instr[] = [
-    // The full lookup initializes a cold realm and preserves reentrant and failed initialization.
-    { op: "global.get", index: d.state },
-    n(2),
-    { op: "i32.ne" },
-    miss,
-    get(0),
-    { op: "any.convert_extern" },
-    { op: "ref.test", typeIdx: d.objectTypeIdx },
-    { op: "i32.eqz" },
-    miss,
-    // These receivers have additional own-property semantics.
-    ...(d.stringWrapperType === undefined
-      ? []
-      : [
-          get(0),
-          { op: "any.convert_extern" } as Instr,
-          { op: "ref.test", typeIdx: d.stringWrapperType } as Instr,
-          miss,
-        ]),
-    ...(holdsIdentityOnlyObject(d)
-      ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" } as Instr, miss]
-      : []),
-    get(1),
-    { op: "any.convert_extern" },
-    { op: "local.tee", index: key },
-    { op: "ref.test", typeIdx: d.hashedStringType },
-    { op: "i32.eqz" },
-    miss,
-    ...objectField(OBJECT_FIELD.props),
-    { op: "local.tee", index: map },
-    ...buildObjectHintedIndex(d.hashedStringType, key, mask),
-    { op: "array.get", typeIdx: d.mapTypeIdx },
-    { op: "local.tee", index: entry },
-    { op: "ref.is_null" },
-    miss,
-    ...entryField(d, entry, PROP_ENTRY_FIELD.flags),
-    n(flags.accessor | flags.tombstone),
-    { op: "i32.and" },
-    miss,
-    ...buildExactObjectKeyMatch(d.entryTypeIdx, entry, key),
-    { op: "i32.eqz" },
-    miss,
-    n(1),
-    ...entryField(d, entry, PROP_ENTRY_FIELD.value),
-    { op: "extern.convert_any" },
-    { op: "return" },
-  ];
+export function buildBuiltinFunctionGet(
+  d: BuiltinFunctionPrototypeOperands,
+  result: "status-value" | "value" = "status-value",
+): BuiltinFunctionDefinition {
+  const [entry, getter, status] = [3, 4, 5];
+  const foundStatus = (): Instr[] => (result === "value" ? [] : [n(1)]);
+  const fast = buildHintedDataGet(d, entry, status + 1, foundStatus);
   return {
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "getter", type: { kind: "externref" } },
       { name: "status", type: { kind: "i32" } },
-      { name: "key", type: { kind: "anyref" } },
-      { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
+      ...fast.locals,
     ],
     body: [
-      { op: "block", blockType: empty, body: ownData },
+      ...fast.body,
       get(0),
       get(1),
       call(d.lookup),
-      set(3),
-      { op: "local.tee", index: 5 },
+      set(entry),
+      { op: "local.tee", index: status },
       n(1),
       { op: "i32.ne" },
-      { op: "if", blockType: empty, then: [get(5), ...builtinUndefined(d), { op: "return" }] },
-      ...buildBuiltinFunctionEntryGet(d, 3, 2, 4),
+      {
+        op: "if",
+        blockType: empty,
+        then: [
+          get(status),
+          ...(result === "value" ? checkKernelGetStatus() : []),
+          ...builtinUndefined(d),
+          { op: "return" },
+        ],
+      },
+      ...buildBuiltinFunctionEntryGet(d, entry, 2, getter, foundStatus),
     ],
   };
 }
