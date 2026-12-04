@@ -3,10 +3,8 @@
   "assignee": "ttraenkler/codex",
   "requested_by": "ttraenkler/codex",
   "status": "in-progress",
-  "branch": "",
-  "reserved_at": "2026-12-04T01:54:02Z",
-  "claimed_at": "2026-12-04T01:54:02Z",
-  "updated_at": "2026-12-04T01:54:02Z",
-  "write_id": "28609-7dh4yyvg",
-  "pr_scan": "ok"
+  "branch": "codex/7781-flat-entry",
+  "claimed_at": "2026-12-04T01:57:16Z",
+  "updated_at": "2026-12-04T01:57:16Z",
+  "write_id": "31360-fbasox2q"
 }
