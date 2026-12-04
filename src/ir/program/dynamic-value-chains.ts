@@ -115,7 +115,7 @@ export function chainBuilders(
    * a fresh value when none is given (`cond`).
    */
   const disjunction = (
-    tests: readonly ((result: IrValueId) => IrInstr[])[],
+    tests: readonly Arm[],
     result?: IrValueId,
   ): { readonly instrs: IrInstr[]; readonly cond: IrValueId } => {
     if (tests.length === 1) {
@@ -191,13 +191,7 @@ export function chainBuilders(
     resultType: STRING,
     alloc: allocations.fresh("string", STRING),
   });
-  const branch = (
-    cond: IrValueId,
-    then: (r: IrValueId) => IrInstr[],
-    else_: (r: IrValueId) => IrInstr[],
-    result: IrValueId,
-    resultType: IrType = STRING,
-  ): IrInstr => {
+  const branch = (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType: IrType = STRING): IrInstr => {
     const thenValue = fresh();
     const elseValue = fresh();
     return {
