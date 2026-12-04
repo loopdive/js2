@@ -42,3 +42,34 @@ The compiler checked out from upstream main builds unmodified Acorn through
 the standalone IR path and passes the corpus. Record the upstream revision,
 artifact digest and paired warm timings. Existing edition and JS-environment
 checks must pass on the combined changes.
+
+## Integration measurements
+
+On 2026-12-04 a three-way composition against the reviewed module, iterator and
+ReferenceError changes reproduced the 21/23 baseline byte for byte
+(SHA-256 `afdfa2271e209d172350df5d28830d7e6bb65d7ef93038928a2670cfabf56f77`).
+The remaining failing inputs were `corpus/escapes-unicode.js` and `corpus/regex.js`.
+
+After adding RegExp capture names, Unicode categories, and String matching, the
+same pinned driver produced 23/23 exact ASTs. With the private GC carrier and
+invocation changes plus the ordinary-storage, flat-string and key-comparison
+changes, the raw module measured 7,083,777 bytes. Its SHA-256 was
+`4979b68b1b2b9699f79b28ba4b7255531c631a13719f677d3727d7be3229b08e`.
+It had zero imports and zero abort bodies. Source compilation took 627.5 s
+during concurrent validation. These are local integration results from the
+composed source, pending reproduction on the merged upstream revision.
+
+The optimized 23/23 candidate measured 6,536,141 bytes (SHA-256
+`0fe2e2eaec3e52e7bd4b7626ff890339ed540b17846c399188c3a58d21781d48`).
+On Node 25.9.0, forward/reverse warm self-parse medians were 395.01/376.10 ms,
+versus 701.01/677.82 ms before the combined physical and lookup changes. The
+paired improvement was 43.33% (95% interval 41.60–45.00%). In that same run
+the historical source build took 116.72/107.74 ms, direct Wasm 79.66/74.81 ms,
+and native V8 5.27/4.39 ms. All times in this comparison exclude startup and
+compilation. The release target still requires porting more of the fast path.
+
+For the optimized composed candidate the Wasm optimization took 185.3 s.
+Node compiled its Wasm module in 15.03/14.41 ms, initialization took
+31.89/32.61 ms, and the residual process/harness overhead was 29.28/35.38 ms.
+The first cold parse took 1081.63/1200.07 ms. These timings use forward/reverse
+process orders and the same artifact as the warm comparison.
