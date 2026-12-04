@@ -63,3 +63,26 @@ it("finds a displaced own shadow when the last hint points at the parent's home 
 it("refuses an omitted Date.prototype method even though its parent has the same key", async () => {
   await abortsAtRunTime(`var out = typeof Date.prototype.toString;`, runnerOptions(), undefined, freshRealmOut);
 }, 180_000);
+
+it("honors an own descriptor beyond a cluster of colliding keys before reading the parent", async () => {
+  // All ten names share the low eight FNV-1a bits through each table growth.
+  await agreesWithNode(
+    `
+      function read(o) { return o.added5; }
+      var parent = {added5: 31}, child = Object.create(parent);
+      child.added32 = 1; child.added87 = 2; child.added276 = 3;
+      var out = "" + read(parent) + ":" + read(child);
+      child.added342 = 4; child.added481 = 5; child.added526 = 6;
+      child.added715 = 7; child.added760 = 8; child.added812 = 9;
+      Object.defineProperty(child, "added5", {configurable: true, get: function () { return this.added812; }});
+      out += ":" + read(parent) + ":" + read(child);
+      delete child.added87;
+      out += ":" + read(child);
+      delete child.added5;
+      out += ":" + read(child);
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
