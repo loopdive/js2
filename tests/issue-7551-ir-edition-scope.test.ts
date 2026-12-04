@@ -470,6 +470,7 @@ describe("#7551 gh calls survive one transient GitHub error", () => {
     const { calls, exec } = scripted([
       failure("HTTP 502: Bad Gateway"),
       failure("read: connection reset by peer"),
+      failure("stream error: stream ID 1; CANCEL; received from peer"),
       "ok",
     ]);
     const slept: number[] = [];
@@ -480,8 +481,8 @@ describe("#7551 gh calls survive one transient GitHub error", () => {
         log: () => {},
       }),
     ).toBe("ok");
-    expect(calls).toHaveLength(3);
-    expect(slept).toEqual(GH_RETRY_DELAYS_SECONDS.slice(0, 2));
+    expect(calls).toHaveLength(4);
+    expect(slept).toEqual(GH_RETRY_DELAYS_SECONDS);
   });
 
   it("fails at once on an HTTP 4xx, and after the last retry on a persistent 5xx", () => {
