@@ -13,6 +13,7 @@ import type { BuiltinCallerCallable } from "../../../ir/runtime/closure-invocati
 import type { NativeInvocationRequirements } from "../../../ir/program/native-invocation-requirements.js";
 import {
   assertNativeInvocationRequirementsIssued,
+  booleanGetterUse,
   BUILTIN_CALLER_ARITY,
 } from "../../../ir/program/native-invocation-requirements.js";
 import type { NativeObjectAccessRequirements } from "../../../ir/program/native-object-access-requirements.js";
@@ -167,13 +168,7 @@ function authenticate(
   requireNativeSourceClosureTypes(tx, dependencies.source, requirements.source);
   requireNativeValueReservations(tx, dependencies.values, dependencies.valuePlan, dependencies.valueDependencies);
   requireNativeVectorTypeReservations(tx, dependencies.vectors, dependencies.vectorPlan);
-  const needsBooleanBox = requirements.getterUses.some((use) =>
-    objectResultIsBoolean(
-      requirements.source.demands.owners.find((row) => row.unitId === use.liftedUnitId)?.projectedFunction
-        .closureSubtype?.signature.returnType,
-    ),
-  );
-  if (needsBooleanBox && !dependencies.booleanBoxes)
+  if (booleanGetterUse(requirements) && !dependencies.booleanBoxes)
     fail("selected Boolean getter needs its actual native Boolean BOX owner");
   if (dependencies.booleanBoxes)
     requireNativeBooleanBoxReservations(
