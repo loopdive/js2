@@ -144,12 +144,68 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
     },
   ];
   const empty: Instr[] = [get(result), { op: "return" }];
+  const global = d.globalForIn;
+  const fromGlobal = 11;
+  const checkUncertain: Instr[] = global
+    ? [
+        get(fromGlobal),
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: global.uncertain.flatMap((name): Instr[] => [
+            get(key),
+            ...structuredClone(name),
+            { op: "call", funcIdx: d.sameValue },
+            { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+          ]),
+        },
+      ]
+    : [];
+  const ordinaryLevel = [
+    ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, [...checkUncertain, ...visit]),
+    ...link,
+  ];
+  // Every mutation of this identity-only global still aborts. The ordered Script declarations are its only
+  // enumerable own keys. Its catalog prototype is Object.prototype. A derived receiver keeps the ordinary refusal.
+  const level: Instr[] = global
+    ? [
+        get(cursor),
+        { op: "global.get", index: global.receiver },
+        { op: "call", funcIdx: d.sameValue },
+        {
+          op: "if",
+          blockType: { kind: "empty" },
+          then: [
+            get(cursor),
+            get(0),
+            { op: "call", funcIdx: d.sameValue },
+            { op: "i32.eqz" },
+            { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+            { op: "i32.const", value: 1 },
+            set(fromGlobal),
+            ...global.declared.flatMap((value): Instr[] => [
+              ...structuredClone(value),
+              set(key),
+              ...push(seen),
+              ...push(result),
+            ]),
+            ...global.hidden.flatMap((value): Instr[] => [...structuredClone(value), set(key), ...push(seen)]),
+            { op: "global.get", index: d.objectPrototype },
+            set(next),
+          ],
+          else: ordinaryLevel,
+        },
+      ]
+    : ordinaryLevel;
   return {
     locals: [
       ...["result", "seen", "cursor", "next", "keys"].map((name) => ({ name, type: { kind: "externref" } as const })),
       { name: "index", type: { kind: "i32" } },
       { name: "key", type: { kind: "externref" } },
-      ...["word", "probe", "hidden"].map((name) => ({ name, type: { kind: "i32" } as const })),
+      ...["word", "probe", "hidden", ...(global ? ["fromGlobal"] : [])].map((name) => ({
+        name,
+        type: { kind: "i32" } as const,
+      })),
     ],
     body: [
       { op: "call", funcIdx: d.initializer },
@@ -181,8 +237,7 @@ export function buildForInKeysDefinition(d: ForInKeysOperands): SourceObjectDefi
         op: "loop",
         blockType: { kind: "empty" },
         body: [
-          ...eachOwnKey(d, [get(cursor)], { keys, index, key, word }, visit),
-          ...link,
+          ...level,
           get(next),
           { op: "ref.is_null" },
           { op: "if", blockType: { kind: "empty" }, then: empty },

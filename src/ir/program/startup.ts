@@ -82,6 +82,7 @@ export interface IrModuleInitPlan {
   readonly sourceId: IrSourceId;
   readonly unitId: IrUnitId | null;
   readonly executable: boolean;
+  readonly scriptDeclarationKeys?: readonly string[];
   readonly bindings: readonly IrModuleInitBindingIntent[];
   readonly liveSeeds: readonly IrModuleInitLiveSeedIntent[];
   readonly evaluations: readonly IrModuleInitEvaluationEntry[];
