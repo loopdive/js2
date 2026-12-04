@@ -17,6 +17,7 @@ import {
   NATIVE_VALUE_INTRINSICS,
   NATIVE_WRAPPER_CONSTRUCTORS,
   REGEXP_MATCH_CONTRACTS,
+  type RaisedErrorName,
   SINGLY_HELD_PROTOTYPE_METHODS,
   modelledRow,
   realmMethodId,
@@ -163,14 +164,22 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
   PROTOTYPE_METHODS.flatMap(({ names, ids }) =>
     uses.some((use) => ids.includes(intrinsicOf(use) ?? "") || names.includes(use.constantKey ?? "")) ? ids : [],
   );
-/** The contracts that can raise a RangeError: its creation, and (#7715) a match past the VM's step budget. */
-const RANGE_ERROR_FEATURES: ReadonlySet<string> = new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]);
 /**
- * (#7350 B3e) Whether the program raises a RangeError (`js.object.create-range-error`): only then does the realm
- * reserve its constructor and, where the Error family is held, pin %RangeError%.
+ * The contracts that can raise each error beyond TypeError: (#7350 B3e) a RangeError's creation and (#7715) a match
+ * past the VM's step budget; (#7699) a SyntaxError, a constructed RegExp's invalid flags or pattern.
  */
-export const raisesRangeError = (uses: readonly Use[]): boolean =>
-  uses.some((use) => RANGE_ERROR_FEATURES.has(use.feature));
+const RAISING_FEATURES: Readonly<Record<RaisedErrorName, ReadonlySet<string>>> = {
+  RangeError: new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]),
+  SyntaxError: new Set(["js.object.construct-regexp"]),
+};
+/**
+ * The errors the program raises beyond TypeError, in `NATIVE_ERROR_TAGS` order: only these does the realm reserve a
+ * constructor for and, where the Error family is held, pin.
+ */
+export const raisedErrors = (uses: readonly Use[]): readonly RaisedErrorName[] =>
+  (Object.keys(RAISING_FEATURES) as RaisedErrorName[]).filter((name) =>
+    uses.some((use) => RAISING_FEATURES[name].has(use.feature)),
+  );
 /** (#7489) The keys of %Function.prototype%'s restricted accessors, and the uses whose key can name one. */
 const RESTRICTED_FUNCTION_KEYS: readonly (string | undefined)[] = ["caller", "arguments", undefined];
 const CHAIN_FEATURES: ReadonlySet<string> = new Set([
@@ -232,6 +241,8 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
+/** (#7699) The contracts that create a RegExp: a literal's, and a constructed one. */
+const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp", "js.object.construct-regexp"]);
 /** The contracts that create an array: ArrayCreate, (#7710) an own-key list and (#7715) a RegExp match result. */
 const ARRAY_CREATING: ReadonlySet<string> = new Set([
   "js.object.create-array",
@@ -308,7 +319,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     implied: bindsCaughtValue,
     // (#7350 B3e) A RangeError the legalization raises is the family's where it is held, and pins its constructor
     // (its prototype is `heldWith` it); it never makes the family held.
-    pinned: (uses) => (raisesRangeError(uses) ? ["%RangeError%"] : []),
+    pinned: (uses) => raisedErrors(uses).map((name) => `%${name}%`),
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
   // (#7561) each prototype and method as pinned.
@@ -340,12 +351,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   {
     members: familyIntrinsics(["RegExp"]),
-    contracts: new Set(["js.object.create-regexp", "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
+    contracts: new Set([...REGEXP_CREATING, "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
     pinned: pinnedMembers([
       {
         name: "RegExp",
-        creates: (use) => use.feature === "js.object.create-regexp",
+        creates: (use) => REGEXP_CREATING.has(use.feature),
         always: ["exec"],
       },
     ]),

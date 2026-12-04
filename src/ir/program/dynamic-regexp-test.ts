@@ -13,6 +13,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import { IS_OBJECT } from "./dynamic-value-kinds.js";
+import { booleanConst } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import { REGEXP_EXEC_ID } from "./builtin-prototype-keys.js";
 import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
@@ -120,18 +121,28 @@ function testExecResult(
   ];
 }
 
+/** (#7699) Whether `value` has [[RegExpMatcher]], into `result`: an object the realm made a RegExp. */
+export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] {
+  const isObject = b.fresh();
+  return [
+    ...b.anyKind(instr, ["object"], value, isObject),
+    b.branch(
+      isObject,
+      (r) => [realmCall("js.object.is-regexp", [value], r)],
+      (r) => [booleanConst(false, r)],
+      result,
+      BOOLEAN,
+    ),
+  ];
+}
+
 /** RequireInternalSlot(R, [[RegExpMatcher]]): `branded` where the receiver is a realm RegExp, else the TypeError. */
 function requireRegExp(b: ObjectStaticBuilders, call: BuiltinCall, branded: Arm, result: IrValueId): IrInstr[] {
-  const { instr, receiver } = call;
   const incompatible: Arm = (r) => regexpTypeError(b, call, "RegExp exec requires a RegExp receiver", r);
-  const [isObject, isRegExp] = [b.fresh(), b.fresh()];
-  const object: Arm = (r) => [
-    realmCall("js.object.is-regexp", [receiver], isRegExp),
-    b.branch(isRegExp, branded, incompatible, r, CARRIER),
-  ];
+  const isRegExp = b.fresh();
   return [
-    ...b.anyKind(instr, ["object"], receiver, isObject),
-    b.branch(isObject, object, incompatible, result, CARRIER),
+    ...isRealmRegExp(b, call.instr, call.receiver, isRegExp),
+    b.branch(isRegExp, branded, incompatible, result, CARRIER),
   ];
 }
 
