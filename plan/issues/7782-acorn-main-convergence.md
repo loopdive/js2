@@ -81,3 +81,22 @@ all 23 AST comparisons. Forward/reverse warm medians fell from 353.91/386.54
 to 279.40/307.00 ms. It won 34 of 36 paired blocks, with a median reduction of
 21.11% (block-bootstrap 95% interval 20.18–21.75%). Separate instrumentation
 counted 10,973,552 hash calls per self-parse before and 519,799 after.
+
+## Verification from the combined Git source
+
+On 2026-12-04 the public compiler API on source tree
+`8dc7237df2328ff7d5139e39c87edfcd0466ba3a` compiled the pinned Acorn and
+driver in 562.99 s under concurrent validation. It emitted zero imports and
+zero abort bodies. The 7,081,662-byte raw module passed all 23 AST comparisons
+(SHA-256 `58733ca034e5596456b8604d2ec20ddb4c70518bb1643b3e672f3b48beaf5e8d`).
+Binaryen O4 took a separate 158.25 s with the standard try_table-compatible
+pass list. The 6,533,665-byte optimized module passed the same 23 comparisons
+(SHA-256 `00615290c8fbfc726ca26888e372b9e495da0f4e10b5abba61e7a249c7e157f2`).
+Self-parse matched 32,487 AST nodes and 169,803 fields in both builds.
+
+Upstream main `c5d74455c55a`, including PR #7814, stopped before emission on
+the same input and driver. Its first diagnostic was `module binding TokenType
+has no exact typed storage: not-direct`. The Acorn input SHA-256 was
+`efb0124a960b34d53f9928c4926bfcfd300bb6a3d7ab64ee949b3a8bed1c7e5f`;
+the generated driver SHA-256 was
+`2d627d62409ca2a8d5dd6ea3d10b4826c42503e601870458d0ac4a5bf86d0d11`.
