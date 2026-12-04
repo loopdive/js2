@@ -323,6 +323,50 @@ describe("#7354 D1 — the legalization pass", () => {
     ]);
   });
 
+  it.each([true, false])("preserves operand order in a guarded f64 ordering (known left: %s)", (knownLeft) => {
+    const box: IrInstr = { kind: "box", value: 1, toType: dynamic, result: 2, resultType: dynamic };
+    const lt: IrInstr = {
+      kind: "call",
+      target: irRuntimeFuncRef("__ir_dyn_lt"),
+      args: knownLeft ? [2, 0] : [0, 2],
+      result: 3,
+      resultType: i32,
+    };
+    const out = legalize({ ...fn([box, lt], [dynamic, f64]), valueCount: 4 }).blocks[0]!.instrs;
+    expect(out[1]).toMatchObject({ kind: "intrinsic", id: "js.value.is_number", args: [0] });
+    const guard = out[2];
+    if (guard?.kind !== "if") throw new Error("expected Number guard");
+    expect(guard.then).toMatchObject([
+      { kind: "intrinsic", id: "js.number.unbox", args: [0] },
+      {
+        kind: "binary",
+        op: "f64.lt",
+        lhs: knownLeft ? 1 : guard.then[0]!.result,
+        rhs: knownLeft ? guard.then[0]!.result : 1,
+      },
+    ]);
+    expect(guard.else.length).toBeGreaterThan(0);
+  });
+
+  it("compares the two original f64 values when both operands are number boxes", () => {
+    const box = (value: number, result: number): IrInstr => ({
+      kind: "box",
+      value,
+      toType: dynamic,
+      result,
+      resultType: dynamic,
+    });
+    const lt: IrInstr = {
+      kind: "call",
+      target: irRuntimeFuncRef("__ir_dyn_lt"),
+      args: [3, 2],
+      result: 4,
+      resultType: i32,
+    };
+    const out = legalize({ ...fn([box(0, 2), box(1, 3), lt], [f64, f64]), valueCount: 5 });
+    expect(out.blocks[0]!.instrs.slice(2)).toMatchObject([{ kind: "binary", op: "f64.lt", lhs: 1, rhs: 0, result: 4 }]);
+  });
+
   // (#7354 Str) A string is admitted now (its box is the externref that wraps it); an object still is not.
   it("refuses to box a value outside the admitted set (an object)", () => {
     const box = { kind: "box", value: 1, toType: dynamic, result: 2, resultType: dynamic };
