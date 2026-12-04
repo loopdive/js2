@@ -122,6 +122,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.valueOf%",
       "%Date.prototype.setTime%",
       "%Math.pow%",
+      "%console.log%",
+      "%console.warn%",
+      "%console.error%",
+      "%console.info%",
+      "%console.debug%",
       // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
       "%BigInt%",
       "%BigInt.prototype.toString%",

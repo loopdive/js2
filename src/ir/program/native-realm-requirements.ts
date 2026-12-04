@@ -8,8 +8,6 @@ import {
   REGEXP_GETTER_IDS,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
-  MATH_ID,
-  MATH_POW_ID,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -29,6 +27,7 @@ import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   OBJECT_PROTOTYPE_ID,
+  REALM_OBJECT_ROWS,
   objectPrototypeMethodId,
   objectStaticId,
 } from "./builtin-prototype-keys.js";
@@ -377,11 +376,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       },
     ]),
   },
-  {
-    members: [MATH_ID, MATH_POW_ID],
-    contracts: new Set(),
-    base: [MATH_ID, MATH_POW_ID],
-  },
+  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone.
+  ...REALM_OBJECT_ROWS.map(({ name }): HeldFamily => {
+    const members = familyIntrinsics([name]);
+    return { members, contracts: new Set(), base: members };
+  }),
   // (#7732) The BigInt family: `BigInt`, its prototype and the prototype's native methods, which every BigInt's
   // member access reads through; `BigInt(s)`'s SyntaxError is the Error family's where that is held.
   {
