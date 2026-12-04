@@ -819,3 +819,20 @@ The A4/A5 gate moves from lowering to admission, so a site refuses at select and
   both harnesses (was 12 / 105 / 1). `built-ins/Function/15.3.5.4_2-12gs.js` passes now: its value-using site makes
   no source. The 72 files at the A5 label now stop where they stopped before A5 existed; the other 45 are unchanged.
 
+
+## Isolated sloppy eval activation, 2026-12-04
+
+A standalone WasmGC Script can call an anonymous parameterless function whose sole statement is a discarded direct literal eval. An admitted text uses private declarations, simple assignments, literal branches and constant-returning functions. Outer references require a unique uninitialized script `var` declaration with an ordinary binding. The called source creates a fresh activation. No instruction in the admitted text can delete a local, inspect either activation or run user code. The receipt rechecks the call site and the exact cooked text against the two-source program before the evaluator acquires the site. Other callers, indirect or replaced evaluators, observed receivers, callbacks, reflection and competing outer homes retain the existing fallback.
+
+The Test262 gitlink was `b363f29d3c43c626dc852744ad64a0b48a003693`. On project main `c6f3da4c2c7c` the real standalone Prepared runner passed **0 of 145** original files in `test/annexB/language/eval-code/direct/`. The candidate passed **42 of 145**. The other verdicts were 66 runtime failures and 37 compile errors on both sides. Every win has a verified IR execution report and belongs to the frozen 9,029-file ES5 manifest. The same 42 changed verdicts were verified on the integration base `be5e76024b54`.
+
+The 42 file names are the Cartesian product `<form>-eval-func-<case>.js` in the directory above.
+
+| Part | Values |
+| --- | --- |
+| Form | `func-block-decl`, `func-if-decl-else-decl-a`, `func-if-decl-else-decl-b`, `func-if-decl-else-stmt`, `func-if-decl-no-else`, `func-if-stmt-else-decl` |
+| Case | `existing-block-fn-no-init`, `existing-block-fn-update`, `existing-fn-no-init`, `existing-fn-update`, `existing-var-no-init`, `existing-var-update`, `update` |
+
+For `func-block-decl-eval-func-existing-block-fn-no-init.js` the original SHA-256 was `a60b3a45082539e3e89297353f9c7e525821adf095a2ca06d635771878e7cfb6` and the Wasm execution report's harness-plus-source SHA-256 was `a8cda34fe4ba8a91d666d00805f9ed79b5f62b6f4a5cd196832e13f057d21353`.
+
+Scanning 53,589 original tests found 48 admitted texts, all within this roster. Four standardized files outside it exercise creation or deletion of local function and var bindings. Those four retained their baseline refusals. One additional staging file matched the caller shape and produced no official execution verdict on either side. The prior 49 integration gains were replayed with 49 verified passes. Of nine JavaScript-environment and direct-backend A/B builds, seven emitted byte-identical binaries and two returned the same refusal.
