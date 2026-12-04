@@ -3,6 +3,7 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
+import { identifierValueSymbol } from "../shared/binding-writes.js";
 import {
   supportsIrBackendTargetCapability,
   type IrBackendTargetCapability,
@@ -113,13 +114,16 @@ function lowerUnitOnce(
   const { input, identity, dynamicContracts } = lowering;
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
-    let symbol = input.checker.getSymbolAtLocation(node);
+    const shorthand =
+      ts.isExternalModule(source) && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+    let symbol = shorthand ? identifierValueSymbol(input.checker, node) : input.checker.getSymbolAtLocation(node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
     const declarations = imported ? [symbol?.valueDeclaration] : bindingDeclarationCandidates(node, input.checker);
     const global =
       lowering.blockFunctionHomes?.resolve(node, symbol) ??
+      (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean);
     if (!global) return undefined;
     if (writeValue && (imported || !global.identity.mutable))
