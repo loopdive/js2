@@ -2222,6 +2222,30 @@
       "nextBoundary": "The dense-array fill and reduction shapes from-ast lowers without a growing array; pure AST questions that move with from-ast's frontend half."
     },
     {
+      "path": "src/ir/delete-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7609-prepared-global-object-this",
+      "nextBoundary": "Move TypeScript delete operand analysis with the frontend part of from-ast and keep the resulting binding or property operation in IR."
+    },
+    {
+      "path": "src/ir/program-source-globals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7609-prepared-global-object-this",
+      "nextBoundary": "Move source declaration discovery with the frontend part of program-source and keep the planned storage type in IR."
+    },
+    {
+      "path": "src/ir/script-var-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7609-prepared-global-object-this",
+      "nextBoundary": "Move the TypeScript symbol and access analysis for observable Script variables with the frontend part of program-source."
+    },
+    {
       "path": "src/ir/identifier-read.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
