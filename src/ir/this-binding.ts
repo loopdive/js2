@@ -59,7 +59,7 @@ export function planTopLevelThis(
         // A markerless graph member could be a side-effect-only module or a separate script.
         return parent !== entry && ambiguous?.has(parent) ? "undetermined" : "script";
       }
-      if (ts.isFunctionLike(parent) || ts.isClassLike(parent)) return undefined;
+      if ((ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) || ts.isClassLike(parent)) return undefined;
     }
     return undefined;
   };
