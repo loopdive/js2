@@ -24,16 +24,12 @@ import { buildStringIndexKeyDefinition } from "../../../runtime/wasmgc/values/st
 export interface NativeRealmArrays {
   readonly create: FunctionReservation;
   readonly define: FunctionReservation;
-  readonly indexKey?: FunctionReservation;
+  readonly indexKey: FunctionReservation;
 }
 
 const EXTERNREF = { kind: "externref" } as const;
 
-export function reserveNativeRealmArrays(
-  tx: PhysicalModuleReservations,
-  key: string,
-  needsIndexKey = false,
-): NativeRealmArrays {
+export function reserveNativeRealmArrays(tx: PhysicalModuleReservations, key: string): NativeRealmArrays {
   return Object.freeze({
     create: tx.reserveFunction(key + ":arrays:create", key + ":array-create", {
       params: [{ kind: "f64" }],
@@ -43,21 +39,17 @@ export function reserveNativeRealmArrays(
       params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, { kind: "f64" }, { kind: "i32" }],
       results: [{ kind: "i32" }],
     }),
-    ...(needsIndexKey
-      ? {
-          indexKey: tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
-            params: [{ kind: "i32" }],
-            results: [EXTERNREF],
-          }),
-        }
-      : {}),
+    indexKey: tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
+      params: [{ kind: "i32" }],
+      results: [EXTERNREF],
+    }),
   });
 }
 
 export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly FunctionReservation[] => [
   arrays.create,
   arrays.define,
-  ...(arrays.indexKey ? [arrays.indexKey] : []),
+  arrays.indexKey,
 ];
 
 /** The realm's RangeError selector (`js.object.create-error`). */
@@ -88,6 +80,7 @@ export function fillNativeRealmArrays(
     createWithPrototype: d.createWithPrototype,
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,
+    indexKey: arrays.indexKey.handle,
     arrayIndex: kernel.functions.arrayIndex.handle,
     defineDataBody: d.defineDataBody,
     defineAccessorBody: dependencies.defineAccessorBody.handle,
@@ -111,11 +104,9 @@ export function fillNativeRealmArrays(
   };
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
-  if (arrays.indexKey) {
-    const { nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests)
-      .strings.layout;
-    tx.fillFunction(arrays.indexKey, buildStringIndexKeyDefinition(nativeStrTypeIdx, nativeStrDataTypeIdx));
-  }
+  const { nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests)
+    .strings.layout;
+  tx.fillFunction(arrays.indexKey, buildStringIndexKeyDefinition(nativeStrTypeIdx, nativeStrDataTypeIdx));
 }
 
 /**
