@@ -106,6 +106,7 @@ export function programObjects(
   let namesPow = false;
   let readsString = false;
   let namesFromCharCode = false;
+  let callsStringMethods = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
@@ -142,10 +143,7 @@ export function programObjects(
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text)) {
-      wrappers.add("String");
-      realmFamilies.add("wrapper");
-    }
+    callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
     const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -215,17 +213,23 @@ export function programObjects(
     Object.values(WRAPPER_OF_PRIMITIVE).forEach((kind) => wrappers.add(kind));
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
+  // (#7715) The realm's `exec` answers an Array, so a program that can call it holds the Array family.
+  if (namesExec && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
   // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
   // two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array family's
-  // last source (`escapes`, an own-key list static) so a borrowed call there still boxes.
+  // last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
   if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
   }
-  // (#7715) The realm's `exec` answers an Array, so a program that can call it holds the Array family.
-  if (namesExec && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  // (#7661) A String method the realm runs needs String.prototype held, but makes no String object.
+  const mayHoldStringObjects = wrappers.has("String");
+  if (callsStringMethods) {
+    wrappers.add("String");
+    realmFamilies.add("wrapper");
+  }
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,
@@ -236,6 +240,7 @@ export function programObjects(
     realmFamilies,
     wrappers,
     bigintPrototype,
+    mayHoldStringObjects,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,
     createsFromPrototype,

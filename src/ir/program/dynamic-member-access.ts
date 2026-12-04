@@ -17,7 +17,6 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
-  FAMILY_PROTOTYPE_OF_PRIMITIVE,
   functionPrototypeHolds,
   primitivePrototypeMethod,
   primitivePrototypeName,
@@ -25,15 +24,9 @@ import {
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
-  OBJECT_FAMILY_ROOT_KEYS,
-  OBJECT_PROTOTYPE_ID,
-  objectPrototypeMethodId,
   provesConstructorOwnMiss,
-  realmStringKeys,
-  WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
-import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind } from "./dynamic-value-kinds.js";
+import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
   TO_OBJECT,
@@ -46,8 +39,10 @@ import {
   type RealmErrorBuilders,
 } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { carried, F64 } from "./dynamic-value-types.js";
-import type { ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
+import { carried } from "./dynamic-value-types.js";
+import type { Arm, ChainBuilders, KnownKinds } from "./dynamic-value-chains.js";
+import { isStringOwnKey, STRING_OWN_KEYS, stringConstantRead, stringNumberRead } from "./string-own-properties.js";
+import { heldPrototype, objectRead, primitiveBase, primitiveRead, type Abort } from "./dynamic-member-reads.js";
 
 /** One of the program's conversions of a dynamic value (`conversionBuilders`). */
 type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
@@ -70,10 +65,11 @@ export interface MemberAccessBuilders
   readonly realmIntrinsic: (id: string, result: IrValueId) => IrInstr[];
   /** (#7354 G1) A value may be an error: the program holds the Error family (`holdsFamily`). */
   readonly errors: boolean;
-  /** (#7561) The wrapper kinds whose prototype the program can obtain (`ProgramObjects.wrappers`). */
-  readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
-  /** (#7732) The program can obtain %BigInt.prototype% (`ProgramObjects.bigintPrototype`). */
-  readonly bigintPrototype: boolean;
+  /**
+   * What the program's source allows its objects: (#7561) the wrapper prototypes it can obtain, and (#7693) whether it
+   * may hold a String object.
+   */
+  readonly objects: ProgramObjects;
   /** (#7579) The program's ToString and ToNumber, and the kinds a computed key's arm narrows. */
   readonly stringOf: Conversion;
   readonly toNumber: Conversion;
@@ -85,13 +81,7 @@ export interface MemberAccessBuilders
   readonly functionPrototype: boolean;
   /** Held prototype objects whose built-in iterator descriptor the realm omits. */
   readonly iteratorPrototypes?: readonly string[];
-  readonly branch: (
-    cond: IrValueId,
-    then: (result: IrValueId) => IrInstr[],
-    else_: (result: IrValueId) => IrInstr[],
-    result: IrValueId,
-    resultType?: IrType,
-  ) => IrInstr;
+  readonly branch: (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType?: IrType) => IrInstr;
   readonly kindChain: (
     instr: IrInstr,
     value: IrValueId,
@@ -125,8 +115,6 @@ const memberSite = (instr: MemberGet | MemberSet): MemberSite => ({
 
 /** A thrown TypeError with `message` (`typeError`), the arm's unread answer into `result`. */
 type ThrowTypeError = (message: string, result: IrValueId) => IrInstr[];
-/** The run-time abort with its (#7486) reason, the access's unread answer into `result`. */
-type Abort = (reason: string, result: IrValueId) => IrInstr[];
 
 /** What sets a read, a write and a delete apart past the receiver chain they share. */
 interface Access {
@@ -201,23 +189,6 @@ function constantKey(
   return { name, prelude: [b.text(name, text), carried(text, key)], key };
 }
 
-/**
- * (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it, or (#7732) the
- * family prototype of a BigInt, where the program reads `BigInt.prototype`.
- */
-function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
-  const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
-  if (wrapper !== undefined) return b.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
-  return kind === "bigint" && b.bigintPrototype ? FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint : undefined;
-}
-
-/**
- * The realm object a primitive of `kind` reads and writes through: its wrapper prototype ({@link heldPrototype}), else
- * (#7574) the root where the program can obtain it (a key outside the wrapper prototype is the root's).
- */
-const primitiveBase = (b: MemberAccessBuilders, kind: CarrierKind): string | undefined =>
-  heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
-
 /** Ordinary lookup is valid when the receiver has no virtual String-wrapper indices. */
 function guardStringObjectIndices(
   b: MemberAccessBuilders,
@@ -226,9 +197,9 @@ function guardStringObjectIndices(
   name: string | undefined,
   result: IrValueId,
   abort: Abort,
-  ordinary: (result: IrValueId) => IrInstr[],
+  ordinary: Arm,
 ): IrInstr[] {
-  if (!b.wrappers.has("String") || (name !== undefined && !isArrayIndexKey(name))) return ordinary(result);
+  if (!b.objects.mayHoldStringObjects || (name !== undefined && !isArrayIndexKey(name))) return ordinary(result);
   const indexed = b.fresh();
   return [
     ...stringObjectHasIndices(b, instr, recv, indexed),
@@ -285,10 +256,6 @@ function memberAccess(b: MemberAccessBuilders, site: MemberSite, access: Access,
   return b.kindChain(site.instr, site.recv, result, arm, kinds, access.resultType);
 }
 
-/** A string's own `length` and indexed characters, which come with arrays (#7352). */
-const stringOwnKey = (kind: CarrierKind, name: string): string | undefined =>
-  kind === "string" && (name === "length" || isArrayIndexKey(name)) ? "its own length and index properties" : undefined;
-
 /**
  * (#7354 G1) The keys V8 gives an error or an Error constructor that the specification does not: `stack` (an own
  * accessor of every error), `captureStackTrace`, `stackTraceLimit`, `prepareStackTrace`. Where a value may be an
@@ -321,7 +288,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     ctor?.family === "object" ||
     ctor?.family === "function" ||
     ctor?.family === "bigint" ||
-    (ctor?.family === "wrapper" && b.wrappers.has(ctor.name));
+    (ctor?.family === "wrapper" && b.objects.wrappers.has(ctor.name));
   if (name === "prototype" && heldFamilyPrototype) return b.realmIntrinsic(`%${ctor.name}.prototype%`, result);
   // (#7354 P1) A method the realm's Object.prototype holds: an object's or a function's read finds it through the
   // realm's [[Get]]; a primitive's wrapper prototype lacks it, and no program can change one (M1), so its read answers
@@ -331,32 +298,6 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     gap(`member read '${name}' in a program that creates no function value`);
   if (b.errors && V8_ERROR_KEYS.has(name))
     gap(`member read '${name}' (V8's own error property) where a value may be an error`);
-  // (#7354 C2) [[Get]] on the chain from `base`: a key Object.prototype holds is found by `js.object.has` only on the
-  // object's own or source-built chain, which [[Get]] answers exactly; a miss means the answer is Object.prototype's,
-  // which the realm lacks ((#7354 P1) but for the methods it holds, which [[Get]] finds there, and (#7574) the keys the
-  // root holds where the program can obtain it, which the pin rule holds for every constant key that names one).
-  // (#7732) `prototype`: the held prototype a primitive reads through, which may own the key the realm lacks itself.
-  const objectRead = (base: IrValueId, kind: CarrierKind, r: IrValueId, abort: Abort, prototype?: string) => {
-    const get = (s: IrValueId) => [realmCall("js.object.get", [base, instr.key, instr.recv], s)];
-    if (!BUILTIN_REACHABLE_KEYS.object.has(name) || (b.root && OBJECT_FAMILY_ROOT_KEYS.has(name))) return get(r);
-    const found = b.fresh();
-    const owner =
-      prototype !== undefined && realmStringKeys(prototype).has(name) ? prototype.slice(1, -1) : "Object.prototype";
-    const absent = (s: IrValueId) =>
-      abort(`member read '${name}' of ${article(kind)} without it: ${owner}'s own, which the realm lacks`, s);
-    return [realmCall("js.object.has", [base, instr.key], found), b.branch(found, get, absent, r, b.carrier)];
-  };
-  /**
-   * A primitive's read of a key its unobtainable prototype lacks: Object.prototype's method, or else absent; (#7732) a
-   * method of BigInt.prototype the realm holds is that method, which no program can change without the prototype.
-   */
-  const inherited = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    const own = primitivePrototypeMethod(kind, name);
-    if (own !== undefined) return b.realmIntrinsic(own, r);
-    return method !== undefined
-      ? b.realmIntrinsic(objectPrototypeMethodId(method), r)
-      : [b.intrinsic(instr, "js.value.undefined", [], r)];
-  };
   const access: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
@@ -369,22 +310,19 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
           ? "Function.prototype's properties"
           : undefined;
-      if (MEMBER_ACCESS_ARM[kind] !== "primitive" || (kind === "string" && name === "length")) return undefined;
+      if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
       const reachable = BUILTIN_REACHABLE_KEYS[kind as keyof typeof BUILTIN_REACHABLE_KEYS];
-      return (
-        stringOwnKey(kind, name) ??
-        (reachable.has(name) &&
+      return reachable.has(name) &&
         heldPrototype(b, kind) === undefined &&
         primitivePrototypeMethod(kind, name) === undefined
-          ? `${primitivePrototypeName(kind)}'s properties`
-          : undefined)
-      );
+        ? `${primitivePrototypeName(kind)}'s properties`
+        : undefined;
     },
     nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
     object: (r, abort) =>
       guardStringObjectIndices(b, memberSite(instr), access, name, r, abort, (s) =>
-        objectRead(instr.recv, "object", s, abort),
+        objectRead(b, { recv: instr.recv, key: instr.key, kind: "object", name }, s, abort),
       ),
     function: (r, _throwTypeError, abort) =>
       accessFunctionArguments(
@@ -395,25 +333,10 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         (s) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s)],
         abort,
       ),
-    // (#7561) [[Get]] on the held prototype, with the primitive as receiver.
+    // (#7693) A string's own keys come first.
     primitive: (kind, r) => {
-      if (kind === "string" && name === "length") {
-        const text = b.fresh();
-        const length = b.fresh();
-        return [
-          b.intrinsic(instr, "js.value.as_string", [instr.recv], text),
-          { kind: "string.len", value: text, result: length, resultType: F64 },
-          b.intrinsic(instr, "js.number.box", [length], r),
-        ];
-      }
-      const prototype = primitiveBase(b, kind);
-      if (prototype === undefined || (heldPrototype(b, kind) === undefined && primitivePrototypeMethod(kind, name)))
-        return inherited(kind, r);
-      const base = b.fresh();
-      return [
-        ...b.realmIntrinsic(prototype, base),
-        ...objectRead(base, kind, r, (reason, s) => b.abort(instr, reason, s), prototype),
-      ];
+      const read = (s: IrValueId) => primitiveRead(b, instr, { recv: instr.recv, key: instr.key, kind, name }, s);
+      return kind === "string" ? stringConstantRead(b, instr, instr.recv, name, read, r) : read(r);
     },
   };
   return memberAccess(b, memberSite(instr), access, result);
@@ -488,8 +411,15 @@ function constantWrite(b: MemberAccessBuilders, instr: MemberSet, name: string):
     function: (r, throwTypeError, abort) =>
       accessFunctionArguments(b, instr.recv, name, r, (s) => put("function", s, throwTypeError), abort),
     primitive: (kind, r, throwTypeError) => {
-      const absent = (s: IrValueId) =>
-        instr.sloppy === true ? [unread(s)] : throwTypeError(`Cannot create property '${name}' on ${kind}`, s);
+      const refused =
+        (message: string): Arm =>
+        (s) =>
+          instr.sloppy === true ? [unread(s)] : throwTypeError(message, s);
+      const absent = refused(`Cannot create property '${name}' on ${kind}`);
+      // (#7693) Every string owns a read-only `length`, which shadows String.prototype's. An index key it may not own
+      // (past its length) goes on to the chain.
+      if (kind === "string" && name === "length")
+        return refused(`Cannot assign to read only property 'length' of string`)(r);
       const prototype = primitiveBase(b, kind);
       if (prototype === undefined) return absent(r);
       // (#7561) A key on the held prototype's chain may be a setter or read only (#7350 B3b-2): the run-time abort.
@@ -528,7 +458,9 @@ export function dynamicMemberDelete(b: MemberAccessBuilders, instr: Call, strict
     missing: (kind) =>
       kind === "function" && name === "arguments"
         ? "a sloppy function's own arguments object"
-        : stringOwnKey(kind, name),
+        : isStringOwnKey(kind, name)
+          ? STRING_OWN_KEYS
+          : undefined,
     nullish: (_kind, r, throwTypeError) => throwTypeError(TO_OBJECT, r),
     unread: (r) => booleanConst(false, r),
     object: (r, abort, throwTypeError) =>
@@ -565,8 +497,8 @@ function ordinaryMemberDelete(
  * (#7579) A read, write or delete whose key is computed, over the key's kinds: a string is the key; any other value is the
  * program's ToString of it (ToPropertyKey: `"1"`, `"true"`, `"null"`, an object's ToPrimitive, which runs at the
  * access, so after a write's value and once per access of a compound, as V8 does; an array's aborts). A primitive
- * receiver is the run-time abort, and so is an object where the program can make a String object, whose index keys
- * the realm lacks.
+ * receiver is the run-time abort but for (#7693) a string read by a Number, and so is an object where the program can
+ * make a String object, whose index keys the realm lacks.
  *
  * The realm holds a built-in object member by member (#7561's pin rule over constant keys), so a string key no use
  * spells may name a member it did not materialise (a method, an accessor, an own member of a built-in prototype the
@@ -714,10 +646,19 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         keyed("object", s, throwTypeError, abort),
       ),
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
-    primitive: (kind, r, _throw) =>
-      deleting
-        ? [...b.abort(instr, `${operation} of ${article(kind)}`, b.fresh()), unread(r)]
-        : b.abort(instr, `${operation} of ${article(kind)}`, r),
+    primitive: (kind, r) => {
+      const abort = (s: IrValueId) => b.abort(instr, `${operation} of ${article(kind)}`, s);
+      if (deleting) return [...abort(b.fresh()), unread(r)];
+      if (kind !== "string" || write !== undefined) return abort(r);
+      const byNumber = (s: IrValueId): IrInstr[] => {
+        const [narrowed, key] = keyAs("number");
+        const read = (name: IrValueId, t: IrValueId) =>
+          primitiveRead(b, instr, { recv, key: name, kind, name: undefined }, t);
+        return [narrowed, ...stringNumberRead(b, instr, recv, key, read, s)];
+      };
+      const byKey = (keyKind: CarrierKind, s: IrValueId) => (keyKind === "number" ? byNumber(s) : abort(s));
+      return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
+    },
   };
 }
 
@@ -788,7 +729,7 @@ function canonicalNumeric(
   b: MemberAccessBuilders,
   instr: IrInstr,
   key: IrValueId,
-  then: (result: IrValueId) => IrInstr[],
+  then: Arm,
   result: IrValueId,
   resultType: IrType,
 ): IrInstr[] {

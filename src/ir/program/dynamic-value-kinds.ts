@@ -197,6 +197,12 @@ export interface ProgramObjects {
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   /** (#7732) The program reads `BigInt.prototype`, the one way to obtain (and change) a BigInt's prototype. */
   readonly bigintPrototype: boolean;
+  /**
+   * (#7693) Whether a value of the program may be a String object, whose index keys are virtual (#7350 B3c): it obtains
+   * String's wrappers. Holding String.prototype (`wrappers.has("String")`) does not tell: (#7661) the String methods the
+   * realm runs hold it and make none.
+   */
+  readonly mayHoldStringObjects: boolean;
   readonly staticValues: ReadonlySet<string>;
   /**
    * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
@@ -242,6 +248,14 @@ export const holdsRegExpReplace = (
 ): boolean => objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("groups");
 
 /**
+ * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
+ * ToObject does not box): a String object only where the program may hold String objects, since holding
+ * String.prototype alone does not make one; any other wrapper where its prototype is held.
+ */
+export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
+  wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
+
+/**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
  * (`dynamic-builtin-call.ts`), so the caller exists: the source spells a Function.prototype method held by name (every
  * `f.call(…)` reaches the realm's `call` through the dispatcher, (#7560) as `apply` and `bind` are reached), reads a
@@ -276,6 +290,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
   bigintPrototype: false,
+  mayHoldStringObjects: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
