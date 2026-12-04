@@ -43,6 +43,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
   );
   const ownedBodies = new Map<number, Instr[]>();
   let privateMask = 7;
+  let hasPrototypeMethod = false;
   const immutableSignatures = new Set(mod.tags.map((t) => t.typeIdx));
   for (const g of mod.globals)
     walkInstructionDag(g.init, (i) => {
@@ -69,6 +70,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
       local[f] = 7;
     }
     const inspect = (i: Instr, mask: number) => {
+      if (i.op === "struct.new" && i.prototypeMethod) hasPrototypeMethod = true;
       if (i.op === "ref.func") addr(i.funcIdx);
       if ("blockType" in i && i.blockType.kind === "type") immutableSignatures.add(i.blockType.typeIdx);
       const callee = target(i);
@@ -155,6 +157,7 @@ export function planInvocationContext(mod: PhysicalModuleStorage, slots: Invocat
   }
   return {
     entries,
+    hasPrototypeMethod,
     semanticMasks: need.slice(0, n).map((m) => m & privateMask),
     adaptCalls,
     privateMask,

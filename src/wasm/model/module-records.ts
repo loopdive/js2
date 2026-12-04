@@ -90,6 +90,12 @@ export interface InvocationContextSlots {
   globals: readonly [number, number, number];
   adapters: readonly FuncHandle[];
   argumentHelpers?: readonly FuncHandle[];
+  /** Source targets whose actual native method arm passes and returns JavaScript values without conversion. */
+  sourceMethods?: {
+    readonly undefinedGlobal: number;
+    readonly dispatchers: readonly { handle: FuncHandle; arity: number }[];
+    readonly targets: readonly { handle: FuncHandle; allocation: TypeHandle; self: TypeHandle; arity: number }[];
+  };
 }
 
 export interface WasmFunction {
