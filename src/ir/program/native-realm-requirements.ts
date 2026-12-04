@@ -170,7 +170,7 @@ const heldPrototypeMethods = (uses: readonly Use[]): readonly string[] =>
  */
 const RAISING_FEATURES: Readonly<Record<RaisedErrorName, ReadonlySet<string>>> = {
   RangeError: new Set(["js.object.create-range-error", ...REGEXP_MATCH_CONTRACTS]),
-  SyntaxError: new Set(["js.object.construct-regexp"]),
+  SyntaxError: new Set(["js.object.construct-regexp", "js.object.json-parse"]),
 };
 /**
  * The errors the program raises beyond TypeError, in `NATIVE_ERROR_TAGS` order: only these does the realm reserve a
@@ -245,6 +245,7 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
 const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp", "js.object.construct-regexp"]);
 /** The contracts that create an array: ArrayCreate, (#7710) an own-key list and (#7715) a RegExp match result. */
 const ARRAY_CREATING: ReadonlySet<string> = new Set([
+  "js.object.json-parse",
   "js.object.create-array",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
@@ -314,7 +315,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // and a bound caught value is one (the one way a realm error becomes a program value).
   {
     members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID],
-    contracts: new Set(["js.object.create-error", "js.object.error-to-string"]),
+    contracts: new Set(["js.object.create-error", "js.object.error-to-string", "js.object.json-parse"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
     implied: bindsCaughtValue,
     // (#7350 B3e) A RangeError the legalization raises is the family's where it is held, and pins its constructor
@@ -344,7 +345,10 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     members: familyIntrinsics(["Array"]),
     contracts: ARRAY_CREATING,
     base: ["%Array%", IS_ARRAY_ID],
-    pinned: pinnedMembers([ARRAY_PROTOTYPE]),
+    pinned: (uses, named) => [
+      ...pinnedMembers([ARRAY_PROTOTYPE])(uses, named),
+      ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%Array.prototype%"] : []),
+    ],
     throws: ["%RangeError%"],
   },
   {
@@ -403,7 +407,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map(objectPrototypeMethodId),
       ...HELD_OBJECT_STATICS.map(objectStaticId),
     ],
-    contracts: new Set(),
+    contracts: new Set(["js.object.json-parse"]),
     base: ["%Object%", OBJECT_PROTOTYPE_ID],
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },

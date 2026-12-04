@@ -10,6 +10,15 @@ import type {
   NativeBuiltinFunctionRequirements,
   NativeBuiltinProperty,
 } from "../resources/native-builtin-function-requests.js";
+import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import type { NativeRealmPropertyKey } from "../../../runtime/contracts/native-realm-catalog.js";
+function realmStorageKey(key: NativeRealmPropertyKey) {
+  return key.kind === "string"
+    ? key.value
+    : key.value === "Symbol.toStringTag"
+      ? WELL_KNOWN_SYMBOL_IDS.toStringTag
+      : undefined;
+}
 
 const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
 
@@ -30,10 +39,11 @@ export function familyProperties(
   accessors: boolean,
 ): NativeBuiltinProperty[] {
   return row.properties.flatMap((property): NativeBuiltinProperty[] => {
-    if (property.key.kind !== "string" || (row.callable && SEEDED_BY_THE_KERNEL.has(property.key.value))) return [];
+    const key = realmStorageKey(property.key);
+    if (key === undefined || (typeof key === "string" && row.callable && SEEDED_BY_THE_KERNEL.has(key))) return [];
     const seeded = (value: NativeBuiltinProperty["value"], writable: boolean): NativeBuiltinProperty[] => [
       {
-        key: property.key.value,
+        key,
         value,
         writable,
         configurable: property.configurable,

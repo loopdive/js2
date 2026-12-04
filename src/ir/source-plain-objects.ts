@@ -20,7 +20,7 @@
  */
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
-import { isNonReferenceName } from "../shared/binding-writes.js";
+import { isNonReferenceName, outermostParenthesized } from "../shared/binding-writes.js";
 import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
 import {
@@ -140,6 +140,27 @@ export function programObjects(
   const visit = (node: ts.Node): void => {
     callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
+    if (ts.isIdentifier(node) && read?.object?.family === "json") {
+      const receiver = outermostParenthesized(node);
+      const parent = receiver.parent;
+      const member =
+        ts.isPropertyAccessExpression(parent) && parent.expression === receiver
+          ? parent.name.text
+          : ts.isElementAccessExpression(parent) &&
+              parent.expression === receiver &&
+              ts.isStringLiteralLike(parent.argumentExpression)
+            ? parent.argumentExpression.text
+            : undefined;
+      if (!ts.isTypeOfExpression(parent) && (member === undefined || member === "parse")) {
+        // The text determines the result. A parsed Array or ordinary Object can expose
+        // its prototype even when the source has no literal or constructor of that family.
+        realmFamilies.add("array");
+        realmFamilies.add("object");
+        methodValues.add("parse");
+        functions = true;
+        present = true;
+      }
+    }
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     readsString ||= ctor?.name === "String";
