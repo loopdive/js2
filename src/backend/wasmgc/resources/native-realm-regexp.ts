@@ -285,7 +285,7 @@ export function reserveNativeRealmRegExpMatch(
     readonly stepCapThrow: readonly Instr[];
   }): void {
     const { kernel, arrays, stepCapThrow } = dependencies;
-    vm.fill(stepCapThrow);
+    vm.fill(stepCapThrow, regexp.construct !== undefined);
     tx.fillFunction(setProperty, buildSourceObjectSetDefinition(kernel, arrays?.define.handle));
     if (match)
       tx.fillFunction(
