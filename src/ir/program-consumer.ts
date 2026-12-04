@@ -1391,7 +1391,7 @@ function materializePhysicalProgram(
     abi.sealPlan();
   }
   bindPhysicalAbi(abi, plan, { ...reconciliation, slots, vectorHelper });
-  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory?.closures.root);
+  if (nativePack) fillNativeStringValueResources(reservations, nativePack, realmInventory);
   else if (strings) fillNativeStringLiteralResources(reservations, strings);
   if (realm) fillNativeRealmResources(reservations, realm);
   if (formatterPack) fillNativeNumberFormatResources(reservations, formatterPack);
@@ -1399,7 +1399,7 @@ function materializePhysicalProgram(
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)
       emissionFailed("native invocation lost its source or exception owner");
-    fillNativeInvocationResources(
+    module.invocationContext = fillNativeInvocationResources(
       reservations,
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),

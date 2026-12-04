@@ -5,6 +5,9 @@
  * ordinary object in the closure's `$bag`, which this body creates, so the kernel's [[Get]] / [[Set]] answer for a
  * source function as for a builtin one.
  */
+import { OBJECT_FIELD } from "./object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
+import { NATIVE_OBJECT_INITIAL_CAPACITY, ordinaryObjectStorageFields } from "./ordinary-object-storage-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { buildFunctionLengthNameSeed } from "./builtin-function-bodies.js";
@@ -16,6 +19,9 @@ import {
 } from "./source-object-bodies.js";
 
 const get = (index: number): Instr => ({ op: "local.get", index });
+/** Immutable internal identity for methods selected by the ASCII loop proof. */
+export const ASCII_METHOD_IDENTITY_FIELD = OBJECT_FIELD.nextSeq + 1;
+
 /**
  * Descriptor words: `constructor` writable and configurable (0xbd); `prototype` writable only (0xb9); (#7489) `caller`
  * none of the three (0xb8).
@@ -56,9 +62,26 @@ export function buildSourceFunctionInitDefinition(d: {
   readonly prototypeKey: readonly Instr[];
   readonly constructorKey: readonly Instr[];
   readonly callerKey: readonly Instr[];
+  readonly methodBagType?: number;
 }): SourceObjectDefinition {
-  const { kernel } = d;
-  const [bag, prototype, object] = [5, 6, 7];
+  const { kernel, methodBagType } = d;
+  const bag = methodBagType === undefined ? 5 : 6;
+  const prototype = bag + 1,
+    object = bag + 2;
+  const createBag: Instr[] =
+    methodBagType === undefined
+      ? [{ op: "call", funcIdx: kernel.createNull }]
+      : [
+          { op: "ref.null", typeIdx: kernel.objectTypeIdx },
+          ...ordinaryObjectStorageFields(
+            kernel.mapTypeIdx,
+            NATIVE_OBJECT_INITIAL_CAPACITY,
+            ORDINARY_OBJECT_DESCRIPTOR_ENCODING.nullPrototype,
+          ),
+          get(5),
+          { op: "struct.new", typeIdx: methodBagType },
+          { op: "extern.convert_any" },
+        ];
   const define = (target: number, key: readonly Instr[], value: readonly Instr[], descriptor: number): Instr[] => [
     get(target),
     ...structuredClone(key),
@@ -77,7 +100,7 @@ export function buildSourceFunctionInitDefinition(d: {
       get(0),
       { op: "any.convert_extern" },
       { op: "ref.cast", typeIdx: kernel.rootTypeIdx },
-      { op: "call", funcIdx: kernel.createNull },
+      ...createBag,
       { op: "local.tee", index: bag },
       { op: "struct.set", typeIdx: kernel.rootTypeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
       ...buildFunctionLengthNameSeed(kernel, () => [get(bag)], kernel.defineDataBody, [get(2)], [get(1)]),

@@ -232,17 +232,14 @@ function lowerUnitOnce(
     {
       declarationOf: (id) => identity.declarationByUnitId.get(id),
       aborted: (fn) => abortBodies?.has(fn) === true,
-      abortSite: (fn, reason) => abortBodies?.site(fn, reason),
+      abortSite: (fn, reason, shared) => abortBodies?.site(fn, reason, shared),
     },
     (call) =>
       [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
         (plan) => plan?.(call) === true,
       ) ||
       resolver.preparedParseCall?.(call) !== undefined ||
-      (ts.isIdentifier(call.expression) &&
-        (resolver.isAmbientStringBinding?.(call.expression) === true ||
-          // (#7697) A call of an absent name throws a ReferenceError, whatever the lib types its parameters (`BigInt(v)`).
-          resolver.unresolvedNameIsAbsent?.(call.expression) === true)),
+      (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true),
   );
   return { lowered, functions };
 }

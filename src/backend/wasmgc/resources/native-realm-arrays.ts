@@ -7,7 +7,7 @@
  */
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { NATIVE_ERROR_CONSTRUCTORS, NATIVE_REALM_CATALOG } from "../../../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -24,16 +24,12 @@ import { buildStringIndexKeyDefinition } from "../../../runtime/wasmgc/values/st
 export interface NativeRealmArrays {
   readonly create: FunctionReservation;
   readonly define: FunctionReservation;
-  readonly indexKey?: FunctionReservation;
+  readonly indexKey: FunctionReservation;
 }
 
 const EXTERNREF = { kind: "externref" } as const;
 
-export function reserveNativeRealmArrays(
-  tx: PhysicalModuleReservations,
-  key: string,
-  needsIndexKey = false,
-): NativeRealmArrays {
+export function reserveNativeRealmArrays(tx: PhysicalModuleReservations, key: string): NativeRealmArrays {
   return Object.freeze({
     create: tx.reserveFunction(key + ":arrays:create", key + ":array-create", {
       params: [{ kind: "f64" }],
@@ -43,21 +39,17 @@ export function reserveNativeRealmArrays(
       params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, { kind: "f64" }, { kind: "i32" }],
       results: [{ kind: "i32" }],
     }),
-    ...(needsIndexKey
-      ? {
-          indexKey: tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
-            params: [{ kind: "i32" }],
-            results: [EXTERNREF],
-          }),
-        }
-      : {}),
+    indexKey: tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
+      params: [{ kind: "i32" }],
+      results: [EXTERNREF],
+    }),
   });
 }
 
 export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly FunctionReservation[] => [
   arrays.create,
   arrays.define,
-  ...(arrays.indexKey ? [arrays.indexKey] : []),
+  arrays.indexKey,
 ];
 
 /** The realm's RangeError selector (`js.object.create-error`). */
@@ -88,6 +80,7 @@ export function fillNativeRealmArrays(
     createWithPrototype: d.createWithPrototype,
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,
+    indexKey: arrays.indexKey.handle,
     arrayIndex: kernel.functions.arrayIndex.handle,
     defineDataBody: d.defineDataBody,
     defineAccessorBody: dependencies.defineAccessorBody.handle,
@@ -111,11 +104,9 @@ export function fillNativeRealmArrays(
   };
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
-  if (arrays.indexKey) {
-    const { nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests)
-      .strings.layout;
-    tx.fillFunction(arrays.indexKey, buildStringIndexKeyDefinition(nativeStrTypeIdx, nativeStrDataTypeIdx));
-  }
+  const { nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests)
+    .strings.layout;
+  tx.fillFunction(arrays.indexKey, buildStringIndexKeyDefinition(nativeStrTypeIdx, nativeStrDataTypeIdx));
 }
 
 /**
@@ -130,32 +121,26 @@ export function nativeRealmOwnPropertyNamesDefinition(
 ): ReturnType<typeof buildOwnPropertyNamesDefinition> {
   if (!arrays?.indexKey) throw new Error("native realm arrays: own property names requires the index formatter");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  const hasUnheldNames = (id: string, held: readonly { readonly key: string }[], callable: boolean): boolean => {
-    const catalog = NATIVE_REALM_CATALOG.intrinsics.find(
-      (row) =>
-        row.id === id || (NATIVE_REALM_CATALOG.bootstrap.includes(row.id) && row.callable?.implementation === id),
-    );
-    if (!catalog) throw new Error("native realm arrays: unknown own names receiver " + id);
-    return catalog.properties.some(
-      ({ key }) =>
-        key.kind === "string" &&
-        !(callable && (key.value === "length" || key.value === "name")) &&
-        !held.some((row) => row.key === key.value),
-    );
-  };
-  // A partial intrinsic's property bag cannot answer a complete own-name query. It answers an enumerable one: every
-  // property it leaves out is a catalog row, and the catalog's are all non-enumerable (`NativeRealmProperty`).
+  // Omitted catalog keys are non-enumerable. Only a complete own-name query needs these refusals.
   const enumerableOnly = contract === "js.object.own-enumerable-names";
-  const partialReceivers: Instr[][] = enumerableOnly
-    ? []
-    : [
-        ...d.objects
-          .filter((row) => hasUnheldNames(row.id, row.properties, false))
-          .map(({ global }): Instr[] => [{ op: "global.get", index: global }]),
-        ...d.entries
-          .filter((row) => hasUnheldNames(row.id, row.properties, true))
-          .map(({ singleton }): Instr[] => [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }]),
-      ];
+  const partial = new Set(enumerableOnly ? [] : kernel.requests.partialOwnNames);
+  const partialReceivers = [
+    ...d.objects
+      .filter(({ id }) => partial.has(id))
+      .map(({ global, unmodelledAbort }) => ({
+        receiver: [{ op: "global.get", index: global }] as Instr[],
+        abort: unmodelledAbort,
+      })),
+    ...d.entries
+      .filter(({ id }) => partial.has(id))
+      .map(({ singleton, unmodelledAbort }) => ({
+        receiver: [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }] as Instr[],
+        abort: unmodelledAbort,
+      })),
+  ].map(({ receiver, abort }) => {
+    if (abort === undefined) throw new Error("native realm arrays: partial own names receiver lacks its named abort");
+    return { receiver, abort };
+  });
   return buildOwnPropertyNamesDefinition({
     ...d,
     partialReceivers,

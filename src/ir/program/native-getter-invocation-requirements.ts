@@ -163,14 +163,3 @@ export function reconcileNativeGetterInvocationRequirements(
   });
   return { getterUses, gaps };
 }
-
-/** The first getter use whose lifted body returns a Boolean: it needs the native Boolean box. */
-export function booleanGetterUse(invocation: {
-  readonly source: NativeSourceClosureRequirements;
-  readonly getterUses: readonly NativeGetterInvocationUse[];
-}): NativeGetterInvocationUse | undefined {
-  const index = indexNativeStringValueOwners(invocation.source.demands);
-  return invocation.getterUses.find((use) =>
-    objectResultIsBoolean(index.owners.get(use.liftedUnitId)?.projectedFunction.closureSubtype?.signature.returnType),
-  );
-}

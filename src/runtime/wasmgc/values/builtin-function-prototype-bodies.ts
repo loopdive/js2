@@ -2,6 +2,7 @@
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
   builtinUndefined,
+  ensureBuiltinRealm,
   builtinFailure,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
@@ -13,10 +14,14 @@ import {
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FUNCTION_PROTOTYPE_FIELD } from "./builtin-function-layouts.js";
+import { checkKernelGetStatus } from "./kernel-get-body.js";
+import { buildHintedDataGet } from "./hinted-data-get.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
+  readonly hashedStringType: number;
+  readonly stringWrapperType?: number;
   readonly isExtensible: FuncHandle;
 }
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -83,7 +88,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
       { name: "next", type: { kind: "externref" } },
     ],
     body: [
-      call(d.initializer),
+      ...ensureBuiltinRealm(d),
       get(0),
       set(2),
       {
@@ -134,23 +139,40 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
     ],
   };
 }
-export function buildBuiltinFunctionGet(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
+export function buildBuiltinFunctionGet(
+  d: BuiltinFunctionPrototypeOperands,
+  result: "status-value" | "value" = "status-value",
+): BuiltinFunctionDefinition {
+  const [entry, getter, status] = [3, 4, 5];
+  const foundStatus = (): Instr[] => (result === "value" ? [] : [n(1)]);
+  const fast = buildHintedDataGet(d, entry, status + 1, foundStatus);
   return {
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "getter", type: { kind: "externref" } },
       { name: "status", type: { kind: "i32" } },
+      ...fast.locals,
     ],
     body: [
+      ...fast.body,
       get(0),
       get(1),
       call(d.lookup),
-      set(3),
-      { op: "local.tee", index: 5 },
+      set(entry),
+      { op: "local.tee", index: status },
       n(1),
       { op: "i32.ne" },
-      { op: "if", blockType: empty, then: [get(5), ...builtinUndefined(d), { op: "return" }] },
-      ...buildBuiltinFunctionEntryGet(d, 3, 2, 4),
+      {
+        op: "if",
+        blockType: empty,
+        then: [
+          get(status),
+          ...(result === "value" ? checkKernelGetStatus() : []),
+          ...builtinUndefined(d),
+          { op: "return" },
+        ],
+      },
+      ...buildBuiltinFunctionEntryGet(d, entry, 2, getter, foundStatus),
     ],
   };
 }

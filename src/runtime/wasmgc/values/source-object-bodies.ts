@@ -12,12 +12,16 @@ import {
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   abortWhereFixed,
+  abortWhereMarked,
   buildAccessorCall,
   findInStorage,
   type AccessorCallOperands,
 } from "./builtin-function-property-bodies.js";
-import { kernelGetInto } from "./kernel-get-body.js";
-import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
+import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import {
+  buildBuiltinFunctionParentStep,
+  type BuiltinFunctionPrototypeOperands,
+} from "./builtin-function-prototype-bodies.js";
 
 export interface SourceObjectDefinition {
   readonly locals: LocalDef[];
@@ -105,19 +109,54 @@ export function buildSourceObjectInheritsDefinition(d: {
   };
 }
 
-/**
- * `js.object.get(object, key, receiver)`: the kernel's [[Get]], whose absent answer already is `undefined`. Its
- * "incomplete parent" state is a miss at the realm's Object.prototype, which does not hold the specification's
- * properties yet: (#7354 O4) every caller refuses the keys Object.prototype defines (`builtin-prototype-keys.ts`), so
- * a miss there is a true miss and answers `undefined` too. (#7354 O2) A getter has run inside the kernel (status 1).
- * Its "unknown carrier" state (3), and any status outside the kernel's four, traps: every caller passes an ordinary
- * or function object of this realm.
- */
-export function buildSourceObjectGetDefinition(d: { readonly get: FuncHandle }): SourceObjectDefinition {
-  const operands: Instr[] = [0, 1, 2].map((index) => ({ op: "local.get", index }));
+/** Whether the projected prototype, an identity-only object, or a fixed write receiver
+ * prevents resolving this key. An absent prototype argument asks only about the object marks.
+ * No getter runs here. Ordinary [[Get]] or [[Set]] still uses the original receiver. */
+export function buildSourceKeyPathUnresolved(d: BuiltinFunctionPrototypeOperands): SourceObjectDefinition {
+  const [cursor, prototype, key, write, next] = [0, 1, 2, 3, 4];
+  const answer = (value: number): Instr[] => [{ op: "i32.const", value }, { op: "return" }];
+  const marked = (flag: number) =>
+    abortWhereMarked(
+      d.objectTypeIdx,
+      [
+        { op: "local.get", index: cursor },
+        { op: "call", funcIdx: d.bag },
+        { op: "any.convert_extern" },
+        { op: "ref.cast", typeIdx: d.objectTypeIdx },
+      ],
+      flag,
+      answer(1),
+    );
   return {
-    locals: [{ name: "value", type: { kind: "externref" } }],
-    body: [...kernelGetInto(d.get, operands, 3), { op: "local.get", index: 3 }],
+    locals: [{ name: "next", type: { kind: "externref" } }],
+    body: [
+      { op: "local.get", index: write },
+      { op: "if", blockType: { kind: "empty" }, then: marked(BUILTIN_FIXED_FLAG) },
+      {
+        op: "loop",
+        blockType: { kind: "empty" },
+        body: [
+          ...marked(BUILTIN_IDENTITY_ONLY_FLAG),
+          { op: "local.get", index: cursor },
+          { op: "local.get", index: key },
+          { op: "call", funcIdx: d.findOwn },
+          { op: "ref.is_null" },
+          { op: "i32.eqz" },
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          { op: "local.get", index: cursor },
+          { op: "local.get", index: prototype },
+          { op: "call", funcIdx: d.sameValue },
+          { op: "if", blockType: { kind: "empty" }, then: answer(1) },
+          ...buildBuiltinFunctionParentStep(d, cursor, next, [{ op: "unreachable" }], []),
+          { op: "local.get", index: next },
+          { op: "local.tee", index: cursor },
+          { op: "ref.is_null" },
+          { op: "if", blockType: { kind: "empty" }, then: answer(0) },
+          { op: "br", depth: 0 },
+        ],
+      },
+      { op: "unreachable" },
+    ],
   };
 }
 
@@ -134,7 +173,15 @@ export const CREATE_DATA_PROPERTY =
 /** The kernel operands OrdinarySet reads: its walk, its define, and (#7354 O2) the accessor call. */
 type SourceObjectSetOperands = Pick<
   BuiltinFunctionPrototypeOperands,
-  "lookup" | "findOrdinary" | "findOwn" | "objects" | "defineData" | "bag" | "entryTypeIdx" | "objectTypeIdx"
+  | "lookup"
+  | "findOrdinary"
+  | "findOwn"
+  | "objects"
+  | "defineData"
+  | "bag"
+  | "entryTypeIdx"
+  | "objectTypeIdx"
+  | "unmodelled"
 > &
   AccessorCallOperands;
 /**

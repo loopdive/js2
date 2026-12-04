@@ -25,7 +25,16 @@ export function compileRegExpLiteralTable(
     const compiled = compileStaticRegExpPair(pattern, flags);
     if ("refusal" in compiled) return { kind: "unsupported" as const, occurrence, detail: compiled.refusal };
     const { flags: bits, prog, classTable, nGroups, nScratch } = compiled.program;
-    if (prog.length > REGEXP_I32_ARRAY_CHUNK || classTable.length > REGEXP_I32_ARRAY_CHUNK)
+    const captureNames = [compiled.program.groupNames.size];
+    for (const [name, group] of compiled.program.groupNames) {
+      captureNames.push(group, name.length);
+      for (let i = 0; i < name.length; i++) captureNames.push(name.charCodeAt(i));
+    }
+    if (
+      captureNames.length > REGEXP_I32_ARRAY_CHUNK ||
+      prog.length > REGEXP_I32_ARRAY_CHUNK ||
+      classTable.length > REGEXP_I32_ARRAY_CHUNK
+    )
       return { kind: "unsupported", occurrence, detail: "RegExp literal exceeds constant-array storage" };
     const selector = rows.length;
     rows.push(
@@ -37,6 +46,7 @@ export function compileRegExpLiteralTable(
           flags: bits,
           prog: Object.freeze(prog),
           classTable: Object.freeze(classTable),
+          ...(captureNames[0] ? { captureNames: Object.freeze(captureNames) } : {}),
           nGroups,
           nScratch,
         }),
