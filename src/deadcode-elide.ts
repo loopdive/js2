@@ -53,6 +53,14 @@ import { forEachChild, ts } from "./ts-api.js";
 import { PositionMap } from "./position-map.js";
 import { subtreeHasEarlyError } from "./compiler/early-errors/index.js"; // (#4464)
 import { GLOBAL_CONSTANTS } from "./shared/ambient-intrinsics.js";
+import { isReceiverBindingFunction } from "./shared/body-references-own-this.js";
+import {
+  hasDynamicScope,
+  isBindingSiteName,
+  isNonReferenceName,
+  occurrenceIsWriteTarget,
+} from "./shared/binding-writes.js";
+import { outermostTransparent } from "./shared/transparent-expressions.js";
 import { isInertFunctionMention } from "./shared/function-mention.js";
 import type { CompileTargetProfile } from "./target-profile.js";
 
@@ -122,6 +130,146 @@ function isNonReferenceEvalMention(identifier: ts.Identifier): boolean {
   return false;
 }
 
+// Each declaration is checked in its own function or as one for-loop's counter. Reuse its scope scan
+// across reads of that same counter, e.g. when many element accesses index the same large function.
+const otherWrite = new WeakMap<ts.Identifier, boolean>();
+// A second declaration or assignment, even in a nested scope, invalidates a syntactic binding proof.
+function hasOtherBindingOrWrite(scope: ts.Node, id: ts.Identifier, increment?: ts.Expression): boolean {
+  const known = otherWrite.get(id);
+  if (known !== undefined) return known;
+  const visit = (n: ts.Node): boolean | undefined =>
+    (ts.isIdentifier(n) &&
+      n !== id &&
+      n.text === id.text &&
+      (isBindingSiteName(n) || (n.parent !== increment && !isNonReferenceName(n) && occurrenceIsWriteTarget(n)))) ||
+    forEachChild(n, visit);
+  const result = hasDynamicScope(scope) || !!visit(scope);
+  otherWrite.set(id, result);
+  return result;
+}
+
+// A local numeric for-counter cannot spell an intrinsic property name. Unproven computed keys may
+// recover Symbol, Proxy, or a reflective primitive through aliases without naming those capabilities.
+function isNumericLoopIndex(expr: ts.Expression): boolean {
+  if (ts.isNumericLiteral(expr)) return true;
+  if (!ts.isIdentifier(expr)) return false;
+  const loop = ts.findAncestor(expr, ts.isForStatement);
+  const scope = ts.findAncestor(expr, isReceiverBindingFunction);
+  if (!loop || !scope || loop.pos < scope.pos || !loop.initializer || !ts.isVariableDeclarationList(loop.initializer))
+    return false;
+  const decl = loop.initializer.declarations[0];
+  const inc = loop.incrementor;
+  return (
+    !!decl &&
+    ts.isIdentifier(decl.name) &&
+    decl.name.text === expr.text &&
+    !!decl.initializer &&
+    ts.isNumericLiteral(decl.initializer) &&
+    !!inc &&
+    (ts.isPostfixUnaryExpression(inc) || ts.isPrefixUnaryExpression(inc)) &&
+    inc.operator === ts.SyntaxKind.PlusPlusToken &&
+    ts.isIdentifier(inc.operand) &&
+    inc.operand.text === expr.text &&
+    !hasOtherBindingOrWrite(scope, decl.name, inc)
+  );
+}
+
+function containsIdentifier(sourceText: string, name: string): boolean {
+  let from = 0;
+  while (from <= sourceText.length) {
+    const at = sourceText.indexOf(name, from);
+    if (at < 0) return false;
+    const before = at === 0 ? "" : sourceText[at - 1]!;
+    const afterAt = at + name.length;
+    const after = afterAt >= sourceText.length ? "" : sourceText[afterAt]!;
+    const ident = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch);
+    if (!ident(before) && !ident(after)) return true;
+    from = at + name.length;
+  }
+  return false;
+}
+
+/** A computed key, enumeration or escaping global receiver can observe any Script var property. */
+type ReceiverUse = boolean | "instanceof" | "accessor";
+function mayInspectScriptVars(node: ts.Node): ReceiverUse {
+  if (
+    node.kind !== ts.SyntaxKind.ThisKeyword &&
+    !(ts.isIdentifier(node) && node.text === "globalThis" && !isNonReferenceName(node))
+  )
+    return false;
+  const receiver = outermostTransparent(node as ts.Expression);
+  const parent = receiver.parent;
+  // A directly named key is already recorded by the mention scan. A method call also passes the receiver;
+  // e.g. globalThis.valueOf() returns the global object. Its own globalThis property also aliases the receiver.
+  if (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) {
+    if (parent.expression !== receiver) return true;
+    const key = ts.isPropertyAccessExpression(parent)
+      ? parent.name.text
+      : ts.isStringLiteralLike(parent.argumentExpression)
+        ? parent.argumentExpression.text
+        : undefined;
+    if (key !== undefined && key !== "globalThis") {
+      const use = outermostTransparent(parent);
+      if (
+        (ts.isCallExpression(use.parent) && use.parent.expression === use) ||
+        (ts.isTaggedTemplateExpression(use.parent) && use.parent.tag === use)
+      )
+        return true;
+      // A getter or setter, even an inherited native valueOf getter, receives the same global object.
+      return "accessor";
+    }
+  }
+  if (
+    ts.isBinaryExpression(parent) &&
+    parent.left === receiver &&
+    parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword
+  ) {
+    // A named constructor testing its own receiver (as the Test262Error harness does) ordinarily only walks
+    // prototypes. Any other RHS may dispatch user code, so keep its operand as an escaping value.
+    const fn = ts.findAncestor(node, isReceiverBindingFunction);
+    return node.kind === ts.SyntaxKind.ThisKeyword &&
+      fn &&
+      ts.isFunctionDeclaration(fn) &&
+      fn.name &&
+      ts.isIdentifier(parent.right) &&
+      parent.right.text === fn.name.text &&
+      !hasOtherBindingOrWrite(fn, fn.name)
+      ? "instanceof"
+      : true;
+  }
+  // These uses can observe identity, truthiness or conversion methods (the latter are pinned separately).
+  if (ts.isTypeOfExpression(parent) || ts.isVoidExpression(parent) || ts.isPrefixUnaryExpression(parent)) return false;
+  if (
+    ts.isBinaryExpression(parent) &&
+    (parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      parent.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
+  )
+    return false;
+  return true;
+}
+
+// A custom @@hasInstance or Proxy may pass instanceof's left operand to user code. The Prepared ordinary
+// instanceof path rejects programs that name Symbol. Keep source evidence for custom hooks, including
+// computed definitions, even when only a subsequently retained declaration names the capability.
+const ACCESSOR_INSTALLERS = new Set([
+  "defineProperty",
+  "defineProperties",
+  "setPrototypeOf",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+  "Proxy",
+]);
+const INSTANCEOF_HOOK_NAMES = new Set(["hasInstance", "Symbol", "Proxy", "ownKeys", "getOwnPropertySymbols"]);
+function mayRecoverUnspelledCapability(node: ts.Node): boolean {
+  if (ts.isComputedPropertyName(node) || ts.isWithStatement(node)) return true;
+  return (
+    ts.isElementAccessExpression(node) &&
+    !ts.isStringLiteralLike(node.argumentExpression) &&
+    !isNumericLoopIndex(node.argumentExpression)
+  );
+}
+
 /**
  * The compiles that run this pass, shared by the ordinary compile and the Prepared front door. Host-free
  * targets elide so unreachable bodies do not register host imports (#3418). (#6898) The native regime in a
@@ -157,6 +305,7 @@ export function elideDeadTopLevelBindings(
   source: string,
   scriptKind: ts.ScriptKind = ts.ScriptKind.TS,
   pinnedOffsets: readonly number[] = [],
+  observeScriptVars = false,
 ): DeadBindingElisionResult {
   // Cheap pre-check before paying for a parse: no var/let/const, nothing to do.
   if (!/\b(?:var|let|const)\b/.test(source)) return identityResult(source);
@@ -259,25 +408,29 @@ export function elideDeadTopLevelBindings(
   // ── Mention scan (single walk; fixpoint re-evaluates ownership only) ──
   // A mention is (name, position). Ownership by a candidate statement is
   // positional: candidates are top-level statements, so ranges are disjoint.
-  const mentions: { name: string; pos: number }[] = [];
+  const scriptVars = observeScriptVars
+    ? candidates.filter(({ stmt }) => !(stmt.declarationList.flags & ts.NodeFlags.BlockScoped))
+    : [];
+  // A missing name denotes a possible read of any global-object property, never a global lexical binding.
+  const mentions: { name?: string; pos: number; use?: ReceiverUse }[] = [];
+  const possibleHooks: number[] = [];
+  const possibleAccessors: number[] = [];
+  const recordGlobalUse = (node: ts.Node, literalPos?: number): void => {
+    const use = mayInspectScriptVars(node);
+    const key = ts.isIdentifier(node) || ts.isStringLiteralLike(node) ? node.text : undefined;
+    const unknown = mayRecoverUnspelledCapability(node);
+    const hook = unknown || (key !== undefined && INSTANCEOF_HOOK_NAMES.has(key));
+    const accessor = unknown || (key !== undefined && ACCESSOR_INSTALLERS.has(key));
+    if (!use && !hook && !accessor) return;
+    const pos = literalPos ?? node.getStart(sf);
+    if (use) mentions.push({ pos, use });
+    if (hook) possibleHooks.push(pos);
+    if (accessor) possibleAccessors.push(pos);
+  };
   const unknownDynamicCodePositions: number[] = [];
   const handledDynamicIdentifiers = new Set<number>();
   const record = (name: string, pos: number): void => {
     if (byName.has(name)) mentions.push({ name, pos });
-  };
-  const containsIdentifier = (sourceText: string, name: string): boolean => {
-    let from = 0;
-    while (from <= sourceText.length) {
-      const at = sourceText.indexOf(name, from);
-      if (at < 0) return false;
-      const before = at === 0 ? "" : sourceText[at - 1]!;
-      const afterAt = at + name.length;
-      const after = afterAt >= sourceText.length ? "" : sourceText[afterAt]!;
-      const ident = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch);
-      if (!ident(before) && !ident(after)) return true;
-      from = at + name.length;
-    }
-    return false;
   };
   const recordLiteralDynamicSource = (sourceText: string, pos: number): void => {
     for (const name of byName.keys()) {
@@ -286,6 +439,21 @@ export function elideDeadTopLevelBindings(
     // A literal outer program can itself launch computed dynamic code. Parsing
     // recursively would add a second evaluator to this small pre-pass; keeping
     // every candidate is the sound bounded fallback for that uncommon shape.
+    if (scriptVars.length) {
+      // Inspect literal code at its call site's liveness, including the receiver use inside a Function body.
+      const literal = ts.createSourceFile(
+        "__dce_eval__.js",
+        sourceText,
+        ts.ScriptTarget.Latest,
+        true,
+        ts.ScriptKind.JS,
+      );
+      const scan = (node: ts.Node): void => {
+        recordGlobalUse(node, pos);
+        forEachChild(node, scan);
+      };
+      scan(literal);
+    }
     if (containsIdentifier(sourceText, "eval") || containsIdentifier(sourceText, "Function")) {
       unknownDynamicCodePositions.push(pos);
     }
@@ -303,6 +471,7 @@ export function elideDeadTopLevelBindings(
     return current;
   };
   const visit = (node: ts.Node): void => {
+    if (scriptVars.length) recordGlobalUse(node);
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
       const callee = unwrapCallee(node.expression);
       let kind: "eval" | "Function" | undefined;
@@ -370,10 +539,13 @@ export function elideDeadTopLevelBindings(
   let changed = true;
   while (changed) {
     changed = false;
+    const customInstanceOf = possibleHooks.some((pos) => !owner(pos)?.dropped);
+    const installedAccessor = possibleAccessors.some((pos) => !owner(pos)?.dropped);
     for (const m of mentions) {
+      if ((m.use === "instanceof" && !customInstanceOf) || (m.use === "accessor" && !installedAccessor)) continue;
       const o = owner(m.pos);
       if (o?.dropped) continue; // inactive — inside an elided statement
-      for (const cand of byName.get(m.name) ?? []) {
+      for (const cand of m.name === undefined ? scriptVars : (byName.get(m.name) ?? [])) {
         // A mention inside a KEPT candidate revives others of the same name;
         // a candidate never revives itself via its own declarator/initializer
         // (those positions are inside its own range, handled above).
