@@ -102,3 +102,22 @@ it.each([
   },
   SLOW,
 );
+
+it(
+  "matches runtime anchored word alternatives and preserves ordinary RegExp syntax and capture results",
+  async () =>
+    agreesWithNode(`function pattern(body, flags) { return new RegExp("^(?:" + body + ")$", flags); }
+var words = pattern("a|aa|abc_12||ajwvwfdo|a", "");
+// These distinct eight-unit strings have the same 32-bit FNV-1a hash.
+var out = "" + words.test("ajwvwfdo") + words.test("toxfurnt") + words.test("abc_12")
+  + words.test("ab") + words.test("aa") + words.test("a") + words.test("") + words.test("a\\n");
+var m = words.exec("aa"); out += ":" + m[0] + ":" + m.index + ":" + m.length;
+out += ":" + words.lastIndex;
+out += ":" + pattern("a|b", "i").test("B") + pattern("a.|b", "").test("ax")
+  + pattern("a\\\\|b|c", "").test("a|b") + pattern("a|[a-z]", "").test("z")
+  + pattern("a|é", "").test("é") + pattern("(a)|b", "").exec("a")[1];
+var g = pattern("a|b", "g"); g.lastIndex = 1; out += ":" + g.test("a") + ":" + g.lastIndex;
+var syntax = false; try { pattern("a|(", ""); } catch (e) { syntax = e instanceof SyntaxError; }
+out += ":" + syntax;`),
+  SLOW,
+);

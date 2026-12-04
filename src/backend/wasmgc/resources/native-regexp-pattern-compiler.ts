@@ -85,6 +85,7 @@ export function reserveNativeRegExpPatternCompiler(
       driver,
       buildRegExpPatternCompilerDriverBody(E, {
         captureNames: true,
+        indexedWordAlternatives: true,
         flatStringTypeIdx: layout.nativeStrTypeIdx,
         regexpTypeIdx: carrier.typeIndex,
         flattenFuncIdx: flatten.flatten.handle,
