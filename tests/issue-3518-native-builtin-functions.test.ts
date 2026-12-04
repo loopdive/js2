@@ -74,6 +74,18 @@ function typeError(run: () => unknown, tag: WebAssembly.Tag): WebAssembly.Except
   return caught as WebAssembly.Exception;
 }
 describe.each([false, true])("native builtin function objects; displaced=%s", (offset) => {
+  it("classifies ordinary values and source closures between builtin lookups", () => {
+    const { runtime: r } = builtinFunctionRuntime(offset);
+    expect(r.match(null)).toBe(0);
+    const values = [
+      r.functionPrototype(),
+      r.objectPrototype(),
+      r.sourceValue(),
+      r.throwTypeError(),
+      r.undefinedValue(),
+    ];
+    expect(values.map((value) => r.match(value))).toEqual([1, 0, 3, 2, 0]);
+  });
   it("executes the real callable prototype with one authentic common root and no imports", () => {
     const { runtime: r, fixture: f, compiled, keyTexts } = builtinFunctionRuntime(offset),
       kernel = f.kernel!;
