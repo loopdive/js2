@@ -17964,6 +17964,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-console.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/slot-instrs.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-bigint.ts",
       "state": "clean",
       "layer": "ir-program"

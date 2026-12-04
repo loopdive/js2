@@ -1,5 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import {
@@ -11,9 +10,9 @@ import {
   stringMutation,
   wherePositive,
 } from "./dynamic-array-like.js";
-import { indexLoop } from "./dynamic-index-loop.js";
+import { forEachArgument } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { closureCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { argumentCount, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "push";
@@ -52,17 +51,14 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
         const zero = b.fresh();
         return [
           numberConst(0, zero),
-          ...indexLoop(b, `${METHOD} index`, zero, count, (position) => {
-            const value = b.fresh();
-            return [closureCall(IR_CLOSURE_ARGUMENT, [argumentVector, position], value), ...setAt(position, value)];
-          }),
+          ...forEachArgument(b, `${METHOD} index`, argumentVector, zero, count, (value, position) =>
+            setAt(position, value),
+          ),
         ];
       };
       return [
         ...read.instrs,
-        argumentVector === undefined
-          ? numberConst(args.length, count)
-          : closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64),
+        argumentVector === undefined ? numberConst(args.length, count) : argumentCount(argumentVector, count),
         { kind: "binary", op: "f64.add", lhs: length, rhs: count, result: end, resultType: F64 },
         numberConst(Number.MAX_SAFE_INTEGER, max),
         { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
@@ -89,9 +85,6 @@ function onString(b: ObjectStaticBuilders, { instr, args, argumentVector }: Buil
   if (argumentVector === undefined) return args.length === 0 ? mutation : indices;
   return (r: IrValueId): IrInstr[] => {
     const count = b.fresh();
-    return [
-      closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64),
-      ...wherePositive(b, count, indices, mutation, r),
-    ];
+    return [argumentCount(argumentVector, count), ...wherePositive(b, count, indices, mutation, r)];
   };
 }

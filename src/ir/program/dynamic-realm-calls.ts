@@ -6,6 +6,7 @@
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
@@ -18,7 +19,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
@@ -51,6 +52,10 @@ export const closureCall = (
   result,
   resultType,
 });
+
+/** The number of arguments in a caller vector as an f64. */
+export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
+  closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
 
 /** A named Get: the instructions that build its key, the `key`, and the Get itself. */
 export interface NamedGet {
