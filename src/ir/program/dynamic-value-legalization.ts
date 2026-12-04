@@ -183,7 +183,6 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
-  const argumentIndexSlot = () => slot("fromCharCodeIndex", { kind: "f64" });
   const objectStatics = { ...builders, stringOf, toNumber, program, definitions, slot };
   const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
     switch (ctor.family) {
@@ -348,7 +347,7 @@ export function legalizeDynamicValues(
         if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
-        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr, argumentIndexSlot);
+        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
         if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
