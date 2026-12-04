@@ -110,6 +110,10 @@ export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] 
 export function sourceClosureOrdinal(d: Pick<BuiltinFunctionBodyOperands, "entries">): number {
   return d.entries.length + 1;
 }
+/** Whether the matcher's authenticated ordinal for a carrier identifies a source closure layout. */
+export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">): Instr[] {
+  return [{ op: "call", funcIdx: d.match }, { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "i32.eq" }];
+}
 /**
  * The function-object ordinal of a value: a builtin entry's (1..n) when it is that entry's own singleton of this
  * realm, {@link sourceClosureOrdinal} for a source closure, 0 otherwise. A source closure is the closure root without
