@@ -126,12 +126,13 @@ export function functionValueBindings(
   declarations: readonly ts.FunctionDeclaration[],
   firstOrdinal: number,
   globalBindingId: (ordinal: number) => IrModuleInitBindingIntent["globalBindingId"],
+  declarationKind: "var" | "block-function" = "var",
 ): IrModuleInitBindingIntent[] {
   return declarations.map((declaration, index) =>
     Object.freeze({
       declarationOrdinal: firstOrdinal + index,
       names: Object.freeze([declaration.name!.text]),
-      declarationKind: "var" as const,
+      declarationKind,
       mutable: true,
       initialization: "undefined-at-instantiation" as const,
       globalBindingId: globalBindingId(firstOrdinal + index),
