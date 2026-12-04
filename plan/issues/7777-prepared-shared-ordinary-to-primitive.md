@@ -276,3 +276,11 @@ Measured again at that head (2026-12-04, same container, base main `53b8df2169`)
 - `scripts/prove-emit-identity.mjs`: identical, 60 hashes.
 - The 127 test files: 3,213 of 3,242 pass; the 29 failures are the same tests as on base.
 - The 80-file verdict sample was not run again: the Prepared bytes did not change.
+
+**After merging main `c5d74455c5`** (2026-12-04, merge `3dc1ffcd78`, base now that main):
+both sides had added one option to `programDynamicContracts`, and the resolution keeps
+both. The two samples: 52.3 s and 52.9 s, 643,072 B on base; 22.9 s and 20.3 s,
+279,409 B on the branch; `15.2.3.6-4-348.js` 4.4 s, 105,405 B against 3.3 s, 88,340 B;
+all run. `check:prepared-bytes`: 802 of 804 identical, rows 445 and 582 differ as
+before. `prove-emit-identity.mjs`: identical, 60 hashes. The 127 test files: the same
+29 failures.
