@@ -33,7 +33,7 @@ import {
 import { buildAnyValueType, buildUndefinedInitializer } from "../../src/runtime/wasmgc/values/primitive-layouts.js";
 import { buildOrdinaryObjectGetDefinition } from "../../src/runtime/wasmgc/values/ordinary-object-access-bodies.js";
 
-export const KEY_TEXTS = ["", "own", "missing", "ab", "!ab!", "0", "\ud800", "😀"];
+export const KEY_TEXTS = ["", "own", "missing", "ab", "!ab!", "0", "\ud800", "😀", "1fuolpc", "0egfk4u", "a", "b"];
 export function objectLookupFixture(offset = false, utf8 = false, withControlledGet = false) {
   const module = createEmptyModule(),
     tx = new PhysicalModuleReservations(module);
@@ -264,8 +264,8 @@ export function objectLookupRuntime(
     locals: [],
     body: [
       { op: "i32.const", value: 2 },
-      ...literal("ab"),
-      ...literal(""),
+      ...literal("a"),
+      ...literal("b"),
       { op: "struct.new", typeIdx: strings.layout.consStrTypeIdx },
       { op: "extern.convert_any" },
     ],
