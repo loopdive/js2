@@ -5,8 +5,7 @@
  * (§22.1.3.19.1) of each match. The IR passes the search position: 0 for a global RegExp, whose `lastIndex` the spec
  * does not read, else ToNumber(lastIndex). A global RegExp searches until a miss, the core writing `lastIndex` as each
  * RegExpBuiltinExec does, so the final miss leaves it 0; an empty match moves the next search on by
- * AdvanceStringIndex. Any other RegExp searches once. `$<` stays literal: the IR calls this only in programs whose
- * literals name no group, where namedCaptures is undefined.
+ * AdvanceStringIndex. The capture names table resolves named substitutions, including absent captures.
  *
  * The result is one growable UTF-16 array. The subject between matches, each substitution and each `$`-free run of
  * the template are copied in as a segment (data, start, count), so no intermediate string is made.
@@ -25,6 +24,7 @@ import {
   localTee as tee,
 } from "./emit-idioms.js";
 import { ORDINARY_OBJECT_COUNT_FIELD } from "./ordinary-object-storage-bodies.js";
+import { namedSubstitution } from "./regexp-named-substitution.js";
 import { RE_FIELD_NGROUPS } from "./regexp-carrier-layouts.js";
 import { advanceStringIndexInstrs, regExpFlagSet } from "./regexp-shared-instrs.js";
 import type { RegExpBuiltinExecOperands, RegExpBuiltinMatch } from "./regexp-test-body.js";
@@ -64,6 +64,11 @@ function replaceFrame(
     d,
     ...match,
     ...named,
+    names: local("capture names", { kind: "ref", typeIdx: d.words }),
+    remaining: local("names remaining", I32),
+    cursor: local("name cursor", I32),
+    keySize: local("name length", I32),
+    keyIndex: local("name index", I32),
     global: local("global", I32),
     unicode: local("unicode", I32),
     template: local("template", { kind: "ref", typeIdx: d.flatString }),
@@ -103,7 +108,7 @@ function replaceFrame(
   };
   return frame;
 }
-type ReplaceFrame = ReturnType<typeof replaceFrame>;
+export type ReplaceFrame = ReturnType<typeof replaceFrame>;
 
 /** The string `replace` answers: the search loop around the core's instructions, which read `position`. */
 export function regExpReplaceResult(
@@ -231,10 +236,14 @@ function substitution(f: ReplaceFrame): Instr[] {
         reference(
           "`",
           f.segmentOf(f.d.subject, [int(0)], [get(f.start)]),
-          reference("'", f.segmentOf(f.d.subject, [get(f.end)], f.lengthOf(f.d.subject)), [
-            ...decimal(f, [get(t), int(1), add()]),
-            when([get(code), set(f.index), ...capture(f)], [int(1), set(step)]),
-          ]),
+          reference(
+            "'",
+            f.segmentOf(f.d.subject, [get(f.end)], f.lengthOf(f.d.subject)),
+            reference("<", namedSubstitution(f), [
+              ...decimal(f, [get(t), int(1), add()]),
+              when([get(code), set(f.index), ...capture(f)], [int(1), set(step)]),
+            ]),
+          ),
         ),
       ),
     ),

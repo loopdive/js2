@@ -18,6 +18,9 @@ import { defineParser } from "./parse.js";
 import { defineUnicodeProperties } from "./unicode.js";
 import {
   Locals,
+  inc,
+  whileLoop,
+  le,
   add,
   and,
   block,
@@ -46,6 +49,10 @@ import {
   F_FLAGS,
   F_MULTI,
   F_NAMES,
+  F_HASNAMES,
+  F_TCAP,
+  ag,
+  as,
   F_NCAP,
   F_NODES,
   F_NSCR,
@@ -70,6 +77,7 @@ import {
 export interface RegExpPatternCompilerDriverOperands {
   /** Flat native string struct `{ len, off, data }`, the result of `flattenFuncIdx`. */
   flatStringTypeIdx: TypeHandle;
+  captureNames?: boolean;
   /** `$NativeRegExp` carrier struct. */
   regexpTypeIdx: TypeHandle;
   /** Flattens the pattern string (param 0) into `flatStringTypeIdx`. */
@@ -81,10 +89,10 @@ export interface RegExpPatternCompilerDriverOperands {
 }
 
 /** Hand every helper the driver calls to `E.define`, in the order both linking modules register them. */
-export function defineRegExpPatternCompilerHelpers(E: RxEnv): void {
+export function defineRegExpPatternCompilerHelpers(E: RxEnv, checkedBounds = false): void {
   defineCoreHelpers(E);
   defineParser(E);
-  defineUnicodeProperties(E);
+  defineUnicodeProperties(E, checkedBounds);
   defineEmitter(E);
 }
 
@@ -192,8 +200,55 @@ export function buildRegExpPatternCompilerDriverBody(
     { op: "ref.null.extern" },
     ...c(0),
     ...c(0),
+    ...(operands.captureNames ? replacementNameTable(E, L, field) : []),
     { op: "struct.new", typeIdx: operands.regexpTypeIdx },
     ...operands.afterCreate,
   ];
   return { locals: L.defs, body: resolveLabels(body) };
+}
+
+/** Encode the parser's source spans in GetSubstitution's [count, (group, length, chars...)*] layout. */
+function replacementNameTable(E: RxEnv, locals: Locals, field: (index: number) => X): X {
+  const table = locals.add("replacementNames", { kind: "ref", typeIdx: E.arr });
+  const count = locals.add("replacementNameCount");
+  const group = locals.add("replacementGroup");
+  const pos = locals.add("replacementNameWrite");
+  const length = locals.add("replacementNameLength");
+  const offset = locals.add("replacementNameOffset");
+  const char = locals.add("replacementNameIndex");
+  const span = (index: X) => ag(E, field(F_NAMES), index);
+  const write = (value: X) => [...as(E, get(table), get(pos), value), ...inc(pos)];
+  const capacity: X = [
+    ...field(F_HASNAMES),
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: add(c(1), add(mul(field(F_TCAP), c(2)), field(F_SLEN))),
+      else: c(1),
+    },
+  ];
+  return [
+    ...set(table, [...capacity, { op: "array.new_default", typeIdx: E.arr }]),
+    ...if_(field(F_HASNAMES), [
+      ...set(pos, c(1)),
+      ...set(group, c(1)),
+      ...whileLoop("replacementGroups", le(get(group), field(F_TCAP)), [
+        ...set(length, span(add(mul(get(group), c(2)), c(1)))),
+        ...if_(get(length), [
+          ...inc(count),
+          ...write(get(group)),
+          ...write(get(length)),
+          ...set(offset, add(field(F_SOFF), span(mul(get(group), c(2))))),
+          ...set(char, c(0)),
+          ...whileLoop("replacementNameChars", lt(get(char), get(length)), [
+            ...write([...field(F_SRC), ...add(get(offset), get(char)), { op: "array.get_u", typeIdx: E.sdata }]),
+            ...inc(char),
+          ]),
+        ]),
+        ...inc(group),
+      ]),
+      ...as(E, get(table), c(0), get(count)),
+    ]),
+    ...get(table),
+  ];
 }

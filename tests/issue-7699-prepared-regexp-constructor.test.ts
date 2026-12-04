@@ -76,13 +76,24 @@ out += "," + d.value + d.writable + d.enumerable + d.configurable;`);
 );
 
 const OUTSIDE = "RegExp pattern outside the run-time compiler";
-const UNBUILT = "RegExp whose exec or replace result may need groups or indices (a d flag or a `(?<` in the pattern)";
+it(
+  "supports a named constructor alongside an independent exec and dynamic General_Category",
+  async () => {
+    await agreesWithNode(String.raw`function make(p, flags) { return new RegExp(p, flags); }
+var named = make("(?<n>a)", "");
+var out = /b/.exec("b")[0] + ":" + named.exec("a").groups.n;
+out += ":" + make("\\p{L}", "u").test("é");`);
+  },
+  SLOW,
+);
 it.each([
   ["a RegExp pattern", `var r = new RegExp(/a/);`, "RegExp construction from a RegExp"],
   ["a v-flag pattern", `var r = new RegExp("a", "v");`, OUTSIDE],
-  ["a Unicode property", `var r = new RegExp("\\\\p{L}", "u");`, OUTSIDE],
-  ["a named group where exec is called", `var r = new RegExp("(?<n>a)"); var m = /b/.exec("b");`, UNBUILT],
-  ["a d flag where exec is called", `var r = new RegExp("a", "d"); var m = r.exec("a");`, UNBUILT],
+  [
+    "a d flag where exec is called",
+    `var r = new RegExp("a", "d"); var m = r.exec("a");`,
+    "RegExp whose exec result needs indices (d flag)",
+  ],
 ])(
   "%s is the run-time abort",
   async (_, source, reason) => {

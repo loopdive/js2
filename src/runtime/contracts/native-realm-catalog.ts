@@ -255,6 +255,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "charCodeAt",
   "charAt",
   "slice",
+  "match",
   "substr",
   "substring",
   "replace",

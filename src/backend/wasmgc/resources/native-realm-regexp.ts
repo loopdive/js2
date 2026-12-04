@@ -194,8 +194,7 @@ export interface NativeRealmRegExpConstruction {
 /**
  * (#7699) `__realm_regexp_construct(pattern, flags)` over two strings: the flag parse (a SyntaxError for an unknown or
  * repeated flag), the run-time compile (its SyntaxError, or `null` outside the compiler), then the realm object. Where
- * the realm's `exec` builds no `groups` or `indices` (the compiler's `mayNameGroup`), a `d` flag or a pattern that may
- * name a group answers `undefined`, so the caller's abort names that cause apart from the compiler's `null`.
+ * the realm cannot build indices, a d flag answers undefined, so the caller can identify that specific refusal.
  */
 function constructBody(
   compiler: NativeRegExpPatternCompiler,
@@ -229,16 +228,9 @@ function constructBody(
       { op: "if", blockType: { kind: "empty" }, then: d.throwSyntax(), else: [] },
       ...flat(0),
       { op: "local.set", index: pattern },
-      ...(compiler.mayNameGroup
+      ...(compiler.rejectIndices
         ? answerIf(
-            [
-              { op: "local.get", index: bits },
-              { op: "i32.const", value: RE_FLAG_D },
-              { op: "i32.and" },
-              { op: "local.get", index: pattern },
-              { op: "call", funcIdx: compiler.mayNameGroup.handle },
-              { op: "i32.or" },
-            ],
+            [{ op: "local.get", index: bits }, { op: "i32.const", value: RE_FLAG_D }, { op: "i32.and" }],
             d.undefinedValue(),
           )
         : []),
@@ -293,7 +285,10 @@ export function reserveNativeRealmRegExpMatch(
     : undefined;
   function fill(dependencies: {
     readonly kernel: Parameters<typeof buildSourceObjectSetDefinition>[0] &
-      Pick<BuiltinFunctionBodyOperands, "text" | "boxNumber" | "typeError" | "exceptionTag" | "undefinedGlobal">;
+      Pick<
+        BuiltinFunctionBodyOperands,
+        "text" | "boxNumber" | "typeError" | "exceptionTag" | "undefinedGlobal" | "createNull"
+      >;
     readonly arrays?: NativeRealmArrays;
     readonly stepCapThrow: readonly Instr[];
   }): void {
@@ -325,6 +320,9 @@ export function reserveNativeRealmRegExpMatch(
               createArray: create.handle,
               defineArray: define.handle,
               indexKey: indexKey.handle,
+              createNull: kernel.createNull,
+              defineData: kernel.defineData,
+              units: layout.nativeStrDataTypeIdx,
             },
             match,
             allocate,

@@ -6,14 +6,14 @@
  * one) and allocates the realm RegExp object. A call and a construct answer alike: a call returns `p` itself only when
  * `p` is a RegExp, which aborts here, as does every RegExp `p` (IsRegExp's copy of its source and flags). Each cause the
  * realm refuses is its own abort: a pattern the run-time compiler does not model (its `null`) and, where the program
- * holds `exec`, whose match builds no `groups` or `indices`, a RegExp whose match may need them (its `undefined`).
+ * holds `exec`, whose match builds no `indices`, a RegExp whose match may need them (its `undefined`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isRealmRegExp } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsRegExpReplace } from "./dynamic-value-kinds.js";
+import { holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
@@ -41,13 +41,11 @@ export function dynamicRegExpConstruction(
   const [pattern, flags] = args;
   const made = b.fresh();
   const built: Arm = (r) => [carried(made, r)];
-  // The realm's `undefined` where `exec` or (#7700) `replace` may run, which build no `groups`: the scan for `(?<`
-  // over-approximates a named group (`[(?<]x` matches too).
-  const answered: Arm = holdsRegExpReplace(b.program.objects)
+  // The realm returns its undefined sentinel for an unsupported indices result.
+  const answered: Arm = holdsFamily(b.program, "regexp")
     ? (r) => {
         const unbuilt = b.fresh();
-        const reason =
-          "RegExp whose exec or replace result may need groups or indices (a d flag or a `(?<` in the pattern)";
+        const reason = "RegExp whose exec result needs indices (d flag)";
         return [
           ...b.anyKind(instr, ["undefined"], made, unbuilt),
           b.branch(unbuilt, (s) => b.abort(instr, reason, s), built, r, CARRIER),

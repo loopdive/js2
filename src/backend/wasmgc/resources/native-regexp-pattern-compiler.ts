@@ -4,18 +4,16 @@
  * adapter (`src/codegen/regex-runtime/compiler.ts`) links them, with the realm's types and exception tag. It reserves
  * `$__RxState`, every helper from its signature, the driver (`__regex_compile_dynamic_full(pattern, flagBits)`,
  * answering a matcher of the literal table's carrier, or `null` outside the compiler) and the construction's checks
- * (`construction.ts`): the flag parse, and, where the realm's `exec` builds no `groups`, the named-group scan; the fill
- * builds each body once. No General_Category table is linked (`propertySpans: null`), so `\p{…}` answers `null`.
+ * (`construction.ts`). The standalone driver links the Unicode General_Category partition and records capture names.
  * (#7739) A new matcher's source is EscapeRegExpPattern's text (`escape.ts`), as a literal's is, so `source` reads it.
  */
+import { generalCategorySpans } from "../../../shared/contracts/regexp-unicode-ranges.js";
+import { GENERAL_CATEGORY_LEAF_NAMES } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/unicode.js";
 import {
   buildRegExpPatternCompilerDriverBody,
   defineRegExpPatternCompilerHelpers,
 } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/driver.js";
-import {
-  buildRegExpFlagParseBody,
-  buildRegExpMayNameGroupBody,
-} from "../../../runtime/wasmgc/values/regexp-pattern-compiler/construction.js";
+import { buildRegExpFlagParseBody } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/construction.js";
 import { buildRegExpEscapeSourceBody } from "../../../runtime/wasmgc/values/regexp-pattern-compiler/escape.js";
 import {
   buildRxStateType,
@@ -38,10 +36,7 @@ export function reserveNativeRegExpPatternCompiler(
     readonly words: TypeReservation;
     readonly carrier: TypeReservation;
     readonly flatten: NativeStringFlattenReservations;
-    /**
-     * The realm's `exec` builds no `groups` or `indices`, and (#7700) `replace` leaves `$<` literal: a pattern that may
-     * name a group, or a `d` flag, is refused.
-     */
+    /** The caller observes an exec result, whose indices array is still unavailable. */
     readonly refusesUnbuiltMatchParts: boolean;
   },
 ) {
@@ -61,14 +56,14 @@ export function reserveNativeRegExpPatternCompiler(
       return tag;
     },
     fn,
-    propertySpans: null,
+    propertySpans: generalCategorySpans(GENERAL_CATEGORY_LEAF_NAMES),
     define: (name, signature, body) => {
       const token = tx.reserveFunction(`${key}:${name}`, signature.name, signature);
       fn[name] = token.handle;
       helpers.push({ token, body });
     },
   };
-  defineRegExpPatternCompilerHelpers(E);
+  defineRegExpPatternCompilerHelpers(E, true);
   const flat = { kind: "ref", typeIdx: layout.nativeStrTypeIdx } as const;
   const check = (name: string, symbol: string) =>
     tx.reserveFunction(`${key}:${name}`, symbol, { params: [flat], results: [{ kind: "i32" }] });
@@ -77,7 +72,6 @@ export function reserveNativeRegExpPatternCompiler(
     results: [{ kind: "ref_null", typeIdx: carrier.typeIndex }],
   });
   const flagBits = check("flag-bits", "__regexp_flag_bits");
-  const mayNameGroup = refusesUnbuiltMatchParts ? check("may-name-group", "__regexp_may_name_group") : undefined;
   const matcher = { kind: "ref", typeIdx: carrier.typeIndex } as const;
   const escapeSource = tx.reserveFunction(key + ":escape-source", "__regexp_escape_source", {
     params: [matcher],
@@ -90,6 +84,7 @@ export function reserveNativeRegExpPatternCompiler(
     tx.fillFunction(
       driver,
       buildRegExpPatternCompilerDriverBody(E, {
+        captureNames: true,
         flatStringTypeIdx: layout.nativeStrTypeIdx,
         regexpTypeIdx: carrier.typeIndex,
         flattenFuncIdx: flatten.flatten.handle,
@@ -107,13 +102,11 @@ export function reserveNativeRegExpPatternCompiler(
       }),
     );
     tx.fillFunction(flagBits, buildRegExpFlagParseBody(types));
-    if (mayNameGroup) tx.fillFunction(mayNameGroup, buildRegExpMayNameGroupBody(types));
   }
   const functions: readonly FunctionReservation[] = [
     ...helpers.map(({ token }) => token),
     driver,
     flagBits,
-    ...(mayNameGroup ? [mayNameGroup] : []),
     escapeSource,
   ];
   return Object.freeze({
@@ -123,7 +116,7 @@ export function reserveNativeRegExpPatternCompiler(
     layout,
     driver,
     flagBits,
-    mayNameGroup,
+    rejectIndices: refusesUnbuiltMatchParts,
     fill,
     types: Object.freeze([state]),
     functions,

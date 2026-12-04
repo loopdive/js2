@@ -11,7 +11,7 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { regexpReplace } from "./dynamic-regexp-test.js";
+import { regexpReplace, regexpStringMatch } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
@@ -39,7 +39,7 @@ interface StringMethod {
   readonly operands?: (p: Positions, args: readonly IrValueId[], length: IrValueId) => IrValueId[];
 }
 
-const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, "replace">, StringMethod>> = {
+const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, "replace" | "match">, StringMethod>> = {
   trim: { args: [], native: "js.object.string-trim", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
@@ -83,6 +83,7 @@ export function stringMethod(
   result: IrValueId,
 ): IrInstr[] {
   const run = (r: IrValueId): IrInstr[] => {
+    if (name === "match") return regexpStringMatch(b, call, r);
     if (name === "replace") return regexpReplace(b, call, r);
     const method = METHODS[name];
     const [text, ref] = [b.fresh(), b.fresh()];

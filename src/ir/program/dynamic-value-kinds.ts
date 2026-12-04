@@ -223,29 +223,17 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
-  /**
-   * (#7715) The parts a match of a RegExp literal of the source may have that the realm does not build: a named
-   * group's `groups`, the `d` flag's `indices`. A program with either holds no `exec` ({@link holdsRegExpExec}); (#7700)
-   * one with `groups` answers no `replace`, whose `$<name>` reads them.
-   */
+  /** The source literals for which exec cannot yet materialize all requested match properties. */
   readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
-export type RegExpMatchPart = "groups" | "indices";
+export type RegExpMatchPart = "indices";
 
 /**
  * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
  * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
  */
 export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
-  objects.realmFamilies.has("regexp") && objects.regexpUnbuiltMatchParts.size === 0;
-
-/**
- * (#7700) Whether the realm's `replace` may answer in a program with these objects: it holds RegExp and its literals
- * name no group, whose `$<name>` the realm does not build. It includes {@link holdsRegExpExec}.
- */
-export const holdsRegExpReplace = (
-  objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">,
-): boolean => objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("groups");
+  objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("indices");
 
 /**
  * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which

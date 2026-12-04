@@ -49,22 +49,9 @@ import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
-/**
- * (#7715) A literal's pattern that may hold a named group `(?<name>…)`: every one does, and a lookbehind `(?<=` /
- * `(?<!` does not. An escaped `\(?<` or one inside a class also matches, which only withholds `exec`.
- */
-const MAY_NAME_GROUP = /\(\?<[^=!]/;
-/**
- * (#7715) The parts a match of the literal `text` may have that the realm does not build: a named group's `groups`
- * object, the `d` flag's `indices`.
- */
-const unbuiltMatchParts = (text: string): RegExpMatchPart[] => {
-  const { pattern, flags } = parseRegExpLiteralText(text);
-  return [
-    ...(MAY_NAME_GROUP.test(pattern) ? (["groups"] as const) : []),
-    ...(flags.includes("d") ? (["indices"] as const) : []),
-  ];
-};
+/** The realm's exec result still lacks the match indices requested by a literal's d flag. */
+const unbuiltMatchParts = (text: string): RegExpMatchPart[] =>
+  parseRegExpLiteralText(text).flags.includes("d") ? ["indices"] : [];
 
 /**
  * `node` spells a member the source calls or defines at that site, so reads no value there: the `m` of `x.m(…)`, of
@@ -106,6 +93,7 @@ export function programObjects(
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesExec = false;
+  let namesMatch = false;
   const realmObjects = new Set<RealmObject>();
   const memberNames = new Set<string>();
   let readsString = false;
@@ -201,6 +189,7 @@ export function programObjects(
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesExec ||= node.text === REGEXP_EXEC_METHOD;
+      namesMatch ||= node.text === "match";
       if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) {
         const owners = realmObjectsOfMethod(node.text);
         if (owners.length === 0) methodValues.add(node.text);
@@ -222,7 +211,9 @@ export function programObjects(
   const escapes = sourceFiles.some((file) => sourceLetsIntrinsicEscape(file, "Object"));
   if (escapes || [...staticValues].some(isOwnKeyListStatic)) realmFamilies.add("array");
   // (#7715) The realm's `exec` answers an Array, so a program that can call it holds the Array family.
-  if (namesExec && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts })) realmFamilies.add("array");
+  if (namesMatch && (callsStringMethods || wrappers.has("String"))) realmFamilies.add("regexp");
+  if ((namesExec || namesMatch) && holdsRegExpExec({ realmFamilies, regexpUnbuiltMatchParts }))
+    realmFamilies.add("array");
   // A borrowed array method boxes Boolean and Number receivers, which can escape through an inherited length accessor.
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
