@@ -152,10 +152,10 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     expect(r.match(r.sourceValue())).toBe(3);
     expect(r.getPrototypeOf(r.sourceValue())).toBe(fp);
     expect(r.setPrototypeOf(r.sourceValue(), null)).toBe(3);
-    // A source getter still needs a mixed callable owner (`callVector` has no source arm): status 3, no TypeError.
+    // This fixture injects a source getter without registering a source accessor dispatcher.
     const value = r.key(keyTexts.indexOf("value"));
     r.defineAccessor(fp, value, r.sourceValue(), r.undefinedValue(), 822);
-    expect(r.get(fp, value, fp)).toEqual([3, r.undefinedValue()]);
+    expect(() => r.get(fp, value, fp)).toThrow(WebAssembly.RuntimeError);
     expect(nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "%Function.prototype%")).toBe(
       nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "functionPrototype"),
     );
@@ -376,8 +376,9 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     expect(Number(r.controlEntered.value) - before).toBe(5);
     expect(r.vectorAt(vector, 1)).toBe(marker);
     r.defineAccessor(fp, value, control, u, 822);
-    // The production dispatcher explicitly retains this unowned getter as a gap.
-    expect(r.get(thrower, value, receiver)).toEqual([3, u]);
+    // The synthetic getter belongs to the control kernel. Only that kernel can invoke it.
+    expect(r.match(control)).toBe(0);
+    typeError(() => r.get(thrower, value, receiver), r.exception);
     expect(r.has(thrower, value)).toBe(1);
     r.controlMode.value = 5;
     expect(r.controlGet(thrower, value, receiver)).toEqual([1, receiver]);

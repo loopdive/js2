@@ -26,7 +26,7 @@ In `buildBuiltinFunctionMatchDefinition`, test the existing closure root and met
 
 ## Verification
 
-The two displaced-layout fixtures exercise mixed ordinary objects, null, source closures and authentic builtins. The native builtin suite gained two passing tests (32/36 on the base, 34/38 on the branch). Its four pre-existing failures are the callable prototype and recursive reentry tests in both layouts. The type checker and the source-size and function-size checks passed.
+The two displaced-layout fixtures exercise mixed ordinary objects, null, source closures and authentic builtins. Two previously stale accessor expectations failed on the base in both layouts. The fixture injects a source getter without a source dispatcher, which traps. Its synthetic getter belongs to the control kernel, so calling it through the production kernel throws on the realm exception tag. The control kernel still invokes that getter and preserves the receiver on reentry. With these expectations corrected, all 38 tests pass against both the base matcher and the optimized matcher. The type checker and the source-size and function-size checks passed.
 
 All 77 paired standalone required-IR Test262 files kept their verdicts. The 49 ES5-or-earlier files yielded 19 passes, 19 runtime failures and 11 compilation errors. The 28 later-edition files yielded 5 passes, 7 runtime failures and 16 compilation errors. All passes carried verified standalone IR execution evidence. Three direct-compiler fixtures produced byte-identical output in both standalone and JS-host modes.
 
