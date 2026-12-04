@@ -335,10 +335,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
    * `externref`: `null` is its null reference (from-ast's dynamic `null` literal and `=== null` test), and a
    * catch binding reads the exception payload as the dynamic value (provenance models it: a local without an
    * initializer). Invariant: every payload that can reach a catch is in the admitted set (a dynamic value, a boxed
-   * number, `null`) or an Error object, for which every dynamic operation is exact too. A string, Boolean or object
-   * throw, a TDZ ReferenceError and the runtime's null-vector throw (`ref.null extern`, which would read as `null`)
-   * all refuse before a catch today; the slice that makes one reachable updates
-   * tests/issue-7354-x-dynamic-throw.test.ts, which pins each.
+   * number, `null`) or an Error object, including the ReferenceError a module binding's TDZ guard throws.
+   * The throw/catch coverage for admitted payloads and remaining refusals lives in tests/issue-7354-x-dynamic-throw.test.ts.
    */
   readonly resolver: {
     readonly resolveDynamic?: () => ValType;
