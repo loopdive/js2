@@ -60,6 +60,28 @@ it("finds a displaced own shadow when the last hint points at the parent's home 
   );
 }, 180_000);
 
+it("rechecks cached properties after a colliding key reuses a deleted slot", async () => {
+  await agreesWithNode(
+    `
+      function read(o) { return o.added5; }
+      var base = {added5: 41}, o = Object.create(base);
+      o.added5 = 3; o.added32 = 7;
+      var out = "" + read(o) + ":" + read(o);
+      delete o.added5;
+      o.added32 = 8; o.added87 = 9;
+      out += ":" + read(o) + ":" + Object.keys(o)[0] + ":" + Object.keys(o)[1];
+      Object.defineProperty(o, "added5", {configurable: true, enumerable: true, get: function () { return this.added87; }});
+      out += ":" + read(o) + ":" + Object.keys(o)[2];
+      delete o.added5;
+      o.added5 = 12;
+      out += ":" + read(o) + ":" + Object.keys(o)[2];
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
+
 it("refuses an omitted Date.prototype method even though its parent has the same key", async () => {
   await abortsAtRunTime(`var out = typeof Date.prototype.toString;`, runnerOptions(), undefined, freshRealmOut);
 }, 180_000);
