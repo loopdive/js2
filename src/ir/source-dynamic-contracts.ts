@@ -560,17 +560,19 @@ export function programDynamicContracts(
     propertyReadBase && nativeDynamicLane(policy)
       ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
       : undefined;
+  const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
       objects.functions &&
       functionCodeStrict !== undefined &&
       !ts.isSourceFile(code) &&
+      !receiverFree?.has(code) &&
       readsAmbientThisGlobal(code)
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const receivers = receiverBindings(sourceFiles, codeStrictness);
+  const receivers = receiverBindings(sourceFiles, codeStrictness, receiverFree);
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
@@ -676,6 +678,7 @@ export function programDynamicContracts(
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
+  receiverFree: ReadonlySet<ts.Node> | undefined,
 ): {
   readonly closuresBindReceivers: boolean;
   readonly closuresReadArgumentsEntry: boolean;
@@ -690,7 +693,10 @@ function receiverBindings(
       closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
-        functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
+        !receiverFree?.has(node) &&
+        functionCodeStrict !== true &&
+        readsAmbientThisGlobal(node) &&
+        ownThisEscapes(node, GLOBAL_ALIASES);
     }
     ts.forEachChild(node, visit);
   };
