@@ -246,6 +246,14 @@ export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
 }
 
+/** Names that could bind a reference between this call site and the shared script environment. */
+export function namesBeforeScript(site: ts.Node): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (let scope = site.parent; scope && !ts.isSourceFile(scope); scope = scope.parent)
+    for (const name of scopeNames(scope, false)) names.add(name);
+  return names;
+}
+
 /**
  * (#7562) The function whose own arguments object the `arguments` identifier `reference` names, or `undefined` when
  * a declaration binds the name first or none does (a global read). The walk ends at a declaring scope or at the
