@@ -189,6 +189,7 @@ export function fillNativeObjectLookupResources(
       keyEqualsIdx: pack.keyEquals.handle,
       objHashIdx: pack.hash.handle,
       tombstoneFlag: ORDINARY_OBJECT_READ_ENCODING.tombstone,
+      slotHintStringTypeIdx: d.strings.layout.hashedStrTypeIdx,
     }),
   );
   tx.fillFunction(
