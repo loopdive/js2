@@ -19,6 +19,7 @@ export type IrBackendTargetCapability =
   | "host-regexp-constructor"
   | "standalone-function-prototype-call"
   | "native-regexp"
+  | "native-regexp-object"
   | "native-function-methods"
   | "standalone-wrapper-instanceof"
   | "primitive-wrapper-to-primitive"
@@ -119,6 +120,8 @@ export function supportsIrBackendTargetCapability(
   switch (capability) {
     case "host-date-snapshot":
       return profile.backend === "wasmgc" && profile.target === "gc" && profile.allowHostImports;
+    case "native-regexp-object":
+      return false; // Only the Prepared resolver has the realm object resource plan.
     case "host-regexp-constructor":
       return profile.backend === "wasmgc" && profile.target === "gc" && profile.allowHostImports;
     case "standalone-function-prototype-call":

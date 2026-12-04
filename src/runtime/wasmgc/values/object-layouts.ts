@@ -56,3 +56,20 @@ export function createExtensibleOpenObjectDeclaration(objectKey: string, mapKey:
   if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
   return { ...ordinary, parent: { kind: "root" }, final: false };
 }
+
+/** Extend the exact canonical object fields with a single native internal slot. */
+export function createOpenObjectSubtypeDeclaration(
+  name: string,
+  keys: { readonly object: string; readonly propMap: string },
+  slot: Extract<NativeDeclaredType, { readonly kind: "struct" }>["fields"][number],
+): NativeDeclaredType {
+  const ordinary = createOpenObjectDeclaration(keys.object, keys.propMap);
+  if (ordinary.kind !== "struct") throw new Error("ordinary object declaration is not a struct");
+  return {
+    kind: "struct",
+    name,
+    parent: { kind: "resource", typeKey: keys.object },
+    final: true,
+    fields: [...ordinary.fields, slot],
+  };
+}
