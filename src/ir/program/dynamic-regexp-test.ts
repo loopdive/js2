@@ -19,8 +19,8 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { I32, booleanConst } from "./dynamic-value-chains.js";
-import { REGEXP_EXEC_ID } from "./builtin-prototype-keys.js";
-import { REGEXP_PROTOTYPE_ID, type REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_EXEC_ID, REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
+import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
