@@ -141,7 +141,7 @@ export function deriveNativeNumberFormatRequirements(
 ): NativeNumberFormatRequirements | undefined {
   const { program, projection, integerBeforeScratch } = input;
   const census = collectNativeStringValueDemands(program, projection);
-  assertIrRuntimeSupport(program, program.runtimeSupport);
+  assertIrRuntimeSupport(program, program.runtimeSupport, "optimized");
   const calls: NativeNumberFormatCallUse[] = [];
   const entryOf = numberFormatEntries(program.inventory);
   for (const occurrence of census.occurrences) {
@@ -169,7 +169,7 @@ export function deriveNativeNumberFormatRequirements(
     );
   }
   if (calls.length === 0) {
-    if (program.runtimeSupport !== undefined) fail("support remains without formatter calls");
+    if (program.runtimeSupport?.batches.length) fail("support remains without formatter calls");
     return undefined;
   }
   if (typeof integerBeforeScratch !== "boolean") fail("formatter option must be explicitly resolved");
