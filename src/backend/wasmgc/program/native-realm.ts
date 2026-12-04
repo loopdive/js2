@@ -6,6 +6,7 @@ import {
   regexpGetterId,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import { ASCII_METHOD_IDENTITY_FIELD } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import { reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
@@ -445,6 +446,19 @@ export function reserveNativeProgramFoundation(
   return { vectorTypes, stringTypes, earlyStrings, realm };
 }
 
+function reserveAsciiMethodBag(tx: PhysicalModuleReservations, key: string, object: TypeReservation): TypeReservation {
+  const shape = object.object;
+  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== ASCII_METHOD_IDENTITY_FIELD)
+    fail("ASCII method authorization needs the extensible ordinary carrier");
+  return tx.reserveType(key + ":ascii-method-bag", {
+    kind: "struct",
+    name: "$AsciiMethodBag",
+    final: true,
+    superTypeIdx: object.typeIndex,
+    fields: [...shape.fields, { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false }],
+  });
+}
+
 function reserveRealmDate(tx: PhysicalModuleReservations, key: string, object: TypeReservation): TypeReservation {
   const shape = object.object;
   if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== DATE_VALUE_FIELD)
@@ -487,12 +501,15 @@ function reserveKernelResources(
   // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
   // (#7715) A RegExp match Array's elements are keyed by index like an own-names list's.
+  const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
   const arrays = heldRows.some((row) => row.array)
     ? reserveNativeRealmArrays(tx, key, nativeSourceObjectsFormatIndexKeys(features))
     : undefined;
   const layoutRequirements = {
       key: key + ":objects",
-      ...(wrapperKinds.length || holdsDate || regexpLiterals ? { extensible: true as const } : {}),
+      ...(wrapperKinds.length || holdsDate || regexpLiterals || holdsAsciiMethodBag
+        ? { extensible: true as const }
+        : {}),
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
@@ -543,6 +560,7 @@ function reserveKernelResources(
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
+  const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,
@@ -628,6 +646,7 @@ function reserveKernelResources(
     ...(regexp ? { regexp } : {}),
     ...(regexpMatch ? { regexpMatch } : {}),
     ...(heldAccessors.includes("flags") ? { toBooleanUser: true as const } : {}),
+    ...(asciiMethodBag ? { asciiMethodBag } : {}),
   });
   return {
     equality,
@@ -645,6 +664,7 @@ function reserveKernelResources(
     regexpMatch,
     regexpCompiler,
     regexpAccessors,
+    asciiMethodBag,
     lookup,
     storage,
     sameValue,
@@ -737,6 +757,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexp ? [k.regexp.carrier] : []),
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
+    ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
   ];
   const globals: GlobalReservation[] = [
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "global" ? [row.reservation] : [])),

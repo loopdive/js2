@@ -75,6 +75,7 @@ import {
   buildOwnDescriptorDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
+import { buildAdvanceAsciiPrefixDefinition } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
@@ -145,6 +146,7 @@ export interface NativeSourceObjectDependencies {
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
   /** (#7739) A realm body outside these adapters calls ToBoolean (`RegExp.prototype.flags`): reserve it here too. */
   readonly toBooleanUser?: true;
+  readonly asciiMethodBag?: TypeReservation;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -250,6 +252,21 @@ function objectStaticOperands(
     typeError: (message) => builtinTypeError(d, key(message)),
   };
 }
+function sourceFunctionInit(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  methodBagType?: number,
+) {
+  const key = literalKey(tx, dependencies);
+  return buildSourceFunctionInitDefinition({
+    kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+    create: createOperands(dependencies),
+    prototypeKey: key("prototype"),
+    constructorKey: key("constructor"),
+    callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
+    ...(methodBagType !== undefined && { methodBagType }),
+  });
+}
 const RECORD_SIGNATURES = {
   toBoolean: { params: [EXTERNREF], results: [I32] },
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
@@ -271,6 +288,34 @@ function realmToBooleanDefinition(
     }),
   };
 }
+function asciiCursorBody(kind: "methods" | "switch"): Body {
+  return (dependencies, tx) => {
+    const { kernel, flatten, asciiMethodBag } = dependencies;
+    const source = nativeBuiltinFunctionOperands(tx, kernel);
+    const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
+    const id = realmMethodId("String.prototype", "charCodeAt");
+    const mode =
+      kind === "switch"
+        ? ({ kind } as const)
+        : asciiMethodBag
+          ? ({ kind, methodBag: tx.physicalIndex(asciiMethodBag) } as const)
+          : undefined;
+    if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
+      return { locals: [], body: [{ op: "i32.const", value: 0 }] };
+    return buildAdvanceAsciiPrefixDefinition(
+      {
+        kernel: source,
+        strings: flatten.stringPack.layout,
+        stringPrototype: stringPrototype.global,
+        charCodeAt: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle,
+        charCodeAtKey: literalKey(tx, dependencies)("charCodeAt"),
+        flatten: flatten.flatten.handle,
+      },
+      mode,
+    );
+  };
+}
+
 /**
  * An adapter (the contract signature it reserves, its body over the realm's packs and the helpers it calls) or a
  * bound realm function.
@@ -418,6 +463,19 @@ const ROWS = {
       return writeRealmDateTime(tx.physicalIndex(date));
     },
   },
+  "js.object.advance-ascii-prefix": {
+    signature: {
+      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32],
+      results: [I32],
+    },
+    literals: ["charCodeAt"],
+    body: asciiCursorBody("methods"),
+  },
+  "js.object.ascii-switch-exit": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32, I32, I32, I32, I32], results: [I32] },
+    literals: ["charCodeAt"],
+    body: asciiCursorBody("switch"),
+  },
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
     body: ({ kernel, flatten }, tx) =>
@@ -546,15 +604,13 @@ const ROWS = {
   },
   "js.object.init-function": {
     signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32], results: [] },
+    body: (dependencies, tx) => sourceFunctionInit(dependencies, tx),
+  },
+  "js.object.init-ascii-method": {
+    signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },
     body: (dependencies, tx) => {
-      const key = literalKey(tx, dependencies);
-      return buildSourceFunctionInitDefinition({
-        kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
-        create: createOperands(dependencies),
-        prototypeKey: key("prototype"),
-        constructorKey: key("constructor"),
-        callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
-      });
+      if (!dependencies.asciiMethodBag) fail("missing ASCII method authorization bag");
+      return sourceFunctionInit(dependencies, tx, tx.physicalIndex(dependencies.asciiMethodBag));
     },
   },
   "js.object.is-constructor": {
