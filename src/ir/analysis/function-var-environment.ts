@@ -51,3 +51,25 @@ export function resolvesInFunctionVarEnvironment(id: ts.Identifier): boolean {
 export function isFunctionLocalDeclaration(id: ts.Identifier): boolean {
   return ts.findAncestor(id.parent.parent, ts.isFunctionLike) !== undefined;
 }
+
+/** A block-scoped declaration in a Script has a lexical home in its block, loop head, or catch.
+ * An Annex B block function enters the script variable environment only for an effective var copy. */
+export function isScriptLocalDeclaration(id: ts.Identifier): boolean {
+  const declaration = id.parent;
+  if (ts.isFunctionExpression(declaration) || ts.isClassExpression(declaration)) return true;
+  if (ts.isFunctionDeclaration(declaration)) {
+    const file = id.getSourceFile();
+    return annexBBlockFunctions(file).some((fn) => fn.declaration === declaration && !fn.writesVar);
+  }
+  let binding: ts.Node = declaration;
+  while (ts.isBindingElement(binding) || ts.isArrayBindingPattern(binding) || ts.isObjectBindingPattern(binding))
+    binding = binding.parent;
+  if (!ts.isVariableDeclaration(binding)) return false;
+  if (ts.isCatchClause(binding.parent)) return true;
+  const list = binding.parent;
+  return (
+    ts.isVariableDeclarationList(list) &&
+    !!(list.flags & ts.NodeFlags.BlockScoped) &&
+    (!ts.isVariableStatement(list.parent) || !ts.isSourceFile(list.parent.parent))
+  );
+}
