@@ -78,6 +78,13 @@ const NUMERIC_COMPOUND_ASSIGNMENTS: ReadonlySet<ts.SyntaxKind> = new Set<ts.Synt
   ts.SyntaxKind.CaretEqualsToken,
 ]);
 
+/** The binding an identifier reads. A shorthand property name has its own symbol, distinct from its value's. */
+export function identifierValueSymbol(checker: ts.TypeChecker, identifier: ts.Identifier): ts.Symbol | undefined {
+  return ts.isShorthandPropertyAssignment(identifier.parent) && identifier.parent.name === identifier
+    ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
+    : checker.getSymbolAtLocation(identifier);
+}
+
 /** True for a compound assignment operator whose write-back is ToNumeric (`-=`, `**=`, `|=`, …). */
 export function isNumericCompoundAssignment(operator: ts.SyntaxKind): boolean {
   return NUMERIC_COMPOUND_ASSIGNMENTS.has(operator);
