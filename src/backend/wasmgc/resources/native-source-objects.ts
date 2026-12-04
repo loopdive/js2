@@ -21,6 +21,7 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
@@ -606,6 +607,13 @@ const ROWS = {
       if (!dependencies.asciiMethodBag) fail("missing ASCII method authorization bag");
       return sourceFunctionInit(dependencies, tx, tx.physicalIndex(dependencies.asciiMethodBag));
     },
+  },
+  "js.object.has-source-closure-layout": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
+    }),
   },
   "js.object.is-constructor": {
     signature: { params: [EXTERNREF], results: [I32] },

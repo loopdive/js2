@@ -5,7 +5,7 @@ import {
   type BuiltinCallArguments,
   builtinFailure,
   builtinUndefined,
-  sourceClosureOrdinal,
+  hasSourceClosureLayout,
   type BuiltinFunctionBodyOperands,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
@@ -266,9 +266,7 @@ export function buildAccessorCall(
   const source = d.accessorCalls?.[values.length];
   return [
     get(callee),
-    call(d.match),
-    n(sourceClosureOrdinal(d)),
-    { op: "i32.eq" },
+    ...hasSourceClosureLayout(d),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
