@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import vm from "node:vm";
+import { gunzipSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
@@ -576,6 +577,33 @@ describe("both compiler paths side by side (#7656)", () => {
       { scope: "overall", excludeAnnexB: true },
     ])
       assert.deepEqual(await estimated(options), [false, false], JSON.stringify(options));
+  });
+
+  it("plots each published ledger on the existing ES5 standalone IR series only", async () => {
+    const { es5IrCheckpoints } = await import("../website/components/t262-es5-checkpoints.js");
+    const { t262StandaloneHistory } = await import("../website/components/t262-conformance-trend.js");
+    const future = { timestampRaw: "2027-01-01T00:00:00Z", pass: 8100, total: 9029 };
+    const series = (scope, ir) => t262StandaloneHistory([future], (row) => row, scope, ir);
+    const irPoints = series("ES5", true);
+    for (const { timestamp, ledger } of es5IrCheckpoints) {
+      const file = new URL(`../website/public/benchmarks/checkpoints/${ledger}`, import.meta.url);
+      const rows = gunzipSync(readFileSync(file)).toString().trimEnd().split("\n").slice(1);
+      const passed = rows.filter((row) => row.split("\t")[1] === "pass").length;
+      const atCheckpoint = (point) => point.timestamp === timestamp;
+      const point = irPoints.find(atCheckpoint);
+      assert.equal(point.pass, passed);
+      assert.equal(point.total, rows.length);
+      assert.equal(point.rate, (passed / rows.length) * 100);
+      for (const [scope, ir] of [
+        ["ES5", false],
+        ["ES2015", true],
+        ["overall", true],
+        ["ES3 / Core", true],
+      ]) {
+        assert.equal(series(scope, ir).some(atCheckpoint), false);
+      }
+    }
+    assert.equal(irPoints.find((point) => point.timestamp === future.timestampRaw).pass, future.pass);
   });
 
   it("keeps the trend on the path the document was loaded for across a lane switch", async () => {

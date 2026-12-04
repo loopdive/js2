@@ -6,6 +6,7 @@
  * method's is its `__self` parameter, which the integration loop binds. (#7609) At script level, in strict and sloppy
  * code alike, it is the global Environment Record's [[GlobalThisValue]]. Module code binds it to undefined.
  */
+import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -27,6 +28,17 @@ export function bindEntryThis(
   strict: boolean,
 ): void {
   scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
+}
+
+/**
+ * (#7687) A `this` that `bindEntryThis` binds, the dynamic receiver: a function declaration's or function
+ * expression's own, or one an arrow inherits from it. A class member's is its typed `__self`; an object-literal
+ * method's or accessor's, and the script's, are not claimed here.
+ */
+export function isAmbientThis(node: ts.Expression): boolean {
+  if (node.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  const binder = ts.findAncestor(node, (ancestor) => isReceiverBindingFunction(ancestor) || ts.isClassLike(ancestor));
+  return binder !== undefined && (ts.isFunctionExpression(binder) || ts.isFunctionDeclaration(binder));
 }
 
 export type TopLevelThisPlan = (node: ts.Node) => "script" | "module" | "undetermined" | undefined;
