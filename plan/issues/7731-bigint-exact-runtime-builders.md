@@ -267,6 +267,6 @@ The first merge-queue run of PR #7770 failed the import-cycles ratchet: the larg
 `codegen/bigint-wide-parse.ts` had joined the cycle through a new value import of `wideTypes` from `bigint-wide.ts`.
 The pre-push hook does not run this ratchet.
 
-Fix: `wideTypes` moved unchanged into a new leaf module, `src/codegen/bigint-carrier-types.ts`, which has only
+Fix: `wideTypes` moved unchanged into a new leaf module, `src/codegen/context/bigint-carrier-types.ts`, which has only
 type-only imports. Both callers now import it from there. `node scripts/check-import-cycles.mjs` reports the largest
 SCC back at 703 files.
