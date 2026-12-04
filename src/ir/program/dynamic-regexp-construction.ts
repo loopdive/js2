@@ -11,9 +11,9 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
-import { isRealmRegExp } from "./dynamic-regexp-test.js";
+import { hasDefaultRegExpMatch, isRealmRegExp } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsFamily } from "./dynamic-value-kinds.js";
+import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
@@ -62,12 +62,34 @@ export function dynamicRegExpConstruction(
       b.branch(outside, (s) => b.abort(instr, "RegExp pattern outside the run-time compiler", s), answered, r, CARRIER),
     ];
   };
-  if (pattern === undefined || !b.kinds.kindsOf(pattern).includes("object")) return construct(instr.result!);
-  // IsRegExp (§7.2.8) reads @@match first, but this path refuses every read of `Symbol` (it is not in scope), so no
-  // object here can carry @@match: the realm's [[RegExpMatcher]] test is exact.
+  if (pattern === undefined || !b.kinds.kindsOf(pattern).some((kind) => IS_OBJECT[kind]))
+    return construct(instr.result!);
   const copies = b.fresh();
+  // IsRegExp first consults @@match. The admitted realm can inherit the
+  // original method through Object.create even when the pattern has no matcher slot.
+  const unmodelled: Arm = (r) => b.abort(instr, "RegExp construction from a RegExp", r);
+  if (b.program.objects.namesSymbol) {
+    const object = b.fresh();
+    return [
+      ...b.anyKind(instr, ["object", "function"], pattern, object),
+      b.branch(
+        object,
+        (r) => b.abort(instr, "RegExp construction with a possible Symbol.match override", r),
+        construct,
+        instr.result!,
+        CARRIER,
+      ),
+    ];
+  }
+  const branded = b.fresh();
   return [
-    ...isRealmRegExp(b, instr, pattern, copies),
-    b.branch(copies, (r) => b.abort(instr, "RegExp construction from a RegExp", r), construct, instr.result!, CARRIER),
+    ...hasDefaultRegExpMatch(b, instr, pattern, copies),
+    b.branch(
+      copies,
+      unmodelled,
+      (r) => [...isRealmRegExp(b, instr, pattern, branded), b.branch(branded, unmodelled, construct, r, CARRIER)],
+      instr.result!,
+      CARRIER,
+    ),
   ];
 }

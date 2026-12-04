@@ -20,7 +20,7 @@ import { IS_OBJECT, holdsFamily } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
 import { I32, booleanConst } from "./dynamic-value-chains.js";
 import { REGEXP_EXEC_ID } from "./builtin-prototype-keys.js";
-import type { REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
+import { REGEXP_PROTOTYPE_ID, type REGEXP_MATCH_CONTRACTS } from "../../runtime/contracts/native-realm-catalog.js";
 import { REGEXP_GLOBAL_ANSWER } from "../../shared/contracts/regexp-global-answer.js";
 
 type Arm = (result: IrValueId) => IrInstr[];
@@ -296,6 +296,35 @@ function builtinExec<C extends MatchContract>(
   ];
 }
 
+/**
+ * In the realm that cannot name Symbol.match, the original @@match method is
+ * present on %RegExp.prototype% itself and on ordinary objects inheriting it.
+ * A program can inherit this method without allocating a branded RegExp.
+ */
+export function hasDefaultRegExpMatch(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  pattern: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  const [object, prototype, same, inherited] = Array.from({ length: 4 }, b.fresh);
+  return [
+    ...b.anyKind(instr, ["object"], pattern, object),
+    b.branch(
+      object,
+      (r) => [
+        ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
+        b.intrinsic(instr, "js.value.strict_eq", [pattern, prototype], same),
+        realmCall("js.object.inherits", [pattern, prototype], inherited),
+        { kind: "binary", op: "i32.or", lhs: same, rhs: inherited, result: r, resultType: BOOLEAN },
+      ],
+      (r) => [booleanConst(false, r)],
+      result,
+      BOOLEAN,
+    ),
+  ];
+}
+
 /** String.prototype.match for the default @@match protocol with RegExp operands. Read the
  * flags and exec from the live receiver after converting the subject. */
 export function regexpStringMatch(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
@@ -328,15 +357,16 @@ export function regexpStringMatch(b: ObjectStaticBuilders, call: BuiltinCall, re
       ),
     ];
   };
-  const once: Arm = (r) =>
-    execDispatch(
+  const builtin: Arm = (r) =>
+    requireRegExp(
       b,
       instr,
       reg,
-      overridden,
       (v) => builtinExec(b, instr, reg, subject, "js.object.regexp-exec", [], v),
+      (v) => regexpTypeError(b, call, "RegExp exec requires a RegExp receiver", v),
       r,
     );
+  const once: Arm = (r) => execDispatch(b, instr, reg, overridden, builtin, r);
   const match: Arm = (r) => {
     const body: IrInstr[] = [
       b.text("flags", name),
@@ -367,11 +397,13 @@ export function regexpStringMatch(b: ObjectStaticBuilders, call: BuiltinCall, re
       b.branch(outside, unsupported, (v) => [carried(made, v)], r, CARRIER),
     ];
   };
+  const defaultMatch = b.fresh();
   const run: Arm = (r) => [
+    ...(pattern === undefined ? [] : hasDefaultRegExpMatch(b, instr, pattern, defaultMatch)),
     ...stringArgument(b, instr, receiver, subject),
     ...(pattern === undefined
       ? fresh(reg)
-      : requireRegExp(b, instr, pattern, (v) => [carried(pattern, v)], fresh, reg)),
+      : [b.branch(defaultMatch, (v) => [carried(pattern, v)], fresh, reg, CARRIER)]),
     ...match(r),
   ];
   return [
