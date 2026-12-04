@@ -302,7 +302,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): Instr[] {
   ];
 }
 
-export function buildObjectKeyEqualsBody(resources: ObjectKeyResources): Instr[] {
+export function buildObjectKeyEqualsBody(resources: ObjectKeyResources, flattenStoredKey = true): Instr[] {
   const { anyStrTypeIdx, symbolTypeIdx, strFlattenIdx, strEqualsIdx } = resources;
   return [
     { op: "local.get", index: 1 }, // searchIsSym
@@ -327,7 +327,7 @@ export function buildObjectKeyEqualsBody(resources: ObjectKeyResources): Instr[]
         },
       ],
       else: [
-        // string search: ref.test $AnyString(storedKey) && str_equals(flatten(storedKey), fkey)
+        // A string search never matches a stored Symbol.
         { op: "local.get", index: 0 },
         { op: "ref.test", typeIdx: anyStrTypeIdx },
         {
@@ -336,7 +336,7 @@ export function buildObjectKeyEqualsBody(resources: ObjectKeyResources): Instr[]
           then: [
             { op: "local.get", index: 0 },
             { op: "ref.cast", typeIdx: anyStrTypeIdx },
-            { op: "call", funcIdx: strFlattenIdx },
+            ...(flattenStoredKey ? ([{ op: "call", funcIdx: strFlattenIdx }] satisfies Instr[]) : []),
             { op: "local.get", index: 3 }, // fkey (ref_null $NativeString)
             { op: "ref.as_non_null" },
             { op: "call", funcIdx: strEqualsIdx },
