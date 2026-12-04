@@ -176,7 +176,6 @@ import {
   fillNativeSourceObjectResources,
   nativeSourceObjectReservationInventory,
   requireCompletedNativeSourceObjects,
-  nativeSourceObjectsFormatIndexKeys,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
 
@@ -499,13 +498,10 @@ function reserveKernelResources(
   const wrapperKinds = heldWrapperKinds(heldRows);
   const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
   const regexpLiterals = pack.strings.regexp?.literals;
-  // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
-  // (#7715) A RegExp match Array's elements are keyed by index like an own-names list's.
   const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
-  const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(tx, key, nativeSourceObjectsFormatIndexKeys(features))
-    : undefined;
+  // The descriptor pack delegates array definitions, including length changes, to this resource.
+  const arrays = heldRows.some((row) => row.array) ? reserveNativeRealmArrays(tx, key) : undefined;
   const layoutRequirements = {
       key: key + ":objects",
       ...(wrapperKinds.length || holdsDate || regexpLiterals || holdsAsciiMethodBag
