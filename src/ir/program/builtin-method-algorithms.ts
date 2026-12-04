@@ -10,9 +10,9 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, I32, booleanConst, boxedBoolean, carried } from "./dynamic-value-chains.js";
-import { F64 } from "./dynamic-value-types.js";
+import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried } from "./dynamic-value-chains.js";
+import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
@@ -40,10 +40,7 @@ export interface BuiltinCall {
 export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const numbers = [args[0], args[1]].map((value) => {
     const id = b.fresh();
-    const body: IrInstr[] =
-      value === undefined
-        ? [{ kind: "const", value: { kind: "f64", value: NaN }, result: id, resultType: F64 }]
-        : b.toNumber(instr, value, id);
+    const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
     return { id, body };
   });
   const power = b.fresh();
@@ -64,16 +61,6 @@ const constant =
   (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
 export const isUncoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
-
-/** The TypeError `message` for an `undefined` or `null` receiver, into the arm's unread answer. */
-export const receiverTypeError = (
-  b: ObjectStaticBuilders,
-  call: BuiltinCall,
-  message: string,
-  r: IrValueId,
-): IrInstr[] =>
-  typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(call.instr, "js.value.undefined", [], r));
-const TO_OBJECT = "Cannot convert undefined or null to object";
 
 /**
  * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
@@ -96,7 +83,7 @@ export function ownProperty(
     operation: `Object.prototype.${method}`,
   });
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    isUncoercible(kind) ? receiverTypeError(b, call, TO_OBJECT, r) : owned(kind, r);
+    isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : owned(kind, r);
   return [
     // A missing argument is `undefined`, whose ToString is "undefined".
     ...(argument === undefined ? [b.text("undefined", text)] : toPropertyKey(b, instr, argument, text)),
@@ -126,7 +113,7 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       receiver,
       r,
       (thisKind, s) =>
-        isUncoercible(thisKind) ? receiverTypeError(b, call, TO_OBJECT, s) : boxedBoolean(b, instr, walk(kind), s),
+        isUncoercible(thisKind) ? typeErrorAnswer(b, instr, TO_OBJECT, s) : boxedBoolean(b, instr, walk(kind), s),
       receiverKinds(b, call.receiver, call.detached),
       CARRIER,
     );

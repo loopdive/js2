@@ -22,7 +22,12 @@
  * `with` / direct `eval`.
  */
 import { ts } from "../ts-api.js";
-import { hasDynamicScope, outermostParenthesized, type IdentifierWrite } from "../shared/binding-writes.js";
+import {
+  hasDynamicScope,
+  identifierValueSymbol,
+  outermostParenthesized,
+  type IdentifierWrite,
+} from "../shared/binding-writes.js";
 import { bindingWrites } from "../shared/binding-write-index.js";
 import {
   isValueReference,
@@ -47,15 +52,27 @@ export function scriptVarWrites(
 }
 
 /**
+ * (#7687) The identifier writes into the binding `name` declares other than its own declaration, on the Prepared
+ * path (module doc), or `undefined` when they are unknown ({@link identifierWrites}). Unlike {@link scriptVarWrites}
+ * it does not decline under `with` / direct `eval`: on this path those refuse at their own site.
+ */
+export function preparedOtherWrites(
+  checker: ts.TypeChecker,
+  name: ts.Identifier,
+): readonly IdentifierWrite[] | undefined {
+  return identifierWrites(checker, name)?.filter((write) => write.target !== name);
+}
+
+/**
  * (#7354 H2) Whether anything but its own declaration stores into the binding `name` declares (a `var`'s or a
  * function declaration's name), on the Prepared path (module doc). (#7372 2a-3) An Annex B block function of the
  * script writes a script binding of its name when it is evaluated.
  */
 export function preparedBindingRewritten(checker: ts.TypeChecker, name: ts.Identifier): boolean {
-  const writes = identifierWrites(checker, name);
+  const writes = preparedOtherWrites(checker, name);
   return (
     writes === undefined ||
-    writes.some((write) => write.target !== name) ||
+    writes.length > 0 ||
     (isScriptBindingName(name) && annexBWritesScriptBinding(name.getSourceFile(), name.text))
   );
 }
@@ -133,10 +150,7 @@ export function scriptVarReadsFollowInitializer(
     if (!isValueReference(node)) return false;
     const user = outermostParenthesized(node);
     if (ts.isBinaryExpression(user.parent) && user.parent.left === user && isPlainAssignment(user.parent)) return false;
-    // A shorthand property's name resolves to the property; the binding it reads is its value symbol.
-    const symbol = ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
+    const symbol = identifierValueSymbol(checker, node);
     // An unresolved name (inside `with`, the checker binds none) may be this binding.
     return symbol === binding || symbol === undefined;
   };

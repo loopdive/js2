@@ -46,13 +46,15 @@ import {
 } from "./dynamic-builtin-methods.js";
 import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
-import { typeErrorThen } from "./dynamic-realm-calls.js";
+import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
+import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayPop } from "./dynamic-array-pop.js";
+import { arrayPush } from "./dynamic-array-push.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -97,11 +99,14 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
+const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
+
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
- * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the conversion
- * methods (`conversionMethods`), `Array.isArray` where it holds the Array family, the statics it reads as values, and
- * `Function.prototype` (whose call answers `undefined`) where it holds the Function family.
+ * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
+ * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
+ * family, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds the
+ * Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -146,12 +151,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "array")
       ? [
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
-          identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayJoin), arrayJoin, {
-            name: BUILTIN_RUNG_NAMES.arrayJoin,
-          }),
-          identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayPop), arrayPop, {
-            name: BUILTIN_RUNG_NAMES.arrayPop,
-          }),
+          ...BUILTIN_RUNG_NAMES.array.map((name) =>
+            identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
+          ),
         ]
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
@@ -211,12 +213,7 @@ export function dynamicPrototypeMethodCall(
       b.branch(
         callable,
         (s) => b.abort(instr, "call of a different builtin through a method value", s),
-        (s) =>
-          typeErrorThen(
-            { ...b, carrier: CARRIER },
-            "Value is not callable",
-            b.intrinsic(instr, "js.value.undefined", [], s),
-          ),
+        (s) => typeErrorAnswer(b, instr, "Value is not callable", s),
         r,
         CARRIER,
       ),
