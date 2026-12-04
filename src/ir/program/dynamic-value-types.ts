@@ -45,6 +45,14 @@ export const statementIf = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr
   resultType: null,
 });
 
+/** (#7732) A Boolean of two f64s (`f64.eq`, `f64.le`, `f64.lt`) or two Booleans (`i32.and`) into `result`. */
+export const booleanOf = (
+  op: "f64.eq" | "f64.le" | "f64.lt" | "i32.and",
+  lhs: IrValueId,
+  rhs: IrValueId,
+  result: IrValueId,
+): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: BOOLEAN });
+
 /** The carrier value `value` (a native string or a carrier value) into `result`, unchanged. */
 export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({
   kind: "coerce.to_externref",
