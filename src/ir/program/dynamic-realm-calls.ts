@@ -16,7 +16,7 @@ import {
   WRAPPER_DATA,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 
 /** The call of the realm's `feature` on `args`, its result (if the contract has one) into `result`. */
@@ -115,6 +115,27 @@ export type RealmConstruction = Extract<IrInstr, { kind: "call" | "dyn.construct
 export type RealmConstructionBuilders = ChainBuilders & {
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
+
+/**
+ * A realm constructor's argument read as absent where it is missing or `undefined` (an Error's message,
+ * RegExpInitialize's pattern and flags): `absent` where it may be, `present` of the value where it is anything else.
+ */
+export function unlessUndefined(
+  b: ChainBuilders,
+  instr: RealmConstruction,
+  value: IrValueId | undefined,
+  arms: { readonly absent: Arm; readonly present: (value: IrValueId) => Arm },
+  result: IrValueId,
+  resultType: IrType,
+): IrInstr[] {
+  if (value === undefined) return arms.absent(result);
+  if (!b.kinds.kindsOf(value).includes("undefined")) return arms.present(value)(result);
+  const isUndefined = b.fresh();
+  return [
+    ...b.anyKind(instr, ["undefined"], value, isUndefined),
+    b.branch(isUndefined, arms.absent, arms.present(value), result, resultType),
+  ];
+}
 
 /**
  * (#7557) The front end's helper symbol for the realm's built-in caller's body (`realm-builtin-caller.ts`): its

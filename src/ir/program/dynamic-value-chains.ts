@@ -80,6 +80,9 @@ export function knownKinds(
 }
 export type KnownKinds = ReturnType<typeof knownKinds>;
 
+/** One arm of a chain or a branch: its instructions, answering into `result`. */
+export type Arm = (result: IrValueId) => IrInstr[];
+
 /** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
 export type AbortSite = (reason: string) => number | undefined;
 

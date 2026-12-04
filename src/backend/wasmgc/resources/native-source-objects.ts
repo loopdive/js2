@@ -52,7 +52,6 @@ import {
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
-import { buildToBooleanBody, buildToBooleanLocals } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import {
   buildToPropertyDescriptorDefinition,
   DESCRIPTOR_RECORD_LITERALS,
@@ -129,6 +128,8 @@ export interface NativeSourceObjectDependencies {
   readonly date?: TypeReservation;
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
+  /** The dynamic value owner supplies ToBoolean to descriptor conversion. */
+  readonly toBoolean?: FunctionReservation;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -174,9 +175,8 @@ function parseNumberBindings(
   };
 }
 type Signature = { readonly params: readonly ValType[]; readonly results: readonly ValType[] };
-/** (#7354 O1) ToBoolean and ToPropertyDescriptor: one function each, reserved once for every adapter that reads descriptors. */
+/** (#7354 O1) Descriptor-reading adapters share one ToPropertyDescriptor function. */
 interface RecordHelpers {
-  readonly toBoolean: FuncHandle;
   readonly toPropertyDescriptor: FuncHandle;
 }
 type Helpers = RecordHelpers | undefined;
@@ -217,26 +217,8 @@ function objectStaticOperands(
   };
 }
 const RECORD_SIGNATURES = {
-  toBoolean: { params: [EXTERNREF], results: [I32] },
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-/** ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's types. */
-function toBooleanDefinition(
-  { values, kernel }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
-): SourceObjectDefinition {
-  return {
-    locals: buildToBooleanLocals(),
-    body: buildToBooleanBody({
-      anyValueTypeIdx: values.types.anyValue.typeIndex,
-      internalizeOnce: true,
-      boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
-      boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
-      bigIntTypeIdx: undefined,
-      anyStringTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
-    }),
-  };
-}
 /**
  * An adapter (the contract signature it reserves, its body over the realm's packs and the helpers it calls) or a
  * bound realm function.
@@ -280,6 +262,11 @@ const ROWS = {
   },
   "js.object.is-regexp": {
     binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
+  },
+  // (#7699) The flags, the run-time compile and its SyntaxError, then the object `create-regexp` builds.
+  "js.object.construct-regexp": {
+    binds: ({ regexp }) => regexp?.construct ?? fail("missing RegExp construction"),
+    literals: ["lastIndex", "SyntaxError", "Invalid regular expression"],
   },
   "js.object.regexp-match": {
     binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
@@ -381,7 +368,7 @@ const ROWS = {
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
-  "js.object.create-range-error": { binds: ({ errors }) => errors.newRangeError!, literals: ["RangeError"] },
+  "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
@@ -647,6 +634,9 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
 /** (#7574, #7710, #7715) Whether a served contract formats array index keys, which the realm arrays then reserve. */
 export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
   features.some((feature) => isServed(feature) && rowOf(feature).formatsIndexKeys === true);
+/** Whether the adapter converts descriptor attributes with ToBoolean. */
+export const nativeSourceObjectReadsDescriptor = (feature: OrdinaryObjectRuntimeFeature): boolean =>
+  isServed(feature) && adapterOf(feature)?.readsDescriptors === true;
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [
@@ -671,8 +661,8 @@ export interface NativeSourceObjectReservations {
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly daysFromCivil?: FunctionReservation;
-  /** The record helpers, when a served adapter reads descriptors. */
-  readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
+  /** ToPropertyDescriptor, when a served adapter reads descriptors. */
+  readonly toPropertyDescriptor?: FunctionReservation;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -713,9 +703,9 @@ export function reserveNativeSourceObjectResources(
     const { params, results } = RECORD_SIGNATURES[name];
     return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
   };
-  const helpers = served.some(({ feature }) => adapterOf(feature)?.readsDescriptors)
-    ? { toBoolean: reserveHelper("toBoolean"), toPropertyDescriptor: reserveHelper("toPropertyDescriptor") }
-    : undefined;
+  const readsDescriptors = features.some(nativeSourceObjectReadsDescriptor);
+  if (readsDescriptors && !dependencies.toBoolean) fail("descriptor conversion requires the planned ToBoolean");
+  const toPropertyDescriptor = readsDescriptors ? reserveHelper("toPropertyDescriptor") : undefined;
   const calendarKey = realmKey + ":source-objects:helper:days-from-civil";
   const i64 = { kind: "i64" } as const;
   const daysFromCivil = served.some(({ feature }) => feature === "js.object.date-utc")
@@ -724,7 +714,7 @@ export function reserveNativeSourceObjectResources(
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
-    helpers,
+    toPropertyDescriptor,
     daysFromCivil,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
@@ -738,32 +728,29 @@ export function nativeSourceObjectReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
-  const { helpers, daysFromCivil } = requireOwner(tx, pack);
+  const owner = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
-    ...(daysFromCivil ? [daysFromCivil] : []),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
+    ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ];
 }
-
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): void {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
-  const { helpers } = owner;
-  const handles: Helpers = helpers && {
-    toBoolean: helpers.toBoolean.handle,
-    toPropertyDescriptor: helpers.toPropertyDescriptor.handle,
-  };
-  if (helpers) {
-    tx.fillFunction(helpers.toBoolean, toBooleanDefinition(owner.dependencies, tx));
+  const { toPropertyDescriptor } = owner;
+  const handles: Helpers = toPropertyDescriptor && { toPropertyDescriptor: toPropertyDescriptor.handle };
+  if (toPropertyDescriptor)
     tx.fillFunction(
-      helpers.toPropertyDescriptor,
-      buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
+      toPropertyDescriptor,
+      buildToPropertyDescriptorDefinition(
+        objectStaticOperands(owner.dependencies, tx),
+        owner.dependencies.toBoolean!.handle,
+      ),
     );
-  }
   if (owner.daysFromCivil) tx.fillFunction(owner.daysFromCivil, buildDateDaysFromCivil());
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
@@ -779,11 +766,10 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
-  const { helpers } = owner;
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);
   return pack;

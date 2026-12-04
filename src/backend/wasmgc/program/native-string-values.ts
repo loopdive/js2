@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { regexpGetterId } from "../../../runtime/contracts/native-realm-catalog.js";
+import { nativeSourceObjectReadsDescriptor } from "../resources/native-source-objects.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
@@ -280,8 +282,15 @@ export function selectNativeLiteralDemand(
   }
 }
 
-/** The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives. */
-const REGEXP_MATCHING: ReadonlySet<string> = new Set(["js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]);
+/**
+ * The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives, and (#7699)
+ * the construction, whose matcher is the literal table's carrier.
+ */
+const REGEXP_MATCHING: ReadonlySet<string> = new Set([
+  "js.object.is-regexp",
+  "js.object.construct-regexp",
+  ...REGEXP_MATCH_CONTRACTS,
+]);
 
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(
@@ -336,6 +345,8 @@ export function planNativeStringValuePhysical(
   const dynamicValues = selectNativeDynamicValues(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
+    realmRequirements?.description.intrinsics.includes(regexpGetterId("flags")) ||
+      objectUses.some(({ feature }) => nativeSourceObjectReadsDescriptor(feature)),
   );
   const numeric =
     invocation ||

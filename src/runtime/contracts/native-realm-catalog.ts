@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { RE_FLAGS } from "./regexp-bytecode.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -20,7 +21,7 @@ export type NativeRealmProperty = {
   readonly legacy?: true;
 } & (
   | { readonly kind: "data"; readonly writable: boolean; readonly value: NativeRealmPropertyValue }
-  | { readonly kind: "accessor"; readonly get: string; readonly set: string }
+  | { readonly kind: "accessor"; readonly get: string; readonly set?: string }
 );
 export interface NativeRealmIntrinsic {
   readonly id: string;
@@ -83,8 +84,16 @@ function data(
 function reference(name: string, id: string, writable = true, configurable = true): NativeRealmProperty {
   return data(name, { kind: "intrinsic", id }, writable, configurable);
 }
-function accessor(name: string, get: string, set: string): NativeRealmProperty {
-  return { key: key(name), kind: "accessor", get, set, enumerable: false, configurable: true };
+/** An accessor property; (#7739) without `set`, its [[Set]] is undefined. */
+function accessor(name: string, get: string, set?: string): NativeRealmProperty {
+  return {
+    key: key(name),
+    kind: "accessor",
+    get,
+    ...(set === undefined ? {} : { set }),
+    enumerable: false,
+    configurable: true,
+  };
 }
 function callable(
   id: string,
@@ -208,7 +217,9 @@ export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
  * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
  */
-export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12 } as const);
+export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12, SyntaxError: -13 } as const);
+/** (#7350 B3e, #7699) The errors a realm builds beyond its TypeError, each only where the program can raise it. */
+export type RaisedErrorName = Exclude<keyof typeof NATIVE_ERROR_TAGS, "TypeError">;
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -229,6 +240,15 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+/**
+ * (#7739) %RegExp.prototype%'s getter-only accessors (§22.2.6): `flags`, the flag getters (`RE_FLAGS`, in `flags`'
+ * order) and `source`, whose answer for %RegExp.prototype% itself is `"(?:)"`.
+ */
+export const REGEXP_ACCESSORS = ["flags", ...RE_FLAGS.map(([getter]) => getter), "source"] as const;
+export type RegExpAccessor = (typeof REGEXP_ACCESSORS)[number];
+export const regexpGetterId = (name: RegExpAccessor) => `%get RegExp.prototype.${name}%`;
+export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpGetterId);
+export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match and `exec`'s Array. Kept here, below both
  * the IR and the backend, so neither imports the other for it.
@@ -591,6 +611,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   REGEXP_PROTOTYPE_ID,
   REGEXP_TEST_ID,
   REGEXP_EXEC_ID,
+  ...REGEXP_GETTER_IDS,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -818,7 +839,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
     ["RegExpAlloc", "RegExpInitialize"],
     [reference("prototype", REGEXP_PROTOTYPE_ID, false, false)],
     true,
-    "unavailable",
+    "native",
   );
   return [
     { ...regexpConstructor, aliases: [REGEXP_ID, "RegExp"], identityOnly: ["length", "name", "prototype"] },
@@ -826,10 +847,23 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
+        ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
-      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
+    ...REGEXP_ACCESSORS.map((name) =>
+      callable(
+        regexpGetterId(name),
+        `get ${name}`,
+        0,
+        `get RegExp.prototype.${name}`,
+        name === "flags" ? ["Get", "ToBoolean"] : name === "source" ? ["EscapeRegExpPattern"] : ["RegExpHasFlag"],
+        [],
+        false,
+        "native",
+      ),
+    ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 
