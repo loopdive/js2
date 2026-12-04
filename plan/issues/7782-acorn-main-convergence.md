@@ -73,3 +73,11 @@ Node compiled its Wasm module in 15.03/14.41 ms, initialization took
 31.89/32.61 ms, and the residual process/harness overhead was 29.28/35.38 ms.
 The first cold parse took 1081.63/1200.07 ms. These timings use forward/reverse
 process orders and the same artifact as the warm comparison.
+
+On the same 23-case composition, an isolated comparison of PR #7788 changed
+one of 1,081 raw function bodies. The O4 control reproduced the preceding
+6,536,141-byte artifact exactly. The candidate grew by 138 bytes. Both passed
+all 23 AST comparisons. Forward/reverse warm medians fell from 353.91/386.54
+to 279.40/307.00 ms. It won 34 of 36 paired blocks, with a median reduction of
+21.11% (block-bootstrap 95% interval 20.18–21.75%). Separate instrumentation
+counted 10,973,552 hash calls per self-parse before and 519,799 after.

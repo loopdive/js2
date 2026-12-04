@@ -1,5 +1,5 @@
 ---
-id: 7700
+id: 7783
 title: "Prepared path: String.prototype replace / split / match with a string pattern"
 status: ready
 created: 2026-12-02
