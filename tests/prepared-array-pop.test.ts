@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// #7723: Array.prototype.pop on the Prepared standalone path, for arrays and borrowed array-like receivers.
 import { afterEach, expect, it, vi } from "vitest";
 import { compile, requiredPreparedEmission } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
@@ -84,4 +85,15 @@ it("boxes primitive receivers of borrowed pop and exposes the correct object to 
     delete Object.prototype.length;
     out += ":" + writes + ":" + Object.prototype.toString.call(boolean) + ":" + String(boolean.valueOf())
       + ":" + Object.prototype.toString.call(number) + ":" + String(number.valueOf());
+  `));
+
+// #7694: the Array family may come only from Object.getOwnPropertyNames; borrowed pop and push still box a Boolean or
+// Number receiver (their Boolean and Number wrappers are reserved after that family is known).
+it("boxes Boolean and Number receivers when the Array family comes from getOwnPropertyNames", () =>
+  agrees(`
+    var names = Object.getOwnPropertyNames;
+    var list = names({});
+    var pop = list.pop, push = list.push;
+    var out = String(pop.call(true)) + ":" + String(pop.call(1)) + ":" + String(push.call(false))
+      + ":" + String(push.call(2, "x"));
   `));
