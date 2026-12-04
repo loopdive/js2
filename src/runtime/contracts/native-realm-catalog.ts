@@ -349,7 +349,7 @@ const jsonMethods: readonly Method[] = [
   ["parse", 2, ["ToString", "ParseJSON", "InternalizeJSONProperty"]],
   ["stringify", 3, ["SerializeJSONProperty"]],
   ["rawJSON", 1, ["ToString", "ParseJSON"]],
-  ["isRawJSON", 1, []],
+  ["isRawJSON", 1, ["[[IsRawJSON]]"]],
 ];
 export const JSON_METHOD_IDS = jsonMethods.map(([name]) => realmMethodId("JSON", name));
 
