@@ -33,15 +33,12 @@ export function buildHintedDataGet(
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
     { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
   ];
-  // The lookup owns virtual String properties and the gaps of identity-only rows.
-  const guardOrdinary = (): Instr[] => [
-    ...(stringWrapperType === undefined
-      ? []
-      : [get(base), { op: "ref.test", typeIdx: stringWrapperType } as Instr, miss]),
-    ...(holdsIdentityOnlyObject(d)
-      ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" } as Instr, miss]
-      : []),
-  ];
+  const rejectStringWrapper: Instr[] =
+    stringWrapperType === undefined ? [] : [get(base), { op: "ref.test", typeIdx: stringWrapperType }, miss];
+  const rejectIdentityOnly = (): Instr[] =>
+    holdsIdentityOnlyObject(d)
+      ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" }, miss]
+      : [];
   const returnHintedData = (): Instr => ({
     op: "block",
     blockType: empty,
@@ -96,10 +93,13 @@ export function buildHintedDataGet(
           { op: "ref.test", typeIdx: hashedStringType },
           { op: "i32.eqz" },
           miss,
-          ...guardOrdinary(),
+          ...rejectIdentityOnly(),
           ...objectField(OBJECT_FIELD.props),
           set(map),
           returnHintedData(),
+          // String [[GetOwnProperty]] checks stored own descriptors before virtual indices.
+          // An exact live data hit is final. A table miss cannot prove the property absent.
+          ...rejectStringWrapper,
           get(key),
           { op: "ref.cast", typeIdx: hashedStringType },
           { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_HASH_FIELD },
@@ -160,7 +160,8 @@ export function buildHintedDataGet(
           { op: "local.tee", index: base },
           { op: "ref.is_null" },
           miss,
-          ...guardOrdinary(),
+          ...rejectStringWrapper,
+          ...rejectIdentityOnly(),
           ...objectField(OBJECT_FIELD.props),
           set(map),
           returnHintedData(),
