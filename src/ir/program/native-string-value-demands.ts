@@ -92,16 +92,24 @@ export interface NativeStringValueIntrinsicDemand {
   readonly instruction: IrInstrIntrinsic;
 }
 
+export interface NativeStringValueOwner {
+  readonly unitId: IrUnitId;
+  readonly programFunction: PreparedIrFunction;
+  readonly projectedFunction: PreparedIrFunction;
+}
+
+/** The census looked up by owner: its row, and its occurrence indices in ascending order (both views, maybe none). */
+export interface NativeStringValueOwnerIndex {
+  readonly owners: ReadonlyMap<IrUnitId, NativeStringValueOwner>;
+  readonly occurrences: ReadonlyMap<IrUnitId, readonly number[]>;
+}
+
 export interface NativeStringValueDemands {
   /** Borrowed exact prepared objects; these are not acceptance tokens. */
   readonly program: PreparedIrProgram;
   readonly projection: PreparedIrProgramRuntimeProjection;
 
-  readonly owners: readonly {
-    readonly unitId: IrUnitId;
-    readonly programFunction: PreparedIrFunction;
-    readonly projectedFunction: PreparedIrFunction;
-  }[];
+  readonly owners: readonly NativeStringValueOwner[];
 
   /** Preserve the complete snapshot, including unused namespaces/rows. */
   readonly allocations: AllocRegistrySnapshot;
@@ -138,6 +146,30 @@ export function collectNativeStringValueDemands(
   if (!isIssuedTypedIrProgram(program)) return buildInventory(program, projection);
   if (!program.runtime.includes(projection)) fail("foreign selected projection");
   return inventories.check(projection, () => buildInventory(program, projection));
+}
+
+const ownerIndexes = settledChecks<NativeStringValueDemands, NativeStringValueOwnerIndex>();
+
+/** (#7695) Built once per census that can no longer change; a scan per lookup made the requirement passes quadratic. */
+export function indexNativeStringValueOwners(demands: NativeStringValueDemands): NativeStringValueOwnerIndex {
+  return ownerIndexes.check(demands, () => buildOwnerIndex(demands));
+}
+
+function buildOwnerIndex(demands: NativeStringValueDemands): NativeStringValueOwnerIndex {
+  const owners = new Map<IrUnitId, NativeStringValueOwner>();
+  const occurrences = new Map<IrUnitId, number[]>();
+  for (const owner of demands.owners)
+    if (!owners.has(owner.unitId)) {
+      owners.set(owner.unitId, owner);
+      occurrences.set(owner.unitId, []);
+    }
+  // A row with no buffer or no owner row is left out, so the caller that meets it fails with its own message.
+  for (const [occurrence, row] of demands.occurrences.entries()) {
+    const unitId = demands.buffers[row.bufferIndex]?.ownerUnitId;
+    if (unitId !== undefined) occurrences.get(unitId)?.push(occurrence);
+  }
+  for (const list of occurrences.values()) Object.freeze(list);
+  return Object.freeze({ owners, occurrences });
 }
 
 /** Descriptive census only. The coordinator still authenticates the complete program. */
@@ -295,11 +327,12 @@ function buildInventory(
  * (the box of a string into a dynamic value, a thrown string) is a `coerce.to_externref` of a string-typed value.
  */
 export function nativeStringsReachCarrier(demands: NativeStringValueDemands): boolean {
+  const index = indexNativeStringValueOwners(demands);
   const types = new Map<IrUnitId, ReturnType<typeof irValueTypes>>();
   return demands.occurrences.some((row) => {
     const buffer = demands.buffers[row.bufferIndex]!;
     if (buffer.view !== "projection" || row.instruction.kind !== "coerce.to_externref") return false;
-    const owner = demands.owners.find((candidate) => candidate.unitId === buffer.ownerUnitId)!;
+    const owner = index.owners.get(buffer.ownerUnitId)!;
     if (!types.has(owner.unitId)) types.set(owner.unitId, irValueTypes(owner.projectedFunction));
     return types.get(owner.unitId)!.get(row.instruction.value)?.kind === "string";
   });
