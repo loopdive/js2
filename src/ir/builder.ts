@@ -1558,14 +1558,13 @@ export class IrFunctionBuilder {
     });
   }
 
-  /**
-   * Slice 10 (#1169i) — emit `extern.regex` for a `/pattern/flags`
-   * RegExp literal. Result is `{ kind: "extern", className: "RegExp" }`
-   * (opaque externref handle to the RegExp instance).
-   */
-  emitRegExpLiteral(pattern: string, flags: string): IrValueId {
+  /** The source plan supplies the realm carrier type for a native literal. */
+  emitRegExpLiteral(
+    pattern: string,
+    flags: string,
+    resultType: IrType = { kind: "extern", className: "RegExp" },
+  ): IrValueId {
     const result = this.allocator.fresh();
-    const resultType: IrType = { kind: "extern", className: "RegExp" };
     this.valueTypes.set(result, resultType);
     const alloc = this.allocId("extern", resultType);
     this.pushInstr({
