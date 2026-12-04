@@ -55,12 +55,8 @@ import { PositionMap } from "./position-map.js";
 import { subtreeHasEarlyError } from "./compiler/early-errors/index.js"; // (#4464)
 import { GLOBAL_CONSTANTS } from "./shared/ambient-intrinsics.js";
 import { isReceiverBindingFunction } from "./shared/body-references-own-this.js";
-import {
-  hasDynamicScope,
-  isBindingSiteName,
-  isNonReferenceName,
-  occurrenceIsWriteTarget,
-} from "./shared/binding-writes.js";
+import { isNonReferenceName } from "./shared/binding-writes.js";
+import { hasOtherBindingOrWrite, isNumericLoopIndex } from "./shared/numeric-loop-index.js";
 import { outermostTransparent } from "./shared/transparent-expressions.js";
 import { isInertFunctionMention } from "./shared/function-mention.js";
 import type { CompileTargetProfile } from "./target-profile.js";
@@ -129,50 +125,6 @@ function isNonReferenceEvalMention(identifier: ts.Identifier): boolean {
   // `var { eval: x } = o` — the SOURCE key, never the bound name.
   if (ts.isBindingElement(parent)) return parent.propertyName === identifier;
   return false;
-}
-
-// Each declaration is checked in its own function or as one for-loop's counter. Reuse its scope scan
-// across reads of that same counter, e.g. when many element accesses index the same large function.
-const otherWrite = new WeakMap<ts.Identifier, boolean>();
-// A second declaration or assignment, even in a nested scope, invalidates a syntactic binding proof.
-function hasOtherBindingOrWrite(scope: ts.Node, id: ts.Identifier, increment?: ts.Expression): boolean {
-  const known = otherWrite.get(id);
-  if (known !== undefined) return known;
-  const visit = (n: ts.Node): boolean | undefined =>
-    (ts.isIdentifier(n) &&
-      n !== id &&
-      n.text === id.text &&
-      (isBindingSiteName(n) || (n.parent !== increment && !isNonReferenceName(n) && occurrenceIsWriteTarget(n)))) ||
-    forEachChild(n, visit);
-  const result = hasDynamicScope(scope) || !!visit(scope);
-  otherWrite.set(id, result);
-  return result;
-}
-
-// A local numeric for-counter cannot spell an intrinsic property name. Unproven computed keys may
-// recover Symbol, Proxy, or a reflective primitive through aliases without naming those capabilities.
-function isNumericLoopIndex(expr: ts.Expression): boolean {
-  if (ts.isNumericLiteral(expr)) return true;
-  if (!ts.isIdentifier(expr)) return false;
-  const loop = ts.findAncestor(expr, ts.isForStatement);
-  const scope = ts.findAncestor(expr, isReceiverBindingFunction);
-  if (!loop || !scope || loop.pos < scope.pos || !loop.initializer || !ts.isVariableDeclarationList(loop.initializer))
-    return false;
-  const decl = loop.initializer.declarations[0];
-  const inc = loop.incrementor;
-  return (
-    !!decl &&
-    ts.isIdentifier(decl.name) &&
-    decl.name.text === expr.text &&
-    !!decl.initializer &&
-    ts.isNumericLiteral(decl.initializer) &&
-    !!inc &&
-    (ts.isPostfixUnaryExpression(inc) || ts.isPrefixUnaryExpression(inc)) &&
-    inc.operator === ts.SyntaxKind.PlusPlusToken &&
-    ts.isIdentifier(inc.operand) &&
-    inc.operand.text === expr.text &&
-    !hasOtherBindingOrWrite(scope, decl.name, inc)
-  );
 }
 
 function containsIdentifier(sourceText: string, name: string): boolean {
