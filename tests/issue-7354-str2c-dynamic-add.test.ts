@@ -312,16 +312,10 @@ it("adds a dynamic global and a literal, written from a function, as node does",
   expect(await run(`${source}if (g !== "undefinedx") throw 1;`)).toBe("threw");
 });
 
-describe("#7354 Str2-c — what dynamic + still refuses by name", () => {
-  // The front end makes a `+` dynamic only over operands it knows are dynamic values (parameters, dynamic vars);
-  // the result of a call to an untyped function is not one of them yet.
-  it.each([["the results of untyped calls", "function f(v) { return v; }\nvar s = f(1) + f(2);"]])(
-    "refuses %s",
-    async (_label, source) => {
-      // (#7354 U) Probed without abort bodies, so the refusal keeps its name.
-      const result = await compile(source, options(), undefined, "refuse");
-      expect(result.success).toBe(false);
-      expect(messages(result).join("\n")).toContain("not provably both-number or string-concatenable");
-    },
-  );
+// The result of a call to an untyped function is a dynamic `+` operand now, as a parameter or a dynamic var is
+// (it refused by name: "not provably both-number or string-concatenable").
+it("adds the results of untyped calls as node does", async () => {
+  const source = "function f(v) { return v; }\nvar s = f(1) + f(2);\n";
+  expect(await run(`${source}if (s !== 3) throw 1;`)).toBe("returned");
+  expect(await run(`${source}if (s !== 4) throw 1;`)).toBe("threw");
 });

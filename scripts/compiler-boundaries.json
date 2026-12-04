@@ -17657,6 +17657,14 @@
       "nextBoundary": "Checker-and-source provenance of the dynamic value on the Prepared native lane (#7354 H): which script var homes, locals and results hold it whatever the checker infers; moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/source-dynamic-locals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7687",
+      "nextBoundary": "Checker-and-source answer for a function-level local on the Prepared native lane (#7687): whether it holds the dynamic value and whether from-ast widens it to the carrier, the least fixpoint over the locals answered together; moves with source-dynamic-provenance.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/program/dynamic-value-legalization.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -17752,7 +17760,32 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/ir/program/dynamic-number-steps.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-index-loop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-like.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-index-of.ts",
       "state": "clean",
       "layer": "ir-program"
     },
