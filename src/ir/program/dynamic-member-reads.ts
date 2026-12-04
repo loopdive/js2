@@ -24,7 +24,10 @@ import { article, type CarrierKind } from "./dynamic-value-kinds.js";
 export type Abort = (reason: string, result: IrValueId) => IrInstr[];
 
 /** (#7561) The wrapper prototype a primitive of `kind` reads through, where the program can obtain it. */
-export function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): string | undefined {
+export function heldPrototype(
+  b: Pick<MemberAccessBuilders, "objects" | "root">,
+  kind: CarrierKind,
+): string | undefined {
   const wrapper = WRAPPER_OF_PRIMITIVE[kind as keyof typeof WRAPPER_OF_PRIMITIVE];
   if (wrapper !== undefined) return b.objects.wrappers.has(wrapper) ? `%${wrapper}.prototype%` : undefined;
   return kind === "bigint" && b.objects.bigintPrototype ? FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint : undefined;
@@ -34,8 +37,10 @@ export function heldPrototype(b: MemberAccessBuilders, kind: CarrierKind): strin
  * The realm object a primitive of `kind` reads and writes through: its wrapper prototype ({@link heldPrototype}), else
  * (#7574) the root where the program can obtain it (a key outside the wrapper prototype is the root's).
  */
-export const primitiveBase = (b: MemberAccessBuilders, kind: CarrierKind): string | undefined =>
-  heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
+export const primitiveBase = (
+  b: Pick<MemberAccessBuilders, "objects" | "root">,
+  kind: CarrierKind,
+): string | undefined => heldPrototype(b, kind) ?? (b.root ? OBJECT_PROTOTYPE_ID : undefined);
 
 /** A [[Get]] of `key` with `recv`, a value of `kind`, as the receiver. */
 interface PropertyGet {

@@ -18078,6 +18078,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-property-read-base.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-member-reads.ts",
       "state": "clean",
       "layer": "ir-program"
