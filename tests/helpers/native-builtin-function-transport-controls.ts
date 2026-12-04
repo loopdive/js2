@@ -211,6 +211,8 @@ export function fillBuiltinTransportControls(f: Fixture, controls: ReturnType<ty
     fn.get,
     buildBuiltinFunctionGet({
       ...d,
+      objects: [],
+      hashedStringType: f.strings.layout.hashedStrTypeIdx,
       entryTypeIdx: f.layouts.propEntry.typeIndex,
       mapTypeIdx: f.layouts.propMap.typeIndex,
       findOrdinary: f.lookup.findOwn.handle,
