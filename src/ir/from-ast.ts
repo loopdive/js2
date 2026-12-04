@@ -4769,6 +4769,18 @@ function bindLocalName(
  */
 function lowerUninitializedVar(d: ts.VariableDeclaration, name: string, isConst: boolean, cx: LowerCtx): void {
   const isLexical = (d.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) !== 0;
+  if (
+    isLexical &&
+    !isConst &&
+    !d.type &&
+    !cx.moduleBindings?.has(name) &&
+    d.getSourceFile().flags & ts.NodeFlags.JavaScriptFile &&
+    functionObjects.onPreparedDynamicLane(cx.resolver)
+  ) {
+    // BindingInitialization of a lexical declaration without an initializer uses undefined at this statement.
+    bindLocalName(d, name, cx.builder.emitDynUndefined(), false, cx);
+    return;
+  }
   if (isConst || isLexical || d.type || cx.moduleBindings?.has(name)) {
     demoteToLegacy(
       "body-shape-rejected",

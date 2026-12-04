@@ -7335,6 +7335,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/shared/numeric-loop-index.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7363",
+      "nextBoundary": "Prove stable numeric counter keys for script binding visibility and activation observation."
+    },
+    {
       "path": "src/shared/literal-string-value.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

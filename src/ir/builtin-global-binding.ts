@@ -12,8 +12,13 @@
  * (#7350) Its second answer is the member rule ({@link foldsBuiltinMember}): whether a fold of a writable member of
  * the name still reads the built-in's.
  */
+import { cancelledAnnexBReadHasNoEnclosingBinding } from "../shared/annexb-block-functions.js";
 import { resolvesToSourceBinding } from "./analysis/ast-scope.js";
-import { resolvesInFunctionVarEnvironment, isFunctionLocalDeclaration } from "./analysis/function-var-environment.js";
+import {
+  resolvesInFunctionVarEnvironment,
+  isFunctionLocalDeclaration,
+  isScriptLocalDeclaration,
+} from "./analysis/function-var-environment.js";
 import { ts } from "../ts-api.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import {
@@ -216,7 +221,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isIdentifier(node)) {
       const binding = declaredBinding(node);
-      if (binding) bind(node.text, binding, !isFunctionLocalDeclaration(node));
+      if (binding) bind(node.text, binding, !isFunctionLocalDeclaration(node) && !isScriptLocalDeclaration(node));
       if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
     }
     memberWrites(node, (write) => writes.push(write));
@@ -272,6 +277,23 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
   let globalsMayEscape: boolean | undefined;
+  // The TS binder can expose a cancelled block function as a global in another Script.
+  // Its declaration still belongs to that other Script's block, never this read's scope.
+  const hasBinding = (id: ts.Identifier): boolean => {
+    const symbol = checker.getSymbolAtLocation(id);
+    if (!symbol) return false;
+    return (
+      !symbol.declarations?.length ||
+      !symbol.declarations.every(
+        (d) =>
+          ts.isFunctionDeclaration(d) &&
+          !!d.name &&
+          d.getSourceFile() !== id.getSourceFile() &&
+          sourceFiles.includes(d.getSourceFile()) &&
+          isScriptLocalDeclaration(d.name),
+      )
+    );
+  };
   const facts: BuiltinGlobalFacts = {
     pristine,
     absent: (identifier, closedSites) => {
@@ -281,14 +303,14 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         writtenKeys?.has("__proto__") === false &&
         !introductions.has(name) &&
         !resolvesInFunctionVarEnvironment(identifier) &&
-        !resolvesToSourceBinding(identifier) &&
+        (!resolvesToSourceBinding(identifier) || cancelledAnnexBReadHasNoEnclosingBinding(identifier)) &&
         writtenKeys?.has(name) === false &&
         !isProvidedGlobalName(name) &&
         !REALM_GLOBAL_NAMES.has(name) &&
         !OBJECT_PROTOTYPE_KEYS.has(name) &&
         !Object.hasOwn(Object.prototype, name) &&
         sourceFiles.includes(identifier.getSourceFile()) &&
-        checker.getSymbolAtLocation(identifier) === undefined &&
+        !hasBinding(identifier) &&
         !(globalsMayEscape ??= sourceFiles.some(
           (file) => sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file),
         )) &&
