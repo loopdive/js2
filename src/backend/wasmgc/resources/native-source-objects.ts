@@ -141,6 +141,8 @@ export interface NativeSourceObjectDependencies {
   readonly bigints: NativeBigIntReservations;
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
   readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
+  /** (#7739) A realm body outside these adapters calls ToBoolean (`RegExp.prototype.flags`): reserve it here too. */
+  readonly toBooleanUser?: true;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -251,19 +253,19 @@ const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
 /** ToBoolean over the carriers: the dynamic value's own body (`js.value.to_boolean`) on the realm's types. */
-function toBooleanDefinition(
-  { values, kernel }: NativeSourceObjectDependencies,
-  tx: PhysicalModuleReservations,
+function realmToBooleanDefinition(
+  types: NativeSourceObjectDependencies["values"]["types"],
+  anyStringTypeIdx: number,
 ): SourceObjectDefinition {
   return {
     locals: buildToBooleanLocals(),
     body: buildToBooleanBody({
-      anyValueTypeIdx: values.types.anyValue.typeIndex,
+      anyValueTypeIdx: types.anyValue.typeIndex,
       internalizeOnce: true,
-      boxNumberTypeIdx: values.types.boxedNumber.typeIndex,
-      boxBooleanTypeIdx: values.types.boxedBoolean.typeIndex,
+      boxNumberTypeIdx: types.boxedNumber.typeIndex,
+      boxBooleanTypeIdx: types.boxedBoolean.typeIndex,
       bigIntTypeIdx: undefined,
-      anyStringTypeIdx: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout.anyStrTypeIdx,
+      anyStringTypeIdx,
     }),
   };
 }
@@ -762,8 +764,10 @@ interface Owner {
   readonly tx: PhysicalModuleReservations;
   /** Each served adapter's own helpers (`OwnHelper`). */
   readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly FunctionReservation[]>;
-  /** The record helpers, when a served adapter reads descriptors. */
-  readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
+  /** ToBoolean, when a served adapter reads descriptors or (#7739) another realm body calls it (`toBooleanUser`). */
+  readonly toBoolean?: FunctionReservation;
+  /** ToPropertyDescriptor, when a served adapter reads descriptors. */
+  readonly toPropertyDescriptor?: FunctionReservation;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -804,9 +808,9 @@ export function reserveNativeSourceObjectResources(
     const { params, results } = RECORD_SIGNATURES[name];
     return tx.reserveFunction(key, key, { params: [...params], results: [...results] });
   };
-  const helpers = served.some(({ feature }) => adapterOf(feature)?.readsDescriptors)
-    ? { toBoolean: reserveHelper("toBoolean"), toPropertyDescriptor: reserveHelper("toPropertyDescriptor") }
-    : undefined;
+  const readsDescriptors = served.some(({ feature }) => adapterOf(feature)?.readsDescriptors);
+  const toBoolean = readsDescriptors || dependencies.toBooleanUser ? reserveHelper("toBoolean") : undefined;
+  const toPropertyDescriptor = readsDescriptors ? reserveHelper("toPropertyDescriptor") : undefined;
   const own = new Map(
     served.flatMap(({ feature }) => {
       const rows = adapterOf(feature)?.own;
@@ -821,7 +825,8 @@ export function reserveNativeSourceObjectResources(
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
-    helpers,
+    toBoolean,
+    toPropertyDescriptor,
     own,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
@@ -835,12 +840,21 @@ export function nativeSourceObjectReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
-  const { helpers, own } = requireOwner(tx, pack);
+  const owner = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
-    ...[...own.values()].flat(),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...[...owner.own.values()].flat(),
+    ...helperTokens(owner),
   ];
+}
+/** The helpers the owner reserved, in reservation order. */
+const helperTokens = ({ toBoolean, toPropertyDescriptor }: Owner): FunctionReservation[] => [
+  ...(toBoolean ? [toBoolean] : []),
+  ...(toPropertyDescriptor ? [toPropertyDescriptor] : []),
+];
+/** (#7739) The realm's ToBoolean, for a realm body outside the adapters (`toBooleanUser`). */
+export function nativeSourceObjectToBoolean(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
+  return requireOwner(tx, pack).toBoolean;
 }
 
 export function fillNativeSourceObjectResources(
@@ -849,18 +863,24 @@ export function fillNativeSourceObjectResources(
 ): void {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
-  const { helpers } = owner;
-  const handles: Helpers = helpers && {
-    toBoolean: helpers.toBoolean.handle,
-    toPropertyDescriptor: helpers.toPropertyDescriptor.handle,
+  const { toBoolean, toPropertyDescriptor } = owner;
+  const handles: Helpers = toPropertyDescriptor && {
+    toBoolean: toBoolean!.handle,
+    toPropertyDescriptor: toPropertyDescriptor.handle,
   };
-  if (helpers) {
-    tx.fillFunction(helpers.toBoolean, toBooleanDefinition(owner.dependencies, tx));
+  if (toBoolean)
     tx.fillFunction(
-      helpers.toPropertyDescriptor,
-      buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), handles!.toBoolean),
+      toBoolean,
+      realmToBooleanDefinition(
+        owner.dependencies.values.types,
+        nativeBuiltinFunctionRequestDependencies(tx, owner.dependencies.kernel.requests).strings.layout.anyStrTypeIdx,
+      ),
     );
-  }
+  if (toPropertyDescriptor)
+    tx.fillFunction(
+      toPropertyDescriptor,
+      buildToPropertyDescriptorDefinition(objectStaticOperands(owner.dependencies, tx), toBoolean!.handle),
+    );
   for (const [feature, reserved] of owner.own)
     reserved.forEach((token, index) =>
       tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx)),
@@ -880,11 +900,10 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
-  const { helpers } = owner;
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...[...owner.own.values()].flat(),
-    ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
+    ...helperTokens(owner),
   ])
     tx.assertCompletedReservation(token);
   return pack;

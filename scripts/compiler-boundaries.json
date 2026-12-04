@@ -339,6 +339,7 @@
         "src/backend/wasmgc/resources/native-regexp-vm.ts",
         "src/backend/wasmgc/resources/native-regexp-literals.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
+        "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
         "src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts",
         "src/backend/wasmgc/resources/native-symbol-carrier.ts",
         "src/backend/wasmgc/resources/native-booleans.ts",
@@ -516,7 +517,9 @@
         "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts"
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts",
+        "src/runtime/wasmgc/values/regexp-accessor-bodies.ts"
       ],
       "minModules": 110
     },
@@ -15633,6 +15636,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-realm-regexp-accessors.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-regexp-literals.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -18416,6 +18424,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/escape.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-accessor-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
