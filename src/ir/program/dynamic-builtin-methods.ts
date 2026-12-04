@@ -12,7 +12,6 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import { IR_CLOSURE_BOUND } from "../core/closure-invocation-callables.js";
 import {
   ERROR_TO_STRING_ID,
@@ -23,7 +22,7 @@ import {
   wrapperMethodId,
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { TO_OBJECT, closureCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
@@ -137,11 +136,7 @@ function errorToString(b: ChainBuilders, instr: IrInstr, receiver: IrValueId, pr
       (kind, s) =>
         IS_OBJECT[kind]
           ? object(s)
-          : typeErrorThen(
-              { ...b, carrier: CARRIER },
-              "Error.prototype.toString requires that 'this' be an Object",
-              b.intrinsic(instr, "js.value.undefined", [], s),
-            ),
+          : typeErrorAnswer(b, instr, "Error.prototype.toString requires that 'this' be an Object", s),
       b.kinds.kindsOf(receiver),
       CARRIER,
     );
@@ -179,12 +174,7 @@ function objectPrototypeMethodTest(
             receiver,
             r,
             (kind, s) => {
-              if (MEMBER_ACCESS_ARM[kind] === "type-error")
-                return typeErrorThen(
-                  { ...b, carrier: CARRIER },
-                  "Cannot convert undefined or null to object",
-                  b.intrinsic(instr, "js.value.undefined", [], s),
-                );
+              if (MEMBER_ACCESS_ARM[kind] === "type-error") return typeErrorAnswer(b, instr, TO_OBJECT, s);
               const object = toObjectOf(b, receiver, kind, s);
               return object && (object.wrapper === undefined || program.objects.wrappers.has(object.wrapper))
                 ? object.instrs
@@ -294,13 +284,7 @@ export function boundFunctionTest(
   const [record, unbound, cond] = [b.fresh(), b.fresh(), b.fresh()];
   return {
     instrs: [
-      {
-        kind: "call",
-        target: irIntrinsicFuncRef(IR_CLOSURE_BOUND),
-        args: [value],
-        result: record,
-        resultType: CARRIER,
-      },
+      closureCall(IR_CLOSURE_BOUND, [value], record),
       { kind: "unary", op: "ref.is_null", rand: record, result: unbound, resultType: BOOLEAN },
       { kind: "unary", op: "i32.eqz", rand: unbound, result: cond, resultType: BOOLEAN },
     ],

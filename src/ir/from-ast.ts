@@ -45,7 +45,7 @@ import {
 import { lowerNativeConsoleLine } from "./console-lowering.js";
 import { lowerPreparedIn, lowerRuntimeIn } from "./native-in.js";
 import * as functionObjects from "./function-object-lowering.js";
-import { planAsciiPrefix } from "../frontend/ascii-prefix-loop.js";
+import { planAsciiPrefix } from "./analysis/ascii-prefix-loop.js";
 import { carrierOperand } from "./function-object-lowering.js";
 import { armOnCarrier, joinsOnCarrier } from "./conditional-carrier-join.js";
 import { abortBody, owningRefusals } from "./abort-bodies.js";
