@@ -320,6 +320,29 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
 export function buildSourceObjectIntrinsicDefinition(d: {
   readonly values: readonly { readonly selector: number; readonly value: readonly Instr[] }[];
 }): SourceObjectDefinition {
+  const values = d.values;
+  // A table costs one label per slot and one nested block per held value.
+  // Keep tiny, sparse and deeply nested selections on the comparison path.
+  if (values.length >= 4 && values.length <= 256) {
+    const selectors = values.map(({ selector }) => selector);
+    const first = Math.min(...selectors);
+    const span = Math.max(...selectors) - first + 1;
+    if (span <= 2 * values.length && selectors.every(Number.isInteger)) {
+      const miss = values.length;
+      const targets = new Array<number>(span).fill(miss);
+      const empty = { kind: "empty" } as const;
+      let body: Instr[] = [{ op: "local.get", index: 0 }];
+      if (first !== 0) body.push({ op: "i32.const", value: first }, { op: "i32.sub" });
+      body.push({ op: "br_table", targets, defaultDepth: miss });
+      for (const [depth, { selector, value }] of values.entries()) {
+        // Slots point at the first matching arm, just as the comparisons do.
+        const slot = selector - first;
+        if (targets[slot] === miss) targets[slot] = depth;
+        body = [{ op: "block", blockType: empty, body }, ...value, { op: "return" }];
+      }
+      return { locals: [], body: [{ op: "block", blockType: empty, body }, { op: "unreachable" }] };
+    }
+  }
   return {
     locals: [],
     body: [
