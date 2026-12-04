@@ -81,24 +81,27 @@ export function abortIfUnmodelled(
 ): Instr[] {
   return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object) : [];
 }
-/**
- * The own entry of `key` in the ordinary object (a function's bag, or an object) the externref `storage` leaves.
- * (#7609) Where the realm holds an identity-only object this is the kernel's own find, so a miss in one aborts.
- */
+/** Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses. */
 export function findInStorage(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "findOwn" | "findOrdinary">,
-  storage: readonly Instr[],
-  key: Instr,
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary">,
+  storage: number,
+  key: number,
 ): Instr[] {
-  return holdsIdentityOnlyObject(d)
-    ? [...storage, key, call(d.findOwn)]
-    : [
-        ...storage,
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
-        key,
-        call(d.findOrdinary),
-      ];
+  const object: Instr[] = [get(storage), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
+  const ordinary = [...object, get(key), call(d.findOrdinary)];
+  if (!holdsIdentityOnlyObject(d)) return ordinary;
+  return [
+    ...object,
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      then: [get(storage), get(key), call(d.findOwn)],
+      else: ordinary,
+    },
+  ];
 }
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {

@@ -284,15 +284,10 @@ export function buildSourceObjectSetDefinition(
     ],
     body: [
       // A function's own properties live in its bag; (#7354 O1) an ordinary object is its own.
-      ...findInStorage(
-        d,
-        [
-          { op: "local.get", index: 3 },
-          { op: "call", funcIdx: d.bag },
-          { op: "local.tee", index: storage },
-        ],
-        { op: "local.get", index: 1 },
-      ),
+      { op: "local.get", index: 3 },
+      { op: "call", funcIdx: d.bag },
+      { op: "local.set", index: storage },
+      ...findInStorage(d, storage, 1),
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
       { op: "i32.eqz" },

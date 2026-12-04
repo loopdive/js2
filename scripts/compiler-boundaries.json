@@ -13729,6 +13729,14 @@
       "nextBoundary": "JavaScript producer for the open-object carrier (#7128 S1): emits the canonical runtime callable bindings; separate runtime-provider preparation from pure IR contracts."
     },
     {
+      "path": "src/ir/throw-reference-error.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7776",
+      "nextBoundary": "Builds a lexical-binding ReferenceError through the Prepared native realm or the direct runtime. Separate the constructor binding from the shared IR throw when the direct path retires."
+    },
+    {
       "path": "src/ir/throw-type-error.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17934,6 +17942,14 @@
       "path": "src/ir/program/ordinary-to-primitive.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/dynamic-member-keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7773",
+      "nextBoundary": "Recognizes a primordial iterator key in a TypeScript member expression and emits the native key operand. Move the source recognition with the frontend and retain symbolic key lowering in IR."
     },
     {
       "path": "src/ir/source-plain-objects.ts",
