@@ -64,6 +64,7 @@ export function sourceDynamicProvenance(
   dynamicCarrier: boolean,
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   entrySource: ts.SourceFile | undefined,
+  readsScriptVarProperty: ((node: ts.Identifier) => boolean) | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
@@ -136,6 +137,7 @@ export function sourceDynamicProvenance(
     );
 
   const bindingCarries = (node: ts.Identifier, question: Question): boolean => {
+    if (readsScriptVarProperty?.(node)) return true;
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     // A name without a declaration (`arguments`, an absent global) is the dynamic value, on both questions.
     if (declaration === undefined) return true;

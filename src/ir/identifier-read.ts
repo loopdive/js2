@@ -26,6 +26,7 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "top-level-function"; readonly plan: TopLevelFunction }
   | { readonly kind: "scope"; readonly binding: Binding }
   | { readonly kind: "module-binding"; readonly binding: ModuleBinding }
+  | { readonly kind: "script-property" }
   /** (#7354 G1) A built-in function object the realm holds, by catalog id ({@link realmIntrinsicRead}). */
   | { readonly kind: "realm-intrinsic"; readonly id: string }
   /** The global `undefined` as a value: the carrier's undefined (#7106 item 1). */
@@ -74,6 +75,7 @@ export function classifyIdentifierRead<Binding>(
   // Scope bindings take priority: a local named `document` or `undefined` shadows the global.
   if (binding !== undefined) return { kind: "scope", binding };
   const resolver = cx.resolver;
+  if (resolver?.readsScriptVarProperty?.(expr)) return { kind: "script-property" };
   const moduleBinding = resolver?.resolveModuleBinding?.(expr);
   if (moduleBinding) return { kind: "module-binding", binding: moduleBinding };
   const intrinsic = realmIntrinsicRead(expr, resolver);

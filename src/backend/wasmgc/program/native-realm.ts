@@ -386,7 +386,11 @@ function beginRealm(
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     };
   });
-  const builtinRows = { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) };
+  const builtinRows = {
+    key: key + ":builtins",
+    intrinsics,
+    ...familyObjects(held, entryOf, requirements.description.scriptProperties),
+  };
   const needsOwnNames = requirements.description.objectUses.some(({ feature }) => feature === "js.object.own-names");
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
