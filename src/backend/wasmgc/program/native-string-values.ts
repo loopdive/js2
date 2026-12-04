@@ -604,6 +604,7 @@ export function reserveNativeStringValueResources(
     fn(flatten.copyTree);
     if (flatten.utf8Decoder) fn(flatten.utf8Decoder);
     fn(flatten.flatten);
+    fn(flatten.nonFlat);
   }
   if (equality) fn(equality.equals);
   if (number) {
