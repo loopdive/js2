@@ -86,7 +86,7 @@ export interface SourcePos {
 type InstrBase =
   // locals are function-scoped and never shift — they stay raw `number`.
   | { op: "local.get"; index: number }
-  | { op: "local.set"; index: number }
+  | { op: "local.set"; index: number; nativeInvocationResult?: true }
   | { op: "local.tee"; index: number }
   // globals share the `index` field name with locals but live in the module
   // index space, so they carry a GlobalHandle (binary.ts discriminates on `op`).

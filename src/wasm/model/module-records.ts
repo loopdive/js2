@@ -83,6 +83,15 @@ export interface FieldDef {
   optional?: true;
 }
 
+/** Physical slots owned by Prepared native invocation. Scoped adapters save and restore
+ * these slots around calls, including exceptional exits. Unscoped writers publish
+ * values for subsequent calls and must retain that effect. */
+export interface InvocationContextSlots {
+  globals: readonly [number, number, number];
+  adapters: readonly FuncHandle[];
+  argumentHelpers?: readonly FuncHandle[];
+}
+
 export interface WasmFunction {
   name: string;
   typeIdx: TypeHandle;
