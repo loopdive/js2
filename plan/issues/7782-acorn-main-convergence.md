@@ -100,3 +100,22 @@ has no exact typed storage: not-direct`. The Acorn input SHA-256 was
 `efb0124a960b34d53f9928c4926bfcfd300bb6a3d7ab64ee949b3a8bed1c7e5f`;
 the generated driver SHA-256 was
 `2d627d62409ca2a8d5dd6ea3d10b4826c42503e601870458d0ac4a5bf86d0d11`.
+
+## Release review and repaired build
+
+An ordinary object can inherit `RegExp.prototype[Symbol.match]` and provide an
+own `exec`. The first combined build converted such an object to a string and
+returned a different match than Node. The repaired build authenticates the
+inherited matcher before conversion and preserves the receiver of the custom
+`exec`. Its constructor also recognizes the unsupported RegExp-copy case before
+attempting conversion. Regression tests cover the inherited protocol, an
+ordinary string key, a builtin fallback on an unbranded receiver, and explicit
+refusal for unsupported symbol/constructor handling.
+
+The repaired raw module is 7,082,600 bytes with no imports or abort bodies
+(SHA-256 `3ea6d3574c01c9db1e6f470e65e9859794e372ea46a58f589ad94b9200140cb1`).
+Binaryen O4 produced 6,535,120 bytes in 254.9 s during concurrent validation
+(SHA-256 `a4800209e4eaa9ee17b0f53774dcdb18edf02651d4146e9d7812ec80f30143ba`).
+Each artifact passed all 23 AST comparisons. The earlier uncorrected Git source
+also matched upstream in 42/42 raw binary comparisons over default JS-host,
+forced-direct JS-host, and forced-direct standalone.
