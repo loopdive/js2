@@ -105,6 +105,7 @@ interface RealmFamilyNames {
   readonly wrapper: NativeWrapperConstructor;
   readonly array: "Array";
   readonly date: "Date";
+  readonly regexp: "RegExp";
   readonly object: "Object";
   readonly function: "Function";
   readonly bigint: "BigInt";
@@ -130,6 +131,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("wrapper", NATIVE_WRAPPER_CONSTRUCTORS),
   ...constructors("array", ["Array"]),
   ...constructors("date", ["Date"]),
+  ...constructors("regexp", ["RegExp"]),
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
   ...constructors("bigint", ["BigInt"]),
@@ -139,6 +141,12 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
 export const IS_ARRAY_ID = realmMethodId("Array", "isArray");
 /** (#7557) The catalog id of `Function.prototype`; the P1 methods' names. */
 export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
+export {
+  REGEXP_EXEC_ID,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_ID,
+  REGEXP_TEST_METHOD,
+} from "../../runtime/contracts/native-realm-catalog.js";
 /** (#7557, #7560) Function.prototype's methods the realm holds by name (`call`, `apply`, `bind`), and one's catalog id. */
 export const FUNCTION_PROTOTYPE_METHODS = NATIVE_PROTOTYPE_METHODS["Function.prototype"];
 export type FunctionPrototypeMethod = (typeof FUNCTION_PROTOTYPE_METHODS)[number];

@@ -23,6 +23,10 @@ import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
+  REGEXP_EXEC_ID,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_ID,
+  REGEXP_TEST_METHOD,
   nativeObjectStatic,
   objectPrototypeMethodId,
   objectStaticId,
@@ -36,6 +40,7 @@ import {
   mathPow,
   ownProperty,
   prototypeOf,
+  replace,
   trim,
   type BuiltinCall,
   type Call,
@@ -51,11 +56,12 @@ import { bigintOf } from "./dynamic-bigint.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 
@@ -102,7 +108,7 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf, charCodeAt };
+const STRING_ALGORITHMS = { trim, indexOf, charCodeAt, replace };
 const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
 
 /**
@@ -167,6 +173,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ...BUILTIN_RUNG_NAMES.array.map((name) =>
             identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
           ),
+        ]
+      : []),
+    ...(holdsFamily(program, "regexp")
+      ? [
+          identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
+          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {

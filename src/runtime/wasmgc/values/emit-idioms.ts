@@ -59,13 +59,7 @@ export function counterLoopInstrs(opts: { i: number; bound: Instr[]; body: Instr
  * `br 0` continues. The trailing `br 0` repeats the loop.
  */
 export function whileLoopInstrs(body: Instr[]): Instr[] {
-  return [
-    {
-      op: "block",
-      blockType: { kind: "empty" },
-      body: [{ op: "loop", blockType: { kind: "empty" }, body: [...body, { op: "br", depth: 0 }] }],
-    },
-  ];
+  return [blockLoop([...body, { op: "br", depth: 0 }])];
 }
 
 /**
@@ -83,4 +77,23 @@ export function localSlotTable<K extends string>(
     at[key] = base + offset;
   });
   return { at, locals: keys.map((key) => table[key]) };
+}
+
+/** (#7700) The one-instruction operands the RegExp bodies (`regexp-test-body.ts` and its tails) are written with. */
+export const localGet = (index: number): Instr => ({ op: "local.get", index });
+export const localSet = (index: number): Instr => ({ op: "local.set", index });
+export const localTee = (index: number): Instr => ({ op: "local.tee", index });
+export const i32Const = (value: number): Instr => ({ op: "i32.const", value });
+
+/** (#7700) `if (cond) { then } else { otherwise }` over the i32 on the stack, leaving nothing. */
+export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
+  return { op: "if", blockType: { kind: "empty" }, then, else: otherwise };
+}
+
+/**
+ * The canonical `block { loop { body } }`: in `body`, `br 1` leaves the loop and `br 0` repeats it. One copy for the
+ * native runtime bodies and (#3269) the codegen loop drivers (`codegen/statements/shared.ts` re-exports it).
+ */
+export function blockLoop(body: Instr[]): Instr {
+  return { op: "block", blockType: { kind: "empty" }, body: [{ op: "loop", blockType: { kind: "empty" }, body }] };
 }

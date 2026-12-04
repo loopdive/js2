@@ -217,7 +217,29 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /**
+   * (#7715) The parts a match of a RegExp literal of the source may have that the realm does not build: a named
+   * group's `groups`, the `d` flag's `indices`. A program with either holds no `exec` ({@link holdsRegExpExec}); (#7700)
+   * one with `groups` answers no `replace`, whose `$<name>` reads them.
+   */
+  readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
+export type RegExpMatchPart = "groups" | "indices";
+
+/**
+ * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
+ * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
+ */
+export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
+  objects.realmFamilies.has("regexp") && objects.regexpUnbuiltMatchParts.size === 0;
+
+/**
+ * (#7700) Whether the realm's `replace` may answer in a program with these objects: it holds RegExp and its literals
+ * name no group, whose `$<name>` the realm does not build. It includes {@link holdsRegExpExec}.
+ */
+export const holdsRegExpReplace = (
+  objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">,
+): boolean => objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("groups");
 
 /**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
@@ -259,6 +281,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   methodValues: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
+  regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
 /**
@@ -286,6 +309,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
         holdsFamily(program, "math") ||
+        holdsFamily(program, "regexp") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins) &&
