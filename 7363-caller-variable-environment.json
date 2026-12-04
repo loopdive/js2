@@ -1,0 +1,11 @@
+{
+  "id": "7363",
+  "slice": "caller-variable-environment",
+  "assignee": "ttraenkler/codex",
+  "requested_by": "ttraenkler/codex",
+  "status": "in-progress",
+  "branch": "codex/prepared-eval-caller-bindings",
+  "claimed_at": "2026-12-04T08:39:20Z",
+  "updated_at": "2026-12-04T08:39:20Z",
+  "write_id": "60605-jgh2e5p1"
+}
