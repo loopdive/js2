@@ -63,3 +63,26 @@ it("finds a displaced own shadow when the last hint points at the parent's home 
 it("refuses an omitted Date.prototype method even though its parent has the same key", async () => {
   await abortsAtRunTime(`var out = typeof Date.prototype.toString;`, runnerOptions(), undefined, freshRealmOut);
 }, 180_000);
+
+it("reads live String prototype data and calls a replacement getter with the original receiver", async () => {
+  await agreesWithNode(
+    `
+      function read(v) { return v.marker; }
+      var s = "ab", wrapper = new String(s);
+      String.prototype.marker = 7;
+      var out = "" + read(s) + ":" + read(s) + ":" + read(wrapper);
+      String.prototype.marker = 8;
+      out += ":" + read(s);
+      Object.defineProperty(String.prototype, "marker", { configurable: true, get: function () {
+        "use strict";
+        return typeof this;
+      } });
+      out += ":" + read(s) + ":" + read(wrapper);
+      delete String.prototype.marker;
+      out += ":" + typeof read(s) + ":" + s.length + ":" + wrapper.length;
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180_000);
