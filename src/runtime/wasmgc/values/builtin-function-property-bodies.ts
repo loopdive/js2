@@ -33,7 +33,11 @@ const nonnull = (index: number): Instr[] => [get(index), { op: "ref.as_non_null"
 function bag(d: BuiltinFunctionPropertyOperands): Instr[] {
   return [get(0), call(d.bag), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
 }
-export function entryField(d: BuiltinFunctionPropertyOperands, local: number, fieldIdx: number): Instr[] {
+export function entryField(
+  d: Pick<BuiltinFunctionPropertyOperands, "entryTypeIdx">,
+  local: number,
+  fieldIdx: number,
+): Instr[] {
   return [...nonnull(local), { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx }];
 }
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */

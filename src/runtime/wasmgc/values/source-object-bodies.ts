@@ -5,6 +5,7 @@
  */
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
+import { inheritedSetCheck } from "./ordinary-set-absent-chain.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   abortWhereFixed,
@@ -113,7 +114,18 @@ export const CREATE_DATA_PROPERTY =
 /** The kernel operands OrdinarySet reads: its walk, its define, and (#7354 O2) the accessor call. */
 type SourceObjectSetOperands = Pick<
   BuiltinFunctionPrototypeOperands,
-  "lookup" | "findOrdinary" | "findOwn" | "objects" | "defineData" | "bag" | "entryTypeIdx" | "objectTypeIdx"
+  | "lookup"
+  | "state"
+  | "mapTypeIdx"
+  | "hashedStringType"
+  | "stringWrapperType"
+  | "findOrdinary"
+  | "findOwn"
+  | "objects"
+  | "defineData"
+  | "bag"
+  | "entryTypeIdx"
+  | "objectTypeIdx"
 > &
   AccessorCallOperands;
 /**
@@ -201,6 +213,26 @@ export function buildSourceObjectSetDefinition(
     { op: "any.convert_extern" },
     { op: "ref.cast", typeIdx: d.objectTypeIdx },
   ];
+  const inherited = inheritedSetCheck(d, d.stringWrapperType, storage, entry, vector + 1, [
+    { op: "local.get", index: 0 },
+    { op: "local.get", index: 1 },
+    { op: "call", funcIdx: d.lookup },
+    { op: "local.set", index: entry },
+    { op: "local.tee", index: status },
+    { op: "i32.const", value: 1 },
+    { op: "i32.eq" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: requireWritable,
+      else: [
+        { op: "local.get", index: status },
+        { op: "i32.const", value: 2 },
+        { op: "i32.gt_u" },
+        { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
+      ],
+    },
+  ]);
   return {
     locals: [
       { name: "status", type: { kind: "i32" } },
@@ -208,6 +240,7 @@ export function buildSourceObjectSetDefinition(
       { name: "storage", type: { kind: "externref" } },
       { name: "setter", type: { kind: "externref" } },
       { name: "vector", type: { kind: "externref" } },
+      ...inherited.locals,
     ],
     body: [
       // A function's own properties live in its bag; (#7354 O1) an ordinary object is its own.
@@ -228,24 +261,7 @@ export function buildSourceObjectSetDefinition(
         blockType: { kind: "empty" },
         then: [...requireWritable, ...abortWhereFixed(d, storageObject), ...define(flags.hasValue), { op: "return" }],
       },
-      { op: "local.get", index: 0 },
-      { op: "local.get", index: 1 },
-      { op: "call", funcIdx: d.lookup },
-      { op: "local.set", index: entry },
-      { op: "local.tee", index: status },
-      { op: "i32.const", value: 1 },
-      { op: "i32.eq" },
-      {
-        op: "if",
-        blockType: { kind: "empty" },
-        then: requireWritable,
-        else: [
-          { op: "local.get", index: status },
-          { op: "i32.const", value: 2 },
-          { op: "i32.gt_u" },
-          { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-        ],
-      },
+      ...inherited.body,
       ...define(CREATE_DATA_PROPERTY),
     ],
   };

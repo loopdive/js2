@@ -90,6 +90,8 @@ const OBJECT_PROTOTYPE_METHOD_WORD =
 const get = (index: number): Instr => ({ op: "local.get", index });
 const global = (index: number): Instr => ({ op: "global.get", index });
 const call = (funcIdx: FuncHandle): Instr => ({ op: "call", funcIdx });
+export const BUILTIN_REALM_INITIALIZED = 2;
+
 export function builtinUndefined(d: BuiltinFunctionBodyOperands): Instr[] {
   return [global(d.undefinedGlobal), { op: "extern.convert_any" }];
 }

@@ -483,6 +483,8 @@
         "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts",
         "src/runtime/wasmgc/values/hinted-data-get.ts",
+        "src/runtime/wasmgc/values/hashed-own-absence.ts",
+        "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
         "src/runtime/wasmgc/values/create-list-from-array-like-body.ts",
         "src/runtime/wasmgc/values/function-prototype-invoker-bodies.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
@@ -17252,6 +17254,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/hinted-data-get.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/hashed-own-absence.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/ordinary-set-absent-chain.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
