@@ -50,22 +50,33 @@ carry about ±3 s of noise:
 
 ## Implementation Plan
 
-**Target structure.**
+**Target structure (follows the #7557 realm built-in caller, `src/ir/realm-builtin-caller.ts`).**
 
-- New pass-level helper module `src/ir/program/shared-to-primitive.ts`, owned by the
-  legalization. For each `(receiver kind, hint)` a program uses, it builds one
-  synthesized IR function: `__ir_ordinary_to_primitive:<kind>:<hint>`.
-  - Its body is today's `ordinaryToPrimitive` expansion, unchanged in content.
-  - Its result is the primitive **as a carrier value**. A built-in `toString`'s text
-    (`answer.text`) becomes a carrier string.
-- Each conversion site in `conversionBuilders.toPrimitive` emits one `call` to that
-  function, then finishes with its own `answer.primitive` on the carrier result.
-  Each site keeps its own ToString / ToNumber / `+` finish. Only the shared part
-  moves.
-- Registration follows the existing synthesized-artifact path in
-  `src/ir/integration.ts` (`BuiltFn.synthesized`). The precedent for a pass that
-  appends a function is `fnctor-argument-projection.ts:433`. The synthesized
-  function is legalized like any other function, once.
+- **Shared helpers.** Module-init lifts one derived function per used
+  `(receiver kind, hint)`: `(value) -> dynamic`.
+  - It is created through `allocateLiftedFunctionArtifact` + `recordLiftedUnitProvenance`,
+    exactly like `__realm_builtin_caller`. It therefore enters the Prepared inventory,
+    the call graph and the #7380 sealing through paths they already cover. No new
+    unit kind is needed.
+  - Its body is one runtime-helper call, which the dynamic-value legalization expands
+    **once** into today's `ordinaryToPrimitive`. The answer is the primitive as a
+    carrier value.
+- **Emission.** Emission is decided before legalization by a source-scan predicate in
+  `source-dynamic-contracts.ts`, next to `realmBuiltinCaller`: does the program convert
+  an object or function value? A helper that no site uses is one dead function, not a
+  per-site cost.
+- **Call sites.** Each conversion site in `conversionBuilders.toPrimitive`
+  (`dynamic-value-chains.ts`) calls the helper. It then finishes with its own
+  ToString / ToNumber / `+` step on the carrier result. Each site keeps only its own
+  finish.
+- **Module placement.** The lift goes in a sibling of `realm-builtin-caller.ts`. If
+  the two lifts share their builder code, it is folded into one shared helper rather
+  than copied.
+- **Open in code.** How the site reaches the helper:
+  - by a direct call to the lifted unit, which needs a call-graph record; or
+  - through the realm, as the built-in caller is reached, which costs one dispatch.
+
+  Decide by measurement.
 
 **Reuse and duplication.**
 
@@ -82,8 +93,9 @@ carry about ±3 s of noise:
    helper. 10 tests assert these reason texts, among them `issue-1525`, `issue-7579`
    and `issue-3912`: they assert the text, not the owner. The helper needs a site
    owner that `abortBodies` accepts.
-2. **Sealing.** #7380's self-authentication (closure and descriptor inventories) must
-   accept a legalization-synthesized unit. Check with the #7380 owner before code.
+2. **Sealing.** This is answered by the #7557 precedent: a function lifted from
+   module-init is already inventoried and sealed. Confirm with the #7380 owner on the
+   PR.
 3. **Hint `default`.** `+` uses hint `number`. Confirm that a single `number` function
    serves both ToNumber and `+`.
 
