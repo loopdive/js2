@@ -9,6 +9,7 @@
  * to those cells. This keeps non-eval functions byte-neutral and avoids a
  * second environment representation or a lossy copy-in/copy-out bridge.
  */
+import { constantStringValue } from "../shared/literal-string-value.js";
 import { ts, forEachChild } from "../ts-api.js";
 import type { Instr, ValType } from "../ir/types.js";
 import type { TypeOracle } from "../checker/oracle.js";
@@ -932,30 +933,6 @@ export function enclosingLexicalDeclaredNames(node: ts.Node): Set<string> {
   return names;
 }
 
-/**
- * (#6651 SC1) Resolve a compile-time-constant eval argument, narrowly.
- *
- * Deliberately a subset of `eval-inline.ts`'s `resolveConstantString`: only the
- * three shapes whose value is decidable with no checker and no binding
- * resolution (string literal, substitution-free template, `+` of those). This
- * module is imported BY `eval-inline.ts`, so calling back into it would close an
- * import cycle; and a WIDER resolver here would be worse than useless — it would
- * name bindings the static-inline splice does not actually create, shadowing the
- * outer binding with an inert frame slot. Under-approximating only leaves a row
- * at today's answer.
- */
-function constantEvalText(expr: ts.Expression): string | undefined {
-  let node = expr;
-  while (ts.isParenthesizedExpression(node)) node = node.expression;
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = constantEvalText(node.left);
-    const right = constantEvalText(node.right);
-    if (left !== undefined && right !== undefined) return left + right;
-  }
-  return undefined;
-}
-
 /** Var-scoped names a parsed eval Script hoists into its VariableEnvironment. */
 function scriptVarNames(text: string): Set<string> {
   const names = new Set<string>();
@@ -1006,7 +983,7 @@ export function collectParamScopeEvalVarNames(decl: ts.FunctionLikeDeclaration, 
     if (isDirectEvalCall(node, oracle)) {
       const call = node as ts.CallExpression;
       const arg = call.arguments.length === 1 ? call.arguments[0] : undefined;
-      const text = arg ? constantEvalText(arg) : undefined;
+      const text = arg ? constantStringValue(arg) : undefined;
       if (text !== undefined) for (const name of scriptVarNames(text)) introduced.add(name);
     }
     forEachChild(node, visit);
