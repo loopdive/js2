@@ -2,6 +2,7 @@
 
 import { forEachChild, ts } from "../ts-api.js";
 import { isLexicalBindingWrite, isNonReferenceName, varDeclaratorWrittenNames } from "../shared/binding-writes.js";
+import { functionLikeReferencesOwnThis } from "../shared/body-references-own-this.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
 import type { IrType, IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
@@ -168,6 +169,7 @@ export function analyseClosureCaptures(
   const referenced = new Set<string>();
   const written = new Set<string>();
   const ownParams = new Set<string>();
+  if (ts.isArrowFunction(fn) && functionLikeReferencesOwnThis(fn)) referenced.add("this");
   if (ts.isFunctionExpression(fn) && fn.name) ownParams.add(fn.name.text);
   for (const p of fn.parameters) {
     for (const name of collectPatternBindingNames(p.name)) ownParams.add(name);
