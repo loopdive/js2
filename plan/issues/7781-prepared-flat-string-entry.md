@@ -19,6 +19,8 @@ Prepared WasmGC emits a local-free `__str_flatten` entry. A native flat string, 
 
 ## Evidence
 
+The permanent entry-shape and null, flat, slice and rope checks are in `tests/issue-3518-native-string-flatten-resources.test.ts`. Helper registration and effect counts are tested in `tests/issue-3518-native-resource-declarations.test.ts`.
+
 A post-optimization WAT experiment on Acorn counted 1,335,550 flat hits per self-parse. Separating this entry reduced paired warm time by 4.12% on that experiment's module. Full-stack source timings are tracked in the Acorn integration.
 
 On upstream revision `53b8df2169fa` plus this change, the four flatten, UTF-8 rope, resource-declaration and provider-census suites passed all 238 tests. These cover nonzero offsets, hashed identity, null rejection, mixed UTF-8 ropes and memoization. With the default Binaryen O4 configuration, the zero-import rope fixture retained the local-free entry and its separate constructor, and its mixed-window result matched before and after optimization. A neutral constructor name caused O4 to fold it back into the entry.
