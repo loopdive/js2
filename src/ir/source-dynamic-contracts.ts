@@ -69,7 +69,7 @@ import {
 import { syntacticAnnotation } from "./select-expression-structure.js";
 import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
-import { stripParens } from "../shared/binding-writes.js";
+import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
@@ -85,6 +85,8 @@ import {
 import {
   isReceiverBindingFunction,
   ownThisEscapes,
+  receiverValueEscapes,
+  scriptThisEscapes,
   readsAmbientThisGlobal,
 } from "../shared/body-references-own-this.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
@@ -515,7 +517,7 @@ export function programDynamicContracts(
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const receivers = receiverBindings(sourceFiles, codeStrictness, receiverFree);
+  const receivers = receiverBindings(sourceFiles, codeStrictness, literalCode);
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
@@ -617,29 +619,36 @@ export function programDynamicContracts(
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
-  receiverFree: ReadonlySet<ts.Node> | undefined,
+  code: LiteralDynamicCodeSites,
 ): {
   readonly closuresBindReceivers: boolean;
   readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
 } {
+  const checksEvalCompletion = (code.completionSources?.size ?? 0) > 0;
   let closuresBindReceivers = false;
   let closuresReadArgumentsEntry = false;
   let ambientThisMayBeGlobal = false;
   const visit = (node: ts.Node): void => {
+    if (checksEvalCompletion && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+      ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
       closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
-        !receiverFree?.has(node) &&
+        !code.isolatedEvalOwners?.has(node) &&
         functionCodeStrict !== true &&
         readsAmbientThisGlobal(node) &&
         ownThisEscapes(node, GLOBAL_ALIASES);
     }
     ts.forEachChild(node, visit);
   };
-  sourceFiles.forEach(visit);
+  for (const file of sourceFiles) {
+    ambientThisMayBeGlobal ||=
+      checksEvalCompletion && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
+    visit(file);
+  }
   return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal };
 }
 
