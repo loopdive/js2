@@ -177,7 +177,13 @@ export function buildNativeClosureMethodDefinition(
       undefinedGlobal: state.undefinedGlobal,
     },
   );
-  for (const entry of [...entries].reverse()) {
+  // Different formal counts have disjoint lifted Wasm signatures. Try the matching
+  // count first, preserving the precedence of overlapping carriers within each count.
+  const ordered = [
+    ...entries.filter((entry) => entry.closureArity === arity),
+    ...entries.filter((entry) => entry.closureArity !== arity),
+  ];
+  for (const entry of ordered.reverse()) {
     const argumentLocals = entry.params.map((_, index) => (index < arity ? index + 2 : omittedLocal));
     const argumentsBody = entry.params.flatMap((type, index) =>
       buildClosureMethodArgument(argumentLocals[index]!, index, type, state.argc, entry.arguments),

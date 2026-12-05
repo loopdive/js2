@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -101,7 +102,10 @@ import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from ".
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
-import type { NativeObjectDescriptorReservations } from "./native-object-descriptors.js";
+import {
+  nativeDescriptorStringWrapperType,
+  type NativeObjectDescriptorReservations,
+} from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -250,18 +254,30 @@ function toBooleanDefinition(
     }),
   };
 }
-function asciiCursorBody(kind: "methods" | "switch"): Body {
+function asciiCursorBody(kind: "methods" | "switch" | "trivia"): Body {
   return (dependencies, tx) => {
-    const { kernel, flatten, asciiMethodBag } = dependencies;
+    const { kernel, flatten, asciiMethodBag, values } = dependencies;
     const source = nativeBuiltinFunctionOperands(tx, kernel);
     const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
     const id = realmMethodId("String.prototype", "charCodeAt");
+    const methodBag = asciiMethodBag && tx.physicalIndex(asciiMethodBag);
+    const indexOfId = realmMethodId("String.prototype", "indexOf");
     const mode =
       kind === "switch"
         ? ({ kind } as const)
-        : asciiMethodBag
-          ? ({ kind, methodBag: tx.physicalIndex(asciiMethodBag) } as const)
-          : undefined;
+        : methodBag === undefined
+          ? undefined
+          : kind === "methods"
+            ? ({ kind, methodBag } as const)
+            : kernel.entries.some((entry) => entry.id === indexOfId)
+              ? ({
+                  kind,
+                  methodBag,
+                  boxedBoolean: values.types.boxedBoolean.typeIndex,
+                  indexOf: nativeBuiltinFunctionSingletonBinding(tx, kernel, indexOfId).getter.handle,
+                  indexOfKey: literalKey(tx, dependencies)("indexOf"),
+                } as const)
+              : undefined;
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
       return { locals: [], body: [{ op: "i32.const", value: 0 }] };
     return buildAdvanceAsciiPrefixDefinition(
@@ -384,6 +400,33 @@ const ROWS = {
     literals: ["charCodeAt"],
     body: asciiCursorBody("switch"),
   },
+  "js.object.scan-proven-trivia": {
+    signature: {
+      params: [
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+      ],
+      results: [I32],
+    },
+    literals: ["charCodeAt", "indexOf"],
+    body: asciiCursorBody("trivia"),
+  },
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
     body: ({ kernel, flatten }, tx) =>
@@ -442,8 +485,12 @@ const ROWS = {
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel, arrays }, tx) =>
-      buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel), arrays?.define.handle),
+    body: ({ kernel, arrays, descriptors }, tx) =>
+      buildSourceObjectSetDefinition(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        arrays?.define.handle,
+        nativeDescriptorStringWrapperType(tx, descriptors),
+      ),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
@@ -493,6 +540,13 @@ const ROWS = {
       if (!dependencies.asciiMethodBag) fail("missing ASCII method authorization bag");
       return sourceFunctionInit(dependencies, tx, tx.physicalIndex(dependencies.asciiMethodBag));
     },
+  },
+  "js.object.has-source-closure-layout": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
+    }),
   },
   "js.object.is-constructor": {
     signature: { params: [EXTERNREF], results: [I32] },

@@ -14,7 +14,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { GLOBAL_OBJECT_ID, REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
-import { OBJECT_TAG, holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
 
 /** The builtinTag of each realm brand (§20.1.3.6 steps 5 and 9). */
@@ -30,6 +30,7 @@ export function objectTagOf(
   instr: IrInstr,
   value: IrValueId,
   result: IrValueId,
+  kinds: readonly CarrierKind[] = b.kinds.kindsOf(value),
 ): IrInstr[] {
   return b.kindChain(
     instr,
@@ -40,7 +41,7 @@ export function objectTagOf(
         gap("Object.prototype.toString of an object in a program that names 'Symbol'");
       return kind === "object" ? objectTag(b, program, instr, value, r) : [b.text(`[object ${OBJECT_TAG[kind]}]`, r)];
     },
-    b.kinds.kindsOf(value),
+    kinds,
   );
 }
 
