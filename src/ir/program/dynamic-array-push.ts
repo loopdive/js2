@@ -12,8 +12,8 @@ import {
 } from "./dynamic-array-like.js";
 import { forEachArgument } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { argumentCount, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
 const METHOD = "push";
 /** The run-time abort of push with arguments on a String or String object. */
@@ -75,7 +75,14 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
         ),
       ];
     };
-  return arrayLikeReceiver(b, call, METHOD, onString(b, call), push, result);
+  const ordinary = (r: IrValueId) => arrayLikeReceiver(b, call, METHOD, onString(b, call), push, r);
+  if (argumentVector !== undefined || args.length !== 1) return ordinary(result);
+  const [newLength, missed] = [b.fresh(), b.fresh()];
+  return [
+    realmCall("js.object.try-array-push-one", [call.receiver, args[0]!], newLength),
+    { kind: "unary", op: "ref.is_null", rand: newLength, result: missed, resultType: BOOLEAN },
+    b.branch(missed, ordinary, (r) => [carried(newLength, r)], result, CARRIER),
+  ];
 }
 
 /** push on a String: the TypeError without arguments, else the abort; a vector's count decides at run time. */
