@@ -13046,6 +13046,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/isolated-activation-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7363",
+      "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
+    },
+    {
       "path": "src/ir/literal-dynamic-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

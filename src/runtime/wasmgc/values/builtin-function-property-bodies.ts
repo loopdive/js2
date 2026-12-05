@@ -5,11 +5,14 @@ import {
   type BuiltinCallArguments,
   builtinFailure,
   builtinUndefined,
-  sourceClosureOrdinal,
+  hasSourceClosureLayout,
   type BuiltinFunctionBodyOperands,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  storeOwnDataValue,
+} from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 
@@ -263,9 +266,7 @@ export function buildAccessorCall(
   const source = d.accessorCalls?.[values.length];
   return [
     get(callee),
-    call(d.match),
-    n(sourceClosureOrdinal(d)),
-    { op: "i32.eq" },
+    ...hasSourceClosureLayout(d),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
@@ -439,11 +440,7 @@ export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands)
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
       ...abortWhereFixed(d, bag(d)),
-      ...nonnull(3),
-      get(2),
-      { op: "any.convert_extern" },
-      { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: 1 },
-      n(1),
+      ...storeOwnDataValue(d.entryTypeIdx, 3, 2),
     ],
   };
 }
