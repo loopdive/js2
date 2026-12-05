@@ -18,7 +18,7 @@ import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { closureMethodArity } from "../core/closure-invocation-callables.js";
+import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
@@ -35,19 +35,17 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
-  indexOf,
-  charCodeAt,
   mathPow,
   ownProperty,
   prototypeOf,
-  replace,
-  trim,
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { stringMethod } from "./string-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
+  functionMethodTest,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
@@ -107,7 +105,6 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf, charCodeAt, replace };
 const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
 
 /**
@@ -131,7 +128,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
-          identityRung(wrapperMethodId("String", name), STRING_ALGORITHMS[name], { name }),
+          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
         )
       : []),
     ...(holdsFamily(program, "date")
@@ -219,6 +216,22 @@ export function dynamicPrototypeMethodCall(
   const tests = heldBuiltinRungs(b.program)
     .filter(atSite)
     .map((rung) => () => rung.test(b, call));
+  // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
+  // The lookup and argument effects have already run; a replacement method uses the original call.
+  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
+    const [thisArg, ...forwarded] = args;
+    tests.push(() =>
+      functionMethodTest(b, instr, "call", callee, (result) => [
+        {
+          ...instr,
+          target: irClosureMethodReference(forwarded.length),
+          args: [thisArg!, receiver, ...forwarded],
+          result,
+          resultType: CARRIER,
+        },
+      ]),
+    );
+  }
   if (tests.length === 0) return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];

@@ -180,6 +180,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       prototypeMethodNames: new Set(),
       staticValues: new Set(),
       regexpUnbuiltMatchParts: new Set(),
+      mayHoldStringObjects: false,
     });
     expect(objects("export const o = { a: 1, toString: 1 }; export const v = o.a;")).toEqual({
       present: true,
@@ -194,6 +195,7 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       prototypeMethodNames: new Set(),
       staticValues: new Set(),
       regexpUnbuiltMatchParts: new Set(),
+      mayHoldStringObjects: false,
     });
   });
 

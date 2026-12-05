@@ -118,6 +118,10 @@ export function builtinRoot(d: BuiltinFunctionBodyOperands, local = 0): Instr[] 
 export function sourceClosureOrdinal(d: Pick<BuiltinFunctionBodyOperands, "entries">): number {
   return d.entries.length + 1;
 }
+/** Whether the matcher's authenticated ordinal for a carrier identifies a source closure layout. */
+export function hasSourceClosureLayout(d: Pick<BuiltinFunctionBodyOperands, "match" | "entries">): Instr[] {
+  return [{ op: "call", funcIdx: d.match }, { op: "i32.const", value: sourceClosureOrdinal(d) }, { op: "i32.eq" }];
+}
 /**
  * The function-object ordinal of a value: a builtin entry's (1..n) when it is that entry's own singleton of this
  * realm, {@link sourceClosureOrdinal} for a source closure, 0 otherwise. A source closure is the closure root without
@@ -476,6 +480,7 @@ export function buildBuiltinFunctionSlotDefinition(
   d: BuiltinFunctionBodyOperands,
   slot: "bag" | "prototype" | "initialName" | "arity",
 ): BuiltinFunctionDefinition {
+  if (slot === "prototype" || slot === "initialName") return builtinMetadataSlot(d, slot);
   // (#7354 O1) An ordinary object is its own bag, so every own-property role over `bag` is total over the objects a
   // source program holds: its ordinary objects and its function objects.
   const ordinaryBag: Instr[] =
@@ -493,39 +498,56 @@ export function buildBuiltinFunctionSlotDefinition(
     { op: "i32.eqz" },
     { op: "if", blockType: { kind: "empty" }, then: [...ordinaryBag, ...builtinFailure(d)] },
   ];
-  if (slot === "bag" || slot === "arity")
-    body.push(...builtinRoot(d), {
-      op: "struct.get",
-      typeIdx: d.rootTypeIdx,
-      fieldIdx: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
-    });
-  else
-    for (const entry of d.entries)
-      body.push(
-        ...builtinRoot(d),
-        global(entry.singleton),
-        { op: "ref.eq" },
-        {
-          op: "if",
-          blockType: { kind: "empty" },
-          then: [
-            get(0),
-            { op: "any.convert_extern" },
-            { op: "ref.cast", typeIdx: entry.typeIdx },
-            {
-              op: "struct.get",
-              typeIdx: entry.typeIdx,
-              fieldIdx: slot === "prototype" ? BUILTIN_FUNCTION_PROTOTYPE_FIELD : BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
-            },
-            ...(slot === "initialName" ? [{ op: "extern.convert_any" } as Instr] : []),
-            { op: "return" },
-          ],
-        },
-      );
-  // `match` admitted the value and no builtin singleton is it, so it is a source closure, whose [[Prototype]] is the
-  // realm's %Function.prototype% (#7354 C); a source closure has no [[InitialName]].
-  if (slot === "prototype")
-    body.push(global(d.entries[0]!.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" });
-  if (slot === "initialName") body.push({ op: "unreachable" });
+  body.push(...builtinRoot(d), {
+    op: "struct.get",
+    typeIdx: d.rootTypeIdx,
+    fieldIdx: slot === "bag" ? CLOSURE_BAG_FIELD_IDX : CLOSURE_ARITY_FIELD_IDX,
+  });
   return { locals: [], body };
+}
+
+/** match authenticates the receiver and returns its entry ordinal, then one branch selects its layout. */
+function builtinMetadataSlot(
+  d: BuiltinFunctionBodyOperands,
+  slot: "prototype" | "initialName",
+): BuiltinFunctionDefinition {
+  const empty = { kind: "empty" } as const;
+  // Branch depths count outwards from entry zero, followed by the source and failure blocks.
+  const source = d.entries.length;
+  const invalid = source + 1;
+  let dispatch: Instr[] = [
+    get(0),
+    call(d.match),
+    { op: "br_table", targets: [invalid, ...d.entries.map((_, index) => index), source], defaultDepth: invalid },
+  ];
+  for (const entry of d.entries) {
+    dispatch = [
+      { op: "block", blockType: empty, body: dispatch },
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: entry.typeIdx },
+      {
+        op: "struct.get",
+        typeIdx: entry.typeIdx,
+        fieldIdx: slot === "prototype" ? BUILTIN_FUNCTION_PROTOTYPE_FIELD : BUILTIN_FUNCTION_INITIAL_NAME_FIELD,
+      },
+      ...(slot === "initialName" ? [{ op: "extern.convert_any" } as Instr] : []),
+      { op: "return" },
+    ];
+  }
+  const sourceValue: Instr[] =
+    slot === "prototype"
+      ? [global(d.entries[0]!.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }]
+      : [{ op: "unreachable" }];
+  return {
+    locals: [],
+    body: [
+      {
+        op: "block",
+        blockType: empty,
+        body: [{ op: "block", blockType: empty, body: dispatch }, ...sourceValue, { op: "return" }],
+      },
+      ...builtinFailure(d),
+    ],
+  };
 }
