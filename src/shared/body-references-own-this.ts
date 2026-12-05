@@ -84,11 +84,28 @@ export function bodyReferencesOwnThis(node: ts.Node): boolean {
  * the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`.
  */
 export function ownThisEscapes(declaration: ts.FunctionLikeDeclaration, globalAliases: ReadonlySet<string>): boolean {
-  const escapes = (use: ts.Expression): boolean =>
-    use.kind !== ts.SyntaxKind.ThisKeyword || !(isInstanceOfOperand(use) || isStaticMemberObject(use, globalAliases));
   return [...declaration.parameters.map((parameter) => parameter.initializer), declaration.body].some(
-    (node) => node !== undefined && forEachOwnThis(node, escapes) === true,
+    (node) =>
+      node !== undefined &&
+      forEachOwnThis(
+        node,
+        (use) => use.kind !== ts.SyntaxKind.ThisKeyword || receiverValueEscapes(use, globalAliases),
+      ) === true,
   );
+}
+
+/** A Script's global receiver can be observed through lexical arrows, including in strict Scripts. */
+export function scriptThisEscapes(source: ts.SourceFile, globalAliases: ReadonlySet<string>): boolean {
+  return (
+    forEachOwnThis(
+      source,
+      (use) => use.kind === ts.SyntaxKind.ThisKeyword && receiverValueEscapes(use, globalAliases),
+    ) === true
+  );
+}
+
+export function receiverValueEscapes(use: ts.Expression, globalAliases: ReadonlySet<string>): boolean {
+  return !(isInstanceOfOperand(use) || isStaticMemberObject(use, globalAliases));
 }
 
 function isInstanceOfOperand(use: ts.Expression): boolean {
