@@ -914,7 +914,7 @@ describe("issued internal ordinary Get ownership", () => {
   // #7704: the issued requirements are a frozen record over this program, which can still change. That breaks the
   // producers' bottom-up freezing rule, so the self-checks refuse it at issue, before any reservation.
   it("refuses requirements issued over a program that can still change", () => {
-    expect(() => fixture(mutableProgram())).toThrow("can still change at (root).demands.program");
+    expect(() => fixture(mutableProgram())).toThrow("can still change at (root).program");
   });
   it.each(["scalar ABI", "extra declaration", "missing step"] as const)("preflights %s atomically", (kind) => {
     const f = fixture(),
