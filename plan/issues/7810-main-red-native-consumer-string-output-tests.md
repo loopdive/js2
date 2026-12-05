@@ -1,7 +1,8 @@
 ---
 id: 7810
 title: "Main red: native invocation consumer replay, string output requirements and resources tests"
-status: in-progress
+status: done
+completed: 2026-12-05
 assignee: claude/T-main-red2
 created: 2026-12-05
 updated: 2026-12-05
@@ -12,7 +13,7 @@ task_type: bugfix
 area: ir, tests
 goal: ir-full-coverage
 sprint: current
-related: [3518, 7354, 7363, 7666, 7378, 7502, 7519, 7528, 7619]
+related: [3518, 7354, 7363, 7666, 7378, 7502, 7519, 7528, 7619, 7809]
 ---
 
 # #7810 — Main red: three #3518 test files
@@ -54,8 +55,12 @@ Three test files fail on main `1a5c3c3f` and block every push whose pre-push hoo
 - (1) Move `runsAtStartup` to `src/ir/program/startup.ts`, the module of the `IrModuleInitPlan` type it reads, which
   has no frontend imports; both importers (`program-physical-plan.ts`, `compiler/ir-program-presentation.ts`) take
   it from there. No duplicate; no behaviour change.
-- (2) Not fixed here: needs a design decision (the producer lowers the leaves into the Prepared program, or the leaf
-  IR is generated at build time). Reported to the lead.
+- (2) Not fixed here: it needs a design decision, filed as #7809 (the lead's call, 2026-12-05). #7777 edits this
+  file, and its pre-push hook runs the whole file, so the row is pinned the same way #7864 pins its rows. It is
+  renamed `… (pinned until #7809)` and asserts the exact current failure: exit 1, the two census failures, and the
+  `from-ast <- frontend/builtins/build-ir` load. The pin fails once #7809 removes the edge. The replay script now
+  writes its report with `writeSync`: `process.exit` cut the ~300 KB failing report short on a pipe, so the test
+  could not parse it.
 - (3) The census pin becomes 232, with the reason beside it.
 - (4) The row keeps its premise (two modules, initializer owners, no output) with a local `var` fixture that needs no
   TDZ check; the shared fixture is unchanged for its other users.
@@ -67,5 +72,6 @@ Code-quality criterion: a pure move of one function, no new helper, no test row 
 
 ## Result
 
-- Requirements 35/35, resources 155/155. Invocation consumer: the #7502 edge is gone; the #7619 edge remains (see 2).
+- Requirements 35/35, resources 155/155, invocation consumer 61/61 (one file per vitest run). The #7502 edge is
+  gone. The #7619 edge stays, pinned until #7809. With that edge stubbed, the pin fails and the replay is `ok`.
 - `check:prepared-bytes`: 805 rows identical, base `1a5c3c3f` vs head.
