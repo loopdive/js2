@@ -5,12 +5,14 @@
  * algorithm: the receiver's ToString, the arguments' conversions left to right (each can call the program's code,
  * `stringOf` / `toNumber`), then one native realm callable on the string. The positions are integers
  * (`string-positions.ts`), so a row states only how they combine into the callable's operands. (#7700) An algorithm
- * row names its own lowering, which converts its receiver and arguments itself: `replace`'s RegExp protocol.
+ * row names its own lowering, which converts its receiver and arguments itself: `replace`'s RegExp protocol, and
+ * `split`'s.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { regexpReplace } from "./dynamic-regexp-test.js";
@@ -84,6 +86,8 @@ const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = 
   },
   // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
   replace: { algorithm: regexpReplace },
+  // §22.1.3.23 (`dynamic-string-split.ts`).
+  split: { algorithm: split },
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */

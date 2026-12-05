@@ -98,6 +98,7 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
               "%String.prototype.lastIndexOf%",
               "%String.prototype.replace%",
               "%String.prototype.slice%",
+              "%String.prototype.split%",
               "%String.prototype.substring%",
             ]
           : []),

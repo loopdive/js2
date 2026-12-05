@@ -8,7 +8,6 @@
 import { describe, expect, it } from "vitest";
 import { abortBodies, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
-// (#7699) RegExp is the realm's constructor now, so its typeof answers as node does.
 const UNPROVIDED = ["parseInt", "parseFloat", "isNaN", "Math", "JSON", "encodeURIComponent", "globalThis"];
 
 describe("#7354 T — typeof of a standard global", () => {
@@ -44,6 +43,11 @@ describe("#7354 T — typeof of a standard global", () => {
   // (#7645) The realm provides Date.
   it("answers typeof of Date as node does", async () => {
     await agreesWithNode('var out = typeof Date + (typeof Date === "function");');
+  });
+
+  // (#7699) The realm provides RegExp.
+  it("answers typeof of RegExp as node does", async () => {
+    await agreesWithNode('var out = typeof RegExp + (typeof RegExp === "function");');
   });
 
   it("answers the global values and a name nothing declares as node does", async () => {

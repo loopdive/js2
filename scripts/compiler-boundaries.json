@@ -15595,6 +15595,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/realm-string-split.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-index-of-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -17836,6 +17841,11 @@
     },
     {
       "path": "src/ir/program/dynamic-object-statics.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-string-split.ts",
       "state": "clean",
       "layer": "ir-program"
     },
