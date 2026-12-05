@@ -1,7 +1,8 @@
 ---
 id: 7806
 title: "TS 5.9.3 checker crash on late-bound Symbol expando (Prepared)"
-status: in-progress
+status: done
+completed: 2026-12-05
 created: 2026-12-05
 updated: 2026-12-05
 priority: high
@@ -79,3 +80,27 @@ Code-quality criterion: one guard line for each case inside `walk`, with no new 
 - acorn script-form dogfood (no peels) passes this statement. Report the next refusal or M1.
 
 ## Result
+
+Fix commit `71c63d60` (on `b2b4a981`), `src/ir/source-dynamic-provenance.ts` `walk`:
+
+- An `=` or `,` binary is answered as `walk(node.right)` before the type query. The two cases moved out of
+  `binaryCarries`.
+- The type query is skipped for `isFreshValue(node)`. `isFreshValue` is now exported from
+  `src/ir/realm-member-writes.ts`.
+
+There is no catch, no fallback and no new type query.
+
+- Tests: `tests/issue-7806-prepared-late-bound-expando.test.ts` has 6 cases.
+  - Both Script repros fail on base with the `'flags'` invariant and agree with node on head, including the
+    stored-key checks.
+  - The four controls (in a function, `P.prototype[…]`, a non-function value, module goal) agree on both.
+  - With `issue-7713-prepared-script-symbol` and `prepared-symbol-property-keys`: 27/27 pass.
+- Not in scope, seen while writing the test: calling the expando method (`new P()[Symbol.iterator]()`) at Script top
+  level is refused by #7713's rule (`identifier "Symbol" is not in scope`).
+- Bytes: byte-diff-corpus sample, base `b2b4a981` vs head, is IDENTICAL (2226 identical binaries, 0 rows differ).
+  `check:prepared-bytes` (`scripts/prepared-byte-identity.mts`): 805 rows, 0 changed.
+- acorn: int tree `claude/inspiring-gates-0vbz2g-7806-int` is the #7713 int head `4f153015` plus this fix. Ran
+  `pnpm dogfood:acorn-prepared --form script --self-parse` with no peels. Result: acorn 8.16.0, 865 checks,
+  compiled in 246.9 s, 5393465 bytes, 0 imports, `run: completed`. That is M1.
+- Gates: loc and func budget (both bases), coercion-sites, oracle-ratchet, dead-exports, compiler-boundaries
+  inventory, import-cycles and typecheck all pass.
