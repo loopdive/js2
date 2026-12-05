@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND, REGEXP_PROTOTYPE_ID } from "../../runtime/contracts/native-realm-catalog.js";
-import { stringMethodReceiver, type BuiltinCall } from "./builtin-method-algorithms.js";
+import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -21,47 +21,39 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
   const regexp =
     separator !== undefined && holdsFamily(b.program, "regexp") && b.kinds.kindsOf(separator).includes("object");
   if (regexp && !b.program.objects.defaultRegExpSplit) return gap("String split with a modified RegExp protocol");
-  return stringMethodReceiver(
-    b,
-    call,
-    "split",
-    (r) => {
-      const [text, subject, count] = Array.from({ length: 3 }, b.fresh);
-      const plain = (answer: IrValueId): IrInstr[] => {
-        const needle = b.fresh();
-        return [
-          ...splitArgument(
-            b,
-            instr,
-            separator,
-            (s) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: s, resultType: CARRIER }],
-            (v, s) => {
-              const converted = b.fresh();
-              return [...b.stringOf(instr, v, converted), carried(converted, s)];
-            },
-            needle,
-            CARRIER,
-          ),
-          realmCall("js.object.string-split", [subject, needle, count], answer),
-        ];
-      };
-      return [
-        ...b.stringOf(instr, receiver, text),
-        carried(text, subject),
-        ...splitArgument(
-          b,
-          instr,
-          limit,
-          (s) => [numberConst(UNLIMITED, s)],
-          (v, s) => b.toNumber(instr, v, s),
-          count,
-          F64,
-        ),
-        ...(regexp ? regExpSplit(b, call, separator!, subject, count, plain, r) : plain(r)),
-      ];
-    },
-    result,
-  );
+  const [text, subject, count] = Array.from({ length: 3 }, b.fresh);
+  const plain = (answer: IrValueId): IrInstr[] => {
+    const needle = b.fresh();
+    return [
+      ...splitArgument(
+        b,
+        instr,
+        separator,
+        (s) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: s, resultType: CARRIER }],
+        (v, s) => {
+          const converted = b.fresh();
+          return [...b.stringOf(instr, v, converted), carried(converted, s)];
+        },
+        needle,
+        CARRIER,
+      ),
+      realmCall("js.object.string-split", [subject, needle, count], answer),
+    ];
+  };
+  return [
+    ...b.stringOf(instr, receiver, text),
+    carried(text, subject),
+    ...splitArgument(
+      b,
+      instr,
+      limit,
+      (s) => [numberConst(UNLIMITED, s)],
+      (v, s) => b.toNumber(instr, v, s),
+      count,
+      F64,
+    ),
+    ...(regexp ? regExpSplit(b, call, separator!, subject, count, plain, result) : plain(result)),
+  ];
 }
 
 function regExpSplit(

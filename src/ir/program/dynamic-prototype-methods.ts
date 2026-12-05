@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
-import { split } from "./dynamic-string-split.js";
 import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
@@ -36,15 +35,13 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
-  indexOf,
-  charCodeAt,
   mathPow,
   ownProperty,
   prototypeOf,
-  trim,
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { stringMethod } from "./string-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -108,7 +105,6 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf, charCodeAt, split };
 const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
 
 /**
@@ -132,7 +128,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
-          identityRung(wrapperMethodId("String", name), STRING_ALGORITHMS[name], { name }),
+          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
         )
       : []),
     ...(holdsFamily(program, "date")

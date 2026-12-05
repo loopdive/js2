@@ -180,6 +180,12 @@ export interface ProgramObjects {
   readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
+  /**
+   * (#7693) Whether a value of the program may be a String object, whose index keys are virtual (#7350 B3c): it obtains
+   * String's wrappers. Holding String.prototype (`wrappers.has("String")`) does not tell: (#7661) the String methods the
+   * realm runs hold it and make none.
+   */
+  readonly mayHoldStringObjects: boolean;
   readonly staticValues: ReadonlySet<string>;
   /**
    * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
@@ -206,6 +212,14 @@ export interface ProgramObjects {
    */
   readonly regexpUnbuiltMatchParts: boolean;
 }
+
+/**
+ * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
+ * ToObject does not box): a String object only where the program may hold String objects, since holding
+ * String.prototype alone does not make one; any other wrapper where its prototype is held.
+ */
+export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
+  wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
 
 /**
  * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
@@ -238,6 +252,11 @@ export interface LegalizationProgram {
    * program" (`number-to-string-radix.ts`).
    */
   readonly numberFormatRadix?: IrFuncRef;
+  /**
+   * (#7777) A conversion site calls its OrdinaryToPrimitive variant's helper symbol, which the program lifts one
+   * function for (`src/ir/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
+   */
+  readonly sharedToPrimitive?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -248,6 +267,7 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
+  mayHoldStringObjects: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),

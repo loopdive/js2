@@ -23,11 +23,12 @@ import {
   type FunctionPrototypeMethod,
 } from "./builtin-prototype-keys.js";
 import { TO_OBJECT, closureCall, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
 import {
   IS_OBJECT,
   MEMBER_ACCESS_ARM,
+  canMakeWrapper,
   holdsFamily,
   type CarrierKind,
   type LegalizationProgram,
@@ -40,9 +41,8 @@ import { numberToStringRadix, type RadixArgument } from "./number-to-string-radi
 export interface BuiltinMethodTest {
   readonly instrs: IrInstr[];
   readonly cond: IrValueId;
-  readonly answer: (result: IrValueId) => IrInstr[];
+  readonly answer: Arm;
 }
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** The legalization's builders the tests are written with: the chains and the program's ToString. */
 export type BuiltinMethodBuilders = ChainBuilders & {
@@ -182,7 +182,7 @@ function objectPrototypeMethodTest(
             (kind, s) => {
               if (MEMBER_ACCESS_ARM[kind] === "type-error") return typeErrorAnswer(b, instr, TO_OBJECT, s);
               const object = toObjectOf(b, receiver, kind, s);
-              return object && (object.wrapper === undefined || program.objects.wrappers.has(object.wrapper))
+              return object && canMakeWrapper(program.objects, object.wrapper)
                 ? object.instrs
                 : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
             },

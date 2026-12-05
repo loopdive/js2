@@ -91,11 +91,21 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
       ).toEqual([
         ...(name === "String" ? ["%String.fromCharCode%"] : []),
         ...(name === "String"
-          ? ["%String.prototype.charCodeAt%", "%String.prototype.indexOf%", "%String.prototype.split%"]
+          ? [
+              "%String.prototype.charAt%",
+              "%String.prototype.charCodeAt%",
+              "%String.prototype.indexOf%",
+              "%String.prototype.lastIndexOf%",
+              "%String.prototype.slice%",
+              "%String.prototype.split%",
+              "%String.prototype.substring%",
+            ]
           : []),
         `%${name}.prototype.toString%`,
         ...(name === "String" ? ["%String.prototype.trim%"] : []),
         `%${name}.prototype.valueOf%`,
+        // Annex B's members follow the standard ones.
+        ...(name === "String" ? ["%String.prototype.substr%"] : []),
       ]);
       expect(modelledRow(prototype)).toBe(prototype);
       expect(modelledRow(ctor).properties.map(({ key }) => key.value)).toEqual(ctor.identityOnly);
