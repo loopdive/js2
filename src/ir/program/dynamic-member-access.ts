@@ -78,7 +78,7 @@ export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuil
   /** (#7557) The program can obtain `Function.prototype` (it holds the Function family). */
   readonly functionPrototype: boolean;
   /** Held prototype objects whose built-in iterator descriptor the realm omits. */
-  readonly iteratorPrototypes?: readonly string[];
+  readonly iteratorPrototypes: readonly string[];
   readonly branch: (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType?: IrType) => IrInstr;
   readonly kindChain: (
     instr: IrInstr,
@@ -670,7 +670,7 @@ function accessIteratorKey(
   ordinary: (result: IrValueId) => IrInstr[],
   abort: Abort,
 ): IrInstr[] {
-  const prototypes = b.iteratorPrototypes ?? [];
+  const prototypes = b.iteratorPrototypes;
   const guarded = prototypes.reduceRight<(s: IrValueId) => IrInstr[]>(
     (otherwise, id) => (s) => {
       const [proto, precedes] = [b.fresh(), b.fresh()];
