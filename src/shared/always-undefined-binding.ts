@@ -15,7 +15,7 @@
  * inside the function (or script) that declares one of those declarators, so
  * it cannot fall through to an undeclared global.
  */
-import { GLOBAL_VALUE_NAMES } from "../checker/inhouse-globals.js";
+import { GLOBAL_VALUE_NAMES, HOST_GLOBAL_NAMES } from "./contracts/global-value-names.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { isBindingSiteName, stripParens } from "./binding-writes.js";
 import { sourceMayWriteBindingUnseen, sourceMayWriteGlobalObject } from "./intrinsic-prototype-writes.js";
@@ -32,21 +32,6 @@ export function isEmptyFunctionCall(expression: ts.Expression): boolean {
     callee.body.statements.length === 0
   );
 }
-
-/**
- * Global names the hosts define beyond {@link GLOBAL_VALUE_NAMES} (the
- * checker's curated table): newer ES globals and test262's host names.
- */
-const HOST_GLOBAL_NAMES: ReadonlySet<string> = new Set([
-  "$262",
-  "print",
-  "self",
-  "window",
-  "global",
-  "Iterator",
-  "Float16Array",
-  "Temporal",
-]);
 
 /** Names the language or host can provide even when the checker has no declaration. */
 export function isProvidedGlobalName(name: string): boolean {

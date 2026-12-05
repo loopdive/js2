@@ -41,6 +41,9 @@ export function planNativeRealmLiterals(
     ...new Set([
       "TypeError",
       "Value is not callable",
+      ...(requirements.description.globalForIn?.declared ?? []),
+      ...(requirements.description.globalForIn?.hidden ?? []),
+      ...(requirements.description.globalForIn?.uncertain ?? []),
       ...NATIVE_BUILTIN_FUNCTION_LITERALS,
       ...NATIVE_OBJECT_DESCRIPTOR_LITERALS,
       ...nativeSourceObjectLiterals(requirements.description.objectUses.map((use) => use.feature)),

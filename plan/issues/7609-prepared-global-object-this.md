@@ -297,3 +297,20 @@ Met, with one latent gap closed before the PR: the kernel routines beside the ow
 - Left open on purpose: `js.object.inherits` (`instanceof`, `isPrototypeOf`) walks from the global object's link to
   Object.prototype. That answers as node does for every prototype a program can hold while no routine hands out
   the global object's own [[Prototype]], and both tests assert it.
+
+## Enumerable declarations of a sealed Script global (2026-12-03)
+
+On a fresh standalone realm with one Script, the compiler can recover the enumerable own string keys of its sealed
+global from GlobalDeclarationInstantiation. It installs function declarations first, followed by var declarations,
+including unused declarations erased from the execution body. It verifies the ordered list against the supplied
+Script text. Lexical declarations do not create global object properties.
+
+The native for-in walker uses that list when its receiver is the actual global object. It suppresses inherited
+properties shadowed by non-enumerable standard globals and rechecks the live prototype before visiting a pending
+inherited key. Ordinary receivers keep their descriptor-based walk. Reflection, mutations of this identity-only
+global, ambiguous inherited host names and a global reached as a prototype retain their existing refusals.
+
+The four original S10.2.3_A2.1 tests changed from an ownKeys trap to a native pass in both runner modes. Across
+the 16 official direct-global fixtures, the upstream base passed 2 and this change passed 10. Seven gains belong
+to the ES5 edition group and one is an unclassified legacy fixture. The remaining six fixtures reach an existing property-read trap. Five source controls produced byte-identical old direct and
+JS-host binaries in both targets.
