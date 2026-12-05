@@ -83,39 +83,88 @@ reference. The largest families:
 | `Array.prototype.push` receiver needs an unheld primitive wrapper | 90 |
 | a computed string key the receiver's chain lacks | 80 |
 
+## test262 yield (measured 2026-12-05, main `07653251`)
+
+**Run.** `TEST262_TARGET=standalone TEST262_COMPILER_PATH=ir pnpm run test:262` over the 832 module-form tests
+(`flags: [module]`, fixtures excluded).
+
+- 830 verdicts. The run's completeness validator flagged it INCOMPLETE: `test/staging/explicit-resource-management/await-using-in-top-level-module.js`
+  and `test/staging/top-level-await/tla-hang-entry.js` have no row.
+- Verdicts: 220 pass, 96 skip, 493 compile_error, 21 fail.
+
+**Classification.** Each failure's error parts were matched against the `gap(…)` details in
+`src/compiler/ir-program-presentation.ts`, leaving out the transport and verdict-owner suffixes.
+
+| Refused only on … | Tests | Examples |
+|---|---|---|
+| `non-numeric-boundary`: an exported function or `var` with a non-numeric slot | 66 | `module-code/verify-dfs.js`, `module-code/export-default-asyncgenerator-declaration-binding.js`, `module-code/top-level-await/fulfillment-order.js` |
+| `global-export-join`: `export { name }` of a non-numeric binding | 2 | `module-code/instn-named-bndng-trlng-comma.js`, `module-code/instn-named-bndng-var.js` |
+| several async-frame and mixed-projection gaps together | 2 | `expressions/dynamic-import/catch/nested-async-function-*-eval-script-code-target.js` (not an export wall) |
+
+**Export walls: 68 tests are refused on export gaps alone.** This is an upper bound on the gain: what stands
+behind the wall in each test is not measured. Another 2 tests have an export gap together with other walls.
+
+`non-numeric-boundary` is the same family as acorn's two codes, caught earlier. The declaration capture
+(`ir-program-presentation.ts` ~:341-390) refuses an exported declaration that is not numeric. Acorn exports through
+one `export { … }` list of plain declarations, so it reaches the later export join instead.
+
+**WIT.** No WIT or component decision is needed for standalone. WIT export mapping runs only when `options.wit`
+is set (`witExports`, ~:855), and an unmapped export there remains its own gap (`unmapped-wit-export`).
+
 ## Implementation Plan
 
-Target structure. One change, in the presentation layer that owns the exports join
-(`src/compiler/ir-program-presentation.ts`). It reuses the dynamic-value carrier that every Prepared program
-already has. It adds no new export path to the legacy compiler.
+**Target structure.** The change sits in the presentation layer that owns both refusals,
+`src/compiler/ir-program-presentation.ts`:
 
-Options for a source export that has no numeric ABI, under `--target standalone`:
+- the declaration capture (~:341-390);
+- the exports join (~:520-600).
 
-1. **Export as the carrier.** A non-numeric global is exported as a global of the dynamic-value carrier type. A
-   function with dynamic parameters is exported with carrier parameters and results. The join then checks that
-   the slot, the export and the carrier type agree, the same exactness as the numeric rows. This keeps every
-   export observable. It needs a carrier ABI decision, which the Component Model / WIT side shares
-   (`unmapped-wit-export` is already a separate gap there).
-2. **Internal-only for a closed program.** The Prepared whole program is closed: the driver is part of it and
-   nobody outside instantiates the exports. Non-presentable exports stay internal, and the presentation records
-   them as `not exported`. This is smaller, but it silently changes the module's public surface, which the IR
-   rules forbid unless it is explicit. Accept it only as an opt-in program kind, never as a fallback.
-3. **Measure M2 without exports.** Change the dogfood form so the driver imports acorn instead of appending to
-   its module text. This only moves the wall: the ESM entry still has to present its exports or have none.
+The capture decides each export's presentation once, and the join checks it with the same exactness as today's
+numeric rows. No new path is added to the legacy compiler. No JS-host output changes, because the gc target never
+reaches this presentation.
 
-Recommendation: option 1. It is the general mechanism, and every module-form program with object or function
-exports needs it, not just acorn. Before code:
+1. **One slot vocabulary.** `PresentationSlot` gains one value, `"value"`, beside `"number"` and `"boolean"`. It
+   means the export's storage or parameter is the Prepared program's dynamic-value carrier. `classify` keeps its
+   numeric answers. Every other source type becomes `"value"`, but only for a `--target standalone` program
+   without `--wit`. A program with `--wit` keeps today's gaps until WIT maps carriers.
+2. **Exported globals.** An exported non-numeric `var`, or an `export { name }` of one, is presented as a global
+   of the carrier type. The join's global row then checks `type.kind === "ref"` against the carrier, in place of
+   `numeric(type.val)`. The witness, the slot and the physical export must still join exactly. One row is
+   parameterised by slot kind; there is no second join.
+3. **Exported functions.** An exported function with a `"value"` parameter or result is presented through its
+   function value, which the IR already lowers for unexported functions (`slots: "none"`). That function value
+   is the carrier the program holds for the function. The export becomes a global of the carrier type that holds
+   it, joined like any carrier global. It does not get a second wasm signature. This removes the "numeric or
+   Boolean function declarations" refusal for standalone. Numeric-signature exports keep their direct function
+   export, so their bytes are unchanged.
+4. **Classes.** `export class` and `export { Parser }` (a class binding) are carrier globals as in step 2.
+   Today's separate class refusals ("evaluates its extends clause") are other walls and stay as they are.
+5. **Type queries.** The capture keeps its checker queries but routes them through `ctx.oracle`, if the
+   presentation has one. Otherwise it keeps the existing raw calls, with no growth (oracle ratchet). The #7824
+   crash site (~:350) is one of them. #7824 is not fixed here.
 
-- (a) Measure its yield on the Prepared test262 corpus: count the module tests refused with
-  `global-export-join` / `export-binding-join` on current main.
-- (b) Settle the carrier export type with the owner of the WIT/component presentation.
+**Decision needed before code: the carrier export type.**
 
-Code-quality acceptance: one carrier export row next to the numeric rows in the same join, with the same
-exactness checks. No second join for carriers. No per-binding special cases.
+- (a) Export the concrete carrier reference type. Exact, but it makes the runtime's rec group part of the module's
+  public interface.
+- (b) Export it as `anyref`, which the program refines on its own side. Opaque to the embedder, and it keeps the
+  rec group private.
+
+Recommendation: (b). A standalone embedder can only hold and pass these values anyway.
+
+**Code-quality acceptance.**
+
+- Step 1 adds exactly one slot kind, and the global row and the declaration capture are parameterised on it. No
+  copied join and no per-binding branches.
+- `ir-program-presentation.ts` does not grow past its LOC budget. If it would, split the capture and the join into
+  sibling modules first, as a separate commit with no behaviour change.
+
+**Measurement first (first commit of the work).** Remove the export gaps behind a local flag, then re-run the 68
+tests to measure the real gain behind the wall before committing to step 3's shape.
 
 ## Acceptance
 
 - `pnpm dogfood:acorn-prepared --self-parse --form module` compiles with 0 abort bodies, and its run completes
   with 865 checks.
-- No module test262 verdict regresses. Prepared bytes are unchanged for programs without non-numeric exports.
+- The 68 export-only tests above are re-measured. No module test262 verdict regresses. Prepared bytes are unchanged for programs without non-numeric exports.
   gc output is byte-identical.
