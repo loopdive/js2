@@ -291,7 +291,8 @@ function sourceMapStartupOccurrences(
         binding.initialization !== (kind === "var" ? "undefined-at-instantiation" : "tdz") ||
         names.length !== expectedNames.length ||
         names.some((name, ordinal) => name !== expectedNames[ordinal]) ||
-        (binding.objectProperty !== undefined && (binding.objectProperty !== true || kind !== "var")) ||
+        (binding.objectProperty !== undefined &&
+          (binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) || kind !== "var")) ||
         binding.globalBindingId !==
           (identifier && !binding.objectProperty ? irModuleGlobalBindingId(plan.sourceId, index) : null) ||
         binding.tdzBindingId !==
@@ -1540,7 +1541,7 @@ export function prepareIrProgramSources(
     const contractOptions = { literalCode: code, numberFormatOwner: entryId, identity };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
-    const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles);
+    const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts, sourceFiles, input.checker);
     if (refusal) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
       throw refusal;
@@ -1558,6 +1559,8 @@ export function prepareIrProgramSources(
       },
       identity,
     );
+    const propertyBackedDeclaration = (node: ts.Node) =>
+      code.publishingEvalSources.has(node.getSourceFile()) || dynamicContracts.scriptVarProperties?.owns(node) === true;
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
       startup.push(
@@ -1573,6 +1576,7 @@ export function prepareIrProgramSources(
           called: code.calledSources.has(sourceFile),
           scriptVarModel: "with-for-in-heads",
           scriptVarProperty: dynamicContracts.scriptVarProperties?.owns,
+          evalVarProperty: code.publishingEvalSources.has(sourceFile),
           blockFunctions: dynamicContracts.blockFunctions.filter(
             (block) => block.declaration.getSourceFile() === sourceFile,
           ),
@@ -1625,7 +1629,7 @@ export function prepareIrProgramSources(
       globalById,
       globalByDeclaration,
       diagnostic,
-      dynamicContracts.scriptVarProperties?.owns,
+      propertyBackedDeclaration,
     );
     const functionValues = functionDeclarationValues(
       input.checker,

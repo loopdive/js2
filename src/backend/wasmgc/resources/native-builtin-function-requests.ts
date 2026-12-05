@@ -62,6 +62,7 @@ export interface NativeBuiltinObject {
   /** (#7609) An object the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
   readonly scriptProperties?: readonly string[];
+  readonly evalPropertyKeys?: readonly string[];
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -232,19 +233,17 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     }
   }
   for (const object of input.objects ?? []) {
-    const names = object.scriptProperties;
-    if (
-      names !== undefined &&
-      (object.id !== GLOBAL_OBJECT_ID ||
-        object.identityOnly !== true ||
-        !Array.isArray(names) ||
-        names.length === 0 ||
-        new Set(names).size !== names.length ||
-        names.some(
-          (name) => typeof name !== "string" || name.length === 0 || object.properties.some(({ key }) => name === key),
-        ))
-    )
-      fail("invalid Script global property allocation");
+    const seen = new Set<string>();
+    for (const names of [object.scriptProperties, object.evalPropertyKeys]) {
+      if (names === undefined) continue;
+      if (object.id !== GLOBAL_OBJECT_ID || object.identityOnly !== true || !Array.isArray(names) || !names.length)
+        fail("invalid Script global property allocation");
+      for (const name of names) {
+        if (typeof name !== "string" || !name || seen.has(name) || object.properties.some(({ key }) => name === key))
+          fail("invalid Script global property allocation");
+        seen.add(name);
+      }
+    }
   }
   if (input.intrinsics[0]?.behavior !== "function-prototype")
     fail("Function.prototype must establish the realm anchor");

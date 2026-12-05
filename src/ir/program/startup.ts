@@ -21,8 +21,8 @@ export interface IrModuleInitBindingIntent {
   readonly declarationKind: IrModuleBindingDeclarationKind;
   readonly mutable: boolean;
   readonly initialization: "undefined-at-instantiation" | "tdz";
-  /** A mutable own property of the single startup Script realm, with no ABI global. */
-  readonly objectProperty?: true;
+  /** A realm property with no ABI global. Script properties are seeded at startup. The called eval creates its configurable property at invocation. */
+  readonly objectProperty?: true | "eval";
   readonly globalBindingId: IrBindingId | null;
   readonly tdzBindingId: IrBindingId | null;
   readonly start: number;

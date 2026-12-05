@@ -318,6 +318,7 @@ export function nativeDynamicLane(policy: SourcePolicy): boolean {
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly evalGlobalNames: ReadonlySet<string>;
   readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** (#7354 F1b) The top-level function declarations read as values (`function-declaration-values.ts`). */
   readonly functionDeclarationValues: readonly ts.FunctionDeclaration[];
@@ -521,18 +522,22 @@ export function programDynamicContracts(
       : { functionCodeStrict };
   };
   const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
+  const evalGlobalNames = new Set(
+    [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
+  );
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
-    propertyVars?.resolves,
+    (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
   return {
     ...provenance,
+    evalGlobalNames,
     scriptVarProperties: propertyVars,
     functionDeclarationValues,
     blockFunctions,

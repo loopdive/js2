@@ -76,6 +76,7 @@ export function mayObserveUnmodelledEvalRealm(
   sources: readonly ts.SourceFile[],
   evalSources: ReadonlySet<ts.SourceFile>,
   scriptVars: ReadonlySet<string> | undefined,
+  permitsDescriptorRead?: (call: ts.CallExpression) => boolean,
 ): boolean {
   const blockNames = new Set(
     [...evalSources].flatMap((file) => annexBBlockFunctions(file).map(({ declaration }) => declaration.name.text)),
@@ -84,6 +85,7 @@ export function mayObserveUnmodelledEvalRealm(
     const receiver = node.kind === ts.SyntaxKind.ThisKeyword;
     if (receiver || (ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))) {
       const use = node.parent;
+      if (ts.isCallExpression(use) && use.arguments[0] === node && permitsDescriptorRead?.(use)) return;
       const key = ts.isPropertyAccessExpression(use) && use.expression === node ? use.name.text : undefined;
       const localReceiver =
         receiver &&

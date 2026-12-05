@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
+import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   DATE_ID,
@@ -69,6 +71,7 @@ export interface NativeRealmDescription {
    */
   readonly restrictedFunctionAccessors: boolean;
   readonly scriptProperties?: readonly string[];
+  readonly evalPropertyKeys?: readonly string[];
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -442,9 +445,26 @@ function calculate(
   const numbers = numberUses(access);
   const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
   const scriptProperties = program.startup.flatMap(({ bindings }) =>
-    bindings.flatMap((binding) => (binding.objectProperty ? binding.names : [])),
+    bindings.flatMap((binding) => (binding.objectProperty === true ? binding.names : [])),
   );
-  if (scriptProperties.length) held.add(GLOBAL_OBJECT_ID);
+  const evalPropertyKeys = [
+    ...new Set(
+      access.uses.flatMap(({ feature, constantKey }) =>
+        feature === "js.object.global-binding-object" && constantKey !== undefined ? [constantKey] : [],
+      ),
+    ),
+  ];
+  if (
+    evalPropertyKeys.some(
+      (name) =>
+        isProvidedGlobalName(name) ||
+        REALM_GLOBAL_NAMES.has(name) ||
+        OBJECT_PROTOTYPE_KEYS.has(name) ||
+        Object.hasOwn(Object.prototype, name),
+    )
+  )
+    fail("eval property collides with an intrinsic");
+  if (scriptProperties.length || evalPropertyKeys.length) held.add(GLOBAL_OBJECT_ID);
   if (!selectedSource && !access.uses.length && !numbers.length && !scriptProperties.length) return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
@@ -458,6 +478,7 @@ function calculate(
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
     ...(scriptProperties.length ? { scriptProperties } : {}),
+    ...(evalPropertyKeys.length ? { evalPropertyKeys } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

@@ -70,7 +70,7 @@ import {
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
-import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
+import { lowerLiteralDynamicCodeSite, readEvalGlobalVar, setEvalGlobalVar } from "./literal-dynamic-code-lowering.js";
 import type { FunctionDeclarationUnit } from "./function-declaration-values.js";
 import { isLogicalAssignmentFunctionTarget } from "./logical-assignment-name-targets.js";
 import {
@@ -657,7 +657,9 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
    * (#7363 A2) The module-init of the called script that holds this direct eval's literal text
    * (`literal-dynamic-code.ts`): `null` when the text runs nothing; undefined when the call has no such script.
    */
-  literalEvalCalledInit?(call: ts.CallExpression): { init: IrFuncRef | null; completion: boolean } | undefined;
+  literalEvalCalledInit?(
+    call: ts.CallExpression,
+  ): { init: IrFuncRef | null; completion: boolean; varNames?: ReadonlySet<string> } | undefined;
   /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
   literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): FunctionDeclarationUnit | undefined;
   /** Exact pre-scanned sparse constructor sites. */
@@ -1006,6 +1008,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
    */
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
   ownsScriptVarProperty?(node: ts.VariableDeclaration): boolean;
+  ownsEvalVar?(node: ts.Node): boolean;
+  readsEvalGlobalProperty?(node: ts.Identifier): boolean;
   readsScriptVarProperty?(node: ts.Identifier): boolean;
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
@@ -2362,7 +2366,7 @@ function hoistFunctionBody(body: ts.Block, cx: LowerCtx): ReadonlySet<ts.Stateme
 /**
  * (#7354 L0c) A block's entry on the Prepared lane (its statements, or a case block's clauses together): each function
  * declaration of function code is a fresh cell of the block shadowing the outer name, valued like a body's. An Annex B
- * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`lowerBlockFunctionEvaluation`). One
+ * one (B.3.3.1) records its function's var binding, which its evaluation assigns (`evaluateBlockFunctionCell`). One
  * whose var binding a catch parameter of the name shadows refuses. A block function of global code is the script's
  * (`annexb-block-function-lowering.ts`).
  */
@@ -2411,25 +2415,6 @@ function assignFunctionValues(declarations: readonly ts.FunctionDeclaration[], c
     );
     cx.builder.emitRefCellSet((cx.scope.get(declaration.name!.text) as { readonly value: IrValueId }).value, value);
   }
-}
-
-/**
- * (#7354 L0c) Evaluating a block function declaration, which its block bound at entry: an Annex B one copies its block
- * cell into its function's var binding (B.3.3.1 b.ii); any other does nothing. A function statement its block did not
- * bind (a constructor body, global code) refuses.
- */
-function lowerBlockFunctionEvaluation(declaration: ts.FunctionDeclaration, cx: LowerCtx): void {
-  const binding = cx.scope.get(declaration.name!.text);
-  if (binding?.kind !== "local" || binding.blockFunction?.scope !== hoisting.blockFunctionScope(declaration))
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: unsupported body statement FunctionDeclaration in ${cx.funcName}`,
-    );
-  const target = binding.blockFunction.varBinding;
-  if (target === undefined) return;
-  const value = cx.builder.emitRefCellGet(binding.value, irDynamic());
-  if (target.kind === "slot") cx.builder.emitSlotWrite(target.slotIndex, value);
-  else cx.builder.emitRefCellSet(target.value, value);
 }
 
 /** The type of a cell holding a value of `type`: a scalar, or (#7354 L0c) on the Prepared lane the dynamic value. */
@@ -4423,6 +4408,10 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     );
   }
   const name = d.name.text;
+  if (cx.resolver?.ownsEvalVar?.(d)) {
+    if (d.initializer) setEvalGlobalVar(cx.builder, name, lowerDynamicStoreOperand(d.initializer, cx));
+    return;
+  }
   if (cx.resolver?.ownsScriptVarProperty?.(d)) {
     if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
     return;
@@ -5272,6 +5261,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         if (r === null) throw new Error(`ir/from-ast: host global "${expr.text}" produced no result in ${cx.funcName}`);
         return r;
       }
+      case "eval-global-property":
+        return readEvalGlobalVar(cx.builder, expr.text, read.typeofRead);
       case "script-property":
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);
@@ -12544,7 +12535,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
   if (ts.isFunctionDeclaration(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) {
     const blockCx: LowerCtx = ts.isIfStatement(stmt.parent) ? { ...cx, scope: new Map(cx.scope) } : cx;
     if (ts.isIfStatement(stmt.parent)) hoistBlockFunctions([stmt], blockCx);
-    lowerBlockFunctionEvaluation(stmt, blockCx);
+    annexB.evaluateBlockFunctionCell(stmt, blockCx);
     return;
   }
   if (ts.isVariableStatement(stmt)) {

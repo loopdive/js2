@@ -418,7 +418,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
       if (binding.objectProperty !== undefined) {
         const name = binding.names[0];
         if (
-          binding.objectProperty !== true ||
+          binding.objectProperty !== (plan.invocation.kind === "called" ? "eval" : true) ||
           binding.declarationKind !== "var" ||
           !binding.mutable ||
           binding.initialization !== "undefined-at-instantiation" ||
@@ -429,7 +429,6 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
           name.length === 0 ||
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
-          plan.invocation.kind === "called" ||
           startupScripts.length !== 1
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
@@ -615,7 +614,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
       binding.names.length !== 1 ||
       typeof binding.names[0] !== "string" ||
       !binding.names[0] ||
-      (binding.objectProperty === true
+      (binding.objectProperty === (plan.invocation.kind === "called" ? "eval" : true)
         ? binding.globalBindingId !== null || binding.declarationKind !== "var"
         : typeof binding.globalBindingId !== "string" ||
           !binding.globalBindingId ||

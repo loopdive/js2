@@ -12990,6 +12990,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/global-var-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7363",
+      "nextBoundary": "Move TypeScript eval declaration and conflict proofs to the frontend with prepared Script admission."
+    },
+    {
       "path": "src/ir/lexical-block-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
