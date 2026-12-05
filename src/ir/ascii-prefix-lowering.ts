@@ -1,7 +1,20 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-import type { ts } from "../ts-api.js";
-import { planAsciiPrefix, planAsciiWordEnd, type PrefixPlan } from "./analysis/ascii-prefix-loop.js";
+import {
+  ASCII_TOKEN_REGION_FIELDS,
+  ASCII_TOKEN_REGION_WORD,
+  type AsciiTokenRegionField,
+} from "../shared/contracts/ascii-token-region.js";
+import { ts } from "../ts-api.js";
+import {
+  planAsciiPrefix,
+  planAsciiTokenRegion,
+  planAsciiWordEnd,
+  type AsciiTokenRegion,
+  type PrefixPlan,
+} from "./analysis/ascii-prefix-loop.js";
+import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
+import { callNativeMemberWithValues, createsFunctionObjects, type LaneResolver } from "./function-object-lowering.js";
 import { irBool } from "./boolean-brand.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
@@ -113,4 +126,77 @@ export function emitAsciiPrefixPlan(
     const consumed = b.emitBinary("i32.ne", count, zero(b), IR_BOOL);
     b.emitIfStmt({ cond: consumed, then: b.collectBodyInstrs(clear), else: [] });
   }
+}
+
+/** Authenticate and commit the state once, or resume at the original first statement. */
+function emitAsciiTokenRegion(
+  b: IrFunctionBuilder,
+  plan: AsciiTokenRegion,
+  scope: ReadonlyMap<string, ScopeBinding>,
+): void {
+  const receiver = readCarrier(b, scope.get("this"));
+  const context = readCarrier(b, scope.get(plan.context.text));
+  if (receiver === undefined || context === undefined) return;
+  const literal = (key: string) => b.emitCoerceToExternref(b.emitStringConst(key));
+  const operand: Record<AsciiTokenRegionField, IrValueId> = {
+    receiver: receiver,
+    position: literal(plan.position),
+    input: literal(plan.input),
+    forward: literal(plan.forward),
+    forwardSource: literal(plan.forwardSource),
+    reader: literal(plan.reader),
+    readerSource: literal(plan.readerSource),
+    context: context,
+    dispatch: literal(plan.dispatch),
+    dispatchSource: literal(plan.dispatchSource),
+    start: literal(plan.save),
+    options: literal(plan.options),
+    locations: literal(plan.locations),
+    override: literal(plan.override),
+    version: literal(plan.version),
+  };
+  const result = b.emitCall(
+    irIntrinsicFuncRef("js.object.try-ascii-token-region"),
+    [...ASCII_TOKEN_REGION_FIELDS.map((name) => operand[name]), ...ints(b, plan.words)],
+    IR_I32,
+  )!;
+  const admitted = b.emitBinary("i32.ge_s", result, zero(b), IR_BOOL);
+  const object = b.emitBox(receiver, irDynamic());
+  const call = (access: ts.PropertyAccessExpression, args: readonly IrValueId[]) =>
+    callNativeMemberWithValues(b, object, access, args);
+  const then = b.collectBodyInstrs(() => {
+    const mask = b.emitConst({ kind: "i32", value: ASCII_TOKEN_REGION_WORD }, IR_I32);
+    const word = b.emitBinary("i32.ge_u", result, mask, IR_BOOL);
+    b.emitIfStmt({
+      cond: word,
+      then: b.collectBodyInstrs(() => call(plan.wordMethod, [])),
+      else: b.collectBodyInstrs(() => {
+        const number = b.emitUnary("f64.convert_i32_s", result, irVal({ kind: "f64" }));
+        const code = b.emitBox(number, irDynamic(JS_TAG_IDS.NumberF64));
+        call(plan.otherMethod, [b.emitCoerceToExternref(code)]);
+      }),
+    });
+    b.emitEarlyReturn(b.emitDynUndefined(JS_TAG_IDS.Undefined));
+  });
+  b.emitIfStmt({ cond: admitted, then, else: [] });
+}
+
+/** The specialized source suffix begins after the context and preceding source effect. */
+export function emitAsciiTokenRegionAt(
+  statement: ts.Statement,
+  cx: {
+    builder: IrFunctionBuilder;
+    scope: ReadonlyMap<string, ScopeBinding>;
+    returnType: IrType | null;
+    sourceMap?: unknown;
+    noEarlyReturn?: boolean;
+    resolver?: LaneResolver;
+  },
+): void {
+  if (cx.returnType?.kind !== "dynamic" || cx.sourceMap || cx.noEarlyReturn || !createsFunctionObjects(cx.resolver))
+    return;
+  const body = statement.parent;
+  if (!body || !ts.isBlock(body) || body.statements[2] !== statement || body.statements.length !== 6) return;
+  const region = planAsciiTokenRegion(body);
+  if (region?.first === statement) emitAsciiTokenRegion(cx.builder, region, cx.scope);
 }
