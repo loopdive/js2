@@ -17363,6 +17363,14 @@
       "nextBoundary": "Move the source-only method selector to the frontend once the configured TypeScript facade is available inside that boundary."
     },
     {
+      "path": "src/ir/ascii-prefix-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7754",
+      "nextBoundary": "Keep the guarded prefix planner and symbolic IR emission separate from native cursor construction as the frontend proof boundary migrates."
+    },
+    {
       "path": "src/ir/analysis/ascii-prefix-loop.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

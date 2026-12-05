@@ -281,20 +281,31 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function asciiCursorBody(kind: "methods" | "switch"): Body {
+function asciiCursorBody(kind: "methods" | "switch" | "word"): Body {
   return (dependencies, tx) => {
     const { kernel, flatten, asciiMethodBag } = dependencies;
     const source = nativeBuiltinFunctionOperands(tx, kernel);
     const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
     const id = realmMethodId("String.prototype", "charCodeAt");
+    const methodBag = asciiMethodBag && tx.physicalIndex(asciiMethodBag);
+    const sliceId = realmMethodId("String.prototype", "slice");
     const mode =
       kind === "switch"
         ? ({ kind } as const)
-        : asciiMethodBag
-          ? ({ kind, methodBag: tx.physicalIndex(asciiMethodBag) } as const)
-          : undefined;
+        : methodBag === undefined
+          ? undefined
+          : kind === "methods"
+            ? ({ kind, methodBag } as const)
+            : kernel.entries.some((entry) => entry.id === sliceId)
+              ? ({
+                  kind,
+                  methodBag,
+                  slice: nativeBuiltinFunctionSingletonBinding(tx, kernel, sliceId).getter.handle,
+                  sliceKey: literalKey(tx, dependencies)("slice"),
+                } as const)
+              : undefined;
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
-      return { locals: [], body: [{ op: "i32.const", value: 0 }] };
+      return { locals: [], body: [kind === "word" ? { op: "ref.null.extern" } : { op: "i32.const", value: 0 }] };
     return buildAdvanceAsciiPrefixDefinition(
       {
         kernel: source,
@@ -462,6 +473,32 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32, I32, I32, I32, I32], results: [I32] },
     literals: ["charCodeAt"],
     body: asciiCursorBody("switch"),
+  },
+  "js.object.scan-ascii-word": {
+    signature: {
+      params: [
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+      ],
+      results: [EXTERNREF],
+    },
+    literals: ["charCodeAt", "slice"],
+    body: asciiCursorBody("word"),
   },
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
