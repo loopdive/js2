@@ -290,6 +290,7 @@ export function selectNativeLiteralDemand(
 const REGEXP_MATCHING: ReadonlySet<string> = new Set([
   "js.object.is-regexp",
   "js.object.construct-regexp",
+  "js.object.regexp-global",
   ...REGEXP_MATCH_CONTRACTS,
 ]);
 

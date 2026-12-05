@@ -29,6 +29,7 @@
         "src/shared/contracts/ir-preparation-errors.ts",
         "src/shared/contracts/ir-counted-string-site-id.ts",
         "src/shared/contracts/string-surrogate.ts",
+        "src/shared/contracts/regexp-global-answer.ts",
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/prepared-validation.ts",
@@ -510,6 +511,8 @@
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
+        "src/runtime/wasmgc/values/realm-regexp-replace.ts",
+        "src/runtime/wasmgc/values/regexp-shared-instrs.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
@@ -1950,7 +1953,9 @@
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
-        "src/runtime/wasmgc/values/realm-regexp-result.ts"
+        "src/runtime/wasmgc/values/realm-regexp-result.ts",
+        "src/runtime/wasmgc/values/realm-regexp-replace.ts",
+        "src/runtime/wasmgc/values/regexp-shared-instrs.ts"
       ],
       "minModules": 4
     },
@@ -17444,6 +17449,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/regexp-global-answer.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/init-marshal-helpers.ts",
       "state": "clean",
       "layer": "foundation"
@@ -18121,6 +18131,14 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/dynamic-member-keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7773",
+      "nextBoundary": "Recognizes a primordial iterator key in a TypeScript member expression and emits the native key operand. Move the source recognition with the frontend and retain symbolic key lowering in IR."
+    },
+    {
       "path": "src/ir/source-plain-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18460,6 +18478,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-test-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-regexp-replace.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

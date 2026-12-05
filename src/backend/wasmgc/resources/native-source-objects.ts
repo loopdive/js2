@@ -22,6 +22,7 @@ import type {
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
   buildI64ToStringRadixDefinition,
@@ -53,6 +54,7 @@ import {
   buildSourceObjectHasDefinition,
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
+  buildSourceKeyPathUnresolved,
   sourceObjectCreate,
   type SourceObjectCreateOperands,
   type SourceObjectDefinition,
@@ -127,6 +129,7 @@ import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
+  readonly symbolBox?: FunctionReservation;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
@@ -337,6 +340,13 @@ const ROWS = {
     literals: REGEXP_MATCH_LITERALS,
     formatsIndexKeys: true,
   },
+  "js.object.regexp-global": {
+    binds: ({ regexpMatch }) => regexpMatch?.global ?? fail("missing RegExp VM"),
+  },
+  "js.object.regexp-replace": {
+    binds: ({ regexpMatch }) => regexpMatch?.replace ?? fail("missing RegExp VM"),
+    literals: REGEXP_MATCH_LITERALS,
+  },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
     own: [
@@ -495,6 +505,19 @@ const ROWS = {
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
   "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
+  "js.object.symbol-iterator": {
+    signature: { params: [], results: [EXTERNREF] },
+    body: ({ symbolBox }) => {
+      if (!symbolBox) fail("Symbol.iterator requires the native Symbol carrier");
+      return {
+        locals: [],
+        body: [
+          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.iterator },
+          { op: "call", funcIdx: symbolBox.handle },
+        ],
+      };
+    },
+  },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
@@ -577,6 +600,10 @@ const ROWS = {
         objectTypeIdx: layouts.object.typeIndex,
         sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
       }),
+  },
+  "js.object.key-path-unresolved": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [I32] },
+    body: ({ kernel }, tx) => buildSourceKeyPathUnresolved(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.descriptor-define": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [] },
