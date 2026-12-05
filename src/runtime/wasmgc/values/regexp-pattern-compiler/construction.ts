@@ -8,16 +8,7 @@
  * - {@link buildRegExpMayNameGroupBody}: whether the pattern may declare a named group, by the test a literal's
  *   pattern takes (`(?<` not followed by `=` or `!`): a realm whose `exec` builds no `groups` refuses such a RegExp.
  */
-import {
-  RE_FLAG_D,
-  RE_FLAG_G,
-  RE_FLAG_I,
-  RE_FLAG_M,
-  RE_FLAG_S,
-  RE_FLAG_U,
-  RE_FLAG_V,
-  RE_FLAG_Y,
-} from "../../../contracts/regexp-bytecode.js";
+import { RE_FLAGS } from "../../../contracts/regexp-bytecode.js";
 import type { TypeHandle } from "../../../../wasm/model/instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
 import {
@@ -49,17 +40,6 @@ export interface RegExpFlatStringTypes {
   readonly stringDataTypeIdx: TypeHandle;
 }
 
-const FLAG_BITS: readonly (readonly [string, number])[] = [
-  ["d", RE_FLAG_D],
-  ["g", RE_FLAG_G],
-  ["i", RE_FLAG_I],
-  ["m", RE_FLAG_M],
-  ["s", RE_FLAG_S],
-  ["u", RE_FLAG_U],
-  ["v", RE_FLAG_V],
-  ["y", RE_FLAG_Y],
-];
-
 /** A walk over the string's code units at least `lookahead` before its end; `step` reads one at an offset. */
 function scanUnits(
   types: RegExpFlatStringTypes,
@@ -84,8 +64,8 @@ function scanUnits(
 export function buildRegExpFlagParseBody(types: RegExpFlatStringTypes): RegExpVmBody {
   const L = new Locals(1);
   const [BITS, UNIT, BIT] = [L.add("bits"), L.add("unit"), L.add("bit")];
-  const bitOf = FLAG_BITS.reduceRight<X>(
-    (otherwise, [flag, bit]) => sel(I32, eq(get(UNIT), c(flag.charCodeAt(0))), c(bit), otherwise),
+  const bitOf = RE_FLAGS.reduceRight<X>(
+    (otherwise, [, flag, bit]) => sel(I32, eq(get(UNIT), c(flag.charCodeAt(0))), c(bit), otherwise),
     c(0),
   );
   const body = [
