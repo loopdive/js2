@@ -38,7 +38,10 @@ export function reserveNativeRegExpPatternCompiler(
     readonly words: TypeReservation;
     readonly carrier: TypeReservation;
     readonly flatten: NativeStringFlattenReservations;
-    /** The realm's `exec` builds no `groups` or `indices`: a pattern that may name a group is refused. */
+    /**
+     * The realm's `exec` builds no `groups` or `indices`, and (#7700) `replace` leaves `$<` literal: a pattern that may
+     * name a group, or a `d` flag, is refused.
+     */
     readonly refusesUnbuiltMatchParts: boolean;
   },
 ) {

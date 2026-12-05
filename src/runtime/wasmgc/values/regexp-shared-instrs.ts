@@ -1,9 +1,26 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#7700) The RegExp instruction pieces the realm's bodies and the legacy codegen share: a flag test of a matcher
+ * ({@link regExpFlagSet}) and AdvanceStringIndex ({@link advanceStringIndexInstrs}, which the codegen exec, split and
+ * replace protocols import).
+ */
 import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
-const int = (value: number): Instr => ({ op: "i32.const", value });
-const get = (index: number): Instr => ({ op: "local.get", index });
+import { i32Const as int, localGet as get } from "./emit-idioms.js";
+import { RE_FIELD_FLAGS } from "./regexp-carrier-layouts.js";
 
 const I32 = { kind: "i32" } as const;
+
+/** `[] → [i32]`: whether the matcher in the local `regexp` has a flag of `mask`. */
+export function regExpFlagSet(regexp: number, carrier: TypeHandle, mask: number): Instr[] {
+  return [
+    get(regexp),
+    { op: "struct.get", typeIdx: carrier, fieldIdx: RE_FIELD_FLAGS },
+    int(mask),
+    { op: "i32.and" },
+    int(0),
+    { op: "i32.ne" },
+  ];
+}
 
 /**
  * `[] → [i32]` — §22.2.7.3 **AdvanceStringIndex**(S, index, unicode).

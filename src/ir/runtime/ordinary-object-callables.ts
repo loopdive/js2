@@ -56,7 +56,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [],
   ),
   "js.object.define-attributes": declaration("js.object.define-attributes", [EXTERNAL, EXTERNAL, FLAGS], []),
+  "js.object.symbol-iterator": declaration("js.object.symbol-iterator", [], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.key-path-unresolved": declaration(
+    "js.object.key-path-unresolved",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32],
+    [BOOLEAN],
+  ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.computed-known": declaration("js.object.computed-known", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
@@ -136,9 +142,17 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
   "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.is-regexp": declaration("js.object.is-regexp", [EXTERNAL], [BOOLEAN]),
+  // (#7700) Whether a RegExp is global, from its matcher, or -1 where an own property may shadow its flags.
+  "js.object.regexp-global": declaration("js.object.regexp-global", [EXTERNAL], [I32]),
   "js.object.regexp-match": declaration("js.object.regexp-match", [EXTERNAL, EXTERNAL, FLAGS], [BOOLEAN]),
   // (#7715) RegExpBuiltinExec's result from the same operands: the match Array, or `null`.
   "js.object.regexp-exec": declaration("js.object.regexp-exec", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#7700) RegExp.prototype[@@replace] past its conversions, from the same operands and the replacement string.
+  "js.object.regexp-replace": declaration(
+    "js.object.regexp-replace",
+    [EXTERNAL, EXTERNAL, FLAGS, EXTERNAL],
+    [EXTERNAL],
+  ),
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
