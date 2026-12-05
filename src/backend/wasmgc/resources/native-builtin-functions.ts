@@ -558,6 +558,16 @@ function operands(
       algorithm: entry.algorithm.handle,
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
+    evalPropertyMisses: (pack.requests.requirements.objects ?? []).flatMap((row, index) =>
+      row.evalPropertyKeys?.length
+        ? [
+            {
+              singleton: tx.physicalIndex(pack.objects[index]!.global),
+              keys: row.evalPropertyKeys.map((key) => literal(key)),
+            },
+          ]
+        : [],
+    ),
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
       const keys = pack.requests.requirements.intrinsics.filter(

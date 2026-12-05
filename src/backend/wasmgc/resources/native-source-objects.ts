@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { GLOBAL_OBJECT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type {
   FunctionReservation,
@@ -398,6 +399,20 @@ const ROWS = {
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
+  },
+  "js.object.global-binding-object": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel }, tx) => {
+      const object = kernel.objects.find(({ id }) => id === GLOBAL_OBJECT_ID);
+      if (!object) fail("global binding requires a held global object");
+      return {
+        locals: [],
+        body: [
+          { op: "call", funcIdx: kernel.functions.initialize.handle },
+          { op: "global.get", index: tx.physicalIndex(object.global) },
+        ],
+      };
+    },
   },
   "js.object.computed-known": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },

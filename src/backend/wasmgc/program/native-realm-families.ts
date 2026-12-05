@@ -5,7 +5,11 @@
  * objects (its prototypes), read from the catalog so the kernel writes no row of its own. (#7574) The realm's root,
  * `%Object.prototype%`, is the kernel's `object-prototype` wherever a row links or refers to it.
  */
-import { OBJECT_PROTOTYPE_ID, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_OBJECT_ID,
+  OBJECT_PROTOTYPE_ID,
+  type NativeRealmIntrinsic,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 import type {
   NativeBuiltinFunctionRequirements,
   NativeBuiltinProperty,
@@ -68,6 +72,8 @@ export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
+  scriptProperties: readonly string[] | undefined,
+  evalPropertyKeys?: readonly string[],
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -78,6 +84,8 @@ export function familyObjects(
       ...(row.array ? { array: row.array } : {}),
       // A family's ordinary objects hold no accessor in the catalog.
       properties: familyProperties(row, entryOf, false),
+      ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
+      ...(row.id === GLOBAL_OBJECT_ID && evalPropertyKeys?.length ? { evalPropertyKeys } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));

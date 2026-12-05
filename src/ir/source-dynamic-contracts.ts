@@ -71,6 +71,7 @@ import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.j
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
+import { scriptVarProperties } from "./script-var-properties.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
@@ -317,6 +318,8 @@ export function nativeDynamicLane(policy: SourcePolicy): boolean {
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly evalGlobalNames: ReadonlySet<string>;
+  readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** (#7354 F1b) The top-level function declarations read as values (`function-declaration-values.ts`). */
   readonly functionDeclarationValues: readonly ts.FunctionDeclaration[];
   /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
@@ -485,6 +488,16 @@ export function programDynamicContracts(
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
   const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
+  // Every verified global eval text executes against the entry's global object. Only the
+  // startup Script instantiates its properties; eval's own function activations stay separate.
+  const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const onlyEntryAndGlobalEval =
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
+  const propertyVars =
+    nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
+      ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
+      : undefined;
   const source = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 ||
@@ -509,17 +522,23 @@ export function programDynamicContracts(
       : { functionCodeStrict };
   };
   const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
+  const evalGlobalNames = new Set(
+    [...(literalCode.publishingEvalSources?.values() ?? [])].flatMap((names) => [...names]),
+  );
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
+    (id) => evalGlobalNames.has(id.text) || propertyVars?.resolves(id) === true,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
   return {
     ...provenance,
+    evalGlobalNames,
+    scriptVarProperties: propertyVars,
     functionDeclarationValues,
     blockFunctions,
     codeStrictness,
@@ -530,10 +549,17 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
+          unresolvedNameIsAbsent: absentProgramGlobal(
+            checker,
+            sourceFiles,
+            literalDynamicCodeCallees(literalCode),
+            literalCode.lexicalBlockEvalSources,
+          ),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
-            !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
+            !propertyVars?.owns(declaration) &&
+            !receivers.closuresBindReceivers &&
+            staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,

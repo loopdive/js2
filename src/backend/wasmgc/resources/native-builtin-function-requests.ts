@@ -17,7 +17,7 @@ import {
   heldCatalogRows,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
-import type { NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
+import { GLOBAL_OBJECT_ID, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * What a built-in entry is: one of the realm's two bootstrap functions, (#7354 P1) a method the realm's
@@ -61,6 +61,8 @@ export interface NativeBuiltinObject {
   readonly properties: readonly NativeBuiltinProperty[];
   /** (#7609) An object the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
+  readonly scriptProperties?: readonly string[];
+  readonly evalPropertyKeys?: readonly string[];
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -228,6 +230,19 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     for (const alias of row.aliases) {
       if (typeof alias !== "string" || !alias || aliases.has(alias)) fail("conflicting singleton alias");
       aliases.add(alias);
+    }
+  }
+  for (const object of input.objects ?? []) {
+    const seen = new Set<string>();
+    for (const names of [object.scriptProperties, object.evalPropertyKeys]) {
+      if (names === undefined) continue;
+      if (object.id !== GLOBAL_OBJECT_ID || object.identityOnly !== true || !Array.isArray(names) || !names.length)
+        fail("invalid Script global property allocation");
+      for (const name of names) {
+        if (typeof name !== "string" || !name || seen.has(name) || object.properties.some(({ key }) => name === key))
+          fail("invalid Script global property allocation");
+        seen.add(name);
+      }
     }
   }
   if (input.intrinsics[0]?.behavior !== "function-prototype")

@@ -22,6 +22,7 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly findOwn: FuncHandle;
   readonly sameValue: FuncHandle;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
+  readonly evalPropertyMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
@@ -108,11 +109,14 @@ export function findInStorage(
 }
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
-  if (!d.provenOwnMisses.length) return abortIfIdentityOnly(d, storage);
-  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
+  if (!d.provenOwnMisses.length && !d.evalPropertyMisses.length) return abortIfIdentityOnly(d, storage);
+  const proven = [
+    ...d.provenOwnMisses.map((row) => ({ ...row, funcref: true })),
+    ...d.evalPropertyMisses.map((row) => ({ ...row, funcref: false })),
+  ].flatMap(({ singleton, keys, funcref }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
-    { op: "extern.convert_any" },
+    ...(funcref ? [{ op: "extern.convert_any" } as Instr] : []),
     call(d.sameValue),
     {
       op: "if",
