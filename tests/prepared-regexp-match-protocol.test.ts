@@ -1,12 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import {
-  abortsAtRunTime,
-  agreesWithNode,
-  freshRealmOut,
-  refusal,
-  runnerOptions,
-} from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("matches a fresh RegExp literal after unrelated computed property writes", async () => {
   await agreesWithNode(
@@ -96,16 +90,23 @@ it("refuses a possible own Symbol.match while the realm does not expose that sym
   expect(await refusal(source, runnerOptions())).toContain('identifier "Symbol" is not in scope');
 }, 300_000);
 
-it("refuses the unimplemented RegExp constructor copy before stringifying an inherited matcher", async () => {
-  await abortsAtRunTime(
-    `
-      var p=Object.create(RegExp.prototype);
-      Object.defineProperty(p, "source", {value:"b"}); Object.defineProperty(p,"flags",{value:""});
-      Object.defineProperty(p, "toString", {value:function () { throw 7; }});
-      var out=(new RegExp(p)).source;
-    `,
+it("reads source then flags from an inherited matcher before conversion", async () => {
+  await agreesWithNode(
+    `var p=Object.create(RegExp.prototype), log = {value:""};
+    function val(tag, result) { return {toString: function () {log.value+=tag; return result;}}; }
+    Object.defineProperty(p, "source", {get: function () {log.value+="s"; return val("S","b");}});
+    Object.defineProperty(p, "flags", {get: function () {log.value+="f"; return val("F","i");}});
+    Object.defineProperty(p, "toString", {value:function () {throw 7;}});
+    var out = String(RegExp(p) === p) + ":" + new RegExp(p).test("B") + ":" + log.value;
+    out += ":" + new RegExp(p, "").test("B") + ":" + log.value;`,
+    true,
     runnerOptions(),
-    "RegExp construction from a RegExp",
     freshRealmOut,
   );
+}, 300_000);
+
+it("refuses an observable Symbol.match override on a RegExp constructor argument before emission", async () => {
+  const source = `var r=/a/; r[Symbol.match]=false; var out=String(RegExp(r)===r);`;
+  expect(freshRealmOut(source)).toBe("false");
+  expect(await refusal(source, runnerOptions())).toMatch(/Symbol/);
 }, 300_000);
