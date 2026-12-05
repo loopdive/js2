@@ -1,9 +1,10 @@
 ---
 id: 7820
-title: "One definition for drifted realm-literal and object-key copies behind the 3518 realm tests"
-status: in-progress
+title: "One held-row text set for the realm literal plan and the public builtin declaration"
+status: done
 created: 2026-12-05
 updated: 2026-12-05
+completed: 2026-12-05
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -11,7 +12,7 @@ horizon: s
 sprint: current
 goal: ir-full-coverage
 parent: 3518
-related: [7813, 7354]
+related: [7813, 7823, 7354, 7463]
 ---
 
 # The public builtin declaration requires literals the realm does not seed
@@ -33,17 +34,12 @@ text set inline without that filter, so it required a key the plan never reserve
   harmless, a missing one fails the fill). One predicate, `holdsValue(ids)`, filters unheld members in both.
 - `src/backend/wasmgc/program/native-realm-literals.ts` and
   `src/backend/wasmgc/resources/native-builtin-function-requests.ts`: both read it; their inline copies go.
-- `src/backend/wasmgc/resources/native-object-access.ts`: `ordinaryObjectKeyDefinitions(dependencies, pack)` builds the
-  hash, key-equality and find-own bodies; the lookup fill and the mixed object access auditor
-  (`native-mixed-object-access.ts`) both call it. The auditor's copy had drifted: 2910a443b added
-  `slotHintStringTypeIdx` to the producer only, so every genuine fill was "noncanonical executable dependency
-  mixed:keys:find-own".
-- No new module. The success path seeds the same literal set and fills the same bodies, and the auditor has no
-  production caller, so prepared bytes and the gc byte-diff are identical.
+- No new module. The success path seeds the same literal set (same texts, same order), so prepared bytes and the gc
+  byte-diff are identical.
 - Lead decision (2026-12-05): the test-only public declaration API stays; deleting it would be a separate follow-up.
 
-Acceptance: one definition each for the held-row texts and the ordinary key bodies; the brl and realm-declarations
-files pass; prepared bytes and gc byte-diff identical.
+Acceptance: one definition of the held-row texts; the brl and realm-declarations files pass; prepared bytes and gc
+byte-diff identical.
 
 ## Masked layers (bisected 2026-12-05)
 
@@ -56,10 +52,8 @@ With the dedupe the literal failure is gone; what it masked, each first-parent b
 | `%Function.prototype%` identity row | #7504 | stale | the issuer declares the held projection, a filtered copy for a row with an unheld member: compare with `toEqual` |
 | bootstrap filling audit | 9cbe3ad6a | stale | each type token is checked with `assertPhysicalIndexToken` |
 
-`tests/issue-3518-native-mixed-object-access.test.ts` (13 rows red on main at the same literal): with the shared key
-definitions the structural owner rows pass; its post-fill mutation row is stale since #7378 (the owner's structural
-re-check rejects first, the seal again). Its two coordinate suites stop in `beforeAll` at "string.const runtime is
-unavailable": the fixture fills source bodies without a string runtime, the limit #7463 names (lead decision pending).
+Not here: `tests/issue-3518-native-mixed-object-access.test.ts` (13 rows red on main at the same literal) has a further
+layer, a drifted copy of the ordinary find-own body in its auditor (since 2910a443b): #7823, based on this branch.
 
 ## Open questions
 

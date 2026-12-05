@@ -151,14 +151,15 @@ export function requireNativeObjectLookupReservations(
   return pack;
 }
 
-/**
- * The canonical key hash, key equality and own-property find bodies. The fill and every auditor of a completed lookup
- * (the mixed object access) build them here, so an optimisation of one body leaves no stale copy behind (#7820).
- */
-export function ordinaryObjectKeyDefinitions(
-  d: NativeObjectLookupDependencies,
-  pack: Pick<NativeObjectLookupReservations, "hash" | "keyEquals">,
-) {
+export function fillNativeObjectLookupResources(
+  tx: PhysicalModuleReservations,
+  pack: NativeObjectLookupReservations,
+): void {
+  const owner = requireOwner(tx, pack);
+  if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
+  const d = owner.dependencies;
+  requireCompletedNativeStringEquality(tx, d.equality, d.strings);
+  requireCompletedNativeSymbolCarrier(tx, d.symbols, d.strings);
   const keys = {
     anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
     nativeStrTypeIdx: d.strings.layout.nativeStrTypeIdx,
@@ -169,14 +170,18 @@ export function ordinaryObjectKeyDefinitions(
     strFlattenIdx: d.flatten.flatten.handle,
     strEqualsIdx: d.equality.equals.handle,
   };
-  return {
-    hash: buildOrdinaryObjectHashDefinition({
+  tx.fillFunction(
+    pack.hash,
+    buildOrdinaryObjectHashDefinition({
       ...keys,
       hashedStrTypeIdx: d.strings.layout.hashedStrTypeIdx,
       nativeFirst: true,
     }),
-    keyEquals: buildOrdinaryObjectKeyEqualsDefinition(keys),
-    findOwn: buildOrdinaryObjectFindDefinition({
+  );
+  tx.fillFunction(pack.keyEquals, buildOrdinaryObjectKeyEqualsDefinition(keys));
+  tx.fillFunction(
+    pack.findOwn,
+    buildOrdinaryObjectFindDefinition({
       ...keys,
       objectTypeIdx: d.layouts.object.typeIndex,
       propMapTypeIdx: d.layouts.propMap.typeIndex,
@@ -186,22 +191,7 @@ export function ordinaryObjectKeyDefinitions(
       tombstoneFlag: ORDINARY_OBJECT_READ_ENCODING.tombstone,
       slotHintStringTypeIdx: d.strings.layout.hashedStrTypeIdx,
     }),
-  };
-}
-
-export function fillNativeObjectLookupResources(
-  tx: PhysicalModuleReservations,
-  pack: NativeObjectLookupReservations,
-): void {
-  const owner = requireOwner(tx, pack);
-  if (tx.state !== "filling" || owner.filled) fail("invalid phase or duplicate canonical fill");
-  const d = owner.dependencies;
-  requireCompletedNativeStringEquality(tx, d.equality, d.strings);
-  requireCompletedNativeSymbolCarrier(tx, d.symbols, d.strings);
-  const keys = ordinaryObjectKeyDefinitions(d, pack);
-  tx.fillFunction(pack.hash, keys.hash);
-  tx.fillFunction(pack.keyEquals, keys.keyEquals);
-  tx.fillFunction(pack.findOwn, keys.findOwn);
+  );
   tx.fillFunction(
     pack.lookup,
     buildOrdinaryObjectLookupDefinition({
