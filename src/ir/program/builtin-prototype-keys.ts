@@ -29,6 +29,7 @@ import {
   WRAPPER_DATA,
   modelledRow,
   realmMethodId,
+  intrinsicId,
   type NativeErrorConstructor,
   type NativeObjectPrototypeConversion,
   type NativeObjectPrototypeMethod,
@@ -103,10 +104,42 @@ interface RealmFamilyNames {
   readonly wrapper: NativeWrapperConstructor;
   readonly array: "Array";
   readonly date: "Date";
+  readonly regexp: "RegExp";
   readonly object: "Object";
   readonly function: "Function";
 }
-export type RealmFamily = keyof RealmFamilyNames | "math" | "regexp";
+/**
+ * (#7709) A realm plain object, read off its catalog row: its global name and catalog id, the family a program holds it
+ * with (`programObjects`), its methods (the row's properties) and, for an identity-only row (Math), the members the
+ * realm models, one of which the source must name for the program to hold it. Its own @@toStringTag is its name.
+ */
+export interface RealmObject {
+  readonly name: string;
+  readonly id: string;
+  readonly family: "math" | "console";
+  readonly methods: readonly string[];
+  readonly modelled?: readonly string[];
+}
+const realmObject = (name: string, family: RealmObject["family"]): RealmObject => {
+  const id = intrinsicId(name);
+  const row = NATIVE_REALM_CATALOG.intrinsics.find((candidate) => candidate.id === id)!;
+  return { name, id, family, methods: [...stringKeys(row.properties)], modelled: row.identityOnly };
+};
+/** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
+export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
+  realmObject("Math", "math"),
+  realmObject("console", "console"),
+];
+const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
+/** The realm's plain object the global `name` names, if it names one. */
+export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OBJECTS.get(name);
+/**
+ * The realm plain objects that have a method `name` (`log` is the console's, and would be Math's too): a value read
+ * under that name is one of theirs, held only with its object.
+ */
+export const realmObjectsOfMethod = (name: string): readonly RealmObject[] =>
+  REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name));
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -127,6 +160,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("wrapper", NATIVE_WRAPPER_CONSTRUCTORS),
   ...constructors("array", ["Array"]),
   ...constructors("date", ["Date"]),
+  ...constructors("regexp", ["RegExp"]),
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
 ]);
@@ -296,8 +330,9 @@ export const PROTOTYPE_METHOD_IDS: ReadonlyMap<string, string> = new Map(
 export const PROTOTYPE_METHOD_NAMES: ReadonlySet<string> = new Set(PROTOTYPE_METHOD_IDS.keys());
 /**
  * (#7557) The member names of the built-in functions a call through a value may answer, by the group of
- * `heldBuiltinRungs` that names its rungs from it: the source walk's `methodValues` reads the same table
- * ({@link VALUE_BUILTIN_NAMES}), so a rung and the walk cannot differ.
+ * `heldBuiltinRungs` that names its rungs from it, and (#7709) the realm plain objects' methods
+ * ({@link REALM_OBJECT_ROWS}): the source walk's `methodValues` reads the same names ({@link VALUE_BUILTIN_NAMES}), so
+ * a rung and the walk cannot differ.
  */
 export const BUILTIN_RUNG_NAMES = Object.freeze({
   call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
@@ -305,13 +340,15 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
-  math: "pow",
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   statics: HELD_OBJECT_STATICS,
 } as const);
-export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set(Object.values(BUILTIN_RUNG_NAMES).flat());
+export const VALUE_BUILTIN_NAMES: ReadonlySet<string> = new Set([
+  ...Object.values(BUILTIN_RUNG_NAMES).flat(),
+  ...REALM_OBJECT_ROWS.flatMap((object) => object.methods),
+]);
 
 /** (#7557) The catalog id of a wrapper prototype's method `name` (`%Number.prototype.valueOf%`). */
 export const wrapperMethodId = (wrapper: NativeWrapperConstructor, name: string): string =>

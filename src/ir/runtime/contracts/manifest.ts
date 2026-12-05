@@ -404,13 +404,15 @@ export const REFERENCE_ERROR_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type ReferenceErrorRuntimeProviderId = (typeof REFERENCE_ERROR_RUNTIME_PROVIDER_IDS)[number];
 
+/** The stdout sink's feature: a `console.log` line (#7709: the Prepared console's methods too). */
+export const NATIVE_STDOUT_APPEND_FEATURE = "async.native.console-append";
 /** Whole-program builtin demands; deliberately not async frame runtime intents. */
 export const NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "async.native.delay",
   "async.native.all",
   "async.native.clock-zero",
   "async.native.number-to-string",
-  "async.native.console-append",
+  NATIVE_STDOUT_APPEND_FEATURE,
 ] as const);
 
 export type NativeAsyncCallableRuntimeFeature = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES)[number];
@@ -465,6 +467,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.has-source-closure-layout",
   "js.object.is-constructor",
   "js.object.string-index-of",
+  "js.object.string-split",
   "js.object.string-char-code-at",
   "js.object.string-last-index-of",
   "js.object.string-substring",
@@ -478,6 +481,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-array",
   "js.object.create-range-error",
   "js.object.create-regexp",
+  "js.object.construct-regexp",
   "js.object.is-regexp",
   "js.object.regexp-match",
   "js.object.regexp-exec",
@@ -533,6 +537,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.has-source-closure-layout",
   "native.js.object.is-constructor",
   "native.js.object.string-index-of",
+  "native.js.object.string-split",
   "native.js.object.string-char-code-at",
   "native.js.object.string-last-index-of",
   "native.js.object.string-substring",
@@ -546,6 +551,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-array",
   "native.js.object.create-range-error",
   "native.js.object.create-regexp",
+  "native.js.object.construct-regexp",
   "native.js.object.is-regexp",
   "native.js.object.regexp-match",
   "native.js.object.regexp-exec",

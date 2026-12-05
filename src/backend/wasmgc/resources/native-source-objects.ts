@@ -64,6 +64,7 @@ import {
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
+import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
@@ -187,6 +188,7 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: Helpers,
   daysFromCivil?: FuncHandle,
+  indexOf?: FuncHandle,
 ) => SourceObjectDefinition;
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
@@ -283,6 +285,11 @@ const ROWS = {
   "js.object.is-regexp": {
     binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
   },
+  // (#7699) The flags, the run-time compile and its SyntaxError, then the object `create-regexp` builds.
+  "js.object.construct-regexp": {
+    binds: ({ regexp }) => regexp?.construct ?? fail("missing RegExp construction"),
+    literals: ["lastIndex", "SyntaxError", "Invalid regular expression"],
+  },
   "js.object.regexp-match": {
     binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
     literals: REGEXP_MATCH_LITERALS,
@@ -348,6 +355,21 @@ const ROWS = {
       return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
+  "js.object.string-split": {
+    signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
+    formatsIndexKeys: true,
+    body: ({ kernel, flatten, arrays, descriptors }, tx, _records, _daysFromCivil, indexOf) => {
+      if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
+      return buildStringSplitDefinition({
+        strings: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten: flatten.flatten.handle,
+        indexOf,
+        createArray: arrays.create.handle,
+        indexKey: arrays.indexKey.handle,
+        defineData: descriptors.defineData.handle,
+      });
+    },
+  },
   "js.object.string-last-index-of": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
     body: ({ kernel, flatten }, tx) => {
@@ -397,7 +419,7 @@ const ROWS = {
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
-  "js.object.create-range-error": { binds: ({ errors }) => errors.newRangeError!, literals: ["RangeError"] },
+  "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
@@ -687,6 +709,7 @@ export interface NativeSourceObjectReservations {
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly daysFromCivil?: FunctionReservation;
+  readonly splitIndexOf?: FunctionReservation;
   /** The record helpers, when a served adapter reads descriptors. */
   readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
   readonly dependencies: NativeSourceObjectDependencies;
@@ -737,11 +760,17 @@ export function reserveNativeSourceObjectResources(
   const daysFromCivil = served.some(({ feature }) => feature === "js.object.date-utc")
     ? tx.reserveFunction(calendarKey, calendarKey, { params: [i64, i64, i64], results: [i64] })
     : undefined;
+  const splitIndexKey = realmKey + ":source-objects:helper:split-index-of";
+  const splitIndexOf =
+    features.includes("js.object.string-split") && !features.includes("js.object.string-index-of")
+      ? tx.reserveFunction(splitIndexKey, splitIndexKey, ROWS["js.object.string-index-of"].signature)
+      : undefined;
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
     helpers,
     daysFromCivil,
+    splitIndexOf,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -754,10 +783,11 @@ export function nativeSourceObjectReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
-  const { helpers, daysFromCivil } = requireOwner(tx, pack);
+  const { helpers, daysFromCivil, splitIndexOf } = requireOwner(tx, pack);
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
     ...(daysFromCivil ? [daysFromCivil] : []),
+    ...(splitIndexOf ? [splitIndexOf] : []),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ];
 }
@@ -781,9 +811,14 @@ export function fillNativeSourceObjectResources(
     );
   }
   if (owner.daysFromCivil) tx.fillFunction(owner.daysFromCivil, buildDateDaysFromCivil());
+  if (owner.splitIndexOf)
+    tx.fillFunction(owner.splitIndexOf, ROWS["js.object.string-index-of"].body(owner.dependencies, tx));
+  const indexOf =
+    owner.splitIndexOf?.handle ?? pack.served.find((row) => row.feature === "js.object.string-index-of")?.token.handle;
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle));
+    if (adapter)
+      tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle, indexOf));
   }
   owner.filled = true;
 }
@@ -799,6 +834,7 @@ export function requireCompletedNativeSourceObjects(
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
+    ...(owner.splitIndexOf ? [owner.splitIndexOf] : []),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);
