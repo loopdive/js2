@@ -480,6 +480,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.regexp-match",
   "js.object.regexp-exec",
   "js.object.parse-int",
+  "js.object.json-parse",
   "js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
@@ -546,6 +547,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.regexp-match",
   "native.js.object.regexp-exec",
   "native.js.object.parse-int",
+  "native.js.object.json-parse",
   "native.js.object.parse-float",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];

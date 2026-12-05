@@ -106,7 +106,7 @@ interface RealmFamilyNames {
   readonly object: "Object";
   readonly function: "Function";
 }
-export type RealmFamily = keyof RealmFamilyNames | "math" | "regexp";
+export type RealmFamily = keyof RealmFamilyNames | "math" | "regexp" | "json";
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).

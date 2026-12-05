@@ -280,6 +280,7 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
         holdsFamily(program, "math") ||
+        holdsFamily(program, "json") ||
         holdsFamily(program, "regexp") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
