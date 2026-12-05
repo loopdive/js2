@@ -151,6 +151,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32, I32, I32, I32, I32],
     [I32],
   ),
+  "js.object.try-regexp-line-terminator-range": declaration(
+    "js.object.try-regexp-line-terminator-range",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
+    [I32],
+  ),
   "js.object.advance-ascii-prefix": declaration(
     "js.object.advance-ascii-prefix",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32],

@@ -4,6 +4,8 @@
 // supplies its current recursive/coercion operations; this module never imports it.
 import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { prototypeMethodCandidate } from "./analysis/prototype-method-targets.js";
+import { planRegExpLineTerminatorRange } from "./analysis/regexp-line-terminator-range.js";
+import { lowerRegExpLineTerminatorRange } from "./regexp-range-test-lowering.js";
 import { asciiPrefixMethodIdentity } from "./analysis/ascii-prefix-loop.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
@@ -446,9 +448,13 @@ export function lowerDynamicMemberCall(
         irDynamic(JS_TAG_IDS.String),
       );
   const callee = cx.builder.emitDynMemberGet(receiver, key);
-  return createsFunctionObjects(cx)
-    ? nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access))
-    : applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
+  if (!createsFunctionObjects(cx))
+    return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
+  const plan = planRegExpLineTerminatorRange(expr);
+  const ordinary = () => nativeClosureCall(callee, receiver, expr.arguments, cx, prototypeMethodCandidate(access));
+  return plan
+    ? lowerRegExpLineTerminatorRange(cx.builder, plan, receiver, callee, cx.lowerExpression(plan.receiver), ordinary)
+    : ordinary();
 }
 
 /**
