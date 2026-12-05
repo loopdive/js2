@@ -12,6 +12,7 @@ sprint: current
 goal: ir-full-coverage
 parent: 7684
 related: [7806, 7713]
+depends_on: [7806]
 ---
 
 # TS 5.9.3 checker crash: Script `var` initialized by a late-bound Symbol expando assignment (Prepared)
