@@ -96,6 +96,10 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.own-descriptor": declaration("js.object.own-descriptor", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   // (#7574, #7710) A fresh realm array of an object's own string keys: every one, or the enumerable ones.
   "js.object.own-names": declaration("js.object.own-names", [EXTERNAL], [EXTERNAL]),
+  "js.object.is-extensible": declaration("js.object.is-extensible", [EXTERNAL], [BOOLEAN]),
+  "js.object.prevent-extensions": declaration("js.object.prevent-extensions", [EXTERNAL], [BOOLEAN]),
+  "js.object.set-integrity": declaration("js.object.set-integrity", [EXTERNAL, I32], [EXTERNAL]),
+  "js.object.test-integrity": declaration("js.object.test-integrity", [EXTERNAL, I32], [BOOLEAN]),
   "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
   // (#7354 P1, G1) The built-in function object the realm holds for `selector` (its index in
   // `NATIVE_VALUE_INTRINSICS`), and HasOwnProperty of a canonical key on an ordinary or function object, also
