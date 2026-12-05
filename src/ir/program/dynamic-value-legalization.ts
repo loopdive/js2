@@ -164,6 +164,10 @@ export function legalizeDynamicValues(
     toNumber,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
+    iteratorPrototypes: [
+      ...(holdsFamily(program, "array") ? ["%Array.prototype%"] : []),
+      ...(program.objects.wrappers.has("String") ? ["%String.prototype%"] : []),
+    ],
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
