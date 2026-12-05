@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
 import { annexBBlockFunctions } from "../shared/annexb-block-functions.js";
-import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
+import { isProvidedGlobalName } from "../shared/contracts/provided-global-name.js";
 import { identifierWritesOf, skipOuterExpressions } from "../shared/binding-writes.js";
 import { evalBodyHasUseStrictDirective } from "../frontend/eval/script.js";
 import { mayWriteGlobalKey } from "./builtin-global-binding.js";

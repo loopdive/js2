@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { isProvidedGlobalName } from "../../shared/always-undefined-binding.js";
+import { isProvidedGlobalName } from "../../shared/contracts/provided-global-name.js";
 import { REALM_GLOBAL_NAMES, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {

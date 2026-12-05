@@ -32,6 +32,7 @@
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/prepared-validation.ts",
+        "src/shared/contracts/provided-global-name.ts",
         "src/shared/contracts/descriptor-word.ts"
       ],
       "minModules": 12
@@ -17913,6 +17914,11 @@
     },
     {
       "path": "src/shared/contracts/date-utc.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/provided-global-name.ts",
       "state": "clean",
       "layer": "foundation"
     },
