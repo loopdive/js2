@@ -254,18 +254,30 @@ function toBooleanDefinition(
     }),
   };
 }
-function asciiCursorBody(kind: "methods" | "switch"): Body {
+function asciiCursorBody(kind: "methods" | "switch" | "trivia"): Body {
   return (dependencies, tx) => {
-    const { kernel, flatten, asciiMethodBag } = dependencies;
+    const { kernel, flatten, asciiMethodBag, values } = dependencies;
     const source = nativeBuiltinFunctionOperands(tx, kernel);
     const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
     const id = realmMethodId("String.prototype", "charCodeAt");
+    const methodBag = asciiMethodBag && tx.physicalIndex(asciiMethodBag);
+    const indexOfId = realmMethodId("String.prototype", "indexOf");
     const mode =
       kind === "switch"
         ? ({ kind } as const)
-        : asciiMethodBag
-          ? ({ kind, methodBag: tx.physicalIndex(asciiMethodBag) } as const)
-          : undefined;
+        : methodBag === undefined
+          ? undefined
+          : kind === "methods"
+            ? ({ kind, methodBag } as const)
+            : kernel.entries.some((entry) => entry.id === indexOfId)
+              ? ({
+                  kind,
+                  methodBag,
+                  boxedBoolean: values.types.boxedBoolean.typeIndex,
+                  indexOf: nativeBuiltinFunctionSingletonBinding(tx, kernel, indexOfId).getter.handle,
+                  indexOfKey: literalKey(tx, dependencies)("indexOf"),
+                } as const)
+              : undefined;
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
       return { locals: [], body: [{ op: "i32.const", value: 0 }] };
     return buildAdvanceAsciiPrefixDefinition(
@@ -387,6 +399,33 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32, I32, I32, I32, I32], results: [I32] },
     literals: ["charCodeAt"],
     body: asciiCursorBody("switch"),
+  },
+  "js.object.scan-proven-trivia": {
+    signature: {
+      params: [
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        EXTERNREF,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+        I32,
+      ],
+      results: [I32],
+    },
+    literals: ["charCodeAt", "indexOf"],
+    body: asciiCursorBody("trivia"),
   },
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },

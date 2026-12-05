@@ -9,6 +9,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { ASCII_METHOD_IDENTITY_FIELD } from "./source-function-object-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { buildTriviaOptionGuards, buildTriviaStep } from "./scan-proven-trivia.js";
 
 interface CursorOperands {
   readonly kernel: BuiltinFunctionPrototypeOperands;
@@ -33,15 +34,78 @@ const field = (typeIdx: number, fieldIdx: number): Instr => ({
 const miss = (depth = 0): Instr => ({ op: "br_if", depth });
 const empty = { kind: "empty" } as const;
 const i32 = { kind: "i32" } as const;
+type CursorMode =
+  | { kind: "methods"; methodBag: number }
+  | { kind: "switch" }
+  | {
+      kind: "trivia";
+      methodBag: number;
+      boxedBoolean: number;
+      indexOf: FuncHandle;
+      indexOfKey: readonly Instr[];
+    };
+
+function verifyStringMethod(
+  d: CursorOperands,
+  property: number,
+  checkDescriptor: (local: number) => Instr[],
+  key: readonly Instr[],
+  getter: FuncHandle,
+): Instr[] {
+  const { objectTypeIdx: obj, entryTypeIdx: entry } = d.kernel;
+  return [
+    { op: "global.get", index: d.stringPrototype },
+    { op: "any.convert_extern" },
+    cast(obj),
+    ...structuredClone(key),
+    call(d.kernel.findOrdinary),
+    set(property),
+    ...checkDescriptor(property),
+    get(property),
+    field(entry, PROP_ENTRY_FIELD.value),
+    { op: "extern.convert_any" },
+    call(getter),
+    call(d.kernel.sameValue),
+    { op: "i32.eqz" },
+    miss(),
+  ];
+}
+
+function matchBitmap(character: number, first: number): Instr[] {
+  const bitmapPair = (lower: number, upper: number): Instr[] => [
+    get(character),
+    n(32),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: [get(upper)],
+      else: [get(lower)],
+    },
+  ];
+  return [
+    get(character),
+    n(64),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: bitmapPair(first + 2, first + 3),
+      else: bitmapPair(first, first + 1),
+    },
+    get(character),
+    { op: "i32.shr_u" },
+    n(1),
+    { op: "i32.and" },
+  ];
+}
 
 /** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
-export function buildAdvanceAsciiPrefixDefinition(
-  d: CursorOperands,
-  mode: { kind: "methods"; methodBag: number } | { kind: "switch" },
-): BuiltinFunctionDefinition {
+export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: CursorMode): BuiltinFunctionDefinition {
   const k = d.kernel;
   const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
   const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
+  const first = mode.kind === "trivia" ? 18 : 11;
   const [
     raw,
     receiver,
@@ -57,7 +121,31 @@ export function buildAdvanceAsciiPrefixDefinition(
     character,
     consumed,
     input,
-  ] = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+  ] = [
+    first,
+    first + 1,
+    first + 2,
+    first + 3,
+    first + 4,
+    first + 5,
+    first + 6,
+    first + 7,
+    first + 8,
+    first + 9,
+    first + 10,
+    first + 11,
+    first + 12,
+    first + 13,
+  ];
+  const [options, locationsChecked, callbackChecked, lineChecked, blockChecked, lookahead, commentEnd] = [
+    input + 1,
+    input + 2,
+    input + 3,
+    input + 4,
+    input + 5,
+    input + 6,
+    input + 7,
+  ];
   const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
   const locals: LocalDef[] = [
     { name: "value", type: { kind: "anyref" } },
@@ -69,6 +157,14 @@ export function buildAdvanceAsciiPrefixDefinition(
     { name: "codeUnits", type: ref(nativeStrDataTypeIdx) },
     ...["start", "cursor", "length", "offset", "character", "consumed"].map((name) => ({ name, type: i32 })),
     { name: "inputString", type: ref(anyStrTypeIdx) },
+    ...(mode.kind === "trivia"
+      ? [
+          { name: "triviaOptions", type: ref(obj) },
+          ...["locationsChecked", "callbackChecked", "lineChecked", "blockChecked", "lookahead", "commentEnd"].map(
+            (name) => ({ name, type: i32 }),
+          ),
+        ]
+      : []),
   ];
   const find = (base: number, key: number): Instr[] => [
     get(base),
@@ -129,32 +225,34 @@ export function buildAdvanceAsciiPrefixDefinition(
     { op: "i32.eqz" },
     miss(),
   ];
-  const bitmapPair = (lower: number, upper: number): Instr[] => [
-    get(character),
-    n(32),
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: [get(upper)],
-      else: [get(lower)],
-    },
-  ];
-  const matches = (first: number): Instr[] => [
-    get(character),
-    n(64),
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: bitmapPair(first + 2, first + 3),
-      else: bitmapPair(first, first + 1),
-    },
-    get(character),
-    { op: "i32.shr_u" },
-    n(1),
-    { op: "i32.and" },
-  ];
+  const triviaStep =
+    mode.kind === "trivia"
+      ? buildTriviaStep(
+          { cursor, length, input: data, dataType: nativeStrDataTypeIdx, offset, character, lookahead, commentEnd },
+          {
+            locationsChecked,
+            callbackChecked,
+            lineChecked,
+            blockChecked,
+            ...buildTriviaOptionGuards({
+              receiver,
+              options,
+              property,
+              raw,
+              objectType: obj,
+              entryType: entry,
+              boxedBoolean: mode.boxedBoolean,
+              find,
+              checkDescriptor,
+            }),
+            line: verifySourceMethod(mode.methodBag, 6, 7),
+            block: [
+              ...verifySourceMethod(mode.methodBag, 8, 9),
+              ...verifyStringMethod(d, property, checkDescriptor, mode.indexOfKey, mode.indexOf),
+            ],
+          },
+        )
+      : [];
   const scan: Instr[] = [
     get(cursor),
     get(length),
@@ -166,10 +264,11 @@ export function buildAdvanceAsciiPrefixDefinition(
     { op: "i32.add" },
     { op: "array.get_u", typeIdx: nativeStrDataTypeIdx },
     tee(character),
+    ...triviaStep,
     n(128),
     { op: "i32.ge_u" },
     miss(1),
-    ...matches(mode.kind === "methods" ? 7 : 3),
+    ...matchBitmap(character, mode.kind === "trivia" ? 10 : mode.kind === "methods" ? 7 : 3),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),
@@ -251,20 +350,7 @@ export function buildAdvanceAsciiPrefixDefinition(
           ...(mode.kind === "methods"
             ? [...verifySourceMethod(mode.methodBag, 3, 4), ...verifySourceMethod(mode.methodBag, 5, 6)]
             : []),
-          { op: "global.get", index: d.stringPrototype },
-          { op: "any.convert_extern" },
-          cast(obj),
-          ...structuredClone(d.charCodeAtKey),
-          call(k.findOrdinary),
-          set(property),
-          ...checkDescriptor(property),
-          get(property),
-          field(entry, PROP_ENTRY_FIELD.value),
-          { op: "extern.convert_any" },
-          call(d.charCodeAt),
-          call(k.sameValue),
-          { op: "i32.eqz" },
-          miss(),
+          ...verifyStringMethod(d, property, checkDescriptor, d.charCodeAtKey, d.charCodeAt),
           get(input),
           { op: "ref.as_non_null" },
           call(d.flatten),
@@ -295,7 +381,7 @@ export function buildAdvanceAsciiPrefixDefinition(
                 get(character),
                 n(128),
                 { op: "i32.lt_u" },
-                ...matches(7),
+                ...matchBitmap(character, mode.kind === "trivia" ? 14 : 7),
                 { op: "i32.and" },
               ] satisfies Instr[])),
           { op: "return" },
