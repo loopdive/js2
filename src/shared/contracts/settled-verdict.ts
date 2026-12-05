@@ -4,15 +4,33 @@
 // every use: a check that is a pure function of input which can no longer change keeps its verdict.
 //
 // A leaf of its own, as `dynamic-operator-helpers.ts` is: the IR's requirement checks and the WasmGC backend's reservation
-// checks both settle through it, and the backend may not import an IR module for that. The one IR fact it needs —
-// which objects are genuine frozen collections, and which are already known to be deeply frozen — are the caller's
-// (`preparedIrFrozenCollectionMembers`, `isDeeplyFrozenPreparedIrValue`, IR program data), bound once per side with
-// `preparedIrSettledVerdicts`.
+// checks both settle through it, and the backend may not import an IR module for that. The two IR facts it needs —
+// which objects are genuine frozen collections, and which roots the IR's producers froze bottom-up as prepared data —
+// are the caller's (`preparedIrFrozenCollectionMembers`, `isDeeplyFrozenPreparedIrValue`, IR program data), bound once
+// per side with `preparedIrSettledVerdicts`. The node shape both sides read is `isFrozenDataNode`, here.
 
 /** The keys and values of a genuine frozen collection, or undefined for any other object. */
 export type FrozenCollectionMembers = (value: object) => readonly unknown[] | undefined;
-/** Whether the IR already knows `value` to be deeply frozen prepared data (a permanent fact). */
+/**
+ * Whether `value` is the root of deeply frozen prepared data by its producer's construction (frozen bottom-up), so its
+ * members need no walk. Freezing cannot be undone, so a true answer stays true while the answering side's switches
+ * (the IR's `JS2WASM_VALIDATE_PREPARED`) are unchanged.
+ */
 export type DeeplyFrozen = (value: object) => boolean;
+
+/** Whether a field `value` lacks resolves only through `Object.prototype` / `Array.prototype` (or nothing). */
+export function hasDataPrototype(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === null || prototype === (Array.isArray(value) ? Array.prototype : Object.prototype);
+}
+
+/**
+ * Whether no own field of `value` can change and it has a data prototype (`hasDataPrototype`): a frozen plain record or
+ * array. Its members are the caller's to check.
+ */
+export function isFrozenDataNode(value: object): boolean {
+  return Object.isFrozen(value) && hasDataPrototype(value);
+}
 
 /**
  * The own properties (key, value, getter, setter) of `Object.prototype` and `Array.prototype`, the two shared
@@ -98,31 +116,46 @@ export interface PreparedIrSettledVerdicts {
   settledChecks<Input extends object, Output = void>(): PreparedIrSettledChecks<Input, Output>;
 }
 
+/**
+ * The path from `value` to its first part that can still change (a function, an accessor, an object that is neither a
+ * collection `collectionMembers` lists nor an `isFrozenDataNode`), or undefined when there is none. `""` is `value`
+ * itself. A node `known` accepts is not walked; a cycle is walked once.
+ */
+export function firstMutablePart(
+  value: unknown,
+  collectionMembers: FrozenCollectionMembers,
+  known: DeeplyFrozen,
+): string | undefined {
+  const visited = new Set<object>();
+  const mutablePart = (item: unknown): string | undefined => {
+    if (typeof item === "function") return "";
+    if (item === null || typeof item !== "object" || visited.has(item) || known(item)) return undefined;
+    visited.add(item);
+    const members = collectionMembers(item);
+    if (members) {
+      for (const [index, member] of members.entries()) {
+        const path = mutablePart(member);
+        if (path !== undefined) return `[member ${index}]${path}`;
+      }
+      return undefined;
+    }
+    if (!isFrozenDataNode(item)) return "";
+    for (const key of Reflect.ownKeys(item)) {
+      const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
+      const path = "value" in descriptor ? mutablePart(descriptor.value) : "";
+      if (path !== undefined) return `.${String(key)}${path}`;
+    }
+    return undefined;
+  };
+  return mutablePart(value);
+}
+
 export function preparedIrSettledVerdicts(
   collectionMembers: FrozenCollectionMembers,
   deeplyFrozen: DeeplyFrozen,
 ): PreparedIrSettledVerdicts {
-  const isImmutable = (value: unknown): boolean => {
-    const visited = new Set<object>();
-    const immutable = (item: unknown): boolean => {
-      if (typeof item === "function") return false;
-      if (item === null || typeof item !== "object" || visited.has(item) || deeplyFrozen(item)) return true;
-      visited.add(item);
-      const members = collectionMembers(item);
-      if (members) return members.every(immutable);
-      const prototype = Object.getPrototypeOf(item);
-      if (
-        !Object.isFrozen(item) ||
-        (prototype !== (Array.isArray(item) ? Array.prototype : Object.prototype) && prototype !== null)
-      )
-        return false;
-      return Reflect.ownKeys(item).every((key) => {
-        const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
-        return "value" in descriptor && immutable(descriptor.value);
-      });
-    };
-    return immutable(value);
-  };
+  const isImmutable = (value: unknown): boolean =>
+    firstMutablePart(value, collectionMembers, deeplyFrozen) === undefined;
   const checkUnlessSettled = (holder: PreparedIrSettlement, input: unknown, check: () => void): void => {
     const prototypes = normalPrototypeState();
     if (prototypes && holder.settled === prototypes) return;
