@@ -12990,6 +12990,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/isolated-activation-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7363",
+      "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
+    },
+    {
       "path": "src/ir/literal-dynamic-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17716,6 +17724,14 @@
       "nextBoundary": "Checker-and-source provenance of the dynamic value on the Prepared native lane (#7354 H): which script var homes, locals and results hold it whatever the checker infers; moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/source-dynamic-locals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7687",
+      "nextBoundary": "Checker-and-source answer for a function-level local on the Prepared native lane (#7687): whether it holds the dynamic value and whether from-ast widens it to the carrier, the least fixpoint over the locals answered together; moves with source-dynamic-provenance.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/program/dynamic-value-legalization.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -17821,7 +17837,32 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/ir/program/dynamic-number-steps.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-index-loop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-like.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-index-of.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -17890,6 +17931,22 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "Source-and-checker proof that an identifier reads the unchanged global built-in (#7354 O1); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/lifted-helper-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The shared lift of a derived function (#7777): allocate, record provenance, build and finish; clean once builder.ts and identity.ts are."
+    },
+    {
+      "path": "src/ir/to-primitive-helpers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The Prepared program's shared OrdinaryToPrimitive helpers (#7777): lifts the variants a program calls and names the ir-program helper they are legalized from, like realm-builtin-caller.ts; moves with it."
     },
     {
       "path": "src/ir/realm-builtin-caller.ts",
@@ -17981,6 +18038,16 @@
     },
     {
       "path": "src/ir/program/number-to-string-target.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/retarget-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/to-primitive-variants.ts",
       "state": "clean",
       "layer": "ir-program"
     },

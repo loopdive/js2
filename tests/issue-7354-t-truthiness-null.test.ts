@@ -277,11 +277,8 @@ describe("#7354 T review round 2 — `&&` / `||` with a typed left and a dynamic
   });
 
   it.each([
-    [
-      "flowing into a typed local",
-      "function f(b, c) { var r = 0; r = (b > 1) && c; return r; }\nf(5, 7);",
-      'assignment to "r" (f64) got dynamic',
-    ],
+    // (#7687) An unannotated local an operand value is stored into lives on the carrier
+    // (tests/issue-7687-local-storage-join.test.ts).
     // Should-fix (1): an unannotated result with no Prepared contract names its type, not a later void call.
     [
       "returning `n as unknown`",

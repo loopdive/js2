@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -100,7 +101,10 @@ import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from ".
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
-import type { NativeObjectDescriptorReservations } from "./native-object-descriptors.js";
+import {
+  nativeDescriptorStringWrapperType,
+  type NativeObjectDescriptorReservations,
+} from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -396,8 +400,12 @@ const ROWS = {
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel, arrays }, tx) =>
-      buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel), arrays?.define.handle),
+    body: ({ kernel, arrays, descriptors }, tx) =>
+      buildSourceObjectSetDefinition(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        arrays?.define.handle,
+        nativeDescriptorStringWrapperType(tx, descriptors),
+      ),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
@@ -449,6 +457,13 @@ const ROWS = {
         callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
       });
     },
+  },
+  "js.object.has-source-closure-layout": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
+    }),
   },
   "js.object.is-constructor": {
     signature: { params: [EXTERNREF], results: [I32] },

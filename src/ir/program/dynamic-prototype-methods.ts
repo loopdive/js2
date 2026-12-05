@@ -18,7 +18,7 @@ import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { closureMethodArity } from "../core/closure-invocation-callables.js";
+import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
@@ -48,19 +48,22 @@ import {
 import {
   builtinMethodChain,
   conversionMethods,
+  functionMethodTest,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
 import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
-import { typeErrorThen } from "./dynamic-realm-calls.js";
+import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
+import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
+import { arrayPush } from "./dynamic-array-push.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -106,12 +109,14 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
 }
 
 const STRING_ALGORITHMS = { trim, indexOf, charCodeAt, replace };
+const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
- * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the conversion
- * methods (`conversionMethods`), `Array.isArray` where it holds the Array family, the statics it reads as values, and
- * `Function.prototype` (whose call answers `undefined`) where it holds the Function family.
+ * Object.prototype methods whose names the source spells, string methods where it holds String.prototype, the
+ * conversion methods (`conversionMethods`), `Array.isArray` and the Array.prototype algorithms where it holds the Array
+ * family, the statics it reads as values, and `Function.prototype` (whose call answers `undefined`) where it holds the
+ * Function family.
  */
 export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
   const { objects } = program;
@@ -156,12 +161,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "array")
       ? [
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
-          identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayJoin), arrayJoin, {
-            name: BUILTIN_RUNG_NAMES.arrayJoin,
-          }),
-          identityRung(realmMethodId("Array.prototype", BUILTIN_RUNG_NAMES.arrayPop), arrayPop, {
-            name: BUILTIN_RUNG_NAMES.arrayPop,
-          }),
+          ...BUILTIN_RUNG_NAMES.array.map((name) =>
+            identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
+          ),
         ]
       : []),
     ...(holdsFamily(program, "regexp")
@@ -218,6 +220,22 @@ export function dynamicPrototypeMethodCall(
   const tests = heldBuiltinRungs(b.program)
     .filter(atSite)
     .map((rung) => () => rung.test(b, call));
+  // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
+  // The lookup and argument effects have already run; a replacement method uses the original call.
+  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
+    const [thisArg, ...forwarded] = args;
+    tests.push(() =>
+      functionMethodTest(b, instr, "call", callee, (result) => [
+        {
+          ...instr,
+          target: irClosureMethodReference(forwarded.length),
+          args: [thisArg!, receiver, ...forwarded],
+          result,
+          resultType: CARRIER,
+        },
+      ]),
+    );
+  }
   if (tests.length === 0) return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];
@@ -227,12 +245,7 @@ export function dynamicPrototypeMethodCall(
       b.branch(
         callable,
         (s) => b.abort(instr, "call of a different builtin through a method value", s),
-        (s) =>
-          typeErrorThen(
-            { ...b, carrier: CARRIER },
-            "Value is not callable",
-            b.intrinsic(instr, "js.value.undefined", [], s),
-          ),
+        (s) => typeErrorAnswer(b, instr, "Value is not callable", s),
         r,
         CARRIER,
       ),
