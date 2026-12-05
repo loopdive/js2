@@ -253,6 +253,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "charCodeAt",
   "charAt",
   "slice",
+  "split",
   "substr",
   "substring",
 ] as const;

@@ -9,6 +9,7 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js";
+import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
@@ -38,7 +39,7 @@ interface StringMethod {
   readonly operands?: (p: Positions, args: readonly IrValueId[], length: IrValueId) => IrValueId[];
 }
 
-const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = {
+const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, "split">, StringMethod>> = {
   trim: { args: [], native: "js.object.string-trim", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
@@ -81,8 +82,9 @@ export function stringMethod(
   name: NativeStringPrototypeAlgorithm,
   result: IrValueId,
 ): IrInstr[] {
-  const method = METHODS[name];
   const run = (r: IrValueId): IrInstr[] => {
+    if (name === "split") return split(b, call, r);
+    const method = METHODS[name];
     const [text, ref] = [b.fresh(), b.fresh()];
     const body: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
     const p = positions(b.fresh, body);
