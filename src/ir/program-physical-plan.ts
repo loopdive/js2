@@ -42,7 +42,7 @@ import { ProgramAbiMap, type ProgramAbiPlanEntry } from "./program/abi.js";
 import { preparedIrCallableSignature, preparedIrTypeKey, preparedIrDataKey } from "./program-abi-contracts.js";
 import { preparedIrRuntimeAbiAnchor } from "./program-runtime-abi.js";
 import { preparedIrDataMismatch } from "./program/data.js";
-import { runsAtStartup } from "./module-init-plan.js";
+import { runsAtStartup } from "./program/startup.js";
 import {
   assertNativeStringValuePlanIssued,
   nativePublishedExportNames,

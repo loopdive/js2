@@ -16,7 +16,7 @@ import {
   literalDynamicCodeTexts,
   pairLiteralDynamicCodeSources,
 } from "../src/ir/literal-dynamic-code.js";
-import { runsAtStartup } from "../src/ir/module-init-plan.js";
+import { runsAtStartup } from "../src/ir/program/startup.js";
 import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
 import {
   compile,
