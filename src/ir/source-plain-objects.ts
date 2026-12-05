@@ -37,7 +37,10 @@ import {
   NATIVE_STRING_METHOD_NAMES,
   WRAPPER_OF_PRIMITIVE,
   realmConstructorId,
+  realmObjectOf,
+  realmObjectsOfMethod,
   type RealmFamily,
+  type RealmObject,
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
@@ -93,26 +96,30 @@ export function programObjects(
   let namesSymbol = false;
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
+  const objectMethodValues = new Map<string, readonly RealmObject[]>();
   let globalObject = false;
   let deletes = false;
   let createsFromPrototype = false;
   let regexpUnbuiltMatchParts = false;
   let namesExec = false;
-  let readsMath = false;
-  let namesPow = false;
+  const realmObjects = new Set<RealmObject>();
+  const memberNames = new Set<string>();
   let readsString = false;
   let namesFromCharCode = false;
   let callsStringMethods = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
-  // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
-  // through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a label or a binding of the
-  // same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`), which reaches no object.
-  const constructorRead = (node: ts.Identifier) => {
+  // (#7354 G1) The realm constructor or (#7709) plain object `node` reads as the unchanged global (`identifier-read.ts`
+  // reads it the same way, through `realmIntrinsicRead`), and (#7580) the member it reads off it: a member name, a
+  // label or a binding of the same spelling is no such read, nor a receiver the front end folds (`realmReceiverRead`),
+  // which reaches no object.
+  const realmRead = (node: ts.Identifier) => {
     const ctor = realmConstructorId(node.text);
-    if (ctor === undefined || isNonReferenceName(node) || !globals.isPristineGlobal(node)) return undefined;
+    const object = realmObjectOf(node.text);
+    if ((ctor === undefined && object === undefined) || isNonReferenceName(node) || !globals.isPristineGlobal(node))
+      return undefined;
     const { folded, member } = realmReceiverRead(node, globals);
-    return folded ? undefined : { ctor, member };
+    return folded ? undefined : { ctor, object, member };
   };
   // (#7574) The wrapper kinds `Object(v)` / `new Object(v)` may make of its first argument: a literal's, else all.
   const objectWraps = (node: ts.Identifier): readonly NativeWrapperConstructor[] => {
@@ -140,18 +147,11 @@ export function programObjects(
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
     callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
-    const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
+    const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
     readsString ||= ctor?.name === "String";
-    if (
-      ts.isIdentifier(node) &&
-      node.text === "Math" &&
-      !isNonReferenceName(node) &&
-      globals.isPristineGlobal(node) &&
-      !realmReceiverRead(node, globals).folded
-    )
-      readsMath = true;
+    if (read?.object !== undefined) realmObjects.add(read.object);
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     if (ts.isRegularExpressionLiteral(node)) {
@@ -189,19 +189,27 @@ export function programObjects(
       !isNonReferenceName(node) &&
       !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
     globalObject ||= topLevelThis(node) === "script";
-    if (ts.isPropertyAccessExpression(node)) namesPow ||= node.name.text === "pow";
+    if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
-      namesPow ||= node.argumentExpression.text === "pow";
+      memberNames.add(node.argumentExpression.text);
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesExec ||= node.text === REGEXP_EXEC_METHOD;
-      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) methodValues.add(node.text);
+      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) {
+        const owners = realmObjectsOfMethod(node.text);
+        if (owners.length === 0) methodValues.add(node.text);
+        else objectMethodValues.set(node.text, owners);
+      }
     }
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  if (readsMath && namesPow) realmFamilies.add("math");
+  for (const { family, modelled } of realmObjects)
+    if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
+  // (#7709) A realm plain object's method name reads its method only where the program holds the object (`var log`).
+  for (const [name, owners] of objectMethodValues)
+    if (owners.some(({ family }) => realmFamilies.has(family))) methodValues.add(name);
   if (readsString && namesFromCharCode) methodValues.add(STRING_FROM_CHAR_CODE);
   // (#7557) Object.prototype.valueOf, called through a value, answers a primitive `this` with ToObject's wrapper.
   if (methodValues.has("valueOf") && realmFamilies.has("object"))

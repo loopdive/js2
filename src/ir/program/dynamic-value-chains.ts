@@ -29,6 +29,7 @@ import {
   TO_STRING_ARM,
   carrierKindOf,
   holdsFamily,
+  holdsRealmObject,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -361,7 +362,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
-          : program.objects.deletes
+          : program.objects.deletes || holdsRealmObject(program)
             ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
