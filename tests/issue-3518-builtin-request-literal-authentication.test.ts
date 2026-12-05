@@ -84,17 +84,16 @@ describe.each([
     // These observers call the original ledger methods; no owner or inventory is mocked.
     const reserving = vi.spyOn(f.tx, "assertTypeReservation");
     const expected = Array.from({ length: lists }, () => [...f.strings.types]).flat();
-    const checked = (spy: typeof reserving) =>
-      spy.mock.calls.map(([token]) => token).filter((token) => types.has(token));
-    const checkedTypes = () => checked(reserving);
+    const checked = (spy: { readonly mock: { readonly calls: readonly (readonly [unknown, ...unknown[]])[] } }) =>
+      spy.mock.calls.map(([token]) => token).filter((token) => types.has(token as never));
     const before = population(f),
       pack = declare(f, mode);
     expect(pack.requests).toHaveLength(requestCount);
-    expect(checkedTypes()).toEqual(expected);
+    expect(checked(reserving)).toEqual(expected);
     for (let repeat = 0; repeat < 2; repeat++) {
       reserving.mockClear();
       expect(requireNativeBuiltinFunctionRequestIssuer(f.tx, pack)).toBe(pack);
-      expect(checkedTypes()).toEqual(expected);
+      expect(checked(reserving)).toEqual(expected);
     }
     f.tx.freezeReservations();
     // Since 9cbe3ad6a the filling audit checks each type token without constructing its index.

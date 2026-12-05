@@ -37,7 +37,11 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { assertPreparedSourceMap } from "./program/validation.js";
 import { PositionMap } from "../position-map.js";
-import { buildIrPlanningIdentityContext, requireIrPlanningOwnerUnitId } from "./planning-identity.js";
+import {
+  buildIrPlanningIdentityContext,
+  requireIrPlanningOwnerUnitId,
+  type IrPlanningDiagnosticOwner,
+} from "./planning-identity.js";
 import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 import { buildIrUnitTypeMap, lowerTypeToIrType } from "./propagate.js";
@@ -1137,11 +1141,6 @@ function selectNativeStringOutputProjection(
   return nativeStringOutput;
 }
 
-/** Mutable diagnostic cursor shared by source planning and its validation helpers. */
-interface SourceDiagnosticOwner {
-  active: IrUnitId | undefined;
-}
-
 /** Frontend-only certificates and independent pre-lowering identity receipts. */
 interface NativePromiseDelaySourcePlans {
   readonly promiseDelaysBySource: Map<ts.SourceFile, IrPromiseDelayLoweringPlans>;
@@ -1166,7 +1165,7 @@ function prepareNativePromiseDelaySourcePlans(
   inventory: IrUnitInventory,
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
   delayPlans: NativePromiseDelaySourcePlans,
-  diagnostic: SourceDiagnosticOwner,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): void {
   const { promiseDelaysBySource, promiseDelayPopulations, certifiedDelays, supportReceipts } = delayPlans;
   const delayResolver = makeIrPromiseDelayResolver(checker);
@@ -1213,7 +1212,7 @@ function validateNativePromiseDelaySourceLowering(
   lowered: Omit<IrProgramSourcePreparation, "kind" | "inventory" | "ir"> & {
     readonly functions: readonly IrFunction[];
   },
-  diagnostic: SourceDiagnosticOwner,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): void {
   const { promiseDelaysBySource, promiseDelayPopulations, certifiedDelays, supportReceipts } = delayPlans;
   const { functions, derivedUnits, callables, startup, globals, allocations } = lowered;
@@ -1371,7 +1370,7 @@ function prepareSourceFunctionSignatures(
   signatures: Map<IrUnitId, IrDirectCallSignature>,
   bodyResults: Map<IrUnitId, IrType | null>,
   dynamic: ReturnType<typeof programDynamicContracts>,
-  diagnostic: SourceDiagnosticOwner,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): void {
   for (const unit of inventory.terminalUnits) {
     diagnostic.active = unit.id;
@@ -1479,7 +1478,7 @@ function prepareSourceGlobals(
   moduleResolver: ReturnType<typeof makeIrIdentityModuleBindingResolver>,
   globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
   globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
-  diagnostic: SourceDiagnosticOwner,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): void {
   for (const source of sourceFiles) {
     for (const bound of source.statements.flatMap((statement) => moduleInitBindings(statement, "with-for-in-heads"))) {
@@ -1558,7 +1557,7 @@ export function prepareIrProgramSources(
     supportReceipts: new Map(),
   };
   const { promiseDelaysBySource, certifiedDelays } = delayPlans;
-  const diagnostic: SourceDiagnosticOwner = { active: undefined };
+  const diagnostic: IrPlanningDiagnosticOwner = { active: undefined };
   try {
     const types = buildIrUnitTypeMap(sourceFiles, input.checker, identity);
     const callGraph = buildIrProgramCallableBindingGraph({
@@ -1673,7 +1672,7 @@ export function prepareIrProgramSources(
     for (const global of blockFunctionHomes?.globals ?? [])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
     const globals = [...globalById.values()];
-    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
+    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(
       [...closureInvocations.values()].flatMap((plan) => plan.callbacks.map((row) => row.parameter.type)),
     );

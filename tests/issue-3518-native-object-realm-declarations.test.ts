@@ -69,8 +69,8 @@ describe("authentic full-catalog request issuer", () => {
       "foreign or copied request issuer",
     );
     expect(f.requests.referenceTypes).toEqual([f.substrate.arguments.carrier]);
-    // (#7504) The issuer declares the held projection of a row: the catalog row itself, or a filtered copy when the
-    // row has a member the realm does not hold.
+    // (#7504) The issuer declares the held projection of a row: the catalog row itself, its modelled copy, or a copy
+    // without the members the realm does not hold.
     const held = heldCatalogRows(f.realm.description);
     for (const row of f.requests.intrinsics) {
       const projection = held.find((entry) => entry.id === row.intrinsic.id)!,

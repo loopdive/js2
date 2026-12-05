@@ -5,6 +5,7 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
+  REGEXP_GETTER_IDS,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   HELD_OBJECT_STATICS,
@@ -351,10 +352,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
+  // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {
-    members: familyIntrinsics(["RegExp"]),
+    members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS],
     contracts: new Set([...REGEXP_CREATING, "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
-    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
+    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
     pinned: pinnedMembers([
       {
         name: "RegExp",
@@ -412,17 +414,17 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     ]),
   );
 }
+/** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
+const holdsValue =
+  (ids: ReadonlySet<string>) =>
+  (property: NativeRealmProperty): boolean =>
+    property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
 /**
  * (#7354 G1) The catalog rows of the realm `description` holds: those of every realm and those its held values bring,
  * (#7350 B3b-0) each as far as a realm models it (`modelledRow`); (#7561) a family row without the properties whose
  * value the realm does not hold, which no key of the program reaches (`pinnedMembers`). (#7580) A callable row of
  * every realm is a function value only where the realm holds it (`intrinsics`, as P1's methods and `Object`'s statics).
  */
-/** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
-const holdsValue =
-  (ids: ReadonlySet<string>) =>
-  (property: NativeRealmProperty): boolean =>
-    property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const held = description.catalog.intrinsics.flatMap((row) =>
     row.heldWith === undefined || description.intrinsics.includes(row.heldWith) ? [modelledRow(row)] : [],

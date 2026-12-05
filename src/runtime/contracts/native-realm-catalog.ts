@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { RE_FLAGS } from "./regexp-bytecode.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -22,7 +23,7 @@ export type NativeRealmProperty = {
   readonly legacy?: true;
 } & (
   | { readonly kind: "data"; readonly writable: boolean; readonly value: NativeRealmPropertyValue }
-  | { readonly kind: "accessor"; readonly get: string; readonly set: string }
+  | { readonly kind: "accessor"; readonly get: string; readonly set?: string }
 );
 export interface NativeRealmIntrinsic {
   readonly id: string;
@@ -92,8 +93,16 @@ function reference(
 ): NativeRealmProperty {
   return data(name, { kind: "intrinsic", id }, writable, configurable, enumerable);
 }
-function accessor(name: string, get: string, set: string): NativeRealmProperty {
-  return { key: key(name), kind: "accessor", get, set, enumerable: false, configurable: true };
+/** An accessor property; (#7739) without `set`, its [[Set]] is undefined. */
+function accessor(name: string, get: string, set?: string): NativeRealmProperty {
+  return {
+    key: key(name),
+    kind: "accessor",
+    get,
+    ...(set === undefined ? {} : { set }),
+    enumerable: false,
+    configurable: true,
+  };
 }
 function callable(
   id: string,
@@ -240,6 +249,15 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+/**
+ * (#7739) %RegExp.prototype%'s getter-only accessors (§22.2.6): `flags`, the flag getters (`RE_FLAGS`, in `flags`'
+ * order) and `source`, whose answer for %RegExp.prototype% itself is `"(?:)"`.
+ */
+export const REGEXP_ACCESSORS = ["flags", ...RE_FLAGS.map(([getter]) => getter), "source"] as const;
+export type RegExpAccessor = (typeof REGEXP_ACCESSORS)[number];
+export const regexpGetterId = (name: RegExpAccessor) => `%get RegExp.prototype.${name}%`;
+export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpGetterId);
+export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match and `exec`'s Array. Kept here, below both
  * the IR and the backend, so neither imports the other for it.
@@ -671,6 +689,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   REGEXP_TEST_ID,
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
+  ...REGEXP_GETTER_IDS,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -906,10 +925,23 @@ function regexpRows(): NativeRealmIntrinsic[] {
       ...familyPrototype("RegExp", {}, [
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
+        ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
-      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
+    ...REGEXP_ACCESSORS.map((name) =>
+      callable(
+        regexpGetterId(name),
+        `get ${name}`,
+        0,
+        `get RegExp.prototype.${name}`,
+        name === "flags" ? ["Get", "ToBoolean"] : name === "source" ? ["EscapeRegExpPattern"] : ["RegExpHasFlag"],
+        [],
+        false,
+        "native",
+      ),
+    ),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 
