@@ -8,6 +8,8 @@ import {
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
 import {
   REGEXP_PROTOTYPE_SOURCE,
+  REGEXP_PROTOTYPE_ID,
+  REGEXP_PROTOTYPE_OWN_STRING_KEYS,
   regexpGetterId,
   type NativeRealmProperty,
 } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -52,6 +54,7 @@ export function planNativeRealmLiterals(
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
       // (#7739) The `source` getter's answer for %RegExp.prototype%.
       ...(heldIds.has(regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
+      ...(heldIds.has(REGEXP_PROTOTYPE_ID) ? REGEXP_PROTOTYPE_OWN_STRING_KEYS : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldRows.flatMap((row) => [
         ...(row.callable ? [row.callable.initialName] : []),

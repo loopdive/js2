@@ -22,7 +22,12 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly findOrdinary: FuncHandle;
   readonly findOwn: FuncHandle;
   readonly sameValue: FuncHandle;
-  readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
+  readonly provenOwnMisses: readonly {
+    readonly receiver: readonly Instr[];
+    /** With a native string type, keys lists the unseeded initial names. Otherwise each key is a proven miss. */
+    readonly completeStringType?: number;
+    readonly keys: readonly (readonly Instr[])[];
+  }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
@@ -73,21 +78,30 @@ export const abortWhereFixed = (
   d.entries.some((entry) => entry.fixed)
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : [];
-/** The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`). */
-const abortIfIdentityOnly = (
-  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "unmodelled">,
-  object: readonly Instr[],
-): Instr[] => abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, object));
 /**
- * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
- * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
- * identity-only object.
+ * Guard an incomplete object's operation. A caller that proves a particular singleton implements the
+ * operation can exempt just that object. The identity test runs only on marked objects.
  */
 export function abortIfUnmodelled(
   d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "unmodelled">,
   object: readonly Instr[],
+  knownSingleton?: number,
 ): Instr[] {
-  return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object) : [];
+  if (!holdsIdentityOnlyObject(d)) return [];
+  const abort = abortUnmodelledRow(d, object);
+  const unknown: Instr[] =
+    knownSingleton === undefined
+      ? abort
+      : [
+          ...object,
+          { op: "global.get", index: knownSingleton },
+          { op: "any.convert_extern" },
+          { op: "ref.cast", typeIdx: d.objectTypeIdx },
+          { op: "ref.eq" },
+          { op: "i32.eqz" },
+          { op: "if", blockType: empty, then: abort },
+        ];
+  return abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG, unknown);
 }
 /** Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses. */
 export function findInStorage(
@@ -155,26 +169,32 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
         ]);
   return { locals: [], body: [...dispatch, { op: "unreachable" }] };
 }
-/** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
+/** Skip the trap only for a proven (realm singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
   if (!d.provenOwnMisses.length)
     return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
-  const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
-    get(0),
-    { op: "global.get", index: singleton },
-    { op: "extern.convert_any" },
-    call(d.sameValue),
-    {
-      op: "if",
-      blockType: empty,
-      then: keys.flatMap((key): Instr[] => [
+  const proven = d.provenOwnMisses.flatMap(({ receiver, keys, completeStringType }): Instr[] => {
+    // Inside this receiver arm, depth 0 tries the next row; depth 1 exits the proof block before the abort.
+    const onMatch = completeStringType === undefined ? 1 : 0;
+    const tests = keys.flatMap((key): Instr[] => [
+      get(1),
+      ...structuredClone(key),
+      call(d.sameValue),
+      { op: "br_if", depth: onMatch },
+    ]);
+    if (completeStringType !== undefined) {
+      // Only a native string unequal to every listed name proves absence. A symbol never qualifies.
+      tests.unshift(
         get(1),
-        ...structuredClone(key),
-        call(d.sameValue),
-        { op: "br_if", depth: 1 },
-      ]),
-    },
-  ]);
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: completeStringType },
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 0 },
+      );
+      tests.push({ op: "br", depth: 1 });
+    }
+    return [get(0), ...receiver, call(d.sameValue), { op: "if", blockType: empty, then: tests }];
+  });
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
     { op: "block", blockType: empty, body: [...proven, ...abortUnmodelledRow(d, storage)] },
   ]);
@@ -182,7 +202,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
 
 /**
  * The own entry of `key` in the object's storage (a function's bag), or null. On an identity-only bag a miss is
- * unknown and aborts unless the full constructor catalog proves it. A stored entry always wins.
+ * unknown and aborts unless the catalog proves that particular own miss. A stored entry always wins.
  */
 export function buildBuiltinFunctionFindOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
   if (!holdsIdentityOnly(d)) return { locals: [], body: [...bag(d), get(1), call(d.findOrdinary)] };

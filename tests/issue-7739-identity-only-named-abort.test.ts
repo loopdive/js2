@@ -7,13 +7,20 @@
 // names it.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, preparedOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 180_000;
 
 it.each([
+  ["the unmodelled RegExp.prototype toString", "var f = RegExp.prototype.toString;", "%RegExp.prototype%"],
   ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
   [
     "a partial String prototype's own names",
@@ -44,5 +51,27 @@ it.each([
     expect(await abortsAtRunTime(source, preparedOptions(), undefined, (body) => runInNewContext(body, {}))).toMatch(
       new RegExp(`:builtins:unmodelled:${row}$`),
     ),
+  SLOW,
+);
+
+it(
+  "inherits Object methods across RegExp.prototype and observes own and inherited replacements",
+  async () => {
+    await agreesWithNode(
+      `var p = RegExp.prototype;
+var out = String(p.hasOwnProperty === Object.prototype.hasOwnProperty);
+out += ":" + p.hasOwnProperty("multiline") + ":" + p.propertyIsEnumerable("multiline") + ":" + p.isPrototypeOf(/a/);
+var key = "hasOwn" + "Property";
+Object.prototype.hasOwnProperty = function () { return 7; };
+out += ":" + p[key]();
+Object.defineProperty(p, key, { configurable: true, get: function () { return this === p ? 13 : 17; } });
+out += ":" + p[key] + ":" + /a/[key];
+delete p[key];
+out += ":" + p[key]();`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  },
   SLOW,
 );
