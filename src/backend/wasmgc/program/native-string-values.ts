@@ -156,6 +156,7 @@ export type NativeStringValuePlanningOutcome =
   | {
       readonly kind: "planned";
       readonly plan: NativeStringValuePhysicalPlan;
+      readonly outputRequirements?: NativeStringOutputRequirements;
       readonly invocationRequirements?: NativeInvocationRequirements;
       readonly realmLiterals?: NativeRealmLiteralPlan;
     }
@@ -477,6 +478,7 @@ export function planNativeStringValuePhysical(
   issuedPlans.set(plan, { demands, invocationRequirements, realmLiterals, literalIndex });
   return {
     kind: "planned",
+    ...(output ? { outputRequirements } : {}),
     ...(invocationRequirements ? { invocationRequirements } : {}),
     ...(realmLiterals ? { realmLiterals } : {}),
     plan,
