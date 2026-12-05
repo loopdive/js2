@@ -14,7 +14,6 @@ import {
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
-import { deriveNativeStringOutputRequirements } from "../../../ir/program/native-string-output-requirements.js";
 import { deriveNativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import {
   planNativeInvocationRequirements,
@@ -199,16 +198,12 @@ export function prepareNativeProgramStringInput(
   );
   if (native.kind === "none") return undefined;
   if (native.kind !== "planned") return native;
-  const outputRequirements = native.plan.output
-    ? deriveNativeStringOutputRequirements(demands, native.plan.output.options)
-    : undefined;
-  if (outputRequirements && "kind" in outputRequirements) return outputRequirements;
   return Object.freeze({
     demands,
     plan: native.plan,
     ...(native.invocationRequirements ? { invocationRequirements: native.invocationRequirements } : {}),
     ...(realmRequirements ? { realmRequirements, realmLiterals: native.realmLiterals! } : {}),
-    ...(outputRequirements ? { outputRequirements } : {}),
+    ...(native.outputRequirements ? { outputRequirements: native.outputRequirements } : {}),
     ...(native.plan.mode !== "literals"
       ? { valueRequirements: deriveNativeValueResourcePlan(program, projection, "native-string") }
       : {}),
