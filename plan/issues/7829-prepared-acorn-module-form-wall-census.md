@@ -108,6 +108,22 @@ behind the wall in each test is not measured. Another 2 tests have an export gap
 (`ir-program-presentation.ts` ~:341-390) refuses an exported declaration that is not numeric. Acorn exports through
 one `export { … }` list of plain declarations, so it reaches the later export join instead.
 
+**Real yield behind the export wall: 0 of 68 (measured 2026-12-05, main `07653251`).** The measurement was a local
+hack, never committed. Under an environment flag it dropped the three export gap codes and treated an exported
+non-primitive synchronous function like an unexported one (`slots: "none"`). The 68 tests were then re-run: 0 pass,
+65 compile_error, 3 fail. The next walls are module-binding storage, not presentation:
+
+| Next refusal | Tests |
+|---|---|
+| `module binding <x> has no exact typed storage` (`not-direct` 19, `unsupported` 11) | 30 |
+| whole-program binding pattern requires the existing destructuring producer | 9 |
+| terminal unit has no unique exact source/declaration capture | 4 |
+| `await` outside an async function (`<module-init>`) | 4 |
+| immutable module binding write abort, `ns` not in scope, `Function(…)`, others | 21 |
+
+So this issue unblocks acorn's module form (M2), whose only wall it is, but no test262 test by itself. Exported
+non-numeric module bindings with exact typed storage are the next wall for those tests.
+
 **WIT.** No WIT or component decision is needed for standalone. WIT export mapping runs only when `options.wit`
 is set (`witExports`, ~:855), and an unmapped export there remains its own gap (`unmapped-wit-export`).
 
