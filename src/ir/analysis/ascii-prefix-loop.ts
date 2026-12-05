@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
+import { namesBeforeScript } from "./ast-scope.js";
 import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
 export interface PrefixPlan {
@@ -121,18 +122,23 @@ function localInitializer(stmt: ts.Statement): { name: string; value: ts.Express
     };
 }
 
-function charCodeRead(expression: ts.Expression, input: string, parameter: string): boolean {
+function charCodeArgument(expression: ts.Expression, input: string): ts.Expression | undefined {
   const node = stripParens(expression);
-  return (
+  if (
     ts.isCallExpression(node) &&
     !node.questionDotToken &&
     node.arguments.length === 1 &&
-    identifier(node.arguments[0]!, parameter) &&
     ts.isPropertyAccessExpression(node.expression) &&
     !node.expression.questionDotToken &&
     node.expression.name.text === "charCodeAt" &&
     thisMember(node.expression.expression) === input
-  );
+  )
+    return node.arguments[0];
+}
+
+function charCodeRead(expression: ts.Expression, input: string, parameter: string): boolean {
+  const index = charCodeArgument(expression, input);
+  return !!index && identifier(index, parameter);
 }
 
 function asciiReader(fn: ts.FunctionExpression, input: string): boolean {
@@ -230,7 +236,7 @@ function loopLocals(loop: ts.WhileStatement): ReadonlySet<string> | undefined {
 }
 
 /** Skipping assignments is observable if another statement or a captured binding can read them. */
-function hasOtherUse(loop: ts.WhileStatement, name: string): boolean {
+function hasOtherUse(loop: ts.WhileStatement | ts.ForStatement, name: string): boolean {
   const mentions = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) && node.text === name) || ts.forEachChild(node, mentions) === true;
   const visit = (node: ts.Node): boolean =>
@@ -240,11 +246,14 @@ function hasOtherUse(loop: ts.WhileStatement, name: string): boolean {
   return visit(loop.parent.parent) || captures(loop);
 }
 
-function cursorFields(loop: ts.WhileStatement) {
-  const condition = stripParens(loop.expression);
+function cursorFields(
+  expression: ts.Expression,
+  comparison: ts.SyntaxKind.LessThanToken | ts.SyntaxKind.GreaterThanEqualsToken,
+) {
+  const condition = stripParens(expression);
   if (
     !ts.isBinaryExpression(condition) ||
-    condition.operatorToken.kind !== ts.SyntaxKind.LessThanToken ||
+    condition.operatorToken.kind !== comparison ||
     !ts.isPropertyAccessExpression(condition.right) ||
     !ts.isIdentifier(condition.right.name) ||
     condition.right.questionDotToken ||
@@ -433,17 +442,8 @@ function tokenState(save: ts.Statement, locate: ts.Statement, eof: ts.Statement)
   )
     return;
   const locations = propertyOf(locate.expression);
-  const condition = stripParens(eof.expression);
-  if (
-    !locations ||
-    !ts.isBinaryExpression(condition) ||
-    condition.operatorToken.kind !== ts.SyntaxKind.GreaterThanEqualsToken ||
-    thisMember(condition.left) !== position
-  )
-    return;
-  const length = propertyOf(condition.right);
-  const input = length?.name.text === "length" && thisMember(length.expression);
-  if (input) return { start, position, input, locations };
+  const boundary = cursorFields(eof.expression, ts.SyntaxKind.GreaterThanEqualsToken);
+  if (locations && boundary?.position === position) return { ...boundary, start, locations };
 }
 
 /** The live context initialization and the following effectful statement precede the region. */
@@ -496,8 +496,117 @@ export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefin
   };
 }
 
+export interface AsciiTerminatedLoop {
+  readonly position: string;
+  readonly input: string;
+  readonly terminator: string;
+  readonly predicate: string;
+  readonly bitmap: readonly number[];
+}
+
+function readTerminator(stmt: ts.Statement, name: string): string | undefined {
+  if (!ts.isIfStatement(stmt) || stmt.elseStatement) return;
+  const branch = singleStatement(stmt.thenStatement);
+  const test = stripParens(stmt.expression);
+  if (
+    !branch ||
+    !ts.isBreakStatement(branch) ||
+    branch.label ||
+    !ts.isBinaryExpression(test) ||
+    test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !identifier(test.left, name)
+  )
+    return;
+  const terminator = stripParens(test.right);
+  if (ts.isIdentifier(terminator) && terminator.text !== name) return terminator.text;
+}
+
+function asciiContinuation(statement: ts.Statement, character: string, position: string) {
+  const alternatives: ts.Expression[] = [];
+  let step = statement;
+  while (ts.isIfStatement(step) && step.elseStatement) {
+    alternatives.push(step.expression);
+    step = step.elseStatement;
+  }
+  if (!ts.isBlock(step) || step.statements.length !== 2) return;
+  const [stop, advance] = step.statements;
+  const increment = expressionOf(advance);
+  if (
+    !increment ||
+    !ts.isPrefixUnaryExpression(increment) ||
+    increment.operator !== ts.SyntaxKind.PlusPlusToken ||
+    thisMember(increment.operand) !== position ||
+    !stop ||
+    !ts.isIfStatement(stop) ||
+    stop.elseStatement
+  )
+    return;
+  const call = stripParens(stop.expression);
+  if (
+    !ts.isCallExpression(call) ||
+    call.questionDotToken ||
+    !ts.isIdentifier(call.expression) ||
+    call.arguments.length !== 1 ||
+    !identifier(call.arguments[0]!, character)
+  )
+    return;
+  return { alternatives, predicateSite: call.expression };
+}
+
+/** A terminal break or the original loop. Only the plain cursor increments can disappear. */
+export function planAsciiTerminatedLoop(loop: ts.ForStatement): AsciiTerminatedLoop | undefined {
+  if (
+    loop.initializer ||
+    loop.condition ||
+    loop.incrementor ||
+    !ts.isBlock(loop.statement) ||
+    loop.statement.statements.length !== 4 ||
+    !loop.parent ||
+    !ts.isBlock(loop.parent) ||
+    !loop.parent.parent ||
+    !ts.isFunctionExpression(loop.parent.parent)
+  )
+    return;
+  const owner = loop.parent.parent;
+  // A module-level function expression has no intervening outer block.
+  if (!sourceMethodIdentity(owner)) return;
+  const [eof, read, stop, route] = loop.statement.statements;
+  if (!eof || !ts.isIfStatement(eof) || eof.elseStatement) return;
+  const fields = cursorFields(eof.expression, ts.SyntaxKind.GreaterThanEqualsToken);
+  const unit = localInitializer(read!);
+  if (!fields || !unit || hasOtherUse(loop, unit.name)) return;
+  const index = charCodeArgument(unit.value, fields.input);
+  const terminator = readTerminator(stop!, unit.name);
+  if (
+    !index ||
+    thisMember(index) !== fields.position ||
+    !terminator ||
+    !fixedParameters(owner) ||
+    !owner.parameters.some(({ name }) => ts.isIdentifier(name) && name.text === terminator)
+  )
+    return;
+  const source = loop.getSourceFile();
+  const continuation = asciiContinuation(route!, unit.name, fields.position);
+  if (!continuation || !isClosedJsModule(source)) return;
+  const { predicates, writes } = facts(source);
+  const { predicateSite, alternatives } = continuation;
+  const predicate = predicateSite.text;
+  if (namesBeforeScript(predicateSite).has(predicate)) return;
+  const lexical = predicates.get(predicate);
+  if (!lexical?.body || writes.has(predicate) || !fixedParameters(lexical) || lexical.parameters.length !== 1) return;
+  const name = (lexical.parameters[0]!.name as ts.Identifier).text;
+  const bitmap = [0, 0, 0, 0];
+  for (let code = 0; code < 128; code++) {
+    const guards = alternatives.map((test) => evaluate(test, unit.name, code));
+    const stop = predicateResult(lexical.body, name, code);
+    if (!guards.every((guard) => typeof guard === "boolean") || stop === undefined) return;
+    if (!guards.some(Boolean) && !stop) bitmap[code >>> 5]! |= 1 << (code & 31);
+  }
+  if (bitmap.some(Boolean)) return { ...fields, terminator, predicate, bitmap };
+}
+
 export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined {
-  const fields = cursorFields(loop);
+  const fields = cursorFields(loop.expression, ts.SyntaxKind.LessThanToken);
   if (!fields || !ts.isBlock(loop.statement)) return;
   const { position, input } = fields;
   const [read, test, after] = loop.statement.statements;
@@ -765,7 +874,7 @@ export function planAsciiSwitch(loop: ts.WhileStatement) {
     first.declarationList.flags & ts.NodeFlags.BlockScoped
   )
     return;
-  const fields = cursorFields(loop);
+  const fields = cursorFields(loop.expression, ts.SyntaxKind.LessThanToken);
   const local = localInitializer(first);
   if (!fields || !local || !identifier(dispatch.expression, local.name)) return;
   const { position, input } = fields;

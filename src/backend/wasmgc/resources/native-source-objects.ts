@@ -317,7 +317,7 @@ function arrayTailBody(kind: "read" | "pop" | "push"): Body {
   };
 }
 
-function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch"): Body {
+function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch" | "terminator"): Body {
   return (dependencies, tx) => {
     const { kernel, flatten, asciiMethodBag, toBoolean } = dependencies;
     const source = nativeBuiltinFunctionOperands(tx, kernel);
@@ -326,7 +326,7 @@ function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch"): Body
     const methodBag = asciiMethodBag && tx.physicalIndex(asciiMethodBag);
     const sliceId = realmMethodId("String.prototype", "slice");
     const mode =
-      kind === "switch"
+      kind === "switch" || kind === "terminator"
         ? ({ kind } as const)
         : methodBag === undefined
           ? undefined
@@ -549,6 +549,14 @@ const ROWS = {
     },
     literals: ["charCodeAt"],
     body: asciiCursorBody("dispatch"),
+  },
+  "js.object.scan-ascii-terminator": {
+    signature: {
+      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32],
+      results: [I32],
+    },
+    literals: ["charCodeAt"],
+    body: asciiCursorBody("terminator"),
   },
   "js.object.advance-ascii-prefix": {
     signature: {

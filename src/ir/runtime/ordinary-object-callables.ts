@@ -173,6 +173,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     ],
     [I32],
   ),
+  "js.object.scan-ascii-terminator": declaration(
+    "js.object.scan-ascii-terminator",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32],
+    [BOOLEAN],
+  ),
   "js.object.advance-ascii-prefix": declaration(
     "js.object.advance-ascii-prefix",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32],
