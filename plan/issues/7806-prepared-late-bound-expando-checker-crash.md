@@ -54,20 +54,21 @@ fallback that skips the provenance proof.
 What `walk` needs the type for: only the question "is the checker type `any`?" (the first evidence of a dynamic
 value). At the two crashing nodes, syntax already answers it:
 
-- **Assignment `a = b` and comma `a, b`.** The value is the right operand's, and so is the checker type
-  (`checkBinaryLikeExpression` returns `rightType` for both, destructuring assignment included). `walk` already
-  answered these through `walk(node.right)` in `binaryCarries`. Move these two cases ahead of the type query so the
-  assignment node is never typed. The answer is unchanged: before, it was `any(a = b) || walk(b)`, and
-  `any(a = b) ⇔ any(b) ⇒ walk(b)`.
-- **A fresh value** (a function, class, object or array literal, a primitive literal, `void`): its checker type is
-  never `any`, so skip the query and fall through to the same syntactic answer as before. For a function
-  expression that is `may-carry` → true (closures are not modelled) and `evident` → false.
-- **Reuse:** the syntactic fresh-value classifier `isFreshValue` in `src/ir/realm-member-writes.ts` (the #7350
-  member-write count). Export it rather than add a second predicate.
+- **Assignment `a = b` and comma `a, b`.** The value is the right operand's. `walk` already answered these through
+  `walk(node.right)` in `binaryCarries`. Move these two cases ahead of the type query so the assignment node is never
+  typed. (Review correction: the checker's type is not always the right operand's. For an assignment declaration,
+  `module.exports = …` and the expando kinds whose right side is an object literal, `checkBinaryLikeExpression`
+  returns `leftType`. The runtime value is still the right operand's, which is what `walk` asks about.)
+- **A function or class expression** (review correction: not every fresh value; `{...y}` with `y: any` is checker
+  `any`): its checker type is never `any`, so skip the query and fall through to the same syntactic answer as
+  before. For a function expression that is `may-carry` → true (closures are not modelled) and `evident` → false.
+- **Reuse:** the right-operand test is `yieldsRight` in `src/ir/analysis/carrier-expression.ts` (exported). The
+  function-or-class test is a small predicate local to provenance. (Review correction: `isFreshValue` in
+  `src/ir/realm-member-writes.ts` means "not a realm object" there and is not borrowed.)
 - No new type query, so `ctx.oracle` is not involved. The other queries on this path (`getContextualType` on the
   function expression in `refuseImplicitDynamicFlows`) measured clean once `walk` stops typing these nodes.
 
-Code-quality criterion: one guard line for each case inside `walk`, with no new helper or predicate.
+Code-quality criterion: one guard line for each case inside `walk`, reusing `yieldsRight`.
 `binaryCarries` loses the two moved cases instead of keeping duplicates. No try/catch and no defensive branch.
 
 ## Acceptance
@@ -104,3 +105,44 @@ There is no catch, no fallback and no new type query.
   compiled in 246.9 s, 5393465 bytes, 0 imports, `run: completed`. That is M1.
 - Gates: loc and func budget (both bases), coercion-sites, oracle-ratchet, dead-exports, compiler-boundaries
   inventory, import-cycles and typecheck all pass.
+
+### Review fixes
+
+Commit on `d3ff7357` (adversarial review of `71c63d60`):
+
+- The query skip is narrowed from `isFreshValue` to function, arrow and class expressions, by a predicate local to
+  `src/ir/source-dynamic-provenance.ts`. `isFreshValue` is private again in `src/ir/realm-member-writes.ts`.
+- The `=`/`,` guard reuses `yieldsRight` from `src/ir/analysis/carrier-expression.ts` (now exported) instead of a
+  second operator test.
+- `=` and `,` stay ahead of the query, apart from `binaryCarries`. Moving the whole binary dispatch ahead of the
+  query is not safe: TypeScript 5.9.3 types `+` as `any` when no operand is a number, BigInt, string or `any`
+  (`[] + []`, `{} + {}`, `g + g` for a function `g`, probed), while the `evident` walk of those operands is false.
+- The comment and the plan no longer claim the checker types `=` by its right operand.
+- Test: a nested receiver `a.b[Symbol.iterator] = function () {}` at Script top level (crashed on `b2b4a981`).
+
+### Follow-up (not fixed here): a Script global initialized by the expando assignment
+
+`var f = o[Symbol.iterator] = function () {};` and `var f = (0, o[Symbol.iterator] = function () {});` at Script
+top level still fail with the same `'flags'` invariant. Any type query of the declared variable throws: TypeScript
+checks the initializer to type the variable, and contextually checking the function expression reaches the
+parentless late-bound symbol.
+
+```
+getMembersOfSymbol ← getLateBoundSymbol ← getSymbolOfDeclaration ← getSymbolOfNode
+  ← getFunctionExpressionParentSymbolOrSymbol ← getResolvedMembersOrExportsOfSymbol ← getExportsOfSymbol
+  ← resolveAnonymousTypeMembers ← … ← contextuallyCheckFunctionExpressionOrObjectLiteralMethod
+  ← checkFunctionExpressionOrObjectLiteralMethod ← checkExpression ← (BinaryExpression onRight)
+  ← checkDeclarationInitializer ← getTypeForVariableLikeDeclaration ← getTypeOfSymbol ← getTypeAtLocation
+```
+
+Callers that type the variable (at least two, so no single-site fix exists):
+
+1. `src/compiler/ir-program-presentation.ts` `capturePresentation`,
+   `classify(input.checker.getTypeAtLocation(declaration))` for every top-level `var`. Making it lazy (asked only for
+   a global with a host contract) was tried. The compile then fails at the next caller.
+2. `src/ir/module-binding-script-var-home.ts` (~:105), `checker.getTypeAtLocation(declaration.name)` in the
+   script-var home, reached from `prepareSourceGlobals` → `inspectDirectBinding` → `scriptVarHomeOf` →
+   `sourceDynamicProvenance().scriptVarHome`.
+
+Every later reference to `f` is typed through the same symbol, so the fix must keep the checker from typing this
+declaration at all (or avoid the contextual check of the function expression). It needs its own design.

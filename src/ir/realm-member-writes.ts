@@ -97,7 +97,7 @@ export function objectCreateCallee(value: ts.Expression): ts.Identifier | undefi
 }
 
 /** `value` evaluates to a fresh object or a primitive: a literal, `void`, a function or class expression. */
-export function isFreshValue(value: ts.Expression): boolean {
+function isFreshValue(value: ts.Expression): boolean {
   const node = skipOuterExpressions(value);
   switch (node.kind) {
     case ts.SyntaxKind.ObjectLiteralExpression:
