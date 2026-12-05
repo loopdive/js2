@@ -128,6 +128,11 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.valueOf%",
       "%Date.prototype.setTime%",
       "%Math.pow%",
+      "%console.log%",
+      "%console.warn%",
+      "%console.error%",
+      "%console.info%",
+      "%console.debug%",
       // (#7699) RegExp(pattern, flags) of strings
       "%RegExp%",
       "%RegExp.prototype.exec%",
