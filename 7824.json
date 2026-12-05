@@ -1,10 +1,11 @@
 {
   "id": "7824",
   "assignee": "ttraenkler/L7711",
-  "requested_by": "ttraenkler/L7711",
-  "status": "in-progress",
+  "requested_by": "noreply@anthropic.com",
+  "status": "released",
   "branch": "claude/inspiring-gates-0vbz2g-7824",
   "claimed_at": "2026-12-05T22:15:48Z",
-  "updated_at": "2026-12-05T22:15:48Z",
-  "write_id": "11878-mum3rr23"
+  "updated_at": "2026-12-05T22:16:49Z",
+  "write_id": "17823-y0m4kie4",
+  "released_at": "2026-12-05T22:16:49Z"
 }
