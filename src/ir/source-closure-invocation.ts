@@ -11,6 +11,8 @@ import {
   irClosureMethodReference,
 } from "./core/closure-invocation-callables.js";
 import { IrUnsupportedError } from "./outcomes.js";
+import type { IrUnitId } from "./identity.js";
+import { requireIrPlanningOwnerUnitId, type IrPlanningIdentityContext } from "./planning-identity.js";
 import { assertSourceClosureInvocationEffects } from "./source-closure-invocation-effects.js";
 import {
   sourceClosureLiteralBinding,
@@ -89,10 +91,15 @@ function candidate(checker: ts.TypeChecker, expression: ts.CallExpression): Sour
   };
 }
 
-/** Conservative whole-source effect proof: no unknown call, getter, escape or prototype/member mutation. */
+/**
+ * Conservative whole-source effect proof: no unknown call, getter, escape or prototype/member mutation. The proof
+ * covers the whole program but refuses on behalf of its certified sites: when the caller locates refusals
+ * (`owner`), the first site's unit owns the proof's refusal (#7814).
+ */
 export function prepareSourceClosureInvocations(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
+  owner?: { readonly identity: IrPlanningIdentityContext; readonly diagnostic: { active: IrUnitId | undefined } },
 ): ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan> {
   const plans = new Map<ts.CallExpression, SourceClosureInvocationPlan>();
   const discover = (node: ts.Node): void => {
@@ -104,6 +111,7 @@ export function prepareSourceClosureInvocations(
   };
   sources.forEach(discover);
   if (!plans.size) return plans;
+  if (owner) owner.diagnostic.active = requireIrPlanningOwnerUnitId(owner.identity, plans.keys().next().value!);
   assertSourceClosureInvocationEffects(checker, sources, plans);
   return plans;
 }

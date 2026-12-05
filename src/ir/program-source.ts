@@ -1673,7 +1673,7 @@ export function prepareIrProgramSources(
     for (const global of blockFunctionHomes?.globals ?? [])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
     const globals = [...globalById.values()];
-    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
+    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, { identity, diagnostic });
     const closureCallableParameters = new Set(
       [...closureInvocations.values()].flatMap((plan) => plan.callbacks.map((row) => row.parameter.type)),
     );
