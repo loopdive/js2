@@ -322,6 +322,11 @@
         "src/backend/wasmgc/resources/native-argument-vectors.ts",
         "src/backend/wasmgc/resources/native-closures.ts",
         "src/backend/wasmgc/resources/native-resource-declarations.ts",
+        "src/backend/wasmgc/program/canonical-gc-types.ts",
+        "src/backend/wasmgc/program/internal-gc-carriers.ts",
+        "src/backend/wasmgc/program/invocation-context-plan.ts",
+        "src/backend/wasmgc/program/invocation-context.ts",
+        "src/backend/wasmgc/program/invocation-scope.ts",
         "src/backend/wasmgc/program/native-string-values.ts",
         "src/backend/wasmgc/program/native-number-format.ts",
         "src/backend/wasmgc/resources/native-number-ryu.ts",
@@ -2361,6 +2366,31 @@
       "path": "src/runtime/wasmgc/values/stdout-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
+    },
+    {
+      "path": "src/backend/wasmgc/program/canonical-gc-types.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/internal-gc-carriers.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/invocation-context-plan.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/invocation-context.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/program/invocation-scope.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
     },
     {
       "path": "src/backend/wasmgc/program/native-string-values.ts",

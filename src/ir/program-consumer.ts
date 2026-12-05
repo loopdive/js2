@@ -1399,7 +1399,7 @@ function materializePhysicalProgram(
   if (invocationPack) {
     if (!sourceClosures || !exceptionTag || !record.nativeInvocation)
       emissionFailed("native invocation lost its source or exception owner");
-    fillNativeInvocationResources(
+    module.invocationContext = fillNativeInvocationResources(
       reservations,
       invocationPack,
       nativeSourceClosureCallableBindings(reservations, sourceClosures, record.nativeInvocation),
