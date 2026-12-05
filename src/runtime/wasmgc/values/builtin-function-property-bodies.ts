@@ -62,15 +62,16 @@ const abortWhereMarked = (
   { op: "if", blockType: empty, then: onMarked },
 ];
 /**
- * (#7580) The abort of a write about to take effect on a fixed bag (`BUILTIN_FIXED_FLAG`), which `storage` pushes: the
- * IR answers its statics without reading them, so no define, [[Set]] or delete may change one, whatever route reached
- * the object. Emitted only where the realm holds such an entry.
+ * (#7580) The abort of a write about to take effect on fixed storage (`BUILTIN_FIXED_FLAG`), which `storage` pushes:
+ * a function's bag or (#7826) a plain object. The Prepared path answers its fixed properties without reading them, so
+ * no define, [[Set]] or delete may change one, whatever route reached the object. Emitted only where the realm holds a
+ * fixed entry or object.
  */
 export const abortWhereFixed = (
-  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objectTypeIdx" | "unmodelled">,
+  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects" | "objectTypeIdx" | "unmodelled">,
   storage: readonly Instr[],
 ): Instr[] =>
-  d.entries.some((entry) => entry.fixed)
+  [...d.entries, ...d.objects].some((row) => row.fixed)
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : [];
 /** The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`). */

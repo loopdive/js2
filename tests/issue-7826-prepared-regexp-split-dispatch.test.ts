@@ -42,14 +42,8 @@ it(
 );
 
 it(
-  "a replaced constructor or an object inheriting RegExp.prototype's @@split aborts at the site",
+  "an object inheriting RegExp.prototype's @@split aborts at the site",
   async () => {
-    await abortsAtRunTime(
-      `RegExp.prototype.constructor = function () {}; var out = "a,b".split(/,/).length;`,
-      deferred(),
-      "String.prototype.split through a RegExp whose constructor the program replaced",
-      freshRealmOut,
-    );
     await abortsAtRunTime(
       // An inheritor needs its own source and flags, or node's flags getter throws for it.
       `var s = Object.create(/,/); Object.defineProperty(s, "source", { value: "," });
@@ -57,6 +51,47 @@ it(
       deferred(),
       "String.prototype.split with an object that inherits RegExp.prototype's @@split",
       freshRealmOut,
+    );
+  },
+  SLOW,
+);
+
+// The realm's RegExp VM reads the flags from the matcher, not through `Get(rx, "flags")`, so %RegExp.prototype% is
+// fixed (`NativeRealmIntrinsic.fixed`): each write that would change it aborts at the write, in the kernel's named
+// abort of the row, before split or replace can answer differently from node.
+it.each([
+  [
+    "a flags getter",
+    `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return "i"; } });
+     var out = "xAy".split(/a/).length;`,
+  ],
+  [
+    "an ignoreCase getter",
+    `Object.defineProperty(RegExp.prototype, "ignoreCase", { get: function () { return true; } });
+     var out = "xAy".split(/a/).length;`,
+  ],
+  [
+    "an exec getter",
+    `var n = 0, orig = RegExp.prototype.exec;
+     Object.defineProperty(RegExp.prototype, "exec", { get: function () { n++; return orig; } });
+     var out = "a,b,c".split(/,/).length + ":" + n;`,
+  ],
+  [
+    "an assigned exec",
+    `RegExp.prototype.exec = function () { return null; }; var out = "abc".split(RegExp.prototype).length;`,
+  ],
+  [
+    "a flags getter before replace",
+    `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return "g"; } });
+     var out = "aXa".replace(/a/, "b");`,
+  ],
+  ["a deleted global getter", `delete RegExp.prototype.global; var out = "a,b".split(/,/).length;`],
+  ["a replaced constructor", `RegExp.prototype.constructor = function () {}; var out = "a,b".split(/,/).length;`],
+])(
+  "%s on RegExp.prototype aborts at the write",
+  async (_, source) => {
+    expect(await abortsAtRunTime(source, deferred(), undefined, freshRealmOut)).toMatch(
+      /:builtins:unmodelled:%RegExp\.prototype%$/,
     );
   },
   SLOW,

@@ -72,8 +72,46 @@ These are the invariants #7771's replace already uses (`plan/issues/7700-*.md`, 
 - %RegExp% is identity-only (`length`, `name`, `prototype`), so its @@species cannot change.
 - A realm RegExp with no own property besides `lastIndex` reads `flags` and `exec` from %RegExp.prototype%.
 - The modelled keys a program can still write are `constructor` and `exec`. Both are checked at run time.
+  Superseded: %RegExp.prototype% is now fixed, so no modelled key can change; see "Kernel fixed mark".
 - The splitter's `exec`, read in the loop, is %RegExp.prototype%.exec. `execDispatch` on `rx` reads the same
   value.
+
+### Kernel fixed mark
+
+The realm's RegExp VM reads the flags from the matcher, not through `Get(rx, "flags")`. That holds only while a
+program cannot change %RegExp.prototype%'s modelled properties, and the kernel accepted those writes: a `flags` or
+`ignoreCase` getter, an `exec` getter or assignment, or `delete RegExp.prototype.global` made split and replace answer
+differently from node. #7580's *fixed* mark, so far set only on callable bags, now also applies to plain realm objects.
+
+- **Module.** The kernel already checks the mark where every write passes: the define (`buildBuiltinFunctionDefine`:
+  data, accessor and attributes), delete (`buildBuiltinFunctionDeleteOwn`) and own-data write
+  (`buildBuiltinFunctionWriteOwn`) roles, and `js.object.set` (`buildSourceObjectSetDefinition`). Each one tests
+  the storage that the kernel's `bag` resolves: a function's bag, or a plain object itself. Only the emission
+  predicate, `abortWhereFixed` in `builtin-function-property-bodies.ts`, looked at entries alone, and it now asks
+  `[...entries, ...objects].some(fixed)`. Every other program write route reaches these roles. Checked: `defineProperty`,
+  `defineProperties`, `__defineGetter__`, `[[Set]]` through an alias and through a computed key, and `delete`. Each
+  aborts at the write. `Reflect.*`, `Object.assign` and `Object.freeze` on the prototype refuse at compile time.
+- **Reuses.**
+  - `NativeRealmIntrinsic.fixed` and `holdsFixedProperty`, which `familyObjects` now applies to objects as well as
+    entries.
+  - `BUILTIN_FIXED_FLAG` and `markObjectFlag`, through one `marks` helper in `realmFamilySeed` that serves entries
+    and objects.
+  - The `unmodelled` named-abort dispatch (#7739).
+  - The catalog row: `fixed: REGEXP_ACCESSORS` on %RegExp.prototype%.
+- **Removes.**
+  - The entry-only and object-only mark loops in `realmFamilySeed`, now one helper.
+  - The `"fixed" in row` probe in `unmodelledIds`, since `NativeBuiltinObject.fixed` now exists.
+  - No second check site: the existing bag-level calls were already storage-level, so nothing needed folding.
+- **Abort reason.** A write that would take effect on a fixed object traps in
+  `<realm>:builtins:unmodelled:%RegExp.prototype%`. This is the same named abort that an unmodelled-key write on
+  that identity-only row already hit. Writes of unmodelled keys keep that abort; only the caller frame changes,
+  because `defineData` now fires before `findOwn`. A realm with no fixed entry or object emits no check, so its
+  bytes are unchanged, and gc/JS-host output does not hold the RegExp family row.
+- **Consequence for split and replace.** `RegExp.prototype.exec` and `RegExp.prototype.constructor` can no longer
+  change. The site aborts "… whose exec/constructor the program replaced" are now unreachable for a realm-held
+  %RegExp.prototype%. They are left in place, and the follow-up decision on them belongs to the lead. The rows that
+  tested them now expect the write abort: #7369's `RegExp.prototype.exec =` row, #7700's `p.exec =` row, and this
+  file's `RegExp.prototype.constructor =` row.
 
 ### Reuses / removes
 

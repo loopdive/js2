@@ -88,6 +88,7 @@ export function familyObjects(
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
+      ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
   const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;

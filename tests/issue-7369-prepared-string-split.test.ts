@@ -61,8 +61,9 @@ it("uses the original matcher on a private sticky cursor, preserving captures an
   );
 }, 300_000);
 
-// (#7826) The protocol is checked at run time: an own property or a replaced exec is the named site abort.
-it.each([
+// (#7826) The protocol is checked at run time: an own property is the named site abort; a replaced
+// RegExp.prototype.exec aborts at the write, in the kernel's named abort of the fixed %RegExp.prototype%.
+it.each<[string, string | undefined]>([
   [
     'Object.defineProperty(separator, "flags",{get:function(){trace+="f";return "i";}});',
     "String.prototype.split on a RegExp with an own property besides lastIndex",
@@ -71,16 +72,14 @@ it.each([
     'Object.defineProperty(separator, "constructor",{get:function(){trace+="c";return undefined;}});',
     "String.prototype.split on a RegExp with an own property besides lastIndex",
   ],
-  [
-    'RegExp.prototype.exec = function(){trace+="e";return null;};',
-    "String.prototype.split through a RegExp whose exec the program replaced",
-  ],
+  ['RegExp.prototype.exec = function(){trace+="e";return null;};', undefined],
 ])(
   "aborts split at run time where %s can be observed through the RegExp protocol",
   async (setup, reason) => {
     const source = `var trace=""; var separator=/a/; ${setup} var pieces="aA".split(separator); var out=trace+pieces.length;`;
     expect(freshRealmOut(source)).toMatch(/^[fce]/);
-    await abortsAtRunTime(source, { ...runnerOptions(), deferTopLevelInit: true }, reason, freshRealmOut);
+    const frame = await abortsAtRunTime(source, { ...runnerOptions(), deferTopLevelInit: true }, reason, freshRealmOut);
+    if (reason === undefined) expect(frame).toMatch(/:builtins:unmodelled:%RegExp\.prototype%$/);
   },
   300_000,
 );
