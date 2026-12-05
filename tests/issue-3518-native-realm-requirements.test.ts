@@ -103,6 +103,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.indexOf%",
       "%String.prototype.lastIndexOf%",
       "%String.prototype.slice%",
+      "%String.prototype.split%",
       "%String.prototype.substring%",
       "%String.prototype.toString%",
       "%String.prototype.trim%",
@@ -127,14 +128,37 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.valueOf%",
       "%Date.prototype.setTime%",
       "%Math.pow%",
+      "%console.log%",
+      "%console.warn%",
+      "%console.error%",
+      "%console.info%",
+      "%console.debug%",
+      // (#7699) RegExp(pattern, flags) of strings
+      "%RegExp%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
+      // (#7739) RegExp.prototype's getter-only accessors
+      "%get RegExp.prototype.flags%",
+      "%get RegExp.prototype.hasIndices%",
+      "%get RegExp.prototype.global%",
+      "%get RegExp.prototype.ignoreCase%",
+      "%get RegExp.prototype.multiline%",
+      "%get RegExp.prototype.dotAll%",
+      "%get RegExp.prototype.unicode%",
+      "%get RegExp.prototype.unicodeSets%",
+      "%get RegExp.prototype.sticky%",
+      "%get RegExp.prototype.source%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
       if (row.prototype !== null) expect(rows.some((parent) => parent.id === row.prototype)).toBe(true);
       for (const p of row.properties) {
-        const refs = p.kind === "accessor" ? [p.get, p.set] : p.value.kind === "intrinsic" ? [p.value.id] : [];
+        const refs =
+          p.kind === "accessor"
+            ? [p.get, ...(p.set === undefined ? [] : [p.set])]
+            : p.value.kind === "intrinsic"
+              ? [p.value.id]
+              : [];
         for (const id of refs) expect(rows.some((target) => target.id === id)).toBe(true);
       }
       if (row.callable?.implementation === "unavailable") {

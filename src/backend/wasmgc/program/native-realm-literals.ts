@@ -6,7 +6,11 @@ import {
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
-import type { NativeRealmProperty } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  REGEXP_PROTOTYPE_SOURCE,
+  regexpGetterId,
+  type NativeRealmProperty,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 import { NATIVE_BUILTIN_FUNCTION_LITERALS } from "../resources/native-builtin-function-requests.js";
 import { NATIVE_OBJECT_DESCRIPTOR_LITERALS } from "../resources/native-object-descriptors.js";
 import { nativeSourceObjectLiterals } from "../resources/native-source-objects.js";
@@ -46,6 +50,8 @@ export function planNativeRealmLiterals(
       ...nativeSourceObjectLiterals(requirements.description.objectUses.map((use) => use.feature)),
       // (#7354 A1) The array define's messages, where the realm holds arrays.
       ...(heldRows.some((row) => row.array) ? REALM_ARRAY_LITERALS : []),
+      // (#7739) The `source` getter's answer for %RegExp.prototype%.
+      ...(heldIds.has(regexpGetterId("source")) ? [REGEXP_PROTOTYPE_SOURCE] : []),
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldRows.flatMap((row) => [
         ...(row.callable ? [row.callable.initialName] : []),
