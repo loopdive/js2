@@ -90,18 +90,8 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
   if (search === undefined || !holdsFamily(b.program, "regexp")) return notRegExp(result);
   if (b.program.objects.regexpUnbuiltMatchParts.has("groups"))
     return unsupported("in a program whose RegExp literals may name a group")(result);
-  const [subject, template] = [b.fresh(), b.fresh()];
-  const [flags, shadowed, isGlobal] = [b.fresh(), b.fresh(), b.fresh()];
-  const overridden = unsupported("through a RegExp whose exec the program replaced");
+  const [subject, template, flags, isGlobal] = [b.fresh(), b.fresh(), b.fresh(), b.fresh()];
   const contract = "js.object.regexp-replace";
-  /** Whether the realm's i32 answer `flags` is `expected`. */
-  const answerIs = (expected: number, same: IrValueId): IrInstr[] => {
-    const constant = b.fresh();
-    return [
-      { kind: "const", value: { kind: "i32", value: expected }, result: constant, resultType: I32 },
-      { kind: "binary", op: "i32.eq", lhs: flags, rhs: constant, result: same, resultType: BOOLEAN },
-    ];
-  };
   const fromZero: Arm = (r) => {
     const start = b.fresh();
     return [
@@ -110,20 +100,12 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
     ];
   };
   const builtin: Arm = (r) => [
-    ...answerIs(REGEXP_GLOBAL_ANSWER.global, isGlobal),
+    ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.global, isGlobal),
     b.branch(isGlobal, fromZero, (s) => builtinExec(b, instr, search, subject, contract, [template], s), r, CARRIER),
   ];
   const replaced: Arm = (r) => [
     ...stringArgument(b, instr, replacement, template),
-    realmCall("js.object.regexp-global", [search], flags),
-    ...answerIs(REGEXP_GLOBAL_ANSWER.shadowed, shadowed),
-    b.branch(
-      shadowed,
-      unsupported("on a RegExp with an own property besides lastIndex"),
-      (s) => execDispatch(b, instr, search, (_, t) => overridden(t), builtin, s),
-      r,
-      CARRIER,
-    ),
+    ...ownProtocol(b, search, flags, unsupported, (s) => realmExec(b, instr, search, unsupported, builtin, s), r),
   ];
   const strings: Arm = (r) => {
     const conversion = stringArgument(b, instr, receiver, subject);
@@ -136,6 +118,52 @@ export function regexpReplace(b: ObjectStaticBuilders, call: BuiltinCall, result
     ];
   };
   return requireRegExp(b, instr, search, strings, notRegExp, result);
+}
+
+/** An abort of the calling method, `detail` naming the unsupported case. */
+export type Unsupported = (detail: string) => Arm;
+
+/**
+ * The realm's i32 `js.object.regexp-global` answer for `regexp` into `flags`, then `then` where its only own property
+ * is `lastIndex`, else the abort: any other own property may be a `flags`, `global`, `unicode`, `exec` or
+ * `constructor` shadowing %RegExp.prototype%'s, whose other keys a program cannot change (the kernel aborts the write).
+ */
+export function ownProtocol(
+  b: ObjectStaticBuilders,
+  regexp: IrValueId,
+  flags: IrValueId,
+  unsupported: Unsupported,
+  then: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const shadowed = b.fresh();
+  return [
+    realmCall("js.object.regexp-global", [regexp], flags),
+    ...flagsAnswer(b, flags, REGEXP_GLOBAL_ANSWER.shadowed, shadowed),
+    b.branch(shadowed, unsupported("on a RegExp with an own property besides lastIndex"), then, result, CARRIER),
+  ];
+}
+
+/** {@link execDispatch} to `builtin` for the realm's own `exec`; a program's `exec` is the abort. */
+export function realmExec(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  regexp: IrValueId,
+  unsupported: Unsupported,
+  builtin: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const overridden = unsupported("through a RegExp whose exec the program replaced");
+  return execDispatch(b, instr, regexp, (_, r) => overridden(r), builtin, result);
+}
+
+/** Whether the realm's i32 answer `flags` is `expected`, into `same`. */
+function flagsAnswer(b: ObjectStaticBuilders, flags: IrValueId, expected: number, same: IrValueId): IrInstr[] {
+  const constant = b.fresh();
+  return [
+    { kind: "const", value: { kind: "i32", value: expected }, result: constant, resultType: I32 },
+    { kind: "binary", op: "i32.eq", lhs: flags, rhs: constant, result: same, resultType: BOOLEAN },
+  ];
 }
 
 function regexpTypeError(
@@ -247,7 +275,7 @@ export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: Ir
 }
 
 /** RequireInternalSlot(R, [[RegExpMatcher]]): `branded` where `regexp` is a realm RegExp, else `otherwise`. */
-function requireRegExp(
+export function requireRegExp(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,

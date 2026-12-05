@@ -1,6 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { expect, it } from "vitest";
-import { agreesWithNode, freshRealmOut, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  refusal,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 it("splits native UTF-16 strings and applies ToUint32 in observable order", async () => {
   await agreesWithNode(
@@ -55,16 +61,26 @@ it("uses the original matcher on a private sticky cursor, preserving captures an
   );
 }, 300_000);
 
+// (#7826) The protocol is checked at run time: an own property or a replaced exec is the named site abort.
 it.each([
-  ["flags", 'Object.defineProperty(separator, "flags",{get:function(){trace+="f";return "i";}});'],
-  ["constructor", 'Object.defineProperty(separator, "constructor",{get:function(){trace+="c";return undefined;}});'],
-  ["exec", 'RegExp.prototype.exec = function(){trace+="e";return null;};'],
+  [
+    'Object.defineProperty(separator, "flags",{get:function(){trace+="f";return "i";}});',
+    "String.prototype.split on a RegExp with an own property besides lastIndex",
+  ],
+  [
+    'Object.defineProperty(separator, "constructor",{get:function(){trace+="c";return undefined;}});',
+    "String.prototype.split on a RegExp with an own property besides lastIndex",
+  ],
+  [
+    'RegExp.prototype.exec = function(){trace+="e";return null;};',
+    "String.prototype.split through a RegExp whose exec the program replaced",
+  ],
 ])(
-  "refuses split when %s can be observed through the RegExp protocol",
-  async (_key, setup) => {
+  "aborts split at run time where %s can be observed through the RegExp protocol",
+  async (setup, reason) => {
     const source = `var trace=""; var separator=/a/; ${setup} var pieces="aA".split(separator); var out=trace+pieces.length;`;
     expect(freshRealmOut(source)).toMatch(/^[fce]/);
-    expect(await refusal(source, runnerOptions())).toBeTruthy();
+    await abortsAtRunTime(source, { ...runnerOptions(), deferTopLevelInit: true }, reason, freshRealmOut);
   },
   300_000,
 );
