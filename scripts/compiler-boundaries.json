@@ -16121,7 +16121,7 @@
       "nextBoundary": "The exact limb scan moved to runtime/wasmgc/values/bigint-wide-parse-body.ts (#7731). What remains is the __bigint_ctor_carrier operand dispatch over the context-bound __bigint_ctor, __str_flatten and carrier type lookups, and its function registration; move it with an issued native BigInt/string dependency."
     },
     {
-      "path": "src/codegen/bigint-carrier-types.ts",
+      "path": "src/codegen/registry/bigint-carrier-types.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
