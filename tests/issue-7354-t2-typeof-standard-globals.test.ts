@@ -8,17 +8,8 @@
 import { describe, expect, it } from "vitest";
 import { abortBodies, agreesWithNode, refusal } from "./helpers/prepared-node-agreement.js";
 
-const UNPROVIDED = [
-  "parseInt",
-  "parseFloat",
-  "isNaN",
-  "Math",
-  "RegExp",
-  "Date",
-  "JSON",
-  "encodeURIComponent",
-  "globalThis",
-];
+// (#7699) RegExp is the realm's constructor now, so its typeof answers as node does.
+const UNPROVIDED = ["parseInt", "parseFloat", "isNaN", "Math", "JSON", "encodeURIComponent", "globalThis"];
 
 describe("#7354 T — typeof of a standard global", () => {
   it.each(UNPROVIDED)("refuses typeof %s by name at top level", async (name) => {
@@ -48,6 +39,11 @@ describe("#7354 T — typeof of a standard global", () => {
         ' + (typeof Number === "function");\n' +
         "function f() { return typeof Boolean; }\nout = out + f();",
     );
+  });
+
+  // (#7645) The realm provides Date.
+  it("answers typeof of Date as node does", async () => {
+    await agreesWithNode('var out = typeof Date + (typeof Date === "function");');
   });
 
   it("answers the global values and a name nothing declares as node does", async () => {
