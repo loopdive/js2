@@ -320,6 +320,17 @@ const regexpMethods: readonly Method[] = [
   ["toString", 0, ["ToString"]],
 ];
 
+/**
+ * All initial string own names of %RegExp.prototype% (ECMA-262 §22.2.6, B.2.4).
+ * A listed name may lack an implementation; symbols are outside this inventory.
+ */
+export const REGEXP_PROTOTYPE_OWN_STRING_KEYS = Object.freeze([
+  "constructor",
+  ...regexpMethods.map(([name]) => name),
+  ...REGEXP_ACCESSORS,
+  "compile",
+]);
+
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 
 export const MATH_ID = "%Math%";
