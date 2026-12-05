@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { emptyPropertyReadProfile, type PropertyReadTrainingRequest } from "./property-read-profile.js";
+import { profileOwnDataReads } from "./inline-own-data-read.js";
 import { walkInstructionDag } from "../../../wasm/model/instruction-walk.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { TypeDef } from "../../../wasm/model/module-records.js";
@@ -52,9 +54,14 @@ function rewriteChildren(op: Instr, rewrite: Rewrite): Instr {
 }
 
 /** Move the source read's receiver selection behind the ordinary data-descriptor fast path. */
-export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, closed: M): M {
+export function fusePropertyReads<M extends PhysicalModuleStorage>(
+  original: M,
+  closed: M,
+  training?: PropertyReadTrainingRequest<M>,
+): M {
+  const unchanged = () => (training ? emptyPropertyReadProfile(closed, training) : closed);
   const slots = slotsByTypes.get(original.types);
-  if (!slots) return closed;
+  if (!slots) return unchanged();
 
   const entries = indexPhysicalTypes(closed.types).entries;
   const signature = (index: number) => {
@@ -79,7 +86,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     otherMessage?.kind !== "ref_null" ||
     message.typeIdx !== otherMessage.typeIdx
   )
-    return closed;
+    return unchanged();
 
   const [fast, ...slow] = getter.body;
   const [guardInput, objectTest] = closed.functions[slots.guard]!.body;
@@ -90,7 +97,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     closed.functions[slots.guard]!.body.length !== 2 ||
     fast?.op !== "block"
   )
-    return closed;
+    return unchanged();
 
   // The hinted read exits its block before looking at properties unless its input is ordinary.
   const [, , , realmMiss, base, stash, test, invert, objectMiss] = fast.body;
@@ -106,14 +113,14 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     objectMiss?.op !== "br_if" ||
     objectMiss.depth !== 0
   )
-    return closed;
+    return unchanged();
 
   const movesLocal = (op: Instr) => op.op === "local.get" || op.op === "local.tee" || op.op === "local.set";
   let fastUsesReceiver = false;
   walkInstructionDag([fast], (op) => {
     if (movesLocal(op) && op.index === 2) fastUsesReceiver = true;
   });
-  if (fastUsesReceiver) return closed;
+  if (fastUsesReceiver) return unchanged();
 
   const helper = closed.functions.length;
   const tableType = entries.length;
@@ -133,7 +140,8 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     diagnosticSlots.push(global(undefinedMessage), global(nullMessage));
     return index;
   };
-  const functions = closed.functions.map((fn) => {
+  const owners = training && new Set<number>();
+  const functions = closed.functions.map((fn, functionIndex) => {
     const reads = new Map<number, number>();
     let containsGuard = false;
     walkInstructionDag(fn.body, (op) => {
@@ -185,6 +193,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
             (key?.op !== "local.get" || key.index !== store.index) &&
             diagnosticSlots.length < 4096
           ) {
+            owners?.add(functionIndex);
             const index = diagnosticSlot(undef.index, nil.index);
             result.push(op, key!, constant(index), { ...get, funcIdx: helper });
             cursor += 5;
@@ -197,7 +206,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     };
     return { ...fn, body: rewrite(fn.body) };
   });
-  if (!diagnosticSlots.length) return closed;
+  if (!diagnosticSlots.length) return unchanged();
 
   // Parameter two carries the diagnostic index. Its former receiver moves to the first local.
   const shift = (ops: Instr[]): Instr[] =>
@@ -234,7 +243,7 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
     ],
     exported: false,
   });
-  return {
+  const fused: M = {
     ...closed,
     functions,
     types: [
@@ -252,4 +261,5 @@ export function fusePropertyReads<M extends PhysicalModuleStorage>(original: M, 
       },
     ],
   };
+  return training ? profileOwnDataReads(fused, fast, getter, helper, owners!, training, rewriteChildren) : fused;
 }
