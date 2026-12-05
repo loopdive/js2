@@ -70,6 +70,7 @@ import { ts } from "../ts-api.js";
 import { undefinedSingletonActive } from "./any-helpers.js";
 import { moduleTouchesConstructorProp } from "./builtin-instance-constructor-prototype.js";
 import { emitBuiltinConstructorIdentity, reserveBuiltinConstructorIdentityGlobal } from "./builtin-static-globals.js";
+import { advanceStringIndexInstrs } from "../runtime/wasmgc/values/regexp-shared-instrs.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
@@ -82,7 +83,6 @@ import {
   type BuiltinExecEmitter,
   type MatchLoopDeps,
   type RegExpExecProtocolDeps,
-  buildAdvanceStringIndexInstrs,
   buildFlagsContainInstrs,
   buildGetInstrs,
   buildRegExpExecInstrs,
@@ -586,10 +586,7 @@ function atLimitInstrs(w: SplitWalk): Instr[] {
 
 /** `q = AdvanceStringIndex(S, q, unicodeMatching)`. */
 function advanceQInstrs(w: SplitWalk): Instr[] {
-  return [
-    ...buildAdvanceStringIndexInstrs(w.loop, w.flatSLocal, w.qLocal, w.uLocal),
-    { op: "local.set", index: w.qLocal },
-  ];
+  return [...advanceStringIndexInstrs(w.loop, w.flatSLocal, w.qLocal, w.uLocal), { op: "local.set", index: w.qLocal }];
 }
 
 /**

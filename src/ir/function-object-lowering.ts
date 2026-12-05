@@ -2,7 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
-import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -333,6 +333,16 @@ export function storedCarrierValue(value: IrValueId, source: ts.Expression, cx: 
   return boxed ?? value;
 }
 
+/** `value` on the carrier ({@link storedCarrierValue}), or `null` where it has none: the caller refuses by name. */
+export function carrierOperand(
+  value: IrValueId,
+  source: ts.Expression,
+  cx: FunctionObjectLoweringHost,
+): IrValueId | null {
+  const carried = storedCarrierValue(value, source, cx);
+  return cx.builder.typeOf(carried).kind === "dynamic" ? carried : null;
+}
+
 /**
  * A dynamic member store's key or value, or (#7354 C2) a dynamic construct's argument (`role`), onto the carrier
  * ({@link storedCarrierValue}). A value with no carrier refuses by name.
@@ -343,8 +353,8 @@ export function dynamicStoreOperand(
   cx: FunctionObjectLoweringHost,
   role: "member-store" | "construct argument" | "Object static argument" | "conversion operand" | "array element",
 ): IrValueId {
-  const boxed = storedCarrierValue(value, source, cx);
-  if (cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
+  const carried = carrierOperand(value, source, cx);
+  if (carried !== null) return carried;
   throw new IrUnsupportedError(
     "operand-coercion-unsupported",
     "build",
@@ -471,8 +481,12 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
   );
 }
 
-/** The typeof result of a realm intrinsic admitted as an identifier read. */
-export const realmIntrinsicTypeof = (id: string): "object" | "function" => (id === MATH_ID ? "object" : "function");
+const REALM_CALLABLES: ReadonlySet<string> = new Set(
+  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
+);
+/** The typeof result of a realm intrinsic admitted as an identifier read: its catalog row's, callable or not. */
+export const realmIntrinsicTypeof = (id: string): "object" | "function" =>
+  REALM_CALLABLES.has(id) ? "function" : "object";
 
 /**
  * (#7354 G1) A read of the realm's built-in object `id` (`identifier-read.ts`): one front-end helper, which the

@@ -11,7 +11,7 @@ import * as gc from "../src/codegen/index.js";
 import * as linear from "../src/codegen-linear/index.js";
 import { analyzeMultiSource } from "../src/checker/index.js";
 import { programObjects } from "../src/ir/source-plain-objects.js";
-import { pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
+import { foldsBuiltinMember, pristineBuiltinGlobal } from "../src/ir/builtin-global-binding.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import {
   compile,
@@ -160,7 +160,10 @@ describe("#7354 O2 — an ordinary object is a kind of the dynamic value", () =>
 describe("#7354 O2 — what a program's source allows its objects", () => {
   const objects = (source: string) => {
     const ast = analyzeMultiSource({ "./entry.ts": source }, "./entry.ts");
-    return programObjects(ast.sourceFiles, false, pristineBuiltinGlobal(ast.checker, ast.sourceFiles));
+    return programObjects(ast.sourceFiles, false, {
+      isPristineGlobal: pristineBuiltinGlobal(ast.checker, ast.sourceFiles),
+      foldsBuiltinMember: foldsBuiltinMember(ast.checker, ast.sourceFiles),
+    });
   };
 
   it("answers no objects, and objects", () => {
@@ -171,6 +174,14 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       globalObject: false,
       realmFamilies: new Set(),
       wrappers: new Set(),
+      createsFromPrototype: false,
+      deletes: false,
+      methodValues: new Set(),
+      prototypeMethodNames: new Set(),
+      staticValues: new Set(),
+      regexpUnbuiltMatchParts: new Set(),
+      mayHoldStringObjects: false,
+      defaultRegExpSplit: false,
     });
     expect(objects("export const o = { a: 1, toString: 1 }; export const v = o.a;")).toEqual({
       present: true,
@@ -179,6 +190,14 @@ describe("#7354 O2 — what a program's source allows its objects", () => {
       globalObject: false,
       realmFamilies: new Set(),
       wrappers: new Set(),
+      createsFromPrototype: false,
+      deletes: false,
+      methodValues: new Set(),
+      prototypeMethodNames: new Set(),
+      staticValues: new Set(),
+      regexpUnbuiltMatchParts: new Set(),
+      mayHoldStringObjects: false,
+      defaultRegExpSplit: false,
     });
   });
 

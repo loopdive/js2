@@ -56,7 +56,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [],
   ),
   "js.object.define-attributes": declaration("js.object.define-attributes", [EXTERNAL, EXTERNAL, FLAGS], []),
+  "js.object.symbol-iterator": declaration("js.object.symbol-iterator", [], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.key-path-unresolved": declaration(
+    "js.object.key-path-unresolved",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32],
+    [BOOLEAN],
+  ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.computed-known": declaration("js.object.computed-known", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
@@ -94,7 +100,9 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.descriptor-define": declaration("js.object.descriptor-define", [EXTERNAL, EXTERNAL, EXTERNAL], []),
   "js.object.descriptors-define": declaration("js.object.descriptors-define", [EXTERNAL, EXTERNAL], []),
   "js.object.own-descriptor": declaration("js.object.own-descriptor", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  // (#7574, #7710) A fresh realm array of an object's own string keys: every one, or the enumerable ones.
   "js.object.own-names": declaration("js.object.own-names", [EXTERNAL], [EXTERNAL]),
+  "js.object.own-enumerable-names": declaration("js.object.own-enumerable-names", [EXTERNAL], [EXTERNAL]),
   // (#7354 P1, G1) The built-in function object the realm holds for `selector` (its index in
   // `NATIVE_VALUE_INTRINSICS`), and HasOwnProperty of a canonical key on an ordinary or function object, also
   // requiring the enumerable attribute when `selector` is 1.
@@ -109,7 +117,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (an accessor).
   "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [EXTERNAL, I32], [FLAGS]),
   "js.object.string-index-of": declaration("js.object.string-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
+  "js.object.regexp-split": declaration("js.object.regexp-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.string-split": declaration("js.object.string-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  "js.object.string-last-index-of": declaration("js.object.string-last-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
+  // (#7693) The substring between two positions, clamped to the string and ordered.
+  "js.object.string-substring": declaration("js.object.string-substring", [EXTERNAL, I32, I32], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
   "js.object.is-constructor": declaration("js.object.is-constructor", [EXTERNAL], [BOOLEAN]),
   // (#7471) OrdinaryDelete (§10.1.10.1) of a canonical key on an ordinary or function object.
   "js.object.delete": declaration("js.object.delete", [EXTERNAL, EXTERNAL], [BOOLEAN]),
@@ -123,6 +137,22 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.key-list-get": declaration("js.object.key-list-get", [EXTERNAL, I32], [EXTERNAL]),
   // (#7352) ArrayCreate(length) (§10.4.2.2) on %Array.prototype%; a `length` that is no array length is a RangeError.
   "js.object.create-array": declaration("js.object.create-array", [FLAGS], [EXTERNAL]),
+  "js.object.create-regexp": declaration("js.object.create-regexp", [I32], [EXTERNAL]),
+  // (#7699) RegExpAlloc and RegExpInitialize of a pattern and flags already converted to strings: the realm RegExp, a
+  // SyntaxError for invalid flags or an invalid pattern, or `null` for a pattern the run-time compiler does not model.
+  "js.object.construct-regexp": declaration("js.object.construct-regexp", [EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.is-regexp": declaration("js.object.is-regexp", [EXTERNAL], [BOOLEAN]),
+  // (#7700) Whether a RegExp is global, from its matcher, or -1 where an own property may shadow its flags.
+  "js.object.regexp-global": declaration("js.object.regexp-global", [EXTERNAL], [I32]),
+  "js.object.regexp-match": declaration("js.object.regexp-match", [EXTERNAL, EXTERNAL, FLAGS], [BOOLEAN]),
+  // (#7715) RegExpBuiltinExec's result from the same operands: the match Array, or `null`.
+  "js.object.regexp-exec": declaration("js.object.regexp-exec", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
+  // (#7700) RegExp.prototype[@@replace] past its conversions, from the same operands and the replacement string.
+  "js.object.regexp-replace": declaration(
+    "js.object.regexp-replace",
+    [EXTERNAL, EXTERNAL, FLAGS, EXTERNAL],
+    [EXTERNAL],
+  ),
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),

@@ -10,7 +10,11 @@ import {
   type NativeObjectAccessRequirements,
   type NativeObjectAccessUse,
 } from "./native-object-access-requirements.js";
-import type { NativeStringValueView } from "./native-string-value-demands.js";
+import {
+  indexNativeStringValueOwners,
+  type NativeStringValueOwnerIndex,
+  type NativeStringValueView,
+} from "./native-string-value-demands.js";
 import { indexNativeValueDefinitions } from "./native-value-definitions.js";
 
 export interface NativePrototypeChain {
@@ -57,9 +61,15 @@ function callAt(access: NativeObjectAccessRequirements, occurrence: number): IrI
   return instruction;
 }
 
-function chainReader(access: NativeObjectAccessRequirements, unitId: IrUnitId, view: NativeStringValueView) {
+function chainReader(
+  access: NativeObjectAccessRequirements,
+  index: NativeStringValueOwnerIndex,
+  unitId: IrUnitId,
+  view: NativeStringValueView,
+) {
   const { definitions } = indexNativeValueDefinitions(
     access.demands,
+    index,
     unitId,
     view,
     () => invalid("ambiguous prototype SSA definition"),
@@ -97,10 +107,11 @@ function calculate(access: NativeObjectAccessRequirements): Data {
   const pairs = new Map(access.uses.map((use) => [use.occurrence, use.semanticOccurrence]));
   const uses: NativePrototypeUse[] = [],
     gaps = [...access.gaps],
-    builtinCreations = new Set<number>();
+    builtinCreations = new Set<number>(),
+    index = indexNativeStringValueOwners(access.demands);
   for (const owner of access.demands.owners) {
-    const projected = chainReader(access, owner.unitId, "projection");
-    const semantic = chainReader(access, owner.unitId, "program");
+    const projected = chainReader(access, index, owner.unitId, "projection");
+    const semantic = chainReader(access, index, owner.unitId, "program");
     const compare = (current: NativePrototypeChain, original: NativePrototypeChain, use: NativeObjectAccessUse) => {
       const mapped = current.creations.map((occurrence) => {
         const paired = pairs.get(occurrence);

@@ -4,7 +4,12 @@ import { ts } from "../ts-api.js";
 import { sourceBooleanAnyResult } from "../frontend/boolean-return-boundary.js";
 import { prepareSourceClosureInvocations } from "./source-closure-invocation.js";
 import { checkerScalar, programDynamicContracts, type DynamicSourceInput } from "./source-dynamic-contracts.js";
-import { lowerSourceUnit, type SourceUnitLowering } from "./program-source-units.js";
+import {
+  appendLiftedSourceProvenance,
+  liftSourceToPrimitiveHelpers,
+  lowerSourceUnit,
+  type SourceUnitLowering,
+} from "./program-source-units.js";
 import type { AbortBodies } from "./abort-bodies.js";
 import type { TypedIrProgramInput } from "./program/input-contracts.js";
 import { legalizeDynamicGlobals } from "./program/dynamic-value-legalization.js";
@@ -32,12 +37,16 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { assertPreparedSourceMap } from "./program/validation.js";
 import { PositionMap } from "../position-map.js";
-import { buildIrPlanningIdentityContext, requireIrPlanningOwnerUnitId } from "./planning-identity.js";
+import {
+  buildIrPlanningIdentityContext,
+  requireIrPlanningOwnerUnitId,
+  type IrPlanningDiagnosticOwner,
+} from "./planning-identity.js";
 import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 import { buildIrUnitTypeMap, lowerTypeToIrType } from "./propagate.js";
 import { buildIrModuleInitPlan } from "./module-init-plan.js";
-import { literalDynamicCodeSiteRefusal, verifyLiteralDynamicCodeSources } from "./literal-dynamic-code.js";
+import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "./literal-dynamic-code.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
 import { isModuleInitGlobalDeclaration, moduleInitBindings } from "./module-init-vars.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "./module-bindings.js";
@@ -1132,11 +1141,6 @@ function selectNativeStringOutputProjection(
   return nativeStringOutput;
 }
 
-/** Mutable diagnostic cursor shared by source planning and its validation helpers. */
-interface SourceDiagnosticOwner {
-  active: IrUnitId | undefined;
-}
-
 /** Frontend-only certificates and independent pre-lowering identity receipts. */
 interface NativePromiseDelaySourcePlans {
   readonly promiseDelaysBySource: Map<ts.SourceFile, IrPromiseDelayLoweringPlans>;
@@ -1161,7 +1165,7 @@ function prepareNativePromiseDelaySourcePlans(
   inventory: IrUnitInventory,
   identity: ReturnType<typeof buildIrPlanningIdentityContext>,
   delayPlans: NativePromiseDelaySourcePlans,
-  diagnostic: SourceDiagnosticOwner,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): void {
   const { promiseDelaysBySource, promiseDelayPopulations, certifiedDelays, supportReceipts } = delayPlans;
   const delayResolver = makeIrPromiseDelayResolver(checker);
@@ -1208,7 +1212,7 @@ function validateNativePromiseDelaySourceLowering(
   lowered: Omit<IrProgramSourcePreparation, "kind" | "inventory" | "ir"> & {
     readonly functions: readonly IrFunction[];
   },
-  diagnostic: SourceDiagnosticOwner,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): void {
   const { promiseDelaysBySource, promiseDelayPopulations, certifiedDelays, supportReceipts } = delayPlans;
   const { functions, derivedUnits, callables, startup, globals, allocations } = lowered;
@@ -1366,7 +1370,7 @@ function prepareSourceFunctionSignatures(
   signatures: Map<IrUnitId, IrDirectCallSignature>,
   bodyResults: Map<IrUnitId, IrType | null>,
   dynamic: ReturnType<typeof programDynamicContracts>,
-  diagnostic: SourceDiagnosticOwner,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): void {
   for (const unit of inventory.terminalUnits) {
     diagnostic.active = unit.id;
@@ -1414,30 +1418,6 @@ function prepareSourceFunctionSignatures(
     bodyResults.set(unit.id, result);
     const signature = sourceCallSignature(declaration, params as IrType[], result, isAsync === true, dynamic.resolver);
     signatures.set(unit.id, signature);
-  }
-}
-
-/** Preserve exact original lifted provenance before admitting derived records. */
-function appendLiftedSourceProvenance(
-  provenanceRecords: ReturnType<typeof lowerFunctionAstToIr>["liftedUnitProvenance"],
-  inventory: IrUnitInventory,
-  unit: IrUnitInventory["terminalUnits"][number],
-  derivedUnits: ProgramAbiDerivedUnitRecord[],
-): void {
-  for (const provenance of provenanceRecords) {
-    if ("sourceUnit" in provenance) {
-      const sourceUnit = inventory.allUnits.find((record) => record.id === provenance.id);
-      if (
-        !sourceUnit ||
-        sourceUnit.sourceId !== unit.sourceId ||
-        sourceUnit.lexicalOwnerId !== provenance.parentId ||
-        sourceUnit.ordinal !== provenance.ordinal
-      )
-        throw new PreparedIrProgramInvariantError(
-          "invalid-prepared-data",
-          `lifted source ${provenance.id} contradicts the original inventory`,
-        );
-    } else derivedUnits.push({ ...provenance, sourceId: unit.sourceId, terminalOwnerId: unit.id });
   }
 }
 
@@ -1498,7 +1478,7 @@ function prepareSourceGlobals(
   moduleResolver: ReturnType<typeof makeIrIdentityModuleBindingResolver>,
   globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
   globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
-  diagnostic: SourceDiagnosticOwner,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): void {
   for (const source of sourceFiles) {
     for (const bound of source.statements.flatMap((statement) => moduleInitBindings(statement, "with-for-in-heads"))) {
@@ -1506,7 +1486,7 @@ function prepareSourceGlobals(
       diagnostic.active = requireIrPlanningOwnerUnitId(identity, declaration);
       if (!ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name))
         unsupported("whole-program binding pattern requires the existing destructuring producer");
-      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` is a global in a script
+      if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads")) continue; // (#7372) a nested `var` binds only where the model says
       const inspected = moduleResolver.inspectDirectBinding(declaration.name);
       if (inspected.kind !== "supported")
         unsupported(`module binding ${declaration.name.text} has no exact typed storage: ${inspected.kind}`);
@@ -1550,7 +1530,7 @@ export function prepareIrProgramSources(
   const nativeAsyncFamily = selectNativeAsyncFamilyProjection(input);
   const nativeStringValues = selectNativeStringValueProjection(input);
   const nativeStringOutput = selectNativeStringOutputProjection(input);
-  const code = verifyLiteralDynamicCodeSources(input.literalDynamicCodeSources, input.sourceFiles, input.entrySource);
+  const code = programLiteralDynamicCode(input);
   const inventory = buildIrUnitInventory(input.sourceFiles, sourceInventoryOptions(input, code.dependencies));
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
@@ -1577,7 +1557,7 @@ export function prepareIrProgramSources(
     supportReceipts: new Map(),
   };
   const { promiseDelaysBySource, certifiedDelays } = delayPlans;
-  const diagnostic: SourceDiagnosticOwner = { active: undefined };
+  const diagnostic: IrPlanningDiagnosticOwner = { active: undefined };
   try {
     const types = buildIrUnitTypeMap(sourceFiles, input.checker, identity);
     const callGraph = buildIrProgramCallableBindingGraph({
@@ -1587,7 +1567,8 @@ export function prepareIrProgramSources(
     });
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
-    const contractOptions = { literalFunctionSites: code.functionSites.size > 0, numberFormatOwner: entryId };
+    const toPrimitiveOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
+    const contractOptions = { literalCode: code, numberFormatOwner: entryId, toPrimitiveOwner, identity };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);
@@ -1604,7 +1585,6 @@ export function prepareIrProgramSources(
         allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
         scriptVarHome: dynamicContracts.scriptVarHome,
-        preparedModuleLiteralVars: dynamicContracts.moduleLiteralVars,
         scriptVarModel: "with-for-in-heads",
       },
       identity,
@@ -1692,7 +1672,7 @@ export function prepareIrProgramSources(
     for (const global of blockFunctionHomes?.globals ?? [])
       globalById.set(global.binding.globalRef.binding.bindingId, global);
     const globals = [...globalById.values()];
-    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles);
+    const closureInvocations = prepareSourceClosureInvocations(input.checker, sourceFiles, identity, diagnostic);
     const closureCallableParameters = new Set(
       [...closureInvocations.values()].flatMap((plan) => plan.callbacks.map((row) => row.parameter.type)),
     );
@@ -1748,6 +1728,13 @@ export function prepareIrProgramSources(
       if (derivedSourceRows !== undefined) appendSourceMapDerivedRows(derivedSourceRows, lowered, identity, unit);
     }
     nativeFamily?.assertCurrent();
+    if (toPrimitiveOwner) {
+      diagnostic.active = toPrimitiveOwner;
+      const shared = liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);
+      functions.splice(0, functions.length, ...shared.functions);
+      const owner = identity.terminalByUnitId.get(toPrimitiveOwner)!;
+      appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
+    }
     if (nativeDelay)
       validateNativePromiseDelaySourceLowering(
         identity,

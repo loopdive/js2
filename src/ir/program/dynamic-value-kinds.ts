@@ -16,7 +16,7 @@ import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
-import { FUNCTION_PROTOTYPE_METHODS, type RealmFamily } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_METHODS, REALM_OBJECT_ROWS, type RealmFamily } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
 
 /**
@@ -176,9 +176,16 @@ export interface ProgramObjects {
   readonly present: boolean;
   readonly functions: boolean;
   readonly namesSymbol: boolean;
+  readonly defaultRegExpSplit?: boolean;
   readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
+  /**
+   * (#7693) Whether a value of the program may be a String object, whose index keys are virtual (#7350 B3c): it obtains
+   * String's wrappers. Holding String.prototype (`wrappers.has("String")`) does not tell: (#7661) the String methods the
+   * realm runs hold it and make none.
+   */
+  readonly mayHoldStringObjects: boolean;
   readonly staticValues: ReadonlySet<string>;
   /**
    * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
@@ -199,7 +206,37 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /**
+   * (#7715) The parts a match of a RegExp literal of the source may have that the realm does not build: a named
+   * group's `groups`, the `d` flag's `indices`. A program with either holds no `exec` ({@link holdsRegExpExec}); (#7700)
+   * one with `groups` answers no `replace`, whose `$<name>` reads them.
+   */
+  readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
+export type RegExpMatchPart = "groups" | "indices";
+
+/**
+ * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
+ * ToObject does not box): a String object only where the program may hold String objects, since holding
+ * String.prototype alone does not make one; any other wrapper where its prototype is held.
+ */
+export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
+  wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
+
+/**
+ * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
+ * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
+ */
+export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
+  objects.realmFamilies.has("regexp") && objects.regexpUnbuiltMatchParts.size === 0;
+
+/**
+ * (#7700) Whether the realm's `replace` may answer in a program with these objects: it holds RegExp and its literals
+ * name no group, whose `$<name>` the realm does not build. It includes {@link holdsRegExpExec}.
+ */
+export const holdsRegExpReplace = (
+  objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">,
+): boolean => objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("groups");
 
 /**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
@@ -225,6 +262,11 @@ export interface LegalizationProgram {
    * program" (`number-to-string-radix.ts`).
    */
   readonly numberFormatRadix?: IrFuncRef;
+  /**
+   * (#7777) A conversion site calls its OrdinaryToPrimitive variant's helper symbol, which the program lifts one
+   * function for (`src/ir/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
+   */
+  readonly sharedToPrimitive?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -235,11 +277,13 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
+  mayHoldStringObjects: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
+  regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
 /**
@@ -250,12 +294,15 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  */
 export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
+/** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */
+export const holdsRealmObject = (program: LegalizationProgram): boolean =>
+  REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));
 
 /**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
- * an error, (#7561) a wrapper, (#7352) an array or (#7574) the realm's root, which are ordinary objects, and (F1) the
- * function kind only where it creates function values or (G1) may hold a built-in one (a realm constructor, an error's
- * methods).
+ * an error, (#7561) a wrapper, (#7352) an array, (#7574) the realm's root or (#7709) a realm plain object, which are
+ * ordinary objects, and (F1) the function kind only where it creates function values or (G1) may hold a built-in one
+ * (a realm constructor, an error's methods).
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;
@@ -266,7 +313,8 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "error") ||
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
-        holdsFamily(program, "math") ||
+        holdsRealmObject(program) ||
+        holdsFamily(program, "regexp") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
       (kind !== "function" || program.objects.functions || builtins),

@@ -3,15 +3,26 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
+import { identifierValueSymbol } from "../shared/binding-writes.js";
 import {
   supportsIrBackendTargetCapability,
   type IrBackendTargetCapability,
   type IrBackendTargetProfile,
 } from "./backend/legality.js";
 import { ts } from "../ts-api.js";
+import { staticRegExpPairEngineCompiles } from "../regexp-compiler/static-pair.js";
 import type { BlockFunctionHomes } from "./annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../frontend/boolean-return-boundary.js";
-import { checkerAny, checkerScalar, type ProgramDynamicContracts } from "./source-dynamic-contracts.js";
+import {
+  checkerAny,
+  checkerScalar,
+  type ProgramDynamicContracts,
+  type RefusalOwners,
+} from "./source-dynamic-contracts.js";
+import type { IrDerivedUnitProvenance } from "./identity.js";
+import type { LiftedFunctionHost } from "./lifted-helper-function.js";
+import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
+import { liftToPrimitiveHelpers } from "./to-primitive-helpers.js";
 import type { TypeOracle } from "../checker/oracle.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapContext } from "./from-ast.js";
@@ -113,13 +124,16 @@ function lowerUnitOnce(
   const { input, identity, dynamicContracts } = lowering;
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
-    let symbol = input.checker.getSymbolAtLocation(node);
+    const shorthand =
+      ts.isExternalModule(source) && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+    let symbol = shorthand ? identifierValueSymbol(input.checker, node) : input.checker.getSymbolAtLocation(node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
     const declarations = imported ? [symbol?.valueDeclaration] : bindingDeclarationCandidates(node, input.checker);
     const global =
       lowering.blockFunctionHomes?.resolve(node, symbol) ??
+      (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
       declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean);
     if (!global) return undefined;
     if (writeValue && (imported || !global.identity.mutable))
@@ -224,11 +238,7 @@ function lowerUnitOnce(
   const functions = dynamicContracts.legalize(
     sourceRoots,
     [lowered.main, ...lowered.lifted],
-    {
-      declarationOf: (id) => identity.declarationByUnitId.get(id),
-      aborted: (fn) => abortBodies?.has(fn) === true,
-      abortSite: (fn, reason) => abortBodies?.site(fn, reason),
-    },
+    refusalOwners(lowering, abortBodies),
     (call) =>
       [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
         (plan) => plan?.(call) === true,
@@ -240,6 +250,61 @@ function lowerUnitOnce(
           resolver.unresolvedNameIsAbsent?.(call.expression) === true)),
   );
   return { lowered, functions };
+}
+
+const refusalOwners = ({ identity }: SourceUnitLowering, abortBodies: AbortBodies | undefined): RefusalOwners => ({
+  declarationOf: (id) => identity.declarationByUnitId.get(id),
+  aborted: (fn) => abortBodies?.has(fn) === true,
+  abortSite: (fn, reason) => abortBodies?.site(fn, reason),
+});
+
+/** Preserve exact original lifted provenance before admitting derived records. */
+export function appendLiftedSourceProvenance(
+  provenanceRecords: readonly IrDerivedUnitProvenance[],
+  inventory: IrUnitInventory,
+  unit: IrUnitInventory["terminalUnits"][number],
+  derivedUnits: ProgramAbiDerivedUnitRecord[],
+): void {
+  for (const provenance of provenanceRecords) {
+    if ("sourceUnit" in provenance) {
+      const sourceUnit = inventory.allUnits.find((record) => record.id === provenance.id);
+      if (
+        !sourceUnit ||
+        sourceUnit.sourceId !== unit.sourceId ||
+        sourceUnit.lexicalOwnerId !== provenance.parentId ||
+        sourceUnit.ordinal !== provenance.ordinal
+      )
+        throw new PreparedIrProgramInvariantError(
+          "invalid-prepared-data",
+          `lifted source ${provenance.id} contradicts the original inventory`,
+        );
+    } else derivedUnits.push({ ...provenance, sourceId: unit.sourceId, terminalOwnerId: unit.id });
+  }
+}
+
+/**
+ * (#7777) The lowered `functions` with their shared OrdinaryToPrimitive helpers (`to-primitive-helpers.ts`), lifted
+ * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
+ * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
+ * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
+ */
+export function liftSourceToPrimitiveHelpers(
+  lowering: SourceUnitLowering,
+  owner: IrUnitId,
+  functions: readonly IrFunction[],
+  derivedUnits: readonly ProgramAbiDerivedUnitRecord[],
+): { readonly functions: IrFunction[]; readonly provenance: readonly IrDerivedUnitProvenance[] } {
+  const ordinals = derivedUnits.filter((unit) => unit.parentId === owner).map((unit) => unit.ordinal);
+  const host: LiftedFunctionHost = {
+    ownerUnitId: owner,
+    liftedCounter: { value: Math.max(-1, ...ordinals) + 1 },
+    lifted: [],
+    liftedUnitProvenance: [],
+    allocRegistry: lowering.allocations,
+  };
+  const owners = refusalOwners(lowering, lowering.abortBodies);
+  const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
+  return { functions: liftToPrimitiveHelpers(functions, host, legalize), provenance: host.liftedUnitProvenance };
 }
 
 const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({
@@ -279,7 +344,11 @@ function prepareSourceBuiltinResolvers(
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.
           supportsBackendCapability: (capability: IrBackendTargetCapability) =>
-            PREPARED_LANE_CAPABILITIES.has(capability) && supportsIrBackendTargetCapability(PREPARED_LANE, capability),
+            (input.policy.stringConst?.storage === "native" &&
+              (capability === "native-regexp" || capability === "native-regexp-object")) ||
+            (PREPARED_LANE_CAPABILITIES.has(capability) &&
+              supportsIrBackendTargetCapability(PREPARED_LANE, capability)),
+          nativeRegExpCompiles: staticRegExpPairEngineCompiles,
           ...bigIntOperandOption(input.checker, true), // (#7525) refuse it by name
         }
       : {}),
