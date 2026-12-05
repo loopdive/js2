@@ -117,7 +117,11 @@ import {
   buildErrorToStringDefinition,
   buildHasBrandDefinition,
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
-import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
+import {
+  nativeArrayPrototypeGlobal,
+  nativeRealmOwnPropertyNamesDefinition,
+  type NativeRealmArrays,
+} from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
@@ -282,11 +286,19 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
-function arrayTailBody(mode: "read" | "pop"): Body {
-  return ({ kernel, arrays }, tx) =>
-    arrays
-      ? buildArrayTail(nativeBuiltinFunctionOperands(tx, kernel), arrays.indexKey.handle, mode)
-      : { locals: [], body: [{ op: "ref.null.extern" }] };
+function arrayTailBody(kind: "read" | "pop" | "push"): Body {
+  return ({ kernel, arrays }, tx) => {
+    const miss: SourceObjectDefinition = { locals: [], body: [{ op: "ref.null.extern" }] };
+    if (!arrays) return miss;
+    const operands = nativeBuiltinFunctionOperands(tx, kernel);
+    if (kind !== "push") return buildArrayTail(operands, arrays.indexKey.handle, { kind });
+    return buildArrayTail(operands, arrays.indexKey.handle, {
+      kind,
+      arrayPrototype: nativeArrayPrototypeGlobal(operands.objects),
+      objectPrototype: operands.objectPrototype,
+      defineData: operands.defineDataBody,
+    });
+  };
 }
 
 function asciiCursorBody(kind: "methods" | "switch" | "word"): Body {
@@ -693,6 +705,10 @@ const ROWS = {
         objectTypeIdx: layouts.object.typeIndex,
         sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
       }),
+  },
+  "js.object.try-array-push-one": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    body: arrayTailBody("push"),
   },
   "js.object.try-array-pop": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
