@@ -404,6 +404,8 @@
         "src/runtime/wasmgc/values/parse-number-bodies.ts",
         "src/runtime/wasmgc/values/string-number-bodies.ts",
         "src/runtime/wasmgc/values/string-to-bigint-body.ts",
+        "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
+        "src/runtime/wasmgc/values/bigint-to-string-bodies.ts",
         "src/runtime/wasmgc/values/string-trim-body.ts",
         "src/runtime/wasmgc/values/string-char-code-bodies.ts",
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
@@ -2464,6 +2466,16 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/bigint-wide-parse-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/bigint-to-string-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-flatten-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -4057,7 +4069,7 @@
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "nextBoundary": "The i64 radix formatter body moved to runtime/wasmgc/values/bigint-to-string-bodies.ts (#7731). What remains is context-bound function registration of bigint_toString_radix and the bigint_toString thunk; move it with an issued native string dependency."
     },
     {
       "path": "src/codegen/bigint-host-literal.ts",
@@ -16113,7 +16125,15 @@
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "nextBoundary": "The exact limb scan moved to runtime/wasmgc/values/bigint-wide-parse-body.ts (#7731). What remains is the __bigint_ctor_carrier operand dispatch over the context-bound __bigint_ctor, __str_flatten and carrier type lookups, and its function registration; move it with an issued native BigInt/string dependency."
+    },
+    {
+      "path": "src/codegen/registry/bigint-carrier-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "3518-coordinator",
+      "nextBoundary": "A context-to-handles accessor for the BigInt carrier types (#7731); it moves with the carrier type registration once that has an issued native BigInt dependency."
     },
     {
       "path": "src/codegen/bigint-wide.ts",
@@ -16121,7 +16141,7 @@
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
-      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+      "nextBoundary": "The wide radix formatter body moved to runtime/wasmgc/values/bigint-to-string-bodies.ts (#7731). What remains is AST-driven compile-time BigInt folding, the context-bound carrier helpers (__bigint_from_u64, negate, compare, equality) and their function registration; separate the folding from the backend and move the registration with an issued native BigInt dependency."
     },
     {
       "path": "src/codegen/builtin-constructor-prepared.ts",

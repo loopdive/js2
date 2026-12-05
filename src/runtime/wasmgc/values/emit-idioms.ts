@@ -15,7 +15,7 @@
 // (`scripts/prove-emit-identity.mjs`). They are per-backend by design: the
 // WasmGC and linear backends stay separate (#1527).
 
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 
 /**
  * Counted forward loop: `for (; i < bound; i += step) { body }`.
@@ -41,20 +41,25 @@ import type { Instr } from "../../../wasm/model/instructions.js";
  */
 export function counterLoopInstrs(opts: { i: number; bound: Instr[]; body: Instr[]; step?: number }): Instr[] {
   const { i, bound, body, step = 1 } = opts;
-  return [
-    blockLoop([
-      localGet(i),
-      ...bound,
-      { op: "i32.ge_s" },
-      { op: "br_if", depth: 1 },
-      ...body,
-      localGet(i),
-      i32Const(step),
-      { op: "i32.add" },
-      localSet(i),
-      { op: "br", depth: 0 },
-    ]),
-  ];
+  return whileLoopInstrs([
+    localGet(i),
+    ...bound,
+    { op: "i32.ge_s" },
+    { op: "br_if", depth: 1 },
+    ...body,
+    localGet(i),
+    i32Const(step),
+    { op: "i32.add" },
+    localSet(i),
+  ]);
+}
+
+/**
+ * `block { loop { body; br 0 } }`: inside `body`, `br_if 1` / `br 1` exit and
+ * `br 0` continues. The trailing `br 0` repeats the loop.
+ */
+export function whileLoopInstrs(body: Instr[]): Instr[] {
+  return [blockLoop([...body, { op: "br", depth: 0 }])];
 }
 
 /** (#7700) The one-instruction operands the RegExp bodies (`regexp-test-body.ts` and its tails) are written with. */
@@ -74,4 +79,21 @@ export function ifEmpty(then: Instr[], otherwise: Instr[] = []): Instr {
  */
 export function blockLoop(body: Instr[]): Instr {
   return { op: "block", blockType: { kind: "empty" }, body: [{ op: "loop", blockType: { kind: "empty" }, body }] };
+}
+
+/**
+ * The locals of one ordered table: `locals` lists the definitions in table
+ * order, and `at[key]` is each one's local index, counting from `base`. One
+ * table keeps a body's slot indices and its declared locals from drifting apart.
+ */
+export function localSlotTable<K extends string>(
+  base: number,
+  table: { readonly [P in K]: LocalDef },
+): { readonly at: Readonly<Record<K, number>>; readonly locals: LocalDef[] } {
+  const keys = Object.keys(table) as K[];
+  const at = {} as Record<K, number>;
+  keys.forEach((key, offset) => {
+    at[key] = base + offset;
+  });
+  return { at, locals: keys.map((key) => table[key]) };
 }
