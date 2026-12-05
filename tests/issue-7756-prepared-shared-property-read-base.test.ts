@@ -62,20 +62,34 @@ it("uses one cold base helper for multiple keys and preserves the receiver and p
   const helper = functionNamed("__property_read_base");
   expect(helper).toBeDefined();
   expect(functions.filter((body) => body.startsWith("$__property_read_base "))).toHaveLength(1);
-  const call = `call ${functions.indexOf(helper)}\\s*$`;
-  const coldOnly = new RegExp(
-    `\\(then\\s+local\\.get 0\\s+\\)\\s+\\(else\\s+local\\.get 0\\s+global\\.get \\d+\\s+global\\.get \\d+\\s+${call}`,
-    "m",
+  const fused = functionNamed("__get_with_property_read_base");
+  expect(fused).toBeDefined();
+  const normalize = new RegExp(`call ${functions.indexOf(helper)}\\s*$`, "m");
+  const fusedCall = new RegExp(`call ${functions.indexOf(fused)}\\s*$`, "m");
+  expect(fused).toMatch(normalize);
+  const tableRead = String.raw`global\.get (\d+)\s+local\.get 2\s+array\.get (\d+)`;
+  expect(fused).toMatch(
+    new RegExp(
+      String.raw`${tableRead}\s+global\.get \1\s+local\.get 2\s+i32\.const 1\s+i32\.add\s+array\.get \2\s+${normalize.source}`,
+      "m",
+    ),
   );
-  expect(functionNamed("readLeft")).toMatch(coldOnly);
-  expect(functionNamed("readRight")).toMatch(coldOnly);
-  expect(functionNamed("readLength")).not.toMatch(new RegExp(call, "m"));
-  expect(functionNamed("readIndex")).not.toMatch(new RegExp(call, "m"));
+  for (const name of ["readLeft", "readRight"]) {
+    const body = functionNamed(name);
+    expect(body).toMatch(fusedCall);
+    expect(body).not.toMatch(normalize);
+  }
+  for (const name of ["readLength", "readIndex"]) {
+    const body = functionNamed(name);
+    expect(body).not.toMatch(fusedCall);
+    expect(body).not.toMatch(normalize);
+  }
 });
 
 it("emits no shared helper for a proven ordinary receiver", async () => {
   const functions = await run(`Object.prototype.extra = 17; var out = String(({probe:3}).probe);`);
   expect(functions.some((body) => body.startsWith("$__property_read_base "))).toBe(false);
+  expect(functions.some((body) => body.startsWith("$__get_with_property_read_base "))).toBe(false);
 });
 
 it("retains the primitive receiver for narrow and wide BigInt prototype getters", async () => {
