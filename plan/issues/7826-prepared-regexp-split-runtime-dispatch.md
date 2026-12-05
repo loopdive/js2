@@ -18,7 +18,7 @@ related: [7684, 7700, 7699, 7739, 7849]
 
 # #7826 — String split with a RegExp: run-time dispatch instead of a whole-program proof
 
-Stacked on #7771 (#7700, branch `claude/inspiring-gates-0vbz2g-7700`), whose `execDispatch` this reuses.
+#7771 (#7700) landed on main; this builds on its `regexpReplace`.
 
 ## Problem (measured)
 
@@ -40,41 +40,41 @@ The only abort body left is `stringToBigInt` (#7772), and the self-parse never r
 
 ## Implementation Plan
 
-### Target structure
+### Target structure (as built)
 
-- **`src/ir/program/dynamic-regexp-test.ts`** (#7771's RegExp protocol module) owns the run-time protocol test:
-  - `execDispatch` (RegExpExec's choice) exists already and is reused unchanged.
-  - A new exported `ownProtocol(b, instr, regexp, unsupported, flags, then)` holds the
-    `js.object.regexp-global` shadow test. That test is `regexpReplace`'s first step today: an own property
-    besides `lastIndex` gives the named abort.
-  - `regexpReplace` is rewritten on top of it, so replace and split share one shadow test and one exec dispatch.
-  - `execDispatch` is exported.
+- **`src/ir/program/dynamic-regexp-test.ts`** (#7771's RegExp protocol module) owns the protocol test:
+  - `ownProtocol(b, regexp, unsupported, then, result)`: the `js.object.regexp-global` shadow test, moved out of
+    `regexpReplace`. A realm RegExp whose only own property is `lastIndex` uses %RegExp.prototype%'s protocol, which
+    no program can change (see "Kernel fixed mark"). `then` receives the global answer; any other own property is the
+    named abort.
+  - `methodAbort(b, instr, method)`: the one factory for a method's run-time aborts, used by replace and split.
+  - `regexpReplace` is rewritten on top of both. It no longer reads `exec`: with %RegExp.prototype% fixed and no own
+    `exec`, the read could only answer the realm's. `execDispatch` stays private to `test`, which honours an own
+    `exec`.
+  - The module's own `Arm` type is dropped for the shared one in `dynamic-value-chains.ts`.
 - **`src/ir/program/dynamic-string-split.ts`** keeps its two arms:
-  - *branded*: the shadow test, then SpeciesConstructor's `Get(rx, "constructor")` checked against %RegExp% with
-    the existing `identityTest`, then `execDispatch`, whose builtin arm is the realm's `js.object.regexp-split`.
-    Each miss is the named site abort.
-  - *unbranded*: %RegExp.prototype% itself stays as it is. A new `js.object.inherits(separator,
-    %RegExp.prototype%)` test makes an object that inherits @@split, for example `Object.create(/a/)`, the
-    named site abort, not a silently wrong string split. Other objects keep the ToString split.
+  - *branded*: `ownProtocol`, then the realm's `js.object.regexp-split`. SpeciesConstructor is %RegExp%: the
+    prototype's `constructor` is fixed, an own one is shadowed, and %RegExp% is identity-only, so its @@species is
+    the realm's.
+  - *unbranded*: %RegExp.prototype% itself splits on its empty pattern; its `exec` is fixed. A
+    `js.object.inherits(separator, %RegExp.prototype%)` test makes an object that inherits @@split, for example
+    `Object.create(/a/)`, the named site abort, not a silently wrong string split. Other objects keep the ToString
+    split.
 - **Retired:**
   - `defaultRegExpSplit` in `source-plain-objects.ts`, `source-dynamic-contracts.ts` and `dynamic-value-kinds.ts`;
-  - `pristineRegExpSplit`;
+  - `pristineRegExpSplit` and the seven imports only it used;
   - the `includeConstructor` parameter and `reflectiveWithoutConstructor` field it alone used
     (`src/shared/intrinsic-prototype-writes.ts`).
 
 ### What the run-time test relies on
 
-These are the invariants #7771's replace already uses (`plan/issues/7700-prepared-string-regexp-replace.md`, "Invariant relied on"):
-
-- The realm's %RegExp.prototype% is identity-only. A program write to a key it does not model aborts in the
-  kernel. @@split is not modelled, so it cannot change. The separate static gap for a program that names
-  `Symbol` stays as it is ("possible Symbol.split").
+- %RegExp.prototype% is fixed (#7826): a define, set or delete that would take effect on any of its keys aborts in the
+  kernel. Unmodelled keys, @@split among them, already did; the separate static gap for a program that names
+  `Symbol` stays ("possible Symbol.split"). The RegExp family's base requirements hold the accessors, so the mark is
+  set wherever the family is held.
 - %RegExp% is identity-only (`length`, `name`, `prototype`), so its @@species cannot change.
-- A realm RegExp with no own property besides `lastIndex` reads `flags` and `exec` from %RegExp.prototype%.
-- The modelled keys a program can still write are `constructor` and `exec`. Both are checked at run time.
-  Superseded: %RegExp.prototype% is now fixed, so no modelled key can change; see "Kernel fixed mark".
-- The splitter's `exec`, read in the loop, is %RegExp.prototype%.exec. `execDispatch` on `rx` reads the same
-  value.
+- A realm RegExp whose only own property is `lastIndex` reads `flags`, `exec` and `constructor` from
+  %RegExp.prototype%. A prototype swap is refused (`Object.setPrototypeOf`) or aborts (`__proto__`).
 
 ### Kernel fixed mark
 
@@ -108,28 +108,31 @@ differently from node. #7580's *fixed* mark, so far set only on callable bags, n
   because `defineData` now fires before `findOwn`. A realm with no fixed entry or object emits no check, so its
   bytes are unchanged, and gc/JS-host output does not hold the RegExp family row.
 - **Consequence for split and replace.** `RegExp.prototype.exec` and `RegExp.prototype.constructor` can no longer
-  change. The site aborts "… whose exec/constructor the program replaced" are now unreachable for a realm-held
-  %RegExp.prototype%. They are left in place, and the follow-up decision on them belongs to the lead. The rows that
-  tested them now expect the write abort: #7369's `RegExp.prototype.exec =` row, #7700's `p.exec =` row, and this
-  file's `RegExp.prototype.constructor =` row.
+  change, so split's `constructor` check and replace's and split's `exec` read were removed (see "Target structure").
+  The rows that tested them now expect the write abort: #7369's `RegExp.prototype.exec =` row, #7700's `p.exec =` row,
+  and this file's `RegExp.prototype.constructor =` row. #7739's two rows that redefined the prototype's `global`
+  getter now define it on the instance.
 
 ### Reuses / removes
 
 - **Reuses:**
-  - `execDispatch`;
   - `identityTest`;
   - `js.object.regexp-global` and its `REGEXP_GLOBAL_ANSWER.shadowed`;
   - `js.object.inherits`;
-  - the realm's `js.object.regexp-split`.
+  - `requireRegExp`, in place of #7849's separate `has-brand` test;
+  - the realm's `js.object.regexp-split`;
+  - #7580's fixed mark.
 - **Removes:**
   - the whole-program syntactic proof;
   - its two consumer fields;
   - the dead reflective-route flag;
-  - replace's private copy of the shadow test, which moves into `ownProtocol`.
+  - replace's private copy of the shadow test and its abort factory;
+  - the module-local `Arm` twin.
 
 ### Code-quality acceptance
 
-- One shadow test and one exec dispatch serve replace and split. No twin of `execDispatch`.
+- One shadow test and one abort factory serve replace and split. No twin of `execDispatch`, and no check for a case
+  the fixed mark already excludes.
 - No function over the budget, no LOC grant, and no new module.
 - No parameter that has only one value.
 
@@ -141,11 +144,11 @@ differently from node. #7580's *fixed* mark, so far set only on callable bags, n
   - acorn's `this.input.slice(0, n).split(lineBreak).length`, in a program that also spells `source`, `flags`,
     `exec` and `constructor` on its own objects and calls `Object.create`;
   - the captures, `lastIndex` and limit cases of `tests/issue-7369-prepared-string-split.test.ts`.
-- These cases are named run-time site aborts and leave no abort body:
-  - an own `flags` or `constructor` on the separator;
-  - `RegExp.prototype.exec` replaced;
-  - `RegExp.prototype.constructor` replaced;
-  - `Object.create(/a/)` as the separator.
+- These cases are run-time aborts and leave no abort body:
+  - at the split site: an own `flags` or `constructor` on the separator, and `Object.create(/a/)` as the separator;
+  - at the write (the fixed mark): `RegExp.prototype.exec` or `constructor` replaced, a `flags`, `ignoreCase` or `exec`
+    getter defined on the prototype, `split(RegExp.prototype)` after a replaced `exec`, replace after a `flags`
+    getter, and `delete RegExp.prototype.global`.
 - `tests/issue-7369-prepared-string-split.test.ts`: the three "refuses split when … observed" rows become
   run-time aborts, and the `Symbol.split` row still refuses.
 

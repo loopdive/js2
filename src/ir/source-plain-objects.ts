@@ -43,16 +43,7 @@ import {
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
-import {
-  sourceCreatePrototypes,
-  sourceLetsIntrinsicEscape,
-  sourceMayPatchPrototype,
-  sourceMayWriteUnspelledMember,
-  sourceNamesReflectiveRoute,
-  sourceRunsDynamicCode,
-  sourceSpellsName,
-  sourceWritesMemberNamed,
-} from "../shared/intrinsic-prototype-writes.js";
+import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";

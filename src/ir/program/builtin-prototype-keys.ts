@@ -173,7 +173,6 @@ export { FUNCTION_PROTOTYPE_ID, NATIVE_OBJECT_PROTOTYPE_METHODS };
 export {
   REGEXP_EXEC_ID,
   REGEXP_EXEC_METHOD,
-  REGEXP_ID,
   REGEXP_TEST_ID,
   REGEXP_TEST_METHOD,
 } from "../../runtime/contracts/native-realm-catalog.js";
