@@ -49,3 +49,11 @@ Acceptance:
 - The callable row runs and matches node for decoded false and true.
 - No test-only copy of the consumer's realm wiring.
 - The number, boolean and false rows are unchanged.
+
+## Second pinned row (2026-12-05, #7804's PR)
+
+`tests/issue-3518-native-getter-results.test.ts` "preserves the returned capturing callable through actual C2
+dispatch" now pins the same limit: it reserves the program's native string values through the resource-join path
+(red since #7382 without them), and its fill stops at `js.object.init-function`. Its dispatch proof (a fresh
+closure per evaluation, each returning 7) follows the pin in the same row and runs once the fill passes; un-pinning
+it is part of this issue.
