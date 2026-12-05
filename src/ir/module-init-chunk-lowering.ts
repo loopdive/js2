@@ -13,7 +13,9 @@
  * claimed initializer to a module global (`buildModuleBindingsMap` refuses one
  * without legacy storage), and a statement's own temporaries stay inside it.
  */
-import type { ts } from "../ts-api.js";
+import { IrInvariantError } from "./outcomes.js";
+import type { IrValueId } from "./nodes.js";
+import { ts } from "../ts-api.js";
 import type { AllocSiteRegistry } from "./alloc-registry.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
@@ -63,7 +65,24 @@ export interface ModuleInitChunkHost {
  * fit one chunk, else one derived function per planned chunk plus the dispatch
  * calls. (#7354 F1b) The function declarations read as values are made first.
  */
-export function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
+export function lowerModuleInitBody<C extends ModuleInitChunkHost>(
+  statements: readonly ts.Statement[],
+  cx: C,
+  lowerStatement: (statement: ts.Statement, cx: C) => void,
+  lowerCompletion?: (expression: ts.Expression, cx: C) => IrValueId,
+): readonly IrValueId[] {
+  if (!lowerCompletion) {
+    lowerModuleInitStatements(statements, cx, lowerStatement);
+    return [];
+  }
+  const tail = statements.at(-1);
+  if (!tail || !ts.isExpressionStatement(tail))
+    throw new IrInvariantError("selection-preparation-mismatch", "build", "eval source lost its final expression");
+  lowerModuleInitStatements(statements.slice(0, -1), cx, lowerStatement);
+  return [lowerCompletion(tail.expression, cx)];
+}
+
+function lowerModuleInitStatements<C extends ModuleInitChunkHost>(
   statements: readonly ts.Statement[],
   cx: C,
   lowerStatement: (statement: ts.Statement, cx: C) => void,
