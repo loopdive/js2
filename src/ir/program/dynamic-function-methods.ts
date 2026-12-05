@@ -27,6 +27,7 @@ import {
 } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import { argumentCount, closureCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readArrayLikeLength } from "./dynamic-array-like.js";
@@ -38,7 +39,6 @@ import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-v
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
 };
-type Arm = (result: IrValueId) => IrInstr[];
 /** The caller's call: a {@link BuiltinCall} that always has its argument vector. */
 export type CallerCall = BuiltinCall & { readonly argumentVector: IrValueId };
 /** A rung only the caller tests (`BuiltinRung`, over a {@link CallerCall}). */
