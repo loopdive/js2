@@ -911,28 +911,11 @@ describe("issued internal ordinary Get ownership", () => {
     );
     expect(observed).toBe(0);
   });
-  it.each(["descriptor", "instruction identity"] as const)(
-    "rejects stale actual %s provenance after a successful reservation and authentication",
-    (kind) => {
-      const f = fixture(mutableProgram());
-      expect(requireNativeObjectGetReservations(f.tx, f.get, f.dependencies)).toBe(f.get);
-      const demand = f.access.getters[0]!;
-      const index = kind === "descriptor" ? demand.definitionOccurrence : demand.allocationOccurrence;
-      const occurrence = f.access.demands.occurrences[index]!,
-        instruction = occurrence.instruction;
-      if (kind === "instruction identity") {
-        const buffer = f.access.demands.buffers[occurrence.bufferIndex]!;
-        (buffer.instructions as unknown[])[occurrence.instructionIndex] = structuredClone(instruction);
-      } else if (instruction.kind === "call") {
-        const args = [...instruction.args];
-        args[2] = args[1]!;
-        Object.assign(instruction, { args });
-      } else throw Error("mutation missed its positive actual source occurrence");
-      unchanged(f, () =>
-        expect(() => requireNativeObjectGetReservations(f.tx, f.get, f.dependencies)).toThrow(/stale|changed|detached/),
-      );
-    },
-  );
+  // #7704: the issued requirements are a frozen record over this program, which can still change. That breaks the
+  // producers' bottom-up freezing rule, so the self-checks refuse it at issue, before any reservation.
+  it("refuses requirements issued over a program that can still change", () => {
+    expect(() => fixture(mutableProgram())).toThrow("can still change at (root).demands.program");
+  });
   it.each(["scalar ABI", "extra declaration", "missing step"] as const)("preflights %s atomically", (kind) => {
     const f = fixture(),
       plan = structuredClone(declareNativeObjectGetResources("rejected", f.types));

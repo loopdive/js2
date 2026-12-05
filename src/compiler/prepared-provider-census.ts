@@ -347,7 +347,8 @@ function stringRoleLookup(slots: readonly NativeSlot[]): (role: readonly string[
   const byRole = new Map<string, NativeSlot[]>();
   for (const slot of slots) {
     const declaration = slot.declaration;
-    // Only the accepted plan's frozen data can be indexed across lookups.
+    // Only data frozen bottom-up by its producer can be indexed across lookups; otherwise every lookup compares all
+    // slots, which selects the same rows in the same order.
     if (!isDeeplyFrozenPreparedIrValue(declaration)) return (role) => compareRole(slots, role);
     const key = denseStringRoleKey(ownDataValue(declaration, "role"));
     if (key === undefined) return (role) => compareRole(slots, role);
