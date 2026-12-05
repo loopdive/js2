@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * (#7693) The reads of a string primitive's own properties (§10.4.3.5 StringGetOwnProperty) for the member access of
+ * `dynamic-member-access.ts`: its `length`, and at each index below it the string of the one code unit there (the
+ * substring `charAt` also answers). A key that names no own property reads on (`absent`, the member access's own read
+ * of a primitive), as the string's other keys do.
+ */
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { isArrayIndexKey } from "./builtin-prototype-keys.js";
+import type { MemberAccessBuilders } from "./dynamic-member-access.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import type { CarrierKind } from "./dynamic-value-kinds.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import { carried } from "./dynamic-value-types.js";
+import { PAST_THE_END, positions, stringLength, type Positions } from "./string-positions.js";
+
+/**
+ * Whether a receiver of `kind` may own the key `name` as a string does: its `length` or an index, which shadow
+ * String.prototype's.
+ */
+export const isStringOwnKey = (kind: CarrierKind, name: string): boolean =>
+  kind === "string" && (name === "length" || isArrayIndexKey(name));
+
+/** What an access the member access cannot answer for such a key (its delete) needs, which the realm lacks. */
+export const STRING_OWN_KEYS = "its own length and index properties";
+
+/** The read of the constant key `name` off the string `recv`; `absent` reads a key it does not own. */
+export function stringConstantRead(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  name: string,
+  absent: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  if (name === "length") {
+    const [text, length] = [b.fresh(), b.fresh()];
+    return [
+      b.intrinsic(instr, "js.value.as_string", [recv], text),
+      stringLength(text, length),
+      b.intrinsic(instr, "js.number.box", [length], result),
+    ];
+  }
+  if (!isArrayIndexKey(name)) return absent(result);
+  const index = (p: Positions, length: IrValueId) => {
+    const at = p.constant(Math.min(Number(name), PAST_THE_END));
+    return { at, isIndex: p.below(at, length) };
+  };
+  return indexRead(b, instr, recv, index, absent, result);
+}
+
+/**
+ * The read of `key`, a Number, off the string `recv`: where it is an index of it, its code unit; else its ToString, a
+ * canonical numeric key that names no built-in member, read on (`absent`).
+ */
+export function stringNumberRead(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  key: IrValueId,
+  absent: (name: IrValueId, result: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
+  const number = b.fresh();
+  const index = (p: Positions, length: IrValueId) => {
+    const at = p.integer(number);
+    return { at, isIndex: p.isIndex(number, at, length) };
+  };
+  const canonical = (r: IrValueId): IrInstr[] => {
+    const [text, name] = [b.fresh(), b.fresh()];
+    return [...b.stringOf(instr, key, text), carried(text, name), ...absent(name, r)];
+  };
+  return [b.intrinsic(instr, "js.number.unbox", [key], number), ...indexRead(b, instr, recv, index, canonical, result)];
+}
+
+/** The code unit of the string `recv` at the position `index` makes, where that is an index of it; else `absent`. */
+function indexRead(
+  b: MemberAccessBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  index: (p: Positions, length: IrValueId) => { readonly at: IrValueId; readonly isIndex: IrValueId },
+  absent: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const [text, ref] = [b.fresh(), b.fresh()];
+  const body: IrInstr[] = [b.intrinsic(instr, "js.value.as_string", [recv], text), carried(text, ref)];
+  const p = positions(b.fresh, body);
+  const length = p.length(text);
+  const { at, isIndex } = index(p, length);
+  const end = p.unitEnd(at, length);
+  const unit = (r: IrValueId) => [realmCall("js.object.string-substring", [ref, at, end], r)];
+  return [...body, b.branch(isIndex, unit, absent, result, b.carrier)];
+}

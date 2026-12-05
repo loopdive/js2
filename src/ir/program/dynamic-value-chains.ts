@@ -7,11 +7,14 @@
  */
 import type { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { irRuntimeFuncRef } from "../core/callable-bindings.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS, type IntrinsicId } from "../core/intrinsics.js";
 import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
-import { ordinaryToPrimitive, type ToPrimitiveAnswer, type ToPrimitiveHint } from "./ordinary-to-primitive.js";
+import { gap } from "./dynamic-value-gap.js";
+import { ordinaryToPrimitive } from "./ordinary-to-primitive.js";
+import { toPrimitiveHelper, toPrimitiveVariant, type ToPrimitiveVariant } from "./to-primitive-variants.js";
 import { isArrayLiteralCall, realmCall } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
@@ -26,6 +29,7 @@ import {
   TO_STRING_ARM,
   carrierKindOf,
   holdsFamily,
+  holdsRealmObject,
   type CarrierKind,
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
@@ -80,6 +84,9 @@ export function knownKinds(
 }
 export type KnownKinds = ReturnType<typeof knownKinds>;
 
+/** One arm of a chain or a branch: its instructions, answering into `result`. */
+export type Arm = (result: IrValueId) => IrInstr[];
+
 /** (#7486) The program-wide id of a run-time abort site with `reason`, where the build records its sites. */
 export type AbortSite = (reason: string) => number | undefined;
 
@@ -111,7 +118,7 @@ export function chainBuilders(
    * a fresh value when none is given (`cond`).
    */
   const disjunction = (
-    tests: readonly ((result: IrValueId) => IrInstr[])[],
+    tests: readonly Arm[],
     result?: IrValueId,
   ): { readonly instrs: IrInstr[]; readonly cond: IrValueId } => {
     if (tests.length === 1) {
@@ -186,13 +193,7 @@ export function chainBuilders(
     resultType: STRING,
     alloc: allocations.fresh("string", STRING),
   });
-  const branch = (
-    cond: IrValueId,
-    then: (r: IrValueId) => IrInstr[],
-    else_: (r: IrValueId) => IrInstr[],
-    result: IrValueId,
-    resultType: IrType = STRING,
-  ): IrInstr => {
+  const branch = (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType: IrType = STRING): IrInstr => {
     const thenValue = fresh();
     const elseValue = fresh();
     return {
@@ -305,34 +306,34 @@ export type ChainBuilders = ReturnType<typeof chainBuilders>;
 
 /** (#7486) The reasons of the conversions' run-time aborts. */
 const BUILTIN_ONLY = "ToPrimitive of an object whose method is a built-in, in a program that creates no function value";
-const sourceText = (operation: string) =>
-  `${operation} of a function: its source text, which the closure does not carry`;
+const SOURCE_TEXT = {
+  string: "ToString of a function: its source text, which the closure does not carry",
+  default: "+ of a function: its source text, which the closure does not carry",
+} as const;
 const ARRAY_TO_PRIMITIVE = "ToPrimitive of an array: Array.prototype's toString, which the realm lacks";
 const ROOTLESS_CHAIN =
   "ToPrimitive of an object without a toString, in a program whose Object.create may leave a chain without the root";
-
-/** Which of OrdinaryToPrimitive's two receivers a `to-primitive` kind is. */
-const receiverKind = (kind: CarrierKind): "object" | "function" => (kind === "function" ? "function" : "object");
 
 /**
  * (#7354 Str2, O2b, F2) The conversions of the dynamic value: ToString (`stringOf`, one arm per kind the value may
  * hold, `TO_STRING_ARM`), ToNumber (`TO_NUMBER_ARM`) and `+`'s ToPrimitive (`primitiveOf`). The arm of an object and
  * of a function value is its OrdinaryToPrimitive (`ordinary-to-primitive.ts`), whose primitive each conversion
- * finishes in its own way (`ToPrimitiveAnswer`).
+ * finishes in its own way. (#7777) A site calls the variant's helper symbol where the program shares the algorithm
+ * (`LegalizationProgram.sharedToPrimitive`), whose function's body is `toPrimitiveBody`; else it writes that in place.
  */
 export function conversionBuilders(builders: ChainBuilders, program: LegalizationProgram) {
-  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain, abortText } = builders;
+  const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain } = builders;
+  const boxedNaN = (instr: IrInstr, result: IrValueId): IrInstr[] => {
+    const nan = fresh();
+    return [numberConst(NaN, nan), intrinsic(instr, "js.number.box", [nan], result)];
+  };
   /** The kinds a conversion method's result answers with (§7.1.1.1 step 2.b.ii): every admitted one but objects. */
   const primitives = admitted.filter((kind) => !IS_OBJECT[kind]);
-  const toPrimitive = (
-    instr: IrInstr,
-    value: IrValueId,
-    hint: ToPrimitiveHint,
-    result: IrValueId,
-    kind: CarrierKind,
-    answer: ToPrimitiveAnswer,
-  ): IrInstr[] => {
-    const converting = receiverKind(kind);
+  /** The kinds an OrdinaryToPrimitive answers: without a callable kind no method runs, so only a built-in's text. */
+  const answers: readonly CarrierKind[] = admitted.includes("function") ? primitives : ["string"];
+  /** OrdinaryToPrimitive of `value` under `variant`, written out: the primitive, a carrier, into `result`. */
+  const toPrimitiveBody = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+    const { hint } = variant;
     const b = {
       carrier: CARRIER,
       fresh,
@@ -342,12 +343,16 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         ? (method: IrValueId, r: IrValueId) => intrinsic(instr, "js.value.is_function", [method], r)
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
+      // ToNumber reads any source text as NaN; ToString and `+` need the text itself.
+      sourceText: (r: IrValueId) =>
+        hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
+      unsupported: (r: IrValueId) => builders.abort(instr, ARRAY_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
         conversionMethodTests({ ...builders, stringOf }, program, name, {
           instr,
           method,
           receiver: object,
-          converting,
+          converting: variant.receiver,
         }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
@@ -357,7 +362,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
-          : program.objects.deletes
+          : program.objects.deletes || holdsRealmObject(program)
             ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
@@ -380,7 +385,18 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : {}),
     };
-    return ordinaryToPrimitive(b, program, value, hint, result, converting, answer);
+    return ordinaryToPrimitive(b, value, variant, result);
+  };
+  /**
+   * The primitive of `value` under `variant`, a carrier into `result`: the shared helper's call, or its body. Either
+   * way `@@toPrimitive` goes unread, so a program that names `Symbol` refuses here, in the converting function.
+   */
+  const toPrimitive = (instr: IrInstr, value: IrValueId, variant: ToPrimitiveVariant, result: IrValueId) => {
+    if (program.objects.namesSymbol) gap("ToPrimitive of an object in a program that names 'Symbol'");
+    if (!program.sharedToPrimitive) return toPrimitiveBody(instr, value, variant, result);
+    const target = irRuntimeFuncRef(toPrimitiveHelper(variant));
+    const site = instr.site === undefined ? {} : { site: instr.site };
+    return [{ kind: "call" as const, target, args: [value], result, resultType: CARRIER, ...site }];
   };
   const toStringArm = (instr: IrInstr, kind: CarrierKind, value: IrValueId, result: IrValueId): IrInstr[] => {
     switch (TO_STRING_ARM[kind]) {
@@ -408,14 +424,11 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       }
       case "name":
         return [text(kind, result)];
-      // (F1b) A function's absent `toString` is the source text, which the closure does not carry: the run-time abort.
-      case "to-primitive":
-        return toPrimitive(instr, value, "string", result, kind, {
-          type: STRING,
-          text: (source, r) => (source === undefined ? abortText(instr, sourceText("ToString"), r) : [text(source, r)]),
-          unsupported: (r) => abortText(instr, ARRAY_TO_PRIMITIVE, r),
-          primitive: (primitive, r) => stringOf(instr, primitive, r, primitives),
-        });
+      case "to-primitive": {
+        const primitive = fresh();
+        const variant = toPrimitiveVariant(kind, "string");
+        return [...toPrimitive(instr, value, variant, primitive), ...stringOf(instr, primitive, result, answers)];
+      }
     }
   };
   // ToString of the once-evaluated `value`: only the arms of the kinds it may hold (`held`).
@@ -425,57 +438,41 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     result: IrValueId,
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => kindChain(instr, value, result, (kind, r) => toStringArm(instr, kind, value, r), held);
-  // ToNumber of the once-evaluated `value`: the primitive unboxer, or an object's or a function's ToPrimitive (any text
-  // a built-in method answers is read as a number).
+  // ToNumber of the once-evaluated `value`: the primitive unboxer, of the value or of an object's or a function's
+  // ToPrimitive.
   const toNumber = (instr: IrInstr, value: IrValueId, result: IrValueId): IrInstr[] => {
     const held = kinds.kindsOf(value);
     const unbox = (v: IrValueId, r: IrValueId): IrInstr[] => [intrinsic(instr, "js.number.unbox", [v], r)];
     const converted = held.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
     if (converted.length === 0) return unbox(value, result);
-    const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-      toPrimitive(instr, value, "number", r, kind, {
-        type: F64,
-        text: (_, s) => [numberConst(NaN, s)],
-        unsupported: (s) => {
-          const carrier = fresh();
-          return [...builders.abort(instr, ARRAY_TO_PRIMITIVE, carrier), ...unbox(carrier, s)];
-        },
-        primitive: unbox,
-      });
+    const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
+      const primitive = fresh();
+      return [...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive), ...unbox(primitive, r)];
+    };
     const convert = (r: IrValueId) => kindChain(instr, value, r, arm, converted, F64);
     if (converted.length === held.length) return convert(result);
     const cond = fresh();
     return [...anyKind(instr, converted, value, cond), branch(cond, convert, (r) => unbox(value, r), result, F64)];
   };
   /**
-   * (#7354 F2) `+`'s ToPrimitive (hint default, read as number) of the once-evaluated `value`: a carrier of a primitive
+   * (#7354 F2) `+`'s ToPrimitive (hint default) of the once-evaluated `value`: a carrier of a primitive
    * kind, which `learn` records for the addition's roles. A value that may hold no object is its own primitive.
    */
   const primitiveOf = (instr: IrInstr, value: IrValueId): { readonly instrs: IrInstr[]; readonly value: IrValueId } => {
     const held = kinds.kindsOf(value);
     if (!held.some((kind) => ADD_ROLE[kind] === "to-primitive")) return { instrs: [], value };
     const result = fresh();
-    const answer: ToPrimitiveAnswer = {
-      type: CARRIER,
-      text: (source, r) => {
-        if (source === undefined) return builders.abort(instr, sourceText("+"), r);
-        const string = fresh();
-        return [text(source, string), carried(string, r)];
-      },
-      unsupported: (r) => builders.abort(instr, ARRAY_TO_PRIMITIVE, r),
-      primitive: (primitive, r) => [carried(primitive, r)],
-    };
     const instrs = kindChain(
       instr,
       value,
       result,
       (kind, r) =>
-        ADD_ROLE[kind] === "to-primitive" ? toPrimitive(instr, value, "number", r, kind, answer) : [carried(value, r)],
+        ADD_ROLE[kind] === "to-primitive"
+          ? toPrimitive(instr, value, toPrimitiveVariant(kind, "default"), r)
+          : [carried(value, r)],
       held,
       CARRIER,
     );
-    // Without a callable kind no conversion method runs, so an object's primitive is a built-in method's text.
-    const answers: readonly CarrierKind[] = admitted.includes("function") ? primitives : ["string"];
     kinds.learn(
       result,
       admitted.filter((kind) => answers.includes(kind) || (held.includes(kind) && ADD_ROLE[kind] !== "to-primitive")),
@@ -493,7 +490,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
       values: converted.map((operand) => operand.value),
     };
   };
-  return { stringOf, toNumber, primitivesOf };
+  return { stringOf, toNumber, primitivesOf, toPrimitiveBody };
 }
 
 /**

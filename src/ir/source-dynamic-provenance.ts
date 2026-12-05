@@ -64,6 +64,7 @@ export function sourceDynamicProvenance(
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  entrySource: ts.SourceFile | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
@@ -110,6 +111,7 @@ export function sourceDynamicProvenance(
     startupSources,
     resolvedDependencies,
     dynamicCarrier ? storesCarry : undefined,
+    entrySource,
   );
   const scriptVarHome = (declaration: IrModuleBindingDeclaration) =>
     once(homes, declaration, "dynamic", () => classify(declaration));

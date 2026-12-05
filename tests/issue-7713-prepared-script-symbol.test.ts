@@ -3,7 +3,9 @@
 // (#7713) The global `Symbol` in Script goal: a Script program uses #7773's native `Symbol` and `Symbol.iterator`
 // key when no source can replace the global binding, its own `this` (the global object) included.
 import { runInNewContext } from "node:vm";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bodyReferencesOwnThis, ownThisEscapes } from "../src/shared/body-references-own-this.js";
+import { ts } from "../src/ts-api.js";
 import { abortsAtRunTime, agreesWithNode, refusal, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -24,20 +26,9 @@ const ACORN_SHAPE = `var out = "";
   var p = new P();
   out += typeof Symbol + typeof pp[Symbol.iterator] + (p[Symbol.iterator] === pp[Symbol.iterator]);`;
 
-// The Script's `this` escapes, but no write in the program may store the key "Symbol".
-const ESCAPING_THIS = `var out = "";
-  var g = this;
-  if (false) { g.y = 1; }
-  if (typeof Symbol !== "undefined") { out += "has "; }
-  out += typeof Symbol;`;
-
-it.each([ACORN_SHAPE, ESCAPING_THIS])(
-  "uses the global Symbol in a Script that cannot replace it: %#",
-  async (body) => {
-    await agreesWithNode(body, true, runnerOptions());
-  },
-  240_000,
-);
+it("uses the global Symbol in a Script that cannot replace it", async () => {
+  await agreesWithNode(ACORN_SHAPE, true, runnerOptions());
+}, 240_000);
 
 const GUARDED_WRITE = `var o = {}; if (typeof Symbol !== "undefined") { o[Symbol.iterator] = 1; }`;
 const NOT_IN_SCOPE = 'identifier "Symbol" is not in scope';
@@ -52,9 +43,53 @@ it.each([
   ['var k = "x"; if (false) this[k] = 1;', NOT_IN_SCOPE],
   ['var g = this; if (false) g["Sym" + "bol"] = 1;', NOT_IN_SCOPE],
   ["var g = this; if (false) g.Symbol = 1;", NOT_IN_SCOPE],
+  ["var g = this; if (false) g.y = 1;", NOT_IN_SCOPE],
   ['if (false) eval("1");', NOT_IN_SCOPE],
 ])("keeps the refusal where the Script can replace the global Symbol: %s", async (hazard, message) => {
   expect(await refusal(`${hazard} ${GUARDED_WRITE}`, runnerOptions())).toContain(message);
+});
+
+// The Script's `this` in code a nested function or class leaves to its enclosing code. Each program refuses today for
+// an unrelated reason (a computed key or a class definition no Prepared body lowers); the census below is what keeps
+// them out of the Symbol proof.
+const THIS_IN_ENCLOSING_PARTS = [
+  "var g; var lit = { [(g = this, 'm')]() { return 1; } };",
+  "var g; var lit = { get [(g = this, 'm')]() { return 1; } };",
+  "var g; var C = class extends (g = this, Object) {};",
+  "var g; class C { static [(g = this, 'm')] = 1; }",
+  "var g; class C { [(g = this, 'm')]() {} }",
+];
+
+it.each(THIS_IN_ENCLOSING_PARTS)(
+  "keeps the refusal where the Script's this escapes from a nested name: %s",
+  async (body) => {
+    expect(
+      await refusal(`${body} var k = "Sym" + "bol"; if (false) g[k] = 1; ${GUARDED_WRITE}`, runnerOptions()),
+    ).toBeDefined();
+  },
+);
+
+describe("the own-this census sees the parts a nested function or class leaves to its enclosing code", () => {
+  const sourceOf = (text: string) =>
+    ts.createSourceFile("test.js", text, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+  const aliases = new Set(["globalThis"]);
+
+  it.each(THIS_IN_ENCLOSING_PARTS)("the Script's this escapes: %s", (text) => {
+    expect(ownThisEscapes(sourceOf(text), aliases)).toBe(true);
+  });
+
+  it.each([
+    "var lit = { m() { var g = this; } };",
+    "class C extends Object { m() { var g = this; } static x = this; }",
+    "var lit = { [this.k]() {} };",
+  ])("a this a nested function or class binds, or a static member read, stays: %s", (text) => {
+    expect(ownThisEscapes(sourceOf(text), aliases)).toBe(false);
+  });
+
+  it("a function body reads its own this in a nested method's computed name", () => {
+    const fn = sourceOf("function f() { return { [this.k]() {} }; }").statements[0] as ts.FunctionDeclaration;
+    expect(bodyReferencesOwnThis(fn.body!)).toBe(true);
+  });
 });
 
 it("aborts where a sloppy function's plain call would write the global object", async () => {
@@ -62,6 +97,19 @@ it("aborts where a sloppy function's plain call would write the global object", 
     `var f = function (k) { this[k] = 1; }; f("Symbol"); ${GUARDED_WRITE}`,
     runnerOptions(),
     "a sloppy-mode this that is not an object: needs the global object or a wrapper",
+    (source) => runInNewContext(source, {}),
+  );
+}, 240_000);
+
+// A static `this.x` hands the global object to an accessor it inherits. A member access on the Script global object
+// aborts on this path (`builtins:findOwn`), so the accessor never runs with it as receiver.
+it("aborts where an inherited accessor would receive the Script's this", async () => {
+  await abortsAtRunTime(
+    `var k = "Sym" + "bol";
+    Object.defineProperty(Object.prototype, "x", { get: function () { this[k] = 1; return 0; }, configurable: true });
+    this.x; ${GUARDED_WRITE}`,
+    runnerOptions(),
+    undefined,
     (source) => runInNewContext(source, {}),
   );
 }, 240_000);

@@ -44,13 +44,13 @@ import {
 import { legalizeDynamicAllocations } from "./program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
+import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
   absentProgramGlobal,
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
-  programMayWriteMemberKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
@@ -87,10 +87,9 @@ import {
   ownThisEscapes,
   readsAmbientThisGlobal,
 } from "../shared/body-references-own-this.js";
-import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { sourceRunsDynamicCode } from "../shared/intrinsic-prototype-writes.js";
 import { makeIrAmbientBindingPredicate } from "./module-bindings.js";
-import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
+import { planSourceGoal, planTopLevelThis, type SourceGoalPlan, type TopLevelThisPlan } from "./this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
@@ -359,7 +358,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
     readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
-    readonly holdsMathObject?: () => boolean;
+    readonly heldRealmObject?: (name: string) => string | undefined;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -413,6 +412,11 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     owners: RefusalOwners,
     converts: (call: ts.CallExpression) => boolean,
   ) => readonly IrFunction[];
+  /**
+   * (#7777) {@link legalize} for a derived function a pass made after lowering: it is lowered from no source, so
+   * only its own operations are legalized.
+   */
+  readonly legalizeDerived: (fn: IrFunction, owners: RefusalOwners) => IrFunction;
 }
 
 /** (#7354 U) What the legalization needs to give its refusals an owner (`abort-bodies.ts`). */
@@ -447,6 +451,8 @@ export interface DynamicSourceInput {
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
+ * (#7777) `toPrimitiveOwner`: the unit that holds the program's shared OrdinaryToPrimitive, the entry's initializer; a
+ * program whose entry has none converts in place.
  */
 export function programDynamicContracts(
   input: DynamicSourceInput,
@@ -456,10 +462,12 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
+    toPrimitiveOwner,
     identity,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
+    readonly toPrimitiveOwner?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
   },
 ): ProgramDynamicContracts {
@@ -486,13 +494,14 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   let isolated: boolean | undefined;
   const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
     functionObjects &&
     node.text === "Symbol" &&
     globals.isPristineGlobal(node) &&
-    (isolated ??= programIsolatesSymbol(input, sourceFiles));
-  const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
+    (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
+  const topLevelThis = planTopLevelThis(sourceGoal);
   const source = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 ||
@@ -524,9 +533,20 @@ export function programDynamicContracts(
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
+    input.entrySource,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
+  let program: LegalizationProgram | undefined;
+  const legalizationProgram = (): LegalizationProgram =>
+    (program ??= {
+      objects,
+      catches: sourceFiles.some(readsCatchPayload),
+      sharedBuiltinCaller: builtinCaller,
+      sharedToPrimitive: toPrimitiveOwner !== undefined,
+      // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
+      numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
+    });
   return {
     ...provenance,
     functionDeclarationValues,
@@ -549,7 +569,10 @@ export function programDynamicContracts(
           createsFunctionObjects: () => functionObjects,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
           isolatedSymbolBinding,
-          holdsMathObject: () => objects.realmFamilies.has("math"),
+          heldRealmObject: (name) => {
+            const object = realmObjectOf(name);
+            return object && objects.realmFamilies.has(object.family) ? object.id : undefined;
+          },
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,
@@ -583,43 +606,47 @@ export function programDynamicContracts(
         sourceFiles,
         globals,
         allocations,
-        {
-          objects,
-          catches: sourceFiles.some(readsCatchPayload),
-          sharedBuiltinCaller: builtinCaller,
-          // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
-          numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
-        },
+        legalizationProgram(),
         owners,
         converts,
       ),
+    legalizeDerived: (fn, owners) => {
+      const retargeted = retargetNumberToString(fn);
+      const legalized = legalizeOwnDynamicValues(retargeted, allocations, legalizationProgram(), owners);
+      legalizeDynamicAllocations([legalized], allocations);
+      return legalized;
+    },
   };
 }
 
 /**
  * (#7773) No source can replace the global `Symbol` binding by a route the pristine-name proof does not see: none runs
- * dynamic code or spells a global-object alias. (#7713) A Script's own `this` is the global object too: either it
- * stays the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
- * pristine proof already counts, or no write in the program may store or define the key `Symbol` on an object that is
- * no fresh value (`programMayWriteMemberKey`). A sloppy function's `this` is never the global object on this path, as
- * a plain call aborts (C2-D3, `dynamicCurrentThis`); binding the global object there (#7503) must extend this proof.
+ * dynamic code or spells a global-object alias. (#7713) A Script's own `this` is the global object too, so it may only
+ * be the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
+ * pristine proof counts. The file-wide census (`sourceMayWriteGlobalObject`) cannot answer this: it counts every
+ * function's `this` as the global object, which a sloppy plain call makes it elsewhere, and so refuses acorn.
+ * Two run-time conditions keep the global object from reaching code as `this` on this path; each must extend this
+ * proof when it lifts. A sloppy function's plain call aborts instead of binding it (C2-D3, `dynamicCurrentThis`;
+ * #7503). A member access on the Script global object aborts instead of looking the key up (`builtins:findOwn`), so
+ * an accessor it inherits (`Object.defineProperty(Object.prototype, "x", { get })`, then `this.x`) never runs with
+ * it as receiver.
  */
-function programIsolatesSymbol(input: DynamicSourceInput, sourceFiles: readonly ts.SourceFile[]): boolean {
-  const { checker, entrySource, entrySourceGoal } = input;
+function programIsolatesSymbol(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  sourceGoal: SourceGoalPlan,
+): boolean {
   const ambient = makeIrAmbientBindingPredicate(checker, "no-user");
   const usesGlobalAlias = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) &&
       GLOBAL_ALIASES.has(node.text) &&
       (checker.getSymbolAtLocation(node) === undefined || ambient(node))) ||
     ts.forEachChild(node, usesGlobalAlias) === true;
-  const isModule = (file: ts.SourceFile): boolean =>
-    file === entrySource && entrySourceGoal !== undefined ? entrySourceGoal === "module" : isModuleSourceFile(file);
-  const mayWriteKey = programMayWriteMemberKey(checker, sourceFiles);
   return sourceFiles.every(
     (file) =>
       !sourceRunsDynamicCode(file) &&
       !usesGlobalAlias(file) &&
-      (isModule(file) || !ownThisEscapes(file, GLOBAL_ALIASES) || !mayWriteKey("Symbol")),
+      (sourceGoal(file) === "module" || !ownThisEscapes(file, GLOBAL_ALIASES)),
   );
 }
 
@@ -835,22 +862,8 @@ function legalizeSourceDynamicValues(
     );
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
-  // A gap is the refusal of the function it was met in.
-  const owned = <T>(fn: IrFunction, step: () => T): T => {
-    try {
-      return step();
-    } catch (error) {
-      if (!(error instanceof DynamicValueGap)) throw error;
-      throw ownRefusal(
-        new IrUnsupportedError("type-resolution-unsupported", "build", error.message),
-        owners.declarationOf(fn.unitId),
-      );
-    }
-  };
-  const legalized = retargeted.map((fn) =>
-    owned(fn, () => legalizeDynamicValues(fn, allocations, program, (reason) => owners.abortSite(fn, reason))),
-  );
-  if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
+  const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));
+  if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
     // The logical result still names the carrier before legalization lowers it to its physical representation.
     const carrierReturns = new Set<ts.SignatureDeclaration>();
@@ -865,6 +878,31 @@ function legalizeSourceDynamicValues(
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
+}
+
+/** A gap is the refusal of the function it was met in. */
+function ownedGap<T>(fn: IrFunction, owners: RefusalOwners, step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    if (!(error instanceof DynamicValueGap)) throw error;
+    throw ownRefusal(
+      new IrUnsupportedError("type-resolution-unsupported", "build", error.message),
+      owners.declarationOf(fn.unitId),
+    );
+  }
+}
+
+/** `fn`'s own operations on the dynamic value, legalized: a gap is its refusal, a run-time abort its site. */
+function legalizeOwnDynamicValues(
+  fn: IrFunction,
+  allocations: AllocSiteRegistry,
+  program: LegalizationProgram,
+  owners: RefusalOwners,
+): IrFunction {
+  return ownedGap(fn, owners, () =>
+    legalizeDynamicValues(fn, allocations, program, (reason) => owners.abortSite(fn, reason)),
+  );
 }
 
 /**
