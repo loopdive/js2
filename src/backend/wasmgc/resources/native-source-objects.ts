@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -63,6 +64,8 @@ import {
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
+import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
+import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
 import { buildStringTrimDefinition } from "../../../runtime/wasmgc/values/string-trim-body.js";
 import { flattenStringParam } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import {
@@ -99,7 +102,10 @@ import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from ".
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
-import type { NativeObjectDescriptorReservations } from "./native-object-descriptors.js";
+import {
+  nativeDescriptorStringWrapperType,
+  type NativeObjectDescriptorReservations,
+} from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -329,6 +335,20 @@ const ROWS = {
       return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
     },
   },
+  "js.object.string-last-index-of": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+    body: ({ kernel, flatten }, tx) => {
+      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+      return buildStringLastIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+    },
+  },
+  "js.object.string-substring": {
+    signature: { params: [EXTERNREF, I32, I32], results: [EXTERNREF] },
+    body: ({ kernel, flatten }, tx) => {
+      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+      return buildStringSubstringDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+    },
+  },
   "js.object.string-trim": {
     signature: { params: [EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel, flatten }, tx) =>
@@ -371,8 +391,12 @@ const ROWS = {
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel, arrays }, tx) =>
-      buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel), arrays?.define.handle),
+    body: ({ kernel, arrays, descriptors }, tx) =>
+      buildSourceObjectSetDefinition(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        arrays?.define.handle,
+        nativeDescriptorStringWrapperType(tx, descriptors),
+      ),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
@@ -424,6 +448,13 @@ const ROWS = {
         callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
       });
     },
+  },
+  "js.object.has-source-closure-layout": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
+    }),
   },
   "js.object.is-constructor": {
     signature: { params: [EXTERNREF], results: [I32] },

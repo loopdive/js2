@@ -5,11 +5,14 @@ import {
   type BuiltinCallArguments,
   builtinFailure,
   builtinUndefined,
-  sourceClosureOrdinal,
+  hasSourceClosureLayout,
   type BuiltinFunctionBodyOperands,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  storeOwnDataValue,
+} from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 
@@ -36,11 +39,11 @@ const nonnull = (index: number): Instr[] => [get(index), { op: "ref.as_non_null"
 function bag(d: BuiltinFunctionPropertyOperands): Instr[] {
   return [get(0), call(d.bag), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
 }
-function entryField(d: BuiltinFunctionPropertyOperands, local: number, fieldIdx: number): Instr[] {
+export function entryField(d: BuiltinFunctionPropertyOperands, local: number, fieldIdx: number): Instr[] {
   return [...nonnull(local), { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx }];
 }
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
-const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
+export const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
   d.objects.some((object) => object.identityOnly);
 /** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
 const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
@@ -263,9 +266,7 @@ export function buildAccessorCall(
   const source = d.accessorCalls?.[values.length];
   return [
     get(callee),
-    call(d.match),
-    n(sourceClosureOrdinal(d)),
-    { op: "i32.eq" },
+    ...hasSourceClosureLayout(d),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
@@ -438,11 +439,7 @@ export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands)
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
       ...abortWhereFixed(d, bag(d)),
-      ...nonnull(3),
-      get(2),
-      { op: "any.convert_extern" },
-      { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: 1 },
-      n(1),
+      ...storeOwnDataValue(d.entryTypeIdx, 3, 2),
     ],
   };
 }

@@ -16,12 +16,10 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { constantOperandOf } from "./dynamic-member-access.js";
 import { realmErrorThen } from "./dynamic-realm-calls.js";
-import type { ChainBuilders } from "./dynamic-value-chains.js";
+import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** A call's radix argument: the ToNumber of a constant (`undefined` read as 10), or a value known only at run time. */
 export type RadixArgument = number | { readonly value: IrValueId };
