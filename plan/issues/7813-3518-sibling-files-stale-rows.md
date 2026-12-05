@@ -37,3 +37,7 @@ Not here: native-getter-invocation's six "rejects … instead of granting a gett
 bug, and its "reports unsupported getter result conversion" row is pinned until #7804; both are in #7814 (this
 branch is based on it); builtin-request-literal-authentication awaits a decision (its
 public declaration's literal set lacks the held-member filter).
+
+#7815 was reserved for an early re-check of post-completion substrate mutations (R2) and is left unused: the
+seal-time layout audit already rejects every such mutation, so R2 is not a regression and its fix is the test-only
+substrate change above (lead decision, 2026-12-05).
