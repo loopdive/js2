@@ -67,7 +67,7 @@ import {
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildOrdinaryDataGroup } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
-import { buildArrayTailRead } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
+import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import {
@@ -282,6 +282,13 @@ function sourceFunctionInit(
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
 } as const;
+function arrayTailBody(mode: "read" | "pop"): Body {
+  return ({ kernel, arrays }, tx) =>
+    arrays
+      ? buildArrayTail(nativeBuiltinFunctionOperands(tx, kernel), arrays.indexKey.handle, mode)
+      : { locals: [], body: [{ op: "ref.null.extern" }] };
+}
+
 function asciiCursorBody(kind: "methods" | "switch" | "word"): Body {
   return (dependencies, tx) => {
     const { kernel, flatten, asciiMethodBag } = dependencies;
@@ -687,12 +694,13 @@ const ROWS = {
         sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
       }),
   },
+  "js.object.try-array-pop": {
+    signature: { params: [EXTERNREF], results: [EXTERNREF] },
+    body: arrayTailBody("pop"),
+  },
   "js.object.try-array-tail-read": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    body: ({ kernel, arrays }, tx) =>
-      arrays
-        ? buildArrayTailRead(nativeBuiltinFunctionOperands(tx, kernel), arrays.indexKey.handle)
-        : { locals: [], body: [{ op: "ref.null.extern" }] },
+    body: arrayTailBody("read"),
   },
   "js.object.try-copy-own-data": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
