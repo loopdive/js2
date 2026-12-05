@@ -188,6 +188,15 @@ The initial review fixes are in commit `d7151554`. Integration testing closed th
   Enumerable keys and ordinary objects keep their own-key behavior.
 - The compile-time flag parser reads `RE_FLAGS` alongside the runtime pattern compiler.
 
+Release review of `59fe65fb` (fresh context, 2026-12-05), verdict **REQUEST_CHANGES**:
+
+| # | Finding | Outcome |
+| --- | --- | --- |
+| 1 | The "realm needs ToBoolean" demand is stated twice (the planner in `native-string-values.ts`, the held-getter filter in `native-realm.ts`), and its two consumers treat a missing ToBoolean differently | Fixed: `heldRegExpAccessors(intrinsics)` (`native-realm-regexp-accessors.ts`) is the one held-getter query, and `nativeRealmNeedsToBoolean(intrinsics, features)` (`native-source-objects.ts`) the one demand predicate the planner asks; both consumers fail with a message (`missingToBoolean`, and the source objects' existing guard). `check:prepared-bytes` is identical to `59fe65fb`. |
+| 2 | The throw in `native-realm-arrays.ts` for a partial own-names row without its abort cannot fire | Rebutted: it states a cross-module invariant (every `partialOwnNames` id is in `unmodelledIds`) where the kernel row's `unmodelledAbort` is optional for every other row. Removing it needs a non-null assertion, which RV-PR7773 rejected, or a kernel-wide retyping of `unmodelledAbort`; without either, a violation would silently drop the refusal. |
+| 3 | The `realmNeedsToBoolean = false` default has one caller; two imports out of order | Fixed: the parameter is required; the planner's import sits in the file's block. |
+| 4 | The PR body lists 3 of the 6 changed `check:prepared-bytes` rows | Fixed in the PR body: rows 47, 73, 214, 530, 582, 804. |
+
 ## Result
 
 Commits on `claude/inspiring-gates-0vbz2g-7739-impl`:

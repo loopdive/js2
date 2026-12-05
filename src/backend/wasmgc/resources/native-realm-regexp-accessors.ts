@@ -6,6 +6,7 @@
  * flags. `flags` reads the flag getters through the kernel's [[Get]], with the realm's ToBoolean.
  */
 import {
+  REGEXP_ACCESSORS,
   REGEXP_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_SOURCE,
   regexpGetterId,
@@ -25,6 +26,13 @@ import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/
 import { REALM_REGEXP_MATCHER_FIELD, type reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 
 const EXT = { kind: "externref" } as const;
+const missingToBoolean = (): never => {
+  throw new Error("native RegExp flags requires the planned ToBoolean");
+};
+
+/** The getters of %RegExp.prototype% a realm whose intrinsics are `intrinsics` holds. */
+export const heldRegExpAccessors = (intrinsics: readonly string[]): RegExpAccessor[] =>
+  REGEXP_ACCESSORS.filter((name) => intrinsics.includes(regexpGetterId(name)));
 
 /** The getters `held` of %RegExp.prototype%, each reserved. */
 export function reserveNativeRealmRegExpAccessors(
@@ -42,7 +50,7 @@ export function reserveNativeRealmRegExpAccessors(
     d: {
       /** The kernel's [[Get]]. */
       readonly get: FuncHandle;
-      /** The dynamic value owner's ToBoolean, where it holds `flags`. */
+      /** The dynamic value owner's ToBoolean, planned where the realm holds `flags` (`nativeRealmNeedsToBoolean`). */
       readonly toBoolean?: FuncHandle;
       readonly boxedBoolean: TypeReservation;
       readonly layout: NativeStringLayout;
@@ -89,7 +97,7 @@ export function reserveNativeRealmRegExpAccessors(
           objectTypeIdx: kernel.objectTypeIdx,
           match: kernel.match,
           get: d.get,
-          toBoolean: d.toBoolean!,
+          toBoolean: d.toBoolean ?? missingToBoolean(),
           text: kernel.text,
           flags: RE_FLAGS.map(([getter, flag]) => [getter, flag.charCodeAt(0)] as const),
           flatStringTypeIdx: d.layout.nativeStrTypeIdx,

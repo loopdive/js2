@@ -111,6 +111,7 @@ import type { NativeObjectStorageReservations } from "./native-object-storage.js
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
+import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
@@ -653,6 +654,14 @@ export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryOb
 /** Whether the adapter converts descriptor attributes with ToBoolean. */
 export const nativeSourceObjectReadsDescriptor = (feature: OrdinaryObjectRuntimeFeature): boolean =>
   isServed(feature) && adapterOf(feature)?.readsDescriptors === true;
+/**
+ * (#7739) Whether a realm needs the dynamic value owner's ToBoolean: a served contract that reads a descriptor
+ * (ToPropertyDescriptor) or a held `flags` getter (§22.2.6.4). The planner reserves ToBoolean from this answer.
+ */
+export const nativeRealmNeedsToBoolean = (
+  intrinsics: readonly string[],
+  features: readonly OrdinaryObjectRuntimeFeature[],
+): boolean => heldRegExpAccessors(intrinsics).includes("flags") || features.some(nativeSourceObjectReadsDescriptor);
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [

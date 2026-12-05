@@ -78,7 +78,7 @@ export interface NativeDynamicValueSelection {
 export function selectNativeDynamicValues(
   intrinsics: readonly IrInstrIntrinsic[],
   stringsCarried: boolean,
-  realmNeedsToBoolean = false,
+  realmNeedsToBoolean: boolean,
 ): NativeDynamicValueSelection | undefined {
   const has = (id: string) => intrinsics.some((instruction) => instruction.id === id);
   const toBoolean = realmNeedsToBoolean || has("js.value.to_boolean");

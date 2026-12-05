@@ -1,6 +1,4 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { regexpGetterId } from "../../../runtime/contracts/native-realm-catalog.js";
-import { nativeSourceObjectReadsDescriptor } from "../resources/native-source-objects.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
@@ -20,6 +18,7 @@ import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
 import { REGEXP_MATCH_CONTRACTS } from "../../../runtime/contracts/native-realm-catalog.js";
+import { nativeRealmNeedsToBoolean } from "../resources/native-source-objects.js";
 import {
   collectNativeStringValueDemands,
   nativeStringsReachCarrier,
@@ -345,8 +344,10 @@ export function planNativeStringValuePhysical(
   const dynamicValues = selectNativeDynamicValues(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
-    realmRequirements?.description.intrinsics.includes(regexpGetterId("flags")) ||
-      objectUses.some(({ feature }) => nativeSourceObjectReadsDescriptor(feature)),
+    nativeRealmNeedsToBoolean(
+      realmRequirements?.description.intrinsics ?? [],
+      objectUses.map(({ feature }) => feature),
+    ),
   );
   const numeric =
     invocation ||
