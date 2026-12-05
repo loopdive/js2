@@ -32,7 +32,7 @@ import {
 } from "../src/ir/core/nodes.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
-import { sourceInput, typedOptions, requireProgram, startupFiles } from "./helpers/typed-program-fixtures.js";
+import { liveStartupFiles, sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 
 const ORIGINAL = readFileSync(new URL("../website/playground/examples/js/async.ts", import.meta.url), "utf8");
 const policy = {
@@ -227,7 +227,9 @@ describe("native string output requirements over the complete prepared family", 
         expect(program.derivedUnits).toHaveLength(11);
         expect(demands.owners).toHaveLength(16);
         expect(demands.buffers).toHaveLength(80);
-        expect(demands.occurrences).toHaveLength(216);
+        // (#7354 L0c) 16 of them are the cells of `delay`'s parameters its closures share, made at entry, and their
+        // reads, in `delay` and its inlined copy in fetchUser's async state, in both views.
+        expect(demands.occurrences).toHaveLength(232);
         expect(demands.buffers.filter((row) => row.path.length > 0)).toHaveLength(12);
         expect(demands.allocations).toBe(program.allocations);
         expect(new Set(demands.buffers.map((row) => row.root.kind))).toEqual(
@@ -269,9 +271,12 @@ describe("native string output requirements over the complete prepared family", 
   it.each(["scalar", "startup"])("keeps genuine no-output %s programs empty including initializer owners", (kind) => {
     const files =
       kind === "startup"
-        ? startupFiles
+        ? // `var`s: on this lane an imported `let` read needs a TDZ check, which refuses the program (#7354 L0c2).
+          liveStartupFiles
         : { "./entry.ts": "export function identity(x: number): number { return x + 1; }" };
     const program = prepare("off", files, false);
+    if (kind === "startup")
+      expect(program.inventory.terminalUnits.filter((unit) => unit.displayName === "<module-init>")).toHaveLength(2);
     const output = requireOutput(census(program));
     expect(output.uses).toEqual([]);
     expect(output.batchArities).toEqual([]);

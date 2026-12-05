@@ -29,6 +29,13 @@ export const startupFiles = {
     'import { digit } from "./base"; let answer: number = digit * 10 + 2; export function read(): number { return answer; }',
 };
 
+/** `startupFiles` with `var` bindings: live storage and two initializer owners, with no TDZ read. */
+export const liveStartupFiles = {
+  "./base.ts": "export var digit: number = 1; digit = digit * 10 + 3;",
+  "./entry.ts":
+    'import { digit } from "./base"; var answer: number = digit * 10 + 2; export function read(): number { return answer; }',
+};
+
 export function sourceInput(files: Record<string, string> = scalarFiles, reverse = false) {
   const ast = analyzeMultiSource(files, "./entry.ts");
   return {

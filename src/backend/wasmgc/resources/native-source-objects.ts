@@ -75,6 +75,7 @@ import {
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
+import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
@@ -210,7 +211,11 @@ type Body = (
   helpers: Helpers,
   own: readonly FuncHandle[],
 ) => SourceObjectDefinition;
-/** A function one adapter calls and no other row does, reserved with it (Date.UTC's days-from-civil, a formatter). */
+/**
+ * A function one adapter calls, reserved with it (Date.UTC's days-from-civil, a formatter). `servedAs`: the row whose
+ * function it is (String split's indexOf); where the realm serves that row, the adapter calls the row's function, and
+ * no helper is reserved.
+ */
 interface OwnHelper {
   readonly name: string;
   readonly signature: Signature;
@@ -218,6 +223,12 @@ interface OwnHelper {
     dependencies: NativeSourceObjectDependencies,
     tx: PhysicalModuleReservations,
   ) => SourceObjectDefinition;
+  readonly servedAs?: string;
+}
+/** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's). */
+interface OwnReservation {
+  readonly token: FunctionReservation;
+  readonly filled: boolean;
 }
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
@@ -306,6 +317,14 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
   formatsIndexKeys: true,
 });
+/** String.prototype.indexOf's adapter, which String split calls too. */
+const STRING_INDEX_OF = {
+  signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
+  body: ({ kernel, flatten }, tx) => {
+    const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
+    return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+  },
+} as const satisfies Pick<OwnHelper, "signature" | "body">;
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
   "js.object.create-regexp": {
@@ -314,6 +333,11 @@ const ROWS = {
   },
   "js.object.is-regexp": {
     binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
+  },
+  // (#7699) The flags, the run-time compile and its SyntaxError, then the object `create-regexp` builds.
+  "js.object.construct-regexp": {
+    binds: ({ regexp }) => regexp?.construct ?? fail("missing RegExp construction"),
+    literals: ["lastIndex", "SyntaxError", "Invalid regular expression"],
   },
   "js.object.regexp-match": {
     binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
@@ -414,11 +438,21 @@ const ROWS = {
         true,
       ),
   },
-  "js.object.string-index-of": {
-    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [I32] },
-    body: ({ kernel, flatten }, tx) => {
-      const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
-      return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+  "js.object.string-index-of": STRING_INDEX_OF,
+  "js.object.string-split": {
+    signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
+    formatsIndexKeys: true,
+    own: [{ name: "split-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
+    body: ({ kernel, flatten, arrays, descriptors }, tx, _records, [indexOf]) => {
+      if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
+      return buildStringSplitDefinition({
+        strings: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten: flatten.flatten.handle,
+        indexOf,
+        createArray: arrays.create.handle,
+        indexKey: arrays.indexKey.handle,
+        defineData: descriptors.defineData.handle,
+      });
     },
   },
   "js.object.string-last-index-of": {
@@ -470,7 +504,7 @@ const ROWS = {
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
-  "js.object.create-range-error": { binds: ({ errors }) => errors.newRangeError!, literals: ["RangeError"] },
+  "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
@@ -759,8 +793,8 @@ export interface NativeSourceObjectReservations {
 }
 interface Owner {
   readonly tx: PhysicalModuleReservations;
-  /** Each served adapter's own helpers (`OwnHelper`). */
-  readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly FunctionReservation[]>;
+  /** Each served adapter's own helpers (`OwnHelper`), in its order. */
+  readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly OwnReservation[]>;
   /** The record helpers, when a served adapter reads descriptors. */
   readonly helpers?: { readonly toBoolean: FunctionReservation; readonly toPropertyDescriptor: FunctionReservation };
   readonly dependencies: NativeSourceObjectDependencies;
@@ -810,9 +844,12 @@ export function reserveNativeSourceObjectResources(
     served.flatMap(({ feature }) => {
       const rows = adapterOf(feature)?.own;
       if (rows === undefined) return [];
-      const reserved = rows.map(({ name, signature }) => {
+      const reserved = rows.map(({ name, signature, servedAs }): OwnReservation => {
+        const row = served.find((candidate) => candidate.feature === servedAs);
+        if (row !== undefined) return { token: row.token, filled: false };
         const key = realmKey + ":source-objects:helper:" + name;
-        return tx.reserveFunction(key, key, { params: [...signature.params], results: [...signature.results] });
+        const params = { params: [...signature.params], results: [...signature.results] };
+        return { token: tx.reserveFunction(key, key, params), filled: true };
       });
       return [[feature, reserved] as const];
     }),
@@ -829,15 +866,20 @@ export function reserveNativeSourceObjectResources(
   return pack;
 }
 
+/** The own helpers this pack reserved and fills (a served row's function is the row's). */
+const filledOwn = ({ own }: Owner): readonly FunctionReservation[] =>
+  [...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : []));
+
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
 export function nativeSourceObjectReservationInventory(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
 ): readonly FunctionReservation[] {
-  const { helpers, own } = requireOwner(tx, pack);
+  const owner = requireOwner(tx, pack);
+  const { helpers } = owner;
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
-    ...[...own.values()].flat(),
+    ...filledOwn(owner),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ];
 }
@@ -861,12 +903,12 @@ export function fillNativeSourceObjectResources(
     );
   }
   for (const [feature, reserved] of owner.own)
-    reserved.forEach((token, index) =>
-      tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx)),
-    );
+    reserved.forEach(({ token, filled }, index) => {
+      if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx));
+    });
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
+    const own = (owner.own.get(feature) ?? []).map(({ token }) => token.handle);
     if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, own));
   }
   owner.filled = true;
@@ -882,7 +924,7 @@ export function requireCompletedNativeSourceObjects(
   const { helpers } = owner;
   for (const token of [
     ...pack.served.map((row) => row.token),
-    ...[...owner.own.values()].flat(),
+    ...filledOwn(owner),
     ...(helpers ? [helpers.toBoolean, helpers.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);
