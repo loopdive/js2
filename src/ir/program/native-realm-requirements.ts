@@ -308,7 +308,16 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     implied: bindsCaughtValue,
     // (#7350 B3e) A RangeError the legalization raises is the family's where it is held, and pins its constructor
     // (its prototype is `heldWith` it); it never makes the family held.
-    pinned: (uses) => (raisesRangeError(uses) ? ["%RangeError%"] : []),
+    pinned: (uses) => [
+      ...(raisesRangeError(uses) ? ["%RangeError%"] : []),
+      ...uses.flatMap(({ feature, selector }) => {
+        const name =
+          feature === "js.object.create-error" && selector !== undefined
+            ? NATIVE_ERROR_CONSTRUCTORS[selector]
+            : undefined;
+        return name === undefined ? [] : [`%${name}%`];
+      }),
+    ],
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
   // (#7561) each prototype and method as pinned.
