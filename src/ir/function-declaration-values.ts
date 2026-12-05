@@ -22,19 +22,12 @@ import { isLeafModule } from "./module-init-vars.js";
 import { ts } from "../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
 import { irSourceGlobalRef } from "./abi-bindings.js";
-import type { AllocSiteRegistry } from "./alloc-registry.js";
 import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "./callable-bindings.js";
-import {
-  allocateLiftedFunctionArtifact,
-  recordLiftedUnitProvenance,
-  type IrDerivedUnitProvenance,
-  type IrBindingId,
-  type IrSourceId,
-  type IrUnitId,
-} from "./identity.js";
-import { irDynamic, type IrClosureSignature, type IrFunction, type IrType, type IrValueId } from "./nodes.js";
+import type { IrBindingId, IrSourceId, IrUnitId } from "./identity.js";
+import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
+import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "./nodes.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { emitFunctionObjectInit } from "./function-object-lowering.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "./program/startup.js";
@@ -254,13 +247,8 @@ function refuse(name: string, why: string): never {
 }
 
 /** The slice of the module-init lowering context the values are made in. */
-export interface FunctionValueHost {
+export interface FunctionValueHost extends LiftedFunctionHost {
   readonly builder: IrFunctionBuilder;
-  readonly ownerUnitId: IrUnitId;
-  readonly liftedCounter: { value: number };
-  readonly lifted: IrFunction[];
-  readonly liftedUnitProvenance: IrDerivedUnitProvenance[];
-  readonly allocRegistry?: AllocSiteRegistry;
   /** (#7489) The program's code strictness, for a function object's own `caller` (`emitFunctionObjectInit`). */
   readonly resolver?: Parameters<typeof emitFunctionObjectInit>[3];
 }
@@ -291,20 +279,12 @@ export function emitFunctionDeclarationObject(
 
 /** `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. */
 function liftTrampoline(cx: FunctionValueHost, value: FunctionDeclarationUnit, signature: IrClosureSignature) {
-  const identity = allocateLiftedFunctionArtifact(cx, () => `${value.declaration.name!.text}__value`);
-  recordLiftedUnitProvenance(identity, cx);
-  const builder = new IrFunctionBuilder(identity, [DYNAMIC], false, cx.allocRegistry);
-  builder.addParam("__self", { kind: "closure", signature });
-  const args = value.params.map((type, index) => builder.addParam(`a${index}`, type));
-  builder.openBlock();
-  const target = irUnitFuncRef({ unitId: value.unitId, name: value.unitName });
-  const result = builder.emitCall(target, args, value.returnType);
-  builder.terminate({ kind: "return", values: [intoCarrier(builder, result, value.returnType)] });
-  const count = value.params.length;
-  cx.lifted.push(
-    builder.finish({ signature, captureFieldTypes: [], parameters: { kind: "fixed", count, publicLength: count } }),
-  );
-  return irUnitFuncRef(identity);
+  const parameters = value.params.map((type, index) => [`a${index}`, type] as const);
+  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]) => {
+    const target = irUnitFuncRef({ unitId: value.unitId, name: value.unitName });
+    return [intoCarrier(builder, builder.emitCall(target, args, value.returnType), value.returnType)];
+  };
+  return liftFunction(cx, `${value.declaration.name!.text}__value`, parameters, [DYNAMIC], fill, signature);
 }
 
 /**
