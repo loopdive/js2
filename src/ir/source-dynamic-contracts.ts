@@ -50,6 +50,7 @@ import {
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
+  programMayWriteMemberKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
@@ -485,25 +486,12 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
-  const ambient = makeIrAmbientBindingPredicate(checker, "no-user");
-  const usesGlobalAlias = (node: ts.Node): boolean =>
-    (ts.isIdentifier(node) &&
-      GLOBAL_ALIASES.has(node.text) &&
-      (checker.getSymbolAtLocation(node) === undefined || ambient(node))) ||
-    ts.forEachChild(node, usesGlobalAlias) === true;
   let isolated: boolean | undefined;
   const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
     functionObjects &&
     node.text === "Symbol" &&
     globals.isPristineGlobal(node) &&
-    (isolated ??= sourceFiles.every(
-      (file) =>
-        (file === input.entrySource && input.entrySourceGoal !== undefined
-          ? input.entrySourceGoal === "module"
-          : isModuleSourceFile(file)) &&
-        !sourceRunsDynamicCode(file) &&
-        !usesGlobalAlias(file),
-    ));
+    (isolated ??= programIsolatesSymbol(input, sourceFiles));
   const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   const source = programObjects(
     sourceFiles,
@@ -606,6 +594,33 @@ export function programDynamicContracts(
         converts,
       ),
   };
+}
+
+/**
+ * (#7773) No source can replace the global `Symbol` binding by a route the pristine-name proof does not see: none runs
+ * dynamic code or spells a global-object alias. (#7713) A Script's own `this` is the global object too: either it
+ * stays the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
+ * pristine proof already counts, or no write in the program may store or define the key `Symbol` on an object that is
+ * no fresh value (`programMayWriteMemberKey`). A sloppy function's `this` is never the global object on this path, as
+ * a plain call aborts (C2-D3, `dynamicCurrentThis`); binding the global object there (#7503) must extend this proof.
+ */
+function programIsolatesSymbol(input: DynamicSourceInput, sourceFiles: readonly ts.SourceFile[]): boolean {
+  const { checker, entrySource, entrySourceGoal } = input;
+  const ambient = makeIrAmbientBindingPredicate(checker, "no-user");
+  const usesGlobalAlias = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) &&
+      GLOBAL_ALIASES.has(node.text) &&
+      (checker.getSymbolAtLocation(node) === undefined || ambient(node))) ||
+    ts.forEachChild(node, usesGlobalAlias) === true;
+  const isModule = (file: ts.SourceFile): boolean =>
+    file === entrySource && entrySourceGoal !== undefined ? entrySourceGoal === "module" : isModuleSourceFile(file);
+  const mayWriteKey = programMayWriteMemberKey(checker, sourceFiles);
+  return sourceFiles.every(
+    (file) =>
+      !sourceRunsDynamicCode(file) &&
+      !usesGlobalAlias(file) &&
+      (isModule(file) || !ownThisEscapes(file, GLOBAL_ALIASES) || !mayWriteKey("Symbol")),
+  );
 }
 
 /**

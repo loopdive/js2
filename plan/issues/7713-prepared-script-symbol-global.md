@@ -80,3 +80,44 @@ changes only for programs that now compile a Script `Symbol` use.
   function writing `this.Symbol`, a computed-key write that may be `"Symbol"`, `eval`.
 - #7773's tests still pass; new tests in `tests/issue-7713-prepared-script-symbol.test.ts`.
 - INT: acorn-int + #7695 + #7704 + this branch completes M1 with no peels.
+
+## Result
+
+**What the predicate proves.** `isolatedSymbolBinding` now asks `programIsolatesSymbol`
+(`src/ir/source-dynamic-contracts.ts`), one goal-dependent condition over every source on top of the pristine
+`Symbol` name: no source runs dynamic code or spells a global-object alias (#7773, unchanged), and a Script source
+also cannot reach the global object's `Symbol` property through its own `this`:
+
+- either the Script's own `this` (top level, or an arrow there) never escapes: it is only the object of a static
+  member read or write (`ownThisEscapes`, generalised from a function to a source file). Such a write of `Symbol`
+  (`this.Symbol = …`, `delete this.Symbol`, …) is already a binding of the name in `bindingFacts`, so the pristine
+  proof refuses it;
+- or no write in the program may store or define the key `Symbol` on an object that is no fresh value
+  (`programMayWriteMemberKey`, the one new export: the existing `realmMemberFacts` census by key, any key when a
+  key is unknown or a computed read may reach a global binding writer).
+
+A sloppy function's `this` is not excluded: on this path a plain call does not bind the global object, it aborts
+(C2-D3, `dynamicCurrentThis`), so `var self = this` in acorn's methods does not block the proof. The doc comment
+records that binding the global object there (#7503) must extend this proof. Hazards 1 (top-level
+`var`/`function Symbol`, `Symbol = …`) stay with `pristineBuiltinGlobal`; nothing is re-walked. The #7773 kernel
+(`dynamic-member-keys.ts`, the native Symbol pool, the object kernel, the `typeof` fold) is unchanged.
+
+**Two findings against the acceptance list.**
+
+1. `var it = Symbol.iterator` (the key read as a plain value) is not in #7773's kernel in any goal: the kernel
+   handles `typeof Symbol` and a direct `recv[Symbol.iterator]` read or write only, so that probe keeps the refusal
+   in Module goal too. A call `recv[Symbol.iterator]()` likewise. Not added here (no second key path).
+2. acorn's exact spelling `pp[Symbol.iterator] = function () {…}` at Script top level, `pp` a Script global,
+   crashes TypeScript 5.9.3's checker: `getTypeAtLocation` of the assignment or of the function expression throws
+   `Cannot read properties of undefined (reading 'flags')` in `getLateBoundSymbol` (the late-bound expando symbol has
+   no `parent`). Reproduced with the TypeScript API alone; a Module, a function scope, `P.prototype[Symbol.iterator] =
+   …` or a non-function value do not crash. The Prepared path reaches it in `refuseImplicitDynamicFlows` and reports
+   an `unexpected-internal-throw` invariant. Before this change the `Symbol` refusal hid it. It needs its own issue.
+
+**Tests.** `tests/issue-7713-prepared-script-symbol.test.ts` (13): two Script programs agree with node (acorn's
+statement through `P.prototype`, with a non-escaping top-level `this`; an escaping top-level `this` with no write
+of `Symbol`), ten hazards keep base's refusal message (top-level `var Symbol`, `function Symbol`, `Symbol = 1`,
+`this.Symbol = 1`, `globalThis.Symbol = 1`, a sloppy function's `this.Symbol = 1`, `this[k] = 1`,
+`g["Sym" + "bol"] = 1` and `g.Symbol = 1` through an escaped `this`, `eval`), and a sloppy function's plain-call
+`this[k] = 1` aborts at run time. On `19f8c9ec` the three admitting tests fail and the ten refusals pass.
+`tests/prepared-symbol-property-keys.test.ts` (#7773): 8/8 pass.

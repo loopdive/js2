@@ -244,6 +244,7 @@ interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly absent: (identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
+  readonly mayWriteKey: (key: string) => boolean;
 }
 
 const programFacts = new WeakMap<readonly ts.SourceFile[], BuiltinGlobalFacts>();
@@ -295,6 +296,7 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         pristine(identifier)
       );
     },
+    mayWriteKey: (key) => ambiguousGlobalReads || writtenKeys?.has(key) !== false,
   };
   programFacts.set(sourceFiles, facts);
   return facts;
@@ -351,6 +353,18 @@ export function foldsBuiltinMember(
   sourceFiles: readonly ts.SourceFile[],
 ): (identifier: ts.Identifier) => boolean {
   return builtinGlobalFacts(checker, sourceFiles).foldsBuiltinMember;
+}
+
+/**
+ * (#7713) The write half of {@link foldsBuiltinMember} by key alone: some write in the sources may store or define
+ * `key` on an object that is no fresh value, the global object included. Any key may be written where a write's key
+ * is not known, or where a read by a computed key may reach a global binding writer (`eval`, `Reflect`, an alias).
+ */
+export function programMayWriteMemberKey(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+): (key: string) => boolean {
+  return builtinGlobalFacts(checker, sourceFiles).mayWriteKey;
 }
 
 /**
