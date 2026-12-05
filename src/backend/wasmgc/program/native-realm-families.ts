@@ -22,7 +22,7 @@ const kernelId = (id: string): string => (id === OBJECT_PROTOTYPE_ID ? "object-p
  * naming one is not seeded, and every read that could reach it refuses or aborts at its site
  * (`BUILTIN_REACHABLE_KEYS`). (#7489) Where `accessors` (the program can reach one, `restrictedFunctionAccessors`) an
  * accessor is seeded with its realm getter and setter (%Function.prototype%'s `caller` and `arguments`, both
- * %ThrowTypeError%).
+ * %ThrowTypeError%); (#7739) a getter-only accessor with its getter alone.
  */
 export function familyProperties(
   row: NativeRealmIntrinsic,
@@ -41,8 +41,11 @@ export function familyProperties(
       },
     ];
     if (property.kind === "accessor") {
-      const [get, set] = [entryOf(property.get), entryOf(property.set)];
-      return !accessors || get === undefined || set === undefined ? [] : seeded({ kind: "accessor", get, set }, false);
+      // A catalog accessor without a setter has `null` here, one whose setter the realm does not hold `undefined`.
+      const [get, set] = [entryOf(property.get), property.set === undefined ? null : entryOf(property.set)];
+      return !accessors || get === undefined || set === undefined
+        ? []
+        : seeded({ kind: "accessor", get, ...(set === null ? {} : { set }) }, false);
     }
     if (property.value.kind !== "intrinsic") return seeded(property.value, property.writable);
     const id = entryOf(property.value.id);
@@ -82,8 +85,8 @@ export function familyObjects(
       prototype: kernelId(row.prototype!),
       ...(row.primitiveData === undefined ? {} : { primitiveData: row.primitiveData }),
       ...(row.array ? { array: row.array } : {}),
-      // A family's ordinary objects hold no accessor in the catalog.
-      properties: familyProperties(row, entryOf, false),
+      // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
+      properties: familyProperties(row, entryOf, true),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));

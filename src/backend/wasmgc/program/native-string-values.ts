@@ -18,6 +18,7 @@ import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
 import { REGEXP_MATCH_CONTRACTS } from "../../../runtime/contracts/native-realm-catalog.js";
+import { nativeRealmNeedsToBoolean } from "../resources/native-source-objects.js";
 import {
   collectNativeStringValueDemands,
   nativeStringsReachCarrier,
@@ -344,6 +345,10 @@ export function planNativeStringValuePhysical(
   const dynamicValues = selectNativeDynamicValues(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
+    nativeRealmNeedsToBoolean(
+      realmRequirements?.description.intrinsics ?? [],
+      objectUses.map(({ feature }) => feature),
+    ),
   );
   const numeric =
     invocation ||
