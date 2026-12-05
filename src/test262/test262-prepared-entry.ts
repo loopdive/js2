@@ -420,7 +420,7 @@ function withLiteralDynamicCodeSources(
   options: Test262CompileOptions,
   compileGraph: GraphCompile,
 ): CompileResult {
-  const evalTexts = texts.filter(({ kind }) => kind === "eval");
+  const evalTexts = texts.filter(({ kind }) => kind !== "function");
   const tries = evalTexts.length > 0 && evalTexts.length < texts.length ? [texts, evalTexts] : [texts];
   const failures: CompileResult[] = [];
   for (const added of tries.filter((tried) => tried.length > 0)) {
@@ -528,10 +528,12 @@ function present(
   )!;
   // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
   // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
+  const isolatedEval = singleSource && scriptGoal && profile.backend === "wasmgc" &&
+    profile.target === "standalone" && !options.standaloneScriptVarBindings;
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!);
+      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&

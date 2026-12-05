@@ -112,7 +112,7 @@ export function comparisonBuilders(
     );
 
   /** `l <op> r` of two once-evaluated carrier operands into `result` (IsLessThan with the operator's fold). */
-  const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
+  const generalRelational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
     const type = instr.resultType!;
     const { instrs, values: primitives } = primitivesOf(instr, operands);
     const values = pair(primitives);
@@ -132,6 +132,32 @@ export function comparisonBuilders(
     return [...instrs, ...textOrNumber(instr, values, compare, order, result, type)];
   };
 
+  /** Preserve an SSA Number operand through IsLessThan when the other operand is also a Number. */
+  const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId): IrInstr[] => {
+    const [left, right] = operands.map(boxedNumber);
+    if (left === undefined && right === undefined) return generalRelational(instr, operator, operands, result);
+    const type = instr.resultType!;
+    const order = (lhs: IrValueId, rhs: IrValueId, r: IrValueId): IrInstr => ({
+      kind: "binary",
+      op: operator.number,
+      lhs,
+      rhs,
+      result: r,
+      resultType: type,
+    });
+    if (left !== undefined && right !== undefined) return [order(left, right, result)];
+    const carrier = left === undefined ? operands[0] : operands[1];
+    return choose(
+      holds(instr, carrier, NUMBER),
+      (r) => {
+        const number = fresh();
+        return [intrinsic(instr, "js.number.unbox", [carrier], number), order(left ?? number, right ?? number, r)];
+      },
+      (r) => generalRelational(instr, operator, operands, r),
+      result,
+      type,
+    );
+  };
   /** Compare a number box's original value, guarding any operand still on the carrier. */
   const strictEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
     const [left, right] = operands.map(boxedNumber);

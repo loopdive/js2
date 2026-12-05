@@ -312,6 +312,24 @@ Object.prototype.toString.call(v);`,
   ])("%s", async (_label, body) => aborts(body), SLOW);
 });
 
+it(
+  "forwards the fixed arguments and keeps the method selected before an argument changes it",
+  async () => {
+    await agreesWithNode(
+      `
+      function target(a) { "use strict"; return typeof this + ":" + this + ":" + arguments.length + ":" + arguments[1]; }
+      function change() { target.call = function () { return this === target ? "replaced" : "wrong"; }; return 9; }
+      function run(f) { return f.call(3, 5, change()); }
+      var out = run(target) + "/" + run(target);
+    `,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  },
+  SLOW,
+);
+
 describe("#7557 — what refuses", () => {
   it.each([["a call of Function.prototype by name", "var k = function () {}; k(); Function.prototype(1);"]])(
     "%s",
