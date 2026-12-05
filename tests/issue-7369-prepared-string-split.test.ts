@@ -39,10 +39,35 @@ it("uses the live method identity and returns an ordinary array of UTF-16 code u
   );
 }, 300_000);
 
-it("refuses a possible RegExp separator before admitting the program", async () => {
-  const diagnostics = await refusal('var out = "a,b".split(/,/);', runnerOptions());
-  expect(diagnostics).toContain("possible RegExp separator");
+it("uses the original matcher on a private sticky cursor, preserving captures and UTF-16 indices", async () => {
+  await agreesWithNode(
+    `
+      var separator=/(,)|;/g;
+      separator.lastIndex = 42;
+      var a = "a,b;c".split(separator, 4), b = "a💡b".split(/(?:)/u);
+      var c = "".split(/a/), d = "".split(/(?:)/), e = "x".split(/x/,0);
+      var out = a.length+":"+a[0]+":"+a[1]+":"+a[2]+":"+String(a[3])+":"+separator.lastIndex
+       +":"+b.length+":"+b[1]+":"+c.length+":"+d.length+":"+e.length;
+    `,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
 }, 300_000);
+
+it.each([
+  ["flags", 'Object.defineProperty(separator, "flags",{get:function(){trace+="f";return "i";}});'],
+  ["constructor", 'Object.defineProperty(separator, "constructor",{get:function(){trace+="c";return undefined;}});'],
+  ["exec", 'RegExp.prototype.exec = function(){trace+="e";return null;};'],
+])(
+  "refuses split when %s can be observed through the RegExp protocol",
+  async (_key, setup) => {
+    const source = `var trace=""; var separator=/a/; ${setup} var pieces="aA".split(separator); var out=trace+pieces.length;`;
+    expect(freshRealmOut(source)).toMatch(/^[fce]/);
+    expect(await refusal(source, runnerOptions())).toBeTruthy();
+  },
+  300_000,
+);
 
 it("refuses a custom Symbol.split instead of stringifying the separator", async () => {
   const source = `

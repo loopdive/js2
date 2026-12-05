@@ -76,6 +76,20 @@ var out = [id(b).hasOwnProperty("x"), Object.prototype.propertyIsEnumerable.call
   Object.hasOwn(id(b), "toString"), String(id(t)), "" + id(t), id(o) == id(BigInt("5")), id(o) + "x"].join(",");`);
   }, 120_000);
 
+  // (#7739) The realm's descriptor conversion calls the dynamic value's one ToBoolean, which reads a BigInt, narrow
+  // or wide, by its value.
+  it("reads a BigInt descriptor attribute through the one ToBoolean", async () => {
+    await agreesWithNode(
+      `var o = {};
+Object.defineProperty(o, "a", { enumerable: BigInt("1"), value: 1 });
+Object.defineProperty(o, "b", { enumerable: BigInt("0"), value: 2 });
+Object.defineProperty(o, "c", { enumerable: BigInt("18446744073709551616"), value: 3 });
+var out = Object.keys(o).join(",");`,
+      true,
+      runnerOptions(),
+    );
+  }, 120_000);
+
   it.each([
     ["b + 1", `function op(a, b) { return a + b; }\nout = String(op(BigInt("1"), 1));`, BIGINT_ABORT.sum],
     [

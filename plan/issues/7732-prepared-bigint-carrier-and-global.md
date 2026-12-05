@@ -446,3 +446,20 @@ Main restructured the realm's plain objects (#7709: `REALM_OBJECT_ROWS` for Math
 
 The delta review of d0522116 asked to fold the twice-written receiver kinds of a value-reading method:
 `thisValueKinds`, beside `thisKinds`.
+
+### Merges with main cd473131 and 5fef13a7 (2026-12-05)
+
+Main brought String split's indexOf helper (#7849), the RegExp constructor (#7699) and one ToBoolean owner (#7739).
+Following the lead's rulings, no resolution leaves two mechanisms side by side. Per file:
+
+| File | Kept |
+| --- | --- |
+| `native-source-objects.ts` | #7732's per-adapter `own` helpers absorb main's `splitIndexOf`: an own helper may name the row whose function it is (`servedAs`). Where the realm serves String indexOf, split calls that row's function; otherwise the helper `split-index-of` is reserved and filled, with main's key and order. String indexOf's adapter is one const (`STRING_INDEX_OF`) both rows use. From #7739, main's `toPropertyDescriptor` over the dynamic value's ToBoolean (`dependencies.toBoolean`); the source objects reserve no ToBoolean of their own |
+| `native-dynamic-values.ts` | `selectNativeDynamicValues` takes one realm demand, `NativeRealmValueDemand { toBoolean, bigInts }`, in place of main's `realmNeedsToBoolean` and #7732's `bigIntsCarried`. The one ToBoolean takes the (wide-aware) BigInt arm whenever it is selected and BigInts can reach the carrier, including when only the realm asks for it |
+| `native-string-values.ts` | builds that demand: main's `nativeRealmNeedsToBoolean`, and whether the realm holds `%BigInt%` |
+| `realm-static-call.ts`, `dynamic-value-legalization.ts` | main's RegExp constructor beside the BigInt one |
+| `tests/issue-3518-native-realm-requirements.test.ts` | the BigInt ids, then main's `%RegExp%`, in catalog row order |
+| `tests/issue-7354-d1-dynamic-carrier.test.ts` | the selection's calls pass the empty realm demand |
+| `tests/issue-7354-o2-object-values.test.ts` | main's `defaultRegExpSplit` (#7849) is added to the expected `ProgramObjects`; the test is red on main 5fef13a7 without it |
+
+New test: a descriptor attribute that is a BigInt (`0n`, `1n`, `2^64`) reads through the one ToBoolean.

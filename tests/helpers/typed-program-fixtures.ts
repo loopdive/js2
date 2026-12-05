@@ -5,6 +5,9 @@ import { captureTypedIrProgramInput, prepareIrProgramSources } from "../../src/i
 import type { TypedIrProgramOptions } from "../../src/ir/program-input.js";
 import type { IrProgramPreparationResult, PreparedIrProgram } from "../../src/ir/program.js";
 import { preparedCodeStrictness } from "../../src/compiler/prepared-code-strictness.js";
+import { buildIrUnitInventory } from "../../src/ir/identity.js";
+import { buildIrPlanningIdentityContext } from "../../src/ir/planning-identity.js";
+import { prepareSourceClosureInvocations } from "../../src/ir/source-closure-invocation.js";
 
 export const typedOptions: TypedIrProgramOptions = Object.freeze({
   policy: Object.freeze({ target: "standalone", backend: "wasmgc" }),
@@ -58,4 +61,13 @@ export function sourcePacket(files: Record<string, string> = scalarFiles, revers
 export function requireProgram(result: IrProgramPreparationResult): PreparedIrProgram {
   if (result.kind !== "prepared") throw new Error(`${result.kind}: ${result.detail}`);
   return result.program;
+}
+
+/** The closure-invocation planner on its own, with the identity and diagnostic cursor the driver supplies. */
+export function closureInvocationPlans(
+  input: Pick<ReturnType<typeof sourceInput>, "checker" | "sourceFiles" | "entrySource">,
+) {
+  const inventory = buildIrUnitInventory(input.sourceFiles, { checker: input.checker, entrySource: input.entrySource });
+  const identity = buildIrPlanningIdentityContext(inventory);
+  return prepareSourceClosureInvocations(input.checker, input.sourceFiles, identity, { active: undefined });
 }

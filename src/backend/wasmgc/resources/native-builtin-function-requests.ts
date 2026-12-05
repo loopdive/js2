@@ -17,7 +17,7 @@ import {
   heldCatalogRows,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
-import type { NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_REALM_CATALOG, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * What a built-in entry is: one of the realm's two bootstrap functions, (#7354 P1) a method the realm's
@@ -34,13 +34,13 @@ export type NativeBuiltinFunctionBehavior =
 /**
  * (#7354 G1) A property value the kernel seeds: a string, (#7350 B3a) a number, or the realm's entry or object with
  * that catalog id; (#7489) or an accessor whose getter and setter are realm entries (`writable` is then false and
- * unread).
+ * unread), (#7739) a setter-less one without `set`.
  */
 export type NativeBuiltinPropertyValue =
   | { readonly kind: "string"; readonly value: string }
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "intrinsic"; readonly id: string }
-  | { readonly kind: "accessor"; readonly get: string; readonly set: string };
+  | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
 /** (#7354 G1) A property the kernel seeds on an entry's bag or on a realm object, non-enumerable unless marked. */
 export interface NativeBuiltinProperty {
   readonly key: string;
@@ -85,6 +85,8 @@ export interface NativeBuiltinFunctionRequirement {
   readonly fixed?: true;
 }
 export interface NativeBuiltinFunctionRequirements {
+  /** The program requests all own string names, including non-enumerable keys. */
+  readonly completeOwnNames?: true;
   readonly key: string;
   readonly intrinsics: readonly NativeBuiltinFunctionRequirement[];
   /** (#7354 G1) The held families' ordinary objects, each after the object it links to. */
@@ -104,6 +106,7 @@ export interface NativeBuiltinFunctionRequestIssuer {
 }
 export interface NativeBuiltinFunctionRequests extends NativeBuiltinFunctionRequestIssuer {
   readonly requirements: NativeBuiltinFunctionRequirements;
+  readonly partialOwnNames: readonly string[];
 }
 export interface NativePublicBuiltinFunctionRequest {
   readonly intrinsic: NativeRealmIntrinsic & { readonly callable: NonNullable<NativeRealmIntrinsic["callable"]> };
@@ -173,8 +176,10 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
   dataTree(input);
   if (typeof input.key !== "string" || !input.key || !Array.isArray(input.intrinsics) || !input.intrinsics.length)
     fail("invalid key or empty intrinsic population");
-  if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root"].includes(key)))
+  if (Object.keys(input).some((key) => !["key", "intrinsics", "objects", "root", "completeOwnNames"].includes(key)))
     fail("unknown requirement field");
+  if (input.completeOwnNames !== undefined && input.completeOwnNames !== true)
+    fail("invalid complete own names request");
   const ids = new Set<string>(),
     aliases = new Set<string>(),
     behaviors = new Set<string>();
@@ -295,6 +300,7 @@ export function declareNativeBuiltinFunctionRequests(
   );
   const pack = Object.freeze({
     requirements: snapshot,
+    partialOwnNames: Object.freeze(snapshot.completeOwnNames ? partialOwnNameRows(snapshot) : []),
     requests,
     referenceTypes: Object.freeze([dependencies.arguments.carrier]),
   });
@@ -457,4 +463,22 @@ export function nativePublicBuiltinFunctionRequestDependencies(
 ): NativeBuiltinFunctionRequestDependencies {
   requireNativePublicBuiltinFunctionRequests(tx, pack);
   return publicOwners.get(pack)!.identities;
+}
+
+/** A full own-name query must refuse a catalog row if the realm did not seed all of its string keys. */
+function partialOwnNameRows(requests: NativeBuiltinFunctionRequirements): string[] {
+  return [...requests.intrinsics, ...(requests.objects ?? [])].flatMap((held) => {
+    const row = NATIVE_REALM_CATALOG.intrinsics.find(
+      ({ id, callable }) =>
+        id === held.id || (NATIVE_REALM_CATALOG.bootstrap.includes(id) && callable?.implementation === held.id),
+    );
+    if (!row) throw new Error("native realm: unknown own names receiver " + held.id);
+    const partial = row.properties.some(
+      ({ key }) =>
+        key.kind === "string" &&
+        !(row.callable && (key.value === "length" || key.value === "name")) &&
+        !held.properties?.some((property) => property.key === key.value),
+    );
+    return partial ? [held.id] : [];
+  });
 }
