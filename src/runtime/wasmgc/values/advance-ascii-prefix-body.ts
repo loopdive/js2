@@ -1,5 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import {
+  ASCII_TOKEN_REGION_BITMAP,
+  ASCII_TOKEN_REGION_BITMAP_WORDS,
+  ASCII_TOKEN_REGION_WORD,
+  ASCII_TOKEN_REGION_WORD_SHIFT,
+  type AsciiTokenRegionField,
+  asciiTokenRegionOperand,
+} from "../../../shared/contracts/ascii-token-region.js";
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
@@ -40,6 +48,7 @@ const i32 = { kind: "i32" } as const;
 type CursorMode =
   | { kind: "methods"; methodBag: number }
   | { kind: "word"; methodBag: number; slice: FuncHandle; sliceKey: readonly Instr[] }
+  | { kind: "dispatch"; methodBag: number; toBoolean: FuncHandle }
   | { kind: "switch" };
 
 function verifyStringMethod(
@@ -135,7 +144,7 @@ interface CursorFinish {
 }
 
 function finishCursor(
-  kind: CursorMode["kind"],
+  kind: Exclude<CursorMode["kind"], "dispatch">,
   { start, cursor, character, length, consumed, publish }: CursorFinish,
   wordResult: readonly Instr[],
 ): Instr[] {
@@ -180,12 +189,15 @@ function finishCursor(
   ];
 }
 
-/** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
-export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: CursorMode): BuiltinFunctionDefinition {
-  const k = d.kernel;
-  const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
-  const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
-  const first = mode.kind === "word" ? 17 : 11;
+/** Allocate the shared cursor frame and the additional locals for its selected operation. */
+function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number, entry: number) {
+  const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = strings;
+  const first =
+    mode.kind === "dispatch"
+      ? ASCII_TOKEN_REGION_BITMAP + ASCII_TOKEN_REGION_BITMAP_WORDS
+      : mode.kind === "word"
+        ? 17
+        : 11;
   const [
     raw,
     receiver,
@@ -217,6 +229,9 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     first + 12,
     first + 13,
   ];
+  const context = input + 1;
+  const dispatchOptions = input + 2;
+  const destination = input + 3;
   const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
   const locals: LocalDef[] = [
     { name: "value", type: { kind: "anyref" } },
@@ -228,13 +243,73 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     { name: "codeUnits", type: ref(nativeStrDataTypeIdx) },
     ...["start", "cursor", "length", "offset", "character", "consumed"].map((name) => ({ name, type: i32 })),
     { name: "inputString", type: ref(anyStrTypeIdx) },
+    ...(mode.kind === "dispatch"
+      ? [
+          { name: "context", type: ref(obj) },
+          { name: "options", type: ref(obj) },
+          { name: "destination", type: ref(entry) },
+        ]
+      : []),
   ];
+  return {
+    raw,
+    receiver,
+    parent,
+    property,
+    position,
+    flat,
+    data,
+    start,
+    cursor,
+    length,
+    offset,
+    character,
+    consumed,
+    input,
+    context,
+    dispatchOptions,
+    destination,
+    locals,
+  };
+}
+
+function readCodeUnit(data: number, offset: number, cursor: number, nativeStrDataTypeIdx: number): Instr[] {
+  return [get(data), get(offset), get(cursor), { op: "i32.add" }, { op: "array.get_u", typeIdx: nativeStrDataTypeIdx }];
+}
+
+/** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
+export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: CursorMode): BuiltinFunctionDefinition {
+  const k = d.kernel;
+  const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
+  const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
+  const {
+    raw,
+    receiver,
+    parent,
+    property,
+    position,
+    flat,
+    data,
+    start,
+    cursor,
+    length,
+    offset,
+    character,
+    consumed,
+    input,
+    context,
+    dispatchOptions,
+    destination,
+    locals,
+  } = cursorLocals(mode, d.strings, obj, entry);
   const find = (base: number, key: number): Instr[] => [
     get(base),
     { op: "ref.as_non_null" },
     get(key),
     call(k.findOrdinary),
   ];
+  const cursorArgument = (field: AsciiTokenRegionField, existingIndex: number) =>
+    mode.kind === "dispatch" ? asciiTokenRegionOperand(field) : existingIndex;
   const checkDescriptor = (local: number, writable = false): Instr[] => [
     get(local),
     { op: "ref.is_null" },
@@ -285,16 +360,13 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     { op: "i32.eqz" },
     miss(),
   ];
+  const charAtCursor = readCodeUnit(data, offset, cursor, nativeStrDataTypeIdx);
   const scan: Instr[] = [
     get(cursor),
     get(length),
     { op: "i32.ge_u" },
     miss(1),
-    get(data),
-    get(offset),
-    get(cursor),
-    { op: "i32.add" },
-    { op: "array.get_u", typeIdx: nativeStrDataTypeIdx },
+    ...charAtCursor,
     tee(character),
     n(128),
     { op: "i32.ge_u" },
@@ -314,6 +386,89 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     { op: "ref.i31" },
     { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
   ];
+  const ordinaryOperand = (local: number): Instr[] => [
+    tee(raw),
+    test(obj),
+    { op: "i32.eqz" },
+    miss(),
+    get(raw),
+    cast(obj),
+    tee(local),
+    field(obj, OBJECT_FIELD.flags),
+    miss(),
+  ];
+  const checkedEntry = (base: number, key: number, to: number, writable = false): Instr[] => [
+    ...find(base, key),
+    set(to),
+    ...checkDescriptor(to, writable),
+  ];
+  const readData = (base: number, key: number): Instr[] => [
+    ...checkedEntry(base, key, property),
+    get(property),
+    field(entry, PROP_ENTRY_FIELD.value),
+  ];
+  const falsy = (base: number, key: number, toBoolean: FuncHandle): Instr[] => [
+    ...readData(base, key),
+    { op: "extern.convert_any" },
+    call(toBoolean),
+    miss(),
+  ];
+  const dispatchGuards: Instr[] =
+    mode.kind === "dispatch"
+      ? [
+          ...checkedEntry(receiver, asciiTokenRegionOperand("start"), destination, true),
+          ...readData(receiver, asciiTokenRegionOperand("options")),
+          ...ordinaryOperand(dispatchOptions),
+          ...falsy(dispatchOptions, asciiTokenRegionOperand("locations"), mode.toBoolean),
+          get(asciiTokenRegionOperand("context")),
+          { op: "any.convert_extern" },
+          ...ordinaryOperand(context),
+          ...falsy(context, asciiTokenRegionOperand("override"), mode.toBoolean),
+          ...readData(dispatchOptions, asciiTokenRegionOperand("version")),
+          test(I31_HEAP_TYPE),
+          { op: "i32.eqz" },
+          miss(),
+        ]
+      : [];
+  const dispatch: Instr[] = [
+    ...charAtCursor,
+    tee(character),
+    n(ASCII_TOKEN_REGION_WORD),
+    { op: "i32.ge_u" },
+    miss(),
+    // Commit once the fallback is no longer needed. No property has been written before this point.
+    get(destination),
+    get(position),
+    field(entry, PROP_ENTRY_FIELD.value),
+    { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
+    get(character),
+    ...matchBitmap(character, ASCII_TOKEN_REGION_BITMAP),
+    n(ASCII_TOKEN_REGION_WORD_SHIFT),
+    { op: "i32.shl" },
+    { op: "i32.or" },
+  ];
+  const answer: Instr[] =
+    mode.kind === "dispatch"
+      ? dispatch
+      : [
+          {
+            op: "block",
+            blockType: empty,
+            body: [{ op: "loop", blockType: empty, body: scan }],
+          },
+          ...finishCursor(
+            mode.kind,
+            { start, cursor, character, length, consumed, publish },
+            mode.kind === "word"
+              ? [
+                  ...verifyStringMethod(d, property, checkDescriptor, mode.sliceKey, mode.slice),
+                  ...publish,
+                  ...buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [get(data)]),
+                  { op: "extern.convert_any" } as const,
+                ]
+              : [],
+          ),
+        ];
   return {
     locals,
     body: [
@@ -325,23 +480,13 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           n(2),
           { op: "i32.ne" },
           miss(),
-          get(0),
+          get(cursorArgument("receiver", 0)),
           { op: "any.convert_extern" },
-          tee(raw),
-          test(obj),
-          { op: "i32.eqz" },
-          miss(),
-          get(raw),
-          cast(obj),
-          tee(receiver),
-          field(obj, OBJECT_FIELD.flags),
-          miss(),
+          ...ordinaryOperand(receiver),
           get(receiver),
           field(obj, OBJECT_FIELD.proto),
           set(parent),
-          ...find(receiver, 1),
-          set(position),
-          ...checkDescriptor(position, true),
+          ...checkedEntry(receiver, cursorArgument("position", 1), position, mode.kind !== "dispatch"),
           get(position),
           field(entry, PROP_ENTRY_FIELD.value),
           tee(raw),
@@ -356,11 +501,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           n(0),
           { op: "i32.lt_s" },
           miss(),
-          ...find(receiver, 2),
-          set(property),
-          ...checkDescriptor(property),
-          get(property),
-          field(entry, PROP_ENTRY_FIELD.value),
+          ...readData(receiver, cursorArgument("input", 2)),
           tee(raw),
           test(anyStrTypeIdx),
           { op: "i32.eqz" },
@@ -379,8 +520,19 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           miss(),
           ...(mode.kind === "word" ? checkWordInputs(anyStrTypeIdx, raw, start) : []),
           // Preserve the source's lookup protocol. Checking a live data descriptor never invokes an accessor.
-          ...(mode.kind === "methods" || mode.kind === "word"
-            ? [...verifySourceMethod(mode.methodBag, 3, 4), ...verifySourceMethod(mode.methodBag, 5, 6)]
+          ...dispatchGuards,
+          ...(mode.kind === "methods" || mode.kind === "word" || mode.kind === "dispatch"
+            ? [
+                ...verifySourceMethod(mode.methodBag, cursorArgument("forward", 3), cursorArgument("forwardSource", 4)),
+                ...verifySourceMethod(mode.methodBag, cursorArgument("reader", 5), cursorArgument("readerSource", 6)),
+              ]
+            : []),
+          ...(mode.kind === "dispatch"
+            ? verifySourceMethod(
+                mode.methodBag,
+                asciiTokenRegionOperand("dispatch"),
+                asciiTokenRegionOperand("dispatchSource"),
+              )
             : []),
           ...verifyStringMethod(d, property, checkDescriptor, d.charCodeAtKey, d.charCodeAt),
           get(input),
@@ -393,27 +545,11 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           get(flat),
           field(nativeStrTypeIdx, 1),
           set(offset),
-          {
-            op: "block",
-            blockType: empty,
-            body: [{ op: "loop", blockType: empty, body: scan }],
-          },
-          ...finishCursor(
-            mode.kind,
-            { start, cursor, character, length, consumed, publish },
-            mode.kind === "word"
-              ? [
-                  ...verifyStringMethod(d, property, checkDescriptor, mode.sliceKey, mode.slice),
-                  ...publish,
-                  ...buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [get(data)]),
-                  { op: "extern.convert_any" } as const,
-                ]
-              : [],
-          ),
+          ...answer,
           { op: "return" },
         ],
       },
-      mode.kind === "word" ? { op: "ref.null.extern" } : n(0),
+      mode.kind === "word" ? { op: "ref.null.extern" } : n(mode.kind === "dispatch" ? -1 : 0),
     ],
   };
 }

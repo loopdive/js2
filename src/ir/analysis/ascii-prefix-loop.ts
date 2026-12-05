@@ -107,7 +107,12 @@ function fixedParameters(fn: ts.FunctionDeclaration | ts.FunctionExpression): bo
 }
 
 function localInitializer(stmt: ts.Statement): { name: string; value: ts.Expression } | undefined {
-  if (!ts.isVariableStatement(stmt) || stmt.declarationList.declarations.length !== 1) return;
+  if (
+    !ts.isVariableStatement(stmt) ||
+    (stmt.declarationList.flags & ts.NodeFlags.Using) !== 0 ||
+    stmt.declarationList.declarations.length !== 1
+  )
+    return;
   const declaration = stmt.declarationList.declarations[0]!;
   if (ts.isIdentifier(declaration.name) && declaration.initializer)
     return {
@@ -260,6 +265,237 @@ function isClosedJsModule(source: ts.SourceFile) {
   );
 }
 
+interface TokenClassifier {
+  readonly options: string;
+  readonly version: string;
+  readonly wordMethod: ts.PropertyAccessExpression;
+  readonly otherMethod: ts.PropertyAccessExpression;
+  readonly words: readonly number[];
+}
+
+function closedCursor(source: ts.SourceFile, forward: string, position: string, input: string) {
+  const { methods } = facts(source);
+  const forwarder = methods.get(forward);
+  if (
+    !forwarder ||
+    !fixedParameters(forwarder) ||
+    forwarder.parameters.length ||
+    forwarder.body.statements.length !== 1
+  )
+    return;
+  const ret = forwarder.body.statements[0]!;
+  if (!ts.isReturnStatement(ret) || !ret.expression) return;
+  const next = stripParens(ret.expression);
+  if (
+    !ts.isCallExpression(next) ||
+    next.questionDotToken ||
+    next.arguments.length !== 1 ||
+    thisMember(next.arguments[0]!) !== position
+  )
+    return;
+  const reader = thisMember(next.expression);
+  const leaf = reader && methods.get(reader);
+  if (!reader || !leaf || !asciiReader(leaf, input)) return;
+  const forwardSource = sourceMethodIdentity(forwarder);
+  const readerSource = sourceMethodIdentity(leaf);
+  if (!forwardSource || !readerSource || [input, position, forward, reader].includes("length")) return;
+  return { position, input, forward, reader, forwardSource, readerSource };
+}
+
+function returnedMember(stmt: ts.Statement, parameter?: string): ts.PropertyAccessExpression | undefined {
+  const branch = singleStatement(stmt);
+  if (!branch || !ts.isReturnStatement(branch) || !branch.expression) return;
+  const call = stripParens(branch.expression);
+  if (!ts.isCallExpression(call) || call.questionDotToken) return;
+  if (
+    parameter === undefined
+      ? call.arguments.length !== 0
+      : call.arguments.length !== 1 || !identifier(call.arguments[0]!, parameter)
+  )
+    return;
+  if (ts.isPropertyAccessExpression(call.expression) && thisMember(call.expression)) return call.expression;
+}
+
+function versionFields(expression: ts.Expression) {
+  const comparison = stripParens(expression);
+  if (
+    !ts.isBinaryExpression(comparison) ||
+    comparison.operatorToken.kind !== ts.SyntaxKind.GreaterThanEqualsToken ||
+    !ts.isNumericLiteral(comparison.right)
+  )
+    return;
+  const access = stripParens(comparison.left);
+  if (!ts.isPropertyAccessExpression(access) || access.questionDotToken || !ts.isIdentifier(access.name)) return;
+  const options = thisMember(access.expression);
+  if (options) return { options, version: access.name.text };
+}
+
+function tokenClassifier(
+  dispatch: ts.FunctionExpression,
+  source: ReturnType<typeof facts>,
+): TokenClassifier | undefined {
+  if (!fixedParameters(dispatch) || dispatch.parameters.length !== 1 || dispatch.body.statements.length !== 2) return;
+  const parameter = (dispatch.parameters[0]!.name as ts.Identifier).text;
+  const [branch, other] = dispatch.body.statements;
+  if (!branch || !other || !ts.isIfStatement(branch) || branch.elseStatement) return;
+  const condition = stripParens(branch.expression);
+  if (!ts.isBinaryExpression(condition) || condition.operatorToken.kind !== ts.SyntaxKind.BarBarToken) return;
+  const test = stripParens(condition.left);
+  const marker = stripParens(condition.right);
+  if (
+    !ts.isCallExpression(test) ||
+    test.questionDotToken ||
+    !ts.isIdentifier(test.expression) ||
+    test.arguments.length !== 2 ||
+    !identifier(test.arguments[0]!, parameter) ||
+    !ts.isBinaryExpression(marker) ||
+    marker.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !identifier(marker.left, parameter) ||
+    !ts.isNumericLiteral(marker.right)
+  )
+    return;
+  const classifier = test.expression.text;
+  const predicate = source.predicates.get(classifier);
+  const fields = versionFields(test.arguments[1]!);
+  const wordMethod = returnedMember(branch.thenStatement);
+  const otherMethod = returnedMember(other, parameter);
+  if (
+    !fields ||
+    !wordMethod ||
+    !otherMethod ||
+    !predicate?.body ||
+    !fixedParameters(predicate) ||
+    predicate.parameters.length < 1 ||
+    classifier === parameter ||
+    classifier === dispatch.name?.text ||
+    source.writes.has(classifier)
+  )
+    return;
+  const escapeCode = Number(marker.right.text);
+  const first = (predicate.parameters[0]!.name as ts.Identifier).text;
+  const words = [0, 0, 0, 0];
+  for (let char = 0; char < 128; char++) {
+    // The ASCII predicate must be independent of the version argument.
+    const accepted = predicateResult(predicate.body, first, char);
+    if (accepted === undefined) return;
+    if (accepted || char === escapeCode) words[char >>> 5]! |= 1 << (char & 31);
+  }
+  return { ...fields, wordMethod, otherMethod, words };
+}
+export interface AsciiTokenRegion extends TokenClassifier, NonNullable<ReturnType<typeof closedCursor>> {
+  readonly first: ts.Statement;
+  readonly context: ts.Identifier;
+  readonly save: string;
+  readonly locations: string;
+  readonly override: string;
+  readonly dispatch: string;
+  readonly dispatchSource: string;
+}
+
+function propertyOf(expression: ts.Expression) {
+  const prop = stripParens(expression);
+  if (ts.isPropertyAccessExpression(prop) && ts.isIdentifier(prop.name) && !prop.questionDotToken) return prop;
+}
+
+function tailRoute(branch: ts.Statement) {
+  if (!ts.isIfStatement(branch) || !branch.elseStatement) return;
+  const override = propertyOf(branch.expression);
+  const outer = expressionOf(branch.elseStatement);
+  if (
+    !override ||
+    !ts.isIdentifier(override.expression) ||
+    !outer ||
+    !ts.isCallExpression(outer) ||
+    outer.questionDotToken ||
+    outer.arguments.length !== 1
+  )
+    return;
+  const nested = stripParens(outer.arguments[0]!);
+  if (!ts.isCallExpression(nested) || nested.questionDotToken || nested.arguments.length) return;
+  const dispatch = thisMember(outer.expression);
+  const forward = thisMember(nested.expression);
+  if (dispatch && forward) return { dispatch, forward, override, context: override.expression };
+}
+
+function tokenState(save: ts.Statement, locate: ts.Statement, eof: ts.Statement) {
+  const assignment = expressionOf(save);
+  if (!assignment || !ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+    return;
+  const start = thisMember(assignment.left);
+  const position = thisMember(assignment.right);
+  if (
+    !start ||
+    !position ||
+    !ts.isIfStatement(locate) ||
+    locate.elseStatement ||
+    !ts.isIfStatement(eof) ||
+    eof.elseStatement
+  )
+    return;
+  const locations = propertyOf(locate.expression);
+  const condition = stripParens(eof.expression);
+  if (
+    !locations ||
+    !ts.isBinaryExpression(condition) ||
+    condition.operatorToken.kind !== ts.SyntaxKind.GreaterThanEqualsToken ||
+    thisMember(condition.left) !== position
+  )
+    return;
+  const length = propertyOf(condition.right);
+  const input = length?.name.text === "length" && thisMember(length.expression);
+  if (input) return { start, position, input, locations };
+}
+
+/** The live context initialization and the following effectful statement precede the region. */
+export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefined {
+  const source = body.getSourceFile();
+  if (
+    !ts.isFunctionExpression(body.parent) ||
+    !fixedParameters(body.parent) ||
+    body.parent.parameters.length ||
+    body.statements.length !== 6 ||
+    !isClosedJsModule(source)
+  )
+    return;
+  const [context, , save, locate, eof, route] = body.statements;
+  const local = localInitializer(context!);
+  const state = tokenState(save!, locate!, eof!);
+  const tail = tailRoute(route!);
+  if (!local || !state || !tail || tail.context.text !== local.name) return;
+  const cursor = closedCursor(source, tail.forward, state.position, state.input);
+  const module = facts(source);
+  const dispatch = module.methods.get(tail.dispatch);
+  const dispatchSource = dispatch && sourceMethodIdentity(dispatch);
+  const classifier = dispatch && tokenClassifier(dispatch, module);
+  const options = thisMember(state.locations.expression);
+  if (!cursor || !dispatchSource || !classifier || options !== classifier.options) return;
+  const keys = [
+    state.start,
+    state.position,
+    state.input,
+    classifier.options,
+    tail.dispatch,
+    cursor.forward,
+    cursor.reader,
+  ];
+  if (
+    new Set(keys).size !== keys.length ||
+    [state.locations.name.text, tail.override.name.text, classifier.version].includes(state.start)
+  )
+    return;
+  return {
+    ...cursor,
+    ...classifier,
+    first: save!,
+    context: tail.context,
+    save: state.start,
+    locations: state.locations.name.text,
+    override: tail.override.name.text,
+    dispatch: tail.dispatch,
+    dispatchSource,
+  };
+}
+
 export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined {
   const fields = cursorFields(loop);
   if (!fields || !ts.isBlock(loop.statement)) return;
@@ -313,34 +549,12 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
   if (lastFlag && !localNames.has(lastFlag)) return;
   const source = loop.getSourceFile();
   if (!isClosedJsModule(source)) return;
-  const { predicates, methods, writes } = facts(source);
+  const { predicates, writes } = facts(source);
   const name = predicate.expression.text;
   const classify = predicates.get(name);
-  const forwarder = methods.get(forward);
-  if (
-    !classify?.body ||
-    writes.has(name) ||
-    !fixedParameters(classify) ||
-    !classify.parameters.length ||
-    !forwarder ||
-    !fixedParameters(forwarder) ||
-    forwarder.parameters.length ||
-    forwarder.body.statements.length !== 1
-  )
-    return;
-  const ret = forwarder.body.statements[0]!;
-  if (!ts.isReturnStatement(ret) || !ret.expression) return;
-  const next = stripParens(ret.expression);
-  if (
-    !ts.isCallExpression(next) ||
-    next.questionDotToken ||
-    next.arguments.length !== 1 ||
-    thisMember(next.arguments[0]!) !== position
-  )
-    return;
-  const reader = thisMember(next.expression);
-  const leaf = reader && methods.get(reader);
-  if (!reader || !leaf || !asciiReader(leaf, input)) return;
+  if (!classify?.body || writes.has(name) || !fixedParameters(classify) || !classify.parameters.length) return;
+  const cursor = closedCursor(source, forward, position, input);
+  if (!cursor) return;
   const bitmap = [0, 0, 0, 0];
   const parameter = (classify.parameters[0]!.name as ts.Identifier).text;
   for (let char = 0; char < 128; char++) {
@@ -349,16 +563,8 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
     if (accepted) bitmap[char >>> 5]! |= 1 << (char & 31);
   }
   if (!bitmap.some((word) => word !== 0)) return;
-  const forwardSource = sourceMethodIdentity(forwarder);
-  const readerSource = sourceMethodIdentity(leaf);
-  if (!forwardSource || !readerSource || [input, position, forward, reader].includes("length")) return;
   return {
-    position,
-    input,
-    forward,
-    forwardSource,
-    reader,
-    readerSource,
+    ...cursor,
     bitmap,
     predicate: name,
     passiveArguments: passiveArguments.map(({ text }) => text),
@@ -435,28 +641,29 @@ export function planAsciiWordEnd(loop: ts.WhileStatement, prefix: PrefixPlan): A
 }
 
 function sourceMethodIdentity(node: ts.FunctionExpression): string | undefined {
-  if (node.pos < 0) return;
+  const assignment = node.parent;
+  if (
+    node.pos < 0 ||
+    !assignment ||
+    !ts.isBinaryExpression(assignment) ||
+    assignment.right !== node ||
+    !ts.isPropertyAccessExpression(assignment.left) ||
+    !assignment.parent ||
+    !ts.isExpressionStatement(assignment.parent) ||
+    !assignment.parent.parent ||
+    !ts.isSourceFile(assignment.parent.parent)
+  )
+    return;
   const source = node.getSourceFile();
   return source.fileName + ":" + node.getStart(source) + ":" + node.end;
 }
 
 const admittedMethods = new WeakMap<ts.SourceFile, ReadonlySet<string>>();
 
-/** Only closures that can feed a proved loop get a compiler-private identity. */
+/** Only closures used by a proved cursor operation get a compiler-private identity. */
 export function asciiPrefixMethodIdentity(node: ts.Node): string | undefined {
-  if (
-    !ts.isFunctionExpression(node) ||
-    node.pos < 0 ||
-    !node.parent ||
-    !ts.isBinaryExpression(node.parent) ||
-    node.parent.right !== node ||
-    !ts.isPropertyAccessExpression(node.parent.left) ||
-    !node.parent.parent ||
-    !ts.isExpressionStatement(node.parent.parent) ||
-    !node.parent.parent.parent ||
-    !ts.isSourceFile(node.parent.parent.parent)
-  )
-    return;
+  const identity = ts.isFunctionExpression(node) && sourceMethodIdentity(node);
+  if (!identity) return;
   const source = node.getSourceFile();
   let methods = admittedMethods.get(source);
   if (!methods) {
@@ -469,13 +676,20 @@ export function asciiPrefixMethodIdentity(node: ts.Node): string | undefined {
           found.add(plan.readerSource);
         }
       }
+      if (ts.isBlock(item) && ts.isFunctionExpression(item.parent) && item.statements.length === 6) {
+        const plan = planAsciiTokenRegion(item);
+        if (plan) {
+          found.add(plan.forwardSource);
+          found.add(plan.readerSource);
+          found.add(plan.dispatchSource);
+        }
+      }
       ts.forEachChild(item, visit);
     };
     visit(source);
     admittedMethods.set(source, (methods = found));
   }
-  const id = sourceMethodIdentity(node);
-  return id && methods.has(id) ? id : undefined;
+  return methods.has(identity) ? identity : undefined;
 }
 
 /** What one switch iteration observably does for a known code unit. */

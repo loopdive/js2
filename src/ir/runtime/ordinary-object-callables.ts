@@ -1,5 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import {
+  ASCII_TOKEN_REGION_BITMAP,
+  ASCII_TOKEN_REGION_BITMAP_WORDS,
+} from "../../shared/contracts/ascii-token-region.js";
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
@@ -159,6 +163,14 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.try-regexp-line-terminator-range": declaration(
     "js.object.try-regexp-line-terminator-range",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL],
+    [I32],
+  ),
+  "js.object.try-ascii-token-region": declaration(
+    "js.object.try-ascii-token-region",
+    [
+      ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNAL),
+      ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
+    ],
     [I32],
   ),
   "js.object.advance-ascii-prefix": declaration(

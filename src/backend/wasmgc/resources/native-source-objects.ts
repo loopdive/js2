@@ -16,6 +16,10 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import {
+  ASCII_TOKEN_REGION_BITMAP,
+  ASCII_TOKEN_REGION_BITMAP_WORDS,
+} from "../../../shared/contracts/ascii-token-region.js";
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import type {
   FunctionReservation,
@@ -313,9 +317,9 @@ function arrayTailBody(kind: "read" | "pop" | "push"): Body {
   };
 }
 
-function asciiCursorBody(kind: "methods" | "switch" | "word"): Body {
+function asciiCursorBody(kind: "methods" | "switch" | "word" | "dispatch"): Body {
   return (dependencies, tx) => {
-    const { kernel, flatten, asciiMethodBag } = dependencies;
+    const { kernel, flatten, asciiMethodBag, toBoolean } = dependencies;
     const source = nativeBuiltinFunctionOperands(tx, kernel);
     const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
     const id = realmMethodId("String.prototype", "charCodeAt");
@@ -328,16 +332,21 @@ function asciiCursorBody(kind: "methods" | "switch" | "word"): Body {
           ? undefined
           : kind === "methods"
             ? ({ kind, methodBag } as const)
-            : kernel.entries.some((entry) => entry.id === sliceId)
-              ? ({
-                  kind,
-                  methodBag,
-                  slice: nativeBuiltinFunctionSingletonBinding(tx, kernel, sliceId).getter.handle,
-                  sliceKey: literalKey(tx, dependencies)("slice"),
-                } as const)
-              : undefined;
+            : kind === "dispatch"
+              ? toBoolean && ({ kind, methodBag, toBoolean: toBoolean.handle } as const)
+              : kernel.entries.some((entry) => entry.id === sliceId)
+                ? ({
+                    kind,
+                    methodBag,
+                    slice: nativeBuiltinFunctionSingletonBinding(tx, kernel, sliceId).getter.handle,
+                    sliceKey: literalKey(tx, dependencies)("slice"),
+                  } as const)
+                : undefined;
     if (!mode || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
-      return { locals: [], body: [kind === "word" ? { op: "ref.null.extern" } : { op: "i32.const", value: 0 }] };
+      return {
+        locals: [],
+        body: [kind === "word" ? { op: "ref.null.extern" } : { op: "i32.const", value: kind === "dispatch" ? -1 : 0 }],
+      };
     return buildAdvanceAsciiPrefixDefinition(
       {
         kernel: source,
@@ -529,6 +538,17 @@ const ROWS = {
       if (!date) fail("missing Date storage");
       return writeRealmDateTime(tx.physicalIndex(date));
     },
+  },
+  "js.object.try-ascii-token-region": {
+    signature: {
+      params: [
+        ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNREF),
+        ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
+      ],
+      results: [I32],
+    },
+    literals: ["charCodeAt"],
+    body: asciiCursorBody("dispatch"),
   },
   "js.object.advance-ascii-prefix": {
     signature: {

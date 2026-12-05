@@ -2970,6 +2970,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/shared/contracts/ascii-token-region.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/runtime/contracts/async-provider-schema.ts",
       "state": "clean",
       "layer": "runtime-contracts"

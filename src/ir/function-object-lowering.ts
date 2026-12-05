@@ -440,14 +440,12 @@ export function lowerDynamicMemberCall(
   );
   const value = lowerReceiver();
   const receiver = createsFunctionObjects(cx) ? functionObjectDynamicValue(value, access.expression, cx) : value;
-  const keySource = ts.isPropertyAccessExpression(access) ? undefined : access.argumentExpression;
-  const key = keySource
-    ? functionObjectDynamicValue(cx.lowerExpression(keySource), keySource, cx)
-    : cx.builder.emitBox(
-        cx.builder.emitStringConst((access as ts.PropertyAccessExpression).name.text),
-        irDynamic(JS_TAG_IDS.String),
+  const callee = ts.isPropertyAccessExpression(access)
+    ? namedMemberRead(cx.builder, receiver, access.name.text)
+    : cx.builder.emitDynMemberGet(
+        receiver,
+        functionObjectDynamicValue(cx.lowerExpression(access.argumentExpression), access.argumentExpression, cx),
       );
-  const callee = cx.builder.emitDynMemberGet(receiver, key);
   if (!createsFunctionObjects(cx))
     return applyDynamicCallee(callee, receiver, expr.arguments, notCallable("Value is not callable"), cx);
   const plan = planRegExpLineTerminatorRange(expr);
@@ -676,6 +674,32 @@ function nativeClosureCall(
   const args = argumentSources.map((argument) =>
     builder.emitCoerceToExternref(functionObjectDynamicValue(cx.lowerExpression(argument), argument, cx)),
   );
+  return nativeClosureWithValues(builder, callee, receiver, args, prototypeMethod);
+}
+
+function namedMemberRead(builder: IrFunctionBuilder, receiver: IrValueId, name: string): IrValueId {
+  const key = builder.emitBox(builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String));
+  return builder.emitDynMemberGet(receiver, key);
+}
+
+/** The residual method is looked up after the caller has committed its guarded state. */
+export function callNativeMemberWithValues(
+  builder: IrFunctionBuilder,
+  receiver: IrValueId,
+  access: ts.PropertyAccessExpression,
+  args: readonly IrValueId[],
+): IrValueId {
+  const callee = namedMemberRead(builder, receiver, access.name.text);
+  return nativeClosureWithValues(builder, callee, receiver, args, prototypeMethodCandidate(access));
+}
+
+function nativeClosureWithValues(
+  builder: IrFunctionBuilder,
+  callee: IrValueId,
+  receiver: IrValueId,
+  args: readonly IrValueId[],
+  prototypeMethod?: string,
+): IrValueId {
   const result = builder.emitCall(
     irClosureMethodReference(args.length),
     [builder.emitCoerceToExternref(receiver), builder.emitCoerceToExternref(callee), ...args],
