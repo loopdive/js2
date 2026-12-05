@@ -79,6 +79,21 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
     180_000,
   );
 
+  it(
+    "reads a string argument's first indexed property and misses on an empty string",
+    () => agreesWithNode("function f(v){ return v['0']; } var out = f('abc') + ',' + String(f(''));"),
+    180_000,
+  );
+
+  it(
+    "reads the realm's charAt function from a primitive string argument",
+    () =>
+      agreesWithNode(
+        "function f(v){ return v.charAt; } var out = typeof f('a') + ',' + String(f('a') === String.prototype.charAt);",
+      ),
+    180_000,
+  );
+
   // C3: the catalog's Object.prototype keys are the one list. (#7354 C2) Off an object, a data key is found on the
   // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. The accessor
   // `__proto__` is the only key no object can answer, so it still refuses at compile time.
@@ -127,9 +142,7 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's
   // writable data key `toString` creates an own property (tests/issue-7354-f1-function-kind.test.ts).
   it.each([
-    ["B23: a string's index key", "function f(v){ return v['0']; } f('abc');"],
     ["B24: Number.prototype.toFixed", "function f(v){ return v.toFixed; } f(1);"],
-    ["B24: String.prototype.charAt", "function f(v){ return v.charAt; } f('a');"],
     ["B24: Object.prototype.valueOf", "function f(v){ return v.valueOf; } f(true);"],
     // C6: the `__proto__` accessor's setter answers for a primitive receiver even in strict code.
     ["C6: a sloppy __proto__ write", "function f(v){ v.__proto__ = 2; } f(1);"],
@@ -138,7 +151,7 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
 
   // The kinds that answer still answer beside an aborting one.
   it(
-    "answers a nullish receiver's TypeError where its string arm would abort",
+    "throws TypeError when a length read receives null or undefined",
     () =>
       agreesWithNode(
         "function f(v){ try { return v.length; } catch (e) { return 'T'; } } var out = ''; out = out + f(undefined); out = out + f(null);",

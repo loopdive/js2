@@ -2,10 +2,12 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { STRING_ELEMENTS, arrayLikeReceiver, indexKey, lengthOfArrayLike } from "./dynamic-array-like.js";
-import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
+
+import { appendText, emptyText } from "./slot-instrs.js";
 
 const METHOD = "join";
 
@@ -23,18 +25,9 @@ function joinElements(
   separator: IrValueId | undefined,
   result: IrValueId,
 ): IrInstr[] {
-  const [length, separatorText, zero, empty, initial] = Array.from({ length: 5 }, b.fresh);
+  const [length, separatorText, zero] = Array.from({ length: 3 }, b.fresh);
   const output = b.slot(`${METHOD} output`, { kind: "externref" });
-  const append = (text: IrValueId): IrInstr[] => {
-    const [stored, previous, joined, carrier] = Array.from({ length: 4 }, b.fresh);
-    return [
-      readSlot(output, stored, CARRIER),
-      b.intrinsic(instr, "js.value.as_string", [stored], previous),
-      b.concat(previous, text, joined),
-      carried(joined, carrier),
-      writeSlot(output, carrier),
-    ];
-  };
+  const append = (text: IrValueId) => appendText(b, instr, output, text);
   const defaultSeparator = (r: IrValueId) => [b.text(",", r)];
   const separatorConversion = () => {
     if (separator === undefined) return defaultSeparator(separatorText);
@@ -60,9 +53,7 @@ function joinElements(
     ...lengthOfArrayLike(b, instr, object, length).instrs,
     ...separatorConversion(),
     numberConst(0, zero),
-    b.text("", empty),
-    carried(empty, initial),
-    writeSlot(output, initial),
+    ...emptyText(b, output),
     ...indexLoop(b, `${METHOD} index`, zero, length, visit),
     readSlot(output, result, CARRIER),
   ];
