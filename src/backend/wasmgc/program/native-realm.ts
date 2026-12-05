@@ -498,9 +498,10 @@ function reserveKernelResources(
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
+    split: features.includes("js.object.regexp-split"),
   };
   const regexpMatch =
-    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec)
+    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec || regexpUses.split)
       ? reserveNativeRealmRegExpMatch(
           tx,
           key + ":regexp-vm",
@@ -768,6 +769,7 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
       if (!error) fail("missing RegExp RangeError");
       k.regexpMatch.fill({
         kernel,
+        defineData: k.descriptors.defineData.handle,
         ...(k.arrays ? { arrays: k.arrays } : {}),
         stepCapThrow: [
           ...kernel.text("RegExp exceeded the native step budget"),

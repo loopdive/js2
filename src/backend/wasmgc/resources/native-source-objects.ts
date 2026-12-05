@@ -293,6 +293,11 @@ const ROWS = {
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
     formatsIndexKeys: true,
   },
+  "js.object.regexp-split": {
+    binds: ({ regexpMatch }) => regexpMatch?.split ?? fail("missing RegExp split VM"),
+    literals: REGEXP_MATCH_LITERALS,
+    formatsIndexKeys: true,
+  },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
     body: (_dependencies, _tx, _helpers, daysFromCivil): SourceObjectDefinition => {
@@ -353,14 +358,16 @@ const ROWS = {
     formatsIndexKeys: true,
     body: ({ kernel, flatten, arrays, descriptors }, tx, _records, _daysFromCivil, indexOf) => {
       if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
-      return buildStringSplitDefinition({
-        strings: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
-        flatten: flatten.flatten.handle,
-        indexOf,
-        createArray: arrays.create.handle,
-        indexKey: arrays.indexKey.handle,
-        defineData: descriptors.defineData.handle,
-      });
+      return buildStringSplitDefinition(
+        {
+          strings: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+          flatten: flatten.flatten.handle,
+          createArray: arrays.create.handle,
+          indexKey: arrays.indexKey.handle,
+          defineData: descriptors.defineData.handle,
+        },
+        { indexOf },
+      );
     },
   },
   "js.object.string-trim": {
