@@ -110,6 +110,7 @@ export function programObjects(
   const methodValues = new Set<string>();
   const objectMethodValues = new Map<string, readonly RealmObject[]>();
   let globalObject = false;
+  let bigintPrototype = false;
   let deletes = false;
   let createsFromPrototype = false;
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
@@ -177,6 +178,7 @@ export function programObjects(
       ((ts.isNewExpression(access) && access.expression === node) || read?.member === "prototype")
     )
       wrappers.add(ctor.name);
+    bigintPrototype ||= ctor?.family === "bigint" && read?.member === "prototype";
     if (ctor?.family === "object") {
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && HELD_OBJECT_STATICS.includes(read.member)) staticValues.add(read.member);
@@ -256,6 +258,7 @@ export function programObjects(
     globalObject,
     realmFamilies,
     wrappers,
+    bigintPrototype,
     mayHoldStringObjects,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,

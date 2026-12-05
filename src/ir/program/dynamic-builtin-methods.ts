@@ -36,6 +36,7 @@ import {
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import { objectTagOf } from "./dynamic-object-tag.js";
 import { numberToStringRadix, type RadixArgument } from "./number-to-string-radix.js";
+import { bigintMethodAnswer, bigintMethodId } from "./dynamic-bigint.js";
 
 /** A built-in method a call may reach: whether the method read is it (`instrs` into `cond`), and its answer. */
 export interface BuiltinMethodTest {
@@ -186,7 +187,7 @@ function objectPrototypeMethodTest(
                 ? object.instrs
                 : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
             },
-            thisKinds(b, call, receiverKinds(b, receiver, call.detached === true)),
+            thisValueKinds(b, call),
             CARRIER,
           );
   return identityTest(b, instr, objectPrototypeMethodId(name), method, answer);
@@ -214,6 +215,9 @@ const thisKinds = (
   call: ConversionCall,
   kinds: readonly CarrierKind[] = b.kinds.kindsOf(call.receiver),
 ): readonly CarrierKind[] => (call.converting === undefined ? kinds : [call.converting]);
+/** {@link thisKinds} of a method that reads its `this` as a value ({@link receiverKinds}). */
+const thisValueKinds = (b: ChainBuilders, call: ConversionCall): readonly CarrierKind[] =>
+  thisKinds(b, call, receiverKinds(b, call.receiver, call.detached === true));
 /** A conversion method the realm holds: the catalog ids of its function objects, and its test at a call. */
 export interface ConversionMethod {
   readonly ids: readonly string[];
@@ -223,7 +227,8 @@ export interface ConversionMethod {
 /**
  * The realm's conversion methods a method read under `name` may be, in the order a call tests them:
  * Error.prototype.toString where a value may be an error, a wrapper prototype's `valueOf` / `toString` where a value
- * may be a wrapper, (#7574) Object.prototype's where the program can obtain the root. The one list OrdinaryToPrimitive,
+ * may be a wrapper, (#7732) BigInt.prototype's where a value may be a BigInt, (#7574) Object.prototype's where the
+ * program can obtain the root. The one list OrdinaryToPrimitive,
  * P1's call, the object tag and (#7557) the built-in caller share.
  */
 export function conversionMethods(program: LegalizationProgram, name: string): ConversionMethod[] {
@@ -245,6 +250,21 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
             ids: wrappers.map((wrapper) => wrapperMethodId(wrapper, name)),
             test: (b: BuiltinMethodBuilders, { instr, method, receiver, radix }: ConversionCall) =>
               wrapperMethodTest(b, instr, program, name, method, receiver, radix),
+          },
+        ]
+      : []),
+    ...(holdsFamily(program, "bigint")
+      ? [
+          {
+            ids: [bigintMethodId(name)],
+            test: (b: BuiltinMethodBuilders, call: ConversionCall) =>
+              identityTest(
+                b,
+                call.instr,
+                bigintMethodId(name),
+                call.method,
+                bigintMethodAnswer(b, call.instr, name, call.receiver, thisValueKinds(b, call), call.radix),
+              ),
           },
         ]
       : []),
