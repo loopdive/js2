@@ -113,6 +113,12 @@ records that binding the global object there (#7503) must extend this proof. Haz
    no `parent`). Reproduced with the TypeScript API alone; a Module, a function scope, `P.prototype[Symbol.iterator] =
    …` or a non-function value do not crash. The Prepared path reaches it in `refuseImplicitDynamicFlows` and reports
    an `unexpected-internal-throw` invariant. Before this change the `Symbol` refusal hid it. It needs its own issue.
+   Minimal repro, TypeScript API only (`allowJs`, lib esnext, file `test.js`, a Script):
+   `function P(){} var pp = P.prototype; pp[Symbol.iterator] = function () { return 1; };` (also
+   `var o = {}; o[Symbol.iterator] = function () {};`) then `checker.getTypeAtLocation(<the assignment>)` throws
+   `TypeError: Cannot read properties of undefined (reading 'flags')` at `getMembersOfSymbol` ←
+   `getLateBoundSymbol` ← `getSymbolOfDeclaration` ← `getSymbolOfNode` ← `getFunctionExpressionParentSymbolOrSymbol`
+   (`typescript.js` 5.9.3 lines 62288 / 62298 / 54484). The same text with `export {};` does not crash.
 
 **Tests.** `tests/issue-7713-prepared-script-symbol.test.ts` (13): two Script programs agree with node (acorn's
 statement through `P.prototype`, with a non-escaping top-level `this`; an escaping top-level `this` with no write
@@ -121,3 +127,12 @@ of `Symbol`), ten hazards keep base's refusal message (top-level `var Symbol`, `
 `g["Sym" + "bol"] = 1` and `g.Symbol = 1` through an escaped `this`, `eval`), and a sloppy function's plain-call
 `this[k] = 1` aborts at run time. On `19f8c9ec` the three admitting tests fail and the ten refusals pass.
 `tests/prepared-symbol-property-keys.test.ts` (#7773): 8/8 pass.
+
+**acorn, Script form.** INT tree 15 (acorn-int `ca7bba5a` + #7695 `a627f0c4` + #7704 `55b582c0`) merged with this
+branch (`cf5fa49d`, which carries #7773), conflicts resolved in a scratch copy, typecheck clean:
+`dogfood:acorn-prepared --form script`, no peels, no longer stops at the `Symbol` refusal; it stops at the
+TypeScript crash above, at acorn.mjs line 5438 (`pp[Symbol.iterator] = function() {…}`), as an
+`unexpected-internal-throw` invariant in `<module-init>`. The Script form is acorn's dist module minus its export list
+(`scriptForm`), not the UMD build, so its top-level `this` is never passed on: the proof holds through the
+non-escaping-`this` branch; acorn's unknown-key writes (`options[opt] = …`, `this.context[i] = …`, 24 of them) would
+block the by-key branch, which is not needed here.
