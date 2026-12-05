@@ -9,14 +9,14 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, I32, booleanConst, carried } from "./dynamic-value-chains.js";
-import { F64 } from "./dynamic-value-types.js";
+import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { BOOLEAN, CARRIER, I32, booleanConst, boxedBoolean, carried } from "./dynamic-value-chains.js";
+import { F64, numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
 import { toPropertyKey, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { functionChainAnswer } from "./dynamic-function-operations.js";
 import type { RadixArgument } from "./number-to-string-radix.js";
-import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { ownPropertyOfKind } from "./own-property-guards.js";
 
 export type Call = Extract<IrInstr, { kind: "call" }>;
 type Arm = (result: IrValueId) => IrInstr[];
@@ -40,10 +40,7 @@ export interface BuiltinCall {
 export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const numbers = [args[0], args[1]].map((value) => {
     const id = b.fresh();
-    const body: IrInstr[] =
-      value === undefined
-        ? [{ kind: "const", value: { kind: "f64", value: NaN }, result: id, resultType: F64 }]
-        : b.toNumber(instr, value, id);
+    const body: IrInstr[] = value === undefined ? [numberConst(NaN, id)] : b.toNumber(instr, value, id);
     return { id, body };
   });
   const power = b.fresh();
@@ -59,27 +56,15 @@ export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
   ];
 }
 
-/** `value`, the realm's Boolean of `test`, boxed into the carrier `result`. */
-function boxed(b: ObjectStaticBuilders, instr: Call, test: (value: IrValueId) => IrInstr[], result: IrValueId) {
-  const value = b.fresh();
-  return [...test(value), b.intrinsic(instr, "js.boolean.box", [value], result)];
-}
 const constant =
   (answer: boolean) =>
   (result: IrValueId): IrInstr[] => [booleanConst(answer, result)];
 
 const isUncoercible = (kind: CarrierKind): boolean => MEMBER_ACCESS_ARM[kind] === "type-error";
 
-/** The TypeError `message` for an `undefined` or `null` receiver, into the arm's unread answer. */
-const receiverTypeError = (b: ObjectStaticBuilders, call: BuiltinCall, message: string, r: IrValueId): IrInstr[] =>
-  typeErrorThen({ ...b, carrier: CARRIER }, message, b.intrinsic(call.instr, "js.value.undefined", [], r));
-const TO_OBJECT = "Cannot convert undefined or null to object";
-
 /**
  * §20.1.3.2 / §20.1.3.4: ToPropertyKey(V) first, then ToObject(this value) and its own property `P` (enumerable too
- * for `propertyIsEnumerable`). An ordinary object's or a function's own properties are the kernel's; a number's or a
- * Boolean's wrapper owns none; a string's own `length` and indices need the String exotic the realm lacks: the run-time
- * abort.
+ * for `propertyIsEnumerable`), answered per kind by {@link ownPropertyOfKind}.
  */
 export function ownProperty(
   b: ObjectStaticBuilders,
@@ -90,24 +75,15 @@ export function ownProperty(
   const { instr, receiver } = call;
   const argument = call.args[0];
   const [text, key] = [b.fresh(), b.fresh()];
-  const enumerable = method === "propertyIsEnumerable";
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-    switch (MEMBER_ACCESS_ARM[kind]) {
-      case "object":
-      case "function": {
-        const own = (s: IrValueId) =>
-          boxed(b, instr, (t) => b.selectorCall("js.object.has-own", [receiver, key], Number(enumerable), t), s);
-        const known = argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument);
-        return unlessUnheldOwnKey(b, instr, b.program, receiver, known, own)(r);
-      }
-      case "type-error":
-        return receiverTypeError(b, call, TO_OBJECT, r);
-      default:
-        return kind === "number" || kind === "boolean"
-          ? boxed(b, instr, constant(false), r)
-          : b.abort(instr, `Object.prototype.${method} on a string: needs its own length and index properties`, r);
-    }
-  };
+  const owned = ownPropertyOfKind(b, instr, b.program, {
+    object: receiver,
+    key,
+    known: argument === undefined ? "undefined" : constantArgumentOf(b.definitions, argument),
+    enumerable: method === "propertyIsEnumerable",
+    operation: `Object.prototype.${method}`,
+  });
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    isUncoercible(kind) ? typeErrorAnswer(b, instr, TO_OBJECT, r) : owned(kind, r);
   return [
     // A missing argument is `undefined`, whose ToString is "undefined".
     ...(argument === undefined ? [b.text("undefined", text)] : toPropertyKey(b, instr, argument, text)),
@@ -124,7 +100,7 @@ export function ownProperty(
 export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const { instr, receiver } = call;
   const argument = call.args[0];
-  if (argument === undefined) return boxed(b, instr, constant(false), result);
+  if (argument === undefined) return boxedBoolean(b, instr, constant(false), result);
   const walk = (kind: CarrierKind) =>
     isOrdinaryObject(kind)
       ? (s: IrValueId) => [realmCall("js.object.inherits", [argument, receiver], s)]
@@ -137,22 +113,22 @@ export function prototypeOf(b: ObjectStaticBuilders, call: BuiltinCall, result: 
       receiver,
       r,
       (thisKind, s) =>
-        isUncoercible(thisKind) ? receiverTypeError(b, call, TO_OBJECT, s) : boxed(b, instr, walk(kind), s),
+        isUncoercible(thisKind) ? typeErrorAnswer(b, instr, TO_OBJECT, s) : boxedBoolean(b, instr, walk(kind), s),
       receiverKinds(b, call.receiver, call.detached),
       CARRIER,
     );
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    kind === "function" || isOrdinaryObject(kind) ? onObject(kind, r) : boxed(b, instr, constant(false), r);
+    kind === "function" || isOrdinaryObject(kind) ? onObject(kind, r) : boxedBoolean(b, instr, constant(false), r);
   return b.kindChain(instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
 
 /** (#7352) §23.1.2.2 IsArray of the call's first argument: the realm's array brand of an object, else `false`. */
 export function isArray(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const argument = call.args[0];
-  if (argument === undefined) return boxed(b, call.instr, constant(false), result);
+  if (argument === undefined) return boxedBoolean(b, call.instr, constant(false), result);
   const brand = (s: IrValueId) => b.selectorCall("js.object.has-brand", [argument], REALM_BRAND.array, s);
   const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
-    boxed(b, call.instr, isOrdinaryObject(kind) ? brand : constant(false), r);
+    boxedBoolean(b, call.instr, isOrdinaryObject(kind) ? brand : constant(false), r);
   return b.kindChain(call.instr, argument, result, arm, b.kinds.kindsOf(argument), CARRIER);
 }
 
@@ -253,7 +229,7 @@ function stringMethodReceiver(
     ...b.anyKind(instr, uncoercible, receiver, refused),
     b.branch(
       refused,
-      (r) => receiverTypeError(b, call, `String.prototype.${name} called on null or undefined`, r),
+      (r) => typeErrorAnswer(b, call.instr, `String.prototype.${name} called on null or undefined`, r),
       algorithm,
       result,
       CARRIER,

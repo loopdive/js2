@@ -171,21 +171,13 @@ Implemented as planned, with the plan changes above. Further deviations:
   (`plainObjectRows`) and their `NATIVE_VALUE_INTRINSICS` entries
   (`plainObjectIds`) come from that one description. The console's entries are
   appended (the list is positional); Math's keep their positions.
-- `program/slot-instrs.ts` holds the instructions the legalized built-ins
-  write over the function's slots: f64 constants and slot access,
-  `countedLoop`, and a string accumulated in a carrier slot (`emptyText`,
-  `appendText`). The argument-vector helpers (`closureCall`, `argumentCount`,
-  `argumentOf`, `forEachArgument` over `countedLoop`) sit beside
-  `CALL_ARGUMENTS` in `dynamic-function-methods.ts`. `Array.prototype.join`,
-  `String.fromCharCode`, `Date.UTC`, the Array constructors,
-  `Function.prototype` methods and the console use them. The "separator before
-  every element but the first" step is not shared: join tests `index > 0`, the
-  console tests `index == 0` because it also needs that answer for the format
-  check.
+- `program/slot-instrs.ts` shares string accumulation between join and the
+  console. `forEachArgument` in `dynamic-index-loop.ts` uses the existing
+  f64 index loop for the console, String.fromCharCode and Array.prototype.push.
+  The caller-vector count comes from `dynamic-realm-calls.ts`.
 
-Known gaps: node's console has more members (`createTask`, which abort) and
-a non-root prototype; `call` passes at most three arguments (the
-existing `CALL_ARGUMENTS` abort).
+Known gaps include Node's additional console members (access to `createTask`
+aborts) and its non-root prototype.
 
 ## Test Results
 

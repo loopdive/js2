@@ -12,12 +12,12 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
-import { realmCall } from "./dynamic-realm-calls.js";
+import { argumentCount, realmCall } from "./dynamic-realm-calls.js";
 import { I32 } from "./dynamic-value-chains.js";
 import { TO_STRING_ARM, article } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
-import { argumentCount, forEachArgument } from "./dynamic-function-methods.js";
-import { appendText, emptyText, number, read, statement, when } from "./slot-instrs.js";
+import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { forEachArgument, readSlot } from "./dynamic-index-loop.js";
+import { appendText, emptyText } from "./slot-instrs.js";
 
 const FORMAT = "console output of a format string: node formats it with util.format";
 
@@ -49,11 +49,17 @@ export function consoleWrite(b: ObjectStaticBuilders, call: BuiltinCall, result:
   return [
     ...emptyText(b, output),
     ...appended,
-    read(output, stored, CARRIER),
+    readSlot(output, stored, CARRIER),
     b.intrinsic(instr, "js.value.as_string", [stored], text),
     b.text("\n", newline),
     b.concat(text, newline, line),
-    { kind: "call", target: irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN), args: [line], ...statement },
+    {
+      kind: "call",
+      target: irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN),
+      args: [line],
+      result: null,
+      resultType: null,
+    },
     b.intrinsic(instr, "js.value.undefined", [], result),
   ];
 }
@@ -75,17 +81,17 @@ function vectorArguments(
   append: (value: IrValueId, formats: Formats) => IrInstr[],
   separate: () => IrInstr[],
 ): IrInstr[] {
-  const [count, one, many] = Array.from({ length: 3 }, b.fresh);
-  const slot = b.slot("console argument", { kind: "f64" });
+  const [count, zero, one, many] = Array.from({ length: 4 }, b.fresh);
   return [
     argumentCount(vector, count),
-    number(1, one),
+    numberConst(0, zero),
+    numberConst(1, one),
     { kind: "binary", op: "f64.gt", lhs: count, rhs: one, result: many, resultType: BOOLEAN },
-    ...forEachArgument(b, vector, count, slot, (argument, index, { zero }) => {
+    ...forEachArgument(b, "console argument", vector, zero, count, (argument, index) => {
       const [first, formats] = [b.fresh(), b.fresh()];
       return [
         { kind: "binary", op: "f64.eq", lhs: index, rhs: zero, result: first, resultType: BOOLEAN },
-        when(first, [], separate()),
+        statementIf(first, [], separate()),
         { kind: "binary", op: "i32.and", lhs: first, rhs: many, result: formats, resultType: BOOLEAN },
         ...append(argument, formats),
       ];
@@ -158,12 +164,12 @@ function numberText(b: ObjectStaticBuilders, instr: IrInstr, value: IrValueId, r
   const [unboxed, zero, isZero, one, sign, negative] = Array.from({ length: 6 }, b.fresh);
   return [
     b.intrinsic(instr, "js.number.unbox", [value], unboxed),
-    number(0, zero),
+    numberConst(0, zero),
     { kind: "binary", op: "f64.eq", lhs: unboxed, rhs: zero, result: isZero, resultType: BOOLEAN },
     b.branch(
       isZero,
       (r) => [
-        number(1, one),
+        numberConst(1, one),
         { kind: "binary", op: "f64.copysign", lhs: one, rhs: unboxed, result: sign, resultType: F64 },
         { kind: "binary", op: "f64.lt", lhs: sign, rhs: zero, result: negative, resultType: BOOLEAN },
         b.branch(

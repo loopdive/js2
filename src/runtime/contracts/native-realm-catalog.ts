@@ -161,6 +161,8 @@ const NATIVE_OBJECT_STATICS = Object.freeze([
   "defineProperty",
   "getOwnPropertyDescriptor",
   "getOwnPropertyNames",
+  "hasOwn",
+  "keys",
 ] as const);
 export type NativeObjectStatic = (typeof NATIVE_OBJECT_STATICS)[number];
 /** (#7580) The native `Object` statics a realm can hold as function values. */
@@ -229,10 +231,18 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */
-export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as const;
+export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
-export const ARRAY_JOIN_METHOD = "join" as const;
-export const ARRAY_POP_METHOD = "pop" as const;
+export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = ["pop", "push", "indexOf", "join"] as const;
+export const REGEXP_ID = "%RegExp%";
+export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
+export const REGEXP_TEST_METHOD = "test";
+export const REGEXP_EXEC_METHOD = "exec";
+/**
+ * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match and `exec`'s Array. Kept here, below both
+ * the IR and the backend, so neither imports the other for it.
+ */
+export const REGEXP_MATCH_CONTRACTS = Object.freeze(["js.object.regexp-match", "js.object.regexp-exec"] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
@@ -248,10 +258,11 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
   // (#7352) IsArray is the realm's brand test. Its supported prototype methods share the realm caller.
   Array: ["isArray"],
-  "Array.prototype": [ARRAY_JOIN_METHOD, ARRAY_POP_METHOD],
+  "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
+  "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -280,6 +291,14 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
+export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
+export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
+const regexpMethods: readonly Method[] = [
+  [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
+  [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
+  ["toString", 0, ["ToString"]],
+];
+
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
 export const intrinsicId = (name: string) => `%${name}%`;
@@ -566,11 +585,11 @@ const arrayMethods: readonly Method[] = (
     ["forEach", 1],
     ["includes", 1],
     ["indexOf", 1],
-    [ARRAY_JOIN_METHOD, 1],
+    ["join", 1],
     ["keys", 0],
     ["lastIndexOf", 1],
     ["map", 1],
-    [ARRAY_POP_METHOD, 0],
+    ["pop", 0],
     ["push", 1],
     ["reduce", 1],
     ["reduceRight", 1],
@@ -630,6 +649,10 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...plainObjectIds(MATH),
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
+  REGEXP_ID,
+  REGEXP_PROTOTYPE_ID,
+  REGEXP_TEST_ID,
+  REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
@@ -848,6 +871,31 @@ function dateRows(): NativeRealmIntrinsic[] {
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
 
+/** RegExp identities used by native pattern allocation and ordinary method lookup. */
+function regexpRows(): NativeRealmIntrinsic[] {
+  const regexpConstructor = callable(
+    REGEXP_ID,
+    "RegExp",
+    2,
+    "RegExp",
+    ["RegExpAlloc", "RegExpInitialize"],
+    [reference("prototype", REGEXP_PROTOTYPE_ID, false, false)],
+    true,
+    "unavailable",
+  );
+  return [
+    { ...regexpConstructor, aliases: [REGEXP_ID, "RegExp"], identityOnly: ["length", "name", "prototype"] },
+    {
+      ...familyPrototype("RegExp", {}, [
+        reference("constructor", REGEXP_ID),
+        ...methodProperties("RegExp.prototype", regexpMethods),
+      ]),
+      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
+    },
+    ...members("RegExp.prototype", regexpMethods),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows: NativeRealmIntrinsic[] = [
     {
@@ -966,6 +1014,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...dateRows(),
     ...plainObjectRows(MATH),
     ...plainObjectRows(CONSOLE),
+    ...regexpRows(),
   ];
   return rows.map((row) => ({
     ...row,

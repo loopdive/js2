@@ -67,6 +67,7 @@ import {
 import {
   buildArgumentsCountBody,
   buildExtraArgumentBody,
+  buildExtrasVectorBody,
   buildPublishArgcBody,
   buildPublishExtraArgumentsBody,
 } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
@@ -77,6 +78,7 @@ import {
   type NativeBooleanBoxReservations,
 } from "./native-booleans.js";
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";
+import { booleanGetterUse } from "../../../ir/program/native-getter-invocation-requirements.js";
 
 export interface NativeInvocationDependencies {
   readonly source: NativeSourceClosureTypes;
@@ -105,6 +107,7 @@ export interface NativeInvocationReservations {
   readonly argumentsLength?: FunctionReservation;
   readonly publishArgc?: FunctionReservation;
   readonly argumentExtra?: FunctionReservation;
+  readonly extrasVector?: FunctionReservation;
   readonly publishExtras: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly isUndefined: FunctionReservation;
   readonly methods: readonly { readonly arity: number; readonly function: FunctionReservation }[];
@@ -164,13 +167,7 @@ function authenticate(
   requireNativeSourceClosureTypes(tx, dependencies.source, requirements.source);
   requireNativeValueReservations(tx, dependencies.values, dependencies.valuePlan, dependencies.valueDependencies);
   requireNativeVectorTypeReservations(tx, dependencies.vectors, dependencies.vectorPlan);
-  const needsBooleanBox = requirements.getterUses.some((use) =>
-    objectResultIsBoolean(
-      requirements.source.demands.owners.find((row) => row.unitId === use.liftedUnitId)?.projectedFunction
-        .closureSubtype?.signature.returnType,
-    ),
-  );
-  if (needsBooleanBox && !dependencies.booleanBoxes)
+  if (booleanGetterUse(requirements) && !dependencies.booleanBoxes)
     fail("selected Boolean getter needs its actual native Boolean BOX owner");
   if (dependencies.booleanBoxes)
     requireNativeBooleanBoxReservations(
@@ -249,6 +246,7 @@ export function reserveNativeInvocationResources(
     ...(requirements.argumentsLength ? [key("arguments-length")] : []),
     ...(requirements.publishArgc ? [key("publish-argc")] : []),
     ...(requirements.argumentExtra ? [key("argument-extra")] : []),
+    ...(requirements.extrasVector ? [key("extras-vector")] : []),
     ...requirements.publishExtrasArities.map((arity) => key(`publish-extras:${arity}`)),
     ...requirements.methodArities.map((arity) => key(`method:${arity}`)),
     ...(requirements.applyVector ? [key("apply-vector")] : []),
@@ -294,6 +292,12 @@ export function reserveNativeInvocationResources(
   const argumentExtra = requirements.argumentExtra
     ? tx.reserveFunction(key("argument-extra"), "__closure_argument_extra", {
         params: [{ kind: "i32" }],
+        results: [{ kind: "externref" }],
+      })
+    : undefined;
+  const extrasVector = requirements.extrasVector
+    ? tx.reserveFunction(key("extras-vector"), "__closure_extras_vector", {
+        params: [],
         results: [{ kind: "externref" }],
       })
     : undefined;
@@ -361,6 +365,7 @@ export function reserveNativeInvocationResources(
     ...(argumentsLength ? { argumentsLength } : {}),
     ...(publishArgc ? { publishArgc } : {}),
     ...(argumentExtra ? { argumentExtra } : {}),
+    ...(extrasVector ? { extrasVector } : {}),
     publishExtras,
     isUndefined,
     methods,
@@ -386,6 +391,7 @@ export function reserveNativeInvocationResources(
       ...(argumentsLength ? [argumentsLength] : []),
       ...(publishArgc ? [publishArgc] : []),
       ...(argumentExtra ? [argumentExtra] : []),
+      ...(extrasVector ? [extrasVector] : []),
       ...publishExtras.map((row) => row.function),
       isUndefined,
       ...methods.map((row) => row.function),
@@ -620,6 +626,7 @@ export function fillNativeInvocationResources(
       locals: [],
       body: buildExtraArgumentBody(state, pack.undefinedValue.handle),
     });
+  if (pack.extrasVector) tx.fillFunction(pack.extrasVector, { locals: [], body: buildExtrasVectorBody(state) });
   for (const row of pack.publishExtras)
     tx.fillFunction(row.function, { locals: [], body: buildPublishExtraArgumentsBody(state, row.arity) });
   if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });

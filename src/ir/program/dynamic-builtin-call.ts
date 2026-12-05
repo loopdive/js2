@@ -12,17 +12,16 @@ import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { Call } from "./builtin-method-algorithms.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
 import {
-  argumentCount,
   argumentOf,
-  forEachArgument,
   functionMethodRungs,
   type CallerCall,
   type FunctionMethodBuilders,
 } from "./dynamic-function-methods.js";
 import { heldAsValue, heldBuiltinRungs, type BuiltinRung } from "./dynamic-prototype-methods.js";
 import type { LegalizationProgram } from "./dynamic-value-kinds.js";
-import { realmCall } from "./dynamic-realm-calls.js";
-import { CARRIER, F64, carried } from "./dynamic-value-types.js";
+import { argumentCount, realmCall } from "./dynamic-realm-calls.js";
+import { forEachArgument } from "./dynamic-index-loop.js";
+import { CARRIER, carried, numberConst } from "./dynamic-value-types.js";
 
 /** The most arguments a held built-in reads (`Object.defineProperty`'s three). */
 const BUILTIN_ARGUMENTS = 3;
@@ -47,7 +46,7 @@ export const heldNonConstructors = (program: LegalizationProgram): readonly stri
 ];
 
 /** The legalized body `__ir_realm_builtin_call(callee, this, args)`, into the call's result. */
-export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call, argumentIndexSlot: () => number): IrInstr[] {
+export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call): IrInstr[] {
   const [callee, receiver, vector] = instr.args as [IrValueId, IrValueId, IrValueId];
   const reads = Array.from({ length: BUILTIN_ARGUMENTS }, (_, index) => argumentOf(b, vector, index));
   const args = reads.map((read) => read.value);
@@ -73,30 +72,20 @@ export function dynamicBuiltinCall(b: FunctionMethodBuilders, instr: Call, argum
   if (!holdsFromCharCode(b.program)) return fixed(instr.result!);
   return builtinMethodChain(
     b,
-    [
-      () =>
-        identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) =>
-          fromCharCode(b, instr, vector, r, argumentIndexSlot()),
-        ),
-    ],
+    [() => identityTest(b, instr, STRING_FROM_CHAR_CODE_ID, callee, (r) => fromCharCode(b, instr, vector, r))],
     fixed,
     CARRIER,
   )(instr.result!);
 }
 
 /** Convert the argument vector left to right into one preallocated UTF-16 array. */
-function fromCharCode(
-  b: FunctionMethodBuilders,
-  instr: Call,
-  vector: IrValueId,
-  result: IrValueId,
-  indexSlot: number,
-): IrInstr[] {
-  const [count, buffer] = [b.fresh(), b.fresh()];
+function fromCharCode(b: FunctionMethodBuilders, instr: Call, vector: IrValueId, result: IrValueId): IrInstr[] {
+  const [count, buffer, zero] = [b.fresh(), b.fresh(), b.fresh()];
   return [
     argumentCount(vector, count),
     realmCall("js.object.string-buffer", [count], buffer),
-    ...forEachArgument(b, vector, count, indexSlot, (argument, index) => {
+    numberConst(0, zero),
+    ...forEachArgument(b, "fromCharCode index", vector, zero, count, (argument, index) => {
       const numeric = b.fresh();
       return [
         ...b.toNumber(instr, argument, numeric),

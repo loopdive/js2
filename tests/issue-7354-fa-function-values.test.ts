@@ -165,12 +165,7 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     ],
     // (#7354 L0c) A nested closure writing a parameter shares the carrier's cell now
     // (tests/issue-7354-l0c-captured-writes.test.ts).
-    [
-      "`arguments` aliasing a written parameter",
-      "var f = function (a) { a = 2; return arguments[0]; }; f(1);",
-      // (#7562) the function's own arguments object, beyond `arguments.length`, is refused by name.
-      "arguments object beyond arguments.length",
-    ],
+    // (#7717) `arguments` aliasing a written parameter: an agreement test below.
     // (#7691) A closure assigned to a parameter is stored as its function value (tests/issue-7691.test.ts).
     // (#7354 L0c) A closure reading a local declared after it now reads the hoisted `var` (an agreement test below).
     // (#7354 F1) `+=` on a parameter, `+`, `String(f)` and `typeof` of a function value:
@@ -179,6 +174,10 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   ])("refuses %s by name", async (_, program, message) => {
     expect(await refusal(program)).toContain(message);
   });
+
+  // (#7717) A sloppy closure's mapped arguments object aliases its written parameter.
+  it("reads `arguments` aliasing a written parameter", () =>
+    agreesWithNode("var f = function (a) { a = 2; return arguments[0]; }; var out = String(f(1)) + f(5, 6);"));
 
   // (#7354 L0c) JavaScript hoists the `var`: a function body binds a local read before its declaration at entry.
   it("reads a local declared after the closure that reads it", () =>

@@ -74,6 +74,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.defineProperty%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyNames%",
+      "%Object.hasOwn%",
+      "%Object.keys%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
@@ -109,8 +111,10 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.valueOf%",
       "%Array%",
       "%Array.isArray%",
+      "%Array.prototype.indexOf%",
       "%Array.prototype.join%",
       "%Array.prototype.pop%",
+      "%Array.prototype.push%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
@@ -122,6 +126,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%console.error%",
       "%console.info%",
       "%console.debug%",
+      "%RegExp.prototype.exec%",
+      "%RegExp.prototype.test%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
