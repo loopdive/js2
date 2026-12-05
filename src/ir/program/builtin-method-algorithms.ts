@@ -214,7 +214,7 @@ function stringOffset(
   ];
 }
 
-function stringMethodReceiver(
+export function stringMethodReceiver(
   b: ObjectStaticBuilders,
   call: BuiltinCall,
   name: string,

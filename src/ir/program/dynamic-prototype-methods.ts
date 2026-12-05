@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { split } from "./dynamic-string-split.js";
 import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
@@ -107,7 +108,7 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf, charCodeAt };
+const STRING_ALGORITHMS = { trim, indexOf, charCodeAt, split };
 const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
 
 /**

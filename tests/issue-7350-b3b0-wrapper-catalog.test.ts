@@ -90,7 +90,9 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
         members.filter((member) => member.callable?.implementation === "native").map((member) => member.id),
       ).toEqual([
         ...(name === "String" ? ["%String.fromCharCode%"] : []),
-        ...(name === "String" ? ["%String.prototype.charCodeAt%", "%String.prototype.indexOf%"] : []),
+        ...(name === "String"
+          ? ["%String.prototype.charCodeAt%", "%String.prototype.indexOf%", "%String.prototype.split%"]
+          : []),
         `%${name}.prototype.toString%`,
         ...(name === "String" ? ["%String.prototype.trim%"] : []),
         `%${name}.prototype.valueOf%`,
