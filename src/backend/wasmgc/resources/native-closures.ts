@@ -2,7 +2,7 @@
 
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
 import {
   createSignatureWrapperShape,
   createBuiltinFunctionMetadataShape,
@@ -703,11 +703,12 @@ function requireClosureOwner(tx: PhysicalModuleReservations, pack: NativeClosure
   if (!owner.complete && tx.state !== "reserving") fail("unfinished closure pack requires reserving phase");
   assertPrefixEvidence(owner);
   same(requestData(owner.requirements), owner.snapshot, "stale closure request sequence");
-  same(
-    declareNativeClosureResources(symbolicRequirements(owner.requirements)),
-    owner.plan,
-    "stale closure declaration plan",
-  );
+  const requirements = symbolicRequirements(owner.requirements);
+  // Reservation authenticated the entire derivation. Its immutable result is current iff its
+  // inputs still agree; an externally supplied mutable plan also needs its derived fields checked.
+  if (isDeeplyFrozenPreparedIrValue(owner.plan))
+    same(requirements, owner.plan.requirements, "stale closure declaration plan");
+  else same(declareNativeClosureResources(requirements), owner.plan, "stale closure declaration plan");
   if (
     owner.requirements.referenceTypes.length !== owner.external.length ||
     owner.external.some((token, index) => token !== owner.requirements.referenceTypes[index])
