@@ -243,7 +243,18 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
-export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf", "charCodeAt", "replace"] as const;
+export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
+  "trim",
+  "indexOf",
+  "lastIndexOf",
+  "replace",
+  "charCodeAt",
+  "charAt",
+  "slice",
+  "substr",
+  "substring",
+] as const;
+export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
