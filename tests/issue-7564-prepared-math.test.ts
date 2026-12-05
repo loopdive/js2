@@ -149,6 +149,21 @@ describe("ordinary properties on the partial Math object", () => {
       expect(await refusal(source("abs", "-2"), runnerOptions())).toContain("Math.abs has no materialized function");
     },
   );
+  it("inherits the Math string tag through ordinary prototypes", { timeout: SLOW }, async () => {
+    await agreesWithNode(
+      `var child = Object.create(Math), grandchild = Object.create(child);
+       function tag(x) { return Object.prototype.toString.call(x); }
+       var out = tag(Math) + ":" + tag(child) + ":" + tag(grandchild) + ":" + tag({}) + ":" + tag(Object.create(null));`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  });
+  it.each(["('abs')", "'a'+'bs'"])("refuses a dynamic call for the known key %s", { timeout: SLOW }, async (key) => {
+    expect(
+      await refusal(`var m=Math; m.abs=function(){return 19}; var out=Math[${key}](-2);`, runnerOptions()),
+    ).toContain("Math.abs has no materialized function");
+  });
   it("rejects incomplete own-name enumeration", { timeout: SLOW }, async () => {
     await abortsAtRunTime("var ns = Object.getOwnPropertyNames(Math);", runnerOptions());
   });

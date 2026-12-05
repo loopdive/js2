@@ -7,8 +7,8 @@
  */
 import ts from "typescript";
 import type { TypeOracle } from "../checker/oracle.js";
-import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
-import { outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
+import { calledStaticMemberName, isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
+import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
 import { checkerOracleOf } from "./module-bindings.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
@@ -82,7 +82,7 @@ export function classifyIdentifierRead<Binding>(
     // Folded calls never read the singleton. A dynamic call has to load the actual method,
     // which may have been replaced through an alias.
     if (intrinsic === MATH_ID) {
-      const member = calledMemberOf(expr);
+      const member = calledStaticMemberName(expr);
       if (member !== undefined && unmodelledMathMethod(member))
         throw new IrUnsupportedError(
           "method-call-unsupported",
@@ -145,20 +145,6 @@ export function absentGlobalTypeof<Binding>(
   cx: IdentifierReadContext<Binding>,
 ): "undefined" | undefined {
   return classifyIdentifierRead(expr, cx).kind === "absent-global" ? "undefined" : undefined;
-}
-
-function calledMemberOf(receiver: ts.Identifier): string | undefined {
-  const base = outermostParenthesized(receiver);
-  const member = base.parent;
-  if (!(ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member)) || member.expression !== base)
-    return undefined;
-  const callee = outermostParenthesized(member);
-  if (!ts.isCallExpression(callee.parent) || callee.parent.expression !== callee) return undefined;
-  return ts.isPropertyAccessExpression(member)
-    ? member.name.text
-    : ts.isStringLiteralLike(member.argumentExpression)
-      ? member.argumentExpression.text
-      : undefined;
 }
 
 function isTypeofOperand(expr: ts.Identifier): boolean {

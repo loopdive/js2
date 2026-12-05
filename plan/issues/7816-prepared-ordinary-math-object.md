@@ -57,6 +57,14 @@ Wasm that trapped during the replacement because that method has no first-class 
 The reviewed implementation refuses the dynamic call during compilation, before emitting any bytes.
 Folded calls with an unchanged method retain their existing intrinsic path.
 
+Objects built with Math as their prototype inherit its Symbol.toStringTag. This was an
+independent-review counterexample: Object.prototype.toString.call(Object.create(Math)) used to
+return "[object Object]". The object-tag operation now uses the realm's existing prototype walk.
+A direct child, grandchild and user constructor with Math as its prototype all returned
+"[object Math]" in executed Wasm. Ordinary and null-prototype control objects retained
+"[object Object]". A separate control verifies the early refusal for bracketed literal expressions
+such as Math[('abs')] and Math['a'+'bs']; calls use the shared member-access recognizer.
+
 The ES5 getYear control with original propertyHelper.js compiled to identical 278,057-byte Wasm
 on both sides (SHA-256 `e0dd0b35b3bc7252aa4aaa17a96f92d825be404b1b1d4ebb6d1c5a81c86cbdb7`).
 The positive and negative Math controls plus the incoming console tests passed 30/30. Seven
