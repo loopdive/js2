@@ -58,14 +58,16 @@ The branches of `checkCurrent` (`native-object-access-requirements.ts`) and of
 | re-derivation failures (e.g. `descriptor callable allocation changed across projection`) | a borrowed instruction's operands changed in place |
 | `current object requirements differ` | a borrowed `create-null` changed in place to `create-default` |
 | `current prototype requirements differ` | a borrowed `create-with-prototype` operand changed in place |
-| `issued object requirements changed`, `issued prototype requirements changed` | **nothing**: the pack's own rows are the deeply frozen snapshot they are compared with |
+| `issued object requirements changed`, `issued prototype requirements changed` | **nothing**: the pack's own rows are the very objects of the snapshot they are compared with (spread into the frozen pack), whatever the freeze or validation state |
 
 ## Implementation Plan
 
 - `src/shared/contracts/settled-verdict.ts`: `settledAtIssue` reads the shared
   prototype state first, the way `checkUnlessSettled` does. It asks `isImmutable`
-  only when a verdict can settle. Results are unchanged, because a changed
-  prototype never settles.
+  only when a verdict can settle. The verdicts are unchanged, because a changed
+  prototype never settles. The one deliberate narrowing: with validation on and a
+  shared prototype changed, issue no longer runs the bottom-up freeze check.
+  `checkUnlessSettled` already skipped that check in the same state.
 - Delete the two unreachable branches, `issued object requirements changed` and
   `issued prototype requirements changed`. A one-line comment records why only the
   re-derivation remains.
@@ -94,3 +96,6 @@ Acceptance:
   - `issue-3518-native-prototype-requirements`: 19 tests;
   - `issue-7354-perf2-settled-checks`: 16 tests.
 - The restored rows run with validation on, the vitest default.
+- Adversarial review of `ee4325bc`: **APPROVE**. Its two wording nits are folded in:
+  - the comments now say the pack shares the snapshot's own objects;
+  - this plan names the validation narrowing.
