@@ -120,7 +120,7 @@ Commit on `d3ff7357` (adversarial review of `71c63d60`):
 - The comment and the plan no longer claim the checker types `=` by its right operand.
 - Test: a nested receiver `a.b[Symbol.iterator] = function () {}` at Script top level (crashed on `b2b4a981`).
 
-### Follow-up (not fixed here): a Script global initialized by the expando assignment
+### Follow-up (not fixed here, tracked as #7824): a Script global initialized by the expando assignment
 
 `var f = o[Symbol.iterator] = function () {};` and `var f = (0, o[Symbol.iterator] = function () {});` at Script
 top level still fail with the same `'flags'` invariant. Any type query of the declared variable throws: TypeScript
