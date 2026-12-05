@@ -17824,6 +17824,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-callback.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-like.ts",
       "state": "clean",
       "layer": "ir-program"
