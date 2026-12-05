@@ -687,10 +687,16 @@ export function callNativeMemberWithValues(
   builder: IrFunctionBuilder,
   receiver: IrValueId,
   access: ts.PropertyAccessExpression,
-  args: readonly IrValueId[],
+  args: readonly IrValueId[] | (() => readonly IrValueId[]),
 ): IrValueId {
   const callee = namedMemberRead(builder, receiver, access.name.text);
-  return nativeClosureWithValues(builder, callee, receiver, args, prototypeMethodCandidate(access));
+  return nativeClosureWithValues(
+    builder,
+    callee,
+    receiver,
+    typeof args === "function" ? args() : args,
+    prototypeMethodCandidate(access),
+  );
 }
 
 function nativeClosureWithValues(

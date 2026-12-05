@@ -2326,7 +2326,7 @@ function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): v
     return;
   }
   for (let i = 0; i < stmts.length - 1; i++) {
-    emitAsciiTokenRegionAt(stmts[i]!, cx);
+    emitAsciiTokenRegionAt(stmts[i]!, cx, () => functionObjectLoweringHost(cx));
     const done = cx.sourceMap
       ? withNodeSourceSite(cx, stmts[i]!, () => lowerStatementListPrefix(stmts, i, cx))
       : lowerStatementListPrefix(stmts, i, cx);

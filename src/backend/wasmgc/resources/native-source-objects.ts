@@ -543,7 +543,7 @@ const ROWS = {
     signature: {
       params: [
         ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNREF),
-        ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
+        ...Array.from({ length: 2 * ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
       ],
       results: [I32],
     },

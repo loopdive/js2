@@ -2,7 +2,9 @@
 
 import {
   ASCII_TOKEN_REGION_BITMAP,
-  ASCII_TOKEN_REGION_BITMAP_WORDS,
+  ASCII_TOKEN_REGION_PARAMETERS,
+  ASCII_TOKEN_REGION_PUNCTUATION,
+  ASCII_TOKEN_REGION_PUNCTUATION_BITMAP,
   ASCII_TOKEN_REGION_WORD,
   ASCII_TOKEN_REGION_WORD_SHIFT,
   type AsciiTokenRegionField,
@@ -209,7 +211,7 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
   const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = strings;
   const first =
     mode.kind === "dispatch"
-      ? ASCII_TOKEN_REGION_BITMAP + ASCII_TOKEN_REGION_BITMAP_WORDS
+      ? ASCII_TOKEN_REGION_PARAMETERS
       : mode.kind === "word"
         ? 17
         : mode.kind === "terminator"
@@ -313,6 +315,34 @@ function readTerminator(raw: number, terminator: number): Instr[] {
     { op: "i32.ge_u" },
     miss(),
   ];
+}
+
+function writePosition(entry: number, position: number, cursor: number, update: readonly Instr[] = []): Instr[] {
+  return [
+    get(position),
+    get(cursor),
+    ...update,
+    { op: "ref.i31" },
+    { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
+  ];
+}
+
+function punctuationDispatch(character: number, authenticate: readonly Instr[], advance: readonly Instr[]): Instr {
+  return {
+    op: "block",
+    blockType: empty,
+    body: [
+      ...matchBitmap(character, ASCII_TOKEN_REGION_PUNCTUATION_BITMAP),
+      { op: "i32.eqz" },
+      miss(),
+      ...authenticate,
+      ...advance,
+      get(character),
+      n(ASCII_TOKEN_REGION_PUNCTUATION),
+      { op: "i32.or" },
+      { op: "return" },
+    ],
+  };
 }
 
 /** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
@@ -425,12 +455,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     set(cursor),
     { op: "br", depth: 0 },
   ];
-  const publish: Instr[] = [
-    get(position),
-    get(cursor),
-    { op: "ref.i31" },
-    { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
-  ];
+  const publish = writePosition(entry, position, cursor);
   const ordinaryOperand = (local: number): Instr[] => [
     tee(raw),
     test(obj),
@@ -475,6 +500,21 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           miss(),
         ]
       : [];
+  const punctuation =
+    mode.kind === "dispatch"
+      ? punctuationDispatch(
+          character,
+          [
+            ...checkDescriptor(position, true),
+            ...verifySourceMethod(
+              mode.methodBag,
+              asciiTokenRegionOperand("other"),
+              asciiTokenRegionOperand("otherSource"),
+            ),
+          ],
+          writePosition(entry, position, cursor, [n(1), { op: "i32.add" }]),
+        )
+      : undefined;
   const dispatch: Instr[] = [
     ...charAtCursor,
     tee(character),
@@ -486,6 +526,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     get(position),
     field(entry, PROP_ENTRY_FIELD.value),
     { op: "struct.set", typeIdx: entry, fieldIdx: PROP_ENTRY_FIELD.value },
+    ...(punctuation ? [punctuation] : []),
     get(character),
     ...matchBitmap(character, ASCII_TOKEN_REGION_BITMAP),
     n(ASCII_TOKEN_REGION_WORD_SHIFT),

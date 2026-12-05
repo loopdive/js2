@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../../ts-api.js";
-import { namesBeforeScript } from "./ast-scope.js";
+import { namesBeforeScript, resolvesToSourceBinding } from "./ast-scope.js";
 import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
 export interface PrefixPlan {
@@ -399,6 +399,7 @@ export interface AsciiTokenRegion extends TokenClassifier, NonNullable<ReturnTyp
   readonly override: string;
   readonly dispatch: string;
   readonly dispatchSource: string;
+  readonly punctuation?: AsciiPunctuation;
 }
 
 function propertyOf(expression: ts.Expression) {
@@ -444,6 +445,94 @@ function tokenState(save: ts.Statement, locate: ts.Statement, eof: ts.Statement)
   const locations = propertyOf(locate.expression);
   const boundary = cursorFields(eof.expression, ts.SyntaxKind.GreaterThanEqualsToken);
   if (locations && boundary?.position === position) return { ...boundary, start, locations };
+}
+
+interface AsciiPunctuation {
+  readonly otherSource: string;
+  readonly terminal: ts.PropertyAccessExpression;
+  readonly keys: readonly { readonly code: number; readonly token: ts.PropertyAccessExpression }[];
+  readonly bitmap: readonly number[];
+}
+
+function tokenContinuation(statement: ts.Statement) {
+  const exit = singleStatement(statement);
+  if (!exit || !ts.isReturnStatement(exit) || !exit.expression) return;
+  const call = stripParens(exit.expression);
+  if (!ts.isCallExpression(call) || call.questionDotToken || call.arguments.length !== 1) return;
+  const terminal = propertyOf(call.expression);
+  const token = propertyOf(call.arguments[0]!);
+  if (!terminal || !thisMember(terminal) || !token || !ts.isIdentifier(token.expression)) return;
+  return { terminal, namespace: token.expression, token };
+}
+
+/** A nested shadow, including block function declarations and using declarations, invalidates a moved read. */
+function hasBindingInside(owner: ts.FunctionExpression, name: string): boolean {
+  const visit = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === name && isBindingSiteName(node)) || ts.forEachChild(node, visit) === true;
+  return visit(owner);
+}
+
+/** Match a run of source cases with the same guarded cursor update and live completion. */
+function planAsciiPunctuation(
+  caller: ts.FunctionExpression,
+  other: ts.FunctionExpression | undefined,
+  eof: ts.Statement,
+  position: string,
+  words: readonly number[],
+): AsciiPunctuation | undefined {
+  const otherSource = other && sourceMethodIdentity(other);
+  if (
+    !other ||
+    !otherSource ||
+    !sourceMethodIdentity(caller) ||
+    !ts.isIfStatement(eof) ||
+    !fixedParameters(other) ||
+    other.parameters.length !== 1
+  )
+    return;
+  const finish = tokenContinuation(eof.thenStatement);
+  const statement = other.body.statements[0];
+  const parameter = other.parameters[0]!.name;
+  if (
+    !finish ||
+    finish.namespace.text === "arguments" ||
+    !resolvesToSourceBinding(finish.namespace) ||
+    !statement ||
+    !ts.isSwitchStatement(statement) ||
+    !ts.isIdentifier(parameter) ||
+    !identifier(statement.expression, parameter.text) ||
+    hasBindingInside(caller, finish.namespace.text) ||
+    hasBindingInside(other, finish.namespace.text)
+  )
+    return;
+  const keys: { code: number; token: ts.PropertyAccessExpression }[] = [];
+  const bitmap = [0, 0, 0, 0];
+  const seen = new Set<number>();
+  for (const clause of statement.caseBlock.clauses) {
+    if (!ts.isCaseClause(clause)) continue;
+    const label = stripParens(clause.expression);
+    if (!ts.isNumericLiteral(label)) return;
+    const code = Number(label.text);
+    if (seen.has(code)) continue;
+    seen.add(code);
+    if (!Number.isInteger(code) || code < 0 || code >= 128 || words[code >>> 5]! & (1 << (code & 31))) continue;
+    if (clause.statements.length !== 2) continue;
+    const update = expressionOf(clause.statements[0]!);
+    const exit = tokenContinuation(clause.statements[1]!);
+    if (
+      !update ||
+      !ts.isPrefixUnaryExpression(update) ||
+      update.operator !== ts.SyntaxKind.PlusPlusToken ||
+      thisMember(update.operand) !== position ||
+      !exit ||
+      exit.terminal.name.text !== finish.terminal.name.text ||
+      exit.namespace.text !== finish.namespace.text
+    )
+      continue;
+    keys.push({ code, token: exit.token });
+    bitmap[code >>> 5]! |= 1 << (code & 31);
+  }
+  if (keys.length) return { otherSource, terminal: finish.terminal, keys, bitmap };
 }
 
 /** The live context initialization and the following effectful statement precede the region. */
@@ -493,6 +582,13 @@ export function planAsciiTokenRegion(body: ts.Block): AsciiTokenRegion | undefin
     override: tail.override.name.text,
     dispatch: tail.dispatch,
     dispatchSource,
+    punctuation: planAsciiPunctuation(
+      body.parent,
+      module.methods.get(classifier.otherMethod.name.text),
+      eof!,
+      state.position,
+      classifier.words,
+    ),
   };
 }
 
@@ -791,6 +887,7 @@ export function asciiPrefixMethodIdentity(node: ts.Node): string | undefined {
           found.add(plan.forwardSource);
           found.add(plan.readerSource);
           found.add(plan.dispatchSource);
+          if (plan.punctuation) found.add(plan.punctuation.otherSource);
         }
       }
       ts.forEachChild(item, visit);

@@ -169,7 +169,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     "js.object.try-ascii-token-region",
     [
       ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP }, () => EXTERNAL),
-      ...Array.from({ length: ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
+      ...Array.from({ length: 2 * ASCII_TOKEN_REGION_BITMAP_WORDS }, () => I32),
     ],
     [I32],
   ),

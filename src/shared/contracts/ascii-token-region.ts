@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-/** The guarded ASCII token region takes these references followed by its four bitmap words. */
+/** The guarded ASCII token region takes these references followed by its route bitmaps. */
 export const ASCII_TOKEN_REGION_FIELDS = [
   "receiver",
   "position",
@@ -12,6 +12,8 @@ export const ASCII_TOKEN_REGION_FIELDS = [
   "context",
   "dispatch",
   "dispatchSource",
+  "other",
+  "otherSource",
   "start",
   "options",
   "locations",
@@ -27,5 +29,8 @@ export function asciiTokenRegionOperand(field: AsciiTokenRegionField): number {
 
 export const ASCII_TOKEN_REGION_BITMAP = ASCII_TOKEN_REGION_FIELDS.length;
 export const ASCII_TOKEN_REGION_BITMAP_WORDS = 4;
+export const ASCII_TOKEN_REGION_PUNCTUATION_BITMAP = ASCII_TOKEN_REGION_BITMAP + ASCII_TOKEN_REGION_BITMAP_WORDS;
+export const ASCII_TOKEN_REGION_PARAMETERS = ASCII_TOKEN_REGION_PUNCTUATION_BITMAP + ASCII_TOKEN_REGION_BITMAP_WORDS;
 export const ASCII_TOKEN_REGION_WORD_SHIFT = 7;
 export const ASCII_TOKEN_REGION_WORD = 1 << ASCII_TOKEN_REGION_WORD_SHIFT;
+export const ASCII_TOKEN_REGION_PUNCTUATION = ASCII_TOKEN_REGION_WORD << 1;
