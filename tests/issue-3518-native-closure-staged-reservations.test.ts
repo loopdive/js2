@@ -449,7 +449,7 @@ describe("one issued closure owner across genuine Promise reservations", () => {
     const tx = new PhysicalModuleReservations(createEmptyModule());
     const pack = reserveNativeClosureResourcesPrefix(tx, input, plan, 2);
     expect(requireNativeClosureReservationPrefix(tx, pack, "settle-meta")).toBe(pack);
-    Object.assign(plan.requirements.requests[1]!, { name: "changed" });
+    Object.assign(plan.declarations[0]!, { key: "changed" });
     expect(() => resumeNativeClosureResources(tx, pack, 3)).toThrow("stale closure declaration plan");
   });
 

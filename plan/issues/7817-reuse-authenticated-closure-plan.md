@@ -34,12 +34,12 @@ been authenticated.
 
 ## Implementation Plan
 
-Keep the initial complete derivation and the exact plan comparison at
-reservation. On subsequent lookups compare the current symbolic inputs to
-the admitted plan's inputs if the Prepared data owner certifies its deep
-immutability. Retain the full re-derivation for a caller-owned mutable plan.
-The live request snapshot, prefix evidence, transaction identity, external
-tokens and physical coordinates are checked on both paths.
+Keep the private canonical recipe already produced and verified at admission.
+On a later lookup compare the live symbolic inputs to that record and compare
+the caller's entire plan to the same record. Its root can be shallowly frozen
+while nested derived data changes. The live request snapshot, prefix evidence,
+transaction identity, external tokens and physical coordinates continue to
+be checked on both paths.
 
 Exercise mutable caller plans with a frozen root and changed nested data,
 and issued immutable plans whose physical input sequence changes. Use the
@@ -48,23 +48,28 @@ in opposite process orders, and check valid module bytes and execution.
 
 ## Verification
 
-The exact six paths recorded five actual standalone IR/WasmGC passes and the
-same arguments-object runtime failure on each compiler with both single- and
-four-worker pools. The default deadlines and retry were unchanged. In a
-single worker, the six compile times decreased from 6.91–7.80 s to 4.37–4.69 s.
-Four workers gave 11.07–16.47 s on main and 5.61–7.00 s on the change. These
-are compile-time results for the six paths, not an edition score.
+The common preselected six inputs compiled in the normal standalone WasmGC
+IR runner on unchanged main in both worker configurations. Five ran
+successfully; one exposed an existing unsupported use of arguments inside a
+closure. Each counterbalanced compiler-only pair emitted byte-identical Wasm
+and executed the test. Observed wall times follow.
 
-Two fresh reciprocal-order pairs per family retained identical emitted bytes
-and ran both positive modules. For the defineProperty witness, main wall time
-was 7.66/9.36 s versus 4.99/5.65 s; the defineProperties witness measured
-10.44/9.10 s versus 8.32/4.82 s. On top of the existing #7844 alias fix, it
-still reduced wall time from 4.63/5.01 s to 3.94/4.23 s on the first input.
-Repeated derivation accounted for zero of the final 4,272 compiler samples.
+- defineProperty (main first), 18.27 → 14.38 s
+- defineProperty (PR first), 19.14 → 12.63 s
+- defineProperties (PR first), 19.19 → 14.82 s
+- defineProperties (main first), 16.29 → 8.53 s
 
-Eight compatibility fixtures per JS-host/default, JS-host/direct and
-standalone/direct lane produced 24 byte-identical valid module pairs.
-Typecheck and the boundary inventory passed. Five related suites recorded
-142 passes and seven failures. The same seven pre-existing physical ledger
-audit expectations also fail on unchanged main, including under explicit
-Prepared validation. Both new stale-input regression tests passed.
+The separate #7844 overlap control measured 7.57→6.27 s, 10.80→10.63 s. Process CPU was 9.79→8.73 s, 10.36→9.36 s.
+The repeated derivation went from 1347/5947 compiler samples on main to
+0/6402. Harness assembly took less than 12 ms. Even an empty test with
+propertyHelper.js costs 14.73/16.71 s to compile on main, compared with
+2.63/2.42 s without it. Those diagnostic inputs carry no Test262 verdict.
+
+Eight fixtures per JS-host/default, JS-host/direct and standalone/direct
+lane emitted 24 byte-identical valid module pairs. Both new stale-data tests
+also pass on #7777 under enabled and disabled Prepared validation.
+The final candidate passed five of six in the one-worker run, with the same
+arguments-object runtime failure. Four parallel workers under heavy local load
+produced one pass, the same runtime failure and four timeouts. Paired compiler
+timings and CPU results above use fresh processes in opposite orders; these
+smaller runs are not an edition score.

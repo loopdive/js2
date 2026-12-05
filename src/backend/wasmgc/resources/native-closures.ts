@@ -2,7 +2,7 @@
 
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, TypeReservation } from "../../../wasm/physical/module-reservations.js";
-import { isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import {
   createSignatureWrapperShape,
   createBuiltinFunctionMetadataShape,
@@ -332,6 +332,7 @@ interface ClosureOwner {
   snapshot: unknown;
   external: readonly TypeReservation[];
   plan: NativeClosureDeclarationPlan;
+  canonicalPlan: NativeClosureDeclarationPlan;
   stepEnds: readonly number[];
   requestCursor: number;
   operationCursor: number;
@@ -504,6 +505,7 @@ export function reserveNativeClosureResourcesPrefix(
     snapshot: structuredClone(requestData(requirements)),
     external: Object.freeze([...requirements.referenceTypes]),
     plan: expectedPlan,
+    canonicalPlan: canonical.plan,
     stepEnds: canonical.stepEnds,
     requestCursor: 0,
     operationCursor: 0,
@@ -703,12 +705,10 @@ function requireClosureOwner(tx: PhysicalModuleReservations, pack: NativeClosure
   if (!owner.complete && tx.state !== "reserving") fail("unfinished closure pack requires reserving phase");
   assertPrefixEvidence(owner);
   same(requestData(owner.requirements), owner.snapshot, "stale closure request sequence");
-  const requirements = symbolicRequirements(owner.requirements);
-  // Reservation authenticated the entire derivation. Its immutable result is current iff its
-  // inputs still agree; an externally supplied mutable plan also needs its derived fields checked.
-  if (isDeeplyFrozenPreparedIrValue(owner.plan))
-    same(requirements, owner.plan.requirements, "stale closure declaration plan");
-  else same(declareNativeClosureResources(requirements), owner.plan, "stale closure declaration plan");
+  // The issuer's canonical recipe is derived once at admission. Check its live inputs and
+  // the caller's entire plan independently; a shallowly frozen caller may still mutate children.
+  same(symbolicRequirements(owner.requirements), owner.canonicalPlan.requirements, "stale closure declaration plan");
+  same(owner.plan, owner.canonicalPlan, "stale closure declaration plan");
   if (
     owner.requirements.referenceTypes.length !== owner.external.length ||
     owner.external.some((token, index) => token !== owner.requirements.referenceTypes[index])
