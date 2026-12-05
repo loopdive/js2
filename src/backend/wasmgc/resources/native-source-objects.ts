@@ -66,7 +66,10 @@ import {
   buildSourceFunctionInitDefinition,
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
-import { buildOrdinaryDataGroup } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
+import {
+  buildOrdinaryDataGroup,
+  buildOrdinaryFourCopies,
+} from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
 import { buildArrayTail } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
@@ -767,6 +770,13 @@ const ROWS = {
   "js.object.try-copy-own-data": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }, tx) => buildOrdinaryDataGroup(nativeBuiltinFunctionOperands(tx, kernel), "copy"),
+  },
+  "js.object.try-copy-four-own-data": {
+    signature: {
+      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF],
+      results: [I32],
+    },
+    body: ({ kernel }, tx) => buildOrdinaryFourCopies(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.try-replace-data-pair": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },

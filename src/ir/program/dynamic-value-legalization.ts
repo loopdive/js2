@@ -25,6 +25,8 @@ import { irValueTypes } from "../analysis/value-types.js";
 import type { AllocSiteRegistry } from "../analysis/alloc-registry.js";
 import { INTRINSIC_SIGNATURE_VERSION, INTRINSIC_DEFINITIONS } from "../core/intrinsics.js";
 import {
+  collectTerminatorUses,
+  directUses,
   forEachInstrDeep,
   mapNestedBuffers,
   type IrFunction,
@@ -220,7 +222,13 @@ export function legalizeDynamicValues(
     }
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
-  const typeofs = typeofComparisons(fn);
+  const useCounts = new Map<IrValueId, number>();
+  const countUse = (value: IrValueId) => useCounts.set(value, (useCounts.get(value) ?? 0) + 1);
+  for (const block of fn.blocks) {
+    for (const root of block.instrs) forEachInstrDeep(root, (instr) => directUses(instr).forEach(countUse));
+    collectTerminatorUses(block).forEach(countUse);
+  }
+  const typeofs = typeofComparisons(fn, useCounts);
   // `!==`/`!=`: the positive test into a fresh value, then its negation into the comparison's result.
   const withSense = (instr: IrInstr, negate: boolean, positive: (result: IrValueId) => IrInstr[]): IrInstr[] => {
     if (!negate) return positive(instr.result!);
@@ -401,7 +409,7 @@ export function legalizeDynamicValues(
   };
   const lower = (instr: IrInstr): IrInstr[] => expand(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    program.ownDataGroups ? lowerOwnDataGroups(buffer, memberAccess, lower) : buffer.flatMap(lower);
+    program.ownDataGroups ? lowerOwnDataGroups(buffer, memberAccess, lower, useCounts) : buffer.flatMap(lower);
   const legalized: IrFunction = {
     ...fn,
     params: fn.params.map((param) => ({ ...param, type: carrierOf(param.type) })),
