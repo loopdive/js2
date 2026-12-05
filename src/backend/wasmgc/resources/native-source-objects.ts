@@ -63,6 +63,7 @@ import {
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
+import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
 import { buildStringLastIndexOfDefinition } from "../../../runtime/wasmgc/values/string-last-index-of-body.js";
 import { buildStringSubstringDefinition } from "../../../runtime/wasmgc/values/string-substring-body.js";
@@ -188,6 +189,7 @@ type Body = (
   tx: PhysicalModuleReservations,
   helpers: Helpers,
   daysFromCivil?: FuncHandle,
+  indexOf?: FuncHandle,
 ) => SourceObjectDefinition;
 /** (#7354 O1) The operands of the `Object` statics' bodies: the kernel's roles and the realm's layouts. */
 function objectStaticOperands(
@@ -334,6 +336,21 @@ const ROWS = {
     body: ({ kernel, flatten }, tx) => {
       const layout = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout;
       return buildStringIndexOfDefinition(layout, flatten.flatten.handle, layout.anyStrTypeIdx);
+    },
+  },
+  "js.object.string-split": {
+    signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
+    formatsIndexKeys: true,
+    body: ({ kernel, flatten, arrays, descriptors }, tx, _records, _daysFromCivil, indexOf) => {
+      if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
+      return buildStringSplitDefinition({
+        strings: nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout,
+        flatten: flatten.flatten.handle,
+        indexOf,
+        createArray: arrays.create.handle,
+        indexKey: arrays.indexKey.handle,
+        defineData: descriptors.defineData.handle,
+      });
     },
   },
   "js.object.string-last-index-of": {
@@ -686,6 +703,7 @@ export interface NativeSourceObjectReservations {
 interface Owner {
   readonly tx: PhysicalModuleReservations;
   readonly daysFromCivil?: FunctionReservation;
+  readonly splitIndexOf?: FunctionReservation;
   /** ToPropertyDescriptor, when a served adapter reads descriptors. */
   readonly toPropertyDescriptor?: FunctionReservation;
   readonly dependencies: NativeSourceObjectDependencies;
@@ -736,11 +754,17 @@ export function reserveNativeSourceObjectResources(
   const daysFromCivil = served.some(({ feature }) => feature === "js.object.date-utc")
     ? tx.reserveFunction(calendarKey, calendarKey, { params: [i64, i64, i64], results: [i64] })
     : undefined;
+  const splitIndexKey = realmKey + ":source-objects:helper:split-index-of";
+  const splitIndexOf =
+    features.includes("js.object.string-split") && !features.includes("js.object.string-index-of")
+      ? tx.reserveFunction(splitIndexKey, splitIndexKey, ROWS["js.object.string-index-of"].signature)
+      : undefined;
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
     toPropertyDescriptor,
     daysFromCivil,
+    splitIndexOf,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -757,6 +781,7 @@ export function nativeSourceObjectReservationInventory(
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
     ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
+    ...(owner.splitIndexOf ? [owner.splitIndexOf] : []),
     ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ];
 }
@@ -777,9 +802,14 @@ export function fillNativeSourceObjectResources(
       ),
     );
   if (owner.daysFromCivil) tx.fillFunction(owner.daysFromCivil, buildDateDaysFromCivil());
+  if (owner.splitIndexOf)
+    tx.fillFunction(owner.splitIndexOf, ROWS["js.object.string-index-of"].body(owner.dependencies, tx));
+  const indexOf =
+    owner.splitIndexOf?.handle ?? pack.served.find((row) => row.feature === "js.object.string-index-of")?.token.handle;
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
-    if (adapter) tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle));
+    if (adapter)
+      tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, owner.daysFromCivil?.handle, indexOf));
   }
   owner.filled = true;
 }
@@ -794,6 +824,7 @@ export function requireCompletedNativeSourceObjects(
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...(owner.daysFromCivil ? [owner.daysFromCivil] : []),
+    ...(owner.splitIndexOf ? [owner.splitIndexOf] : []),
     ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);
