@@ -1,0 +1,81 @@
+---
+id: 7806
+title: "TS 5.9.3 checker crash on late-bound Symbol expando (Prepared)"
+status: in-progress
+created: 2026-12-05
+updated: 2026-12-05
+priority: high
+feasibility: medium
+reasoning_effort: high
+horizon: s
+sprint: current
+goal: ir-full-coverage
+parent: 7684
+related: [7713]
+depends_on: [7713]
+---
+
+# TS 5.9.3 checker crash on a late-bound Symbol expando (Prepared)
+
+## Problem (measured)
+
+On the Prepared path (`src/test262/test262-prepared-entry.ts`, the runner options of
+`tests/helpers/prepared-node-agreement.ts` with `scriptGoal: true`), on base `b2b4a981` (the #7713 head), this Script
+fails the whole compile:
+
+```js
+function P(){} var pp = P.prototype; pp[Symbol.iterator] = function () { return 1; };
+var o = {}; o[Symbol.iterator] = function () {};   // same failure on its own
+```
+
+`IrProgramDriverInvariantError` `unexpected-internal-throw` (stage `build`, unit `module-init`):
+`Cannot read properties of undefined (reading 'flags')`. TypeScript 5.9.3 stack:
+
+```
+getMembersOfSymbol ← getLateBoundSymbol ← getSymbolOfDeclaration ← getSymbolOfNode
+  ← getFunctionExpressionParentSymbolOrSymbol ← getResolvedMembersOrExportsOfSymbol ← getExportsOfSymbol
+  ← resolveAnonymousTypeMembers ← resolveStructuredTypeMembers ← getSignaturesOfStructuredType
+```
+
+The late-bound expando symbol has no parent. Our caller: `refuseImplicitDynamicFlows`
+(`src/ir/source-dynamic-contracts.ts`) visits every expression and asks `carries`, i.e. `walk`
+(`src/ir/source-dynamic-provenance.ts`), whose first step is `checker.getTypeAtLocation(node) === any`. With an
+instrumented build, the query throws on two nodes: the assignment `pp[Symbol.iterator] = function () {…}` and, once
+the assignment is no longer queried, the function expression itself. No crash with `export {}` (module goal), inside a
+function, as `P.prototype[Symbol.iterator] = …`, or with a non-function value. acorn's real script form fails here
+at `pp[Symbol.iterator] = function () {…}`, the last wall before acorn M1.
+
+## Implementation Plan
+
+Module: `src/ir/source-dynamic-provenance.ts`, `walk` only. The project lead rules out catching the throw and any
+fallback that skips the provenance proof.
+
+What `walk` needs the type for: only the question "is the checker type `any`?" (the first evidence of a dynamic
+value). At the two crashing nodes, syntax already answers it:
+
+- **Assignment `a = b` and comma `a, b`.** The value is the right operand's, and so is the checker type
+  (`checkBinaryLikeExpression` returns `rightType` for both, destructuring assignment included). `walk` already
+  answered these through `walk(node.right)` in `binaryCarries`. Move these two cases ahead of the type query so the
+  assignment node is never typed. The answer is unchanged: before, it was `any(a = b) || walk(b)`, and
+  `any(a = b) ⇔ any(b) ⇒ walk(b)`.
+- **A fresh value** (a function, class, object or array literal, a primitive literal, `void`): its checker type is
+  never `any`, so skip the query and fall through to the same syntactic answer as before. For a function
+  expression that is `may-carry` → true (closures are not modelled) and `evident` → false.
+- **Reuse:** the syntactic fresh-value classifier `isFreshValue` in `src/ir/realm-member-writes.ts` (the #7350
+  member-write count). Export it rather than add a second predicate.
+- No new type query, so `ctx.oracle` is not involved. The other queries on this path (`getContextualType` on the
+  function expression in `refuseImplicitDynamicFlows`) measured clean once `walk` stops typing these nodes.
+
+Code-quality criterion: one guard line for each case inside `walk`, with no new helper or predicate.
+`binaryCarries` loses the two moved cases instead of keeping duplicates. No try/catch and no defensive branch.
+
+## Acceptance
+
+- Both minimal repros compile at Script top level and agree with node, including a check that the key was stored.
+- The controls agree with node: module goal (`export {}`), inside a function, `P.prototype[Symbol.iterator] = …`,
+  a non-function value.
+- `tests/issue-7713-prepared-script-symbol.test.ts` and `tests/prepared-symbol-property-keys.test.ts` pass.
+- byte-diff-corpus sample vs `b2b4a981`: IDENTICAL. `check:prepared-bytes`: no rows changed.
+- acorn script-form dogfood (no peels) passes this statement. Report the next refusal or M1.
+
+## Result
