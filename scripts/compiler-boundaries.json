@@ -232,6 +232,7 @@
         "src/ir/program/runtime-support.ts",
         "src/ir/program/regexp-literal-support.ts",
         "src/ir/program/dynamic-regexp-test.ts",
+        "src/ir/program/dynamic-regexp-construction.ts",
         "src/ir/program/formatter-support.ts",
         "src/ir/program/native-number-format-requirements.ts",
         "src/ir/program/async-frame-setup.ts",
@@ -337,6 +338,7 @@
         "src/backend/wasmgc/resources/native-regexp-vm.ts",
         "src/backend/wasmgc/resources/native-regexp-literals.ts",
         "src/backend/wasmgc/resources/native-realm-regexp.ts",
+        "src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts",
         "src/backend/wasmgc/resources/native-symbol-carrier.ts",
         "src/backend/wasmgc/resources/native-booleans.ts",
         "src/backend/wasmgc/resources/native-source-closures.ts",
@@ -512,7 +514,8 @@
         "src/runtime/wasmgc/values/regexp-pattern-compiler/emit.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/unicode.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/env.ts",
-        "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts"
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
+        "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts"
       ],
       "minModules": 110
     },
@@ -15645,6 +15648,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-regexp-pattern-compiler.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-regexp-literals.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -17790,6 +17798,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-regexp-construction.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-builtin-methods.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18451,6 +18464,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/driver.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

@@ -285,6 +285,11 @@ const ROWS = {
   "js.object.is-regexp": {
     binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
   },
+  // (#7699) The flags, the run-time compile and its SyntaxError, then the object `create-regexp` builds.
+  "js.object.construct-regexp": {
+    binds: ({ regexp }) => regexp?.construct ?? fail("missing RegExp construction"),
+    literals: ["lastIndex", "SyntaxError", "Invalid regular expression"],
+  },
   "js.object.regexp-match": {
     binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
     literals: REGEXP_MATCH_LITERALS,
@@ -414,7 +419,7 @@ const ROWS = {
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
-  "js.object.create-range-error": { binds: ({ errors }) => errors.newRangeError!, literals: ["RangeError"] },
+  "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
