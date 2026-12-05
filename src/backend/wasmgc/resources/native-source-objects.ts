@@ -247,15 +247,11 @@ type Row =
       readonly body: Body;
       /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
       readonly readsDescriptors?: true;
-      /** (#7574, #7710) The body formats array index keys (the realm arrays' `indexKey`). */
-      readonly formatsIndexKeys?: true;
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
-      /** (#7715) The bound function formats array index keys (RegExp exec's match Array). */
-      readonly formatsIndexKeys?: true;
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
@@ -270,7 +266,6 @@ const REGEXP_MATCH_LITERALS = [
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
-  formatsIndexKeys: true,
 });
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
@@ -289,7 +284,6 @@ const ROWS = {
   "js.object.regexp-exec": {
     binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
-    formatsIndexKeys: true,
   },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
@@ -644,9 +638,6 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row = rowOf(feature);
   return "body" in row ? row : undefined;
 };
-/** (#7574, #7710, #7715) Whether a served contract formats array index keys, which the realm arrays then reserve. */
-export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
-  features.some((feature) => isServed(feature) && rowOf(feature).formatsIndexKeys === true);
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [
