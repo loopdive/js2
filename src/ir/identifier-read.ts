@@ -8,11 +8,12 @@
 import ts from "typescript";
 import type { TypeOracle } from "../checker/oracle.js";
 import { isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { outermostParenthesized, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
 import { checkerOracleOf } from "./module-bindings.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
-import { IrInvariantError } from "./outcomes.js";
+import { MATH_ID, unmodelledMathMethod } from "../runtime/contracts/native-realm-catalog.js";
+import { IrInvariantError, IrUnsupportedError } from "./outcomes.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import type { FunctionValueLoweringPlans } from "./function-object-lowering.js";
 
@@ -77,7 +78,20 @@ export function classifyIdentifierRead<Binding>(
   const moduleBinding = resolver?.resolveModuleBinding?.(expr);
   if (moduleBinding) return { kind: "module-binding", binding: moduleBinding };
   const intrinsic = realmIntrinsicRead(expr, resolver);
-  if (intrinsic !== undefined) return { kind: "realm-intrinsic", id: intrinsic };
+  if (intrinsic !== undefined) {
+    // Folded calls never read the singleton. A dynamic call has to load the actual method,
+    // which may have been replaced through an alias.
+    if (intrinsic === MATH_ID) {
+      const member = calledMemberOf(expr);
+      if (member !== undefined && unmodelledMathMethod(member))
+        throw new IrUnsupportedError(
+          "method-call-unsupported",
+          "build",
+          `ir/from-ast: Math.${member} has no materialized function for a dynamic call (${cx.funcName})`,
+        );
+    }
+    return { kind: "realm-intrinsic", id: intrinsic };
+  }
   // Selector-admitted on the dynamic host-free lanes only.
   if (isGlobalUndefinedRead(expr, cx) && resolver?.stringIsExternref?.() !== true) return { kind: "global-undefined" };
   if (expr.text === "NaN" || expr.text === "Infinity")
@@ -131,6 +145,20 @@ export function absentGlobalTypeof<Binding>(
   cx: IdentifierReadContext<Binding>,
 ): "undefined" | undefined {
   return classifyIdentifierRead(expr, cx).kind === "absent-global" ? "undefined" : undefined;
+}
+
+function calledMemberOf(receiver: ts.Identifier): string | undefined {
+  const base = outermostParenthesized(receiver);
+  const member = base.parent;
+  if (!(ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member)) || member.expression !== base)
+    return undefined;
+  const callee = outermostParenthesized(member);
+  if (!ts.isCallExpression(callee.parent) || callee.parent.expression !== callee) return undefined;
+  return ts.isPropertyAccessExpression(member)
+    ? member.name.text
+    : ts.isStringLiteralLike(member.argumentExpression)
+      ? member.argumentExpression.text
+      : undefined;
 }
 
 function isTypeofOperand(expr: ts.Identifier): boolean {

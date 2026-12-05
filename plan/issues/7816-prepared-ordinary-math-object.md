@@ -50,6 +50,13 @@ All 83 files still failed compilation on that baseline. With the ordinary Math v
 original standalone test under WasmGC, including 41 Object tests. Of the remaining 33, 22 failed
 at runtime and 11 at compilation. Both the baseline and the candidate used test262 `b363f29d3c43`.
 
+An independent check replaced Math.pow through an alias, once by assignment and once by
+Object.defineProperty. The subsequent direct call returned 19 in Wasm in both cases, and
+an assertion expecting a different answer threw. For Math.abs the initial prototype emitted
+Wasm that trapped during the replacement because that method has no first-class function yet.
+The reviewed implementation refuses the dynamic call during compilation, before emitting any bytes.
+Folded calls with an unchanged method retain their existing intrinsic path.
+
 The ES5 getYear control with original propertyHelper.js compiled to identical 278,057-byte Wasm
 on both sides (SHA-256 `e0dd0b35b3bc7252aa4aaa17a96f92d825be404b1b1d4ebb6d1c5a81c86cbdb7`).
 The positive and negative Math controls plus the incoming console tests passed 30/30. Seven

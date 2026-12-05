@@ -8,7 +8,7 @@
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
-import { afterEach, describe, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -134,6 +134,19 @@ describe("ordinary properties on the partial Math object", () => {
         runnerOptions(),
         freshRealmOut,
       );
+    },
+  );
+  it.each([
+    ["assignment", (name: string) => `m.${name}=function(){return 19};`],
+    ["definition", (name: string) => `Object.defineProperty(m,"${name}",{value:function(){return 19}});`],
+  ] as const)(
+    "reads a replaced function after %s or refuses before emission",
+    { timeout: SLOW },
+    async (_name, replace) => {
+      const source = (method: string, arg: string) =>
+        `var m=Math; ${replace(method)} var out=""+Math.${method}(${arg});`;
+      await agreesWithNode(source("pow", "2,3"), true, runnerOptions(), freshRealmOut);
+      expect(await refusal(source("abs", "-2"), runnerOptions())).toContain("Math.abs has no materialized function");
     },
   );
   it("rejects incomplete own-name enumeration", { timeout: SLOW }, async () => {
