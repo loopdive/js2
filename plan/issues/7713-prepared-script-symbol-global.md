@@ -136,3 +136,11 @@ TypeScript crash above, at acorn.mjs line 5438 (`pp[Symbol.iterator] = function(
 (`scriptForm`), not the UMD build, so its top-level `this` is never passed on: the proof holds through the
 non-escaping-`this` branch; acorn's unknown-key writes (`options[opt] = …`, `this.context[i] = …`, 24 of them) would
 block the by-key branch, which is not needed here.
+
+**Bytes** (2026-12-05, base `19f8c9ec` vs head `cf5fa49d`): `byte-diff-corpus --corpus sample` IDENTICAL (2226
+identical binaries, 505 failed on both, 0 differ); `check:prepared-bytes` 805 rows, empty diff.
+
+**Gates.** loc and func budgets against the stack base `19f8c9ec`: OK. Against `origin/main` (`1a5c3c3f`) both
+fail on growth this branch inherits from #7812's merge of a newer main (`src/ir/program-source.ts` +11,
+`native-strings-basics.ts::emitStrSliceCharHelpers` +79; neither file is touched here). coercion-sites,
+oracle-ratchet, dead-exports, compiler-boundaries inventory, import-cycles, typecheck: OK.
