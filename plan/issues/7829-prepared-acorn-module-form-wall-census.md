@@ -222,3 +222,53 @@ tests to measure the real gain behind the wall before committing to step 3's sha
   with 865 checks.
 - The 68 export-only tests above are re-measured. No module test262 verdict regresses. Prepared bytes are unchanged for programs without non-numeric exports.
   gc output is byte-identical.
+
+## Result
+
+Measured 2026-12-05 on implementation commit `4cb1ba50` (base main `c35939c1`).
+
+**Acorn, module form (the acceptance).** Main `c35939c1` alone still lacks two walls that open PRs remove: #7772
+(`BigInt` in scope) and #7885 (String split with a RegExp). So the acceptance was measured on a local tree, not
+pushed: `4cb1ba50` merged with #7772 `32978e05` and #7885 `57ac3d3a` (no conflicts).
+
+| Run | Compiled | Abort bodies | Run |
+|---|---|---|---|
+| module form, integration tree | yes, 160.6 s, 5,143,065 bytes, 0 imports | **0** | **completed** (865 checks) |
+| script form, integration tree | yes, 108.9 s, 3,674,526 bytes | 0 | completed |
+| module form, `4cb1ba50` alone | yes, 118.3 s, 4,511,812 bytes | 2 (#7772, #7885 walls) | aborts in the split body |
+| script form, `4cb1ba50` alone | yes, 90.2 s | the same 2 | aborts in the same body |
+
+Before this change the module form refused with 22 export gaps. All 22 exports are now globals (`(mut externref)`),
+and the 7 exported functions are their function values.
+
+**test262, the 68 export-wall module tests** (`TEST262_TARGET=standalone TEST262_COMPILER_PATH=ir`): 0 pass,
+67 compile_error, 1 fail. Before: 0 pass, all refused at the export join or capture. The new first refusals are the
+walls this issue predicted:
+
+| First refusal | Tests |
+|---|---|
+| `module binding <x> has no exact typed storage` (`not-direct` 18, `unsupported` 9) | 27 |
+| `complete synchronous numeric or Boolean function declarations are required` (`export function` modifier, deferred) | 18 |
+| whole-program binding pattern requires the existing destructuring producer | 9 |
+| `await` outside an async function (`<module-init>`) | 4 |
+| `top-level global storage needs a numeric source classification` (`using` fixtures) | 3 |
+| global export join (`instn-named-bndng-var`, `instn-named-bndng-trlng-comma`: a self-import) | 2 |
+| `ns` not in scope, `Symbol` call, exported `class` | 4 |
+| fail: `instn-named-bndng-dflt-named.js` (run-time abort, `x` not in scope in a closure) | 1 |
+
+**Bytes.**
+
+- gc: `scripts/byte-diff-corpus.mts --corpus sample`, base `c35939c1` against head: IDENTICAL (2,226 binaries,
+  0 rows differ).
+- Prepared (`check:prepared-bytes`, base against head): 3 rows differ. Row 54, `export var x; x = 1;` (standalone),
+  was refused at the capture and now compiles: `x` is checker-`any`, so it is a carrier global. Rows 268 and 269 only
+  change the refusal text, after the gap detail was renamed to `source binding slot, global ABI slot and physical
+  export must join exactly`. All other rows are unchanged.
+
+**Gates.** All pass: `check-loc-budget` (also against `origin/main`), `check-func-budget`, `check-coercion-sites`,
+`check:oracle-ratchet`, `check:dead-exports`, `check:import-cycles`, `check-compiler-boundaries --mode inventory`,
+`typecheck`, `check:ir-fallbacks`.
+
+**Tests.** `tests/issue-7829-prepared-carrier-exports.test.ts` passes (2 tests). `tests/issue-7685-…` (19) and
+`tests/issue-7354-vg-…` (44) pass with the updated expectations. `tests/issue-3525-prepared-pipeline-…`
+(boolean/presentation) have 11 failures that also fail on base `c35939c1`, so they are not caused by this change.
