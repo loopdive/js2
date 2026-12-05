@@ -70,6 +70,7 @@ import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.j
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
+import { scriptVarProperties } from "./script-var-properties.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
@@ -314,6 +315,7 @@ export function nativeDynamicLane(policy: SourcePolicy): boolean {
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** (#7354 F1b) The top-level function declarations read as values (`function-declaration-values.ts`). */
   readonly functionDeclarationValues: readonly ts.FunctionDeclaration[];
   /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
@@ -491,6 +493,19 @@ export function programDynamicContracts(
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
   const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
+  const propertyVars =
+    nativeDynamicLane(policy) && startupSources.length === 1 && sourceFiles.length === 1
+      ? scriptVarProperties(
+          checker,
+          startupSources[0]!,
+          sourceFiles,
+          (node) => topLevelThis(node) === "script",
+          (callee) =>
+            ts.isIdentifier(callee) &&
+            (callee.text === "String" || callee.text === "Number") &&
+            globals.isPristineGlobal(callee),
+        )
+      : undefined;
   const source = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 ||
@@ -521,6 +536,7 @@ export function programDynamicContracts(
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
+    propertyVars?.resolves,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
@@ -536,6 +552,7 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
+    scriptVarProperties: propertyVars,
     functionDeclarationValues,
     blockFunctions,
     codeStrictness,
@@ -549,7 +566,9 @@ export function programDynamicContracts(
           unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
-            !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
+            !propertyVars?.owns(declaration) &&
+            !receivers.closuresBindReceivers &&
+            staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,
