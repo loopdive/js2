@@ -12982,6 +12982,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/lexical-block-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7363",
+      "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
+    },
+    {
       "path": "src/ir/isolated-activation-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
