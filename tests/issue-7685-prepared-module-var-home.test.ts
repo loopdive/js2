@@ -5,7 +5,11 @@
 // environment, hoisted and `undefined` before their initializer. node runs each body as strict function code, which
 // shares those semantics (a `var` is no global-object property, top-level `this` is `undefined`).
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { compileMulti } from "../src/test262/test262-prepared-entry.js";
+import {
+  compileMulti,
+  requiredPreparedAbortBodies,
+  requiredPreparedEmission,
+} from "../src/test262/test262-prepared-entry.js";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
 import { abortBodies, agreesWithNode, preparedOptions, refusal } from "./helpers/prepared-node-agreement.js";
 
@@ -153,5 +157,62 @@ describe("#7685 module top-level var and function bindings on the Prepared path"
   // Since #7609 (planTopLevelThis) a module's top-level `this` answers `undefined`; it was refused here before.
   it("reads a module's top-level this as undefined, never the global object", async () => {
     await agreesAsModule(`var t = typeof this; var out = t;`);
+  });
+});
+
+describe("#7685 internal leaf module var exports", () => {
+  const leafConstructor = `var TokenType = function TokenType(label) { this.label = label; };`;
+  const program = (entry: string, leaf: string, skipSemanticDiagnostics = false) =>
+    compileMulti({ "entry.ts": entry, "leaf.mjs": leaf }, "entry.ts", {
+      ...preparedOptions(),
+      fileName: undefined,
+      skipSemanticDiagnostics,
+    });
+
+  it("keeps an aliased import live across constructor replacement in the leaf", async () => {
+    const result = await program(
+      `import { TokenType as T, replace } from "./leaf.mjs";
+       export function probe(): boolean {
+         const original = T; const a = new T("old"); replace(); const b = new T("new");
+         return original !== T && a.label === "old" && b.label === "updated new";
+       }`,
+      `${leafConstructor}
+       function replace() { TokenType = function TokenType(label) { this.label = "updated " + label; }; }
+       export { TokenType, replace };`,
+    );
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedEmission(result)).toBeDefined();
+    expect(requiredPreparedAbortBodies(result)).toEqual([]);
+    expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
+    const probe = instantiatePreparedArtifact(result).instance.exports.probe as () => number;
+    expect(probe()).toBe(1);
+  });
+
+  it("reports a dynamic internal import returned through a numeric entry signature", async () => {
+    const result = await program(
+      `import { TokenType } from "./leaf.mjs"; export function probe(): number { return TokenType; }`,
+      `${leafConstructor} export { TokenType };`,
+      true,
+    );
+    expect(result.errors.map((error) => error.message)).toEqual([]);
+    expect(requiredPreparedAbortBodies(result)).toMatchObject([
+      { name: "probe", detail: "a dynamic value flows into number without a conversion (ReturnStatement)" },
+    ]);
+  });
+
+  it("keeps dynamic public forwarding outside the internal ABI", async () => {
+    const storageRefusal = "module binding TokenType has no exact typed storage: not-direct";
+    for (const [entry, refusal] of [
+      [`export { TokenType as PublicType } from "./leaf.mjs";`, storageRefusal],
+      [`export * from "./leaf.mjs";`, storageRefusal],
+      [
+        `import * as leaf from "./leaf.mjs"; export { leaf };`,
+        "export leaf has no local binding the Prepared path plans",
+      ],
+    ] as const) {
+      const result = await program(entry, `${leafConstructor} export { TokenType };`);
+      expect(result.errors.map((error) => error.message)).toContain(refusal);
+      expect(requiredPreparedEmission(result)).toBeUndefined();
+    }
   });
 });

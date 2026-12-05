@@ -6,6 +6,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { canMakeWrapper } from "./dynamic-value-kinds.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -56,7 +57,7 @@ export function arrayLikeReceiver(
       if (kind === "string" && onString !== STRING_ELEMENTS) return onString(r);
       const converted = toObjectOf(b, receiver, kind, r);
       if (!converted) return typeErrorAnswer(b, instr, TO_OBJECT, r);
-      if (converted.wrapper && !b.program.objects.wrappers.has(converted.wrapper))
+      if (!canMakeWrapper(b.program.objects, converted.wrapper))
         return b.abort(instr, `Array.prototype.${method} receiver needs an unheld primitive wrapper`, r);
       return converted.instrs;
     },
@@ -65,7 +66,7 @@ export function arrayLikeReceiver(
   );
   if (onString === STRING_ELEMENTS)
     return [...toObject, ...unlessStringObject(b, instr, b.program, object, undefined, body(object))(result)];
-  if (!b.program.objects.wrappers.has("String")) return [...toObject, ...body(object)(result)];
+  if (!b.program.objects.mayHoldStringObjects) return [...toObject, ...body(object)(result)];
   const stringObject = isStringObject(b, instr, object);
   return [...toObject, ...stringObject.instrs, b.branch(stringObject.string, onString, body(object), result, CARRIER)];
 }
