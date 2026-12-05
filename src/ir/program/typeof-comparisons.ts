@@ -7,14 +7,7 @@
  * arrive in this one shape). The dynamic-value legalization answers such a
  * comparison with a tag test on the operand, which needs no string at all.
  */
-import {
-  collectTerminatorUses,
-  collectUses,
-  forEachInstrDeep,
-  type IrFunction,
-  type IrInstr,
-  type IrValueId,
-} from "../core/nodes.js";
+import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
 
 /** One comparison: the `typeof` operand, the literal and the sense (`!==`/`!=`). */
 interface TypeofComparison {
@@ -38,7 +31,7 @@ function forEachInstr(fn: IrFunction, visit: (instr: IrInstr) => void): void {
   for (const block of fn.blocks) for (const root of block.instrs) forEachInstrDeep(root, visit);
 }
 
-export function typeofComparisons(fn: IrFunction): TypeofComparisons {
+export function typeofComparisons(fn: IrFunction, useCounts: ReadonlyMap<IrValueId, number>): TypeofComparisons {
   const typeofOperand = new Map<IrValueId, IrValueId>();
   const literal = new Map<IrValueId, string>();
   forEachInstr(fn, (instr) => {
@@ -47,7 +40,7 @@ export function typeofComparisons(fn: IrFunction): TypeofComparisons {
   });
   const comparisons = new Map<IrValueId, TypeofComparison>();
   const comparedReads = new Map<IrValueId, number>();
-  const count = (counts: Map<IrValueId, number>, value: IrValueId) => counts.set(value, (counts.get(value) ?? 0) + 1);
+  const count = (value: IrValueId) => comparedReads.set(value, (comparedReads.get(value) ?? 0) + 1);
   forEachInstr(fn, (instr) => {
     if (instr.kind !== "string.eq") return;
     const [probe, text] = typeofOperand.has(instr.lhs) ? [instr.lhs, instr.rhs] : [instr.rhs, instr.lhs];
@@ -55,14 +48,11 @@ export function typeofComparisons(fn: IrFunction): TypeofComparisons {
     const value = literal.get(text);
     if (operand === undefined || value === undefined) return;
     comparisons.set(instr.result!, { operand, literal: value, negate: instr.negate });
-    count(comparedReads, probe);
-    count(comparedReads, text);
+    count(probe);
+    count(text);
   });
-  const reads = new Map<IrValueId, number>();
-  for (const block of fn.blocks) {
-    for (const root of block.instrs) for (const value of collectUses(root, { deep: true })) count(reads, value);
-    for (const value of collectTerminatorUses(block)) count(reads, value);
-  }
-  const consumed = new Set([...comparedReads].filter(([value, n]) => reads.get(value) === n).map(([value]) => value));
+  const consumed = new Set(
+    [...comparedReads].filter(([value, n]) => useCounts.get(value) === n).map(([value]) => value),
+  );
   return { comparisons, consumed };
 }

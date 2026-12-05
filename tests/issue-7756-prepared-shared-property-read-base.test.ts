@@ -1,7 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { runInNewContext } from "node:vm";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as binaryEmitter from "../src/emit/binary.js";
+import { absoluteFuncIndex } from "../src/emit/resolve-layout.js";
+import { walkInstructions } from "../src/wasm/model/instruction-walk.js";
+import type { Instr } from "../src/wasm/model/instructions.js";
 import {
   compile,
   requiredPreparedAbortBodies,
@@ -143,4 +147,92 @@ it("groups ordinary data operations without moving effects or losing strict writ
   expect(named("copy")).toMatch(native("try-copy-own-data"));
   expect(named("replace")).toMatch(native("try-replace-data-pair"));
   expect(named("replaceWithEffect")).not.toMatch(native("try-replace-data-pair"));
+});
+
+it("copies four ordinary fields in order and preserves effects on a miss", async () => {
+  const functions = await run(`
+    'use strict';
+    function copyFour(receiver) {
+      receiver.middle = receiver.initial;
+      receiver.end = receiver.middle;
+      receiver.last = receiver.delta;
+      receiver.other = receiver.final;
+    }
+    function copyWithEffect(receiver, effect) {
+      receiver.middle = receiver.initial;
+      receiver.end = receiver.middle;
+      effect();
+      receiver.last = receiver.delta;
+      receiver.other = receiver.final;
+    }
+    var o = { initial: 7, middle: 2, end: 3, delta: null, last: 4, final: undefined, other: 6 };
+    copyFour(o);
+    var out = String(o.middle) + ':' + o.end + ':' + o.last + ':' + o.other;
+    Object.defineProperty(o, 'delta', {
+      get: function () { out += ':get=' + this.end; this.final = 13; return 12; }
+    });
+    o.initial = 9;
+    copyFour(o);
+    out += ':' + o.last + ':' + o.other;
+    Object.defineProperty(o, 'end', { writable: false });
+    o.initial = 11;
+    try { copyFour(o); } catch (e) { out += ':' + e.name + ':' + o.middle + ':' + o.end; }
+    var p = { initial: 3, middle: 2, end: 4, delta: 5, last: 6, final: 7, other: 8 };
+    copyWithEffect(p, function () { p.delta = 14; });
+    out += ':' + p.last;
+  `);
+  const helper = functions.findIndex((body) =>
+    body.split("\n", 1)[0]!.includes("source-objects:js.object.try-copy-four-own-data"),
+  );
+  expect(helper).toBeGreaterThanOrEqual(0);
+  const call = new RegExp(`call ${helper}\\s*$`, "m");
+  expect(functions.find((body) => body.startsWith("$copyFour "))).toMatch(call);
+  expect(functions.find((body) => body.startsWith("$copyWithEffect "))).not.toMatch(call);
+});
+
+it("recovers from a slot hint left on a tombstone for a reinserted key", async () => {
+  const emission = vi.spyOn(binaryEmitter, "emitBinary");
+  try {
+    await run(`
+      'use strict';
+      function copyAfterReinsertion(receiver) {
+        receiver.b = receiver.A;
+        receiver.c = receiver.b;
+        receiver.d = receiver.c;
+        receiver.e = receiver.d;
+      }
+      var o = { a: 1, A: 2, b: 3, c: 4, d: 5, e: 6 };
+      var warm = o.A;
+      delete o.a;
+      delete o.A;
+      o.A = 7;
+      copyAfterReinsertion(o);
+      var out = String(warm) + ':' + o.b + ':' + o.c + ':' + o.d + ':' + o.e;
+    `);
+    const captured = emission.mock.calls.at(-1)?.[0];
+    if (!captured) throw new Error("Missing Wasm emission");
+    const diagnostic = structuredClone(captured);
+    const copy = diagnostic.functions.find((fn) => fn.name === "copyAfterReinsertion");
+    const single = diagnostic.functions.findIndex((fn) => fn.name?.endsWith("js.object.try-copy-own-data"));
+    expect(single).toBeGreaterThanOrEqual(0);
+    if (!copy) throw new Error("Missing test function");
+    const fallbacks: Instr[][] = [];
+    walkInstructions(copy.body, (instr) => {
+      if (instr.op !== "if") return;
+      let copies = 0;
+      walkInstructions(instr.then, (arm) => {
+        if (arm.op === "call" && absoluteFuncIndex(diagnostic, arm.funcIdx) === single) copies++;
+      });
+      if (copies === 4) fallbacks.push(instr.then);
+    });
+    expect(fallbacks).toHaveLength(1);
+    // The original artifact has passed. A trap in the diagnostic makes a missed batch observable.
+    fallbacks[0]!.splice(0, fallbacks[0]!.length, { op: "unreachable" });
+    const inspected = new WebAssembly.Module(Uint8Array.from(binaryEmitter.emitBinary(diagnostic)));
+    expect(WebAssembly.Module.imports(inspected)).toEqual([]);
+    const initialize = new WebAssembly.Instance(inspected).exports.__module_init as () => void;
+    expect(() => initialize()).not.toThrow();
+  } finally {
+    emission.mockRestore();
+  }
 });
