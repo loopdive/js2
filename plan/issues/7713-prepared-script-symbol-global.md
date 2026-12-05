@@ -86,15 +86,12 @@ changes only for programs that now compile a Script `Symbol` use.
 **What the predicate proves.** `isolatedSymbolBinding` now asks `programIsolatesSymbol`
 (`src/ir/source-dynamic-contracts.ts`), one goal-dependent condition over every source on top of the pristine
 `Symbol` name: no source runs dynamic code or spells a global-object alias (#7773, unchanged), and a Script source
-also cannot reach the global object's `Symbol` property through its own `this`:
-
-- either the Script's own `this` (top level, or an arrow there) never escapes: it is only the object of a static
-  member read or write (`ownThisEscapes`, generalised from a function to a source file). Such a write of `Symbol`
-  (`this.Symbol = …`, `delete this.Symbol`, …) is already a binding of the name in `bindingFacts`, so the pristine
-  proof refuses it;
-- or no write in the program may store or define the key `Symbol` on an object that is no fresh value
-  (`programMayWriteMemberKey`, the one new export: the existing `realmMemberFacts` census by key, any key when a
-  key is unknown or a computed read may reach a global binding writer).
+also cannot reach the global object's `Symbol` property through its own `this`: the Script's own `this` (top level,
+an arrow there, or a nested function's or class's computed name or `extends` clause) never escapes. It is only the
+object of a static member read or write (`ownThisEscapes`, generalised from a function to a source file). Such a
+write of `Symbol` (`this.Symbol = …`, `delete this.Symbol`, …) is already a binding of the name in `bindingFacts`, so
+the pristine proof refuses it. (The first version also admitted an escaping `this` when no write could store the key
+`Symbol`; review removed that branch, see "Review fixes".)
 
 A sloppy function's `this` is not excluded: on this path a plain call does not bind the global object, it aborts
 (C2-D3, `dynamicCurrentThis`), so `var self = this` in acorn's methods does not block the proof. The doc comment
@@ -120,7 +117,7 @@ records that binding the global object there (#7503) must extend this proof. Haz
    `getLateBoundSymbol` ← `getSymbolOfDeclaration` ← `getSymbolOfNode` ← `getFunctionExpressionParentSymbolOrSymbol`
    (`typescript.js` 5.9.3 lines 62288 / 62298 / 54484). The same text with `export {};` does not crash.
 
-**Tests.** `tests/issue-7713-prepared-script-symbol.test.ts` (13): two Script programs agree with node (acorn's
+**Tests (first version, see "Review fixes").** `tests/issue-7713-prepared-script-symbol.test.ts` (13): two Script programs agree with node (acorn's
 statement through `P.prototype`, with a non-escaping top-level `this`; an escaping top-level `this` with no write
 of `Symbol`), ten hazards keep base's refusal message (top-level `var Symbol`, `function Symbol`, `Symbol = 1`,
 `this.Symbol = 1`, `globalThis.Symbol = 1`, a sloppy function's `this.Symbol = 1`, `this[k] = 1`,
@@ -137,10 +134,62 @@ TypeScript crash above, at acorn.mjs line 5438 (`pp[Symbol.iterator] = function(
 non-escaping-`this` branch; acorn's unknown-key writes (`options[opt] = …`, `this.context[i] = …`, 24 of them) would
 block the by-key branch, which is not needed here.
 
-**Bytes** (2026-12-05, base `19f8c9ec` vs head `cf5fa49d`): `byte-diff-corpus --corpus sample` IDENTICAL (2226
+**Bytes (first version)** (2026-12-05, base `19f8c9ec` vs head `cf5fa49d`): `byte-diff-corpus --corpus sample` IDENTICAL (2226
 identical binaries, 505 failed on both, 0 differ); `check:prepared-bytes` 805 rows, empty diff.
 
 **Gates.** loc and func budgets against the stack base `19f8c9ec`: OK. Against `origin/main` (`1a5c3c3f`) both
 fail on growth this branch inherits from #7812's merge of a newer main (`src/ir/program-source.ts` +11,
 `native-strings-basics.ts::emitStrSliceCharHelpers` +79; neither file is touched here). coercion-sites,
 oracle-ratchet, dead-exports, compiler-boundaries inventory, import-cycles, typecheck: OK.
+
+### Review fixes
+
+Adversarial review of `b2b4a981` (five findings). All resolved on this branch:
+
+1. **A second "global object escapes through `this`" census.** The existing census, `sourceMayWriteGlobalObject`
+   (`src/shared/intrinsic-prototype-writes.ts`, composed by `builtinGlobalFacts.absent` with
+   `sourceMayWriteBindingUnseen(file, name, { memberWritesOnly })`), cannot answer this question, so it is not
+   reused. It counts every `this` in the file, in every function, as the global object, because a sloppy plain
+   call makes it one on the lanes it serves. Its inert-use rule is sound only because of that file-wide count: it
+   lets `this.m()` pass because `m`'s own `this` is counted too. On this path a sloppy plain call aborts instead
+   (C2-D3), so only the Script's own `this` is the global object, and the rule for it must treat a member call as
+   an escape: that is `ownThisEscapes` (#7363 A4), the rule `ambientThisMayBeGlobal` already applies to sloppy
+   functions on this path. So the two definitions differ in scope on purpose; the change reuses the IR's own one
+   for one more scope (the source file) and adds none. Measured on acorn's Script form (dist `acorn.mjs` minus its
+   export list, 2026-12-05): `sourceMayWriteGlobalObject` true, `sourceMayWriteUnspelledMember` true,
+   `sourceMayWriteBindingUnseen("Symbol", memberWritesOnly)` true (reflective names), `ownThisEscapes(file)`
+   false. acorn has no top-level `this`, so it still qualifies. The doc comment on `programIsolatesSymbol` states
+   why the census is not used.
+2. **By-key branch dropped.** `|| !mayWriteKey("Symbol")` and the export `programMayWriteMemberKey` are removed
+   (`builtin-global-binding.ts` is back to its base). Its one test row (an escaping `var g = this` with no `Symbol`
+   write) is now a refusal row.
+3. **Outer `this` in a nested function's or class's evaluated parts.** `forEachOwnThis`
+   (`src/shared/body-references-own-this.ts`) now descends from a nested function or class into the parts its
+   enclosing code evaluates (`enclosingScopeParts`): a method's or accessor's computed name, a class's heritage
+   clause and its members' computed names. The root node keeps its old behaviour. This also corrects
+   `bodyReferencesOwnThis` for such shapes (`function f() { return { [this.k]() {} }; }`); the sample corpus has
+   none (bytes identical). Tests: five Script programs that leak `this` that way stay refused (today by unrelated
+   refusals: a computed key or class definition no Prepared body lowers), and unit tests call `ownThisEscapes` and
+   `bodyReferencesOwnThis` on those shapes directly, so the gap is covered without them.
+4. **Inherited accessor receiving the global object.** Refusing a program that may install an accessor on
+   `Object.prototype` would reuse `sourceMayPatchPrototype(file, "Object")`/`sourceNamesReflectiveRoute`, but both
+   are true on acorn (`var ref = Object.prototype`; the string `"__proto__"`), so it would refuse acorn. The second
+   run-time condition is stated in the doc comment next to the #7503 one: a member access on the Script global
+   object aborts (`builtins:findOwn`) instead of looking the key up, so an inherited accessor never runs with it as
+   receiver; lifting it must extend the proof. A test pins it: the getter that writes `this[k]` is admitted and
+   aborts at run time, where node returns.
+5. **Nits.** The Script/Module test reuses the goal rule of `planTopLevelThis`: that rule is now
+   `planSourceGoal` (`src/ir/this-binding.ts`), and `planTopLevelThis` takes it as its argument, so both ask the
+   same plan (`tests/issue-7609-module-top-level-this.test.ts` follows the signature). A markerless non-entry
+   startup source is "undetermined" there and is treated as a Script. The `ownThisEscapes` doc comment is
+   rewrapped.
+
+**Tests** (2026-12-05): `tests/issue-7713-prepared-script-symbol.test.ts` 28/28 (acorn shape agrees with node;
+11 refusal rows; 5 nested-name refusals; 9 census unit tests; 2 run-time aborts);
+`tests/prepared-symbol-property-keys.test.ts` 8/8; `tests/issue-7609-module-top-level-this.test.ts` 12/12.
+
+**Bytes** (2026-12-05, base `b2b4a981` vs this commit): `byte-diff-corpus --corpus sample` IDENTICAL (2226
+identical binaries, 505 failed on both, 0 differ); `check:prepared-bytes` 805 rows, empty diff.
+
+**Gates.** loc and func budgets against `origin` merge-base and `19f8c9ec`, coercion-sites, oracle-ratchet,
+dead-exports, compiler-boundaries inventory, import-cycles, typecheck: OK.

@@ -50,7 +50,6 @@ import {
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
-  programMayWriteMemberKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
@@ -87,10 +86,9 @@ import {
   ownThisEscapes,
   readsAmbientThisGlobal,
 } from "../shared/body-references-own-this.js";
-import { isModuleSourceFile } from "../shared/is-strict-function.js";
 import { sourceRunsDynamicCode } from "../shared/intrinsic-prototype-writes.js";
 import { makeIrAmbientBindingPredicate } from "./module-bindings.js";
-import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
+import { planSourceGoal, planTopLevelThis, type SourceGoalPlan, type TopLevelThisPlan } from "./this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
@@ -486,13 +484,14 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  const sourceGoal = planSourceGoal(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   let isolated: boolean | undefined;
   const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
     functionObjects &&
     node.text === "Symbol" &&
     globals.isPristineGlobal(node) &&
-    (isolated ??= programIsolatesSymbol(input, sourceFiles));
-  const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
+    (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
+  const topLevelThis = planTopLevelThis(sourceGoal);
   const source = programObjects(
     sourceFiles,
     functionDeclarationValues.length > 0 ||
@@ -598,28 +597,32 @@ export function programDynamicContracts(
 
 /**
  * (#7773) No source can replace the global `Symbol` binding by a route the pristine-name proof does not see: none runs
- * dynamic code or spells a global-object alias. (#7713) A Script's own `this` is the global object too: either it
- * stays the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
- * pristine proof already counts, or no write in the program may store or define the key `Symbol` on an object that is
- * no fresh value (`programMayWriteMemberKey`). A sloppy function's `this` is never the global object on this path, as
- * a plain call aborts (C2-D3, `dynamicCurrentThis`); binding the global object there (#7503) must extend this proof.
+ * dynamic code or spells a global-object alias. (#7713) A Script's own `this` is the global object too, so it may only
+ * be the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
+ * pristine proof counts. The file-wide census (`sourceMayWriteGlobalObject`) cannot answer this: it counts every
+ * function's `this` as the global object, which a sloppy plain call makes it elsewhere, and so refuses acorn.
+ * Two run-time conditions keep the global object from reaching code as `this` on this path; each must extend this
+ * proof when it lifts. A sloppy function's plain call aborts instead of binding it (C2-D3, `dynamicCurrentThis`;
+ * #7503). A member access on the Script global object aborts instead of looking the key up (`builtins:findOwn`), so
+ * an accessor it inherits (`Object.defineProperty(Object.prototype, "x", { get })`, then `this.x`) never runs with
+ * it as receiver.
  */
-function programIsolatesSymbol(input: DynamicSourceInput, sourceFiles: readonly ts.SourceFile[]): boolean {
-  const { checker, entrySource, entrySourceGoal } = input;
+function programIsolatesSymbol(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  sourceGoal: SourceGoalPlan,
+): boolean {
   const ambient = makeIrAmbientBindingPredicate(checker, "no-user");
   const usesGlobalAlias = (node: ts.Node): boolean =>
     (ts.isIdentifier(node) &&
       GLOBAL_ALIASES.has(node.text) &&
       (checker.getSymbolAtLocation(node) === undefined || ambient(node))) ||
     ts.forEachChild(node, usesGlobalAlias) === true;
-  const isModule = (file: ts.SourceFile): boolean =>
-    file === entrySource && entrySourceGoal !== undefined ? entrySourceGoal === "module" : isModuleSourceFile(file);
-  const mayWriteKey = programMayWriteMemberKey(checker, sourceFiles);
   return sourceFiles.every(
     (file) =>
       !sourceRunsDynamicCode(file) &&
       !usesGlobalAlias(file) &&
-      (isModule(file) || !ownThisEscapes(file, GLOBAL_ALIASES) || !mayWriteKey("Symbol")),
+      (sourceGoal(file) === "module" || !ownThisEscapes(file, GLOBAL_ALIASES)),
   );
 }
 

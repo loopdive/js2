@@ -29,7 +29,9 @@ function isDirectEvalCall(node: ts.Node): boolean {
 /**
  * The first truthy `visit` result over the uses of `node`'s own `this`: each `this` keyword of its scope, and each
  * direct `eval` call, whose text may read `this` in source the outer AST does not hold (a runtime-built string
- * included). Iterative DFS, so deep ASTs stay within the CI cgroup's stack (as `bodyUsesArguments`).
+ * included). A nested function or class binds its own `this` except in the parts its enclosing code evaluates
+ * ({@link enclosingScopeParts}). Iterative DFS, so deep ASTs stay within the CI cgroup's stack (as
+ * `bodyUsesArguments`).
  */
 function forEachOwnThis<T>(node: ts.Node, visit: (use: ts.Expression) => T | undefined): T | undefined {
   const stack: ts.Node[] = [node];
@@ -41,8 +43,20 @@ function forEachOwnThis<T>(node: ts.Node, visit: (use: ts.Expression) => T | und
     }
     if (!isReceiverBindingFunction(current) && !ts.isClassLike(current))
       current.forEachChild((child) => void stack.push(child));
+    else if (current !== node) stack.push(...enclosingScopeParts(current));
   }
   return undefined;
+}
+
+/**
+ * (#7713) The parts of a function or class its enclosing code evaluates, with the enclosing `this`: a method's or
+ * accessor's computed name (§13.2.5.4), and a class's heritage clause and its members' computed names (§15.7.14).
+ */
+function enclosingScopeParts(node: ts.FunctionLikeDeclaration | ts.ClassLikeDeclaration): readonly ts.Node[] {
+  const computedName = (member: ts.ClassElement | ts.FunctionLikeDeclaration): readonly ts.Node[] =>
+    member.name !== undefined && ts.isComputedPropertyName(member.name) ? [member.name] : [];
+  if (!ts.isClassLike(node)) return computedName(node);
+  return [...(node.heritageClauses ?? []), ...node.members.flatMap(computedName)];
 }
 
 /**
@@ -77,12 +91,11 @@ export function bodyReferencesOwnThis(node: ts.Node): boolean {
 }
 
 /**
- * (#7363 A4) The declaration's own `this`, in a parameter initializer or the body, (#7713) or a script's own, at its
- * top level or in an arrow function there, can leave it as a value. A use
- * stays inside only as the left operand of `instanceof`, or as the object of a static property access whose name is
- * not in `globalAliases` (`this.globalThis` is the object again) that is read or written, never invoked: not the
- * callee of a call, `new` or tagged template (`this.valueOf()` returns the receiver; `this.m()` hands it to `m`), nor
- * the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`.
+ * (#7363 A4) The declaration's own `this`, in a parameter initializer or the body, or (#7713) a script's own, can leave
+ * it as a value. A use stays inside only as the left operand of `instanceof`, or as the object of a static property
+ * access whose name is not in `globalAliases` (`this.globalThis` is the object again) that is read or written, never
+ * invoked: not the callee of a call, `new` or tagged template (`this.valueOf()` returns the receiver; `this.m()` hands
+ * it to `m`), nor the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`.
  */
 export function ownThisEscapes(
   scope: ts.FunctionLikeDeclaration | ts.SourceFile,
