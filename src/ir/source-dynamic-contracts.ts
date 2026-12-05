@@ -50,6 +50,7 @@ import {
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
+  mayWriteGlobalKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
@@ -507,7 +508,7 @@ export function programDynamicContracts(
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const receivers = receiverBindings(sourceFiles, codeStrictness, literalCode);
+  const receivers = receiverBindings(checker, sourceFiles, codeStrictness, literalCode);
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
@@ -593,6 +594,7 @@ export function programDynamicContracts(
  * the global object too, and only the run-time trap in sloppy `dyn.current_this` stops it today (#7503).
  */
 function receiverBindings(
+  checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
   code: LiteralDynamicCodeSites,
@@ -601,12 +603,14 @@ function receiverBindings(
   readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
 } {
-  const checksEvalCompletion = (code.completionSources?.size ?? 0) > 0;
+  const checksEval =
+    (code.completionSources?.size ?? 0) > 0 ||
+    (code.evalCalls.size > 0 && mayWriteGlobalKey(checker, sourceFiles, "eval", literalDynamicCodeCallees(code)));
   let closuresBindReceivers = false;
   let closuresReadArgumentsEntry = false;
   let ambientThisMayBeGlobal = false;
   const visit = (node: ts.Node): void => {
-    if (checksEvalCompletion && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
+    if (checksEval && ts.isIdentifier(node) && GLOBAL_ALIASES.has(node.text) && !isNonReferenceName(node))
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
@@ -621,8 +625,7 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   for (const file of sourceFiles) {
-    ambientThisMayBeGlobal ||=
-      checksEvalCompletion && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
+    ambientThisMayBeGlobal ||= checksEval && !ts.isExternalModule(file) && scriptThisEscapes(file, GLOBAL_ALIASES);
     visit(file);
   }
   return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal };

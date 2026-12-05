@@ -226,11 +226,21 @@ describe("#7363 A4 — a sloppy function whose this escapes refuses the site by 
 });
 
 describe("#7363 A4 — the proof's boundary (#7503)", () => {
-  // An escaped global receiver lets user code replace eval before the value-producing call.
-  it("globalThis has no value", async () => {
-    expect(await gaps('eval("1");\nglobalThis.x;')).toEqual([
-      'ir/from-ast: identifier "globalThis" is not in scope in <module-init>',
-    ]);
+  it("keeps a harmless global receiver identity comparison beside a discarded eval", async () => {
+    const source = 'var g = this; eval("1"); if (g !== this) throw 1;';
+    expect(node(source)).toBe("returned");
+    expect(run(await compiled(source))).toBe("returned");
+  });
+
+  it.each([
+    ["this", "g.eval = replacement"],
+    ["globalThis", 'g["ev" + "al"] = replacement'],
+    ["globalThis", 'Object.defineProperty(g, "eval", { value: replacement })'],
+    ["this", "Object.assign(g, { eval: replacement })"],
+  ])("refuses a discarded literal after %s escapes and %s replaces eval", async (receiver, write) => {
+    const source = `var g = ${receiver}; var hit = 0; function replacement() { hit = 9; } ${write}; eval("1"); if (hit !== 9) throw 1;`;
+    expect(node(source)).toBe("returned");
+    expect(await gaps(source)).toEqual([NOT_PRISTINE]);
   });
 
   it.each([

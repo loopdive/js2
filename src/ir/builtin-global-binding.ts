@@ -242,6 +242,7 @@ const UNPROVIDED_GLOBAL = "BigInt";
 
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
+  readonly mayWriteKey: (name: string, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly absent: (identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>) => boolean;
   readonly foldsBuiltinMember: (identifier: ts.Identifier) => boolean;
 }
@@ -262,27 +263,32 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
+  const mayWriteKey = (name: string, closedSites: ReadonlySet<ts.Node>): boolean =>
+    ambiguousGlobalReads ||
+    writtenKeys?.has(name) !== false ||
+    sourceFiles.some(
+      (file) =>
+        sourceMayWriteUnspelledMember(file) ||
+        sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }),
+    );
   let globalsMayEscape: boolean | undefined;
   const unprovided = (identifier: ts.Identifier) => identifier.text === UNPROVIDED_GLOBAL && libOnly(identifier);
   const facts: BuiltinGlobalFacts = {
     pristine,
+    mayWriteKey,
     absent: (identifier, closedSites) => {
       const name = identifier.text;
       return (
-        !ambiguousGlobalReads &&
         writtenKeys?.has("__proto__") === false &&
         !introductions.has(name) &&
-        writtenKeys?.has(name) === false &&
         (unprovided(identifier) || !isProvidedGlobalName(name)) &&
         !REALM_GLOBAL_NAMES.has(name) &&
         !OBJECT_PROTOTYPE_KEYS.has(name) &&
         !Object.hasOwn(Object.prototype, name) &&
         sourceFiles.includes(identifier.getSourceFile()) &&
         (unprovided(identifier) || checker.getSymbolAtLocation(identifier) === undefined) &&
-        !(globalsMayEscape ??= sourceFiles.some(
-          (file) => sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file),
-        )) &&
-        !sourceFiles.some((file) => sourceMayWriteBindingUnseen(file, name, { memberWritesOnly: true, closedSites }))
+        !(globalsMayEscape ??= sourceFiles.some(sourceMayWriteGlobalObject)) &&
+        !mayWriteKey(name, closedSites)
       );
     },
     foldsBuiltinMember: (identifier) => {
@@ -311,6 +317,16 @@ export function absentProgramGlobal(
 ): (identifier: ts.Identifier) => boolean {
   const { absent } = builtinGlobalFacts(checker, sourceFiles);
   return (identifier) => absent(identifier, closedSites);
+}
+
+/** Whether code in the closed program could write this property of the global object through a receiver alias. */
+export function mayWriteGlobalKey(
+  checker: ts.TypeChecker,
+  sourceFiles: readonly ts.SourceFile[],
+  name: string,
+  closedSites: ReadonlySet<ts.Node>,
+): boolean {
+  return builtinGlobalFacts(checker, sourceFiles).mayWriteKey(name, closedSites);
 }
 
 /** The predicate for the program of `sourceFiles`: the identifier reads the unchanged built-in of its name. */
