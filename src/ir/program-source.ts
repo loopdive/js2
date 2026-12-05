@@ -4,7 +4,12 @@ import { ts } from "../ts-api.js";
 import { sourceBooleanAnyResult } from "../frontend/boolean-return-boundary.js";
 import { prepareSourceClosureInvocations } from "./source-closure-invocation.js";
 import { checkerScalar, programDynamicContracts, type DynamicSourceInput } from "./source-dynamic-contracts.js";
-import { lowerSourceUnit, type SourceUnitLowering } from "./program-source-units.js";
+import {
+  appendLiftedSourceProvenance,
+  liftSourceToPrimitiveHelpers,
+  lowerSourceUnit,
+  type SourceUnitLowering,
+} from "./program-source-units.js";
 import type { AbortBodies } from "./abort-bodies.js";
 import type { TypedIrProgramInput } from "./program/input-contracts.js";
 import { legalizeDynamicGlobals } from "./program/dynamic-value-legalization.js";
@@ -1405,30 +1410,6 @@ function prepareSourceFunctionSignatures(
   }
 }
 
-/** Preserve exact original lifted provenance before admitting derived records. */
-function appendLiftedSourceProvenance(
-  provenanceRecords: ReturnType<typeof lowerFunctionAstToIr>["liftedUnitProvenance"],
-  inventory: IrUnitInventory,
-  unit: IrUnitInventory["terminalUnits"][number],
-  derivedUnits: ProgramAbiDerivedUnitRecord[],
-): void {
-  for (const provenance of provenanceRecords) {
-    if ("sourceUnit" in provenance) {
-      const sourceUnit = inventory.allUnits.find((record) => record.id === provenance.id);
-      if (
-        !sourceUnit ||
-        sourceUnit.sourceId !== unit.sourceId ||
-        sourceUnit.lexicalOwnerId !== provenance.parentId ||
-        sourceUnit.ordinal !== provenance.ordinal
-      )
-        throw new PreparedIrProgramInvariantError(
-          "invalid-prepared-data",
-          `lifted source ${provenance.id} contradicts the original inventory`,
-        );
-    } else derivedUnits.push({ ...provenance, sourceId: unit.sourceId, terminalOwnerId: unit.id });
-  }
-}
-
 function selectSourceMapCapture(input: IrProgramSourceInput): IrSourceMapCaptureRequest | undefined {
   const mapDescriptor = Object.getOwnPropertyDescriptor(input, "sourceMap");
   if (mapDescriptor && !("value" in mapDescriptor)) sourceMapCaptureInvalid("source map request must be own data");
@@ -1542,7 +1523,14 @@ export function prepareIrProgramSources(
     const readBaseOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
-    const contractOptions = { literalCode: code, numberFormatOwner: entryId, identity, propertyReadBase: readBase };
+    const toPrimitiveOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
+    const contractOptions = {
+      literalCode: code,
+      numberFormatOwner: entryId,
+      identity,
+      toPrimitiveOwner,
+      propertyReadBase: readBase,
+    };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);
@@ -1722,6 +1710,13 @@ export function prepareIrProgramSources(
       });
     }
     nativeFamily?.assertCurrent();
+    if (toPrimitiveOwner) {
+      diagnostic.active = toPrimitiveOwner;
+      const shared = liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);
+      functions.splice(0, functions.length, ...shared.functions);
+      const owner = identity.terminalByUnitId.get(toPrimitiveOwner)!;
+      appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
+    }
     if (nativeDelay)
       validateNativePromiseDelaySourceLowering(
         identity,
