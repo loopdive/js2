@@ -1,32 +1,32 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#2952 slice 6b, #7354 L0b) The discriminant a lowered `switch` dispatches on. The clause ladder (`emitSwitch`)
- * selects by an i32/f64 compared against compile-time tests; a switch it cannot compare directly first computes the
- * matching clause's INDEX (or -1), and the ladder's tests become the clause indexes. The -1 sentinel is out of the
- * `[0, n)` range, so it falls to the ladder's no-match target: the `default` clause when present, past the ladder
- * otherwise. Deliberately no new IR node: the ladder, its `br_table` fast path, fallthrough and `break` stay as slice 4
- * shipped them.
+ * (#2952 slice 6b, #7354 L0b) Prepare the discriminant and the tests for the existing switch ladder.
+ * The dense Prepared carrier case produces an exact signed key for the branch table. Other carrier and string
+ * comparisons produce a clause index, with -1 taking the ladder's no-match target.
  */
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
+import { switchTableRange } from "./core/switch-table.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
+import { irBool } from "./boolean-brand.js";
 import { demoteToLegacy, IrUnsupportedError } from "./outcomes.js";
 import { carrierOperand, onPreparedDynamicLane, type FunctionObjectLoweringHost } from "./function-object-lowering.js";
 import { stringCaseTestValue, switchCaseTests } from "./switch-case-tests.js";
 
 const I32 = irVal({ kind: "i32" });
+const F64 = irVal({ kind: "f64" });
 
-/** The value the ladder dispatches on, and whether its tests are clause indexes rather than the literals. */
+/** The value and the ordered tests the ladder dispatches on. */
 export interface SwitchDiscriminant {
   readonly disc: IrValueId;
-  readonly byIndex: boolean;
+  readonly tests: readonly (number | null)[];
 }
 
 /**
  * Lower the discriminant once (§14.12.9 step 1), with the hint the tests imply. Numeric literal tests compare an i32/f64
- * discriminant directly; string literal tests compare a string one by `string.eq`. (#7354 L0b) On the Prepared lane
- * any other discriminant, and mixed or non-literal tests, take the carrier dispatch. So does an `i32` discriminant
- * there: it may be a Boolean, which strict equality never equates with a number (`switch (true) { case 1: }`).
+ * discriminant directly; string literal tests compare a string one by `string.eq`. Prepared carrier dispatch selects
+ * a table key for dense signed literal tests. Its Number check also distinguishes raw i32 Booleans from Numbers.
+ * Mixed and non-literal tests retain ordered carrier comparisons.
  */
 export function switchDiscriminant(
   stmt: ts.SwitchStatement,
@@ -51,12 +51,20 @@ export function switchDiscriminant(
   const disc = lowerDisc(hint);
   const discType = host.builder.typeOf(disc);
   const discKind = asVal(discType)?.kind ?? discType.kind;
-  if (caseTests.kind === "string" && discKind === "string")
-    return { disc: stringDispatch(disc, stmt, host.builder), byIndex: true };
-  if (caseTests.kind === "numeric" && (discKind === "f64" || (discKind === "i32" && !lane)))
-    return { disc, byIndex: false };
+  const builder = host.builder;
+  const byIndex = (value: IrValueId): SwitchDiscriminant => ({
+    disc: value,
+    tests: stmt.caseBlock.clauses.map((clause, index) => (ts.isCaseClause(clause) ? index : null)),
+  });
+  if (caseTests.kind === "string" && discKind === "string") return byIndex(stringDispatch(disc, stmt, builder));
+  const tests = caseTests.kind === "numeric" ? caseTests.tests : undefined;
+  if (tests && (discKind === "f64" || (discKind === "i32" && !lane))) return { disc, tests };
   const carrier = lane ? carrierOperand(disc, stmt.expression, host) : null;
-  if (carrier !== null) return { disc: carrierDispatch(carrier, stmt, host), byIndex: true };
+  if (carrier !== null) {
+    const table = tests ? switchTableRange(tests) : undefined;
+    if (tests && table) return { disc: carrierTableKey(carrier, table.miss, builder), tests };
+    return byIndex(carrierDispatch(carrier, stmt, host));
+  }
   if (caseTests.kind === "string")
     // Selector mirror (`switch-disc-not-string`): a named Unsupported reason demotes cleanly under IR-first (#2138).
     throw new IrUnsupportedError(
@@ -65,6 +73,24 @@ export function switchDiscriminant(
       `ir/from-ast: string-tested switch disc lowered to ${discType.kind}, not string, in ${host.funcName}`,
     );
   return demoteToLegacy("body-shape-rejected", `ir/from-ast: switch disc must lower to i32/f64 in ${host.funcName}`);
+}
+
+/** Saturation is total, and the round trip rejects fractions, NaN and overflow without coercion. */
+function exactTableKey(number: IrValueId, miss: number, builder: IrFunctionBuilder): IrValueId {
+  const key = builder.emitUnary("i32.trunc_sat_f64_s", number, I32);
+  const expanded = builder.emitUnary("f64.convert_i32_s", key, F64);
+  const exact = builder.emitBinary("f64.eq", number, expanded, irBool());
+  return builder.emitSelect(exact, key, builder.emitConst({ kind: "i32", value: miss }, I32), I32);
+}
+
+function carrierTableKey(carrier: IrValueId, miss: number, builder: IrFunctionBuilder): IrValueId {
+  const value = builder.emitCoerceToExternref(carrier);
+  return builder.emitIfElseValue(
+    builder.emitIntrinsic("js.value.is_number", [value]),
+    () => exactTableKey(builder.emitIntrinsic("js.number.unbox", [value]), miss, builder),
+    () => builder.emitConst({ kind: "i32", value: miss }, I32),
+    I32,
+  );
 }
 
 /**

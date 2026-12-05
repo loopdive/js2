@@ -10,7 +10,7 @@
 import { ts } from "../ts-api.js";
 
 /** A plain NumericLiteral or a prefix-minus NumericLiteral; `null` for any other shape. */
-export function numericCaseTestValue(expr: ts.Expression): number | null {
+function numericCaseTestValue(expr: ts.Expression): number | null {
   if (ts.isNumericLiteral(expr)) return Number(expr.text.replace(/_/g, ""));
   if (
     ts.isPrefixUnaryExpression(expr) &&
@@ -28,7 +28,8 @@ export function stringCaseTestValue(expr: ts.Expression): string | null {
 }
 
 export type SwitchCaseTests =
-  | { readonly kind: "numeric" | "string" }
+  | { readonly kind: "numeric"; readonly tests: readonly (number | null)[] }
+  | { readonly kind: "string" }
   | {
       readonly kind: "rejected";
       readonly reason: "switch-case-test-nonliteral" | "switch-multiple-defaults" | "switch-case-test-mixed";
@@ -37,18 +38,23 @@ export type SwitchCaseTests =
 
 export function switchCaseTests(stmt: ts.SwitchStatement): SwitchCaseTests {
   let defaults = 0;
-  let numericTests = 0;
+  const tests: (number | null)[] = [];
   let stringTests = 0;
   for (const clause of stmt.caseBlock.clauses) {
     if (ts.isCaseClause(clause)) {
-      if (numericCaseTestValue(clause.expression) !== null) numericTests++;
-      else if (stringCaseTestValue(clause.expression) !== null) stringTests++;
+      const number = numericCaseTestValue(clause.expression);
+      if (number !== null) {
+        tests.push(number);
+      } else if (stringCaseTestValue(clause.expression) !== null) stringTests++;
       else return { kind: "rejected", reason: "switch-case-test-nonliteral", node: clause.expression };
-    } else if (++defaults > 1) return { kind: "rejected", reason: "switch-multiple-defaults", node: clause };
+    } else {
+      if (++defaults > 1) return { kind: "rejected", reason: "switch-multiple-defaults", node: clause };
+      tests.push(null);
+    }
   }
   // §14.12.9 dispatch is strict equality, so a numeric test never matches a string disc (and vice versa); a mixed
   // set would need both mechanisms in one ladder.
-  if (numericTests > 0 && stringTests > 0)
+  if (tests.length > defaults && stringTests > 0)
     return { kind: "rejected", reason: "switch-case-test-mixed", node: stmt.expression };
-  return { kind: stringTests > 0 ? "string" : "numeric" };
+  return stringTests > 0 ? { kind: "string" } : { kind: "numeric", tests };
 }

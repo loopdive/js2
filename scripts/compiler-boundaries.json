@@ -2172,7 +2172,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "7354-prepared-path",
-      "nextBoundary": "The discriminant a lowered switch dispatches on: the typed comparison, or the clause index by string or carrier dispatch (#7354 L0b); the TypeScript half moves with from-ast's frontend half."
+      "nextBoundary": "The source switch plan selects a typed comparison, a guarded dense table key, or a string or carrier clause index (#7354 L0b). The TypeScript half moves with from-ast's frontend half."
     },
     {
       "path": "src/ir/function-hoisting.ts",
@@ -2864,6 +2864,11 @@
     },
     {
       "path": "src/ir/core/nodes.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/switch-table.ts",
       "state": "clean",
       "layer": "ir-core"
     },

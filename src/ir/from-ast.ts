@@ -492,7 +492,6 @@ import {
   isGlobalUndefinedRead,
   unboundIdentifierDetail,
 } from "./identifier-read.js";
-import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
 import { bindEntryThis, lowerThis, type TopLevelThisPlan } from "./this-binding.js";
@@ -12885,7 +12884,7 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
     return;
   }
   const clauses = stmt.caseBlock.clauses;
-  const { disc: discRaw, byIndex } = switchDiscriminant(stmt, functionObjectLoweringHost(cx), (hint) =>
+  const { disc: discRaw, tests } = switchDiscriminant(stmt, functionObjectLoweringHost(cx), (hint) =>
     lowerExpr(stmt.expression, cx, hint),
   );
   const discT = asVal(cx.builder.typeOf(discRaw))!;
@@ -12904,25 +12903,9 @@ function lowerSwitchStatement(stmt: ts.SwitchStatement, cx: LowerCtx): void {
     clauses.flatMap((clause) => [...clause.statements]),
     switchCx,
   );
-  const tests: (number | null)[] = [];
-  const bodies: (readonly IrInstr[])[] = [];
-  for (let k = 0; k < clauses.length; k++) {
-    const clause = clauses[k]!;
-    if (ts.isCaseClause(clause)) {
-      // An index dispatch already resolved the comparison; a numeric switch compares the literal's value.
-      const v = byIndex ? k : numericCaseTestValue(clause.expression);
-      if (v === null) {
-        // invariant (producer-promise): the selector's own gate already decided this predicate — #4502.
-        throw new Error(
-          `ir/from-ast: switch case test must be a numeric literal — selector gate failed (${cx.funcName})`,
-        );
-      }
-      tests.push(v);
-    } else {
-      tests.push(null);
-    }
-    bodies.push(cx.builder.collectBodyInstrs(() => lowerBodyStatements(clause.statements, switchCx)));
-  }
+  const bodies = clauses.map((clause) =>
+    cx.builder.collectBodyInstrs(() => lowerBodyStatements(clause.statements, switchCx)),
+  );
   cx.builder.emitSwitch({ disc: discRaw, discSlot, tests, bodies, breakLabel });
   joinScopeStringEncodingFacts(cx.scope, [switchCx.scope]);
 }

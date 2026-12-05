@@ -51,6 +51,7 @@ import {
   tryEmitStringBuilderRead,
   tryEmitStringBuilderWrite,
 } from "./lowering/string-builder.js";
+import { switchTableRange } from "./core/switch-table.js";
 import type { TypeConverter } from "./backend/contract.js";
 import { type IrBackendKind, verifyIrBackendLegality } from "./backend/legality.js";
 import type { IrVecLowering } from "./backend/handles.js";
@@ -3093,13 +3094,9 @@ export function lowerIrFunctionBody<S, Slot>(
         const noMatchDepth = defaultIdx >= 0 ? defaultIdx : n;
 
         const dispatch: Instr[] = [];
-        // br_table fast path: i32 disc, every test an int32, dense span.
-        const nonNullTests = instr.tests.filter((t): t is number => t !== null);
-        const allInt32 = nonNullTests.every((t) => Number.isInteger(t) && t >= -0x80000000 && t <= 0x7fffffff);
-        const span = nonNullTests.length > 0 ? Math.max(...nonNullTests) - Math.min(...nonNullTests) + 1 : 0;
-        const useBrTable = discK === "i32" && allInt32 && nonNullTests.length >= 2 && span <= 128;
-        if (useBrTable) {
-          const min = Math.min(...nonNullTests);
+        const table = discK === "i32" ? switchTableRange(instr.tests) : undefined;
+        if (table) {
+          const { min, span } = table;
           const targets: number[] = new Array(span).fill(noMatchDepth);
           for (let k = 0; k < instr.tests.length; k++) {
             const t = instr.tests[k];
