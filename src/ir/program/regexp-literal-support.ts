@@ -1,0 +1,90 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import type { CompiledRegExpLiteralTable } from "../../runtime/contracts/regexp-bytecode.js";
+import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
+import { forEachInstrDeep, type IrFunction, type IrInstr, type IrValueId } from "../core/nodes.js";
+import { preparedIrDataMismatch } from "./data.js";
+import { PreparedIrProgramInvariantError } from "./errors.js";
+
+const createRegExp = irIntrinsicFuncRef("js.object.create-regexp");
+
+const fail = (detail: string): never => {
+  throw new PreparedIrProgramInvariantError("invalid-prepared-data", "regexp literal support: " + detail);
+};
+
+function constructorSelectors(functions: readonly IrFunction[], table: CompiledRegExpLiteralTable): readonly number[] {
+  if (table.kind !== "compiled" || !Array.isArray(table.rows) || !Array.isArray(table.selectors))
+    fail("invalid table population");
+  const selectors: number[] = [];
+  for (const fn of functions) {
+    const definitions = new Map<IrValueId, IrInstr>();
+    const calls: Extract<IrInstr, { kind: "call" }>[] = [];
+    const scan = (buffer: readonly IrInstr[]): void => {
+      for (const root of buffer) {
+        forEachInstrDeep(root, (instruction) => {
+          if (instruction.result !== null) definitions.set(instruction.result, instruction);
+          if (
+            instruction.kind === "call" &&
+            instruction.target.binding.kind === "intrinsic" &&
+            instruction.target.binding.symbol === "js.object.create-regexp"
+          )
+            calls.push(instruction);
+        });
+      }
+    };
+    for (const block of fn.blocks) scan(block.instrs);
+    for (const state of fn.asyncPlan?.states ?? []) scan(state.body);
+    for (const call of calls) {
+      const definition = call.args.length === 1 ? definitions.get(call.args[0]!) : undefined;
+      if (
+        definition?.kind !== "const" ||
+        definition.value.kind !== "i32" ||
+        preparedIrDataMismatch(call.target, createRegExp) !== undefined
+      )
+        fail("unproved constructor selector");
+      const value = (definition as Extract<IrInstr, { kind: "const" }>).value;
+      if (
+        value.kind !== "i32" ||
+        !Number.isSafeInteger(value.value) ||
+        value.value < 0 ||
+        value.value >= table.rows.length ||
+        !Object.hasOwn(table.rows, value.value) ||
+        !table.rows[value.value]
+      )
+        fail("selector outside the literal table");
+      selectors.push((value as { readonly value: number }).value);
+    }
+  }
+  return selectors;
+}
+
+export type RegExpLiteralValidationPhase = "source" | "optimized";
+
+// Typed preparation authenticates the unchanged bytecode table and the optimized selector occurrences separately.
+const verifiedTables = new WeakMap<CompiledRegExpLiteralTable, readonly number[]>();
+
+export function assertRegExpLiteralSupport(
+  functions: readonly IrFunction[],
+  table: CompiledRegExpLiteralTable,
+  phase: RegExpLiteralValidationPhase = "source",
+): void {
+  const selectors = constructorSelectors(functions, table);
+  const expected = phase === "source" ? table.selectors : verifiedTables.get(table);
+  // Before the middle end every source occurrence must be exact. Its passes may copy or discard occurrences, but
+  // every surviving call must still use an authenticated row. Consumer replay checks the issued optimized list.
+  if (
+    (phase === "source" && selectors.length === 0) ||
+    (expected !== undefined && preparedIrDataMismatch(selectors, expected) !== undefined)
+  )
+    fail("stale constructor occurrences");
+}
+
+export function recordVerifiedRegExpLiteralTable(
+  table: CompiledRegExpLiteralTable,
+  functions: readonly IrFunction[],
+): void {
+  verifiedTables.set(table, Object.freeze(constructorSelectors(functions, table)));
+}
+
+export function assertVerifiedRegExpLiteralTable(table: CompiledRegExpLiteralTable | undefined): void {
+  if (table !== undefined && !verifiedTables.has(table)) fail("unverified bytecode table");
+}
