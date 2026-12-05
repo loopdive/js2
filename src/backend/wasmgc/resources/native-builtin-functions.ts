@@ -80,7 +80,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
   NATIVE_ERROR_CONSTRUCTORS,
-  provesConstructorOwnMiss,
+  provesObjectMethodOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
 import { realmWrapperKinds, realmWrapperRepresentation, type NativeRealmWrappers } from "./native-realm-wrappers.js";
@@ -557,6 +557,16 @@ function operands(
     ...nativeStringLiteralInstrs(tx, input.strings, text),
     ...(external ? [{ op: "extern.convert_any" } as Instr] : []),
   ];
+  const provenMiss = (row: { readonly id: string; readonly identityOnly?: true }, receiver: Instr[]) => {
+    if (!row.identityOnly) return [];
+    const keys = pack.requests.requirements.intrinsics
+      .filter(
+        (member) =>
+          member.behavior === "object-prototype-method" && provesObjectMethodOwnMiss(row.id, member.initialName),
+      )
+      .map((member) => literal(member.initialName));
+    return keys.length ? [{ receiver, keys }] : [];
+  };
   return {
     rootTypeIdx: owner.dependencies.closures.root.typeIndex,
     realmTypeIdx: pack.realmType.typeIndex,
@@ -605,21 +615,17 @@ function operands(
       ...unmodelledAbort(entry.id),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
-    provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
-      if (!row.identityOnly) return [];
-      const keys = pack.requests.requirements.intrinsics.filter(
-        (member) =>
-          member.behavior === "object-prototype-method" && provesConstructorOwnMiss(row.id, member.initialName),
-      );
-      return keys.length
-        ? [
-            {
-              singleton: tx.physicalIndex(pack.entries[index]!.singleton),
-              keys: keys.map(({ initialName }) => literal(initialName)),
-            },
-          ]
-        : [];
-    }),
+    provenOwnMisses: [
+      ...pack.requests.requirements.intrinsics.flatMap((row, i) =>
+        provenMiss(row, [
+          { op: "global.get", index: tx.physicalIndex(pack.entries[i]!.singleton) },
+          { op: "extern.convert_any" },
+        ]),
+      ),
+      ...(pack.requests.requirements.objects ?? []).flatMap((row, i) =>
+        provenMiss(row, [{ op: "global.get", index: tx.physicalIndex(pack.objects[i]!.global) }]),
+      ),
+    ],
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
     hashedStringType: lookup.strings.layout.hashedStrTypeIdx,

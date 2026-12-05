@@ -35,7 +35,7 @@ export interface NativeRealmIntrinsic {
    * (#7350 B3a) The realm models only this row's identity and the own properties named here (`length`, `name`,
    * Number's five constants, (#7561) `prototype`): the rest of `properties` (the statics) is catalog data no realm
    * holds yet ({@link modelledRow}). A query that misses the modelled properties is unknown unless the full
-   * constructor row proves its absence (see {@link provesConstructorOwnMiss}).
+   * catalog row proves its absence (see {@link provesObjectMethodOwnMiss}).
    */
   readonly identityOnly?: readonly string[];
   /**
@@ -1059,16 +1059,16 @@ export const NATIVE_REALM_CATALOG = freeze({
 });
 
 /**
- * The three modelled Object.prototype methods are inherited on a partial constructor if its full own
- * property list lacks the name. Ordinary identity-only rows do not establish a complete own shape.
+ * The modelled Object.prototype methods are inherited by the listed constructors and RegExp.prototype
+ * (§22.2.6). Other partial prototype rows do not establish which own names may be absent.
  */
-const PARTIAL_CONSTRUCTORS = new Map(
+const OBJECT_METHOD_MISS_ROWS = new Map(
   NATIVE_REALM_CATALOG.intrinsics
-    .filter((row) => row.identityOnly && row.callable && row.constructible)
+    .filter((row) => row.identityOnly && ((row.callable && row.constructible) || row.id === REGEXP_PROTOTYPE_ID))
     .map((row) => [row.id, row] as const),
 );
-export function provesConstructorOwnMiss(id: string, name: string): boolean {
-  const row = PARTIAL_CONSTRUCTORS.get(id);
+export function provesObjectMethodOwnMiss(id: string, name: string): boolean {
+  const row = OBJECT_METHOD_MISS_ROWS.get(id);
   return (
     row !== undefined &&
     NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) &&
