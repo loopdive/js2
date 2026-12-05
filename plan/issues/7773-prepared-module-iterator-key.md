@@ -42,6 +42,11 @@ covers the global test and property key in that initializer.
   nullish receiver exceptions, and the absence of an unheld builtin descriptor.
   Preserve the size budgets and compare emitted bytes on unrelated compiler lanes.
 
+- Code-quality acceptance (added in #7713's review, #7876): one predicate (`isolatedSymbolBinding`) decides
+  the binding; the AST producer's receiver/key helpers live in one module (`dynamic-member-keys.ts`) and the
+  read and write paths convert the receiver through one helper; the native key reuses the Symbol pool and the
+  object kernel, with no second key or access path; budgets hold without a grant.
+
 ## Result
 
 The exact Acorn compilation advanced to `getLineInfo` being read as a value

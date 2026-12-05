@@ -1105,6 +1105,7 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   staticFunctionValue?(declaration: ts.VariableDeclaration): boolean;
   /** (#7354 F1b) Closures are function values with properties (`function-object-lowering.ts`). */
   createsFunctionObjects?(): boolean;
+  /** (#7773, #7713) The primordial `Symbol` the program cannot replace (`source-dynamic-contracts.ts`). */
   isolatedSymbolBinding?(identifier: ts.Identifier): boolean;
   heldRealmObject?(name: string): string | undefined; // (#7709) the held realm plain object `name` reads, by id
   isPristineBuiltinGlobal?(identifier: ts.Identifier): boolean; // (#7354 O1) `builtin-global-binding.ts`
@@ -6790,6 +6791,14 @@ function boxDynamicStoreOperand(value: IrValueId, expr: ts.Expression, cx: Lower
 }
 
 /**
+ * A dynamic member access's receiver on the carrier, for a read and a write alike: a raw externref boxed
+ * ({@link carrierReceiver}), a closure stored as its function value, a dynamic value as it is.
+ */
+function memberCarrier(recv: IrValueId, source: ts.Expression, cx: LowerCtx): IrValueId {
+  return boxDynamicStoreOperand(carrierReceiver(recv, cx), source, cx);
+}
+
+/**
  * A read of `node` lowers to the dynamic value: a dynamic local (or, #7354 L0c, a cell of it), slot or module global
  * in scope, (#7106 Stage 4) a `this` bound through `dyn.current_this`, or (#7354 C2) on the Prepared lane a dynamic
  * global out of scope.
@@ -6955,8 +6964,7 @@ function lowerElementStore(lhs: ts.ElementAccessExpression, rhs: ts.Expression, 
     const key = emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx);
     const result = lowerExpr(rhs, cx, irDynamic());
     const value = boxDynamicStoreOperand(result, rhs, cx);
-    const carrier = boxDynamicStoreOperand(recv, lhs.expression, cx);
-    cx.builder.emitDynMemberSet(carrier, key, value, cx.functionCodeStrict === false);
+    cx.builder.emitDynMemberSet(memberCarrier(recv, lhs.expression, cx), key, value, cx.functionCodeStrict === false);
     return result;
   }
   const recvVal = asVal(recvType);
@@ -7337,8 +7345,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
     isRawExternrefReceiver(recvType, cx) ||
     nativeIteratorReceiver(recvType, arg, cx)
   ) {
-    const carrier =
-      recvType.kind === "closure" ? boxDynamicStoreOperand(recv, expr.expression, cx) : carrierReceiver(recv, cx);
+    const carrier = memberCarrier(recv, expr.expression, cx);
     if (!isStringLitKey)
       return cx.builder.emitDynMemberGet(carrier, emitIteratorKey(arg, cx) ?? lowerDynamicStoreOperand(arg, cx));
     return dynamicNamedPropertyRead(carrier, (arg as ts.StringLiteral | ts.NoSubstitutionTemplateLiteral).text, cx);

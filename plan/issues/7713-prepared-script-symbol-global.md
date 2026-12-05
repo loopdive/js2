@@ -51,17 +51,18 @@ What a Script adds over a Module, and what the proof must exclude in every sourc
    and reuse it rather than re-walking.
 2. A write of the key `Symbol` on the global object through a receiver that is not spelled
    `globalThis`/`self`/`window` (already excluded by `usesGlobalAlias`): the Script-level `this`, and the
-   `this` of a sloppy function called without a receiver. Exclude these by key, not by receiver: no member
-   write in the program stores or defines the key `Symbol` (the `writes` that `bindingFacts` in
-   `builtin-global-binding.ts` already collects, including computed keys that may be any key), so a
-   sloppy `this` that is never used to write `Symbol` does not block the proof (acorn's prototype methods
-   use `this` everywhere).
+   `this` of a sloppy function called without a receiver. As built (after review): the Script's own
+   top-level `this` must not escape (`ownThisEscapes` on the source file, the rule `ambientThisMayBeGlobal`
+   already applies to sloppy functions on this path); a sloppy function's plain call never binds the global
+   object on this path (it aborts at run time), so its `this` is not banned. The first draft excluded these
+   by key (no member write of `Symbol` anywhere); that branch had no measured user (acorn's 24 unknown-key
+   writes block it, and acorn passes through the receiver branch) and was dropped in review.
 3. Dynamic code (`eval`, `Function`) stays excluded, as in #7773.
 
 The Module requirement is then replaced by these Script conditions for Script sources; Module sources keep
 #7773's rule. No defensive branch for a case the proof already excludes.
 
-**Reuses:** #7773's kernel and predicate; the pristine-global proof and its member-write census. **Removes:**
+**Reuses:** #7773's kernel and predicate; the pristine-global proof; `ownThisEscapes`. **Removes:**
 nothing duplicated; the Module-only clause becomes one goal-dependent condition in the same predicate.
 
 **Code-quality acceptance:** the change is confined to the predicate (plus, if needed, one exported query

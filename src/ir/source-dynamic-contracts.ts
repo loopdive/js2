@@ -357,6 +357,10 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
+    /**
+     * (#7773, #7713) `identifier` is the primordial `Symbol`, used only as `typeof Symbol` or as the key
+     * `Symbol.iterator`, in a program that no source can replace it in (`programIsolatesSymbol`).
+     */
     readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
     readonly heldRealmObject?: (name: string) => string | undefined;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
@@ -637,11 +641,18 @@ function programIsolatesSymbol(
   sourceGoal: SourceGoalPlan,
 ): boolean {
   const ambient = makeIrAmbientBindingPredicate(checker, "no-user");
-  const usesGlobalAlias = (node: ts.Node): boolean =>
-    (ts.isIdentifier(node) &&
-      GLOBAL_ALIASES.has(node.text) &&
-      (checker.getSymbolAtLocation(node) === undefined || ambient(node))) ||
-    ts.forEachChild(node, usesGlobalAlias) === true;
+  const isGlobalAlias = (node: ts.Node): boolean =>
+    ts.isIdentifier(node) &&
+    GLOBAL_ALIASES.has(node.text) &&
+    (checker.getSymbolAtLocation(node) === undefined || ambient(node));
+  const usesGlobalAlias = (root: ts.Node): boolean => {
+    const pending: ts.Node[] = [root];
+    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+      if (isGlobalAlias(node)) return true;
+      ts.forEachChild(node, (child) => void pending.push(child));
+    }
+    return false;
+  };
   return sourceFiles.every(
     (file) =>
       !sourceRunsDynamicCode(file) &&

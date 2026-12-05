@@ -1,4 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// (#7773) The receiver and key of a dynamic member access as the AST producer lowers them onto the carrier: a raw
+// externref or a closure receiver boxed, a module vec as the carrier's object, and the proven `Symbol.iterator` key
+// in its native Symbol representation (`isolatedSymbolBinding`).
 
 import { outermostParenthesized, stripParens } from "../shared/binding-writes.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -56,6 +60,7 @@ function preparedIteratorKey(expr: ts.Expression, cx: MemberKeyContext): boolean
   return symbol !== undefined && !cx.scope.has(symbol.text) && cx.resolver?.isolatedSymbolBinding?.(symbol) === true;
 }
 
+/** A closure or raw externref receiver whose key is the proven `Symbol.iterator`: it takes the dynamic member path. */
 export function nativeIteratorReceiver(type: IrType, key: ts.Expression, cx: MemberKeyContext): boolean {
   return (type.kind === "closure" || isRawExternrefReceiver(type, cx)) && preparedIteratorKey(key, cx);
 }
