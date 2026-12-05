@@ -32,7 +32,7 @@ import {
 } from "../src/ir/core/nodes.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
-import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { liveStartupFiles, sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
 
 const ORIGINAL = readFileSync(new URL("../website/playground/examples/js/async.ts", import.meta.url), "utf8");
 const policy = {
@@ -41,15 +41,6 @@ const policy = {
   stringConst: { storage: "native" },
   stringConcat: { concat: "native" },
 } as const;
-/**
- * Two modules whose initializers own units and emit no output. Their bindings are `var`s: on this lane an imported
- * `let` read needs a TDZ check, which has no Prepared throw and refuses the program (#7354 L0c).
- */
-const laneStartupFiles = {
-  "./base.ts": "export var digit: number = 1; digit = digit * 10 + 3;",
-  "./entry.ts":
-    'import { digit } from "./base"; var answer: number = digit * 10 + 2; export function read(): number { return answer; }',
-};
 const prepared = new Map<string, PreparedIrProgram>();
 let artifactDirectory: string;
 
@@ -280,9 +271,12 @@ describe("native string output requirements over the complete prepared family", 
   it.each(["scalar", "startup"])("keeps genuine no-output %s programs empty including initializer owners", (kind) => {
     const files =
       kind === "startup"
-        ? laneStartupFiles
+        ? // `var`s: on this lane an imported `let` read needs a TDZ check, which refuses the program (#7354 L0c2).
+          liveStartupFiles
         : { "./entry.ts": "export function identity(x: number): number { return x + 1; }" };
     const program = prepare("off", files, false);
+    if (kind === "startup")
+      expect(program.inventory.terminalUnits.filter((unit) => unit.displayName === "<module-init>")).toHaveLength(2);
     const output = requireOutput(census(program));
     expect(output.uses).toEqual([]);
     expect(output.batchArities).toEqual([]);

@@ -59,14 +59,20 @@ Three test files fail on main `1a5c3c3f` and block every push whose pre-push hoo
   file, and its pre-push hook runs the whole file, so the row is pinned the same way #7864 pins its rows. It is
   renamed `… (pinned until #7809)` and asserts the exact current failure: exit 1, the two census failures, and the
   `from-ast <- frontend/builtins/build-ir` load. The pin fails once #7809 removes the edge. The replay script now
-  writes its report with `writeSync`: `process.exit` cut the ~300 KB failing report short on a pipe, so the test
-  could not parse it.
+  writes its report synchronously to the end (`writeAll`, resuming after a partial write or `EAGAIN`):
+  `process.exit` cut the ~300 KB failing report short on a pipe, so the test could not parse it.
 - (3) The census pin becomes 232, with the reason beside it.
 - (4) The row keeps its premise (two modules, initializer owners, no output) with a local `var` fixture that needs no
   TDZ check; the shared fixture is unchanged for its other users.
-- (5) As #7378 did elsewhere: the prerequisite row refuses by the end of reservation (`freezeReservations`); the
-  mutation rows refuse at the seal, or after it at `verifyLayout` (the validator stage's audit), and leave the ledger
-  `failed`. Checked that the same boundaries pass on an unmutated setup.
+- (5) As #7378 did elsewhere, each row pins the audit's message at the boundary. The prerequisite row is refused at
+  the end of reservation (`freezeReservations`, "altered function descriptor output:flatten:flatten"). The mutation
+  rows publish first, because publication no longer audits; the seal then refuses, or after the seal `verifyLayout`
+  (the validator stage's audit) does, and the ledger ends `failed`. I checked that the same boundaries pass on an
+  unmutated setup.
+- Review follow-ups: two `issue-7363-*` tests imported `runsAtStartup` from its old module, so they now import it from
+  `program/startup.ts`. The `var` startup fixture is exported once from `tests/helpers/typed-program-fixtures.ts`
+  (`liveStartupFiles`), and `issue-3518-program-module-completion` uses it instead of its own copy. The startup row
+  asserts its two `<module-init>` owners.
 
 Code-quality criterion: a pure move of one function, no new helper, no test row removed.
 
@@ -75,3 +81,6 @@ Code-quality criterion: a pure move of one function, no new helper, no test row 
 - Requirements 35/35, resources 155/155, invocation consumer 61/61 (one file per vitest run). The #7502 edge is
   gone. The #7619 edge stays, pinned until #7809. With that edge stubbed, the pin fails and the replay is `ok`.
 - `check:prepared-bytes`: 805 rows identical, base `1a5c3c3f` vs head.
+- gc sample byte-diff (`scripts/byte-diff-corpus.mts --corpus sample`): IDENTICAL, 2,731 rows, 0 differ.
+- Also green: `issue-3518-program-module-completion` 9/9, `issue-7363-called-module-init` 5/5,
+  `issue-7363-eval-source-home-order` 13/13.
