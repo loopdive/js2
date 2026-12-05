@@ -4,7 +4,11 @@
  * of the realm kernel's own algorithm, so no object algorithm is written twice.
  */
 import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags, ifArrayBrand } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  ifArrayBrand,
+  storeOwnDataValue,
+} from "./ordinary-object-descriptor-common.js";
 import { PROP_ENTRY_FIELD } from "./object-layouts.js";
 import {
   abortWhereFixed,
@@ -206,6 +210,7 @@ export function buildSourceObjectSetDefinition(
   d: SourceObjectSetOperands,
   /** (#7352) Where the realm holds arrays: its array define, which answers the define on an array receiver. */
   arrayDefine?: FuncHandle,
+  stringWrapperType?: TypeHandle,
 ): SourceObjectDefinition {
   const [status, entry, storage, setter, vector] = [4, 5, 6, 7, 8];
   const entryFlag = (flag: number): Instr[] => [
@@ -250,9 +255,9 @@ export function buildSourceObjectSetDefinition(
     { op: "call", funcIdx: d.defineData },
     { op: "i32.const", value: 1 },
   ];
-  const define = (word: number): Instr[] =>
+  const define = (word: number, ordinary = ordinaryDefine(word)): Instr[] =>
     arrayDefine === undefined
-      ? ordinaryDefine(word)
+      ? ordinary
       : ifArrayBrand(
           d.objectTypeIdx,
           [{ op: "local.get", index: storage }],
@@ -267,8 +272,24 @@ export function buildSourceObjectSetDefinition(
             { op: "i32.const", value: 0 },
             { op: "call", funcIdx: arrayDefine },
           ],
-          ordinaryDefine(word),
+          ordinary,
         );
+  const store = storeOwnDataValue(d.entryTypeIdx, entry, 2);
+  // The String definer may check virtual indices before consulting the ordinary table.
+  const ownDataStore: Instr[] =
+    stringWrapperType === undefined
+      ? store
+      : [
+          { op: "local.get", index: storage },
+          { op: "any.convert_extern" },
+          { op: "ref.test", typeIdx: stringWrapperType },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: ordinaryDefine(flags.hasValue),
+            else: store,
+          },
+        ];
   const storageObject: Instr[] = [
     { op: "local.get", index: storage },
     { op: "any.convert_extern" },
@@ -284,22 +305,22 @@ export function buildSourceObjectSetDefinition(
     ],
     body: [
       // A function's own properties live in its bag; (#7354 O1) an ordinary object is its own.
-      ...findInStorage(
-        d,
-        [
-          { op: "local.get", index: 3 },
-          { op: "call", funcIdx: d.bag },
-          { op: "local.tee", index: storage },
-        ],
-        { op: "local.get", index: 1 },
-      ),
+      { op: "local.get", index: 3 },
+      { op: "call", funcIdx: d.bag },
+      { op: "local.set", index: storage },
+      ...findInStorage(d, storage, 1),
       { op: "local.tee", index: entry },
       { op: "ref.is_null" },
       { op: "i32.eqz" },
       {
         op: "if",
         blockType: { kind: "empty" },
-        then: [...requireWritable, ...abortWhereFixed(d, storageObject), ...define(flags.hasValue), { op: "return" }],
+        then: [
+          ...requireWritable,
+          ...abortWhereFixed(d, storageObject),
+          ...define(flags.hasValue, ownDataStore),
+          { op: "return" },
+        ],
       },
       { op: "local.get", index: 0 },
       { op: "local.get", index: 1 },
@@ -355,6 +376,29 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
 export function buildSourceObjectIntrinsicDefinition(d: {
   readonly values: readonly { readonly selector: number; readonly value: readonly Instr[] }[];
 }): SourceObjectDefinition {
+  const values = d.values;
+  // A table costs one label per slot and one nested block per held value.
+  // Keep tiny, sparse and deeply nested selections on the comparison path.
+  if (values.length >= 4 && values.length <= 256) {
+    const selectors = values.map(({ selector }) => selector);
+    const first = Math.min(...selectors);
+    const span = Math.max(...selectors) - first + 1;
+    if (span <= 2 * values.length && selectors.every(Number.isInteger)) {
+      const miss = values.length;
+      const targets = new Array<number>(span).fill(miss);
+      const empty = { kind: "empty" } as const;
+      let body: Instr[] = [{ op: "local.get", index: 0 }];
+      if (first !== 0) body.push({ op: "i32.const", value: first }, { op: "i32.sub" });
+      body.push({ op: "br_table", targets, defaultDepth: miss });
+      for (const [depth, { selector, value }] of values.entries()) {
+        // Slots point at the first matching arm, just as the comparisons do.
+        const slot = selector - first;
+        if (targets[slot] === miss) targets[slot] = depth;
+        body = [{ op: "block", blockType: empty, body }, ...value, { op: "return" }];
+      }
+      return { locals: [], body: [{ op: "block", blockType: empty, body }, { op: "unreachable" }] };
+    }
+  }
   return {
     locals: [],
     body: [

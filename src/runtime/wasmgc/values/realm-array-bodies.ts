@@ -117,6 +117,29 @@ export function buildArrayCreateDefinition(d: RealmArrayOperands): Definition {
 }
 
 /**
+ * CreateDataPropertyOrThrow (§7.3.7) of `value` under `key` on the realm array `array`, through the array define,
+ * whose answer is dropped: a define of a fresh array's own property cannot be rejected.
+ */
+export function createArrayDataProperty(
+  defineArray: FuncHandle,
+  array: readonly Instr[],
+  key: readonly Instr[],
+  value: readonly Instr[],
+): Instr[] {
+  return [
+    ...array,
+    ...key,
+    ...value,
+    { op: "ref.null.extern" },
+    { op: "ref.null.extern" },
+    f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
+    i32(1),
+    call(defineArray),
+    { op: "drop" },
+  ];
+}
+
+/**
  * GetOwnPropertyKeys with type string, returning a fresh realm array; (#7710) `enumerableOnly`: only the keys whose own
  * property is enumerable (EnumerableOwnProperties with kind key). Both read the keys by the realm's own-key walk.
  */
@@ -133,16 +156,7 @@ export function buildOwnPropertyNamesDefinition(
 ): Definition {
   const [keys, array, index, key, outputIndex, word] = [1, 2, 3, 4, 5, 6];
   const append: Instr[] = [
-    get(array),
-    get(outputIndex),
-    call(d.indexKey),
-    get(key),
-    { op: "ref.null.extern" },
-    { op: "ref.null.extern" },
-    f64(WHOLE | flags.writable | flags.enumerable | flags.configurable),
-    i32(1),
-    call(d.defineArray),
-    { op: "drop" },
+    ...createArrayDataProperty(d.defineArray, [get(array)], [get(outputIndex), call(d.indexKey)], [get(key)]),
     get(outputIndex),
     i32(1),
     { op: "i32.add" },
