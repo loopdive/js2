@@ -36,9 +36,10 @@ tried on 1a5c3c3f (2026-12-05), each with `nativeBooleanBox: true`:
 | 8 | typed parameter `function read(o: O): boolean` | ir/from-ast: unsupported type in Phase 1 (read) |
 | 9 | typed factory `function make(): O` | unsupported type in Phase 1 (make) |
 
-Until then the Boolean rows of both files are pinned (#7758 / this PR): each asserts shape 1's refusal
-(`typedBooleanGetter`, `tests/helpers/native-getter-invocation-fixture.ts`) and stops. The rows' bodies stay intact.
-The callable rows are pinned at the `js.object.init-function` fixture limit until #7463.
+Until then the Boolean rows of both files are pinned (PR #7864): each asserts shape 1's refusal
+(`typedBooleanGetter`, `tests/helpers/native-getter-invocation-fixture.ts`) and stops; the rows' bodies stay intact
+and their titles say "pinned until #7804". Scope: the Boolean rows only. The callable rows are pinned at the
+`js.object.init-function` fixture limit and belong to #7463.
 
 ## Implementation Plan
 
@@ -48,4 +49,5 @@ When `class-instance-getter` has a body producer (shape 7) or Phase 1 supports t
 2. make `typedBooleanGetter` return `prepareGetterProgram(source, decoded, "./entry.ts", nativeBooleanBox)`;
 3. drop the pin rows in resource-join (the `boolean`/`false` cases rejoin the setup stages).
 
-Acceptance: every 3518 getter-result row runs its full proof again, with no pinned refusal left.
+Acceptance: every Boolean getter-result row of both files runs its full proof again; no `typedBooleanGetter` pin
+is left, and the "pinned until #7804" titles are gone.

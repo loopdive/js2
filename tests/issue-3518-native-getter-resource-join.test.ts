@@ -70,7 +70,7 @@ function describeSetupStages(stages: readonly { name: string; run: () => void }[
 describe("genuine getter demands join native values before reservation", () => {
   for (const decoded of [false, true])
     for (const row of cases) {
-      // (#7519; expected-limit pin until #7804) see `typedBooleanGetter`.
+      // (#7519, expected-limit pin until #7804) see `typedBooleanGetter`.
       if (row.kind === "boolean" || row.kind === "false") {
         it(`pins the typed ${row.kind} getter read until #7804, decoded=${decoded}`, () => {
           expect(typedBooleanGetter(row.source, decoded)).toBeUndefined();

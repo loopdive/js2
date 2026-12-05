@@ -60,7 +60,7 @@ import {
 import { preparedCodeStrictness } from "../../src/compiler/prepared-code-strictness.js";
 
 /**
- * (#7519; expected-limit pin until #7804) A Boolean getter read through a typed receiver: the premise of the native
+ * (#7519, expected-limit pin until #7804) A Boolean getter read through a typed receiver: the premise of the native
  * getter-result proofs. Since #7519 a getter-bearing literal is a dynamic value, so binding it to a typed receiver
  * is the D1 refusal by name, and no other source shape reaches a typed getter read through the selector today
  * (#7804 lists the shapes tried). `typedBooleanGetter` asserts that refusal and returns no program; a pinned row
