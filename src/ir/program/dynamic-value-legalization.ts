@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { lowerOwnDataGroups } from "./dynamic-own-data-groups.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
 import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
@@ -398,11 +399,9 @@ export function legalizeDynamicValues(
         return instr.kind.startsWith("dyn.") ? gap(instr.kind) : [instr];
     }
   };
+  const lower = (instr: IrInstr): IrInstr[] => expand(mapNestedBuffers(instr, mapBuffer)).map(inCarrierForm);
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    buffer.flatMap((instr) => {
-      const nested = mapNestedBuffers(instr, mapBuffer);
-      return expand(nested).map(inCarrierForm);
-    });
+    program.ownDataGroups ? lowerOwnDataGroups(buffer, memberAccess, lower) : buffer.flatMap(lower);
   const legalized: IrFunction = {
     ...fn,
     params: fn.params.map((param) => ({ ...param, type: carrierOf(param.type) })),

@@ -104,3 +104,43 @@ it("retains the primitive receiver for narrow and wide BigInt prototype getters"
   `);
   expect(functions.some((body) => body.startsWith("$__property_read_base "))).toBe(true);
 });
+
+it("groups ordinary data operations without moving effects or losing strict write order", async () => {
+  const functions = await run(`
+    'use strict';
+    function copy(receiver) { receiver.destination = receiver.origin; }
+    function replace(receiver, a, b) {
+      var previous = receiver.type;
+      receiver.type = a;
+      receiver.value = b;
+      return previous;
+    }
+    function replaceWithEffect(receiver, effect, b) {
+      var previous = receiver.type;
+      receiver.type = effect();
+      receiver.value = b;
+      return previous;
+    }
+    var o = { origin:3, destination:6, type:7, value:8 };
+    copy(o);
+    var out = String(o.destination) + ':' + replace(o, 9, 10) + ':' + o.type + ':' + o.value;
+    out += ':' + replaceWithEffect(o, function() { out += ':effect'; return 11; }, 12);
+    o.type = null;
+    out += ':' + replace(o, 11, 12) + ':' + o.type + ':' + o.value;
+    Object.defineProperty(o, 'value', { writable:false });
+    try { replace(o, 13, 14); } catch (e) { out += ':' + e.name + ':' + o.type + ':' + o.value; }
+    Object.defineProperty(o, 'origin', { get:function () { this.destination = 20; return 21; } });
+    copy(o);
+    out += ':' + o.destination;
+    try { copy(null); } catch (e) { out += ':' + e.name; }
+  `);
+  const native = (name: string) => {
+    const index = functions.findIndex((body) => body.split("\n", 1)[0]!.includes(`source-objects:js.object.${name}`));
+    expect(index).toBeGreaterThanOrEqual(0);
+    return new RegExp(`call ${index}\\s*$`, "m");
+  };
+  const named = (name: string) => functions.find((body) => body.startsWith(`$${name} `))!;
+  expect(named("copy")).toMatch(native("try-copy-own-data"));
+  expect(named("replace")).toMatch(native("try-replace-data-pair"));
+  expect(named("replaceWithEffect")).not.toMatch(native("try-replace-data-pair"));
+});
