@@ -741,12 +741,14 @@ describe("before-allocation admission and issued owner checks", () => {
     (plan.options as { emptyIdentity: boolean }).emptyIdentity = false;
     expect(() => requireNativeStringOutputReservations(s.tx, output)).toThrow("changed retained plan");
   });
-  it("detects changed prerequisite physical content without allocating output", () => {
+  it("refuses changed prerequisite physical content by the end of reservation", () => {
     const s = setup();
     s.flatten.flatten.object.typeIdx = -1;
-    const before = structuredClone(s.module);
-    expect(() => reserve(s)).toThrow();
-    expect(s.module).toEqual(before);
+    // A pack check may refuse the reservation; otherwise the layout audit refuses at the freeze (#7354 Perf4).
+    expect(() => {
+      reserve(s);
+      s.tx.freezeReservations();
+    }).toThrow();
   });
 });
 function fillNativeStringLiteralResourcesAfterFreeze(s: Setup) {
@@ -869,8 +871,9 @@ describe("canonical fill completion and publication", () => {
           type.results[0] = { kind: "f64" };
         }
         if (mutation === "flatten dependency") s.flatten.flatten.object.body.push({ op: "nop" });
-        expect(() => requireCompletedNativeStringOutput(s.tx, output)).toThrow();
-        expect(() => publishNativeStringOutput(s.tx, output)).toThrow();
+        // The layout audit runs at the phase boundaries (#7354 Perf4): the seal, and after it the validator stage's.
+        expect(() => (afterSeal ? s.tx.verifyLayout() : s.tx.seal())).toThrow();
+        expect(s.tx.state).toBe("failed");
         if (!afterSeal) expect(s.module.exports).toEqual([]);
       });
 });
