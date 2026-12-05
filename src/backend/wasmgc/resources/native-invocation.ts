@@ -78,6 +78,7 @@ import {
   type NativeBooleanBoxReservations,
 } from "./native-booleans.js";
 import { objectResultIsBoolean } from "../../../ir/program/native-object-result-values.js";
+import { booleanGetterUse } from "../../../ir/program/native-getter-invocation-requirements.js";
 
 export interface NativeInvocationDependencies {
   readonly source: NativeSourceClosureTypes;
@@ -166,13 +167,7 @@ function authenticate(
   requireNativeSourceClosureTypes(tx, dependencies.source, requirements.source);
   requireNativeValueReservations(tx, dependencies.values, dependencies.valuePlan, dependencies.valueDependencies);
   requireNativeVectorTypeReservations(tx, dependencies.vectors, dependencies.vectorPlan);
-  const needsBooleanBox = requirements.getterUses.some((use) =>
-    objectResultIsBoolean(
-      requirements.source.demands.owners.find((row) => row.unitId === use.liftedUnitId)?.projectedFunction
-        .closureSubtype?.signature.returnType,
-    ),
-  );
-  if (needsBooleanBox && !dependencies.booleanBoxes)
+  if (booleanGetterUse(requirements) && !dependencies.booleanBoxes)
     fail("selected Boolean getter needs its actual native Boolean BOX owner");
   if (dependencies.booleanBoxes)
     requireNativeBooleanBoxReservations(
