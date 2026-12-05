@@ -8,6 +8,7 @@ import {
 import { ts } from "../ts-api.js";
 import {
   planAsciiPrefix,
+  planAsciiTerminatedLoop,
   planAsciiTokenRegion,
   planAsciiWordEnd,
   type AsciiTokenRegion,
@@ -71,6 +72,21 @@ function emitWordExit(
   b.emitIfStmt({ cond: found, then: finish, else: [] });
 }
 
+function hasLexicalCall(body: readonly IrInstr[], predicate: string): boolean {
+  let callsLexicalPredicate = false;
+  for (const root of body) {
+    forEachInstrDeep(root, (instruction) => {
+      if (
+        instruction.kind === "call" &&
+        instruction.target.binding.kind === "unit" &&
+        instruction.target.name === predicate
+      )
+        callsLexicalPredicate = true;
+    });
+  }
+  return callsLexicalPredicate;
+}
+
 /** Try a complete checked word, then the existing prefix and original loop on a miss. */
 export function emitAsciiPrefixPlan(
   b: IrFunctionBuilder,
@@ -93,18 +109,7 @@ export function emitAsciiPrefixPlan(
     return;
   const flag = plan.lastFlag ? scope.get(plan.lastFlag) : undefined;
   if (plan.lastFlag && (flag?.kind !== "slot" || flag.type.kind !== "val" || flag.type.val.kind !== "i32")) return;
-  let callsLexicalPredicate = false;
-  for (const root of body) {
-    forEachInstrDeep(root, (instruction) => {
-      if (
-        instruction.kind === "call" &&
-        instruction.target.binding.kind === "unit" &&
-        instruction.target.name === plan.predicate
-      )
-        callsLexicalPredicate = true;
-    });
-  }
-  if (!callsLexicalPredicate) return;
+  if (!hasLexicalCall(body, plan.predicate)) return;
   const clear = () => {
     if (flag?.kind === "slot") b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL));
   };
@@ -199,4 +204,41 @@ export function emitAsciiTokenRegionAt(
   if (!body || !ts.isBlock(body) || body.statements[2] !== statement || body.statements.length !== 6) return;
   const region = planAsciiTokenRegion(body);
   if (region?.first === statement) emitAsciiTokenRegion(cx.builder, region, cx.scope);
+}
+
+/** A successful native scan has the same continuation as the source break. */
+export function emitAsciiTerminatedFor(
+  statement: ts.ForStatement,
+  {
+    builder: b,
+    scope,
+    resolver,
+    sourceMap,
+  }: {
+    builder: IrFunctionBuilder;
+    scope: ReadonlyMap<string, ScopeBinding>;
+    resolver?: LaneResolver;
+    sourceMap?: unknown;
+  },
+  loop: Parameters<IrFunctionBuilder["emitForLoop"]>[0],
+): void {
+  const ordinary = () => b.emitForLoop(loop);
+  const plan = !sourceMap && createsFunctionObjects(resolver) && planAsciiTerminatedLoop(statement);
+  if (!plan || scope.has(plan.predicate) || !hasLexicalCall(loop.body, plan.predicate)) {
+    ordinary();
+    return;
+  }
+  const receiver = readCarrier(b, scope.get("this"));
+  const terminator = readCarrier(b, scope.get(plan.terminator));
+  if (receiver === undefined || terminator === undefined) {
+    ordinary();
+    return;
+  }
+  const field = (name: string) => b.emitCoerceToExternref(b.emitStringConst(name));
+  const finished = b.emitCall(
+    irIntrinsicFuncRef("js.object.scan-ascii-terminator"),
+    [receiver, field(plan.position), field(plan.input), terminator, ...ints(b, plan.bitmap)],
+    IR_BOOL,
+  )!;
+  b.emitIfStmt({ cond: finished, then: [], else: b.collectBodyInstrs(ordinary) });
 }

@@ -49,7 +49,8 @@ type CursorMode =
   | { kind: "methods"; methodBag: number }
   | { kind: "word"; methodBag: number; slice: FuncHandle; sliceKey: readonly Instr[] }
   | { kind: "dispatch"; methodBag: number; toBoolean: FuncHandle }
-  | { kind: "switch" };
+  | { kind: "switch" }
+  | { kind: "terminator" };
 
 function verifyStringMethod(
   d: CursorOperands,
@@ -140,14 +141,28 @@ interface CursorFinish {
   readonly character: number;
   readonly length: number;
   readonly consumed: number;
+  readonly terminator: number;
   readonly publish: readonly Instr[];
 }
 
 function finishCursor(
   kind: Exclude<CursorMode["kind"], "dispatch">,
-  { start, cursor, character, length, consumed, publish }: CursorFinish,
+  { start, cursor, character, length, consumed, terminator, publish }: CursorFinish,
   wordResult: readonly Instr[],
 ): Instr[] {
+  if (kind === "terminator")
+    return [
+      get(cursor),
+      get(length),
+      { op: "i32.ge_u" },
+      miss(),
+      get(character),
+      get(terminator),
+      { op: "i32.ne" },
+      miss(),
+      ...publish,
+      n(1),
+    ];
   const count: Instr[] = [get(cursor), get(start), { op: "i32.sub" }];
   if (kind === "methods") return [...count, tee(consumed), { op: "i32.eqz" }, miss(), ...publish, get(consumed)];
   if (kind === "word")
@@ -197,7 +212,9 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
       ? ASCII_TOKEN_REGION_BITMAP + ASCII_TOKEN_REGION_BITMAP_WORDS
       : mode.kind === "word"
         ? 17
-        : 11;
+        : mode.kind === "terminator"
+          ? 8
+          : 11;
   const [
     raw,
     receiver,
@@ -229,6 +246,7 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
     first + 12,
     first + 13,
   ];
+  const terminator = input + 1;
   const context = input + 1;
   const dispatchOptions = input + 2;
   const destination = input + 3;
@@ -243,6 +261,7 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
     { name: "codeUnits", type: ref(nativeStrDataTypeIdx) },
     ...["start", "cursor", "length", "offset", "character", "consumed"].map((name) => ({ name, type: i32 })),
     { name: "inputString", type: ref(anyStrTypeIdx) },
+    ...(mode.kind === "terminator" ? [{ name: "terminator", type: i32 }] : []),
     ...(mode.kind === "dispatch"
       ? [
           { name: "context", type: ref(obj) },
@@ -269,12 +288,31 @@ function cursorLocals(mode: CursorMode, strings: NativeStringLayout, obj: number
     context,
     dispatchOptions,
     destination,
+    terminator,
     locals,
   };
 }
 
 function readCodeUnit(data: number, offset: number, cursor: number, nativeStrDataTypeIdx: number): Instr[] {
   return [get(data), get(offset), get(cursor), { op: "i32.add" }, { op: "array.get_u", typeIdx: nativeStrDataTypeIdx }];
+}
+
+function readTerminator(raw: number, terminator: number): Instr[] {
+  return [
+    get(3),
+    { op: "any.convert_extern" },
+    tee(raw),
+    test(I31_HEAP_TYPE),
+    { op: "i32.eqz" },
+    miss(),
+    get(raw),
+    cast(I31_HEAP_TYPE),
+    { op: "i31.get_s" },
+    tee(terminator),
+    n(128),
+    { op: "i32.ge_u" },
+    miss(),
+  ];
 }
 
 /** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
@@ -300,6 +338,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     context,
     dispatchOptions,
     destination,
+    terminator,
     locals,
   } = cursorLocals(mode, d.strings, obj, entry);
   const find = (base: number, key: number): Instr[] => [
@@ -360,6 +399,8 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     { op: "i32.eqz" },
     miss(),
   ];
+  const terminatorTest: Instr[] =
+    mode.kind === "terminator" ? [get(character), get(terminator), { op: "i32.eq" }, miss(1)] : [];
   const charAtCursor = readCodeUnit(data, offset, cursor, nativeStrDataTypeIdx);
   const scan: Instr[] = [
     get(cursor),
@@ -371,7 +412,11 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     n(128),
     { op: "i32.ge_u" },
     miss(1),
-    ...matchBitmap(character, mode.kind === "word" ? 9 : mode.kind === "methods" ? 7 : 3),
+    ...terminatorTest,
+    ...matchBitmap(
+      character,
+      mode.kind === "terminator" ? 4 : mode.kind === "word" ? 9 : mode.kind === "methods" ? 7 : 3,
+    ),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),
@@ -458,7 +503,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           },
           ...finishCursor(
             mode.kind,
-            { start, cursor, character, length, consumed, publish },
+            { start, cursor, character, length, consumed, terminator, publish },
             mode.kind === "word"
               ? [
                   ...verifyStringMethod(d, property, checkDescriptor, mode.sliceKey, mode.slice),
@@ -518,6 +563,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
           get(length),
           { op: "i32.ge_u" },
           miss(),
+          ...(mode.kind === "terminator" ? readTerminator(raw, terminator) : []),
           ...(mode.kind === "word" ? checkWordInputs(anyStrTypeIdx, raw, start) : []),
           // Preserve the source's lookup protocol. Checking a live data descriptor never invokes an accessor.
           ...dispatchGuards,
