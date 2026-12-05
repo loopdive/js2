@@ -103,6 +103,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%String.prototype.indexOf%",
       "%String.prototype.lastIndexOf%",
       "%String.prototype.slice%",
+      "%String.prototype.split%",
       "%String.prototype.substring%",
       "%String.prototype.toString%",
       "%String.prototype.trim%",
@@ -132,6 +133,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%console.error%",
       "%console.info%",
       "%console.debug%",
+      // (#7699) RegExp(pattern, flags) of strings
+      "%RegExp%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
     ]);

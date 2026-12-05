@@ -18,6 +18,7 @@ import {
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
+  REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_VALUE_INTRINSICS,
@@ -104,6 +105,7 @@ interface RealmFamilyNames {
   readonly wrapper: NativeWrapperConstructor;
   readonly array: "Array";
   readonly date: "Date";
+  readonly regexp: "RegExp";
   readonly object: "Object";
   readonly function: "Function";
 }
@@ -138,7 +140,7 @@ export const realmObjectOf = (name: string): RealmObject | undefined => REALM_OB
  */
 export const realmObjectsOfMethod = (name: string): readonly RealmObject[] =>
   REALM_OBJECT_ROWS.filter((row) => row.methods.includes(name));
-export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"] | "regexp";
+export type RealmFamily = keyof RealmFamilyNames | RealmObject["family"];
 /**
  * A constructor the realm serves: its global name, catalog id (`%name%`), family, and selector within the family's
  * list (`NATIVE_ERROR_CONSTRUCTORS` for `js.object.create-error`, `NATIVE_WRAPPER_CONSTRUCTORS`).
@@ -159,6 +161,7 @@ const REALM_CONSTRUCTORS: ReadonlyMap<string, RealmConstructor> = new Map<string
   ...constructors("wrapper", NATIVE_WRAPPER_CONSTRUCTORS),
   ...constructors("array", ["Array"]),
   ...constructors("date", ["Date"]),
+  ...constructors("regexp", ["RegExp"]),
   ...constructors("object", ["Object"]),
   ...constructors("function", ["Function"]),
 ]);
@@ -263,7 +266,7 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
  * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, and (#7574) the catalog id of the
  * realm's root, for every IR reader.
  */
-export { OBJECT_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
+export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
 export const WRAPPER_OF_PRIMITIVE = {

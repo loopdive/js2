@@ -217,7 +217,9 @@ export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
  * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
  */
-export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12 } as const);
+export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12, SyntaxError: -13 } as const);
+/** (#7350 B3e, #7699) The errors a realm builds beyond its TypeError, each only where the program can raise it. */
+export type RaisedErrorName = Exclude<keyof typeof NATIVE_ERROR_TAGS, "TypeError">;
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -242,7 +244,11 @@ export const REGEXP_EXEC_METHOD = "exec";
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match and `exec`'s Array. Kept here, below both
  * the IR and the backend, so neither imports the other for it.
  */
-export const REGEXP_MATCH_CONTRACTS = Object.freeze(["js.object.regexp-match", "js.object.regexp-exec"] as const);
+export const REGEXP_MATCH_CONTRACTS = Object.freeze([
+  "js.object.regexp-match",
+  "js.object.regexp-exec",
+  "js.object.regexp-split",
+] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
@@ -253,6 +259,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "charCodeAt",
   "charAt",
   "slice",
+  "split",
   "substr",
   "substring",
 ] as const;
@@ -891,7 +898,7 @@ function regexpRows(): NativeRealmIntrinsic[] {
     ["RegExpAlloc", "RegExpInitialize"],
     [reference("prototype", REGEXP_PROTOTYPE_ID, false, false)],
     true,
-    "unavailable",
+    "native",
   );
   return [
     { ...regexpConstructor, aliases: [REGEXP_ID, "RegExp"], identityOnly: ["length", "name", "prototype"] },
