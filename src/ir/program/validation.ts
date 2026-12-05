@@ -400,6 +400,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
+  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
@@ -412,10 +413,32 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
     if (!plan.executable && (original.length > 1 || plan.unitId !== (original[0]?.id ?? null)))
       invalid(`non-executable startup source ${source.id} names other than its one module-init unit`);
     if (plan.gaps.length) invalid(`startup source ${source.id} retains unresolved binding/export gaps`);
-    for (const binding of plan.bindings)
+    const scriptProperties = new Set<string>();
+    for (const binding of plan.bindings) {
+      if (binding.objectProperty !== undefined) {
+        const name = binding.names[0];
+        if (
+          binding.objectProperty !== true ||
+          binding.declarationKind !== "var" ||
+          !binding.mutable ||
+          binding.initialization !== "undefined-at-instantiation" ||
+          binding.globalBindingId !== null ||
+          binding.tdzBindingId !== null ||
+          binding.names.length !== 1 ||
+          typeof name !== "string" ||
+          name.length === 0 ||
+          scriptProperties.has(name) ||
+          plan.invocation.target !== "standalone" ||
+          plan.invocation.kind === "called" ||
+          startupScripts.length !== 1
+        )
+          invalid(`startup source ${source.id} has an invalid Script property binding`);
+        scriptProperties.add(name!);
+      }
       for (const id of [binding.globalBindingId, binding.tdzBindingId])
         if (id !== null && entries.get(id)?.contract.kind !== "global")
           invalid(`startup source ${source.id} lacks declared storage ${id}`);
+    }
   }
   if (program.runtime.length === 0) invalid("program lacks an explicit runtime projection");
   const projections = new Set<string>();
@@ -576,6 +599,7 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
       "mutable",
       "initialization",
       "globalBindingId",
+      ...(Object.hasOwn(binding, "objectProperty") ? ["objectProperty"] : []),
       "tdzBindingId",
       "start",
       "end",
@@ -591,15 +615,17 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
       binding.names.length !== 1 ||
       typeof binding.names[0] !== "string" ||
       !binding.names[0] ||
-      typeof binding.globalBindingId !== "string" ||
-      !binding.globalBindingId ||
-      ids.has(binding.globalBindingId) ||
+      (binding.objectProperty === true
+        ? binding.globalBindingId !== null || binding.declarationKind !== "var"
+        : typeof binding.globalBindingId !== "string" ||
+          !binding.globalBindingId ||
+          ids.has(binding.globalBindingId)) ||
       (binding.declarationKind === "var"
         ? binding.tdzBindingId !== null
         : typeof binding.tdzBindingId !== "string" || !binding.tdzBindingId)
     )
       sourceMapInvalid("startup binding contradicts its declared occurrence");
-    ids.add(binding.globalBindingId);
+    if (binding.globalBindingId !== null) ids.add(binding.globalBindingId);
     end = span.end;
   }
   return plan.bindings;
@@ -657,14 +683,13 @@ function sourceMapStartupEvaluations(
       span.start < eligibleEnd
     )
       sourceMapInvalid("startup statement lacks its exact ordered occurrence");
-    const expected =
+    const contained =
       row.kind === "statement"
         ? []
-        : bindings
-            .filter((binding) => binding.start >= span.start && binding.end <= span.end)
-            .map((binding) => binding.globalBindingId);
+        : bindings.filter((binding) => binding.start >= span.start && binding.end <= span.end);
+    const expected = contained.flatMap(({ globalBindingId }) => (globalBindingId === null ? [] : [globalBindingId]));
     if (
-      (row.kind === "variable-initializer" && expected.length === 0) ||
+      (row.kind === "variable-initializer" && contained.length === 0) ||
       preparedIrDataMismatch(expected, row.bindingIds) !== undefined
     )
       sourceMapInvalid("startup statement binding IDs contradict contained declarations");
