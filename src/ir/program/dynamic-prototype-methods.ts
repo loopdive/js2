@@ -35,15 +35,13 @@ import {
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
-  indexOf,
-  charCodeAt,
   mathPow,
   ownProperty,
   prototypeOf,
-  trim,
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { stringMethod } from "./string-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
@@ -107,7 +105,6 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf, charCodeAt };
 const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
 
 /**
@@ -131,7 +128,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
-          identityRung(wrapperMethodId("String", name), STRING_ALGORITHMS[name], { name }),
+          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
         )
       : []),
     ...(holdsFamily(program, "date")

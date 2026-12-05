@@ -102,6 +102,7 @@ export function programObjects(
   let namesPow = false;
   let readsString = false;
   let namesFromCharCode = false;
+  let callsStringMethods = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
   // (#7354 G1) The realm constructor `node` reads as the unchanged global (`identifier-read.ts` reads it the same way,
@@ -139,10 +140,7 @@ export function programObjects(
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
     argumentsObjects ||= materializesStableArguments(node);
-    if (ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text)) {
-      wrappers.add("String");
-      realmFamilies.add("wrapper");
-    }
+    callsStringMethods ||= ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text);
     const read = ts.isIdentifier(node) ? constructorRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
@@ -218,6 +216,12 @@ export function programObjects(
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
   }
+  // (#7661) A String method the realm runs needs String.prototype held, but makes no String object.
+  const mayHoldStringObjects = wrappers.has("String");
+  if (callsStringMethods) {
+    wrappers.add("String");
+    realmFamilies.add("wrapper");
+  }
   return {
     ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
     present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
@@ -228,6 +232,7 @@ export function programObjects(
     globalObject,
     realmFamilies,
     wrappers,
+    mayHoldStringObjects,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,
     createsFromPrototype,

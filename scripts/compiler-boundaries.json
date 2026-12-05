@@ -404,6 +404,8 @@
         "src/runtime/wasmgc/values/string-trim-body.ts",
         "src/runtime/wasmgc/values/string-char-code-bodies.ts",
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
+        "src/runtime/wasmgc/values/string-substring-body.ts",
+        "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-whitespace.ts",
         "src/runtime/wasmgc/values/string-flatten-bodies.ts",
         "src/runtime/wasmgc/values/string-utf8-decode-bodies.ts",
@@ -437,6 +439,7 @@
         "src/runtime/wasmgc/values/to-primitive-method-bodies.ts",
         "src/runtime/wasmgc/values/to-primitive-wrapper-bodies.ts",
         "src/runtime/wasmgc/values/string-equality-body.ts",
+        "src/runtime/wasmgc/values/string-flat-params.ts",
         "src/runtime/wasmgc/values/string-compare-body.ts",
         "src/runtime/wasmgc/values/string-index-of-body.ts",
         "src/runtime/wasmgc/values/symbol-carrier-bodies.ts",
@@ -15563,6 +15566,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-flat-params.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-compare-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -15589,6 +15597,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/string-char-code-at-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-substring-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-last-index-of-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -17946,6 +17964,26 @@
     },
     {
       "path": "src/ir/program/builtin-method-algorithms.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-method-algorithms.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-own-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-positions.ts",
       "state": "clean",
       "layer": "ir-program"
     },
