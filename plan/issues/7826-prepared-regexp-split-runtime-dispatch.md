@@ -162,8 +162,9 @@ differently from node. #7580's *fixed* mark, so far set only on callable bags, n
 ### Bytes
 
 - gc and JS-environment output stays byte-identical: `byte-diff-corpus --corpus sample`.
-- Prepared bytes: `check:prepared-bytes` changes only for rows that hold the RegExp family and split with an
-  object separator.
+- Prepared bytes: `check:prepared-bytes` changes for every row that holds the RegExp family, not only for split
+  rows: the fixed mark adds its seed and the write checks to any realm holding %RegExp.prototype%. Measured: row 73
+  (`return /a/`) is the one row of 805 that differs.
 - Acorn: the rehearsal's self-parse gives 865/865 without the probe.
 
 ## Result (2026-12-05, head 57ac3d3a = main 46fe4764 + #7826)
@@ -172,8 +173,8 @@ differently from node. #7580's *fixed* mark, so far set only on callable bags, n
   865/865 checks, the run completes, 0 abort bodies, 0 imports, 5,579 abort sites; 3,674,526 bytes, compile 98.4 s,
   peak RSS 3.87 GB.
 - **gc byte A/B** (`byte-diff-corpus --corpus sample`, base main 46fe4764): IDENTICAL, 2,226 binaries.
-- **`check:prepared-bytes`**: 1 of 805 rows differs (row 73, a program holding the RegExp family, which gains the
-  fixed mark's seed and write checks).
+- **`check:prepared-bytes`**: 1 of 805 rows differs: row 73 (`return /a/`), which holds the RegExp family and so
+  gains the fixed mark's seed and write checks; it splits nothing.
 - **test262**: the 17 files that write to RegExp.prototype and 26 RegExp.prototype property-descriptor rows keep
   their verdicts on the Prepared path (base vs head).
 - **Tests**: `tests/issue-7826-prepared-regexp-split-dispatch.test.ts` 9/9,
