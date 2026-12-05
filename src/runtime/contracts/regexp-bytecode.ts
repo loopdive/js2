@@ -14,6 +14,9 @@
  * and lets the whole program live in one WasmGC `array i32`.
  */
 
+/** An unflagged literal whose search result is exactly whether it sees a line terminator. */
+export const REGEXP_LINE_TERMINATOR_SOURCE = String.raw`\r\n?|\n|\u2028|\u2029`;
+
 /** Flags bitfield bit positions (mirrors the spec flag order). */
 export const RE_FLAG_G = 1;
 export const RE_FLAG_I = 2;
