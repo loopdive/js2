@@ -10,6 +10,7 @@ import type { TypeOracle } from "../checker/oracle.js";
 import { calledStaticMemberName, isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
+import { exactKey, keyValues } from "./key-values.js";
 import { checkerOracleOf } from "./module-bindings.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
 import { MATH_ID, unmodelledMathMethod } from "../runtime/contracts/native-realm-catalog.js";
@@ -82,7 +83,7 @@ export function classifyIdentifierRead<Binding>(
     // Folded calls never read the singleton. A dynamic call has to load the actual method,
     // which may have been replaced through an alias.
     if (intrinsic === MATH_ID) {
-      const member = calledStaticMemberName(expr);
+      const member = calledStaticMemberName(expr, (key) => exactKey(keyValues(key)));
       if (member !== undefined && unmodelledMathMethod(member))
         throw new IrUnsupportedError(
           "method-call-unsupported",

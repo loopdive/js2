@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import ts from "typescript";
-import { stripParens } from "./binding-writes.js";
 
 /**
  * (#7106) Ambient intrinsics the IR reads as VALUES — `assert.throws(TypeError,
@@ -439,22 +438,16 @@ function staticMemberName(access: MemberAccess, keyOf = literalKey): string | un
   return ts.isPropertyAccessExpression(access) ? access.name.text : keyOf(access.argumentExpression);
 }
 
-/** String-only literal addition has no user conversion or side effects. */
-function constantStringKey(expr: ts.Expression): string | undefined {
-  const key = stripParens(expr);
-  if (!ts.isBinaryExpression(key) || key.operatorToken.kind !== ts.SyntaxKind.PlusToken) return literalKey(key);
-  const a = constantStringKey(key.left);
-  const b = constantStringKey(key.right);
-  return a !== undefined && b !== undefined ? a + b : undefined;
-}
-
 /** A statically named member that is immediately called on this receiver. */
-export function calledStaticMemberName(receiver: ts.Expression): string | undefined {
+export function calledStaticMemberName(
+  receiver: ts.Expression,
+  keyOf: (expr: ts.Expression) => string | undefined,
+): string | undefined {
   const access = memberAccessOf(receiver);
   if (!access) return undefined;
   const callee = outermostParenthesized(access);
   return ts.isCallExpression(callee.parent) && callee.parent.expression === callee
-    ? staticMemberName(access, constantStringKey)
+    ? staticMemberName(access, keyOf)
     : undefined;
 }
 

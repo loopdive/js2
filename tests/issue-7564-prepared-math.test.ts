@@ -159,11 +159,15 @@ describe("ordinary properties on the partial Math object", () => {
       freshRealmOut,
     );
   });
-  it.each(["('abs')", "'a'+'bs'"])("refuses a dynamic call for the known key %s", { timeout: SLOW }, async (key) => {
-    expect(
-      await refusal(`var m=Math; m.abs=function(){return 19}; var out=Math[${key}](-2);`, runnerOptions()),
-    ).toContain("Math.abs has no materialized function");
-  });
+  it.each(["('abs')", "'a'+'bs'", "`a${'bs'}`"])(
+    "refuses a dynamic call for the known key %s",
+    { timeout: SLOW },
+    async (key) => {
+      expect(
+        await refusal(`var m=Math; m.abs=function(){return 19}; var out=Math[${key}](-2);`, runnerOptions()),
+      ).toContain("Math.abs has no materialized function");
+    },
+  );
   it("rejects incomplete own-name enumeration", { timeout: SLOW }, async () => {
     await abortsAtRunTime("var ns = Object.getOwnPropertyNames(Math);", runnerOptions());
   });
