@@ -421,6 +421,25 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
+/**
+ * The texts the held rows seed: each callable's initial name, each property's string key and string value. A property
+ * whose intrinsic value the realm does not hold is no property the realm seeds (`Array.prototype.map`, #7354 A1), so
+ * its key is no text either. The realm's literal plan and the public builtin declaration both read this one set.
+ */
+export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): readonly string[] {
+  const held = new Set(rows.map((row) => row.id));
+  return rows.flatMap((row) => [
+    ...(row.callable ? [row.callable.initialName] : []),
+    ...row.properties
+      .filter(
+        (property) => property.kind !== "data" || property.value.kind !== "intrinsic" || held.has(property.value.id),
+      )
+      .flatMap((property) => [
+        ...(property.key.kind === "string" ? [property.key.value] : []),
+        ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),
+      ]),
+  ]);
+}
 function calculate(
   program: PreparedIrProgram,
   projection: PreparedIrProgramRuntimeProjection,
