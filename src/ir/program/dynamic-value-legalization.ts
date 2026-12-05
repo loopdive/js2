@@ -160,7 +160,7 @@ export function legalizeDynamicValues(
     definitions,
     kindsOf: kinds.kindsOf,
     errors,
-    wrappers: program.objects.wrappers,
+    objects: program.objects,
     stringOf,
     toNumber,
     root: holdsFamily(program, "object"),
