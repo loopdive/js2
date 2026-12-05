@@ -231,15 +231,16 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
   creates: (use) => use.feature === "js.object.create-wrapper" && use.selector === selector,
   always: ["valueOf", "toString"],
 }));
-/** The contracts that create an array: ArrayCreate, (#7710) an own-key list and (#7715) a RegExp match result. */
-const ARRAY_CREATING: ReadonlySet<string> = new Set([
+/** Uses that create an array or need its prototype (arguments objects hold the intrinsic Array.prototype.values). */
+const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
+  "js.object.create-arguments",
   "js.object.create-array",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
-  creates: (use) => ARRAY_CREATING.has(use.feature),
+  creates: (use) => ARRAY_CONTRACTS.has(use.feature),
   always: [],
 };
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
@@ -321,9 +322,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
-    contracts: ARRAY_CREATING,
+    contracts: ARRAY_CONTRACTS,
     base: ["%Array%", IS_ARRAY_ID],
-    pinned: pinnedMembers([ARRAY_PROTOTYPE]),
+    pinned: (uses, named) => [
+      ...pinnedMembers([ARRAY_PROTOTYPE])(uses, named),
+      ...(uses.some(({ feature }) => feature === "js.object.create-arguments")
+        ? [realmMethodId("Array.prototype", "values")]
+        : []),
+    ],
     throws: ["%RangeError%"],
   },
   {

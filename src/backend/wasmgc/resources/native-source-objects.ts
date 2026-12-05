@@ -51,6 +51,7 @@ import {
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import { buildToBooleanBody, buildToBooleanLocals } from "../../../runtime/wasmgc/values/primitive-layouts.js";
 import {
@@ -124,6 +125,7 @@ export interface NativeSourceObjectDependencies {
   readonly descriptors: NativeObjectDescriptorReservations;
   readonly kernel: NativeBuiltinFunctionReservations;
   readonly errors: NativeErrorReservations;
+  readonly symbolBox?: FunctionReservation;
   /** (#7561) Where the realm holds a wrapper prototype: its wrappers. */
   readonly wrappers?: NativeRealmWrappers;
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
@@ -381,6 +383,29 @@ const ROWS = {
       return buildParseFloatDefinition({
         ...parseNumberBindings(dependencies, tx),
         powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
+      });
+    },
+  },
+  "js.object.create-arguments": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
+    formatsIndexKeys: true,
+    literals: ["callee"],
+    body: (dependencies, tx) => {
+      const { kernel, symbolBox } = dependencies;
+      const indexKey = dependencies.arrays?.indexKey;
+      if (!indexKey || !symbolBox) fail("arguments object requires native index keys and symbols");
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      return buildArgumentsObjectDefinition({
+        ...d,
+        ...createOperands(dependencies),
+        defineData: d.defineDataBody,
+        defineAccessor: d.defineAccessorBody,
+        indexKey: indexKey.handle,
+        symbol: symbolBox.handle,
+        throwTypeError: nativeBuiltinFunctionSingletonBinding(tx, kernel, "%ThrowTypeError%").getter.handle,
+        arrayValues: nativeBuiltinFunctionSingletonBinding(tx, kernel, realmMethodId("Array.prototype", "values"))
+          .getter.handle,
+        calleeKey: literalKey(tx, dependencies)("callee"),
       });
     },
   },

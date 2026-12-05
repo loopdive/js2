@@ -241,6 +241,7 @@ import {
   analyseClosureCaptures,
   isCapturedByOrdinaryDescriptor,
   type CaptureSource,
+  lowerClosureCaptureBindings,
   type NestedCapture,
 } from "./closure-captures.js";
 import { planArrayLiteralSpread } from "./array-spread-shape.js";
@@ -1701,30 +1702,6 @@ function refuseIrGenerator(name: string): never {
     "build",
     `ir/from-ast: generator ${name} needs host-only env.__gen_create_buffer; host-free targets lower generators via the legacy native state machine`,
   );
-}
-
-function lowerClosureCaptureBindings(
-  captures: readonly NestedCapture[],
-  captureFieldTypes: readonly IrType[],
-  selfV: IrValueId,
-  builder: IrFunctionBuilder,
-  scope: Map<string, ScopeBinding>,
-): void {
-  for (let i = 0; i < captures.length; i++) {
-    const cap = captures[i]!;
-    const fieldType = captureFieldTypes[i]!;
-    const v = builder.emitClosureCap(selfV, i, fieldType);
-    if (cap.withField) {
-      scope.set(cap.name, {
-        kind: "withField",
-        receiver: v,
-        name: cap.withField.name,
-        type: cap.withField.type,
-      });
-    } else {
-      scope.set(cap.name, { kind: "local", value: v, type: fieldType });
-    }
-  }
 }
 
 function lowerClosureDefaultBinding(
@@ -6139,7 +6116,7 @@ function lowerPropertyAccess(expr: ts.PropertyAccessExpression, cx: LowerCtx): I
     return withNodeSourceSite(cx, expr, () => lowerPropertyAccess(expr, cx));
   const builtinProtoMember = lowerBuiltinProtoMember(expr, cx.builder, builtinProtoMemberLane(cx)); // (#7294)
   if (builtinProtoMember !== null) return builtinProtoMember;
-  const argumentsLength = argumentObject.argumentsLengthRead(expr, cx.argumentsFrame?.count, cx.funcName); // (#7562)
+  const argumentsLength = argumentObject.argumentsLengthRead(expr, cx.argumentsFrame, cx.funcName); // (#7562)
   if (argumentsLength !== undefined) return argumentsLength;
   const constant = constantMemberRead(expr, (name) => cx.scope.has(name), cx.resolver, functionObjectLoweringHost(cx));
   if (constant !== undefined) return cx.builder.emitConst({ kind: "f64", value: constant }, irVal({ kind: "f64" }));
@@ -16586,7 +16563,7 @@ function liftClosureBody(
     ...(domCallbackAuthority ? { domCallbackAuthority } : {}),
   };
   if (cx.resolver?.abortedBody?.(expr)) return abortBody(builder, closureSubtype);
-  argumentObject.refuseArgumentsObjectUse(expr, cx.unselected, liftedName);
+
   const scaffold = (cause: ts.Node, emit: () => void): void =>
     sourceScope ? withGeneratedSourceSite(sourceScope, "binding-scaffold", cause, emit) : emit();
 
@@ -16635,9 +16612,18 @@ function liftClosureBody(
   scaffold(expr, () => lowerClosureCaptureBindings(captures, captureFieldTypes, selfV, builder, scope));
 
   // (#7106 S1e, #7717) As a declaration's entry: the frame takes the extras before the count consumes them.
-  const argumentsFrame = readsArgumentsEntry
-    ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
-    : undefined;
+  const objectFrame =
+    cx.unselected && writtenParameterSlots
+      ? argumentObject.closureArgumentsObject(expr, functionCodeStrict, selfV, signature, builder)
+      : undefined;
+  if (objectFrame?.object)
+    scope.set("arguments", { kind: "local", value: objectFrame.object.value, type: irDynamic() });
+  else argumentObject.refuseArgumentsObjectUse(expr, cx.unselected, liftedName);
+  const argumentsFrame =
+    objectFrame ??
+    (readsArgumentsEntry
+      ? argumentObject.functionArgumentsFrame(expr, parameterValues, { ...cx, functionCodeStrict }, builder)
+      : undefined);
   if (argumentsFrame) argumentsFrame.count = builder.emitDynArgumentsLength(expr.parameters.length);
   const innerCx: LowerCtx = {
     ...sourceScope,

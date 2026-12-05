@@ -362,7 +362,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
-          : program.objects.deletes || holdsRealmObject(program)
+          : program.objects.deletes || program.objects.argumentsObjects || holdsRealmObject(program)
             ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
               {
                 rootToString: (object: IrValueId, r: IrValueId) =>
