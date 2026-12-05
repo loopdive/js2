@@ -1,8 +1,9 @@
 ---
 id: 7826
 title: "Prepared path: String split with a RegExp dispatches on the realm's own protocol at run time (acorn M1)"
-status: in-progress
+status: done
 created: 2026-12-05
+completed: 2026-12-05
 updated: 2026-12-05
 priority: high
 feasibility: medium
@@ -164,3 +165,23 @@ differently from node. #7580's *fixed* mark, so far set only on callable bags, n
 - Prepared bytes: `check:prepared-bytes` changes only for rows that hold the RegExp family and split with an
   object separator.
 - Acorn: the rehearsal's self-parse gives 865/865 without the probe.
+
+## Result (2026-12-05, head 57ac3d3a = main 46fe4764 + #7826)
+
+- **acorn M1** (`pnpm dogfood:acorn-prepared --self-parse --json`, on #7826 + #7772, which equals this head):
+  865/865 checks, the run completes, 0 abort bodies, 0 imports, 5,579 abort sites; 3,674,526 bytes, compile 98.4 s,
+  peak RSS 3.87 GB.
+- **gc byte A/B** (`byte-diff-corpus --corpus sample`, base main 46fe4764): IDENTICAL, 2,226 binaries.
+- **`check:prepared-bytes`**: 1 of 805 rows differs (row 73, a program holding the RegExp family, which gains the
+  fixed mark's seed and write checks).
+- **test262**: the 17 files that write to RegExp.prototype and 26 RegExp.prototype property-descriptor rows keep
+  their verdicts on the Prepared path (base vs head).
+- **Tests**: `tests/issue-7826-prepared-regexp-split-dispatch.test.ts` 9/9,
+  `tests/issue-7369-prepared-string-split.test.ts` 7/7, `tests/issue-7700-string-regexp-replace.test.ts` 7/7,
+  `tests/issue-7739-prepared-regexp-source.test.ts` 8/8, `tests/issue-7354-o2-object-values.test.ts` 14/14,
+  `tests/issue-3518-native-realm-requirements.test.ts` 25/25, `tests/issue-7739-identity-only-named-abort.test.ts`
+  11/11 (each run alone, Node 22).
+- **Adversarial review** (fresh context, head 9387dad7): quality goal met, no blocker; its two should-fix items and
+  four nits are folded in (a7b6afd0). The first review (d8f5d0fc) found the silent wrong answers that the fixed mark
+  now closes.
+
