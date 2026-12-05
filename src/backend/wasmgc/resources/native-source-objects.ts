@@ -84,6 +84,8 @@ import {
   DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
+  MATH_ID,
+  MATH_OWN_PROPERTIES_SELECTOR,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_ID,
@@ -537,7 +539,12 @@ const ROWS = {
       return buildSourceObjectIntrinsicDefinition({
         values: NATIVE_VALUE_INTRINSICS.flatMap((id, selector) => {
           const instrs = value(id);
-          return instrs ? [{ selector, value: instrs }] : [];
+          if (!instrs) return [];
+          const identity = { selector, value: instrs };
+          return id === MATH_ID &&
+            kernel.requests.requirements.objects?.some((row) => row.id === id && row.ordinaryProperties)
+            ? [identity, { selector: MATH_OWN_PROPERTIES_SELECTOR, value: instrs }]
+            : [identity];
         }),
       });
     },

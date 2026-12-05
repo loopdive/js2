@@ -136,6 +136,9 @@ export function nativeRealmOwnPropertyNamesDefinition(
         row.id === id || (NATIVE_REALM_CATALOG.bootstrap.includes(row.id) && row.callable?.implementation === id),
     );
     if (!catalog) throw new Error("native realm arrays: unknown own names receiver " + id);
+    // A partially materialized ordinary singleton already rejects enumeration in the bag's ownKeys.
+    // Its stored entries only suffice for individual keys; comparing the complete catalog again adds no protection.
+    if (!callable && catalog.identityOnly && catalog.initialStringKeys) return false;
     return catalog.properties.some(
       ({ key }) =>
         key.kind === "string" &&

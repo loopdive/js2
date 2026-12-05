@@ -122,7 +122,8 @@ export interface RealmObject {
 const realmObject = (name: string, family: RealmObject["family"]): RealmObject => {
   const id = intrinsicId(name);
   const row = NATIVE_REALM_CATALOG.intrinsics.find((candidate) => candidate.id === id)!;
-  return { name, id, family, methods: [...stringKeys(row.properties)], modelled: row.identityOnly };
+  const methods = [...stringKeys(row.properties.filter((p) => p.kind === "data" && p.value.kind === "intrinsic"))];
+  return { name, id, family, methods, modelled: row.identityOnly?.filter((key) => methods.includes(key)) };
 };
 /** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
 export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
