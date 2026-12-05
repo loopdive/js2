@@ -18,11 +18,15 @@ import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { closureMethodArity } from "../core/closure-invocation-callables.js";
+import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
+  REGEXP_EXEC_ID,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_ID,
+  REGEXP_TEST_METHOD,
   nativeObjectStatic,
   objectPrototypeMethodId,
   objectStaticId,
@@ -43,6 +47,7 @@ import {
 import {
   builtinMethodChain,
   conversionMethods,
+  functionMethodTest,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
@@ -51,11 +56,12 @@ import { bigintOf } from "./dynamic-bigint.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 
@@ -169,6 +175,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         ]
       : []),
+    ...(holdsFamily(program, "regexp")
+      ? [
+          identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
+          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
+        ]
+      : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
       const native = nativeObjectStatic(value)?.name;
       return native === undefined
@@ -217,6 +229,22 @@ export function dynamicPrototypeMethodCall(
   const tests = heldBuiltinRungs(b.program)
     .filter(atSite)
     .map((rung) => () => rung.test(b, call));
+  // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
+  // The lookup and argument effects have already run; a replacement method uses the original call.
+  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
+    const [thisArg, ...forwarded] = args;
+    tests.push(() =>
+      functionMethodTest(b, instr, "call", callee, (result) => [
+        {
+          ...instr,
+          target: irClosureMethodReference(forwarded.length),
+          args: [thisArg!, receiver, ...forwarded],
+          result,
+          resultType: CARRIER,
+        },
+      ]),
+    );
+  }
   if (tests.length === 0) return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];

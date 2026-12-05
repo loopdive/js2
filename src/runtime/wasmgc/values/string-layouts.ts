@@ -169,6 +169,12 @@ export function createConsStringShape<R extends object, P>(anyString: R, parent:
   };
 }
 
+/** Zero until computed, then the low 31 hash bits with the high bit set. */
+export const HASHED_STRING_HASH_FIELD = 3;
+
+/** Prepared Standalone uses `cacheGen` as the checked own-property table slot hint. */
+export const HASHED_STRING_SLOT_HINT_FIELD = 4;
+
 export function createHashedStringType(layout: NativeStringLayout): TypeDef {
   return numericStringShape(
     createHashedStringShape({ kind: "ref", typeIdx: layout.nativeStrDataTypeIdx }, layout.nativeStrTypeIdx),
@@ -183,6 +189,7 @@ export function createHashedStringShape<R, P>(data: R, parent: P): StringStructS
       { name: "off", type: { kind: "i32" }, mutable: false },
       { name: "data", type: data, mutable: false },
       { name: "hash", type: { kind: "i32" }, mutable: true },
+      // Prepared standalone uses this word only as a checked property-table slot hint.
       { name: "cacheGen", type: { kind: "i32" }, mutable: true },
       { name: "cacheOwner", type: { kind: "anyref" }, mutable: true },
       { name: "cacheEntry", type: { kind: "anyref" }, mutable: true },
