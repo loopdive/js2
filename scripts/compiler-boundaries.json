@@ -2191,6 +2191,14 @@
       "nextBoundary": "The dense-array fill and reduction shapes from-ast lowers without a growing array; pure AST questions that move with from-ast's frontend half."
     },
     {
+      "path": "src/ir/delete-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7609",
+      "nextBoundary": "Move AST delete-target classification and lowering into the TypeScript frontend while retaining the typed IR builder and property operations."
+    },
+    {
       "path": "src/ir/identifier-read.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14182,6 +14190,14 @@
       "nextBoundary": "Explicit identity-preserving compatibility exports for the canonical prepared-program owner; retain existing callers until the complete IR path is tested and equivalent."
     },
     {
+      "path": "src/ir/program-source-globals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7609",
+      "nextBoundary": "Move source declaration discovery and checker-backed binding resolution with program-source into the frontend while retaining IR-owned storage identities."
+    },
+    {
       "path": "src/ir/program-source.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17704,6 +17720,14 @@
       "destination": "frontend-ts",
       "owner": "7354",
       "nextBoundary": "The return-statement walk of a source function body shared by the selector and the Prepared result contracts (#7354 H); moves with them under frontend/ts."
+    },
+    {
+      "path": "src/ir/script-var-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7609",
+      "nextBoundary": "Move Script declaration and property-observation analysis into the frontend alongside its checker and source provenance."
     },
     {
       "path": "src/ir/source-dynamic-provenance.ts",
