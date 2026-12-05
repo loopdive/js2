@@ -29,6 +29,7 @@ import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "./module-init-vars.js";
 import type { IrModuleBindingDeclaration, IrScriptVarHome } from "./module-bindings.js";
+import { isFreshValue } from "./realm-member-writes.js";
 import { realmConstantRead } from "./realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
@@ -159,7 +160,15 @@ export function sourceDynamicProvenance(
   };
   const walk = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
-    if (checker.getTypeAtLocation(node) === any) return true;
+    // (#7806) Where syntax decides, the checker is not asked: TypeScript 5.9.3 throws typing a late-bound expando
+    // function on a Script global (`pp[Symbol.iterator] = function …`) and its assignment. An assignment's or a
+    // comma's value is its right operand's (as is its checker type), and a fresh value is never checker `any`.
+    if (
+      ts.isBinaryExpression(node) &&
+      (node.operatorToken.kind === ts.SyntaxKind.EqualsToken || node.operatorToken.kind === ts.SyntaxKind.CommaToken)
+    )
+      return walk(node.right, question);
+    if (!isFreshValue(node) && checker.getTypeAtLocation(node) === any) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
@@ -194,9 +203,6 @@ export function sourceDynamicProvenance(
   };
   const binaryCarries = (node: ts.BinaryExpression, question: Question): boolean => {
     switch (node.operatorToken.kind) {
-      case ts.SyntaxKind.CommaToken:
-      case ts.SyntaxKind.EqualsToken:
-        return walk(node.right, question);
       // The value is one of the operands (`||`, `&&`, `??` and their assignments) or a dynamic `+` of them.
       case ts.SyntaxKind.BarBarToken:
       case ts.SyntaxKind.AmpersandAmpersandToken:
