@@ -34,3 +34,14 @@ The twelve preselected passing controls also passed. All four recoveries
 executed emitted WasmGC with their original harness. The scoped runtime tests
 also check unrelated partial objects, unimplemented RegExp methods, enumeration,
 replaced inherited methods, and installation and deletion of an own getter.
+
+## Implementation Plan
+
+- Use the realm catalog in `src/runtime/contracts/native-realm-catalog.ts`
+  to describe the exact receiver identities and inherited method names.
+- Reuse the existing `findOwn` proof in the WasmGC builtin property bodies
+  for both function and object singletons. After checking stored state,
+  read the same live parent field used by ordinary object traversal.
+- Keep the receiver test on the marked-object branch. The ordinary object
+  path must acquire no extra identity checks. Test inherited reads, method
+  replacement and own accessor precedence against a fresh Node realm.
