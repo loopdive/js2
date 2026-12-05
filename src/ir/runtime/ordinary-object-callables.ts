@@ -56,7 +56,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [],
   ),
   "js.object.define-attributes": declaration("js.object.define-attributes", [EXTERNAL, EXTERNAL, FLAGS], []),
+  "js.object.symbol-iterator": declaration("js.object.symbol-iterator", [], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.key-path-unresolved": declaration(
+    "js.object.key-path-unresolved",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32],
+    [BOOLEAN],
+  ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.computed-known": declaration("js.object.computed-known", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
@@ -115,6 +121,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7693) The substring between two positions, clamped to the string and ordered.
   "js.object.string-substring": declaration("js.object.string-substring", [EXTERNAL, I32, I32], [EXTERNAL]),
   "js.object.string-trim": declaration("js.object.string-trim", [EXTERNAL], [EXTERNAL]),
+  "js.object.has-source-closure-layout": declaration("js.object.has-source-closure-layout", [EXTERNAL], [BOOLEAN]),
   "js.object.is-constructor": declaration("js.object.is-constructor", [EXTERNAL], [BOOLEAN]),
   // (#7471) OrdinaryDelete (§10.1.10.1) of a canonical key on an ordinary or function object.
   "js.object.delete": declaration("js.object.delete", [EXTERNAL, EXTERNAL], [BOOLEAN]),

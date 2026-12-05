@@ -16,11 +16,13 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
   TypeReservation,
 } from "../../../wasm/physical/module-reservations.js";
+import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
 import { DATE_UTC_DEFAULTS } from "../../../shared/contracts/date-utc.js";
 import {
   buildI64ToStringRadixDefinition,
@@ -52,6 +54,7 @@ import {
   buildSourceObjectHasDefinition,
   buildSourceObjectIntrinsicDefinition,
   buildSourceObjectHasOwnDefinition,
+  buildSourceKeyPathUnresolved,
   sourceObjectCreate,
   type SourceObjectCreateOperands,
   type SourceObjectDefinition,
@@ -113,7 +116,10 @@ import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from ".
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
-import type { NativeObjectDescriptorReservations } from "./native-object-descriptors.js";
+import {
+  nativeDescriptorStringWrapperType,
+  type NativeObjectDescriptorReservations,
+} from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
@@ -122,6 +128,7 @@ import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources }
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
+  readonly symbolBox?: FunctionReservation;
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
@@ -486,14 +493,31 @@ const ROWS = {
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
   "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },
+  "js.object.symbol-iterator": {
+    signature: { params: [], results: [EXTERNREF] },
+    body: ({ symbolBox }) => {
+      if (!symbolBox) fail("Symbol.iterator requires the native Symbol carrier");
+      return {
+        locals: [],
+        body: [
+          { op: "i32.const", value: WELL_KNOWN_SYMBOL_IDS.iterator },
+          { op: "call", funcIdx: symbolBox.handle },
+        ],
+      };
+    },
+  },
   "js.object.get": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
     body: ({ kernel }) => buildSourceObjectGetDefinition({ get: kernel.functions.get.handle }),
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel, arrays }, tx) =>
-      buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel), arrays?.define.handle),
+    body: ({ kernel, arrays, descriptors }, tx) =>
+      buildSourceObjectSetDefinition(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        arrays?.define.handle,
+        nativeDescriptorStringWrapperType(tx, descriptors),
+      ),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
@@ -546,6 +570,13 @@ const ROWS = {
       });
     },
   },
+  "js.object.has-source-closure-layout": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
+    }),
+  },
   "js.object.is-constructor": {
     signature: { params: [EXTERNREF], results: [I32] },
     body: ({ kernel }, tx) => buildSourceFunctionIsConstructorDefinition(nativeBuiltinFunctionOperands(tx, kernel)),
@@ -557,6 +588,10 @@ const ROWS = {
         objectTypeIdx: layouts.object.typeIndex,
         sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
       }),
+  },
+  "js.object.key-path-unresolved": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, I32], results: [I32] },
+    body: ({ kernel }, tx) => buildSourceKeyPathUnresolved(nativeBuiltinFunctionOperands(tx, kernel)),
   },
   "js.object.descriptor-define": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [] },

@@ -43,7 +43,7 @@ export const closureCall = (
   symbol: string,
   args: readonly IrValueId[],
   result: IrValueId | null,
-  resultType: IrType | null = CARRIER,
+  resultType: IrType | null = result === null ? null : CARRIER,
 ): IrInstr => ({
   kind: "call",
   target: irIntrinsicFuncRef(symbol),

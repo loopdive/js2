@@ -1,9 +1,10 @@
 ---
 id: 7694
 title: "Prepared path: Array.prototype push and indexOf through one array-method table"
-status: in-progress
+status: done
 created: 2026-12-02
 updated: 2026-12-03
+completed: 2026-12-03
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -272,6 +273,28 @@ Rebutted:
   module is a follow-up (below).
 - *Function.prototype imports the array-like module:* CreateListFromArrayLike
   is an array-like operation, so the array-like module is its home.
+
+## Release review (2026-12-03)
+
+A third, fresh review APPROVED head `c052a357`: no blockers. Taken from its
+optional nits: `closureCall`'s result type is `null` by default when its result
+is `null`. Left as they are: `wherePositive` stays in `dynamic-array-like.ts`, a
+carrier-typed branch rather than a Number step. The wrapper-reservation cost is
+the follow-up below.
+
+## Merge of main after #7752 (2026-12-03)
+
+#7752 (Object.keys, #7710) and #7711 (Function.prototype.call's argument
+vector) landed first. One definition of each shared helper remains:
+- `typeErrorAnswer` with `TO_OBJECT` (`dynamic-realm-calls.ts`). Main's
+  local `receiverTypeError`, object-statics' `throwing` and its `TO_OBJECT`
+  copy are gone.
+- #7710's `ownPropertyOfKind`, `splitKinds` and `boxedBoolean`, the last in
+  `dynamic-value-chains.ts`.
+- `booleanConst` stays in `dynamic-value-types.ts`.
+- #7711's `callSpliced` with `numberConst`, `closureCall` from
+  `dynamic-realm-calls.ts`.
+- The wrapper reservation follows main's own-key-list Array source.
 
 ## Follow-ups (not in this PR)
 

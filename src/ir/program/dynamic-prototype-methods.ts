@@ -18,7 +18,7 @@ import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { closureMethodArity } from "../core/closure-invocation-callables.js";
+import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
@@ -46,6 +46,7 @@ import { stringMethod } from "./string-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
+  functionMethodTest,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
@@ -240,6 +241,22 @@ export function dynamicPrototypeMethodCall(
   const tests = heldBuiltinRungs(b.program)
     .filter(atSite)
     .map((rung) => () => rung.test(b, call));
+  // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
+  // The lookup and argument effects have already run; a replacement method uses the original call.
+  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
+    const [thisArg, ...forwarded] = args;
+    tests.push(() =>
+      functionMethodTest(b, instr, "call", callee, (result) => [
+        {
+          ...instr,
+          target: irClosureMethodReference(forwarded.length),
+          args: [thisArg!, receiver, ...forwarded],
+          result,
+          resultType: CARRIER,
+        },
+      ]),
+    );
+  }
   if (tests.length === 0) return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];

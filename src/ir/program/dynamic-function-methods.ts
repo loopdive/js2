@@ -34,7 +34,7 @@ import { closureCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-rea
 import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
 import { countedLoop, number, type LoopConstants } from "./slot-instrs.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
@@ -103,7 +103,7 @@ function callSpliced(
 ): IrInstr[] {
   const [start, list] = [b.fresh(), b.fresh()];
   return [
-    number(from, start),
+    numberConst(from, start),
     closureCall(IR_CLOSURE_ARGUMENTS, [head, start, tail], list),
     closureCall(IR_CLOSURE_APPLY_ARGUMENTS, [callee, thisArg, list], result),
   ];

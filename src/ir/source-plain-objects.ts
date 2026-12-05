@@ -18,6 +18,7 @@
  * (`staticValues`), every held one where `Object` is handed on (`var O = Object`, `f(Object)`), else those a read
  * names.
  */
+import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
@@ -91,6 +92,7 @@ export function programObjects(
   readsDeclarationValue: boolean,
   globals: RealmGlobals,
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
+  isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -186,7 +188,11 @@ export function programObjects(
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
       isFunctionLocalDeclaration(node);
-    namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
+    namesSymbol ||=
+      ts.isIdentifier(node) &&
+      node.text === "Symbol" &&
+      !isNonReferenceName(node) &&
+      !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
     globalObject ||= topLevelThis(node) === "script";
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
@@ -221,7 +227,7 @@ export function programObjects(
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
   // two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array family's
-  // last source (`escapes`, getOwnPropertyNames) so a borrowed call there still boxes.
+  // last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
   if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);

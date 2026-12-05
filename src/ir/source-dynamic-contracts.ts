@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { primitiveRealmStringMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import type { IrType } from "./core/types.js";
@@ -50,6 +51,7 @@ import {
   foldsBuiltinMember,
   GLOBAL_ALIASES,
   pristineBuiltinGlobal,
+  programMayWriteMemberKey,
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
@@ -86,6 +88,9 @@ import {
   ownThisEscapes,
   readsAmbientThisGlobal,
 } from "../shared/body-references-own-this.js";
+import { isModuleSourceFile } from "../shared/is-strict-function.js";
+import { sourceRunsDynamicCode } from "../shared/intrinsic-prototype-writes.js";
+import { makeIrAmbientBindingPredicate } from "./module-bindings.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
@@ -355,6 +360,8 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
     readonly heldRealmObject?: (name: string) => string | undefined;
+    readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
+    readonly holdsMathObject?: () => boolean;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
     /**
@@ -454,21 +461,42 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
+    identity,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
+    readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
   },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   // (#7354 F1b) A function object's `name` is a native string.
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
-  const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, startupSources) : [];
+  const functionDeclarationValues = functionObjects
+    ? functionDeclarationsReadAsValues(
+        checker,
+        startupSources,
+        input.inventoryOptions?.resolvedDependencies,
+        (fn) =>
+          identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
+          !fn.asteriskToken &&
+          !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
+          fn.parameters.every(
+            (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
+          ),
+      )
+    : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
   const globals: RealmGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  let isolated: boolean | undefined;
+  const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
+    functionObjects &&
+    node.text === "Symbol" &&
+    globals.isPristineGlobal(node) &&
+    (isolated ??= programIsolatesSymbol(input, sourceFiles));
   const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   const source = programObjects(
     sourceFiles,
@@ -477,21 +505,24 @@ export function programDynamicContracts(
       (functionObjects && literalCode.functionSites.size > 0),
     globals,
     topLevelThis,
+    isolatedSymbolBinding,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
   const objects = builtinCaller ? { ...source, functions: true } : source;
+  const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
       objects.functions &&
       functionCodeStrict !== undefined &&
       !ts.isSourceFile(code) &&
+      !receiverFree?.has(code) &&
       readsAmbientThisGlobal(code)
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const receivers = receiverBindings(sourceFiles, codeStrictness);
+  const receivers = receiverBindings(sourceFiles, codeStrictness, receiverFree);
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
@@ -526,6 +557,8 @@ export function programDynamicContracts(
             const object = realmObjectOf(name);
             return object && objects.realmFamilies.has(object.family) ? object.id : undefined;
           },
+          isolatedSymbolBinding,
+          holdsMathObject: () => objects.realmFamilies.has("math"),
           foldsBuiltinMember: globals.foldsBuiltinMember,
           closureCodeStrictness: codeStrictness,
           realmBuiltinCaller: () => builtinCaller,
@@ -573,6 +606,33 @@ export function programDynamicContracts(
 }
 
 /**
+ * (#7773) No source can replace the global `Symbol` binding by a route the pristine-name proof does not see: none runs
+ * dynamic code or spells a global-object alias. (#7713) A Script's own `this` is the global object too: either it
+ * stays the object of static member accesses (`ownThisEscapes`), whose writes of `Symbol` (`this.Symbol = …`) the
+ * pristine proof already counts, or no write in the program may store or define the key `Symbol` on an object that is
+ * no fresh value (`programMayWriteMemberKey`). A sloppy function's `this` is never the global object on this path, as
+ * a plain call aborts (C2-D3, `dynamicCurrentThis`); binding the global object there (#7503) must extend this proof.
+ */
+function programIsolatesSymbol(input: DynamicSourceInput, sourceFiles: readonly ts.SourceFile[]): boolean {
+  const { checker, entrySource, entrySourceGoal } = input;
+  const ambient = makeIrAmbientBindingPredicate(checker, "no-user");
+  const usesGlobalAlias = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) &&
+      GLOBAL_ALIASES.has(node.text) &&
+      (checker.getSymbolAtLocation(node) === undefined || ambient(node))) ||
+    ts.forEachChild(node, usesGlobalAlias) === true;
+  const isModule = (file: ts.SourceFile): boolean =>
+    file === entrySource && entrySourceGoal !== undefined ? entrySourceGoal === "module" : isModuleSourceFile(file);
+  const mayWriteKey = programMayWriteMemberKey(checker, sourceFiles);
+  return sourceFiles.every(
+    (file) =>
+      !sourceRunsDynamicCode(file) &&
+      !usesGlobalAlias(file) &&
+      (isModule(file) || !ownThisEscapes(file, GLOBAL_ALIASES) || !mayWriteKey("Symbol")),
+  );
+}
+
+/**
  * One pass over every non-arrow function-like. (#7354 C2) `closuresBindReceivers`: some function expression binds its
  * own `this` from the dispatcher's receiver (`ambientThisStrict`, defined only where functions are values). (#7363
  * A4) `ambientThisMayBeGlobal`: some function that is not known strict reads its ambient `this` and lets it escape.
@@ -582,6 +642,7 @@ export function programDynamicContracts(
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
+  receiverFree: ReadonlySet<ts.Node> | undefined,
 ): {
   readonly closuresBindReceivers: boolean;
   readonly closuresReadArgumentsEntry: boolean;
@@ -596,7 +657,10 @@ function receiverBindings(
       closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
-        functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
+        !receiverFree?.has(node) &&
+        functionCodeStrict !== true &&
+        readsAmbientThisGlobal(node) &&
+        ownThisEscapes(node, GLOBAL_ALIASES);
     }
     ts.forEachChild(node, visit);
   };
@@ -696,7 +760,8 @@ function passedOn(node: ts.Expression): boolean {
  */
 function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
   let argument = value;
-  while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+  while (ts.isPropertyAssignment(argument.parent) || ts.isShorthandPropertyAssignment(argument.parent))
+    argument = argument.parent.parent;
   const call = argument.parent;
   if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
   const callee = call.expression;

@@ -77,18 +77,23 @@ export function bodyReferencesOwnThis(node: ts.Node): boolean {
 }
 
 /**
- * (#7363 A4) The declaration's own `this`, in a parameter initializer or the body, can leave it as a value. A use
+ * (#7363 A4) The declaration's own `this`, in a parameter initializer or the body, (#7713) or a script's own, at its
+ * top level or in an arrow function there, can leave it as a value. A use
  * stays inside only as the left operand of `instanceof`, or as the object of a static property access whose name is
  * not in `globalAliases` (`this.globalThis` is the object again) that is read or written, never invoked: not the
  * callee of a call, `new` or tagged template (`this.valueOf()` returns the receiver; `this.m()` hands it to `m`), nor
  * the object of a `.call` / `.apply`. A direct `eval` escapes: its text may do anything with `this`.
  */
-export function ownThisEscapes(declaration: ts.FunctionLikeDeclaration, globalAliases: ReadonlySet<string>): boolean {
+export function ownThisEscapes(
+  scope: ts.FunctionLikeDeclaration | ts.SourceFile,
+  globalAliases: ReadonlySet<string>,
+): boolean {
   const escapes = (use: ts.Expression): boolean =>
     use.kind !== ts.SyntaxKind.ThisKeyword || !(isInstanceOfOperand(use) || isStaticMemberObject(use, globalAliases));
-  return [...declaration.parameters.map((parameter) => parameter.initializer), declaration.body].some(
-    (node) => node !== undefined && forEachOwnThis(node, escapes) === true,
-  );
+  const roots = ts.isSourceFile(scope)
+    ? [scope]
+    : [...scope.parameters.map((parameter) => parameter.initializer), scope.body];
+  return roots.some((node) => node !== undefined && forEachOwnThis(node, escapes) === true);
 }
 
 function isInstanceOfOperand(use: ts.Expression): boolean {
