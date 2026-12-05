@@ -15,11 +15,9 @@ import {
 } from "./builtin-prototype-keys.js";
 import { stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { booleanConst, boxedBoolean, type ChainBuilders } from "./dynamic-value-chains.js";
+import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** (#7486) The reasons of the run-time aborts below. */
 const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
@@ -102,7 +100,7 @@ export function unlessStringObject(
   key: string | undefined,
   then: Arm,
 ): Arm {
-  if (!program.objects.wrappers.has("String") || (key !== undefined && !isArrayIndexKey(key))) return then;
+  if (!program.objects.mayHoldStringObjects || (key !== undefined && !isArrayIndexKey(key))) return then;
   // Only a non-empty string has index properties (String.prototype's is "").
   return (r) => {
     const indexed = b.fresh();

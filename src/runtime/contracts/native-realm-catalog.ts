@@ -237,7 +237,17 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze(["js.object.regexp-match", "
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
-export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf", "charCodeAt"] as const;
+export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
+  "trim",
+  "indexOf",
+  "lastIndexOf",
+  "charCodeAt",
+  "charAt",
+  "slice",
+  "substr",
+  "substring",
+] as const;
+export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
 /** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
