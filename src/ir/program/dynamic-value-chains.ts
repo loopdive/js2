@@ -350,7 +350,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         hint === "number" ? boxedNaN(instr, r) : builders.abort(instr, SOURCE_TEXT[hint], r),
       unsupported: (r: IrValueId) => builders.abort(instr, ARRAY_TO_PRIMITIVE, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests({ ...builders, stringOf }, program, name, { instr, method, receiver: object }),
+        conversionMethodTests({ ...builders, stringOf }, program, name, {
+          instr,
+          method,
+          receiver: object,
+          converting: variant.receiver,
+        }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
@@ -360,7 +365,11 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
           : program.objects.deletes
-            ? { rootToString: (object: IrValueId, r: IrValueId) => tagAnswer(builders, program, instr, object)(r) }
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
+              {
+                rootToString: (object: IrValueId, r: IrValueId) =>
+                  tagAnswer(builders, program, instr, object, ["object"])(r),
+              }
             : {}),
       ...(holdsFamily(program, "function")
         ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }

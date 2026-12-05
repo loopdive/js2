@@ -42,7 +42,7 @@ import { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.
 import type { IrProgramCallableBindingRecord } from "./program/callable-bindings.js";
 import { buildIrUnitTypeMap, lowerTypeToIrType } from "./propagate.js";
 import { buildIrModuleInitPlan } from "./module-init-plan.js";
-import { literalDynamicCodeSiteRefusal, verifyLiteralDynamicCodeSources } from "./literal-dynamic-code.js";
+import { literalDynamicCodeSiteRefusal, programLiteralDynamicCode } from "./literal-dynamic-code.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
 import { isModuleInitGlobalDeclaration, moduleInitBindings } from "./module-init-vars.js";
 import { makeIrIdentityModuleBindingResolver, type IrModuleBindingIdentity } from "./module-bindings.js";
@@ -1531,7 +1531,7 @@ export function prepareIrProgramSources(
   const nativeAsyncFamily = selectNativeAsyncFamilyProjection(input);
   const nativeStringValues = selectNativeStringValueProjection(input);
   const nativeStringOutput = selectNativeStringOutputProjection(input);
-  const code = verifyLiteralDynamicCodeSources(input.literalDynamicCodeSources, input.sourceFiles, input.entrySource);
+  const code = programLiteralDynamicCode(input);
   const inventory = buildIrUnitInventory(input.sourceFiles, sourceInventoryOptions(input, code.dependencies));
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
