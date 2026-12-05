@@ -24,10 +24,10 @@ Three test files fail on main `1a5c3c3f` and block every push whose pre-push hoo
 
 | file | failing rows | first bad merge (`git bisect --first-parent`) |
 | --- | --- | --- |
-| `issue-3518-native-invocation-consumer` | 1 (`replays actual call/apply source in a fresh process without the frontend`) | #7502 `7d12a03f`, then also #7619 `4726d385` |
-| `issue-3518-native-string-output-requirements` | 8 `authenticates unchanged family …` | #7519 `67f7a145` |
+| `tests/issue-3518-native-invocation-consumer.test.ts` | 1 (`replays actual call/apply source in a fresh process without the frontend`) | #7502 `7d12a03f`, then also #7619 `4726d385` |
+| `tests/issue-3518-native-string-output-requirements.test.ts` | 8 `authenticates unchanged family …` | #7519 `67f7a145` |
 | same file | 1 `keeps genuine no-output startup programs …` | #7528 `a5a3ff92` |
-| `issue-3518-native-string-output-resources` | 9 (prerequisite content, 8 `rejects actual … mutation`) | #7378 `95446a21` |
+| `tests/issue-3518-native-string-output-resources.test.ts` | 9 (prerequisite content, 8 `rejects actual … mutation`) | #7378 `95446a21` |
 
 ## Root causes
 
@@ -62,8 +62,9 @@ Three test files fail on main `1a5c3c3f` and block every push whose pre-push hoo
   writes its report synchronously to the end (`writeAll`, resuming after a partial write or `EAGAIN`):
   `process.exit` cut the ~300 KB failing report short on a pipe, so the test could not parse it.
 - (3) The census pin becomes 232, with the reason beside it.
-- (4) The row keeps its premise (two modules, initializer owners, no output) with a local `var` fixture that needs no
-  TDZ check; the shared fixture is unchanged for its other users.
+- (4) The row keeps its premise (two modules, initializer owners, no output) with the `var` fixture
+  `liveStartupFiles` from `tests/helpers/typed-program-fixtures.ts`, which needs no TDZ check (the refusal itself is
+  covered by `tests/issue-7354-x-dynamic-throw.test.ts`); `startupFiles` is unchanged for its other users.
 - (5) As #7378 did elsewhere, each row pins the audit's message at the boundary. The prerequisite row is refused at
   the end of reservation (`freezeReservations`, "altered function descriptor output:flatten:flatten"). The mutation
   rows publish first, because publication no longer audits; the seal then refuses, or after the seal `verifyLayout`
