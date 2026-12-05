@@ -20,7 +20,7 @@ import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import { makeIrIdentityImportedFunctionResolver } from "./imported-functions.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
+import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "./planning-identity.js";
 import type { IrModuleInitPlan } from "./program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "./source-dynamic-contracts.js";
@@ -66,7 +66,7 @@ export function prepareSourceDirectCalls(
   signatures: ReadonlyMap<IrUnitId, IrDirectCallSignature>,
   uses: ReturnType<typeof buildIrProgramCallableBindingGraph>["uses"],
   codeStrictness: ProgramDynamicContracts["codeStrictness"],
-  diagnostic: { active: IrUnitId | undefined },
+  diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, IrDirectCallLoweringPlan> {
   const directCalls = new Map<ts.CallExpression, IrDirectCallLoweringPlan>();
   // (#7354 H2, #7372 2a-3) A call of a rewritten declaration reads its binding: no direct call.
