@@ -404,13 +404,15 @@ export const REFERENCE_ERROR_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type ReferenceErrorRuntimeProviderId = (typeof REFERENCE_ERROR_RUNTIME_PROVIDER_IDS)[number];
 
+/** The stdout sink's feature: a `console.log` line (#7709: the Prepared console's methods too). */
+export const NATIVE_STDOUT_APPEND_FEATURE = "async.native.console-append";
 /** Whole-program builtin demands; deliberately not async frame runtime intents. */
 export const NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "async.native.delay",
   "async.native.all",
   "async.native.clock-zero",
   "async.native.number-to-string",
-  "async.native.console-append",
+  NATIVE_STDOUT_APPEND_FEATURE,
 ] as const);
 
 export type NativeAsyncCallableRuntimeFeature = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES)[number];

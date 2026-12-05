@@ -17,6 +17,7 @@ import type { RuntimeManifestPolicy } from "../../runtime/contracts/provider-pol
 import type { IrRuntimeCallableDeclaration } from "./callable-declarations.js";
 import {
   NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES,
+  NATIVE_STDOUT_APPEND_FEATURE,
   STRING_CONCAT_MANY_NATIVE_ARITY,
   type RuntimeFeature,
   type RuntimeProviderDefinition,
@@ -44,7 +45,7 @@ export const NATIVE_ASYNC_CALLABLE_DECLARATIONS: readonly IrRuntimeCallableDecla
   declaration("async.native.all", irRuntimeFuncRef(IR_ASYNC_PROMISE_ALL_NATIVE_FN), [PROMISE_VECTOR], [EXTERNREF]),
   declaration("async.native.clock-zero", irIntrinsicFuncRef(IR_ASYNC_CLOCK_SNAPSHOT_FN), [], [F64]),
   declaration("async.native.number-to-string", irIntrinsicFuncRef(IR_ASYNC_NUMBER_TO_STRING_FN), [F64], [STRING]),
-  declaration("async.native.console-append", irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN), [STRING], []),
+  declaration(NATIVE_STDOUT_APPEND_FEATURE, irIntrinsicFuncRef(IR_ASYNC_CONSOLE_LOG_STRING_FN), [STRING], []),
   declaration("js.string.concat.many", irIntrinsicFuncRef(IR_ASYNC_STRING_CONCAT_5_FN), Array(5).fill(STRING), [
     STRING,
   ]),
@@ -80,7 +81,7 @@ export const NATIVE_ASYNC_CALLABLE_RUNTIME_PROVIDERS: readonly RuntimeProviderDe
       ["native.async.all", "async.native.all", IR_ASYNC_PROMISE_ALL_NATIVE_FN, PROMISE_DEPENDENCIES],
       ["native.async.clock-zero", "async.native.clock-zero", null, []],
       ["native.async.number-to-string", "async.native.number-to-string", "__ir_number_toString_native", []],
-      ["native.async.console-append", "async.native.console-append", "__stdout_append", []],
+      ["native.async.console-append", NATIVE_STDOUT_APPEND_FEATURE, "__stdout_append", []],
     ] as const
   ).map(([id, feature, symbol, dependencies]) =>
     Object.freeze({
