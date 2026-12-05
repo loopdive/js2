@@ -400,6 +400,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
     if (errors.length) invalid(`body ${fn.unitId}: ${errors.map((error) => error.message).join("; ")}`);
   }
   if (program.startup.length !== program.inventory.sources.length) invalid("startup omits or duplicates a source");
+  const startupScripts = program.startup.filter((plan) => plan.invocation.kind !== "called");
   for (const [index, plan] of program.startup.entries()) {
     const source = program.inventory.sources[index]!;
     if (plan.sourceId !== source.id) invalid("startup contradicts canonical dependency order");
@@ -429,7 +430,7 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
           scriptProperties.has(name) ||
           plan.invocation.target !== "standalone" ||
           plan.invocation.kind === "called" ||
-          program.startup.length !== 1
+          startupScripts.length !== 1
         )
           invalid(`startup source ${source.id} has an invalid Script property binding`);
         scriptProperties.add(name!);

@@ -487,8 +487,14 @@ export function programDynamicContracts(
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
   const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
+  // Every verified global eval text executes against the entry's global object. Only the
+  // startup Script instantiates its properties; eval's own function activations stay separate.
+  const globalEvalSources = new Set(literalCode.evalCalls.values());
+  const onlyEntryAndGlobalEval =
+    !literalCode.isolatedEvalOwners?.size &&
+    sourceFiles.every((source) => source === startupSources[0] || globalEvalSources.has(source));
   const propertyVars =
-    nativeDynamicLane(policy) && startupSources.length === 1 && sourceFiles.length === 1
+    nativeDynamicLane(policy) && startupSources.length === 1 && onlyEntryAndGlobalEval
       ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
       : undefined;
   const source = programObjects(
