@@ -39,8 +39,8 @@ export interface OwnPropertyQuery {
 /**
  * The answer of `query` where its object holds `kind`, never `undefined` or `null` (the caller's ToObject threw), as a
  * boxed Boolean: an ordinary object's or a function's own properties are the kernel's (behind
- * {@link unlessUnheldOwnKey}); a number's or a Boolean's wrapper owns none; a string's own `length` and indices need
- * the String exotic the realm lacks: the run-time abort.
+ * {@link unlessUnheldOwnKey}); a number's, a Boolean's or (#7732) a BigInt's wrapper owns none; a string's own `length`
+ * and indices need the String exotic the realm lacks: the run-time abort.
  */
 export const ownPropertyOfKind =
   (b: ChainBuilders, instr: IrInstr, program: LegalizationProgram, query: OwnPropertyQuery) =>
@@ -54,7 +54,7 @@ export const ownPropertyOfKind =
         return unlessUnheldOwnKey(b, instr, program, object, known, own)(r);
       }
       default:
-        return kind === "number" || kind === "boolean"
+        return kind !== "string"
           ? boxedBoolean(b, instr, (t) => [booleanConst(false, t)], r)
           : b.abort(instr, `${operation} on a string: needs its own length and index properties`, r);
     }

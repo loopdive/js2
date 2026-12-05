@@ -429,8 +429,11 @@ export interface RefusalOwners {
   readonly declarationOf: (unit: IrUnitId) => ts.Node | undefined;
   /** The function's body is the abort: its statements were never lowered, so no rule reads them. */
   readonly aborted: (fn: ts.FunctionLikeDeclaration) => boolean;
-  /** (#7486) The program-wide id of a run-time abort site in `fn` with `reason`, where the build records them. */
-  readonly abortSite: (fn: IrFunction, reason: string) => number | undefined;
+  /**
+   * (#7486) The program-wide id of a run-time abort site in `fn` with `reason`, where the build records them; (#7732)
+   * `shared`: the program's one site with `reason`.
+   */
+  readonly abortSite: (fn: IrFunction, reason: string, shared?: boolean) => number | undefined;
 }
 
 export interface DynamicSourceInput {
@@ -914,7 +917,7 @@ function legalizeOwnDynamicValues(
   owners: RefusalOwners,
 ): IrFunction {
   return ownedGap(fn, owners, () =>
-    legalizeDynamicValues(fn, allocations, program, (reason) => owners.abortSite(fn, reason)),
+    legalizeDynamicValues(fn, allocations, program, (reason, shared) => owners.abortSite(fn, reason, shared)),
   );
 }
 

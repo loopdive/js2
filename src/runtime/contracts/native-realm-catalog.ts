@@ -286,6 +286,10 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "substring",
 ] as const;
 export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
+/** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
+export const BIGINT_ID = "%BigInt%";
+export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
+export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
@@ -301,6 +305,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
+  "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
@@ -654,7 +659,8 @@ const arrayMethods: readonly Method[] = (
  * wrapper constructors, (#7609) the global object, (#7561) the wrappers' prototype objects and those prototypes'
  * methods, (#7352) `Array`, its prototype, `Array.isArray` and Array.prototype's methods, (#7574) `Object`, the realm's
  * root and the root's methods held with `Object`, (#7580) the statics it holds as values, (#7557) `Function`, every
- * function's prototype and Function.prototype's methods held by name. Positional: new rows are appended.
+ * function's prototype and Function.prototype's methods held by name, (#7732) `BigInt`, its prototype and the
+ * prototype's native methods. Positional: new rows are appended.
  */
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
@@ -688,6 +694,9 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...plainObjectIds(MATH),
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
+  BIGINT_ID,
+  BIGINT_PROTOTYPE_ID,
+  ...BIGINT_PROTOTYPE_METHODS.map((name) => realmMethodId("BigInt.prototype", name)),
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_TEST_ID,
@@ -910,6 +919,44 @@ function dateRows(): NativeRealmIntrinsic[] {
     ...members("Date.prototype", legacy, true),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/**
+ * (#7732) §21.2.1-3, in `dateRows`' shape: the BigInt constructor (length 1, identity-only: `length`, `name` and
+ * `prototype`; NewTarget defined is its TypeError), %BigInt.prototype% (an ordinary object, no [[BigIntData]]; its
+ * `@@toStringTag` is a symbol key the catalog does not model) and one row per static and method.
+ */
+function bigintRows(): NativeRealmIntrinsic[] {
+  const statics: readonly Method[] = [
+    ["asIntN", 2, ["ToIndex", "ToBigInt"]],
+    ["asUintN", 2, ["ToIndex", "ToBigInt"]],
+  ];
+  const methods: readonly Method[] = [
+    ["toLocaleString", 0, ["ThisBigIntValue"]],
+    ["toString", 0, ["ThisBigIntValue", "ToIntegerOrInfinity", "RangeError", "BigInt::toString"]],
+    ["valueOf", 0, ["ThisBigIntValue"]],
+  ];
+  return [
+    {
+      ...callable(
+        BIGINT_ID,
+        "BigInt",
+        1,
+        "BigInt",
+        ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
+        [reference("prototype", BIGINT_PROTOTYPE_ID, false, false), ...methodProperties("BigInt", statics)],
+        true,
+        "native",
+      ),
+      aliases: [BIGINT_ID, "BigInt"],
+      identityOnly: ["length", "name", "prototype"],
+    },
+    familyPrototype("BigInt", {}, [
+      reference("constructor", BIGINT_ID),
+      ...methodProperties("BigInt.prototype", methods),
+    ]),
+    ...members("BigInt", statics),
+    ...members("BigInt.prototype", methods),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
 
 /** RegExp identities used by native pattern allocation and ordinary method lookup. */
 function regexpRows(): NativeRealmIntrinsic[] {
@@ -1069,6 +1116,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...dateRows(),
     ...plainObjectRows(MATH),
     ...plainObjectRows(CONSOLE),
+    ...bigintRows(),
     ...regexpRows(),
   ];
   return rows.map((row) => ({

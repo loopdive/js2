@@ -13,12 +13,15 @@ import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
   realmConstructorById,
+  realmConstructorId,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   WRAPPER_DATA,
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
+
+const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
 
 /** The call of the realm's `feature` on `args`, its result (if the contract has one) into `result`. */
 export function realmCall(
@@ -156,8 +159,11 @@ export interface RealmErrorBuilders {
   readonly text: (value: string, result: IrValueId) => IrInstr;
 }
 
-/** (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each. */
-type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error";
+/**
+ * (#7350 B3e) The errors the legalization raises itself, by the realm contract that builds each, or (#7732) the Error
+ * constructor whose `js.object.create-error` does (a SyntaxError, held where the Error family is).
+ */
+type RealmErrorContract = "js.object.create-type-error" | "js.object.create-range-error" | RealmConstructor<"error">;
 
 /**
  * The error `contract` builds, with the string `text` as its message, as statements that do not complete: the one
@@ -167,9 +173,17 @@ type RealmErrorContract = "js.object.create-type-error" | "js.object.create-rang
  */
 function realmErrorOf(b: RealmErrorBuilders, contract: RealmErrorContract, text: IrValueId): IrInstr[] {
   const [carried, error] = [b.fresh(), b.fresh()];
+  const create = (): IrInstr[] => {
+    if (typeof contract === "string") return [realmCall(contract, [carried], error)];
+    const selector = b.fresh();
+    return [
+      { kind: "const", value: { kind: "i32", value: contract.selector }, result: selector, resultType: I32 },
+      realmCall("js.object.create-error", [carried, selector], error),
+    ];
+  };
   return [
     { kind: "coerce.to_externref", value: text, result: carried, resultType: b.carrier },
-    realmCall(contract, [carried], error),
+    ...create(),
     { kind: "throw", value: error, result: null, resultType: null },
   ];
 }
@@ -183,6 +197,12 @@ function realmError(b: RealmErrorBuilders, contract: RealmErrorContract, message
 /** (#7579) A TypeError whose message is the string `text`, computed at run time ({@link realmErrorOf}). */
 export const typeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
   realmErrorOf(b, "js.object.create-type-error", text);
+
+/** (#7732) A RangeError and a SyntaxError whose message is the string `text` ({@link realmErrorOf}). */
+export const rangeErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
+  realmErrorOf(b, "js.object.create-range-error", text);
+export const syntaxErrorOf = (b: RealmErrorBuilders, text: IrValueId): IrInstr[] =>
+  realmErrorOf(b, realmConstructorId("SyntaxError") as RealmConstructor<"error">, text);
 
 /** {@link realmError}, then `answer`: the value of an arm that ends in the throw, which no code reads. */
 export function realmErrorThen(
