@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { afterEach, describe, expect, it } from "vitest";
-import type { Instr } from "../src/wasm/model/instructions.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "../src/runtime/wasmgc/values/ordinary-object-descriptor-common.js";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import {
@@ -380,7 +380,7 @@ describe("executed issued storage with controlled descriptor dependencies", () =
     ] as const)
       expect(r.sameValue(x, y)).toBe(expected);
   });
-  it("detects removal of the real accessor-copy arm after a passing growth control", () => {
+  it("detects a grow that incorrectly discards live accessor entries", () => {
     const getter = () => 7;
     const run = (mutant: boolean) => {
       const r = objectWriteRuntime(
@@ -391,9 +391,9 @@ describe("executed issued storage with controlled descriptor dependencies", () =
               let changed = 0;
               const visit = (value: unknown) => {
                 if (!value || typeof value !== "object") return;
-                const n = value as { op?: string; then?: Instr[] };
-                if (n.op === "if" && n.then?.some((i) => i.op === "struct.set" && i.fieldIdx === 4)) {
-                  n.then = [];
+                const n = value as { op?: string; value?: number };
+                if (n.op === "i32.const" && n.value === flags.tombstone) {
+                  n.value |= flags.accessor;
                   changed++;
                 } else Object.values(value).forEach(visit);
               };
