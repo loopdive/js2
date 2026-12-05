@@ -190,7 +190,15 @@ export const CREATE_DATA_PROPERTY =
 /** The kernel operands OrdinarySet reads: its walk, its define, and (#7354 O2) the accessor call. */
 type SourceObjectSetOperands = Pick<
   BuiltinFunctionPrototypeOperands,
-  "lookup" | "findOrdinary" | "findOwn" | "objects" | "defineData" | "bag" | "entryTypeIdx" | "objectTypeIdx"
+  | "lookup"
+  | "findOrdinary"
+  | "findOwn"
+  | "objects"
+  | "defineData"
+  | "bag"
+  | "entryTypeIdx"
+  | "objectTypeIdx"
+  | "unmodelled"
 > &
   AccessorCallOperands;
 /**

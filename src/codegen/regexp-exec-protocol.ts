@@ -61,6 +61,7 @@
  * `__box_number` / `__unbox_number` and `__same_value_zero`. No new host
  * import: every one of these is already part of the standalone object runtime.
  */
+import { advanceStringIndexInstrs } from "../runtime/wasmgc/values/regexp-shared-instrs.js";
 import type { Instr, ValType } from "../ir/types.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
@@ -582,77 +583,7 @@ export function flattenExternStringInstrs(loop: MatchLoopDeps): Instr[] {
   ];
 }
 
-/**
- * `[] → [i32]` — §22.2.7.3 **AdvanceStringIndex**(S, index, unicode).
- *
- * `index + 1`, except that in unicode mode a lead surrogate followed by a trail
- * surrogate advances by 2 so the loop never splits an astral code point. The
- * code units are read straight out of the flattened subject's backing array
- * (`data[off + i]`), the same reader the matcher itself uses.
- */
-export function buildAdvanceStringIndexInstrs(
-  loop: MatchLoopDeps,
-  flatLocal: number,
-  idxLocal: number,
-  unicodeLocal: number,
-): Instr[] {
-  const next1: Instr[] = [{ op: "local.get", index: idxLocal }, { op: "i32.const", value: 1 }, { op: "i32.add" }];
-  const unit = (offset: number): Instr[] => [
-    { op: "local.get", index: flatLocal },
-    { op: "struct.get", typeIdx: loop.nativeStr, fieldIdx: 2 },
-    { op: "local.get", index: flatLocal },
-    { op: "struct.get", typeIdx: loop.nativeStr, fieldIdx: 1 },
-    { op: "local.get", index: idxLocal },
-    { op: "i32.add" },
-    { op: "i32.const", value: offset },
-    { op: "i32.add" },
-    { op: "array.get_u", typeIdx: loop.dataTypeIdx },
-  ];
-  const isSurrogate = (offset: number, lo: number): Instr[] => [
-    ...unit(offset),
-    { op: "i32.const", value: 0xfc00 },
-    { op: "i32.and" },
-    { op: "i32.const", value: lo },
-    { op: "i32.eq" },
-  ];
-  return [
-    { op: "local.get", index: unicodeLocal },
-    {
-      op: "if",
-      blockType: { kind: "val", type: I32 },
-      then: [
-        // index + 1 >= len ⇒ there is no trail unit to pair with.
-        ...next1,
-        { op: "local.get", index: flatLocal },
-        { op: "struct.get", typeIdx: loop.nativeStr, fieldIdx: 0 },
-        { op: "i32.ge_s" },
-        {
-          op: "if",
-          blockType: { kind: "val", type: I32 },
-          then: next1,
-          else: [
-            ...isSurrogate(0, 0xd800),
-            {
-              op: "if",
-              blockType: { kind: "val", type: I32 },
-              then: [
-                ...isSurrogate(1, 0xdc00),
-                {
-                  op: "if",
-                  blockType: { kind: "val", type: I32 },
-                  then: [{ op: "local.get", index: idxLocal }, { op: "i32.const", value: 2 }, { op: "i32.add" }],
-                  else: next1,
-                },
-              ],
-              else: next1,
-            },
-          ],
-        },
-      ],
-      else: next1,
-    },
-  ];
-}
+export { advanceStringIndexInstrs as buildAdvanceStringIndexInstrs };
 
 export function buildFlagsContainInstrs(ctx: CodegenContext, flagsLocal: number, flag: string): Instr[] {
   const indexOf = ctx.nativeStrHelpers.get("__str_indexOf") ?? 0;
@@ -760,7 +691,7 @@ function buildMatchGlobalArm(
       else: [],
     },
     ...buildSetInstrs(ctx, deps, rxLocal, "lastIndex", [
-      ...buildAdvanceStringIndexInstrs(loop, flatSLocal, idxLocal, uLocal),
+      ...advanceStringIndexInstrs(loop, flatSLocal, idxLocal, uLocal),
       { op: "f64.convert_i32_s" },
       { op: "call", funcIdx: deps.boxNumber },
     ]),

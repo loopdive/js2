@@ -22,7 +22,7 @@ import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-functi
 
 /**
  * A family property: a string, (#7350 B3a) a number, or a realm entry or object by catalog id; (#7489) or an accessor
- * whose halves are realm entries.
+ * whose halves are realm entries, (#7739) its setter absent for a getter-only one.
  */
 export interface RealmFamilyProperty {
   readonly key: string;
@@ -30,7 +30,7 @@ export interface RealmFamilyProperty {
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
     | { readonly kind: "intrinsic"; readonly id: string }
-    | { readonly kind: "accessor"; readonly get: string; readonly set: string };
+    | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
   readonly writable: boolean;
   readonly configurable: boolean;
   /** (#7709) The console's methods. */
@@ -69,6 +69,8 @@ export interface RealmFamilyOperands {
     readonly properties: readonly RealmFamilyProperty[];
     /** (#7609) The catalog models only the object's identity (the global object). */
     readonly identityOnly?: true;
+    /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
+    readonly unmodelledAbort?: FuncHandle;
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];
@@ -126,7 +128,10 @@ export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
   });
 }
 
-/** The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's. */
+/**
+ * The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's, or (#7739) for a getter-only
+ * one the descriptor body's absent-setter slot (`ref.null.extern`, not JavaScript `undefined`).
+ */
 function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
   switch (property.value.kind) {
     case "string":
@@ -138,8 +143,10 @@ function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
       ];
     case "intrinsic":
       return intrinsic(d, property.value.id);
-    case "accessor":
-      return [...intrinsic(d, property.value.get), ...intrinsic(d, property.value.set)];
+    case "accessor": {
+      const { get, set } = property.value;
+      return [...intrinsic(d, get), ...(set === undefined ? [{ op: "ref.null.extern" } as Instr] : intrinsic(d, set))];
+    }
   }
 }
 

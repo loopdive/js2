@@ -517,12 +517,13 @@ export function programDynamicContracts(
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
-  const objects = builtinCaller ? { ...source, functions: true } : source;
+  const functions = source.functions || builtinCaller;
+
   const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
-      objects.functions &&
+      functions &&
       functionCodeStrict !== undefined &&
       !ts.isSourceFile(code) &&
       !receiverFree?.has(code) &&
@@ -531,6 +532,11 @@ export function programDynamicContracts(
       : { functionCodeStrict };
   };
   const receivers = receiverBindings(sourceFiles, codeStrictness, receiverFree);
+  const objects = {
+    ...source,
+    functions,
+    defaultRegExpSplit: source.defaultRegExpSplit === true && !receivers.ambientThisMayBeGlobal,
+  };
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
