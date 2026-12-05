@@ -81,9 +81,10 @@ it.each([
     "an assigned exec",
     `RegExp.prototype.exec = function () { return null; }; var out = "abc".split(RegExp.prototype).length;`,
   ],
+  // A non-global answer: Node 25's @@replace takes globality from `flags`, and "g" on a non-global RegExp never ends.
   [
     "a flags getter before replace",
-    `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return "g"; } });
+    `Object.defineProperty(RegExp.prototype, "flags", { get: function () { return "i"; } });
      var out = "aXa".replace(/a/, "b");`,
   ],
   ["a deleted global getter", `delete RegExp.prototype.global; var out = "a,b".split(/,/).length;`],
