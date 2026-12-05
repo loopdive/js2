@@ -524,6 +524,7 @@ export function programDynamicContracts(
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
+    input.entrySource,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );

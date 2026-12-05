@@ -424,6 +424,6 @@ found five departures, all fixed on the PR:
 | 4 | ToNumber's recursion read a method's answer as any primitive | `answers`, as ToString and `+` read it |
 | 5 | A one-call `aborted` helper with unused parameters | inlined |
 
-`f64Const` became main's `numberConst`. **Pending:** main's fix of `tests/issue-7354-o2-object-values.test.ts`
-(PR #7863) expects `ProgramObjects` without this issue's `bigintPrototype`; the merge that brings it adds
-`bigintPrototype: false` to that test's expected object.
+`f64Const` became main's `numberConst`. Main's fix of `tests/issue-7354-o2-object-values.test.ts` (PR #7863) expects
+`ProgramObjects` without this issue's `bigintPrototype`; the merge that brought it adds `bigintPrototype: false` to
+that test's expected object.
