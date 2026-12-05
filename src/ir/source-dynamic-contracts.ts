@@ -87,6 +87,9 @@ import {
   ownThisEscapes,
   readsAmbientThisGlobal,
 } from "../shared/body-references-own-this.js";
+import { isModuleSourceFile } from "../shared/is-strict-function.js";
+import { sourceRunsDynamicCode } from "../shared/intrinsic-prototype-writes.js";
+import { makeIrAmbientBindingPredicate } from "./module-bindings.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 type Carries = SourceDynamicProvenance["carries"];
@@ -355,6 +358,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     readonly createsFunctionObjects?: () => boolean;
     /** (#7354 O1) `pristineBuiltinGlobal`: the identifier reads the unchanged global built-in of its name. */
     readonly isPristineBuiltinGlobal?: (identifier: ts.Identifier) => boolean;
+    readonly isolatedSymbolBinding?: (identifier: ts.Identifier) => boolean;
     readonly heldRealmObject?: (name: string) => string | undefined;
     /** (#7350) `foldsBuiltinMember`: the member rule, a fold of `X.k` (the identifier is `X`) reads the built-in. */
     readonly foldsBuiltinMember?: (identifier: ts.Identifier) => boolean;
@@ -491,6 +495,25 @@ export function programDynamicContracts(
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
     foldsBuiltinMember: foldsBuiltinMember(checker, sourceFiles),
   };
+  const ambient = makeIrAmbientBindingPredicate(checker, "no-user");
+  const usesGlobalAlias = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) &&
+      GLOBAL_ALIASES.has(node.text) &&
+      (checker.getSymbolAtLocation(node) === undefined || ambient(node))) ||
+    ts.forEachChild(node, usesGlobalAlias) === true;
+  let isolated: boolean | undefined;
+  const isolatedSymbolBinding = (node: ts.Identifier): boolean =>
+    functionObjects &&
+    node.text === "Symbol" &&
+    globals.isPristineGlobal(node) &&
+    (isolated ??= sourceFiles.every(
+      (file) =>
+        (file === input.entrySource && input.entrySourceGoal !== undefined
+          ? input.entrySourceGoal === "module"
+          : isModuleSourceFile(file)) &&
+        !sourceRunsDynamicCode(file) &&
+        !usesGlobalAlias(file),
+    ));
   const topLevelThis = planTopLevelThis(input.entrySource ?? startupSources[0], input.entrySourceGoal, startupSources);
   const source = programObjects(
     sourceFiles,
@@ -499,6 +522,7 @@ export function programDynamicContracts(
       (functionObjects && literalCode.functionSites.size > 0),
     globals,
     topLevelThis,
+    isolatedSymbolBinding,
   );
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
@@ -557,6 +581,7 @@ export function programDynamicContracts(
           dynamicCompoundMemberWrites: () => true,
           createsFunctionObjects: () => functionObjects,
           isPristineBuiltinGlobal: globals.isPristineGlobal,
+          isolatedSymbolBinding,
           heldRealmObject: (name) => {
             const object = realmObjectOf(name);
             return object && objects.realmFamilies.has(object.family) ? object.id : undefined;

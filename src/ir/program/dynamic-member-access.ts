@@ -77,6 +77,8 @@ export interface MemberAccessBuilders extends RealmErrorBuilders, Pick<ChainBuil
   readonly root: boolean;
   /** (#7557) The program can obtain `Function.prototype` (it holds the Function family). */
   readonly functionPrototype: boolean;
+  /** Held prototype objects whose built-in iterator descriptor the realm omits. */
+  readonly iteratorPrototypes?: readonly string[];
   readonly branch: (cond: IrValueId, then: Arm, else_: Arm, result: IrValueId, resultType?: IrType) => IrInstr;
   readonly kindChain: (
     instr: IrInstr,
@@ -504,6 +506,11 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
   const deleting = strictDelete !== undefined;
   const resultType = deleting ? BOOLEAN : b.carrier;
   const write = instr.kind === "dyn.member_set" ? instr : undefined;
+  const definition = b.definitions.get(site.key);
+  const iterator =
+    definition?.kind === "call" &&
+    definition.target.binding.kind === "intrinsic" &&
+    definition.target.binding.symbol === "js.object.symbol-iterator";
   const unread = (r: IrValueId): IrInstr =>
     deleting ? booleanConst(false, r) : b.intrinsic(instr, "js.value.undefined", [], r);
   /** The key as the one `kind` an arm of its chain holds, so a conversion of it there is that kind's alone. */
@@ -532,6 +539,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         ? [realmCall("js.object.get", [recv, key, recv], s)]
         : putValue(b, write, key, `Cannot assign to read only property of ${receiver}`, s, throwTypeError);
     };
+    if (iterator) return accessIteratorKey(b, site, r, resultType, (s) => access(site.key, s), abort);
     /** A string key with a known lookup, or a canonical numeric miss. */
     const named = (key: IrValueId, s: IrValueId): IrInstr[] => {
       const known = b.fresh();
@@ -603,6 +611,14 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     nullish: (receiver, r, throwTypeError) => {
       if (deleting) return throwTypeError(TO_OBJECT, r);
       const [verb, naming] = write === undefined ? ["read", "reading"] : ["set", "setting"];
+      if (iterator) {
+        const description = "Symbol(Symbol.iterator)";
+        const message =
+          write === undefined
+            ? `${receiver === "null" ? "object null" : receiver} is not iterable (cannot read property ${description})`
+            : `Cannot set properties of ${receiver} (setting '${description}')`;
+        return throwTypeError(message, r);
+      }
       const byKey = (kind: CarrierKind, s: IrValueId): IrInstr[] => {
         const arm = MEMBER_ACCESS_ARM[kind];
         if (arm === "object" || arm === "function")
@@ -642,6 +658,64 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
   };
+}
+
+/** A projected Array or String prototype omits its default own iterator. A descriptor above
+ * it cannot answer a read or intercept a write. Own properties on the receiver remain usable. */
+function accessIteratorKey(
+  b: MemberAccessBuilders,
+  { instr, recv, key }: MemberSite,
+  result: IrValueId,
+  resultType: IrType,
+  ordinary: (result: IrValueId) => IrInstr[],
+  abort: Abort,
+): IrInstr[] {
+  const prototypes = b.iteratorPrototypes ?? [];
+  const guarded = prototypes.reduceRight<(s: IrValueId) => IrInstr[]>(
+    (otherwise, id) => (s) => {
+      const [proto, precedes] = [b.fresh(), b.fresh()];
+      const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[Symbol.iterator]`, out);
+      const unheld = (out: IrValueId) => {
+        if (instr.kind !== "dyn.member_set") return missing(out);
+        // A writable inherited iterator permits a new own property. If a projected property above
+        // the missing descriptor would intercept [[Set]], the ordinary kernel cannot perform that write.
+        const [same, found] = [b.fresh(), b.fresh()];
+        return [
+          b.intrinsic(instr, "js.value.strict_eq", [recv, proto], same),
+          b.branch(
+            same,
+            missing,
+            (t) => [realmCall("js.object.has", [recv, key], found), b.branch(found, missing, ordinary, t, resultType)],
+            out,
+            resultType,
+          ),
+        ];
+      };
+      return [
+        ...b.realmIntrinsic(id, proto),
+        ...b.selectorCall("js.object.key-path-unresolved", [recv, proto, key], 0, precedes),
+        b.branch(precedes, unheld, otherwise, s, resultType),
+      ];
+    },
+    ordinary,
+  );
+  const [absent, unmodelled] = [b.fresh(), b.fresh()];
+  return [
+    b.intrinsic(instr, "js.value.undefined", [], absent),
+    ...b.selectorCall(
+      "js.object.key-path-unresolved",
+      [recv, absent, key],
+      Number(instr.kind === "dyn.member_set"),
+      unmodelled,
+    ),
+    b.branch(
+      unmodelled,
+      (r) => abort("a Symbol.iterator key reaches an unmodelled builtin object", r),
+      guarded,
+      result,
+      resultType,
+    ),
+  ];
 }
 
 /** The (#7486) reason of {@link canonicalNumeric}'s run-time abort. */
