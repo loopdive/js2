@@ -14,8 +14,7 @@ import { irRuntimeFuncRef } from "../src/ir/core/callable-bindings.js";
 import { planNativeSourceClosureRequirements } from "../src/ir/program/native-source-closure-requirements.js";
 import { planNativeInvocationRequirements } from "../src/ir/program/native-invocation-requirements.js";
 import { forEachInstrDeep, type IrInstr, type IrInstrCall } from "../src/ir/core/nodes.js";
-import { prepareSourceClosureInvocations } from "../src/ir/source-closure-invocation.js";
-import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { closureInvocationPlans, sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 import { replayProgram, replayOptions } from "./helpers/ir-whole-program-replay.js";
 import { RuntimeManifestBuilder, NUMBER_BOUNDARY_POLICY_DISABLED } from "../src/ir/runtime-manifest.js";
@@ -342,7 +341,7 @@ describe("closed primordial effect proof", () => {
     ["callback allocation escape", callbackSource.replace("return fn.call", "const escaped = cb; return fn.call")],
   ])("refuses %s without callback allocation authority", (_name, text) => {
     const ast = input(text);
-    expect(() => prepareSourceClosureInvocations(ast.checker, ast.sourceFiles)).toThrow(/native closure invocation/);
+    expect(() => closureInvocationPlans(ast)).toThrow(/native closure invocation/);
   });
 
   it("accepts the exact execution source and inert !/typeof/strict equality", () => {
@@ -351,12 +350,12 @@ describe("closed primordial effect proof", () => {
       "const inert = !null; const name = typeof null; const equal = null === null; const captured = 13;",
     );
     const ast = input(text);
-    expect(prepareSourceClosureInvocations(ast.checker, ast.sourceFiles).size).toBe(2);
+    expect(closureInvocationPlans(ast).size).toBe(2);
   });
   it("rejects a selected closure exposed by a module export", () => {
     const ast = input(`export const fn = function(a: number): number { return a; };
       export function run(): number { return fn.call(null, 1); }`);
-    expect(() => prepareSourceClosureInvocations(ast.checker, ast.sourceFiles)).toThrow(/closure export escapes/);
+    expect(() => closureInvocationPlans(ast)).toThrow(/closure export escapes/);
   });
   const effects = [
     ["numeric unary", "+x;"],
@@ -384,7 +383,7 @@ describe("closed primordial effect proof", () => {
       return fn.call(null, 1);
     }`;
     const ast = input(text);
-    expect(() => prepareSourceClosureInvocations(ast.checker, ast.sourceFiles)).toThrow(/native closure invocation/);
+    expect(() => closureInvocationPlans(ast)).toThrow(/native closure invocation/);
   });
 
   it("retains the exact numeric-unary counterexample as an actual runtime member replacement", () => {
@@ -405,7 +404,7 @@ describe("closed primordial effect proof", () => {
     );
     expect(exports.result).toBe(99);
     const ast = input(text);
-    expect(() => prepareSourceClosureInvocations(ast.checker, ast.sourceFiles)).toThrow(/numeric unary/);
+    expect(() => closureInvocationPlans(ast)).toThrow(/numeric unary/);
   });
 });
 

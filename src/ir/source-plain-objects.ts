@@ -18,6 +18,7 @@
  * (`staticValues`), every held one where `Object` is handed on (`var O = Object`, `f(Object)`), else those a read
  * names.
  */
+import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import { holdsRegExpExec, type ProgramObjects } from "./program/dynamic-value-kinds.js";
@@ -42,7 +43,16 @@ import {
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
-import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
+import {
+  sourceCreatePrototypes,
+  sourceLetsIntrinsicEscape,
+  sourceMayPatchPrototype,
+  sourceMayWriteUnspelledMember,
+  sourceNamesReflectiveRoute,
+  sourceRunsDynamicCode,
+  sourceSpellsName,
+  sourceWritesMemberNamed,
+} from "../shared/intrinsic-prototype-writes.js";
 import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
@@ -88,6 +98,7 @@ export function programObjects(
   readsDeclarationValue: boolean,
   globals: RealmGlobals,
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
+  isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -181,7 +192,11 @@ export function programObjects(
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
       isFunctionLocalDeclaration(node);
-    namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
+    namesSymbol ||=
+      ts.isIdentifier(node) &&
+      node.text === "Symbol" &&
+      !isNonReferenceName(node) &&
+      !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
     globalObject ||= topLevelThis(node) === "script";
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
@@ -231,6 +246,8 @@ export function programObjects(
     present: present || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,
+    defaultRegExpSplit:
+      realmFamilies.has("regexp") && !globalObject && !escapes && sourceFiles.every(pristineRegExpSplit),
     prototypeMethodNames,
     methodValues,
     globalObject,
@@ -242,4 +259,30 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
+}
+
+/** Every write or reflective route that could alter GetMethod, SpeciesConstructor, flags or exec withholds this proof. */
+function pristineRegExpSplit(file: ts.SourceFile): boolean {
+  return (
+    !sourceRunsDynamicCode(file) &&
+    !sourceNamesReflectiveRoute(file, false) &&
+    !sourceMayPatchPrototype(file, "RegExp") &&
+    !sourceMayWriteUnspelledMember(file) &&
+    sourceCreatePrototypes(file).length === 0 &&
+    !sourceWritesMemberNamed(file, "prototype") &&
+    ![
+      "constructor",
+      "flags",
+      "exec",
+      "global",
+      "hasIndices",
+      "ignoreCase",
+      "multiline",
+      "dotAll",
+      "source",
+      "sticky",
+      "unicode",
+      "unicodeSets",
+    ].some((name) => sourceWritesMemberNamed(file, name) || sourceSpellsName(file, name))
+  );
 }

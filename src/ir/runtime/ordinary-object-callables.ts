@@ -56,7 +56,13 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [],
   ),
   "js.object.define-attributes": declaration("js.object.define-attributes", [EXTERNAL, EXTERNAL, FLAGS], []),
+  "js.object.symbol-iterator": declaration("js.object.symbol-iterator", [], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
+  "js.object.key-path-unresolved": declaration(
+    "js.object.key-path-unresolved",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32],
+    [BOOLEAN],
+  ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.computed-known": declaration("js.object.computed-known", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
@@ -111,6 +117,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (an accessor).
   "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [EXTERNAL, I32], [FLAGS]),
   "js.object.string-index-of": declaration("js.object.string-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
+  "js.object.regexp-split": declaration("js.object.regexp-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.string-split": declaration("js.object.string-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
   "js.object.string-last-index-of": declaration("js.object.string-last-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   // (#7693) The substring between two positions, clamped to the string and ordered.

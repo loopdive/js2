@@ -16,7 +16,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
-import { abortSiteOf } from "../../scripts/lib/wasm-exn-render.mjs";
+import { abortSiteOf, wasmErrorSite } from "../../scripts/lib/wasm-exn-render.mjs";
 
 export const preparedOptions = (): Test262CompileOptions =>
   ({
@@ -88,14 +88,14 @@ export async function runPrepared(
  * `reason`, the abort is the site with that reason, read as the census reads it (`abortSiteOf`): the options must
  * defer the top-level code, so the instance exists when it traps. `node` runs the source in node: `freshRealmOut` for
  * a program that writes a built-in, which must not reach this worker's compiler; (#7609) a script in a fresh realm,
- * for a program that reads the global object.
+ * for a program that reads the global object. (#7739) Answers the trap's innermost Wasm frame, the function it fired in.
  */
 export async function abortsAtRunTime(
   source: string,
   options: Test262CompileOptions = preparedOptions(),
   reason?: string,
   node: (source: string) => unknown = (body) => new Function(body)(),
-): Promise<void> {
+): Promise<string | undefined> {
   expect(() => node(source)).not.toThrow();
   await yieldToRpc();
   const result = await compile(source, options);
@@ -112,6 +112,7 @@ export async function abortsAtRunTime(
   expect((trap as Error | undefined)?.constructor.name).toBe("RuntimeError");
   expect((trap as Error).message).toBe("unreachable");
   if (reason !== undefined) expect(abortSiteOf(instance, requiredPreparedAbortSites(result))?.detail).toBe(reason);
+  return wasmErrorSite(trap).frames[0];
 }
 
 /** node's `out` for `body` (a script that assigns the string `out`). */

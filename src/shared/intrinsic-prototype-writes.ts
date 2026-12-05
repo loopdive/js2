@@ -57,6 +57,7 @@ interface PrototypeUse {
   readonly writtenMemberNames: Set<string>;
   /** The source names a {@link REFLECTIVE_NAMES} route or has a `with` statement. */
   reflective: boolean;
+  reflectiveWithoutConstructor: boolean;
   /** The global object (`this`, `globalThis`, `self`, `window`, `global`) has a use other than an inert one. */
   globalObjectEscapes: boolean;
   /**
@@ -121,8 +122,9 @@ export function sourceMayPatchPrototype(sourceFile: ts.SourceFile, intrinsic: Pa
  * Whether the source names a route to a prototype that does not spell it: a
  * {@link REFLECTIVE_NAMES} name (an observed `constructor` aside) or `with`.
  */
-export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile): boolean {
-  return prototypeUse(sourceFile).reflective;
+export function sourceNamesReflectiveRoute(sourceFile: ts.SourceFile, includeConstructor = true): boolean {
+  const use = prototypeUse(sourceFile);
+  return includeConstructor ? use.reflective : use.reflectiveWithoutConstructor;
 }
 
 /** Whether the global object escapes, so a global property may be written under a computed name. */
@@ -197,6 +199,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
       writtenNames: new Set(),
       writtenMemberNames: new Set(),
       reflective: false,
+      reflectiveWithoutConstructor: false,
       globalObjectEscapes: false,
       dynamicCodeReferences: [],
       unspelledWrite: false,
@@ -243,6 +246,7 @@ function prototypeUse(sourceFile: ts.SourceFile): PrototypeUse {
         (text !== undefined && REFLECTIVE_NAMES.has(text) && !isObservedConstructor(node))
       ) {
         found.reflective = true;
+        found.reflectiveWithoutConstructor ||= text !== "constructor";
       }
       forEachChild(node, visit);
     };

@@ -216,8 +216,14 @@ describe("issued scalar mutable-cell ownership", () => {
       if (mutation === "inner") type.fields[0]!.type = { kind: "externref" };
       if (mutation === "mutability") type.fields[0]!.mutable = false;
       if (mutation === "field-population") type.fields.push({ name: "extra", type: { kind: "i32" }, mutable: true });
-      if (mutation === "replacement") f.module.types[row.type.typeIndex] = structuredClone(type);
-      expect(() => requireNativeRefCells(f.tx, pack, f.requirements)).toThrow();
+      if (mutation === "replacement") {
+        // An equal-data substitute is a slot identity change, which only the layout audit sees: it runs at the end of
+        // reservation (#7354 Perf4), not per query.
+        f.module.types[row.type.typeIndex] = structuredClone(type);
+        expect(() => f.tx.freezeReservations()).toThrow("missing, substituted or reordered types population slot 0");
+        return;
+      }
+      expect(() => requireNativeRefCells(f.tx, pack, f.requirements)).toThrow("changed mutable cell layout");
     },
   );
   it.each(["duplicate", "frozen", "sealed"] as const)("refuses %s reservation without allocation", (phase) => {
