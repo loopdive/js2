@@ -49,7 +49,7 @@ export const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands,
 const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
   d.entries.some((entry) => entry.identityOnly) || holdsIdentityOnlyObject(d);
 /** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
-const abortWhereMarked = (
+export const abortWhereMarked = (
   objectTypeIdx: number,
   storage: readonly Instr[],
   flag: number,

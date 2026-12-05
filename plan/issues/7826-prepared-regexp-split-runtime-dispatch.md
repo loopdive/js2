@@ -64,7 +64,7 @@ The only abort body left is `stringToBigInt` (#7772), and the self-parse never r
 
 ### What the run-time test relies on
 
-These are the invariants #7771's replace already uses (`plan/issues/7700-*.md`, "Invariant relied on"):
+These are the invariants #7771's replace already uses (`plan/issues/7700-prepared-string-regexp-replace.md`, "Invariant relied on"):
 
 - The realm's %RegExp.prototype% is identity-only. A program write to a key it does not model aborts in the
   kernel. @@split is not modelled, so it cannot change. The separate static gap for a program that names
