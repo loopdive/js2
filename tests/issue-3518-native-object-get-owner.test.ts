@@ -105,6 +105,7 @@ import {
 } from "../src/backend/wasmgc/resources/native-object-get.js";
 import { buildOrdinaryObjectGetDefinition } from "../src/runtime/wasmgc/values/ordinary-object-access-bodies.js";
 import { getterRequirements, prepareGetterProgram } from "./helpers/native-getter-invocation-fixture.js";
+import { isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 
 const SOURCE = `export function run(seed: number): number {
   const captured = seed;
@@ -609,18 +610,6 @@ function unchangedData(value: unknown, action: () => void) {
 function unchanged(f: Fixture, action: () => void) {
   unchangedData(f.module, action);
 }
-function mutableProgram() {
-  const projection = {
-    ...original.runtime[0]!,
-    prepared: { ...original.runtime[0]!.prepared, functions: structuredClone(original.runtime[0]!.prepared.functions) },
-  };
-  return {
-    ...original,
-    ir: { ...original.ir, functions: structuredClone(original.ir.functions) },
-    allocations: structuredClone(original.allocations),
-    runtime: [projection],
-  };
-}
 
 function snapshotControl() {
   const shared = Object.assign(Object.create(null), { value: 7 }) as { value: number };
@@ -911,10 +900,11 @@ describe("issued internal ordinary Get ownership", () => {
     );
     expect(observed).toBe(0);
   });
-  // #7704: the issued requirements are a frozen record over this program, which can still change. That breaks the
-  // producers' bottom-up freezing rule, so the self-checks refuse it at issue, before any reservation.
+  // #7704: the occurrence census is a frozen record over this program, which can still change. That breaks the
+  // producers' bottom-up freezing rule, so the self-checks refuse it at its first settled question, before any
+  // reservation.
   it("refuses requirements issued over a program that can still change", () => {
-    expect(() => fixture(mutableProgram())).toThrow("can still change at (root).program");
+    expect(() => fixture(isolatedProgramCopy(original).program)).toThrow("can still change at (root).program");
   });
   it.each(["scalar ABI", "extra declaration", "missing step"] as const)("preflights %s atomically", (kind) => {
     const f = fixture(),

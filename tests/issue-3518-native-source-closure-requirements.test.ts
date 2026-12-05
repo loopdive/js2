@@ -14,7 +14,7 @@ import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-s
 import { planNativeSourceClosureRequirements } from "../src/ir/program/native-source-closure-requirements.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
-import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
+import { frozenFixture, isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 
 const source = `
 function make(seed: number): (value: number) => number {
@@ -88,26 +88,13 @@ function expectCompleteAllocations(program: PreparedIrProgram, plan: ReturnType<
   expect(actual).toEqual(expected);
   actual.forEach((row, index) => expect(row.instruction).toBe(expected[index]!.instruction));
 }
-function isolatedCopy() {
-  const projection = {
-    ...original.runtime[0]!,
-    prepared: { ...original.runtime[0]!.prepared, functions: structuredClone(original.runtime[0]!.prepared.functions) },
-  };
-  const program = {
-    ...original,
-    ir: { ...original.ir, functions: structuredClone(original.ir.functions) },
-    allocations: structuredClone(original.allocations),
-    runtime: [projection],
-  };
-  return { program, projection };
-}
 /** An isolated copy to edit, with the positive taken over a frozen twin (#7704: requirements read only frozen data). */
 function editable() {
-  const twin = frozenFixture(isolatedCopy().program);
+  const twin = frozenFixture(isolatedProgramCopy(original).program);
   assertPreparedIrProgram(twin);
   const positive = requirements(twin);
   expect(output(twin)).toMatchObject({ uses: [], binaryConcat: false, stdout: false });
-  return { ...isolatedCopy(), positive };
+  return { ...isolatedProgramCopy(original), positive };
 }
 function allocation(fn: IrFunction): IrInstrClosureNew {
   const found: IrInstrClosureNew[] = [];

@@ -20,7 +20,7 @@ import type { CodegenContext } from "../src/codegen/context/types.js";
 import { getOrRegisterRefCellType } from "../src/codegen/registry/types.js";
 import * as bodies from "../src/runtime/wasmgc/values/ref-cell-layouts.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
-import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
+import { frozenFixture, isolatedProgramCopy } from "./helpers/rebuilt-prepared-data.js";
 
 const source = `
 function numberCell(seed: number): () => number {
@@ -55,24 +55,11 @@ function fixture(program = original) {
     tx = new PhysicalModuleReservations(module);
   return { module, tx, requirements: requirements(program) };
 }
-function isolatedCopy() {
-  const projection = {
-    ...original.runtime[0]!,
-    prepared: { ...original.runtime[0]!.prepared, functions: structuredClone(original.runtime[0]!.prepared.functions) },
-  };
-  const program = {
-    ...original,
-    allocations: structuredClone(original.allocations),
-    ir: { ...original.ir, functions: structuredClone(original.ir.functions) },
-    runtime: [projection],
-  };
-  return { program, projection };
-}
 /** An isolated copy to edit, with the positive taken over a frozen twin (#7704: requirements read only frozen data). */
 function editable() {
-  const positive = requirements(frozenFixture(isolatedCopy().program));
+  const positive = requirements(frozenFixture(isolatedProgramCopy(original).program));
   expect(positive.gaps).toEqual([]);
-  return { ...isolatedCopy(), positive };
+  return { ...isolatedProgramCopy(original), positive };
 }
 function actualCells(program: PreparedIrProgram) {
   const rows: { view: string; ownerUnitId: string; instruction: IrInstrRefCellNew }[] = [];

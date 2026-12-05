@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { freezePreparedIrRuntimeValue } from "../../src/ir/program/data.js";
+import type { PreparedIrProgram } from "../../src/ir/program/prepared-contracts.js";
 
 /**
  * An equal prepared-data tree in which every object is new.
@@ -38,4 +39,22 @@ function rebuild(value: unknown): unknown {
  */
 export function frozenFixture<T>(value: T): T {
   return freezePreparedIrRuntimeValue(value);
+}
+
+/**
+ * A copy of `original` whose bodies (both views) and allocation snapshot are its own, to edit for a corruption probe.
+ * The rest is shared with `original`. Freeze it with `frozenFixture` before anything derives from it.
+ */
+export function isolatedProgramCopy(original: PreparedIrProgram) {
+  const projection = {
+    ...original.runtime[0]!,
+    prepared: { ...original.runtime[0]!.prepared, functions: structuredClone(original.runtime[0]!.prepared.functions) },
+  };
+  const program = {
+    ...original,
+    ir: { ...original.ir, functions: structuredClone(original.ir.functions) },
+    allocations: structuredClone(original.allocations),
+    runtime: [projection],
+  };
+  return { program, projection };
 }

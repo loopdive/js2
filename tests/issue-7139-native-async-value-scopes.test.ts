@@ -199,8 +199,7 @@ describe("native SSA definitions retain async representation boundaries", () => 
       if (call.kind !== "call") throw Error("missing real call");
       body[at] = { ...call, target: irIntrinsicFuncRef("js.object.create-null"), args: [] };
     }
-    frozenFixture(program);
-    expect(() => deriveNativeObjectAccessRequirements(program, program.runtime[0]!)).toThrow(
+    expect(() => deriveNativeObjectAccessRequirements(frozenFixture(program), program.runtime[0]!)).toThrow(
       "property operation population differs",
     );
   });
