@@ -5,8 +5,13 @@
  * before the descriptor pack, whose boundary defines call the latter, and filled once the kernel they read exists. A
  * realm that holds no Array family reserves neither, and its pack's defines are what they were.
  */
-import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
-import type { Instr } from "../../../wasm/model/instructions.js";
+import type {
+  FunctionReservation,
+  GlobalReservation,
+  PhysicalModuleReservations,
+  TypeReservation,
+} from "../../../wasm/physical/module-reservations.js";
+import type { Instr, TypeHandle } from "../../../wasm/model/instructions.js";
 import { NATIVE_ERROR_CONSTRUCTORS, NATIVE_REALM_CATALOG } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
@@ -19,22 +24,30 @@ import {
 import { nativeBuiltinFunctionOperands, type NativeBuiltinFunctionReservations } from "./native-builtin-functions.js";
 import type { NativeValueReservations } from "./native-values.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
-import { buildStringIndexKeyDefinition } from "../../../runtime/wasmgc/values/string-index-key-body.js";
+import {
+  buildStringIndexKeyDefinition,
+  SMALL_INDEX_KEY_COUNT,
+} from "../../../runtime/wasmgc/values/string-index-key-body.js";
+import { buildNativeWtf16LiteralInitializer } from "../../../runtime/wasmgc/values/string-literal-bodies.js";
 
-export interface NativeRealmArrays {
+interface ArrayIndexKeyReservations {
+  readonly indexKey: FunctionReservation;
+  readonly indexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
+}
+
+export type NativeRealmArrays = {
   readonly create: FunctionReservation;
   readonly define: FunctionReservation;
-  readonly indexKey?: FunctionReservation;
-}
+} & (ArrayIndexKeyReservations | { readonly indexKey?: undefined; readonly indexCache?: undefined });
 
 const EXTERNREF = { kind: "externref" } as const;
 
 export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,
   key: string,
-  needsIndexKey = false,
+  indexKeyStringType?: TypeHandle,
 ): NativeRealmArrays {
-  return Object.freeze({
+  const arrays = {
     create: tx.reserveFunction(key + ":arrays:create", key + ":array-create", {
       params: [{ kind: "f64" }],
       results: [EXTERNREF],
@@ -43,22 +56,41 @@ export function reserveNativeRealmArrays(
       params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, { kind: "f64" }, { kind: "i32" }],
       results: [{ kind: "i32" }],
     }),
-    ...(needsIndexKey
-      ? {
-          indexKey: tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
-            params: [{ kind: "i32" }],
-            results: [EXTERNREF],
-          }),
-        }
-      : {}),
-  });
+  };
+  return indexKeyStringType === undefined
+    ? Object.freeze(arrays)
+    : Object.freeze({ ...arrays, ...reserveArrayIndexKeys(tx, key, indexKeyStringType) });
 }
 
-export const nativeRealmArrayInventory = (arrays: NativeRealmArrays): readonly FunctionReservation[] => [
-  arrays.create,
-  arrays.define,
-  ...(arrays.indexKey ? [arrays.indexKey] : []),
-];
+function reserveArrayIndexKeys(
+  tx: PhysicalModuleReservations,
+  key: string,
+  stringType: TypeHandle,
+): ArrayIndexKeyReservations {
+  const indexKey = tx.reserveFunction(key + ":arrays:index-key", key + ":array-index-key", {
+    params: [{ kind: "i32" }],
+    results: [EXTERNREF],
+  });
+  const type = tx.reserveType(key + ":arrays:index-cache-type", {
+    kind: "array",
+    name: "ArrayIndexKeys",
+    element: { kind: "ref", typeIdx: stringType },
+    mutable: false,
+  });
+  const global = tx.reserveGlobal(
+    key + ":arrays:index-cache",
+    "__array_index_keys",
+    { kind: "ref", typeIdx: type.typeIndex },
+    false,
+  );
+  return { indexKey, indexCache: Object.freeze({ type, global }) };
+}
+
+export const nativeRealmArrayInventory = (arrays: NativeRealmArrays) => ({
+  functions: [arrays.create, arrays.define, ...(arrays.indexKey ? [arrays.indexKey] : [])],
+  types: arrays.indexCache ? [arrays.indexCache.type] : [],
+  globals: arrays.indexCache ? [arrays.indexCache.global] : [],
+});
 
 /** The realm's RangeError selector (`js.object.create-error`). */
 const RANGE_ERROR = NATIVE_ERROR_CONSTRUCTORS.indexOf("RangeError");
@@ -112,9 +144,23 @@ export function fillNativeRealmArrays(
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
   if (arrays.indexKey) {
-    const { nativeStrTypeIdx, nativeStrDataTypeIdx } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests)
-      .strings.layout;
-    tx.fillFunction(arrays.indexKey, buildStringIndexKeyDefinition(nativeStrTypeIdx, nativeStrDataTypeIdx));
+    const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+    const { indexCache } = arrays;
+    const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
+      buildNativeWtf16LiteralInitializer(layout, String(index)),
+    );
+    const arrayType = indexCache.type.typeIndex;
+    tx.fillGlobal(indexCache.global, [
+      ...keys.flat(),
+      { op: "array.new_fixed", typeIdx: arrayType, length: keys.length },
+    ]);
+    tx.fillFunction(
+      arrays.indexKey,
+      buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
+        arrayType,
+        global: tx.physicalIndex(indexCache.global),
+      }),
+    );
   }
 }
 

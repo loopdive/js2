@@ -50,7 +50,7 @@ export function planNativeStringLiteral(
     init:
       selection.encoding === "utf8"
         ? utf8StringLiteralInstrs(layout, value)
-        : nativeStringLiteralInitInstrs(layout, value),
+        : buildNativeWtf16LiteralInitializer(layout, value),
   };
 }
 
@@ -92,7 +92,7 @@ export function nativeStringLiteralHash(value: string): number {
 }
 
 /** Raw immutable-global initializer for an i16-backed native literal. */
-function nativeStringLiteralInitInstrs(layout: NativeStringLayout, value: string): Instr[] {
+export function buildNativeWtf16LiteralInitializer(layout: NativeStringLayout, value: string): Instr[] {
   const instrs: Instr[] = [
     { op: "i32.const", value: value.length },
     { op: "i32.const", value: 0 },
