@@ -75,7 +75,8 @@ const population = (f: Fixture) => [
 
 describe.each([
   { mode: "bootstrap" as const, lists: 1, requestCount: 4 },
-  { mode: "public" as const, lists: 2, requestCount: 88 },
+  // (#7615) 40 held callables: `%Object%` and its prototype's conversion methods are held only with Object as a value.
+  { mode: "public" as const, lists: 2, requestCount: 80 },
 ])("$mode builtin request literal authentication", ({ mode, lists, requestCount }) => {
   it("freshly audits the String family once per list on declaration and every repeated requirement", () => {
     const f = fixture(),
@@ -83,7 +84,9 @@ describe.each([
     // These observers call the original ledger methods; no owner or inventory is mocked.
     const reserving = vi.spyOn(f.tx, "assertTypeReservation");
     const expected = Array.from({ length: lists }, () => [...f.strings.types]).flat();
-    const checkedTypes = () => reserving.mock.calls.map(([token]) => token).filter((token) => types.has(token));
+    const checked = (spy: typeof reserving) =>
+      spy.mock.calls.map(([token]) => token).filter((token) => types.has(token));
+    const checkedTypes = () => checked(reserving);
     const before = population(f),
       pack = declare(f, mode);
     expect(pack.requests).toHaveLength(requestCount);
@@ -94,12 +97,12 @@ describe.each([
       expect(checkedTypes()).toEqual(expected);
     }
     f.tx.freezeReservations();
-    const filling = vi.spyOn(f.tx, "physicalIndices");
+    // Since 9cbe3ad6a the filling audit checks each type token without constructing its index.
+    const filling = vi.spyOn(f.tx, "assertPhysicalIndexToken");
     for (let repeat = 0; repeat < 2; repeat++) {
       filling.mockClear();
       expect(requireNativeBuiltinFunctionRequestIssuer(f.tx, pack)).toBe(pack);
-      expect(filling.mock.calls).toHaveLength(lists);
-      for (const [tokens] of filling.mock.calls) expect(tokens).toBe(f.strings.types);
+      expect(checked(filling)).toEqual(expected);
     }
     expect(population(f)).toEqual(before);
   });

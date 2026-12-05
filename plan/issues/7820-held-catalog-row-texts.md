@@ -37,13 +37,16 @@ text set inline without that filter, so it required a key the plan never reserve
 
 Acceptance: both files pass; one text definition; prepared bytes and gc byte-diff identical.
 
-## Investigation (in progress)
+## Masked layers (bisected 2026-12-05)
 
-With the dedupe, a second layer that the literal failure masked shows:
+With the dedupe the literal failure is gone; what it masked, each first-parent bisected on main:
 
-1. The public realm holds 40 callables, not 44: `%Object%` and `Object.prototype.{toLocaleString,toString,valueOf}`
-   are no longer held callables (bisect running).
-2. 11 realm-declarations rows fail in `publicRealmClosures` (tests/helpers/native-object-realm.ts):
-   "mutable capture has no issued ref-cell type owner".
-3. The bootstrap audit row is stale since 9cbe3ad6a (filling audits each type token with
-   `assertPhysicalIndexToken` instead of `physicalIndices`).
+| Layer | First bad | Class | Change |
+|---|---|---|---|
+| 40 held callables, not 44 (80 requests, 40 entries/types, 82 functions, 42 globals, no `%Object%` Construct) | #7615 (#7574, Object as a realm value) | stale | `%Object%` and `Object.prototype.{toLocaleString,toString,valueOf}` are `heldWith: "%Object%"`; the fixture program does not use Object as a value |
+| 11 rows: "mutable capture has no issued ref-cell type owner" | #7519 (#7354 L0c) | stale helper | a binding a nested function shares lives in a ref cell; `publicRealmClosures` reserves the cells as `program-consumer.ts` does |
+| `%Function.prototype%` identity row | #7504 | stale | the issuer declares the held projection, a filtered copy for a row with an unheld member: compare with `toEqual` |
+| bootstrap filling audit | 9cbe3ad6a | stale | each type token is checked with `assertPhysicalIndexToken` |
+
+Open: `tests/issue-3518-native-mixed-object-access.test.ts` (13 rows red on main at the same literal) has 4 rows left at
+"noncanonical executable dependency mixed:keys:find-own"; not yet bisected.
