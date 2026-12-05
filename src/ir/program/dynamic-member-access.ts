@@ -22,7 +22,7 @@ import {
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
-  provesConstructorOwnMiss,
+  provesObjectMethodOwnMiss,
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
@@ -176,7 +176,7 @@ function constantKey(
   const name = constantKeyOf(b.definitions, site.key) ?? canonical;
   if (name === undefined) return undefined;
   const ctor = realmConstructorOf(site.recv, b.definitions);
-  if (ctor !== undefined && !(site.instr.kind === "dyn.member_get" && provesConstructorOwnMiss(ctor.id, name))) {
+  if (ctor !== undefined && !(site.instr.kind === "dyn.member_get" && provesObjectMethodOwnMiss(ctor.id, name))) {
     const miss = identityOnlyKeyRefusal(ctor, name);
     if (miss !== undefined) gap(miss);
   }

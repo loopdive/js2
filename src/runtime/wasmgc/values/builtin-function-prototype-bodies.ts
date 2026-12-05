@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { REGEXP_PROTOTYPE_ID } from "../../contracts/native-realm-catalog.js";
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
   builtinUndefined,
@@ -36,13 +37,16 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
   { op: "any.convert_extern" },
   { op: "ref.cast", typeIdx: d.objectTypeIdx },
 ];
-/** The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown. */
-const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor)),
-  ...object(d, cursor),
-  { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
-  { op: "extern.convert_any" },
-];
+/** RegExp.prototype is allocated with its real parent. Other partial prototypes still guard their link. */
+function parentLink(d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] {
+  const regexp = d.objects.find((row) => row.id === REGEXP_PROTOTYPE_ID && row.prototype === "object-prototype");
+  return [
+    ...abortIfUnmodelled(d, object(d, cursor), regexp?.global),
+    ...object(d, cursor),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.proto },
+    { op: "extern.convert_any" },
+  ];
+}
 /** Returns actual parent, or an explicit gap. Null on the incomplete anchor is not public absence. */
 export function ordinaryParent(
   d: BuiltinFunctionPrototypeOperands,
