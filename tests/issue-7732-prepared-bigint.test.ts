@@ -90,6 +90,11 @@ var out = [id(b).hasOwnProperty("x"), Object.prototype.propertyIsEnumerable.call
       `function op(a, b) { return a == b; }\nout = String(op({ valueOf: function () { return BigInt("5"); } }, 5));`,
       BIGINT_ABORT.toNumber,
     ],
+    [
+      "a key BigInt.prototype owns, read where the program holds it",
+      `var P = BigInt.prototype;\nfunction r(v) { return v.toLocaleString; }\nout = typeof r(BigInt("1"));`,
+      "member read 'toLocaleString' of a bigint without it: BigInt.prototype's own, which the realm lacks",
+    ],
   ])(
     "aborts by name at %s",
     async (_label, source, reason) => {

@@ -457,18 +457,15 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     held: readonly CarrierKind[] = kinds.kindsOf(value),
   ): IrInstr[] => {
     const unbox = (v: IrValueId, r: IrValueId): IrInstr[] => [intrinsic(instr, "js.number.unbox", [v], r)];
-    const aborted = (reason: string, r: IrValueId, shared = false): IrInstr[] => {
-      const carrier = fresh();
-      return [...builders.abort(instr, reason, carrier, shared), ...unbox(carrier, r)];
-    };
     const converted = held.filter((kind) => TO_NUMBER_ARM[kind] !== "unbox");
     if (converted.length === 0) return unbox(value, result);
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => {
-      if (TO_NUMBER_ARM[kind] === "abort") return aborted(BIGINT_ABORT.toNumber, r, true);
       const primitive = fresh();
+      if (TO_NUMBER_ARM[kind] === "abort")
+        return [...builders.abort(instr, BIGINT_ABORT.toNumber, primitive, true), ...unbox(primitive, r)];
       return [
         ...toPrimitive(instr, value, toPrimitiveVariant(kind, "number"), primitive),
-        ...toNumber(instr, primitive, r, primitives),
+        ...toNumber(instr, primitive, r, answers),
       ];
     };
     const convert = (r: IrValueId) => kindChain(instr, value, r, arm, converted, F64);

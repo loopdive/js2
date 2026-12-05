@@ -410,3 +410,20 @@ All of these are named aborts or refusals, so none gives a wrong answer:
 - BigInt literals `1n` (refused as before).
 - `BigInt.asIntN` / `asUintN` (a refusal by name).
 - `toLocaleString`, BigInt wrapper objects, `BigInt(v)` of an object (ToPrimitive), and `BigInt(v)` of an integral number at or beyond 2^63.
+
+### Merges with main (2026-12-05)
+
+The merges of main 68c9c916 and 1a5c3c3f, and of #7731 81826cd5, were reviewed for the guarantees above. The review
+found five departures, all fixed on the PR:
+
+| # | Departure | Fix |
+| --- | --- | --- |
+| 1 | Main's `objectRead` named Object.prototype for every absent key, losing release-review finding 9 | `PropertyGet.prototype`: the realm object a primitive reads through names the key it owns (test: "a key BigInt.prototype owns") |
+| 2 | BigInt.prototype's conversion methods read the receiver as every kind its value holds | `receiverKinds`, as Object.prototype.valueOf reads it |
+| 3 | The computed-key TypeError message was inlined again beside `framed` | `framed`, one helper |
+| 4 | ToNumber's recursion read a method's answer as any primitive | `answers`, as ToString and `+` read it |
+| 5 | A one-call `aborted` helper with unused parameters | inlined |
+
+`f64Const` became main's `numberConst`. **Pending:** main's fix of `tests/issue-7354-o2-object-values.test.ts`
+(PR #7863) expects `ProgramObjects` without this issue's `bigintPrototype`; the merge that brings it adds
+`bigintPrototype: false` to that test's expected object.

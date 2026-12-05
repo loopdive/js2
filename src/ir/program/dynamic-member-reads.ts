@@ -14,6 +14,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
   FAMILY_PROTOTYPE_OF_PRIMITIVE,
   primitivePrototypeMethod,
+  realmStringKeys,
 } from "./builtin-prototype-keys.js";
 import type { MemberAccessBuilders } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -45,6 +46,8 @@ interface PropertyGet {
   readonly name: string | undefined;
   /** The object the lookup starts on, where it is not `recv` itself (a primitive's realm object). */
   readonly base?: IrValueId;
+  /** (#7732) The realm object `base` is, which may own a key the realm lacks itself (`BigInt.prototype`'s). */
+  readonly prototype?: string;
 }
 
 /**
@@ -52,16 +55,18 @@ interface PropertyGet {
  * `js.object.has` only on the object's own or source-built chain, which [[Get]] answers exactly; a miss means the
  * answer is Object.prototype's, which the realm lacks ((#7354 P1) but for the methods it holds, which [[Get]] finds
  * there, and (#7574) the keys the root holds where the program can obtain it, which the pin rule holds for every
- * constant key that names one).
+ * constant key that names one). The abort names the key's owner: the access's realm object where it owns the key.
  */
 export function objectRead(b: MemberAccessBuilders, access: PropertyGet, r: IrValueId, abort: Abort): IrInstr[] {
-  const { recv, key, kind, name, base = recv } = access;
+  const { recv, key, kind, name, base = recv, prototype } = access;
   const get = (s: IrValueId) => [realmCall("js.object.get", [base, key, recv], s)];
   if (name === undefined || !BUILTIN_REACHABLE_KEYS.object.has(name) || (b.root && OBJECT_FAMILY_ROOT_KEYS.has(name)))
     return get(r);
   const found = b.fresh();
+  const owner =
+    prototype !== undefined && realmStringKeys(prototype).has(name) ? prototype.slice(1, -1) : "Object.prototype";
   const absent = (s: IrValueId) =>
-    abort(`member read '${name}' of ${article(kind)} without it: Object.prototype's own, which the realm lacks`, s);
+    abort(`member read '${name}' of ${article(kind)} without it: ${owner}'s own, which the realm lacks`, s);
   return [realmCall("js.object.has", [base, key], found), b.branch(found, get, absent, r, b.carrier)];
 }
 
@@ -83,6 +88,6 @@ export function primitiveRead(b: MemberAccessBuilders, instr: IrInstr, access: P
   const base = b.fresh();
   return [
     ...b.realmIntrinsic(prototype, base),
-    ...objectRead(b, { ...access, base }, r, (why, s) => b.abort(instr, why, s)),
+    ...objectRead(b, { ...access, base, prototype }, r, (why, s) => b.abort(instr, why, s)),
   ];
 }

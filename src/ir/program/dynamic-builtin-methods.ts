@@ -260,7 +260,14 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
                 call.instr,
                 bigintMethodId(name),
                 call.method,
-                bigintMethodAnswer(b, call.instr, name, call.receiver, thisKinds(b, call), call.radix),
+                bigintMethodAnswer(
+                  b,
+                  call.instr,
+                  name,
+                  call.receiver,
+                  thisKinds(b, call, receiverKinds(b, call.receiver, call.detached === true)),
+                  call.radix,
+                ),
               ),
           },
         ]
