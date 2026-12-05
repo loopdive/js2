@@ -359,7 +359,7 @@ export function carrierKindOf(
     definition?.kind === "call" ? irOrdinaryObjectCallableDeclaration(definition.target)?.feature : undefined;
   if (feature === "js.object.create-default" || feature === "js.object.create-error") return "object";
   // (#7354 L0a) The realm's [[Get]] answers a carrier of any kind: the dynamic value itself.
-  if (feature === "js.object.get") return "dynamic";
+  if (feature === "js.object.get" || feature === "js.object.scan-ascii-word") return "dynamic";
   const projected = functionValueOperand(definition);
   if (projected !== undefined) return carrierKindOf(projected, types, definitions);
   return definition?.kind === "coerce.to_externref" ? carrierKindOf(definition.value, types, definitions) : undefined;

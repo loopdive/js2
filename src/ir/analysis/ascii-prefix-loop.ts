@@ -3,7 +3,7 @@
 import { ts } from "../../ts-api.js";
 import { hasDynamicScope, isBindingSiteName, identifierWritesOf, stripParens } from "../../shared/binding-writes.js";
 
-interface PrefixPlan {
+export interface PrefixPlan {
   readonly position: string;
   readonly input: string;
   readonly forward: string;
@@ -364,6 +364,74 @@ export function planAsciiPrefix(loop: ts.WhileStatement): PrefixPlan | undefined
     passiveArguments: passiveArguments.map(({ text }) => text),
     ...(lastFlag && { lastFlag }),
   };
+}
+
+export interface AsciiWordEnd {
+  readonly word: ts.Identifier;
+  readonly chunkStart: ts.Identifier;
+  readonly exit: readonly number[];
+}
+
+/** A terminal ASCII word can return the original slice without running the escape or exit arm. */
+export function planAsciiWordEnd(loop: ts.WhileStatement, prefix: PrefixPlan): AsciiWordEnd | undefined {
+  const block = loop.parent;
+  if (
+    !ts.isBlock(block) ||
+    !ts.isFunctionExpression(block.parent) ||
+    !fixedParameters(block.parent) ||
+    !ts.isBlock(loop.statement)
+  )
+    return;
+  const [beforeReturn, result] = block.statements.slice(-2);
+  if (beforeReturn !== loop || !result || !ts.isReturnStatement(result) || !result.expression) return;
+  const value = stripParens(result.expression);
+  if (
+    !ts.isBinaryExpression(value) ||
+    value.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
+    !ts.isIdentifier(value.left) ||
+    !ts.isCallExpression(value.right) ||
+    value.right.questionDotToken ||
+    value.right.arguments.length !== 2 ||
+    !ts.isPropertyAccessExpression(value.right.expression) ||
+    value.right.expression.questionDotToken ||
+    !ts.isIdentifier(value.right.expression.name) ||
+    value.right.expression.name.text !== "slice" ||
+    thisMember(value.right.expression.expression) !== prefix.input ||
+    thisMember(value.right.arguments[1]!) !== prefix.position
+  )
+    return;
+  const chunkStart = value.right.arguments[0]!;
+  const locals = loopLocals(loop);
+  if (
+    !ts.isIdentifier(chunkStart) ||
+    !locals?.has(chunkStart.text) ||
+    !locals.has(value.left.text) ||
+    prefix.lastFlag === chunkStart.text ||
+    prefix.lastFlag === value.left.text
+  )
+    return;
+  const [read, test] = loop.statement.statements;
+  const character = read && localInitializer(read);
+  if (!character || !test || !ts.isIfStatement(test) || !test.elseStatement || !ts.isIfStatement(test.elseStatement))
+    return;
+  const special = test.elseStatement;
+  const exitArm = special.elseStatement && singleStatement(special.elseStatement);
+  const marker = stripParens(special.expression);
+  if (
+    !exitArm ||
+    !ts.isBreakStatement(exitArm) ||
+    exitArm.label ||
+    !ts.isBinaryExpression(marker) ||
+    marker.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !identifier(marker.left, character.name) ||
+    !ts.isNumericLiteral(marker.right)
+  )
+    return;
+  const escapeCode = Number(marker.right.text);
+  if (!Number.isInteger(escapeCode) || escapeCode < 0 || escapeCode >= 128) return;
+  const exit = prefix.bitmap.map((word) => ~word);
+  exit[escapeCode >>> 5]! &= ~(1 << (escapeCode & 31));
+  return { word: value.left, chunkStart, exit };
 }
 
 function sourceMethodIdentity(node: ts.FunctionExpression): string | undefined {

@@ -3,6 +3,26 @@ import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { castFlatReads, flatStringParams } from "./string-flat-params.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
+/** Construct a native view after the caller has proved a valid ordered source range. */
+export function buildFlatStringView(
+  typeIdx: number,
+  start: number,
+  end: number,
+  offset: number,
+  backing: readonly Instr[],
+): Instr[] {
+  return [
+    { op: "local.get", index: end },
+    { op: "local.get", index: start },
+    { op: "i32.sub" },
+    { op: "local.get", index: offset },
+    { op: "local.get", index: start },
+    { op: "i32.add" },
+    ...backing,
+    { op: "struct.new", typeIdx },
+  ];
+}
+
 /**
  * O(1) substring of a native string between two positions, each clamped to `[0, len]` and swapped when reversed (the
  * §22.1.3.25 tail every substring-like method reduces to): a view sharing the backing array.
@@ -84,16 +104,10 @@ export function buildStringSubstringDefinition(
       ],
     },
 
-    // struct.new(len = end - start, off = sOff + start, s.data)
-    { op: "local.get", index: end },
-    { op: "local.get", index: start },
-    { op: "i32.sub" }, // len = end - start
-    { op: "local.get", index: sOff },
-    { op: "local.get", index: start },
-    { op: "i32.add" }, // off = sOff + start
-    { op: "local.get", index: s },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 }, // s.data
-    { op: "struct.new", typeIdx: strTypeIdx },
+    ...buildFlatStringView(strTypeIdx, start, end, sOff, [
+      { op: "local.get", index: s },
+      { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
+    ]),
     // The carrier ABI answers an externref.
     ...(carrierStringType === undefined ? [] : [{ op: "extern.convert_any" } as const]),
   ];

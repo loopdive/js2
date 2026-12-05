@@ -9,6 +9,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { ASCII_METHOD_IDENTITY_FIELD } from "./source-function-object-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
+import { buildFlatStringView } from "./string-substring-body.js";
 
 interface CursorOperands {
   readonly kernel: BuiltinFunctionPrototypeOperands;
@@ -33,15 +34,155 @@ const field = (typeIdx: number, fieldIdx: number): Instr => ({
 const miss = (depth = 0): Instr => ({ op: "br_if", depth });
 const empty = { kind: "empty" } as const;
 const i32 = { kind: "i32" } as const;
+type CursorMode =
+  | { kind: "methods"; methodBag: number }
+  | { kind: "word"; methodBag: number; slice: FuncHandle; sliceKey: readonly Instr[] }
+  | { kind: "switch" };
+
+function verifyStringMethod(
+  d: CursorOperands,
+  property: number,
+  checkDescriptor: (local: number) => Instr[],
+  key: readonly Instr[],
+  getter: FuncHandle,
+): Instr[] {
+  const { objectTypeIdx: obj, entryTypeIdx: entry } = d.kernel;
+  return [
+    { op: "global.get", index: d.stringPrototype },
+    { op: "any.convert_extern" },
+    cast(obj),
+    ...structuredClone(key),
+    call(d.kernel.findOrdinary),
+    set(property),
+    ...checkDescriptor(property),
+    get(property),
+    field(entry, PROP_ENTRY_FIELD.value),
+    { op: "extern.convert_any" },
+    call(getter),
+    call(d.kernel.sameValue),
+    { op: "i32.eqz" },
+    miss(),
+  ];
+}
+
+function matchBitmap(character: number, first: number): Instr[] {
+  const bitmapPair = (lower: number, upper: number): Instr[] => [
+    get(character),
+    n(32),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: [get(upper)],
+      else: [get(lower)],
+    },
+  ];
+  return [
+    get(character),
+    n(64),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: i32 },
+      then: bitmapPair(first + 2, first + 3),
+      else: bitmapPair(first, first + 1),
+    },
+    get(character),
+    { op: "i32.shr_u" },
+    n(1),
+    { op: "i32.and" },
+  ];
+}
+
+/** The source already evaluated both locals. Match their current values without coercion. */
+function checkWordInputs(stringType: number, raw: number, start: number): Instr[] {
+  return [
+    get(7),
+    { op: "any.convert_extern" },
+    tee(raw),
+    test(stringType),
+    { op: "i32.eqz" },
+    miss(),
+    get(raw),
+    cast(stringType),
+    field(stringType, 0),
+    miss(),
+    get(8),
+    { op: "any.convert_extern" },
+    tee(raw),
+    test(I31_HEAP_TYPE),
+    { op: "i32.eqz" },
+    miss(),
+    get(raw),
+    cast(I31_HEAP_TYPE),
+    { op: "i31.get_s" },
+    get(start),
+    { op: "i32.ne" },
+    miss(),
+  ];
+}
+
+interface CursorFinish {
+  readonly start: number;
+  readonly cursor: number;
+  readonly character: number;
+  readonly length: number;
+  readonly consumed: number;
+  readonly publish: readonly Instr[];
+}
+
+function finishCursor(
+  kind: CursorMode["kind"],
+  { start, cursor, character, length, consumed, publish }: CursorFinish,
+  wordResult: readonly Instr[],
+): Instr[] {
+  const count: Instr[] = [get(cursor), get(start), { op: "i32.sub" }];
+  if (kind === "methods") return [...count, tee(consumed), { op: "i32.eqz" }, miss(), ...publish, get(consumed)];
+  if (kind === "word")
+    return [
+      ...count,
+      { op: "i32.eqz" },
+      miss(),
+      get(cursor),
+      get(length),
+      { op: "i32.lt_u" },
+      {
+        op: "if",
+        blockType: empty,
+        then: [
+          get(character),
+          n(128),
+          { op: "i32.ge_u" },
+          miss(1),
+          ...matchBitmap(character, 13),
+          { op: "i32.eqz" },
+          miss(1),
+        ],
+      },
+      ...wordResult,
+    ];
+  return [
+    ...count,
+    tee(consumed),
+    { op: "if", blockType: empty, then: [...publish] },
+    get(cursor),
+    get(length),
+    { op: "i32.ge_u" },
+    { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
+    get(character),
+    n(128),
+    { op: "i32.lt_u" },
+    ...matchBitmap(character, 7),
+    { op: "i32.and" },
+  ];
+}
 
 /** A checked String/data prefix. The source planner supplies closed method bodies and a pure ASCII predicate. */
-export function buildAdvanceAsciiPrefixDefinition(
-  d: CursorOperands,
-  mode: { kind: "methods"; methodBag: number } | { kind: "switch" },
-): BuiltinFunctionDefinition {
+export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: CursorMode): BuiltinFunctionDefinition {
   const k = d.kernel;
   const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
   const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
+  const first = mode.kind === "word" ? 17 : 11;
   const [
     raw,
     receiver,
@@ -57,7 +198,22 @@ export function buildAdvanceAsciiPrefixDefinition(
     character,
     consumed,
     input,
-  ] = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+  ] = [
+    first,
+    first + 1,
+    first + 2,
+    first + 3,
+    first + 4,
+    first + 5,
+    first + 6,
+    first + 7,
+    first + 8,
+    first + 9,
+    first + 10,
+    first + 11,
+    first + 12,
+    first + 13,
+  ];
   const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
   const locals: LocalDef[] = [
     { name: "value", type: { kind: "anyref" } },
@@ -129,32 +285,6 @@ export function buildAdvanceAsciiPrefixDefinition(
     { op: "i32.eqz" },
     miss(),
   ];
-  const bitmapPair = (lower: number, upper: number): Instr[] => [
-    get(character),
-    n(32),
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: [get(upper)],
-      else: [get(lower)],
-    },
-  ];
-  const matches = (first: number): Instr[] => [
-    get(character),
-    n(64),
-    { op: "i32.and" },
-    {
-      op: "if",
-      blockType: { kind: "val", type: i32 },
-      then: bitmapPair(first + 2, first + 3),
-      else: bitmapPair(first, first + 1),
-    },
-    get(character),
-    { op: "i32.shr_u" },
-    n(1),
-    { op: "i32.and" },
-  ];
   const scan: Instr[] = [
     get(cursor),
     get(length),
@@ -169,7 +299,7 @@ export function buildAdvanceAsciiPrefixDefinition(
     n(128),
     { op: "i32.ge_u" },
     miss(1),
-    ...matches(mode.kind === "methods" ? 7 : 3),
+    ...matchBitmap(character, mode.kind === "word" ? 9 : mode.kind === "methods" ? 7 : 3),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),
@@ -247,24 +377,12 @@ export function buildAdvanceAsciiPrefixDefinition(
           get(length),
           { op: "i32.ge_u" },
           miss(),
+          ...(mode.kind === "word" ? checkWordInputs(anyStrTypeIdx, raw, start) : []),
           // Preserve the source's lookup protocol. Checking a live data descriptor never invokes an accessor.
-          ...(mode.kind === "methods"
+          ...(mode.kind === "methods" || mode.kind === "word"
             ? [...verifySourceMethod(mode.methodBag, 3, 4), ...verifySourceMethod(mode.methodBag, 5, 6)]
             : []),
-          { op: "global.get", index: d.stringPrototype },
-          { op: "any.convert_extern" },
-          cast(obj),
-          ...structuredClone(d.charCodeAtKey),
-          call(k.findOrdinary),
-          set(property),
-          ...checkDescriptor(property),
-          get(property),
-          field(entry, PROP_ENTRY_FIELD.value),
-          { op: "extern.convert_any" },
-          call(d.charCodeAt),
-          call(k.sameValue),
-          { op: "i32.eqz" },
-          miss(),
+          ...verifyStringMethod(d, property, checkDescriptor, d.charCodeAtKey, d.charCodeAt),
           get(input),
           { op: "ref.as_non_null" },
           call(d.flatten),
@@ -280,28 +398,22 @@ export function buildAdvanceAsciiPrefixDefinition(
             blockType: empty,
             body: [{ op: "loop", blockType: empty, body: scan }],
           },
-          get(cursor),
-          get(start),
-          { op: "i32.sub" },
-          tee(consumed),
-          ...(mode.kind === "methods"
-            ? ([{ op: "i32.eqz" }, miss(), ...publish, get(consumed)] satisfies Instr[])
-            : ([
-                { op: "if", blockType: empty, then: publish },
-                get(cursor),
-                get(length),
-                { op: "i32.ge_u" },
-                { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
-                get(character),
-                n(128),
-                { op: "i32.lt_u" },
-                ...matches(7),
-                { op: "i32.and" },
-              ] satisfies Instr[])),
+          ...finishCursor(
+            mode.kind,
+            { start, cursor, character, length, consumed, publish },
+            mode.kind === "word"
+              ? [
+                  ...verifyStringMethod(d, property, checkDescriptor, mode.sliceKey, mode.slice),
+                  ...publish,
+                  ...buildFlatStringView(nativeStrTypeIdx, start, cursor, offset, [get(data)]),
+                  { op: "extern.convert_any" } as const,
+                ]
+              : [],
+          ),
           { op: "return" },
         ],
       },
-      n(0),
+      mode.kind === "word" ? { op: "ref.null.extern" } : n(0),
     ],
   };
 }
