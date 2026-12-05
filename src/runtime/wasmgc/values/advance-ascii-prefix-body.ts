@@ -5,7 +5,10 @@ import { type BuiltinFunctionDefinition } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  maskOwnDataEntryFlags,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+} from "./ordinary-object-descriptor-common.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import { ASCII_METHOD_IDENTITY_FIELD } from "./source-function-object-bodies.js";
 import type { NativeStringLayout } from "./string-layouts.js";
@@ -236,10 +239,7 @@ export function buildAdvanceAsciiPrefixDefinition(d: CursorOperands, mode: Curso
     get(local),
     { op: "ref.is_null" },
     miss(),
-    get(local),
-    field(entry, PROP_ENTRY_FIELD.flags),
-    n(flags.accessor | flags.tombstone | (writable ? flags.writable : 0)),
-    { op: "i32.and" },
+    ...maskOwnDataEntryFlags(entry, local, writable),
     n(writable ? flags.writable : 0),
     { op: "i32.ne" },
     miss(),

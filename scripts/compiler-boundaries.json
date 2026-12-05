@@ -12551,6 +12551,19 @@
       "nextBoundary": "Builds the test for legacy's f64 `undefined` / hole marker bits from IR ops; it joins the value-representation contract once the marker is a named representation fact rather than raw bit patterns."
     },
     {
+      "path": "src/ir/array-tail-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Keep source shape analysis outside the symbolic read and the native array representation."
+    },
+    {
+      "path": "src/runtime/wasmgc/values/array-tail-read-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/ir/array-element-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
