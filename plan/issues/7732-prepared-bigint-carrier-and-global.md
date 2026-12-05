@@ -427,3 +427,22 @@ found five departures, all fixed on the PR:
 `f64Const` became main's `numberConst`. Main's fix of `tests/issue-7354-o2-object-values.test.ts` (PR #7863) expects
 `ProgramObjects` without this issue's `bigintPrototype`; the merge that brought it adds `bigintPrototype: false` to
 that test's expected object.
+
+### Merge with main 5d30ff27 (2026-12-05)
+
+Main restructured the realm's plain objects (#7709: `REALM_OBJECT_ROWS` for Math and console) and landed #7731
+(#7770). Every file #7731 alone touched now matches main. Resolution, per file:
+
+| File | Kept |
+| --- | --- |
+| `builtin-prototype-keys.ts` | main's `RealmObject` rows; the rung names lose `math` (main's), keep `bigint`. `BIGINT_ID` is re-exported beside `GLOBAL_OBJECT_ID` |
+| `dynamic-object-tag.ts` | main's tag loop over `REALM_OBJECT_ROWS`, then BigInt.prototype's tag, keyed by `FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint` (no catalog import: it would add an ir→runtime edge) |
+| `dynamic-prototype-methods.ts` | main's realm-object rungs and console imports, then the `BigInt` rung; `BIGINT_ID` from `builtin-prototype-keys` |
+| `dynamic-value-kinds.ts` | main's doc comment with the bigint clause added |
+| `native-realm-requirements.ts` | main's `REALM_OBJECT_ROWS` families, then the BigInt family |
+| `native-realm-catalog.ts` | main's `plainObjectRows(MATH)` / `(CONSOLE)`, then `bigintRows()` |
+| `tests/issue-3518-native-realm-requirements.test.ts` | main's console ids, then the BigInt ids, in catalog row order |
+| `scripts/compiler-boundaries.json` | both new entries (`dynamic-bigint.ts`, main's `dynamic-console.ts`) |
+
+The delta review of d0522116 asked to fold the twice-written receiver kinds of a value-reading method:
+`thisValueKinds`, beside `thisKinds`.

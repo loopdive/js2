@@ -187,7 +187,7 @@ function objectPrototypeMethodTest(
                 ? object.instrs
                 : b.abort(instr, "Object.prototype.valueOf of a primitive whose wrapper the realm does not hold", s);
             },
-            thisKinds(b, call, receiverKinds(b, receiver, call.detached === true)),
+            thisValueKinds(b, call),
             CARRIER,
           );
   return identityTest(b, instr, objectPrototypeMethodId(name), method, answer);
@@ -215,6 +215,9 @@ const thisKinds = (
   call: ConversionCall,
   kinds: readonly CarrierKind[] = b.kinds.kindsOf(call.receiver),
 ): readonly CarrierKind[] => (call.converting === undefined ? kinds : [call.converting]);
+/** {@link thisKinds} of a method that reads its `this` as a value ({@link receiverKinds}). */
+const thisValueKinds = (b: ChainBuilders, call: ConversionCall): readonly CarrierKind[] =>
+  thisKinds(b, call, receiverKinds(b, call.receiver, call.detached === true));
 /** A conversion method the realm holds: the catalog ids of its function objects, and its test at a call. */
 export interface ConversionMethod {
   readonly ids: readonly string[];
@@ -260,14 +263,7 @@ export function conversionMethods(program: LegalizationProgram, name: string): C
                 call.instr,
                 bigintMethodId(name),
                 call.method,
-                bigintMethodAnswer(
-                  b,
-                  call.instr,
-                  name,
-                  call.receiver,
-                  thisKinds(b, call, receiverKinds(b, call.receiver, call.detached === true)),
-                  call.radix,
-                ),
+                bigintMethodAnswer(b, call.instr, name, call.receiver, thisValueKinds(b, call), call.radix),
               ),
           },
         ]
