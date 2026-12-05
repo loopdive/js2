@@ -67,6 +67,7 @@ export interface RealmFamilyOperands {
     readonly properties: readonly RealmFamilyProperty[];
     /** (#7609) The catalog models only the object's identity (the global object). */
     readonly identityOnly?: true;
+    readonly scriptProperties?: readonly string[];
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];
@@ -158,7 +159,7 @@ function define(d: RealmFamilyOperands, target: readonly Instr[], property: Real
  * defined on it, (#7350 B3a) the identity mark on the bag of each identity-only member and (#7609) on each
  * identity-only object, and (#7580) the fixed mark on each fixed member's bag.
  */
-export function realmFamilySeed(d: RealmFamilyOperands): Instr[] {
+export function realmFamilySeed(d: RealmFamilyOperands & { readonly undefinedGlobal: number }): Instr[] {
   const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
     global(entry.singleton),
     { op: "ref.as_non_null" },
@@ -166,9 +167,18 @@ export function realmFamilySeed(d: RealmFamilyOperands): Instr[] {
   ];
   return [
     ...d.entries.flatMap((entry) => entry.properties.flatMap((property) => define(d, bag(entry), property))),
-    ...d.objects.flatMap((object) =>
-      object.properties.flatMap((property) => define(d, [global(object.global)], property)),
-    ),
+    ...d.objects.flatMap((object) => [
+      ...object.properties.flatMap((property) => define(d, [global(object.global)], property)),
+      ...(object.scriptProperties ?? []).flatMap((key): Instr[] => [
+        global(object.global),
+        ...d.text(key),
+        global(d.undefinedGlobal),
+        { op: "extern.convert_any" },
+        { op: "f64.const", value: word({ writable: true, configurable: false }) | flags.enumerable },
+        { op: "call", funcIdx: d.defineDataBody },
+        { op: "drop" },
+      ]),
+    ]),
     ...d.rootProperties.flatMap((property) => define(d, [global(d.objectPrototype)], property)),
     ...d.entries.flatMap((entry) => [
       ...(entry.identityOnly ? markObjectFlag(d.objectTypeIdx, bag(entry), BUILTIN_IDENTITY_ONLY_FLAG) : []),
