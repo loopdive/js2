@@ -33,12 +33,13 @@ the catch turns the refusal into the invariant. Before #7499 the owner was a lef
 ## Implementation Plan
 
 - `src/ir/source-closure-invocation.ts`: `prepareSourceClosureInvocations(checker, sources, identity, diagnostic)`,
-  the positional shape of the sibling `prepare*` steps. A confirmed site (a `.call`/`.apply` of a source closure
-  literal) becomes the owner before `candidate` can refuse it (spread, optional call, non-literal `apply` list). The
+  the positional shape of the sibling `prepare*` steps. `invocationSite` recognises a site (a `.call`/`.apply` of a
+  source closure literal); the site becomes the owner before `planInvocation` can refuse it (spread, optional call, non-literal `apply` list). The
   whole-source effect proof has no site of its own and refuses on behalf of the first certified site. The caller's
   cursor is restored afterwards, so the next step (`prepareSourceDirectCalls`) keeps its own fallback owner.
 - One owner type: `IrPlanningDiagnosticOwner` in `planning-identity.ts` replaces the private `SourceDiagnosticOwner`
-  of `program-source.ts` and the inline copy in `program-source-direct-calls.ts`.
+  of `program-source.ts` and the inline copies in `program-source-direct-calls.ts`, `function-declaration-values.ts`
+  and `program-native-async-source.ts`.
 - `src/ir/program-source.ts`: one call-site change; the driver shrinks.
 - Tests call the planner through one fixture, `closureInvocationPlans` (`tests/helpers/typed-program-fixtures.ts`),
   which builds the identity the driver supplies.
@@ -48,7 +49,7 @@ Based on #7867 (its consumer replay pin; this PR changes that file's planner cal
 native-getter-invocation P1 pin "(pinned until #7804)" from #7813, since this PR must change that file too.
 
 Acceptance: every closure-invocation refusal is `unsupported` at the call site's unit, `run`'s here (new test, five
-rows, red on main); the six getter-invocation rows pass; prepared-bytes and the gc byte-diff sample are identical.
+rows, red on main); accepted sites still prepare (sixth row); the six getter-invocation rows pass; prepared-bytes and the gc byte-diff sample are identical.
 
 ## Review
 
@@ -56,3 +57,10 @@ Fresh-context review of 4399851b: CHANGES REQUESTED. Findings 1 (three site refu
 (owner carried into the next step), 4 (optional bag), 5 (duplicate type), 6 (narrating comment) and 7 (weak
 assertion, missing rows) are fixed as above. Finding 2 (the first site is a convention, not the culprit) is kept: the
 proof is whole-source and has no culprit site; the first certified site is deterministic and documented.
+
+Second fresh-context review of 9be1d7f9: CHANGES REQUESTED. Finding 1 (two inline owner types left) is fixed. Finding 2
+(the owner lookup now runs for accepted sites) gets a success-path row; a site at top level or in a class static
+initializer is refused earlier, before this planner, on base and head alike. Finding 3 (the `locate` callback) is fixed
+by splitting `invocationSite` from `planInvocation`. Finding 5 (the unit regex) is anchored to the ordinal. Finding 4
+(only this step restores the cursor) is kept: it is the only step that moves the cursor to a site and then returns
+normally.

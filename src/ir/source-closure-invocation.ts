@@ -60,11 +60,13 @@ export function fixedClosureParameters(
   return { parameters: { kind: "fixed", count: node.parameters.length, publicLength } };
 }
 
-function candidate(
+type SourceClosureInvocationSite = Pick<SourceClosureInvocationPlan, "callee" | "declaration" | "method">;
+
+/** A `.call`/`.apply` of a source closure literal: the site this planner owns, before any of its refusals. */
+function invocationSite(
   checker: ts.TypeChecker,
   expression: ts.CallExpression,
-  locate: (site: ts.CallExpression) => void,
-): SourceClosureInvocationPlan | undefined {
+): SourceClosureInvocationSite | undefined {
   const access = expression.expression;
   if (
     !ts.isPropertyAccessExpression(access) ||
@@ -73,11 +75,16 @@ function candidate(
   )
     return undefined;
   const declaration = sourceClosureLiteralBinding(checker, access.expression);
-  if (!declaration) return undefined;
-  locate(expression);
+  return declaration && { callee: access.expression, declaration, method: access.name.text };
+}
+
+function planInvocation(
+  checker: ts.TypeChecker,
+  expression: ts.CallExpression,
+  { callee, declaration, method }: SourceClosureInvocationSite,
+): SourceClosureInvocationPlan {
   if (expression.questionDotToken || expression.arguments.some(ts.isSpreadElement))
     unsupported("optional or spread invocation needs its actual producer");
-  const method = access.name.text;
   let args: readonly ts.Expression[];
   if (method === "call") args = expression.arguments.slice(1);
   else {
@@ -90,7 +97,7 @@ function candidate(
   }
   return {
     expression,
-    callee: access.expression,
+    callee,
     declaration,
     method,
     receiver: expression.arguments[0],
@@ -115,8 +122,11 @@ export function prepareSourceClosureInvocations(
   const plans = new Map<ts.CallExpression, SourceClosureInvocationPlan>();
   const discover = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const plan = candidate(checker, node, locate);
-      if (plan) plans.set(node, plan);
+      const site = invocationSite(checker, node);
+      if (site) {
+        locate(node);
+        plans.set(node, planInvocation(checker, node, site));
+      }
     }
     ts.forEachChild(node, discover);
   };

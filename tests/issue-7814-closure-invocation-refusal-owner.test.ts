@@ -27,8 +27,9 @@ function prepare(text: string) {
   });
 }
 
-// The unit of `run`, the only top-level function of the entry: never the getter, never a module-init unit.
-const runUnit = /entry\.ts:root:top-level-function:/;
+// The unit of `run`, the entry's first (and only) top-level function with a body: never the getter, never a
+// module-init unit.
+const runUnit = /entry\.ts:root:top-level-function:0000000000000000$/;
 const fn = "const fn = function(value: number): number { return value + 3; };";
 
 function expectRefusalAtRun(text: string, detail: RegExp) {
@@ -61,5 +62,11 @@ describe("#7814 — a closure-invocation refusal is located at its site", () => 
     ["an optional call", "return fn.call?.(null, 1);", /optional or spread invocation/],
   ])("locates the refusal of %s at its own site's unit", (_label, body, detail) => {
     expectRefusalAtRun(`export function run() { ${fn} ${body} }`, detail);
+  });
+
+  it("prepares accepted sites: each site's owner lookup runs on the success path too", () => {
+    expect(prepare(`export function run() { ${fn} return fn.call(null, 1) + fn.apply(null, [2]); }`).kind).toBe(
+      "prepared",
+    );
   });
 });
