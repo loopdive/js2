@@ -1,12 +1,11 @@
 {
   "id": "7819",
   "assignee": "ttraenkler/codex-acorn",
-  "requested_by": "ttraenkler/codex-acorn",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "released",
   "branch": "codex/prepared-token-completion",
-  "reserved_at": "2026-12-05T19:18:55Z",
   "claimed_at": "2026-12-05T19:18:55Z",
-  "updated_at": "2026-12-05T19:18:55Z",
-  "write_id": "92802-lt3z0wyw",
-  "pr_scan": "ok"
+  "updated_at": "2026-12-05T19:36:48Z",
+  "write_id": "95421-lyys3j5g",
+  "released_at": "2026-12-05T19:36:48Z"
 }
