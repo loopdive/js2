@@ -26,6 +26,7 @@ import { skipOuterExpressions, type IdentifierWrite } from "../shared/binding-wr
 import { isAmbientThis } from "./this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
+import { yieldsRight } from "./analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "./module-init-vars.js";
 import type { IrModuleBindingDeclaration, IrScriptVarHome } from "./module-bindings.js";
@@ -161,7 +162,12 @@ export function sourceDynamicProvenance(
   };
   const walk = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
-    if (checker.getTypeAtLocation(node) === any) return true;
+    // (#7806) TypeScript 5.9.3 throws typing a late-bound expando function on a Script global
+    // (`pp[Symbol.iterator] = function …`) or its assignment, so neither is asked: an `=` or `,` evaluates to its right
+    // operand, even where the checker types an assignment declaration by its left, and a function or class expression
+    // is never checker `any`.
+    if (yieldsRight(node)) return walk(node.right, question);
+    if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
@@ -196,9 +202,6 @@ export function sourceDynamicProvenance(
   };
   const binaryCarries = (node: ts.BinaryExpression, question: Question): boolean => {
     switch (node.operatorToken.kind) {
-      case ts.SyntaxKind.CommaToken:
-      case ts.SyntaxKind.EqualsToken:
-        return walk(node.right, question);
       // The value is one of the operands (`||`, `&&`, `??` and their assignments) or a dynamic `+` of them.
       case ts.SyntaxKind.BarBarToken:
       case ts.SyntaxKind.AmpersandAmpersandToken:
@@ -240,4 +243,8 @@ export function sourceFunctionCallee(
     !preparedBindingRewritten(checker, callee.name!)
     ? callee
     : undefined;
+}
+
+function isFunctionOrClassExpression(node: ts.Expression): boolean {
+  return ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isClassExpression(node);
 }

@@ -21,6 +21,7 @@ import {
   modelledRow,
   realmMethodId,
   type NativeRealmIntrinsic,
+  type NativeRealmProperty,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_TO_STRING_ID,
@@ -418,6 +419,11 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     ]),
   );
 }
+/** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
+const holdsValue =
+  (ids: ReadonlySet<string>) =>
+  (property: NativeRealmProperty): boolean =>
+    property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
 /**
  * (#7354 G1) The catalog rows of the realm `description` holds: those of every realm and those its held values bring,
  * (#7350 B3b-0) each as far as a realm models it (`modelledRow`); (#7561) a family row without the properties whose
@@ -435,11 +441,31 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     ),
   );
   return held.map((row) => {
-    const properties = row.properties.filter(
-      (property) => property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id),
-    );
+    const properties = row.properties.filter(holdsValue(ids));
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
+}
+/**
+ * The literal texts of the held rows, once each: each callable's initial name, each property's string key and string
+ * value, skipping a property whose value the realm does not hold (#7354 A1). A superset of what the kernel seeds
+ * (`familyProperties`): any held row's id counts as held, since reserving a text the kernel never reads is harmless
+ * while a missing one fails the fill. The realm's literal plan and the public builtin declaration read this one set.
+ */
+export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): readonly string[] {
+  const held = holdsValue(new Set(rows.map((row) => row.id)));
+  return [
+    ...new Set(
+      rows.flatMap((row) => [
+        ...(row.callable ? [row.callable.initialName] : []),
+        ...row.properties
+          .filter(held)
+          .flatMap((property) => [
+            ...(property.key.kind === "string" ? [property.key.value] : []),
+            ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),
+          ]),
+      ]),
+    ),
+  ];
 }
 function calculate(
   program: PreparedIrProgram,

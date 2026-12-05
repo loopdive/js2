@@ -65,9 +65,10 @@ The Module requirement is then replaced by these Script conditions for Script so
 **Reuses:** #7773's kernel and predicate; the pristine-global proof; `ownThisEscapes`. **Removes:**
 nothing duplicated; the Module-only clause becomes one goal-dependent condition in the same predicate.
 
-**Code-quality acceptance:** the change is confined to the predicate (plus, if needed, one exported query
-on the existing write census in `builtin-global-binding.ts`); no new module; no copy of #7773's key or
-access paths; budgets hold without a grant.
+**Code-quality acceptance (as built):** the Script rule is one goal-dependent condition in #7773's
+predicate (`programIsolatesSymbol`), reusing `ownThisEscapes` and one goal rule (`planSourceGoal`); #7713
+adds no module of its own (`dynamic-member-keys.ts` is #7773's); no copy of #7773's key or access paths;
+budgets hold without a grant.
 
 **Bytes:** gc/JS-host output identical (`byte-diff-corpus --corpus sample`); `check:prepared-bytes`
 changes only for programs that now compile a Script `Symbol` use.
