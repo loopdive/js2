@@ -175,6 +175,44 @@ Recommendation: (b). A standalone embedder can only hold and pass these values a
 - `ir-program-presentation.ts` does not grow past its LOC budget. If it would, split the capture and the join into
   sibling modules first, as a separate commit with no behaviour change.
 
+### Refined plan (as built, 2026-12-05)
+
+Analysis on main `c35939c1` showed the emitter already exports what the presentation refuses. A non-numeric
+top-level binding's storage is the standalone dynamic-value carrier, a `(mut externref)` global, and the physical
+plan (`src/ir/program-physical-plan.ts`, exports loop) already exports a global target as that global. A function in
+`export { f }` with dynamic parameters is exported as its unit, a direct function `(externref …) -> externref`. So the
+work is: present the carrier globals, and route a dynamic function's export to the function value the IR already
+makes for functions read as values (`src/ir/function-declaration-values.ts`, #7354 F1b). No new ABI layer, no new
+boxing path, no emitter change.
+
+1. **Producer (`src/ir/function-declaration-values.ts`).** One predicate, `exportsAsValue(fn)`: a function value
+   with a parameter (every function value's parameters are dynamic, `functionDeclarationUnit`) is exported as its
+   value. `functionDeclarationsReadAsValues` counts a name in the entry's local `export { … }` list as a value read
+   when `exportsAsValue` and the existing `supportsModuleHome` contract both hold. A parameterless function keeps its
+   direct export, so a numeric `main` is unchanged.
+2. **Startup plan (`src/ir/module-init-plan.ts`).** `buildIrModuleInitPlan` computes the homes' bindings once and
+   points an exported function value's local export at its home instead of its unit.
+3. **ABI (`src/ir/program-abi-contracts.ts`).** The entry's startup plan resolves its local exports first; an
+   `export-alias` callable record adds only what that plan cannot name (a re-export). Before this change both named
+   the same callable for every local function, so no other program changes.
+4. **Presentation (`src/compiler/ir-program-presentation.ts`).** `GlobalSlot = "number" | "value"`. The capture
+   gives each top-level `var`/`let`/`const` a slot (`"number"`, else `"value"` on the native lane without `--wit`)
+   and each top-level function declaration a `"value"` witness for its home. The one global join row checks
+   witness slot, ABI type and physical global through the existing `physicalSlotMatches`, which treats `"value"` as
+   the exact `externref` carrier, the same check as the `"promise"` slot. No second join, no per-binding branch. An
+   `export var` of a non-numeric value is no longer refused at the capture on that lane.
+
+**Deviation from the lead decision "carrier export type `anyref`".** The standalone carrier is the raw `externref`
+(`src/ir/source-dynamic-contracts.ts`, #7354 T), and the exported global is the binding's own storage, which keeps
+live-binding semantics (a later write is visible through the export). `externref` is opaque and keeps the runtime
+rec group private, which was the reason for (b). An `anyref` export would need either a second, unsynchronised global
+(breaks live bindings) or a carrier type change across the dynamic lane. So the export type is `externref`.
+
+**Unchanged (deferred).** `--wit` programs keep their refusal. `export function f(x)` (the `export` modifier) stays
+on the host contract lane and refuses as before; `export class C` / `export { C }` of a `class` refuses at select
+(`export-target-unsupported`), a separate wall. A parameterless function with a dynamic result is still refused at
+the export join.
+
 **Measurement first (first commit of the work).** Remove the export gaps behind a local flag, then re-run the 68
 tests to measure the real gain behind the wall before committing to step 3's shape.
 

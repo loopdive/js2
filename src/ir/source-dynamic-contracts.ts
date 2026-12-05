@@ -491,6 +491,7 @@ export function programDynamicContracts(
           fn.parameters.every(
             (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
           ),
+        input.entrySource,
       )
     : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];

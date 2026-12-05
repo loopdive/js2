@@ -123,6 +123,8 @@ export type PreparedIrPipelinePresentationResult =
   | Exclude<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
 
 type PresentationSlot = "number" | "boolean" | "promise";
+/** (#7829) A global's slot: a number in its own Wasm type, or any other value in the dynamic-value carrier. */
+type GlobalSlot = "number" | "value";
 /** A declaration whose every parameter and result has a number/Boolean/Promise slot capture. */
 interface PrimitiveDeclaration {
   readonly slots: "primitive";
@@ -147,17 +149,21 @@ const numeric = (type: ValType): boolean => ["i32", "i64", "f32", "f64"].include
 function booleanCarrier(type: ValType): boolean {
   return type.kind === "i32" && type.boolean === true && type.symbol === undefined && type.int32 === undefined;
 }
-function sourceSlotMatches(slot: PresentationSlot, type: IrType | undefined): boolean {
-  if (slot === "promise")
+function sourceSlotMatches(slot: PresentationSlot | GlobalSlot, type: IrType | undefined): boolean {
+  if (slot === "promise" || slot === "value")
     return type?.kind === "val" && preparedIrDataMismatch(type.val, { kind: "externref" }) === undefined;
   if (!type || type.kind !== "val") return false;
   if (slot === "boolean") return type.typeRef === undefined && booleanCarrier(type.val);
   return numeric(type.val) && (type.val.kind !== "i32" || type.val.boolean !== true);
 }
-function physicalSlotMatches(slot: PresentationSlot, physical: ValType, logical: IrType | undefined): boolean {
+function physicalSlotMatches(
+  slot: PresentationSlot | GlobalSlot,
+  physical: ValType,
+  logical: IrType | undefined,
+): boolean {
   return (
     sourceSlotMatches(slot, logical) &&
-    (slot === "promise"
+    (slot === "promise" || slot === "value"
       ? physical.kind === "externref"
       : logical?.kind === "val" && physical.kind === logical.val.kind) &&
     (slot !== "boolean" || booleanCarrier(physical))
@@ -260,7 +266,8 @@ interface GlobalCapture {
   start: number;
   end: number;
   name: string;
-  numeric: boolean;
+  /** Absent: the binding has no slot an export may present. */
+  slot?: GlobalSlot;
 }
 interface PresentationCapture {
   input: IrWholeProgramPreparationInput;
@@ -332,6 +339,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
     gap("codegenOptions.link", "option-association", "resolved link collection must agree with captured options");
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
+  // (#7829) Standalone presents every other exported value in the dynamic-value carrier; WIT maps no carrier.
+  const values = nativeDynamicLane(backend) && !options.wit;
   function classify(type: ts.Type): "number" | "boolean" | "void" | undefined {
     if ((type.flags & ts.TypeFlags.NumberLike) !== 0) return "number";
     if ((type.flags & ts.TypeFlags.BooleanLike) !== 0) return "boolean";
@@ -340,19 +349,24 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   }
   for (const source of input.sourceFiles) {
     for (const statement of source.statements) {
+      const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
+      // (#7829) A function declaration's value is a global witness too: its home, which an export of it may name.
+      if (values && ts.isFunctionDeclaration(statement) && statement.name && statement.body)
+        globals.push({ ...span(statement), name: statement.name.text, slot: "value" });
       if (!ts.isVariableStatement(statement)) continue;
       // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
-      // `export { name }` of one is refused at the export join, whose witness must be numeric.
+      // `export { name }` of one is refused at the export join, whose witness must have a slot.
       const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
-        const span = { sourceFile: source.fileName, start: declaration.getStart(source), end: declaration.end };
-        const numeric = classify(input.checker.getTypeAtLocation(declaration)) === "number";
-        if (exported && !numeric)
+        // A Boolean global keeps its own `i32` storage, which no global export presents.
+        const kind = classify(input.checker.getTypeAtLocation(declaration));
+        const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+        if (exported && !slot)
           gap("declaration", "non-numeric-boundary", "top-level global storage needs a numeric source classification", {
             sourceFile: source.fileName,
           });
-        globals.push({ ...span, name: declaration.name.text, numeric });
+        globals.push({ ...span(declaration), name: declaration.name.text, ...(slot ? { slot } : {}) });
       }
     }
     const visit = (node: ts.Node): void => {
@@ -530,7 +544,7 @@ function checkAbiExports(
             row.end === binding.binding.end &&
             binding.binding.names.length === 1 &&
             row.name === binding.binding.names[0] &&
-            row.numeric,
+            row.slot !== undefined,
         );
       const global =
         slot?.space === "global"
@@ -546,15 +560,13 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        type.kind !== "val" ||
-        !numeric(type.val) ||
-        global.type.kind !== type.val.kind ||
+        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
         global.mutable !== target.contract.mutable
       )
         gap(
           "exports",
           "global-export-join",
-          "primitive source binding, global ABI slot and physical export must join exactly",
+          "source binding slot, global ABI slot and physical export must join exactly",
           { bindingId: plan.id },
         );
       if (witExports)
