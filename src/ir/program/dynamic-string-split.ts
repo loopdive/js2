@@ -6,7 +6,7 @@ import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
-import { methodAbort, ownProtocol, requireRegExp } from "./dynamic-regexp-test.js";
+import { methodAbort, ownProtocol } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
@@ -53,7 +53,7 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
       count,
       F64,
     ),
-    ...(regexp ? regExpSplit(b, call, separator!, subject, count, plain, result) : plain(result)),
+    ...(regexp ? regExpSplit(b, instr, separator!, subject, count, plain, result) : plain(result)),
   ];
 }
 
@@ -65,14 +65,13 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
  */
 function regExpSplit(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  instr: IrInstr,
   separator: IrValueId,
   subject: IrValueId,
   count: IrValueId,
   plain: Arm,
   result: IrValueId,
 ): IrInstr[] {
-  const { instr } = call;
   const unsupported = methodAbort(b, instr, "String.prototype.split");
   const branded: Arm = (r) =>
     ownProtocol(
@@ -94,18 +93,19 @@ function regExpSplit(
       b.branch(inherits, unsupported("with an object that inherits RegExp.prototype's @@split"), plain, r, CARRIER),
     ];
   };
-  const object = b.holds(instr, separator, ["object"]);
   const unbranded: Arm = (r) => [
     ...intrinsic.instrs,
-    b.branch(
-      intrinsic.cond,
-      intrinsic.answer,
-      (s) => [...object.instrs, b.branch(object.cond, inheriting, plain, s, CARRIER)],
-      r,
-      CARRIER,
-    ),
+    b.branch(intrinsic.cond, intrinsic.answer, inheriting, r, CARRIER),
   ];
-  return requireRegExp(b, instr, separator, branded, unbranded, result);
+  const onObject: Arm = (r) => {
+    const isRegExp = b.fresh();
+    return [
+      realmCall("js.object.is-regexp", [separator], isRegExp),
+      b.branch(isRegExp, branded, unbranded, r, CARRIER),
+    ];
+  };
+  const object = b.holds(instr, separator, ["object"]);
+  return [...object.instrs, b.branch(object.cond, onObject, plain, result, CARRIER)];
 }
 
 function splitArgument(

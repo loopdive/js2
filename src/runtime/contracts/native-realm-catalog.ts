@@ -932,7 +932,8 @@ function regexpRows(): NativeRealmIntrinsic[] {
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
-      fixed: REGEXP_ACCESSORS,
+      // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
+      fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
     ...REGEXP_ACCESSORS.map((name) =>

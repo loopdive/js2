@@ -271,7 +271,7 @@ export function isRealmRegExp(b: ObjectStaticBuilders, instr: IrInstr, value: Ir
 }
 
 /** RequireInternalSlot(R, [[RegExpMatcher]]): `branded` where `regexp` is a realm RegExp, else `otherwise`. */
-export function requireRegExp(
+function requireRegExp(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   regexp: IrValueId,

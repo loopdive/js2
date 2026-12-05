@@ -112,6 +112,12 @@ differently from node. #7580's *fixed* mark, so far set only on callable bags, n
   The rows that tested them now expect the write abort: #7369's `RegExp.prototype.exec =` row, #7700's `p.exec =` row,
   and this file's `RegExp.prototype.constructor =` row. #7739's two rows that redefined the prototype's `global`
   getter now define it on the instance.
+- **Known narrowing (accepted by the project lead, 2026-12-05).** A program that redefines a %RegExp.prototype% flag
+  getter, `exec` or `constructor` now aborts at the write. Under #7739 such a program could still be answered
+  correctly through [[Get]] for the getters it reads directly. No test262 verdict moves: 15.2.3.6-4-409/585 fail
+  before and after with the same named abort. Follow-up: answer these programs instead of aborting, by having the
+  realm's split/replace read the flags through [[Get]] and dispatch on `exec` per match, which lifts the fixed mark
+  for them. File it as its own issue when a measured program needs it.
 
 ### Reuses / removes
 
@@ -119,7 +125,7 @@ differently from node. #7580's *fixed* mark, so far set only on callable bags, n
   - `identityTest`;
   - `js.object.regexp-global` and its `REGEXP_GLOBAL_ANSWER.shadowed`;
   - `js.object.inherits`;
-  - `requireRegExp`, in place of #7849's separate `has-brand` test;
+  - the realm brand `js.object.is-regexp` (what `isRealmRegExp` asks), in place of #7849's separate `has-brand` test, behind one object-kind test;
   - the realm's `js.object.regexp-split`;
   - #7580's fixed mark.
 - **Removes:**

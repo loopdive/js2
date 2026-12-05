@@ -1,9 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7826 — String.prototype.split with a RegExp separator checks the realm's own protocol at run time (no own property
-// besides lastIndex, `constructor` %RegExp%, the realm's `exec`), not by a whole-program proof. A program that spells
-// `source`, `flags`, `exec` or `constructor` on its own objects, or calls Object.create, still splits; each protocol
-// change is the named site abort, never an abort body.
+// #7826 — String.prototype.split with a RegExp separator checks the realm's protocol at run time, not by a whole-program
+// proof: a realm RegExp whose only own property is lastIndex uses %RegExp.prototype%'s, which the kernel's fixed mark
+// keeps unchanged. A program that spells `source`, `flags`, `exec` or `constructor` on its own objects, or calls
+// Object.create, still splits; an own property is the named site abort and a write to the prototype aborts at the
+// write, never an abort body.
 import { afterEach, expect, it, vi } from "vitest";
 import {
   abortBodies,

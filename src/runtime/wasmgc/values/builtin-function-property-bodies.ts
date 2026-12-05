@@ -45,9 +45,13 @@ export function entryField(d: BuiltinFunctionPropertyOperands, local: number, fi
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
 export const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
   d.objects.some((object) => object.identityOnly);
+/** Whether the realm holds an entry or (#7609, #7826) an object carrying the catalog mark `mark`. */
+const holdsMarked = (
+  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects">,
+  mark: "identityOnly" | "fixed",
+): boolean => [...d.entries, ...d.objects].some((row) => row[mark]);
 /** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
-const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
-  d.entries.some((entry) => entry.identityOnly) || holdsIdentityOnlyObject(d);
+const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean => holdsMarked(d, "identityOnly");
 /** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
 export const abortWhereMarked = (
   objectTypeIdx: number,
@@ -71,7 +75,7 @@ export const abortWhereFixed = (
   d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects" | "objectTypeIdx" | "unmodelled">,
   storage: readonly Instr[],
 ): Instr[] =>
-  [...d.entries, ...d.objects].some((row) => row.fixed)
+  holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : [];
 /** The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`). */
