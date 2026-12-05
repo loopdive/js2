@@ -1,12 +1,11 @@
 {
   "id": "7822",
   "assignee": "ttraenkler/codex",
-  "requested_by": "ttraenkler/codex",
-  "status": "in-progress",
+  "requested_by": "git@thomas.traenkler.com",
+  "status": "released",
   "branch": "codex/prepared-number-split",
-  "reserved_at": "2026-12-05T19:40:52Z",
   "claimed_at": "2026-12-05T19:40:52Z",
-  "updated_at": "2026-12-05T19:40:52Z",
-  "write_id": "61200-ao0vquhb",
-  "pr_scan": "ok"
+  "updated_at": "2026-12-05T19:50:49Z",
+  "write_id": "75149-ulzpkf85",
+  "released_at": "2026-12-05T19:50:49Z"
 }
