@@ -441,8 +441,8 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
 
   it("reserves the `undefined` probe only when the manifest bound it to the native function", () => {
     // (#7354 Str) A carried string selects strict equality's string arm only together with strict equality.
-    expect(selectNativeDynamicValues([probe("host")], true)).toBeUndefined();
-    expect(selectNativeDynamicValues([probe("runtime")], true)).toEqual({
+    expect(selectNativeDynamicValues([probe("host")], true, false)).toBeUndefined();
+    expect(selectNativeDynamicValues([probe("runtime")], true, false)).toEqual({
       strictEq: false,
       strictEqStrings: false,
       stringCompare: false,
@@ -454,6 +454,7 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
       isFunction: false,
       unsupported: false,
       unsupportedAt: false,
+      bigInts: false,
     });
   });
 

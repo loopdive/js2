@@ -404,13 +404,15 @@ export const REFERENCE_ERROR_RUNTIME_PROVIDER_IDS = Object.freeze([
 
 export type ReferenceErrorRuntimeProviderId = (typeof REFERENCE_ERROR_RUNTIME_PROVIDER_IDS)[number];
 
+/** The stdout sink's feature: a `console.log` line (#7709: the Prepared console's methods too). */
+export const NATIVE_STDOUT_APPEND_FEATURE = "async.native.console-append";
 /** Whole-program builtin demands; deliberately not async frame runtime intents. */
 export const NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES = Object.freeze([
   "async.native.delay",
   "async.native.all",
   "async.native.clock-zero",
   "async.native.number-to-string",
-  "async.native.console-append",
+  NATIVE_STDOUT_APPEND_FEATURE,
 ] as const);
 
 export type NativeAsyncCallableRuntimeFeature = (typeof NATIVE_ASYNC_CALLABLE_RUNTIME_FEATURES)[number];
@@ -439,12 +441,15 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.define-data",
   "js.object.define-accessor",
   "js.object.define-attributes",
+  "js.object.symbol-iterator",
   "js.object.get",
+  "js.object.key-path-unresolved",
   "js.object.has",
   "js.object.computed-known",
   "js.object.create-type-error",
   "js.object.set",
   "js.object.has-brand",
+  "js.object.is-ordinary-carrier",
   "js.object.create-date",
   "js.object.date-time",
   "js.object.set-date-time",
@@ -465,6 +470,9 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.has-source-closure-layout",
   "js.object.is-constructor",
   "js.object.string-index-of",
+  "js.object.advance-ascii-prefix",
+  "js.object.ascii-switch-exit",
+  "js.object.init-ascii-method",
   "js.object.string-char-code-at",
   "js.object.string-last-index-of",
   "js.object.string-substring",
@@ -478,11 +486,18 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-array",
   "js.object.create-range-error",
   "js.object.create-regexp",
+  "js.object.construct-regexp",
   "js.object.is-regexp",
+  "js.object.regexp-global",
   "js.object.regexp-match",
   "js.object.regexp-exec",
+  "js.object.regexp-replace",
   "js.object.parse-int",
   "js.object.parse-float",
+  "js.object.bigint-from-string",
+  "js.object.bigint-from-number",
+  "js.object.bigint-to-string",
+  "js.object.is-bigint",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -507,12 +522,15 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.define-data",
   "native.js.object.define-accessor",
   "native.js.object.define-attributes",
+  "native.js.object.symbol-iterator",
   "native.js.object.get",
+  "native.js.object.key-path-unresolved",
   "native.js.object.has",
   "native.js.object.computed-known",
   "native.js.object.create-type-error",
   "native.js.object.set",
   "native.js.object.has-brand",
+  "native.js.object.is-ordinary-carrier",
   "native.js.object.create-date",
   "native.js.object.date-time",
   "native.js.object.set-date-time",
@@ -533,6 +551,9 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.has-source-closure-layout",
   "native.js.object.is-constructor",
   "native.js.object.string-index-of",
+  "native.js.object.advance-ascii-prefix",
+  "native.js.object.ascii-switch-exit",
+  "native.js.object.init-ascii-method",
   "native.js.object.string-char-code-at",
   "native.js.object.string-last-index-of",
   "native.js.object.string-substring",
@@ -546,11 +567,18 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-array",
   "native.js.object.create-range-error",
   "native.js.object.create-regexp",
+  "native.js.object.construct-regexp",
   "native.js.object.is-regexp",
+  "native.js.object.regexp-global",
   "native.js.object.regexp-match",
   "native.js.object.regexp-exec",
+  "native.js.object.regexp-replace",
   "native.js.object.parse-int",
   "native.js.object.parse-float",
+  "native.js.object.bigint-from-string",
+  "native.js.object.bigint-from-number",
+  "native.js.object.bigint-to-string",
+  "native.js.object.is-bigint",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 

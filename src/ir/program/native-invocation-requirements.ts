@@ -13,6 +13,7 @@ import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import { indexNativeStringValueOwners, type NativeStringValueOwner } from "./native-string-value-demands.js";
 import { collectNativePromiseSourceCensus, type NativePromiseSourceCensus } from "./native-promise-inventory.js";
+import { objectResultIsBoolean } from "./native-object-result-values.js";
 import { freezePreparedIrValue } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
 import {
@@ -93,6 +94,14 @@ export interface NativeInvocationRequirements {
   /** This owner cannot certify other compiler-created callable producers. */
   readonly completionScope: "selected-source-invocation";
 }
+/** The first getter use whose lifted body returns a Boolean: it needs the native Boolean box. */
+export function booleanGetterUse(invocation: NativeInvocationRequirements): NativeGetterInvocationUse | undefined {
+  const index = indexNativeStringValueOwners(invocation.source.demands);
+  return invocation.getterUses.find((use) =>
+    objectResultIsBoolean(index.owners.get(use.liftedUnitId)?.projectedFunction.closureSubtype?.signature.returnType),
+  );
+}
+
 /** (#7557) The caller's arity: the built-in, its `this` and its argument vector. */
 export const BUILTIN_CALLER_ARITY = 3;
 const invocationPacks = issuedPacks<NativeInvocationRequirements>(() =>
