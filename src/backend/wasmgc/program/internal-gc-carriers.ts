@@ -6,14 +6,16 @@ import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
 import { liftInvocationContext } from "./invocation-context.js";
+import { emptyPropertyReadProfile, type PropertyReadTrainingRequest } from "./property-read-profile.js";
 import { fusePropertyReads } from "./fused-property-read.js";
 
 /** Complete the backend-only projection before the compiler encodes its standalone module. */
 export function finalizeInternalGcProgram<
   M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
->(mod: M): M {
+>(mod: M, profiling?: PropertyReadTrainingRequest<M>): M {
   const closed = internalGcCarriers(mod);
-  return closed === mod ? mod : fusePropertyReads(mod, liftInvocationContext(closed));
+  if (closed === mod) return profiling ? emptyPropertyReadProfile(mod, profiling) : mod;
+  return fusePropertyReads(mod, liftInvocationContext(closed), profiling);
 }
 
 const ANY: ValType = { kind: "anyref" };
