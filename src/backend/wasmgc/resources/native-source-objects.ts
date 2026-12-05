@@ -216,13 +216,14 @@ interface RecordHelpers {
 }
 type Helpers = RecordHelpers | undefined;
 /** `own`: the row's own helpers (`OwnHelper`), in its order. */
+type IntrinsicValue = { readonly selector: number; readonly value: readonly Instr[] };
 type Body = (
   dependencies: NativeSourceObjectDependencies,
   tx: PhysicalModuleReservations,
   helpers: Helpers,
   own: readonly FuncHandle[],
   jsonParse?: FuncHandle,
-) => SourceObjectDefinition;
+) => SourceObjectDefinition & { readonly intrinsicValues?: readonly IntrinsicValue[] };
 /** A function one adapter calls and no other row does, reserved with it (Date.UTC's days-from-civil, a formatter). */
 interface OwnHelper {
   readonly name: string;
@@ -713,12 +714,11 @@ const ROWS = {
           ]
         );
       };
-      return buildSourceObjectIntrinsicDefinition({
-        values: NATIVE_VALUE_INTRINSICS.flatMap((id, selector) => {
-          const instrs = value(id);
-          return instrs ? [{ selector, value: instrs }] : [];
-        }),
+      const intrinsicValues = NATIVE_VALUE_INTRINSICS.flatMap((id, selector) => {
+        const instrs = value(id);
+        return instrs ? [{ selector, value: instrs }] : [];
       });
+      return { ...buildSourceObjectIntrinsicDefinition({ values: intrinsicValues }), intrinsicValues };
     },
   },
   // (#7561) A program creates a wrapper only of a kind whose prototype the realm then holds.
@@ -961,7 +961,7 @@ export function nativeSourceObjectReservationInventory(
 export function fillNativeSourceObjectResources(
   tx: PhysicalModuleReservations,
   pack: NativeSourceObjectReservations,
-): void {
+): ReadonlyMap<number, readonly Instr[]> {
   const owner = requireOwner(tx, pack);
   if (owner.filled) fail("duplicate canonical fill");
   const { toPropertyDescriptor } = owner;
@@ -979,13 +979,23 @@ export function fillNativeSourceObjectResources(
       tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx)),
     );
   if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
+  const realmValues = new Map<number, readonly Instr[]>();
   for (const { feature, token } of pack.served) {
     const adapter = adapterOf(feature);
+    if (!adapter) continue;
     const own = (owner.own.get(feature) ?? []).map((token) => token.handle);
-    if (adapter)
-      tx.fillFunction(token, adapter.body(owner.dependencies, tx, handles, own, owner.json?.reviver.f.parse.handle));
+    const { locals, body, intrinsicValues } = adapter.body(
+      owner.dependencies,
+      tx,
+      handles,
+      own,
+      owner.json?.reviver.f.parse.handle,
+    );
+    tx.fillFunction(token, { locals, body });
+    for (const { selector, value } of intrinsicValues ?? []) realmValues.set(selector, value);
   }
   owner.filled = true;
+  return realmValues;
 }
 
 /** The canonical fill ran, and every served function (adapter or bound) is completed. */

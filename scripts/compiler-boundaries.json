@@ -13567,6 +13567,14 @@
       "nextBoundary": "Generic implementation no longer selects a concrete emitter, but Wasm-shaped branches, resolver callbacks and mixed IR dependencies remain; this cycle removal is not pure-IR or whole-compiler closure."
     },
     {
+      "path": "src/ir/lowering/resolved-call.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Call lowering uses the injected emitter and resolver. Move the physical realm arm behind a typed backend operation when the call lowering contract is migrated."
+    },
+    {
       "path": "src/ir/lowering/string-operations.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
