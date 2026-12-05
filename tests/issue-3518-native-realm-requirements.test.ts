@@ -133,6 +133,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%console.error%",
       "%console.info%",
       "%console.debug%",
+      // (#7699) RegExp(pattern, flags) of strings
+      "%RegExp%",
       "%RegExp.prototype.exec%",
       "%RegExp.prototype.test%",
     ]);
