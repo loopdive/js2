@@ -12714,7 +12714,7 @@ function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
       (name, value) => {
         const alternate = { ...cx, scope: new Map(cx.scope) };
         lowerIdentifierAssignment(name, value, alternate);
-        joinScopeStringEncodingFacts(cx.scope, [alternate.scope]);
+        joinScopeStringEncodingFacts(cx.scope, [cx.scope, alternate.scope]);
       },
     );
     return;
