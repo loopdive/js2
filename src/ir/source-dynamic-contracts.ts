@@ -544,7 +544,12 @@ export function programDynamicContracts(
           resolveDynamic: () => ({ kind: "externref" }),
           dynamicCarrierIsExternref: () => true,
           localNeedsDynamicCarrier: provenance.localNeedsDynamicCarrier,
-          unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
+          unresolvedNameIsAbsent: absentProgramGlobal(
+            checker,
+            sourceFiles,
+            literalDynamicCodeCallees(literalCode),
+            literalCode.lexicalBlockEvalSources,
+          ),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
             !propertyVars?.owns(declaration) &&
