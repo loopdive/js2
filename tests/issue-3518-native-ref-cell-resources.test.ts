@@ -20,6 +20,7 @@ import type { CodegenContext } from "../src/codegen/context/types.js";
 import { getOrRegisterRefCellType } from "../src/codegen/registry/types.js";
 import * as bodies from "../src/runtime/wasmgc/values/ref-cell-layouts.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 
 const source = `
 function numberCell(seed: number): () => number {
@@ -54,7 +55,7 @@ function fixture(program = original) {
     tx = new PhysicalModuleReservations(module);
   return { module, tx, requirements: requirements(program) };
 }
-function editable() {
+function isolatedCopy() {
   const projection = {
     ...original.runtime[0]!,
     prepared: { ...original.runtime[0]!.prepared, functions: structuredClone(original.runtime[0]!.prepared.functions) },
@@ -65,9 +66,13 @@ function editable() {
     ir: { ...original.ir, functions: structuredClone(original.ir.functions) },
     runtime: [projection],
   };
-  const positive = requirements(program);
+  return { program, projection };
+}
+/** An isolated copy to edit, with the positive taken over a frozen twin (#7704: requirements read only frozen data). */
+function editable() {
+  const positive = requirements(frozenFixture(isolatedCopy().program));
   expect(positive.gaps).toEqual([]);
-  return { program, projection, positive };
+  return { ...isolatedCopy(), positive };
 }
 function actualCells(program: PreparedIrProgram) {
   const rows: { view: string; ownerUnitId: string; instruction: IrInstrRefCellNew }[] = [];
@@ -293,7 +298,7 @@ describe("actual cell allocation consistency", () => {
         const borrowed = mutation === "duplicate-site" ? actual[0]!.instruction.alloc : foreign[0]!.instruction.alloc;
         Object.assign(actual[1]!.instruction, { alloc: borrowed });
       }
-      expect(() => requirements(f.program)).toThrow(
+      expect(() => requirements(frozenFixture(f.program))).toThrow(
         mutation === "duplicate-site"
           ? /distinct executable cell allocations/
           : mutation === "borrowed-owner"
@@ -312,7 +317,7 @@ describe("actual cell allocation consistency", () => {
     registry.alias(alias, canonical);
     Object.assign(f.program, { allocations: registry.captureSnapshot() });
     for (const row of cells) if (row.instruction.alloc === canonical) Object.assign(row.instruction, { alloc: alias });
-    const plan = requirements(f.program);
+    const plan = requirements(frozenFixture(f.program));
     const aliased = plan.refCellAllocations.filter((row) => row.rawAllocationId === alias);
     expect(aliased).toHaveLength(2);
     expect(aliased.every((row) => row.allocationId === canonical)).toBe(true);
