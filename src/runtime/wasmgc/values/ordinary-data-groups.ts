@@ -4,7 +4,10 @@ import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
 import { buildExactObjectKeyMatch } from "./object-key-bodies.js";
 import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  maskOwnDataEntryFlags,
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+} from "./ordinary-object-descriptor-common.js";
 import { HASHED_STRING_HASH_FIELD } from "./string-layouts.js";
 
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -50,10 +53,7 @@ export function buildOrdinaryDataGroup(
     tee(entryLocal),
     { op: "ref.is_null" },
     miss,
-    get(entryLocal),
-    entry(PROP_ENTRY_FIELD.flags),
-    i32(flags.accessor | flags.tombstone | (writable ? flags.writable : 0)),
-    { op: "i32.and" },
+    ...maskOwnDataEntryFlags(d.entryTypeIdx, entryLocal, writable),
     i32(writable ? flags.writable : 0),
     { op: "i32.ne" },
     miss,

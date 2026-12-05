@@ -67,6 +67,7 @@ import {
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildOrdinaryDataGroup } from "../../../runtime/wasmgc/values/ordinary-data-groups.js";
+import { buildArrayTailRead } from "../../../runtime/wasmgc/values/array-tail-read-body.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import {
@@ -685,6 +686,13 @@ const ROWS = {
         objectTypeIdx: layouts.object.typeIndex,
         sameValue: nativeBuiltinFunctionOperands(tx, kernel).sameValue,
       }),
+  },
+  "js.object.try-array-tail-read": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    body: ({ kernel, arrays }, tx) =>
+      arrays
+        ? buildArrayTailRead(nativeBuiltinFunctionOperands(tx, kernel), arrays.indexKey.handle)
+        : { locals: [], body: [{ op: "ref.null.extern" }] },
   },
   "js.object.try-copy-own-data": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF], results: [EXTERNREF] },
