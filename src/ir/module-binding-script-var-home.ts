@@ -19,6 +19,10 @@
  * carrier cannot hold yet is refused at its store, not here. A string home
  * needs the presentation's string policies (#7354 Str).
  *
+ * (#7831) A top-level `let`/`const` holding an object has the same `dynamic` home on that lane. The resolver types a
+ * scalar, string or native-Map lexical binding itself and asks for this home only where it has no typed value kind;
+ * the binding's TDZ global, not a reads proof, guards a read before its initializer.
+ *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
  * so a common core would either change legacy's answer or inherit its zero.
@@ -80,9 +84,13 @@ export function irOwnedScriptVarHome(
   };
   return (declaration) => {
     if (!isNamedVariableDeclaration(declaration)) return undefined;
-    // A `var` only: the resolver asks for nothing else, but the dynamic provenance asks for every top-level
-    // variable, and a lexical global is typed by the resolver.
-    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0) return undefined;
+    if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0)
+      return storesDynamic &&
+        declaration.type === undefined &&
+        ownsStartup(declaration) &&
+        holdsObject(checker, declaration)
+        ? "dynamic"
+        : undefined;
     // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
     // declaration: a var sharing its name with a function declaration has no sound home.
     if (moduleDeclares(declaration.getSourceFile(), declaration.name.text, true))
@@ -131,6 +139,11 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
   } catch {
     return false;
   }
+}
+
+/** The checker types the binding as one object type: no primitive, no union with one. */
+function holdsObject(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
+  return (checker.getTypeAtLocation(declaration.name).flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive)) !== 0;
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {

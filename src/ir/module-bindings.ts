@@ -968,6 +968,8 @@ export interface IrModuleBindingResolverOptions {
    * `var` has a home: scripts stay excluded (the pre-#7105 rule).
    */
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
+  /** (#7831) A `let`/`const`'s home, where the pipeline allocates its own globals (`irOwnedScriptVarHome`). */
+  readonly lexicalHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
 }
@@ -2467,29 +2469,26 @@ export function makeIrLegacyModuleBindingResolver(
     if (!valueKind && lexical && isModuleStringStorageType(declaredType, checker)) {
       valueKind = { kind: "string" } as const;
     }
-    // (#5289) An `any`/`unknown` module binding. ONE kind for both lanes,
-    // exactly like the `string` arm above — and for a stronger reason than
-    // "the backend picks the spelling": the two carriers here are chosen by
-    // ONE function of ONE flag on BOTH sides of the boundary.
+    // (#5289) An `any`/`unknown` module binding. ONE kind for both lanes, like the `string` arm above: legacy's
+    // allocation (`resolveWasmType`, src/codegen/index.ts) and IR's resolution (`resolveIrDynamicCarrierType`,
+    // src/codegen/any-helpers.ts) choose the carrier by ONE function of ONE flag (`ctx.fast` → `(ref null
+    // $AnyValue)`, else externref). `resolveModuleBindingGlobal`'s `dynamic` arm already calls the second, so
+    // admitting the binding does not WIDEN the storage-agreement check: a lane whose slot was widened for another
+    // reason disagrees loudly as an `abi-type-index-mismatch`, never silently.
     //
-    //   legacy allocation  `resolveWasmType`            (src/codegen/index.ts)
-    //     ctx.fast → `(ref null $AnyValue)` · else → externref
-    //   IR resolution      `resolveIrDynamicCarrierType` (src/codegen/any-helpers.ts)
-    //     ctx.fast → `(ref null $AnyValue)` · else → externref
+    // `let`/`const` only, deliberately excluding `var`, on the same measured grounds as R4-M1's string arm: every
+    // legacy arm that widens a module slot away from the checker-inferred type is `var`-specific, and the widened
+    // carrier is `externref`, which in FAST mode is not the dynamic carrier; that disagreement is only reportable as
+    // a hard Program-ABI invariant, so the arm excludes it by construction.
     //
-    // `resolveModuleBindingGlobal`'s `dynamic` arm already calls the second,
-    // so admitting the binding here does not WIDEN the storage-agreement check
-    // — it makes the check load-bearing for a population it never saw. A lane
-    // whose slot was widened for some other reason (see the `var` exclusion
-    // below) disagrees loudly as an `abi-type-index-mismatch`, never silently.
-    //
-    // `let`/`const` only, deliberately excluding `var`, on the same measured
-    // grounds as R4-M1's string arm: every legacy arm that widens a module
-    // slot away from the checker-inferred type is `var`-specific, and the
-    // widened carrier is `externref`, which in FAST mode is not the dynamic
-    // carrier. That disagreement is only reportable as a hard Program-ABI
-    // invariant, never as a demote, so the arm excludes it by construction.
-    if (!valueKind && lexical && isModuleDynamicStorageType(declaredType)) {
+    // (#7831) A pipeline that allocates its own globals gives an object-valued `let`/`const` the same carrier: its
+    // `lexicalHome`, asked only here, after every typed kind. The ordinary pipeline shares legacy's slots and names
+    // none, so it is unchanged. A `dynamic` home is never narrowed by `reachableScriptVarHome`.
+    if (
+      !valueKind &&
+      lexical &&
+      (isModuleDynamicStorageType(declaredType) || options.lexicalHome?.(lexical) === "dynamic")
+    ) {
       valueKind = { kind: "dynamic" } as const;
     }
     if (!valueKind) return { kind: "unsupported", declaration, arm: "no-value-kind" };
