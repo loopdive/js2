@@ -196,10 +196,6 @@ export function assertNativePrototypeRequirementsCurrent(pack: NativePrototypeRe
   const record = issued.get(pack);
   if (!record || pack.access !== record.access) invalid("unissued or detached prototype requirements");
   assertNativeObjectAccessRequirementsCurrent(record.access);
-  same(
-    { uses: pack.uses, builtins: pack.builtins, gaps: pack.gaps },
-    record.data,
-    "issued prototype requirements changed",
-  );
+  // The pack's own rows are the deeply frozen `record.data` itself, so only a re-derivation can differ from it (#7828).
   same(calculate(record.access), record.data, "current prototype requirements differ");
 }

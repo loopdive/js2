@@ -429,10 +429,6 @@ function checkCurrent(pack: NativeObjectAccessRequirements, owner: Issued): void
     fresh.occurrences.some((row, i) => row.instruction !== pack.demands.occurrences[i]?.instruction)
   )
     fail("borrowed source identities changed");
-  same(
-    { uses: pack.uses, getters: pack.getters, gaps: pack.gaps },
-    owner.dataSnapshot,
-    "issued object requirements changed",
-  );
+  // The pack's own rows are the deeply frozen snapshot itself, so only a re-derivation can differ from it (#7828).
   same(calculate(fresh), owner.dataSnapshot, "current object requirements differ");
 }

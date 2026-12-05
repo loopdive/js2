@@ -166,7 +166,11 @@ export function preparedIrSettledVerdicts(
   return {
     isImmutable,
     checkUnlessSettled,
-    settledAtIssue: (input) => ({ settled: isImmutable(input) ? normalPrototypeState() : undefined }),
+    settledAtIssue: (input) => {
+      // As in `checkUnlessSettled`: with a shared prototype changed nothing settles, so immutability is not asked.
+      const prototypes = normalPrototypeState();
+      return { settled: prototypes && isImmutable(input) ? prototypes : undefined };
+    },
     settledChecks: <Input extends object, Output = void>() => {
       const holders = new WeakMap<Input, PreparedIrSettlement & { output?: Output }>();
       return {
