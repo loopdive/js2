@@ -31,7 +31,7 @@ import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from 
 import { IrUnsupportedError } from "./outcomes.js";
 import { emitFunctionObjectInit } from "./function-object-lowering.js";
 import type { IrModuleInitBindingIntent, IrModuleInitPlan } from "./program/startup.js";
-import type { IrPlanningIdentityContext } from "./planning-identity.js";
+import type { IrPlanningDiagnosticOwner, IrPlanningIdentityContext } from "./planning-identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { irTypeIsBoolean } from "./boolean-brand.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
@@ -183,7 +183,7 @@ export function functionDeclarationValues(
   startup: readonly IrModuleInitPlan[],
   identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId" | "sourceIdBySourceFile">,
   signatures: ReadonlyMap<IrUnitId, { readonly params: readonly IrType[]; readonly returnType: IrType | null }>,
-  diagnostic: { active: IrUnitId | undefined },
+  diagnostic: IrPlanningDiagnosticOwner,
 ): readonly (FunctionDeclarationValue & { readonly global: FunctionValueGlobal })[] {
   return declarations.map((declaration) => {
     const name = declaration.name!.text;
