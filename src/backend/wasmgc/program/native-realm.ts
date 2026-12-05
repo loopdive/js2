@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { DATE_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import { DATE_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID } from "../../../runtime/contracts/native-realm-catalog.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
+import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
 import type {
   PreparedIrProgram,
   PreparedIrProgramRuntimeProjection,
@@ -63,6 +64,7 @@ import {
   reserveNativeStringLiteralTypes,
   nativeStringTypeKeys,
   nativeStringLiteralReservationInventory,
+  nativeStringLiteralInstrs,
   type NativeStringLiteralRequirements,
 } from "../resources/native-string-literals.js";
 import {
@@ -151,6 +153,7 @@ import {
 } from "../resources/native-object-descriptors.js";
 import {
   reserveNativeBuiltinFunctionResources,
+  nativeBuiltinFunctionOperands,
   fillNativeBuiltinFunctionResources,
   requireCompletedNativeBuiltinFunctionKernel,
   nativeBuiltinFunctionReservationInventory,
@@ -468,14 +471,16 @@ function reserveKernelResources(
   const heldRows = heldCatalogRows(pack.requirements.description);
   const wrapperKinds = heldWrapperKinds(heldRows);
   const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
+  const regexpLiterals = pack.strings.regexp?.literals;
   // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
+  // (#7715) A RegExp match Array's elements are keyed by index like an own-names list's.
   const arrays = heldRows.some((row) => row.array)
     ? reserveNativeRealmArrays(tx, key, nativeSourceObjectsFormatIndexKeys(features))
     : undefined;
   const layoutRequirements = {
       key: key + ":objects",
-      ...(wrapperKinds.length || holdsDate ? { extensible: true as const } : {}),
+      ...(wrapperKinds.length || holdsDate || regexpLiterals ? { extensible: true as const } : {}),
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
@@ -483,6 +488,29 @@ function reserveKernelResources(
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveRealmDate(tx, key, layouts.object) : undefined;
+  const regexp = regexpLiterals
+    ? reserveNativeRealmRegExpResources(tx, key + ":regexp", {
+        object: layouts.object,
+        propMap: layouts.propMap,
+        matcher: regexpLiterals.carrier,
+      })
+    : undefined;
+  const regexpUses = {
+    test: features.includes("js.object.regexp-match"),
+    exec: features.includes("js.object.regexp-exec"),
+  };
+  const regexpMatch =
+    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec)
+      ? reserveNativeRealmRegExpMatch(
+          tx,
+          key + ":regexp-vm",
+          regexp,
+          pack.strings.regexp.literals,
+          pack.strings.regexp.words,
+          flatten,
+          regexpUses,
+        )
+      : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,
@@ -547,6 +575,7 @@ function reserveKernelResources(
     ...(accessorCalls ? { accessorCalls } : {}),
     ...(wrappers ? { wrappers } : {}),
     ...(date ? { date } : {}),
+    ...(regexp ? { regexp: regexp.carrier } : {}),
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
@@ -561,6 +590,8 @@ function reserveKernelResources(
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
     ...(date ? { date } : {}),
+    ...(regexp ? { regexp } : {}),
+    ...(regexpMatch ? { regexpMatch } : {}),
   });
   return {
     equality,
@@ -574,6 +605,8 @@ function reserveKernelResources(
     wrappers,
     arrays,
     date,
+    regexp,
+    regexpMatch,
     lookup,
     storage,
     sameValue,
@@ -644,6 +677,8 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...nativeSourceObjectReservationInventory(tx, k.sourceObjects),
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).functions : []),
     ...(k.arrays ? nativeRealmArrayInventory(k.arrays) : []),
+    ...(k.regexp ? [k.regexp.create, k.regexp.isRegExp] : []),
+    ...(k.regexpMatch?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -658,10 +693,13 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
     ...(k.date ? [k.date] : []),
+    ...(k.regexp ? [k.regexp.carrier] : []),
+    ...(k.regexpMatch?.types ?? []),
   ];
   const globals: GlobalReservation[] = [
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "global" ? [row.reservation] : [])),
     ...kernel.globals,
+    ...(k.regexpMatch?.globals ?? []),
   ];
   requireNativeBooleanReservations(
     tx,
@@ -709,6 +747,35 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
         defineAccessorBody: nativeObjectDescriptorReservationInventory(tx, k.descriptors, k.descriptorDependencies)
           .functions[1]!,
       });
+    if (k.regexp) {
+      const prototype = k.kernel.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID);
+      if (!prototype || !pack.strings.regexp) fail("missing RegExp prototype or matcher table");
+      k.regexp.fill({
+        prototype: prototype.global,
+        initialize: k.kernel.functions.initialize,
+        createMatcher: pack.strings.regexp.literals.matcher,
+        lastIndexKey: [
+          ...nativeStringLiteralInstrs(tx, pack.strings.strings, "lastIndex"),
+          { op: "extern.convert_any" },
+        ],
+        boxNumber: pack.strings.number!.values.functions.boxNumber,
+        defineData: k.descriptors.defineData,
+      });
+    }
+    if (k.regexpMatch) {
+      const kernel = nativeBuiltinFunctionOperands(tx, k.kernel);
+      const error = pack.substrate.errors.newRangeError;
+      if (!error) fail("missing RegExp RangeError");
+      k.regexpMatch.fill({
+        kernel,
+        ...(k.arrays ? { arrays: k.arrays } : {}),
+        stepCapThrow: [
+          ...kernel.text("RegExp exceeded the native step budget"),
+          { op: "call", funcIdx: error.handle },
+          { op: "throw", tagIdx: kernel.exceptionTag },
+        ],
+      });
+    }
     fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
   } catch (error) {

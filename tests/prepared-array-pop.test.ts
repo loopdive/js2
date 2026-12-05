@@ -97,3 +97,10 @@ it("boxes Boolean and Number receivers when the Array family comes from getOwnPr
     var out = String(pop.call(true)) + ":" + String(pop.call(1)) + ":" + String(push.call(false))
       + ":" + String(push.call(2, "x"));
   `));
+
+it("boxes primitive receivers when the Array family comes from RegExp.prototype.exec", () =>
+  agrees(`
+    var list = /x/.exec("x");
+    var pop = list.pop, push = list.push;
+    var out = String(pop.call(true)) + ":" + String(push.call(2, "x"));
+  `));
