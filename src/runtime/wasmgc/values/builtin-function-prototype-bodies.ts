@@ -13,7 +13,9 @@ import {
   findInStorage,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
-import { BUILTIN_FUNCTION_PROTOTYPE_FIELD } from "./builtin-function-layouts.js";
+import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
+import { OBJECT_FIELD } from "./object-layouts.js";
 import { checkKernelGetStatus } from "./kernel-get-body.js";
 import { buildHintedDataGet } from "./hinted-data-get.js";
 
@@ -76,6 +78,56 @@ export function ordinaryParent(
  * extensible roots need an authenticated heterogeneous own-property dispatcher.
  */
 export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
+  const firstBuiltin = d.entries[0];
+  const sourcePrototype = firstBuiltin?.behavior === "function-prototype" ? firstBuiltin : undefined;
+  const [cursor, entry, next, ordinal, bag] = [2, 3, 4, 5, 6];
+  const present: Instr[] = [n(1), get(entry), { op: "return" }];
+  const probeBag = (holder: readonly Instr[], typeIdx: number): Instr[] => [
+    ...holder,
+    { op: "struct.get", typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+    { op: "local.tee", index: bag },
+    { op: "any.convert_extern" },
+    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "i32.eqz" },
+    { op: "br_if", depth: 0 },
+    ...object(d, bag),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: OBJECT_FIELD.flags },
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+    { op: "br_if", depth: 0 },
+    ...object(d, bag),
+    get(1),
+    call(d.findOrdinary),
+    { op: "local.tee", index: entry },
+    { op: "ref.is_null" },
+    { op: "i32.eqz" },
+    { op: "if", blockType: empty, then: structuredClone(present) },
+  ];
+  // Source closures have the realm's Function.prototype as their fixed implicit parent.
+  // Read its live bag before consulting its mutable prototype link.
+  const sourceLookup: Instr[] = sourcePrototype
+    ? [
+        {
+          op: "block",
+          blockType: empty,
+          body: [
+            get(ordinal),
+            n(sourceClosureOrdinal(d)),
+            { op: "i32.ne" },
+            { op: "br_if", depth: 0 },
+            ...probeBag(
+              [get(cursor), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.rootTypeIdx }],
+              d.rootTypeIdx,
+            ),
+            ...probeBag([{ op: "global.get", index: sourcePrototype.singleton }], sourcePrototype.typeIdx),
+            { op: "global.get", index: sourcePrototype.singleton },
+            { op: "struct.get", typeIdx: sourcePrototype.typeIdx, fieldIdx: BUILTIN_FUNCTION_PROTOTYPE_FIELD },
+            set(cursor),
+            { op: "br", depth: 2 }, // Continue the lookup loop.
+          ],
+        },
+      ]
+    : [];
   const missing = (status: number): Instr[] => [
     n(status),
     { op: "ref.null", typeIdx: d.entryTypeIdx },
@@ -86,6 +138,9 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
       { name: "cursor", type: { kind: "externref" } },
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "next", type: { kind: "externref" } },
+      ...(sourcePrototype
+        ? [{ name: "ordinal", type: { kind: "i32" } } as const, { name: "bag", type: { kind: "externref" } } as const]
+        : []),
     ],
     body: [
       ...ensureBuiltinRealm(d),
@@ -115,8 +170,10 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
             else: [
               get(2),
               call(d.match),
+              ...(sourcePrototype ? [{ op: "local.tee", index: ordinal } as const] : []),
               { op: "i32.eqz" },
               { op: "if", blockType: empty, then: missing(3) },
+              ...sourceLookup,
               get(2),
               get(1),
               call(d.findOwn),

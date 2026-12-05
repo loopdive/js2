@@ -833,7 +833,10 @@ function fillRealmRegExp(
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
   });
 }
-export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: NativeRealmReservations): void {
+export function fillNativeRealmResources(
+  tx: PhysicalModuleReservations,
+  pack: NativeRealmReservations,
+): ReadonlyMap<number, readonly Instr[]> {
   const owner = current(tx, pack),
     k = owner.kernel;
   if (tx.state !== "filling" || owner.phase !== "reserved" || !k) fail("invalid or duplicate canonical realm fill");
@@ -867,8 +870,9 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
       layout: pack.strings.number!.flatten.stringPack.layout,
       ...(k.regexp ? { regexp: k.regexp } : {}),
     });
-    fillNativeSourceObjectResources(tx, k.sourceObjects);
+    const realmValues = fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
+    return realmValues;
   } catch (error) {
     owner.phase = "failed";
     throw error;
