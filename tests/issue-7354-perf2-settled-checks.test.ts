@@ -270,7 +270,7 @@ describe("#7354 Perf2 — formatter and object-access currentness over a program
   it("refuses object-access requirements over such a program at issue", () => {
     const program = changeable(asyncExample());
     expect(() => deriveNativeObjectAccessRequirements(program, program.runtime[0]!)).toThrow(
-      "can still change at (root).demands.program",
+      "can still change at (root).program",
     );
   });
 });

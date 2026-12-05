@@ -162,7 +162,7 @@ describe("source-issued prototype provenance", () => {
   it("refuses borrowed instructions that can still change at issuance", () => {
     const f = semanticFixture();
     expect(() => deriveNativeObjectAccessRequirements(f.program, f.projection)).toThrow(
-      "can still change at (root).demands.program",
+      "can still change at (root).program",
     );
   });
   it("does not certify unknown parent flows as an empty null chain", () => {

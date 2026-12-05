@@ -24,6 +24,7 @@ import {
   ensureNativeStringHelpers,
 } from "./native-strings.js";
 import { addFuncType } from "./registry/types.js";
+import { nativeStringLayoutOf } from "./native-strings-shared.js";
 import { definedFuncAt, mintDefinedFunc, pushDefinedFunc } from "./func-space.js"; // (#1916 S3b) stable-regime minting
 import { buildParseFloatDefinition, buildParseIntDefinition } from "../runtime/wasmgc/values/parse-number-bodies.js";
 import { registerEmitNativeParseNumber } from "./registry/parse-number-delegates.js";
@@ -197,7 +198,7 @@ export function emitNativeParseNumber(ctx: CodegenContext, which: Set<string>): 
   }
 
   if (which.has("__str_to_number") && !ctx.funcMap.has("__str_to_number")) {
-    emitStrToNumber(ctx, flattenIdx, strTypeIdx, strDataTypeIdx);
+    emitStrToNumber(ctx, flattenIdx);
   }
 }
 
@@ -216,21 +217,13 @@ registerEmitNativeParseNumber(emitNativeParseNumber);
  * Infinity and radix-prefix cases, then scan a signed decimal literal and
  * require the scan to consume the whole trimmed range.
  */
-function emitStrToNumber(ctx: CodegenContext, flattenIdx: number, strTypeIdx: number, strDataTypeIdx: number): void {
+function emitStrToNumber(ctx: CodegenContext, flattenIdx: number): void {
   const f64: ValType = { kind: "f64" };
   const extern: ValType = { kind: "externref" };
   const typeIdx = addFuncType(ctx, [extern], [f64]);
   const funcIdx = mintDefinedFunc(ctx); // (#1916 S3b) stable-regime handle
   ctx.funcMap.set("__str_to_number", funcIdx);
-  const layout = {
-    nativeStrDataTypeIdx: strDataTypeIdx,
-    anyStrTypeIdx: ctx.anyStrTypeIdx,
-    nativeStrTypeIdx: strTypeIdx,
-    consStrTypeIdx: ctx.consStrTypeIdx,
-    hashedStrTypeIdx: ctx.hashedStrTypeIdx,
-    utf8StrDataTypeIdx: ctx.utf8StrDataTypeIdx,
-    utf8StrTypeIdx: ctx.utf8StrTypeIdx,
-  };
+  const layout = nativeStringLayoutOf(ctx);
   const body: Instr[] = [
     ...buildStringToNumberPrelude(layout, flattenIdx),
     ...buildStringToNumberResult({

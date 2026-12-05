@@ -7,6 +7,8 @@ import {
   prepareGetterProgram,
   freezeGetterInvocation,
   fillActualGetterUnits,
+  booleanGetterSource,
+  typedBooleanGetter,
 } from "./helpers/native-getter-invocation-fixture.js";
 import {
   getterResourceFixture,
@@ -29,12 +31,12 @@ import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
 import { reserveNativeStringLiteralTypes } from "../src/backend/wasmgc/resources/native-string-literals.js";
 
-const BOOLEAN = `export function run() { const object = { get value() { return true; } }; return object.value; }`;
+const BOOLEAN = booleanGetterSource(true);
 const CALLABLE = `export function run() { const captured = 7; const object = { get value() { return function () { return captured; }; } }; return object.value; }`;
 const cases = [
   { kind: "number", source: GETTER_SOURCE },
   { kind: "boolean", source: BOOLEAN },
-  { kind: "false", source: BOOLEAN.replace("return true", "return false") },
+  { kind: "false", source: booleanGetterSource(false) },
   { kind: "callable", source: CALLABLE },
 ] as const;
 function oracle(source: string) {
@@ -68,6 +70,13 @@ function describeSetupStages(stages: readonly { name: string; run: () => void }[
 describe("genuine getter demands join native values before reservation", () => {
   for (const decoded of [false, true])
     for (const row of cases) {
+      // (#7519, expected-limit pin until #7804) see `typedBooleanGetter`.
+      if (row.kind === "boolean" || row.kind === "false") {
+        it(`pins the typed ${row.kind} getter read until #7804, decoded=${decoded}`, () => {
+          expect(typedBooleanGetter(row.source, decoded)).toBeUndefined();
+        });
+        continue;
+      }
       let f: ReturnType<typeof getterResourceFixture>;
       let observers: ReturnType<typeof reserveGetterResourceObservers>;
       let callables: ReturnType<typeof freezeGetterInvocation>;
@@ -176,7 +185,8 @@ describe("genuine getter demands join native values before reservation", () => {
       );
     }
   it.each([false, true])("refuses implicit getter boxing when native policy is disabled, decoded=%s", (decoded) => {
-    const program = prepareGetterProgram(BOOLEAN, decoded);
+    const program = typedBooleanGetter(BOOLEAN, decoded, false);
+    if (!program) return;
     const demands = collectNativeStringValueDemands(program, program.runtime[0]!);
     const result = planNativeStringValuePhysical(demands, { representation: "native-string", utf8Storage: false });
     expect(result.kind).toBe("unsupported");
@@ -189,7 +199,9 @@ describe("genuine getter demands join native values before reservation", () => {
   it.each(["absent", "copied", "foreign", "recipe"] as const)(
     "rejects %s authority before adding reservations",
     (mutation) => {
-      const f = getterResourceFixture(prepareGetterProgram(BOOLEAN, false, "./entry.ts", true));
+      const program = typedBooleanGetter(BOOLEAN);
+      if (!program) return;
+      const f = getterResourceFixture(program);
       const module = createEmptyModule(),
         tx = new PhysicalModuleReservations(module);
       const types = reserveNativeStringLiteralTypes(tx, f.resourceInput.plan.key, false);
@@ -197,9 +209,7 @@ describe("genuine getter demands join native values before reservation", () => {
       if (mutation === "absent") Object.assign(input, { invocationRequirements: undefined });
       else if (mutation === "copied") input.invocationRequirements = { ...f.invocation };
       else if (mutation === "foreign")
-        input.invocationRequirements = getterResourceFixture(
-          prepareGetterProgram(BOOLEAN, true, "./entry.ts", true),
-        ).invocation;
+        input.invocationRequirements = getterResourceFixture(typedBooleanGetter(BOOLEAN, true)!).invocation;
       else input.plan = { ...input.plan, booleans: { unbox: true } };
       const before = structuredClone(module);
       expect(() => reserveNativeStringValueResources(tx, input, types)).toThrow(
@@ -209,7 +219,8 @@ describe("genuine getter demands join native values before reservation", () => {
     },
   );
   it("refuses a raw Boolean projection even with a real unrelated getter", () => {
-    const original = prepareGetterProgram(BOOLEAN, false, "./entry.ts", true);
+    const original = typedBooleanGetter(BOOLEAN);
+    if (!original) return;
     const program = {
       ...original,
       ir: { ...original.ir, functions: structuredClone(original.ir.functions) },

@@ -101,9 +101,9 @@ function isolatedCopy() {
   };
   return { program, projection };
 }
-/** An isolated copy to edit, with the positive taken over a frozen twin (#7704: `output` freezes its program). */
+/** An isolated copy to edit, with the positive taken over a frozen twin (#7704: requirements read only frozen data). */
 function editable() {
-  const twin = isolatedCopy().program;
+  const twin = frozenFixture(isolatedCopy().program);
   assertPreparedIrProgram(twin);
   const positive = requirements(twin);
   expect(output(twin)).toMatchObject({ uses: [], binaryConcat: false, stdout: false });
@@ -297,7 +297,7 @@ describe("complete source closure requirements and output owner reconciliation",
     registry.alias(alias, canonical);
     Object.assign(data.program, { allocations: registry.captureSnapshot() });
     for (const body of makeFunctions(data)) Object.assign(allocation(body), { alloc: alias });
-    const plan = requirements(data.program);
+    const plan = requirements(frozenFixture(data.program));
     expectCompleteAllocations(data.program, plan);
     const before = data.positive.allocations.filter((row) => row.rawAllocationId === canonical);
     const aliased = plan.allocations.filter((row) => row.rawAllocationId === alias);
@@ -314,7 +314,9 @@ describe("complete source closure requirements and output owner reconciliation",
     const instruction = allocation(fn);
     const block = fn.blocks.find((row) => row.instrs.includes(instruction))!;
     Object.assign(block, { instrs: [...block.instrs, { ...instruction }] });
-    expect(() => planNativeSourceClosureRequirements(data.program, data.projection)).toThrow("distinct executable");
+    expect(() => planNativeSourceClosureRequirements(frozenFixture(data.program), data.projection)).toThrow(
+      "distinct executable",
+    );
   });
 
   it("rejects an allocation identity borrowed by a different executable owner", () => {
@@ -323,7 +325,7 @@ describe("complete source closure requirements and output owner reconciliation",
     const run = data.program.ir.functions.find((row) => row.name === "run")!;
     const block = run.blocks[0]!;
     Object.assign(block, { instrs: [...block.instrs, { ...allocation(fn) }] });
-    expect(() => planNativeSourceClosureRequirements(data.program, data.projection)).toThrow(
+    expect(() => planNativeSourceClosureRequirements(frozenFixture(data.program), data.projection)).toThrow(
       "another executable owner",
     );
   });
@@ -335,7 +337,7 @@ describe("complete source closure requirements and output owner reconciliation",
     expect(instruction.captures).toHaveLength(1);
     expect(instruction.captures[0]).not.toBe(projected.params[0]!.value);
     Object.assign(instruction, { captures: [projected.params[0]!.value] });
-    const plan = requirements(data.program);
+    const plan = requirements(frozenFixture(data.program));
     expect(plan.gaps).toEqual([
       {
         unitId: projected.unitId,

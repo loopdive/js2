@@ -621,11 +621,6 @@ export function verifyIrModuleInitPlan(plan: IrModuleInitPlan, sourceFile: ts.So
   }
 }
 
-/** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
-export function runsAtStartup(plan: IrModuleInitPlan): boolean {
-  return plan.executable && plan.invocation.kind !== "called";
-}
-
 function duplicates(values: readonly string[], label: string): void {
   if (new Set(values).size !== values.length) {
     throw new IrModuleInitPlanInvariantError("duplicate-evaluation", `${label} contains duplicate queue identities`);

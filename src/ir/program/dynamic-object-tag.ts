@@ -9,9 +9,14 @@
  * (#7609) The global object's tag is the host's (node's has an own `@@toStringTag` "global"), which the realm does not
  * know: where the program holds it, an object that is it ends at the run-time abort.
  */
-import { MATH_ID } from "../../runtime/contracts/native-realm-catalog.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { GLOBAL_OBJECT_ID, REALM_BRAND, WRAPPER_DATA, WRAPPER_OF_PRIMITIVE } from "./builtin-prototype-keys.js";
+import {
+  GLOBAL_OBJECT_ID,
+  REALM_BRAND,
+  REALM_OBJECT_ROWS,
+  WRAPPER_DATA,
+  WRAPPER_OF_PRIMITIVE,
+} from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
 import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
@@ -45,7 +50,7 @@ export function objectTagOf(
   );
 }
 
-/** Objects with an own @@toStringTag: the realm knows Math's tag, while the global object's is host-specific. */
+/** Objects with an own @@toStringTag: a realm plain object's is its name; the global object's is the host's. */
 function objectTag(
   b: ChainBuilders,
   program: LegalizationProgram,
@@ -59,7 +64,8 @@ function objectTag(
       id: GLOBAL_OBJECT_ID,
       answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
     });
-  if (holdsFamily(program, "math")) tagged.push({ id: MATH_ID, answer: (r) => [b.text("[object Math]", r)] });
+  for (const { id, family, name } of REALM_OBJECT_ROWS)
+    if (holdsFamily(program, family)) tagged.push({ id, answer: (r) => [b.text(`[object ${name}]`, r)] });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, answer }) =>

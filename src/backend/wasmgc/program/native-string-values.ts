@@ -280,8 +280,15 @@ export function selectNativeLiteralDemand(
   }
 }
 
-/** The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives. */
-const REGEXP_MATCHING: ReadonlySet<string> = new Set(["js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]);
+/**
+ * The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives, and (#7699)
+ * the construction, whose matcher is the literal table's carrier.
+ */
+const REGEXP_MATCHING: ReadonlySet<string> = new Set([
+  "js.object.is-regexp",
+  "js.object.construct-regexp",
+  ...REGEXP_MATCH_CONTRACTS,
+]);
 
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(
