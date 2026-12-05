@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { primitiveRealmStringMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import type { IrType } from "./core/types.js";
@@ -450,16 +451,31 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
+    identity,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
+    readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
   },
 ): ProgramDynamicContracts {
   const { checker, policy } = input;
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   // (#7354 F1b) A function object's `name` is a native string.
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
-  const functionDeclarationValues = functionObjects ? functionDeclarationsReadAsValues(checker, startupSources) : [];
+  const functionDeclarationValues = functionObjects
+    ? functionDeclarationsReadAsValues(
+        checker,
+        startupSources,
+        input.inventoryOptions?.resolvedDependencies,
+        (fn) =>
+          identity.moduleInitUnitIdBySourceFile.has(fn.getSourceFile()) &&
+          !fn.asteriskToken &&
+          !hasModifier(fn, ts.SyntaxKind.AsyncKeyword) &&
+          fn.parameters.every(
+            (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
+          ),
+      )
+    : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
   const globals: RealmGlobals = {
     isPristineGlobal: pristineBuiltinGlobal(checker, sourceFiles),
@@ -477,17 +493,19 @@ export function programDynamicContracts(
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
   const objects = builtinCaller ? { ...source, functions: true } : source;
+  const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
     const functionCodeStrict = input.codeStrictness?.(code);
     return functionObjects &&
       objects.functions &&
       functionCodeStrict !== undefined &&
       !ts.isSourceFile(code) &&
+      !receiverFree?.has(code) &&
       readsAmbientThisGlobal(code)
       ? { functionCodeStrict, ambientThisStrict: functionCodeStrict }
       : { functionCodeStrict };
   };
-  const receivers = receiverBindings(sourceFiles, codeStrictness);
+  const receivers = receiverBindings(sourceFiles, codeStrictness, receiverFree);
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,
@@ -575,6 +593,7 @@ export function programDynamicContracts(
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],
   codeStrictness: CodeStrictness,
+  receiverFree: ReadonlySet<ts.Node> | undefined,
 ): {
   readonly closuresBindReceivers: boolean;
   readonly closuresReadArgumentsEntry: boolean;
@@ -589,7 +608,10 @@ function receiverBindings(
       closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
       closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
-        functionCodeStrict !== true && readsAmbientThisGlobal(node) && ownThisEscapes(node, GLOBAL_ALIASES);
+        !receiverFree?.has(node) &&
+        functionCodeStrict !== true &&
+        readsAmbientThisGlobal(node) &&
+        ownThisEscapes(node, GLOBAL_ALIASES);
     }
     ts.forEachChild(node, visit);
   };
@@ -689,7 +711,8 @@ function passedOn(node: ts.Expression): boolean {
  */
 function dispatchedArgument(value: ts.Expression, checker: ts.TypeChecker, carries: Carries): boolean {
   let argument = value;
-  while (ts.isPropertyAssignment(argument.parent)) argument = argument.parent.parent;
+  while (ts.isPropertyAssignment(argument.parent) || ts.isShorthandPropertyAssignment(argument.parent))
+    argument = argument.parent.parent;
   const call = argument.parent;
   if (!ts.isCallExpression(call) || !call.arguments.includes(argument)) return false;
   const callee = call.expression;

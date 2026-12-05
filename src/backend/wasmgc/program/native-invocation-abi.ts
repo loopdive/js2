@@ -151,6 +151,7 @@ export function nativeCallAbiBindings(
 ): readonly NativeCallAbiBinding[] {
   const anchor = preparedIrRuntimeAbiAnchor(demands.program.inventory);
   const bindings = new Map<string, NativeCallAbiBinding>();
+  const entries = new Map(demands.program.abi.entries.map((row) => [row.plan.id, row]));
   const ownerTypes = new Map<IrUnitId, ReturnType<typeof nativeAsyncCallableValueTypes>>();
   for (const use of uses) {
     const call = demands.occurrences[use.occurrence]!.instruction;
@@ -179,7 +180,7 @@ export function nativeCallAbiBindings(
       slotSpace: "function",
       intent: { kind: "callable", origin: "intrinsic", signature },
     };
-    const old = demands.program.abi.entries.find((row) => row.plan.id === id);
+    const old = entries.get(id);
     if (old) {
       if (
         preparedIrDataMismatch(old.plan, { ...entry, order: old.plan.order, displayName: old.plan.displayName }) ||

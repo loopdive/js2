@@ -17,6 +17,7 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
+import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -101,12 +102,16 @@ import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from ".
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
 import type { NativeErrorReservations } from "./native-errors.js";
-import type { NativeObjectDescriptorReservations } from "./native-object-descriptors.js";
+import {
+  nativeDescriptorStringWrapperType,
+  type NativeObjectDescriptorReservations,
+} from "./native-object-descriptors.js";
 import type { NativeObjectLayoutReservations } from "./native-object-layouts.js";
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
+import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
 export interface NativeSourceObjectDependencies {
@@ -126,6 +131,8 @@ export interface NativeSourceObjectDependencies {
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
   readonly date?: TypeReservation;
+  readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
+  readonly regexpMatch?: ReturnType<typeof reserveNativeRealmRegExpMatch>;
 }
 const EXTERNREF = { kind: "externref" } as const;
 const I32 = { kind: "i32" } as const;
@@ -252,9 +259,18 @@ type Row =
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
+      /** (#7715) The bound function formats array index keys (RegExp exec's match Array). */
+      readonly formatsIndexKeys?: true;
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
+/** The realm string literals RegExpBuiltinExec reads: the `lastIndex` key and its errors' messages and name. */
+const REGEXP_MATCH_LITERALS = [
+  "lastIndex",
+  "Cannot assign to read only property 'lastIndex'",
+  "RegExp exceeded the native step budget",
+  "RangeError",
+];
 /** (#7574, #7710) The row of an own-key list `contract`, a fresh realm array of the object's keys. */
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
@@ -263,6 +279,23 @@ const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
 });
 /** The contracts the realm serves. A new realm-served contract is one row. */
 const ROWS = {
+  "js.object.create-regexp": {
+    binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
+    literals: ["lastIndex"],
+  },
+  "js.object.is-regexp": {
+    binds: ({ regexp }) => regexp?.isRegExp ?? fail("missing RegExp storage"),
+  },
+  "js.object.regexp-match": {
+    binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),
+    literals: REGEXP_MATCH_LITERALS,
+  },
+  // (#7715) The match Array's own keys beyond its indices.
+  "js.object.regexp-exec": {
+    binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
+    literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
+    formatsIndexKeys: true,
+  },
   "js.object.date-utc": {
     signature: { params: DATE_UTC_DEFAULTS.map(() => F64), results: [F64] },
     body: (_dependencies, _tx, _helpers, daysFromCivil): SourceObjectDefinition => {
@@ -376,8 +409,12 @@ const ROWS = {
   },
   "js.object.set": {
     signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
-    body: ({ kernel, arrays }, tx) =>
-      buildSourceObjectSetDefinition(nativeBuiltinFunctionOperands(tx, kernel), arrays?.define.handle),
+    body: ({ kernel, arrays, descriptors }, tx) =>
+      buildSourceObjectSetDefinition(
+        nativeBuiltinFunctionOperands(tx, kernel),
+        arrays?.define.handle,
+        nativeDescriptorStringWrapperType(tx, descriptors),
+      ),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
@@ -429,6 +466,13 @@ const ROWS = {
         callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
       });
     },
+  },
+  "js.object.has-source-closure-layout": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ kernel }, tx) => ({
+      locals: [],
+      body: [{ op: "local.get", index: 0 }, ...hasSourceClosureLayout(nativeBuiltinFunctionOperands(tx, kernel))],
+    }),
   },
   "js.object.is-constructor": {
     signature: { params: [EXTERNREF], results: [I32] },
@@ -616,13 +660,14 @@ export function nativeSourceObjectResourceKey(
   return isServed(feature) ? servedKey(realmKey, feature) : undefined;
 }
 
+const rowOf = (feature: NativeSourceObjectFeature): Row => ROWS[feature];
 const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Body }> | undefined => {
-  const row: Row = ROWS[feature];
+  const row = rowOf(feature);
   return "body" in row ? row : undefined;
 };
-/** (#7574, #7710) Whether a served contract's body formats array index keys, which the realm arrays then reserve. */
+/** (#7574, #7710, #7715) Whether a served contract formats array index keys, which the realm arrays then reserve. */
 export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
-  features.some((feature) => isServed(feature) && adapterOf(feature)?.formatsIndexKeys === true);
+  features.some((feature) => isServed(feature) && rowOf(feature).formatsIndexKeys === true);
 /** (#7354 O1) The realm string literals the served contracts read: an adapter's body, (#7350 B3e) a bound function. */
 export function nativeSourceObjectLiterals(features: readonly OrdinaryObjectRuntimeFeature[]): readonly string[] {
   return [

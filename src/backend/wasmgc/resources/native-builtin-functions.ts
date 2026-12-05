@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
+import { REALM_REGEXP_MATCHER_FIELD } from "./native-realm-regexp.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import type {
   PhysicalModuleReservations,
@@ -102,6 +103,7 @@ export interface NativeBuiltinFunctionDependencies {
    */
   readonly wrappers?: NativeRealmWrappers;
   readonly date?: TypeReservation;
+  readonly regexp?: TypeReservation;
 }
 const functionRoles = [
   "initialize",
@@ -190,7 +192,9 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
   const required = ["requests", "closures", "closurePlan", "descriptors", "descriptorDependencies", "exception"];
   if (
     required.some((key) => !Object.hasOwn(d, key)) ||
-    Object.keys(d).some((key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date"].includes(key))
+    Object.keys(d).some(
+      (key) => ![...required, "errorCreate", "accessorCalls", "wrappers", "date", "regexp"].includes(key),
+    )
   )
     fail("unexpected dependency input");
   if (d.exception.kind !== "tag" && d.exception.kind !== "tag-import") fail("exception is not a tag");
@@ -227,9 +231,19 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
     )
       fail("Date is not an ordinary carrier with a private time slot");
   }
+  if (d.regexp) {
+    const shape = d.regexp.object;
+    if (
+      shape.kind !== "struct" ||
+      shape.superTypeIdx !== objects.typeIndex ||
+      shape.fields.length !== REALM_REGEXP_MATCHER_FIELD + 1 ||
+      shape.fields[REALM_REGEXP_MATCHER_FIELD]?.type.kind !== "ref"
+    )
+      fail("RegExp is not an ordinary carrier with a private matcher slot");
+  }
   if (
     ordinary.kind !== "struct" ||
-    (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !wrapperSubtypes && !d.date)
+    (ordinary.superTypeIdx !== undefined && ordinary.final !== true && !wrapperSubtypes && !d.date && !d.regexp)
   )
     fail("extensible ordinary carrier requires heterogeneous prototype dispatch");
   if (
@@ -291,6 +305,7 @@ export function reserveNativeBuiltinFunctionResources(
 ): NativeBuiltinFunctionReservations {
   if (tx.state !== "reserving") fail("invalid reservation phase");
   if (d.date) tx.assertTypeReservation(d.date);
+  if (d.regexp) tx.assertTypeReservation(d.regexp);
   const inventory = dependencies(tx, d),
     input = nativeBuiltinFunctionRequestDependencies(tx, d.requests);
   const keys = Object.freeze(resourceKeys(d.requests));
@@ -561,6 +576,9 @@ function operands(
     }),
     entryTypeIdx: lookup.layouts.propEntry.typeIndex,
     mapTypeIdx: lookup.layouts.propMap.typeIndex,
+    hashedStringType: lookup.strings.layout.hashedStrTypeIdx,
+    stringWrapperType:
+      owner.dependencies.wrappers && tx.physicalIndex(owner.dependencies.wrappers.layouts.types.String),
     findOrdinary: dd.storageDependencies.lookup.findOwn.handle,
     findOwn: pack.functions.findOwn.handle,
     defineData: owner.dependencies.descriptors.defineData.handle,
