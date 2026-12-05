@@ -579,6 +579,7 @@ function reserveKernelResources(
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
+    ...(features.includes("js.object.create-arguments") ? { symbolBox: symbols.functions.box } : {}),
     values: number.values,
     layouts,
     storage,

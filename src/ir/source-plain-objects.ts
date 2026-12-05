@@ -18,6 +18,7 @@
  * (`staticValues`), every held one where `Object` is handed on (`var O = Object`, `f(Object)`), else those a read
  * names.
  */
+import { materializesStableArguments } from "./analysis/ast-scope.js";
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
 import { holdsRegExpExec, type ProgramObjects } from "./program/dynamic-value-kinds.js";
@@ -92,6 +93,7 @@ export function programObjects(
   const prototypeMethodNames = new Set<string>();
   const methodValues = new Set<string>();
   let globalObject = false;
+  let argumentsObjects = false;
   let deletes = false;
   let createsFromPrototype = false;
   let regexpUnbuiltMatchParts = false;
@@ -136,6 +138,7 @@ export function programObjects(
   // (#7580) The statics a value read reaches by name (`Object.defineProperty` that is no folded call).
   const staticValues = new Set<string>();
   const visit = (node: ts.Node): void => {
+    argumentsObjects ||= materializesStableArguments(node);
     if (ts.isPropertyAccessExpression(node) && NATIVE_STRING_METHOD_NAMES.has(node.name.text)) {
       wrappers.add("String");
       realmFamilies.add("wrapper");
@@ -216,7 +219,8 @@ export function programObjects(
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
   }
   return {
-    present: present || globalObject || realmFamilies.has("error"),
+    ...(argumentsObjects ? { argumentsObjects: true as const } : {}),
+    present: present || argumentsObjects || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,
     prototypeMethodNames,

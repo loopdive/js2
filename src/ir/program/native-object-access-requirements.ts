@@ -81,7 +81,8 @@ function original(value: IrValueId, definitions: ReadonlyMap<IrValueId, Definiti
 function createFeature(row: Definition | undefined): OrdinaryObjectRuntimeFeature | undefined {
   if (row?.instruction.kind !== "call") return undefined;
   const feature = irOrdinaryObjectCallableDeclaration(row.instruction.target)?.feature;
-  return feature === "js.object.create-default" ||
+  return feature === "js.object.create-arguments" ||
+    feature === "js.object.create-default" ||
     feature === "js.object.create-null" ||
     feature === "js.object.create-with-prototype"
     ? feature

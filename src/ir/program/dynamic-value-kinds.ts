@@ -177,6 +177,7 @@ export interface ProgramObjects {
   readonly functions: boolean;
   readonly namesSymbol: boolean;
   readonly globalObject: boolean;
+  readonly argumentsObjects?: true;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
   readonly staticValues: ReadonlySet<string>;
