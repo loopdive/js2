@@ -33,6 +33,8 @@ export interface RealmFamilyProperty {
     | { readonly kind: "accessor"; readonly get: string; readonly set: string };
   readonly writable: boolean;
   readonly configurable: boolean;
+  /** (#7709) The console's methods. */
+  readonly enumerable?: true;
 }
 export interface RealmFamilyOperands {
   readonly objectTypeIdx: number;
@@ -87,9 +89,10 @@ function intrinsic(d: RealmFamilyOperands, id: string): Instr[] {
   return [global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }];
 }
 
-/** A non-enumerable data property's whole descriptor word, every field present. */
-const word = (property: Pick<RealmFamilyProperty, "writable" | "configurable">): number =>
+/** A data property's whole descriptor word, every field present. */
+const word = (property: Pick<RealmFamilyProperty, "writable" | "configurable" | "enumerable">): number =>
   (property.writable ? flags.writable : 0) |
+  (property.enumerable ? flags.enumerable : 0) |
   (property.configurable ? flags.configurable : 0) |
   flags.writableSpecified |
   flags.enumerableSpecified |
