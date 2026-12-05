@@ -30,9 +30,10 @@ afterEach(async () => {
 for (const displaced of [false, true])
   describe(displaced ? "displaced coordinates and actual UTF8 keys" : "normal coordinates and UTF16 keys", () => {
     let runtime: ReturnType<typeof mixedRuntime>;
-    // (pinned until #7463) Since F1 the source bodies carry `string.const` (function names), and the fixture fills
-    // them through `fillPreparedPrimaryUnit` without a string runtime. The pin row asserts that exact refusal and fails
-    // once #7463 gives the fixture the realm's string runtime; until then no row below has a runtime to run against.
+    // (pinned until #7463) Since #7354 F1 (function values) the source bodies carry `string.const` (function names),
+    // and the fixture fills them through `fillPreparedPrimaryUnit` without a string runtime. The pin row asserts that
+    // exact refusal and fails once #7463 gives the fixture the realm's string runtime; until then no row below has a
+    // runtime to run against.
     let pinned: unknown;
     beforeAll(() => {
       try {
@@ -405,7 +406,7 @@ describe("genuine mixed structural resource owner", () => {
     // (#7378 Perf4) The ledger audits a completed layout when a phase closes: the owner's structural re-check rejects
     // the mutation first, and the seal rejects it again.
     expect(() => requireCompletedNativeMixedObjectAccessStructure(next.tx, p)).toThrow(
-      /noncanonical structural body has/,
+      /^native mixed object access: noncanonical structural body has$/,
     );
     expect(() => next.tx.seal()).toThrow(/^physical module reservations: altered completed function .*:has$/);
   });

@@ -151,15 +151,9 @@ export function requireNativeObjectLookupReservations(
   return pack;
 }
 
-/**
- * The canonical key hash, key equality and own-property find bodies. The fill and every auditor of a completed lookup
- * (the mixed object access) build them here, so an optimisation of one body leaves no stale copy behind (#7820).
- */
-export function ordinaryObjectKeyDefinitions(
-  d: NativeObjectLookupDependencies,
-  pack: Pick<NativeObjectLookupReservations, "hash" | "keyEquals">,
-) {
-  const keys = {
+/** The key operands of every ordinary-object body that hashes, compares or stores a property key. */
+export function ordinaryObjectKeyOperands(d: NativeObjectLookupDependencies) {
+  return {
     anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
     nativeStrTypeIdx: d.strings.layout.nativeStrTypeIdx,
     nativeStrRef: { kind: "ref" as const, typeIdx: d.strings.layout.nativeStrTypeIdx },
@@ -169,6 +163,17 @@ export function ordinaryObjectKeyDefinitions(
     strFlattenIdx: d.flatten.flatten.handle,
     strEqualsIdx: d.equality.equals.handle,
   };
+}
+
+/**
+ * The canonical key hash, key equality and own-property find bodies. The fill and every auditor of a completed lookup
+ * (the mixed object access) build them here, so an optimisation of one body leaves no stale copy behind (#7823).
+ */
+export function ordinaryObjectKeyDefinitions(
+  d: NativeObjectLookupDependencies,
+  pack: Pick<NativeObjectLookupReservations, "hash" | "keyEquals">,
+) {
+  const keys = ordinaryObjectKeyOperands(d);
   return {
     hash: buildOrdinaryObjectHashDefinition({
       ...keys,
