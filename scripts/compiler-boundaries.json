@@ -2427,6 +2427,11 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/program/guarded-prototype-methods.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/program/internal-gc-carriers.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -17329,6 +17334,14 @@
       "destination": "backend-wasmgc",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/ir/analysis/prototype-method-targets.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7791",
+      "nextBoundary": "Move the source-only method selector to the frontend once the configured TypeScript facade is available inside that boundary."
     },
     {
       "path": "src/ir/analysis/ascii-prefix-loop.ts",

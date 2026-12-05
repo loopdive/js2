@@ -187,14 +187,14 @@ type InstrBase =
   | { op: "br_table"; targets: number[]; defaultDepth: number }
   | { op: "return" }
   | { op: "end" }
-  | { op: "call"; funcIdx: FuncHandle }
+  | { op: "call"; funcIdx: FuncHandle; prototypeMethod?: string }
   | { op: "return_call"; funcIdx: FuncHandle }
   | { op: "call_indirect"; typeIdx: TypeHandle; tableIdx: number }
   | { op: "drop" }
   | { op: "select" }
   | { op: "unreachable" }
   | { op: "nop" }
-  | { op: "struct.new"; typeIdx: TypeHandle }
+  | { op: "struct.new"; typeIdx: TypeHandle; prototypeMethod?: { id: string; target: FuncHandle } }
   | { op: "struct.get"; typeIdx: TypeHandle; fieldIdx: number }
   | { op: "struct.set"; typeIdx: TypeHandle; fieldIdx: number }
   | { op: "array.new"; typeIdx: TypeHandle }

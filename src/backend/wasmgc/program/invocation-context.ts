@@ -4,6 +4,7 @@ import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reserv
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { FuncTypeDef, InvocationContextSlots, TypeDef, WasmFunction } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
+import { guardPrototypeMethods } from "./guarded-prototype-methods.js";
 import { planInvocationContext } from "./invocation-context-plan.js";
 
 const fields = [0, 1, 2] as const;
@@ -214,11 +215,14 @@ export function liftInvocationContext<M extends PhysicalModuleStorage & { invoca
     const now = functions[wrappers.get(index) ?? index]!;
     if (original[was.typeIdx] !== projected[now.typeIdx]) return mod;
   }
-  return {
+  const lifted = {
     ...mod,
     functions,
     types,
     exports,
     ...(startFuncIdx !== undefined && { startFuncIdx }),
   };
+  return privateMask === 7 && plan.hasPrototypeMethod && slots.sourceMethods
+    ? guardPrototypeMethods(lifted, slots.sourceMethods, functionMasks)
+    : lifted;
 }

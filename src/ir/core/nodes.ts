@@ -242,6 +242,7 @@ export interface IrInstrConst extends IrInstrBase {
 
 /** Call a function by symbolic reference. Return value (if any) is `result`. */
 export interface IrInstrCall extends IrInstrBase {
+  readonly prototypeMethod?: string;
   readonly kind: "call";
   readonly target: IrFuncRef;
   readonly args: readonly IrValueId[];
@@ -775,6 +776,7 @@ export interface IrInstrObjectSet extends IrInstrBase {
  */
 export interface IrInstrClosureNew extends IrInstrBase {
   readonly kind: "closure.new";
+  readonly prototypeMethod?: string;
   readonly liftedFunc: IrFuncRef;
   readonly signature: IrClosureSignature;
   /** Capture-field IrTypes in struct field order (post-funcref). */
