@@ -18,6 +18,7 @@ import {
   NATIVE_OBJECT_PROTOTYPE_METHODS,
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
+  REGEXP_PROTOTYPE_ID,
   FUNCTION_PROTOTYPE_ID,
   NATIVE_PROTOTYPE_METHODS,
   NATIVE_VALUE_INTRINSICS,
@@ -231,7 +232,7 @@ export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
  * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, and (#7574) the catalog id of the
  * realm's root, for every IR reader.
  */
-export { OBJECT_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
+export { OBJECT_PROTOTYPE_ID, REGEXP_PROTOTYPE_ID, REALM_BRAND, WRAPPER_DATA };
 
 /** (#7561) The wrapper constructor of each primitive kind: the prototype its member access reads through. */
 export const WRAPPER_OF_PRIMITIVE = {
