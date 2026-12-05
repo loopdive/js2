@@ -1,0 +1,12 @@
+{
+  "id": "7830",
+  "assignee": "ttraenkler/codex-acorn-a",
+  "requested_by": "ttraenkler/codex-acorn-a",
+  "status": "in-progress",
+  "branch": "perf/prepared-samevalue-reference-identity",
+  "reserved_at": "2026-12-05T22:26:33Z",
+  "claimed_at": "2026-12-05T22:26:33Z",
+  "updated_at": "2026-12-05T22:26:33Z",
+  "write_id": "35251-6sn3l6a0",
+  "pr_scan": "ok"
+}
