@@ -1,9 +1,10 @@
 ---
 id: 7823
 title: "One definition of the ordinary key bodies for the lookup fill and the mixed object access auditor"
-status: in-progress
+status: done
 created: 2026-12-05
 updated: 2026-12-05
+completed: 2026-12-05
 priority: high
 feasibility: easy
 reasoning_effort: high
@@ -39,8 +40,7 @@ fixed by #7820); with #7820 its structural-owner rows stop here.
 
 Acceptance: one definition of the ordinary key bodies; the structural-owner rows pass; bytes identical.
 
-## Open
-
-The file's two coordinate suites stop in `beforeAll` at "WasmGcEmitter: string.const runtime is unavailable": the
-fixture (`tests/helpers/native-mixed-object-access.ts`) fills source bodies through `fillPreparedPrimaryUnit` with no
-string runtime, the limit #7463 names (lead decision pending).
+- Test: the two coordinate suites stop in `beforeAll` at "WasmGcEmitter: string.const runtime is unavailable": the
+  fixture (`tests/helpers/native-mixed-object-access.ts`) fills source bodies through `fillPreparedPrimaryUnit` with
+  no string runtime, the limit #7463 names. Lead decision (2026-12-05): pin both, "(pinned until #7463)". Each suite's
+  pin row asserts the exact error; its other rows skip while the pin holds; #7463's text lists this third fixture.
