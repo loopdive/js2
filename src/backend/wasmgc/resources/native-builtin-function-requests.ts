@@ -358,8 +358,7 @@ interface PublicOwner {
 }
 const publicOwners = new WeakMap<NativePublicBuiltinFunctionRequests, PublicOwner>();
 function publicLiterals(tx: PhysicalModuleReservations, owner: PublicOwner) {
-  const texts = [...new Set(heldCatalogRowTexts(heldCatalogRows(owner.realm.description)))];
-  return literalBindings(tx, owner.dependencies.strings, texts);
+  return literalBindings(tx, owner.dependencies.strings, heldCatalogRowTexts(heldCatalogRows(owner.realm.description)));
 }
 export function declareNativePublicBuiltinFunctionRequests(
   tx: PhysicalModuleReservations,

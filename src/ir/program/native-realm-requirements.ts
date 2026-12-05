@@ -19,6 +19,7 @@ import {
   modelledRow,
   realmMethodId,
   type NativeRealmIntrinsic,
+  type NativeRealmProperty,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_TO_STRING_ID,
@@ -404,6 +405,11 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
  * value the realm does not hold, which no key of the program reaches (`pinnedMembers`). (#7580) A callable row of
  * every realm is a function value only where the realm holds it (`intrinsics`, as P1's methods and `Object`'s statics).
  */
+/** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
+const holdsValue =
+  (ids: ReadonlySet<string>) =>
+  (property: NativeRealmProperty): boolean =>
+    property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
 export function heldCatalogRows(description: NativeRealmDescription): readonly NativeRealmIntrinsic[] {
   const held = description.catalog.intrinsics.flatMap((row) =>
     row.heldWith === undefined || description.intrinsics.includes(row.heldWith) ? [modelledRow(row)] : [],
@@ -415,30 +421,31 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     ),
   );
   return held.map((row) => {
-    const properties = row.properties.filter(
-      (property) => property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id),
-    );
+    const properties = row.properties.filter(holdsValue(ids));
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
 /**
- * The texts the held rows seed: each callable's initial name, each property's string key and string value. A property
- * whose intrinsic value the realm does not hold is no property the realm seeds (`Array.prototype.map`, #7354 A1), so
- * its key is no text either. The realm's literal plan and the public builtin declaration both read this one set.
+ * The literal texts of the held rows, once each: each callable's initial name, each property's string key and string
+ * value, skipping a property whose value the realm does not hold (#7354 A1). A superset of what the kernel seeds
+ * (`familyProperties`): any held row's id counts as held, since reserving a text the kernel never reads is harmless
+ * while a missing one fails the fill. The realm's literal plan and the public builtin declaration read this one set.
  */
 export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): readonly string[] {
-  const held = new Set(rows.map((row) => row.id));
-  return rows.flatMap((row) => [
-    ...(row.callable ? [row.callable.initialName] : []),
-    ...row.properties
-      .filter(
-        (property) => property.kind !== "data" || property.value.kind !== "intrinsic" || held.has(property.value.id),
-      )
-      .flatMap((property) => [
-        ...(property.key.kind === "string" ? [property.key.value] : []),
-        ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),
+  const held = holdsValue(new Set(rows.map((row) => row.id)));
+  return [
+    ...new Set(
+      rows.flatMap((row) => [
+        ...(row.callable ? [row.callable.initialName] : []),
+        ...row.properties
+          .filter(held)
+          .flatMap((property) => [
+            ...(property.key.kind === "string" ? [property.key.value] : []),
+            ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),
+          ]),
       ]),
-  ]);
+    ),
+  ];
 }
 function calculate(
   program: PreparedIrProgram,

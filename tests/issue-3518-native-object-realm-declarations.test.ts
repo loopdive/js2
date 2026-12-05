@@ -69,10 +69,14 @@ describe("authentic full-catalog request issuer", () => {
       "foreign or copied request issuer",
     );
     expect(f.requests.referenceTypes).toEqual([f.substrate.arguments.carrier]);
-    // (#7504) The issuer declares the held projection of a row: a row with an unheld member is a filtered copy.
+    // (#7504) The issuer declares the held projection of a row: the catalog row itself, or a filtered copy when the
+    // row has a member the realm does not hold.
     const held = heldCatalogRows(f.realm.description);
     for (const row of f.requests.intrinsics) {
-      expect(row.intrinsic).toEqual(held.find((entry) => entry.id === row.intrinsic.id));
+      const projection = held.find((entry) => entry.id === row.intrinsic.id)!,
+        catalog = f.realm.description.catalog.intrinsics.find((entry) => entry.id === row.intrinsic.id);
+      expect(row.intrinsic).toEqual(projection);
+      if (projection === catalog) expect(row.intrinsic).toBe(catalog);
       const metadata = f.requests.requests.find((request) => request.id === row.metadataId)!;
       expect(metadata).toMatchObject({
         name: row.intrinsic.callable.initialName,
@@ -328,8 +332,8 @@ describe("pending full catalog population", () => {
           });
       }
       const inventory = nativeObjectRealmDeclarationInventory(f.tx, p);
-      // (#7615) Four fewer held callables than before: 4 types, 4 singleton globals, 8 functions (algorithm and lifted)
-      // and `%Object%`'s Construct slot.
+      // (#7615) Four fewer held callables than before: 4 fewer types and singleton globals, and 9 fewer functions
+      // (an algorithm and a lifted function per callable, and `%Object%`'s Construct slot).
       expect(inventory.types).toHaveLength(40);
       expect(inventory.functions).toHaveLength(82);
       expect(inventory.globals).toHaveLength(42);
