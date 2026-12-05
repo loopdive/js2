@@ -72,6 +72,11 @@ export interface IrPlanningIdentityContext {
   readonly moduleInitPopulationBySourceFile: ReadonlyMap<ts.SourceFile, readonly ts.Statement[]>;
 }
 
+/** Mutable diagnostic cursor: the unit a source-planning refusal is located at. */
+export interface IrPlanningDiagnosticOwner {
+  active: IrUnitId | undefined;
+}
+
 export type IrPlanningIdentityInvariantCode =
   | "untracked-inventory"
   | "source-record-mismatch"

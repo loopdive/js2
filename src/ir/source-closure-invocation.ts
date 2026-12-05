@@ -11,8 +11,11 @@ import {
   irClosureMethodReference,
 } from "./core/closure-invocation-callables.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import type { IrUnitId } from "./identity.js";
-import { requireIrPlanningOwnerUnitId, type IrPlanningIdentityContext } from "./planning-identity.js";
+import {
+  requireIrPlanningOwnerUnitId,
+  type IrPlanningDiagnosticOwner,
+  type IrPlanningIdentityContext,
+} from "./planning-identity.js";
 import { assertSourceClosureInvocationEffects } from "./source-closure-invocation-effects.js";
 import {
   sourceClosureLiteralBinding,
@@ -57,7 +60,11 @@ export function fixedClosureParameters(
   return { parameters: { kind: "fixed", count: node.parameters.length, publicLength } };
 }
 
-function candidate(checker: ts.TypeChecker, expression: ts.CallExpression): SourceClosureInvocationPlan | undefined {
+function candidate(
+  checker: ts.TypeChecker,
+  expression: ts.CallExpression,
+  locate: (site: ts.CallExpression) => void,
+): SourceClosureInvocationPlan | undefined {
   const access = expression.expression;
   if (
     !ts.isPropertyAccessExpression(access) ||
@@ -67,6 +74,7 @@ function candidate(checker: ts.TypeChecker, expression: ts.CallExpression): Sour
     return undefined;
   const declaration = sourceClosureLiteralBinding(checker, access.expression);
   if (!declaration) return undefined;
+  locate(expression);
   if (expression.questionDotToken || expression.arguments.some(ts.isSpreadElement))
     unsupported("optional or spread invocation needs its actual producer");
   const method = access.name.text;
@@ -92,27 +100,32 @@ function candidate(checker: ts.TypeChecker, expression: ts.CallExpression): Sour
 }
 
 /**
- * Conservative whole-source effect proof: no unknown call, getter, escape or prototype/member mutation. The proof
- * covers the whole program but refuses on behalf of its certified sites: when the caller locates refusals
- * (`owner`), the first site's unit owns the proof's refusal (#7814).
+ * Conservative whole-source effect proof: no unknown call, getter, escape or prototype/member mutation. A site's own
+ * refusal is located at its unit; the whole-source proof has no site of its own and refuses on behalf of the first
+ * certified one (#7814). The caller's cursor is restored, so a later planning step keeps its own fallback owner.
  */
 export function prepareSourceClosureInvocations(
   checker: ts.TypeChecker,
   sources: readonly ts.SourceFile[],
-  owner?: { readonly identity: IrPlanningIdentityContext; readonly diagnostic: { active: IrUnitId | undefined } },
+  identity: IrPlanningIdentityContext,
+  diagnostic: IrPlanningDiagnosticOwner,
 ): ReadonlyMap<ts.CallExpression, SourceClosureInvocationPlan> {
+  const fallback = diagnostic.active;
+  const locate = (site: ts.CallExpression) => (diagnostic.active = requireIrPlanningOwnerUnitId(identity, site));
   const plans = new Map<ts.CallExpression, SourceClosureInvocationPlan>();
   const discover = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      const plan = candidate(checker, node);
+      const plan = candidate(checker, node, locate);
       if (plan) plans.set(node, plan);
     }
     ts.forEachChild(node, discover);
   };
   sources.forEach(discover);
-  if (!plans.size) return plans;
-  if (owner) owner.diagnostic.active = requireIrPlanningOwnerUnitId(owner.identity, plans.keys().next().value!);
-  assertSourceClosureInvocationEffects(checker, sources, plans);
+  if (plans.size) {
+    locate(plans.keys().next().value!);
+    assertSourceClosureInvocationEffects(checker, sources, plans);
+  }
+  diagnostic.active = fallback;
   return plans;
 }
 
