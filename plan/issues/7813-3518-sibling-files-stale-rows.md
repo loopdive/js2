@@ -12,13 +12,21 @@ horizon: s
 sprint: current
 goal: ir-full-coverage
 parent: 3518
-related: [7804, 7809, 7814, 7463, 7378, 7382, 7397, 7415, 7519]
+related: [7804, 7809, 7814, 7815, 7463, 7378, 7382, 7397, 7415]
 ---
 
 # Stale 3518 rows on main 7488b2fe
 
 First-parent bisects from each file's last change name the merge that turned each group red. Test-only; no `src/` or
 script change, so bytes are identical.
+
+## Implementation Plan
+
+Test-only. For each red row, a first-parent bisect from the file's last change names the merge that changed the
+behaviour; the row is updated to that behaviour after reading the producing code, or pinned by name when the behaviour
+is a known limit with its own issue. Acceptance: both files pass on this branch; no `src/` change.
+
+## Result
 
 | File, rows | First bad | Class | Change |
 |---|---|---|---|

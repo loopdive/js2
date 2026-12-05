@@ -315,10 +315,20 @@ describe("canonical substrate completion", () => {
   // rejected at seal. The substrate re-checks its own vector definitions and the carrier early; the error body's
   // owner only asserts completion there, so the seal is where its mutation is caught.
   it.each([
-    ["new body", "native invocation substrate: noncanonical argument-vector new definition", "function", "new"],
-    ["push locals", "native invocation substrate: noncanonical argument-vector push definition", "function", "push"],
-    ["error body", undefined, "function", "errors:new-TypeError"],
-    ["carrier", "native argument vectors: noncanonical argument carrier", "type descriptor", "carrier"],
+    [
+      "new body",
+      "native invocation substrate: noncanonical argument-vector new definition",
+      "altered completed function",
+      "new",
+    ],
+    [
+      "push locals",
+      "native invocation substrate: noncanonical argument-vector push definition",
+      "altered completed function",
+      "push",
+    ],
+    ["error body", undefined, "altered completed function", "errors:new-TypeError"],
+    ["carrier", "native argument vectors: noncanonical argument carrier", "altered type descriptor", "carrier"],
   ] as const)("detects post-completion %s mutation", (mutation, early, altered, key) => {
     const f = substrateFixture(scalar);
     complete(f);
@@ -328,7 +338,7 @@ describe("canonical substrate completion", () => {
     if (mutation === "carrier") Object.assign(f.pack.arguments.carrier.object, { name: "altered" });
     if (early) expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).toThrow(early);
     else expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).not.toThrow();
-    expect(() => f.tx.seal()).toThrow(new RegExp(`altered (completed )?${altered} .*:${key}$`));
+    expect(() => f.tx.seal()).toThrow(new RegExp(`^physical module reservations: ${altered} .*:${key}$`));
   });
 });
 
