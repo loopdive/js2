@@ -1,9 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7661, #7693) The String.prototype methods a call answers by the callee's identity (`dynamic-prototype-methods.ts`),
- * one row each over one algorithm: RequireObjectCoercible(this value), its ToString, the arguments' conversions left to
- * right (each can call the program's code, `stringOf` / `toNumber`), then one native realm callable on the string. The
- * positions are integers (`string-positions.ts`), so a row states only how they combine into the callable's operands.
+ * one row each behind RequireObjectCoercible(this value) ({@link requireObjectCoercible}). A native row is one
+ * algorithm: the receiver's ToString, the arguments' conversions left to right (each can call the program's code,
+ * `stringOf` / `toNumber`), then one native realm callable on the string. The positions are integers
+ * (`string-positions.ts`), so a row states only how they combine into the callable's operands. (#7700) An algorithm
+ * row names its own lowering, which converts its receiver and arguments itself: `replace`'s RegExp protocol, and
+ * `split`'s.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { NativeStringPrototypeAlgorithm } from "../../runtime/contracts/native-realm-catalog.js";
@@ -12,6 +15,7 @@ import { isUncoercible, type BuiltinCall } from "./builtin-method-algorithms.js"
 import { split } from "./dynamic-string-split.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
+import { regexpReplace } from "./dynamic-regexp-test.js";
 import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { PAST_THE_END, positions, type Positions } from "./string-positions.js";
@@ -30,7 +34,7 @@ type Argument =
   /** §22.1.3.11 steps 4–6: ToNumber, and a NaN (absent and `undefined` too) is +∞. */
   | "last";
 
-interface StringMethod {
+interface NativeStringMethod {
   readonly args: readonly Argument[];
   readonly native: OrdinaryObjectRuntimeFeature;
   /** What the callable answers: a string, an index (an i32) or a code unit (a Number, NaN past the end). */
@@ -39,7 +43,14 @@ interface StringMethod {
   readonly operands?: (p: Positions, args: readonly IrValueId[], length: IrValueId) => IrValueId[];
 }
 
-const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, "split">, StringMethod>> = {
+/** A method whose lowering is its own: it converts the receiver and the arguments in its algorithm's order. */
+interface AlgorithmStringMethod {
+  readonly algorithm: (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+}
+
+type StringMethod = NativeStringMethod | AlgorithmStringMethod;
+
+const METHODS: Readonly<Record<NativeStringPrototypeAlgorithm, StringMethod>> = {
   trim: { args: [], native: "js.object.string-trim", answer: "string" },
   indexOf: { args: ["string", "position"], native: "js.object.string-index-of", answer: "index" },
   lastIndexOf: { args: ["string", "last"], native: "js.object.string-last-index-of", answer: "index" },
@@ -73,6 +84,10 @@ const METHODS: Readonly<Record<Exclude<NativeStringPrototypeAlgorithm, "split">,
       return [from, p.add(from, p.min(p.max(count, p.constant(0)), p.sub(length, from)))];
     },
   },
+  // §22.1.3.19 with a RegExp search value and a string replacement (`dynamic-regexp-test.ts`).
+  replace: { algorithm: regexpReplace },
+  // §22.1.3.23 (`dynamic-string-split.ts`).
+  split: { algorithm: split },
 };
 
 /** The String.prototype method `name` over `call`, into the carrier `result`. */
@@ -82,21 +97,20 @@ export function stringMethod(
   name: NativeStringPrototypeAlgorithm,
   result: IrValueId,
 ): IrInstr[] {
-  const run = (r: IrValueId): IrInstr[] => {
-    if (name === "split") return split(b, call, r);
-    const method = METHODS[name];
-    const [text, ref] = [b.fresh(), b.fresh()];
-    const body: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
-    const p = positions(b.fresh, body);
-    const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
-    // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
-    const operands = method.operands?.(p, args, p.length(text)) ?? args;
-    const answer = method.answer === "string" ? r : b.fresh();
-    body.push(realmCall(method.native, [ref, ...operands], answer));
-    if (method.answer === "string") return body;
-    const number = method.answer === "index" ? p.asNumber(answer) : answer;
-    return [...body, b.intrinsic(call.instr, "js.number.box", [number], r)];
-  };
+  const method = METHODS[name];
+  const run = (r: IrValueId): IrInstr[] =>
+    "algorithm" in method ? method.algorithm(b, call, r) : nativeRow(b, call, method, r);
+  return requireObjectCoercible(b, call, name, run, result);
+}
+
+/** RequireObjectCoercible(this value): the TypeError where the receiver may be `null` or `undefined`, else `run`. */
+function requireObjectCoercible(
+  b: ObjectStaticBuilders,
+  call: BuiltinCall,
+  name: NativeStringPrototypeAlgorithm,
+  run: (result: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
   const uncoercible = receiverKinds(b, call.receiver, call.detached).filter(isUncoercible);
   if (uncoercible.length === 0) return run(result);
   const refused = b.fresh();
@@ -110,6 +124,21 @@ export function stringMethod(
       CARRIER,
     ),
   ];
+}
+
+/** A native row: the receiver's ToString, the arguments' conversions, then the row's realm callable. */
+function nativeRow(b: ObjectStaticBuilders, call: BuiltinCall, method: NativeStringMethod, r: IrValueId): IrInstr[] {
+  const [text, ref] = [b.fresh(), b.fresh()];
+  const body: IrInstr[] = [...b.stringOf(call.instr, call.receiver, text), carried(text, ref)];
+  const p = positions(b.fresh, body);
+  const args = method.args.map((kind, index) => argument(b, p, body, call.instr, kind, call.args[index]));
+  // Only a row that combines positions reads the length; the other rows' callables bound the positions themselves.
+  const operands = method.operands?.(p, args, p.length(text)) ?? args;
+  const answer = method.answer === "string" ? r : b.fresh();
+  body.push(realmCall(method.native, [ref, ...operands], answer));
+  if (method.answer === "string") return body;
+  const number = method.answer === "index" ? p.asNumber(answer) : answer;
+  return [...body, b.intrinsic(call.instr, "js.number.box", [number], r)];
 }
 
 /** The converted argument `value` (absent: `undefined`) of `kind`: its conversion appended to `body`, `p`'s buffer. */

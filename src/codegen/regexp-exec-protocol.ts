@@ -61,8 +61,8 @@
  * `__box_number` / `__unbox_number` and `__same_value_zero`. No new host
  * import: every one of these is already part of the standalone object runtime.
  */
-import { advanceStringIndexInstrs } from "../runtime/wasmgc/values/regexp-shared-instrs.js";
 import type { Instr, ValType } from "../ir/types.js";
+import { advanceStringIndexInstrs } from "../runtime/wasmgc/values/regexp-shared-instrs.js";
 import { allocLocal } from "./context/locals.js";
 import type { CodegenContext, FunctionContext } from "./context/types.js";
 import { ensureLateImport, flushLateImportShifts } from "./expressions/late-imports.js";
@@ -582,8 +582,6 @@ export function flattenExternStringInstrs(loop: MatchLoopDeps): Instr[] {
     { op: "call", funcIdx: loop.flatten },
   ];
 }
-
-export { advanceStringIndexInstrs as buildAdvanceStringIndexInstrs };
 
 export function buildFlagsContainInstrs(ctx: CodegenContext, flagsLocal: number, flag: string): Instr[] {
   const indexOf = ctx.nativeStrHelpers.get("__str_indexOf") ?? 0;

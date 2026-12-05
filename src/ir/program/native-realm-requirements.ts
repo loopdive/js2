@@ -354,7 +354,12 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {
     members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS],
-    contracts: new Set([...REGEXP_CREATING, "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
+    contracts: new Set([
+      ...REGEXP_CREATING,
+      "js.object.is-regexp",
+      "js.object.regexp-global",
+      ...REGEXP_MATCH_CONTRACTS,
+    ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
     pinned: pinnedMembers([
       {

@@ -259,12 +259,14 @@ export const regexpGetterId = (name: RegExpAccessor) => `%get RegExp.prototype.$
 export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpGetterId);
 export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
 /**
- * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match and `exec`'s Array. Kept here, below both
- * the IR and the backend, so neither imports the other for it.
+ * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array, (#7700)
+ * String.prototype.replace's string and split's Array. Kept here, below both the IR and the backend, so neither
+ * imports the other for it.
  */
 export const REGEXP_MATCH_CONTRACTS = Object.freeze([
   "js.object.regexp-match",
   "js.object.regexp-exec",
+  "js.object.regexp-replace",
   "js.object.regexp-split",
 ] as const);
 export const DATE_ID = "%Date%";
@@ -274,6 +276,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "trim",
   "indexOf",
   "lastIndexOf",
+  "replace",
   "charCodeAt",
   "charAt",
   "slice",
