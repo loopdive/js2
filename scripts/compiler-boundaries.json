@@ -18110,6 +18110,14 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/dynamic-member-keys.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7773",
+      "nextBoundary": "Recognizes a primordial iterator key in a TypeScript member expression and emits the native key operand. Move the source recognition with the frontend and retain symbolic key lowering in IR."
+    },
+    {
       "path": "src/ir/source-plain-objects.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

@@ -608,6 +608,7 @@ function reserveKernelResources(
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
+    ...(features.includes("js.object.symbol-iterator") ? { symbolBox: symbols.functions.box } : {}),
     values: number.values,
     layouts,
     storage,
