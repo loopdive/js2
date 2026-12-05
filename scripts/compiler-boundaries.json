@@ -230,6 +230,8 @@
         "src/ir/program/native-value-resources.ts",
         "src/ir/program/native-string-value-demands.ts",
         "src/ir/program/runtime-support.ts",
+        "src/ir/program/regexp-literal-support.ts",
+        "src/ir/program/dynamic-regexp-test.ts",
         "src/ir/program/formatter-support.ts",
         "src/ir/program/native-number-format-requirements.ts",
         "src/ir/program/async-frame-setup.ts",
@@ -298,6 +300,8 @@
         "src/regexp-compiler/unicode.ts",
         "src/regexp-compiler/unicode-string-properties.ts",
         "src/regexp-compiler/unicode-string-data.generated.ts",
+        "src/regexp-compiler/source.ts",
+        "src/regexp-compiler/literal-table.ts",
         "src/regexp-compiler/static-pair.ts"
       ],
       "minModules": 8
@@ -330,6 +334,9 @@
         "src/backend/wasmgc/resources/native-string-output.ts",
         "src/backend/wasmgc/resources/native-object-layouts.ts",
         "src/backend/wasmgc/resources/native-string-equality.ts",
+        "src/backend/wasmgc/resources/native-regexp-vm.ts",
+        "src/backend/wasmgc/resources/native-regexp-literals.ts",
+        "src/backend/wasmgc/resources/native-realm-regexp.ts",
         "src/backend/wasmgc/resources/native-symbol-carrier.ts",
         "src/backend/wasmgc/resources/native-booleans.ts",
         "src/backend/wasmgc/resources/native-source-closures.ts",
@@ -399,6 +406,8 @@
         "src/runtime/wasmgc/values/string-trim-body.ts",
         "src/runtime/wasmgc/values/string-char-code-bodies.ts",
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
+        "src/runtime/wasmgc/values/string-substring-body.ts",
+        "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/string-whitespace.ts",
         "src/runtime/wasmgc/values/string-flatten-bodies.ts",
         "src/runtime/wasmgc/values/string-utf8-decode-bodies.ts",
@@ -432,6 +441,7 @@
         "src/runtime/wasmgc/values/to-primitive-method-bodies.ts",
         "src/runtime/wasmgc/values/to-primitive-wrapper-bodies.ts",
         "src/runtime/wasmgc/values/string-equality-body.ts",
+        "src/runtime/wasmgc/values/string-flat-params.ts",
         "src/runtime/wasmgc/values/string-compare-body.ts",
         "src/runtime/wasmgc/values/string-index-of-body.ts",
         "src/runtime/wasmgc/values/symbol-carrier-bodies.ts",
@@ -494,6 +504,8 @@
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
+        "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/dsl.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
         "src/runtime/wasmgc/values/regexp-pattern-compiler/parse.ts",
@@ -1929,7 +1941,9 @@
         "src/runtime/wasmgc/values/regexp-carrier-layouts.ts",
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
-        "src/runtime/wasmgc/values/regexp-search-body.ts"
+        "src/runtime/wasmgc/values/regexp-search-body.ts",
+        "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/realm-regexp-result.ts"
       ],
       "minModules": 4
     },
@@ -9813,6 +9827,16 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/regexp-compiler/literal-table.ts",
+      "state": "clean",
+      "layer": "regexp-compiler"
+    },
+    {
+      "path": "src/regexp-compiler/source.ts",
+      "state": "clean",
+      "layer": "regexp-compiler"
+    },
+    {
       "path": "src/regexp-compiler/static-pair.ts",
       "state": "clean",
       "layer": "regexp-compiler"
@@ -12973,6 +12997,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/isolated-activation-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7363",
+      "nextBoundary": "Move the private caller and binding proofs to the frontend when the Prepared source inventory is separated from IR core."
+    },
+    {
       "path": "src/ir/literal-dynamic-code.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15264,6 +15296,11 @@
       "nextBoundary": "Separate the existing mixed source-preparation type and stdlib template dependencies from the canonical typed support producer. The broader src/frontend/ts/index.ts boundary remains unfulfilled."
     },
     {
+      "path": "src/ir/program/regexp-literal-support.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/runtime-support.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -15540,6 +15577,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-flat-params.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/string-compare-body.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -15570,7 +15612,32 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/string-substring-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/string-last-index-of-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-string-equality.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-realm-regexp.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-regexp-literals.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-regexp-vm.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
     },
@@ -17677,6 +17744,14 @@
       "nextBoundary": "Checker-and-source provenance of the dynamic value on the Prepared native lane (#7354 H): which script var homes, locals and results hold it whatever the checker infers; moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/source-dynamic-locals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7687",
+      "nextBoundary": "Checker-and-source answer for a function-level local on the Prepared native lane (#7687): whether it holds the dynamic value and whether from-ast widens it to the carrier, the least fixpoint over the locals answered together; moves with source-dynamic-provenance.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/program/dynamic-value-legalization.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -17693,6 +17768,11 @@
     },
     {
       "path": "src/ir/program/dynamic-value-chains.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-regexp-test.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -17772,7 +17852,32 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/ir/program/dynamic-number-steps.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-index-loop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-like.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-array-pop.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-array-index-of.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -17843,6 +17948,22 @@
       "nextBoundary": "Source-and-checker proof that an identifier reads the unchanged global built-in (#7354 O1); moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
+      "path": "src/ir/lifted-helper-function.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The shared lift of a derived function (#7777): allocate, record provenance, build and finish; clean once builder.ts and identity.ts are."
+    },
+    {
+      "path": "src/ir/to-primitive-helpers.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "The Prepared program's shared OrdinaryToPrimitive helpers (#7777): lifts the variants a program calls and names the ir-program helper they are legalized from, like realm-builtin-caller.ts; moves with it."
+    },
+    {
       "path": "src/ir/realm-builtin-caller.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -17857,6 +17978,26 @@
     },
     {
       "path": "src/ir/program/builtin-method-algorithms.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-member-reads.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-method-algorithms.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-own-properties.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/string-positions.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -17932,6 +18073,16 @@
     },
     {
       "path": "src/ir/program/number-to-string-target.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/retarget-calls.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/to-primitive-variants.ts",
       "state": "clean",
       "layer": "ir-program"
     },
@@ -18247,6 +18398,16 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-test-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/realm-regexp-result.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

@@ -5,11 +5,14 @@ import {
   type BuiltinCallArguments,
   builtinFailure,
   builtinUndefined,
-  sourceClosureOrdinal,
+  hasSourceClosureLayout,
   type BuiltinFunctionBodyOperands,
   type BuiltinFunctionDefinition,
 } from "./builtin-function-bodies.js";
-import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import {
+  ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags,
+  storeOwnDataValue,
+} from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
@@ -33,11 +36,11 @@ const nonnull = (index: number): Instr[] => [get(index), { op: "ref.as_non_null"
 function bag(d: BuiltinFunctionPropertyOperands): Instr[] {
   return [get(0), call(d.bag), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
 }
-function entryField(d: BuiltinFunctionPropertyOperands, local: number, fieldIdx: number): Instr[] {
+export function entryField(d: BuiltinFunctionPropertyOperands, local: number, fieldIdx: number): Instr[] {
   return [...nonnull(local), { op: "struct.get", typeIdx: d.entryTypeIdx, fieldIdx }];
 }
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
-const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
+export const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
   d.objects.some((object) => object.identityOnly);
 /** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
 const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
@@ -81,24 +84,27 @@ export function abortIfUnmodelled(
 ): Instr[] {
   return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object) : [];
 }
-/**
- * The own entry of `key` in the ordinary object (a function's bag, or an object) the externref `storage` leaves.
- * (#7609) Where the realm holds an identity-only object this is the kernel's own find, so a miss in one aborts.
- */
+/** Read a resolved property bag directly. Marked objects use the realm catalog to authenticate misses. */
 export function findInStorage(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "findOwn" | "findOrdinary">,
-  storage: readonly Instr[],
-  key: Instr,
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "entryTypeIdx" | "findOwn" | "findOrdinary">,
+  storage: number,
+  key: number,
 ): Instr[] {
-  return holdsIdentityOnlyObject(d)
-    ? [...storage, key, call(d.findOwn)]
-    : [
-        ...storage,
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: d.objectTypeIdx },
-        key,
-        call(d.findOrdinary),
-      ];
+  const object: Instr[] = [get(storage), { op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
+  const ordinary = [...object, get(key), call(d.findOrdinary)];
+  if (!holdsIdentityOnlyObject(d)) return ordinary;
+  return [
+    ...object,
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 4 },
+    n(BUILTIN_IDENTITY_ONLY_FLAG),
+    { op: "i32.and" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
+      then: [get(storage), get(key), call(d.findOwn)],
+      else: ordinary,
+    },
+  ];
 }
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
@@ -210,9 +216,7 @@ export function buildAccessorCall(
   const source = d.accessorCalls?.[values.length];
   return [
     get(callee),
-    call(d.match),
-    n(sourceClosureOrdinal(d)),
-    { op: "i32.eq" },
+    ...hasSourceClosureLayout(d),
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
@@ -385,11 +389,7 @@ export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands)
       { op: "i32.or" },
       { op: "if", blockType: empty, then: [n(0), { op: "return" }] },
       ...abortWhereFixed(d, bag(d)),
-      ...nonnull(3),
-      get(2),
-      { op: "any.convert_extern" },
-      { op: "struct.set", typeIdx: d.entryTypeIdx, fieldIdx: 1 },
-      n(1),
+      ...storeOwnDataValue(d.entryTypeIdx, 3, 2),
     ],
   };
 }
