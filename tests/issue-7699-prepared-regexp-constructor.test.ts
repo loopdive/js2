@@ -54,6 +54,9 @@ var calls = "";
 var p = { toString: function () { calls += "p"; return "b"; } };
 var f = { toString: function () { calls += "f"; return "y"; } };
 var y = new RegExp(p, f);
+try { RegExp({ toString: function () { throw "pattern"; } }, { toString: function () { calls += "!"; return ""; } }); }
+catch (e) { out += "," + e + calls; }
+try { new RegExp("a", { toString: function () {} }); } catch (e) { out += "," + (e instanceof SyntaxError); }
 out += "," + calls + y.test("ab") + y.lastIndex + y.test("b") + y.lastIndex;
 out += "," + new RegExp("(?<n>a)").test("ba");`),
   SLOW,
