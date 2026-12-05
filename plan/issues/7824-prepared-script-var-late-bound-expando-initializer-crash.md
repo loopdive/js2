@@ -1,14 +1,14 @@
 ---
 id: 7824
 title: "TS 5.9.3 checker crash: Script var initialized by a late-bound Symbol expando assignment (Prepared)"
-status: ready
+status: backlog
 created: 2026-12-05
 updated: 2026-12-05
-priority: medium
+priority: low
 feasibility: hard
 reasoning_effort: high
 horizon: s
-sprint: current
+sprint: backlog
 goal: ir-full-coverage
 parent: 7684
 related: [7806, 7713]
@@ -52,6 +52,16 @@ At least two callers type the variable, so no single-site fix exists:
 Every later reference to `f` is typed through the same symbol. The fix must therefore keep the checker from typing
 this declaration at all, or avoid the contextual check of the function expression. It must not catch the throw,
 and must not fall back in a way that skips a proof (same rule as #7806).
+
+## Yield (measured 2026-12-05, main 6652a343)
+
+Zero, so this issue is parked at low priority (project-lead decision, 2026-12-05):
+
+- test262: a grep of `test262/test` for `= <expr>[Symbol.*] = function|class` finds no file. The 61 files with
+  `var x = o[Symbol…]` only read the key, and a read does not crash.
+- acorn: the script form compiles without this shape (M1, 865/865 on the integration tree).
+
+This is a robustness fix: the compiler crashes on valid input. It brings no gain in conformance or in acorn.
 
 ## Implementation Plan
 
