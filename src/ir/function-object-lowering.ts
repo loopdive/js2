@@ -2,7 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
-import { MATH_ID } from "../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -481,8 +481,12 @@ export function readsDynamicGlobal(node: ts.Identifier, resolver: IrFromAstResol
   );
 }
 
-/** The typeof result of a realm intrinsic admitted as an identifier read. */
-export const realmIntrinsicTypeof = (id: string): "object" | "function" => (id === MATH_ID ? "object" : "function");
+const REALM_CALLABLES: ReadonlySet<string> = new Set(
+  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ id, callable }) => (callable ? [id] : [])),
+);
+/** The typeof result of a realm intrinsic admitted as an identifier read: its catalog row's, callable or not. */
+export const realmIntrinsicTypeof = (id: string): "object" | "function" =>
+  REALM_CALLABLES.has(id) ? "function" : "object";
 
 /**
  * (#7354 G1) A read of the realm's built-in object `id` (`identifier-read.ts`): one front-end helper, which the

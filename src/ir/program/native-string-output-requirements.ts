@@ -14,7 +14,11 @@ import {
   nativeAsyncCallablePolicyMismatch,
 } from "../runtime/native-async-callables.js";
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
-import { STRING_CONCAT_MANY_NATIVE_ARITY, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
+import {
+  NATIVE_STDOUT_APPEND_FEATURE,
+  STRING_CONCAT_MANY_NATIVE_ARITY,
+  type RuntimeProviderDefinition,
+} from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
 import {
   collectNativeStringValueDemands,
@@ -63,7 +67,7 @@ function declaration(feature: IrRuntimeCallableDeclaration["feature"]): IrRuntim
   return rows[0]!;
 }
 const batchDeclaration = declaration("js.string.concat.many");
-const stdoutDeclaration = declaration("async.native.console-append");
+const stdoutDeclaration = declaration(NATIVE_STDOUT_APPEND_FEATURE);
 
 function locate(demands: NativeStringValueDemands, occurrence: number, detail: string): PreparedIrProgramFailure {
   const row = demands.occurrences[occurrence];

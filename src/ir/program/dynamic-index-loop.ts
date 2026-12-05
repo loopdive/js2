@@ -5,6 +5,8 @@
  * and Array.prototype.push's argument vector and Array.prototype.join's elements ({@link indexLoop}),
  * Array.prototype.indexOf's elements ({@link indexSearch}).
  */
+import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
+import { closureCall } from "./dynamic-realm-calls.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
@@ -40,6 +42,21 @@ export const indexLoop = (
   end: IrValueId,
   body: (index: IrValueId) => IrInstr[],
 ): IrInstr[] => countUp(b, b.slot(name, INDEX), start, end, body);
+
+/** Visit each argument in a caller vector, passing the value and its index. */
+export function forEachArgument(
+  b: Builders,
+  name: string,
+  vector: IrValueId,
+  zero: IrValueId,
+  count: IrValueId,
+  visit: (value: IrValueId, index: IrValueId) => IrInstr[],
+): IrInstr[] {
+  return indexLoop(b, name, zero, count, (index) => {
+    const value = b.fresh();
+    return [closureCall(IR_CLOSURE_ARGUMENT, [vector, index], value), ...visit(value, index)];
+  });
+}
 
 /** The first index from `start` below `end` where `test` holds, else `end`, into `result`; in the slot named `name`. */
 export function indexSearch(
