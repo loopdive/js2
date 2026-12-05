@@ -62,20 +62,34 @@ it("uses one cold base helper for multiple keys and preserves the receiver and p
   const helper = functionNamed("__property_read_base");
   expect(helper).toBeDefined();
   expect(functions.filter((body) => body.startsWith("$__property_read_base "))).toHaveLength(1);
-  const call = `call ${functions.indexOf(helper)}\\s*$`;
-  const coldOnly = new RegExp(
-    `\\(then\\s+local\\.get 0\\s+\\)\\s+\\(else\\s+local\\.get 0\\s+global\\.get \\d+\\s+global\\.get \\d+\\s+${call}`,
-    "m",
+  const fused = functionNamed("__get_with_property_read_base");
+  expect(fused).toBeDefined();
+  const normalize = new RegExp(`call ${functions.indexOf(helper)}\\s*$`, "m");
+  const fusedCall = new RegExp(`call ${functions.indexOf(fused)}\\s*$`, "m");
+  expect(fused).toMatch(normalize);
+  const tableRead = String.raw`global\.get (\d+)\s+local\.get 2\s+array\.get (\d+)`;
+  expect(fused).toMatch(
+    new RegExp(
+      String.raw`${tableRead}\s+global\.get \1\s+local\.get 2\s+i32\.const 1\s+i32\.add\s+array\.get \2\s+${normalize.source}`,
+      "m",
+    ),
   );
-  expect(functionNamed("readLeft")).toMatch(coldOnly);
-  expect(functionNamed("readRight")).toMatch(coldOnly);
-  expect(functionNamed("readLength")).not.toMatch(new RegExp(call, "m"));
-  expect(functionNamed("readIndex")).not.toMatch(new RegExp(call, "m"));
+  for (const name of ["readLeft", "readRight"]) {
+    const body = functionNamed(name);
+    expect(body).toMatch(fusedCall);
+    expect(body).not.toMatch(normalize);
+  }
+  for (const name of ["readLength", "readIndex"]) {
+    const body = functionNamed(name);
+    expect(body).not.toMatch(fusedCall);
+    expect(body).not.toMatch(normalize);
+  }
 });
 
 it("emits no shared helper for a proven ordinary receiver", async () => {
   const functions = await run(`Object.prototype.extra = 17; var out = String(({probe:3}).probe);`);
   expect(functions.some((body) => body.startsWith("$__property_read_base "))).toBe(false);
+  expect(functions.some((body) => body.startsWith("$__get_with_property_read_base "))).toBe(false);
 });
 
 it("retains the primitive receiver for narrow and wide BigInt prototype getters", async () => {
@@ -89,4 +103,44 @@ it("retains the primitive receiver for narrow and wide BigInt prototype getters"
       readExtra({}) + ":" + readExtra(true);
   `);
   expect(functions.some((body) => body.startsWith("$__property_read_base "))).toBe(true);
+});
+
+it("groups ordinary data operations without moving effects or losing strict write order", async () => {
+  const functions = await run(`
+    'use strict';
+    function copy(receiver) { receiver.destination = receiver.origin; }
+    function replace(receiver, a, b) {
+      var previous = receiver.type;
+      receiver.type = a;
+      receiver.value = b;
+      return previous;
+    }
+    function replaceWithEffect(receiver, effect, b) {
+      var previous = receiver.type;
+      receiver.type = effect();
+      receiver.value = b;
+      return previous;
+    }
+    var o = { origin:3, destination:6, type:7, value:8 };
+    copy(o);
+    var out = String(o.destination) + ':' + replace(o, 9, 10) + ':' + o.type + ':' + o.value;
+    out += ':' + replaceWithEffect(o, function() { out += ':effect'; return 11; }, 12);
+    o.type = null;
+    out += ':' + replace(o, 11, 12) + ':' + o.type + ':' + o.value;
+    Object.defineProperty(o, 'value', { writable:false });
+    try { replace(o, 13, 14); } catch (e) { out += ':' + e.name + ':' + o.type + ':' + o.value; }
+    Object.defineProperty(o, 'origin', { get:function () { this.destination = 20; return 21; } });
+    copy(o);
+    out += ':' + o.destination;
+    try { copy(null); } catch (e) { out += ':' + e.name; }
+  `);
+  const native = (name: string) => {
+    const index = functions.findIndex((body) => body.split("\n", 1)[0]!.includes(`source-objects:js.object.${name}`));
+    expect(index).toBeGreaterThanOrEqual(0);
+    return new RegExp(`call ${index}\\s*$`, "m");
+  };
+  const named = (name: string) => functions.find((body) => body.startsWith(`$${name} `))!;
+  expect(named("copy")).toMatch(native("try-copy-own-data"));
+  expect(named("replace")).toMatch(native("try-replace-data-pair"));
+  expect(named("replaceWithEffect")).not.toMatch(native("try-replace-data-pair"));
 });

@@ -13,11 +13,13 @@ import {
   type EmittedPreparedIrProgram,
 } from "../ir/program.js";
 import {
+  emittedNativeRealmSlots,
   emittedPhysicalSetupPlan,
   emittedProgramBindingIndex,
   emittedStartupAdapterIndex,
   emittedSupportFunctionReceipts,
 } from "../ir/program-consumer.js";
+import { irUnitCallableBindingId } from "../ir/core/callable-bindings.js";
 import type { IrUnitId, IrBindingId } from "../shared/contracts/ir-identity.js";
 import type { ValType, TypeDef, Instr, ExportSignature } from "../ir/types.js";
 import type { PhysicalSetupPlan, PhysicalSignatureType } from "../ir/program-physical-plan.js";
@@ -38,6 +40,7 @@ import {
   verifyDataObservation,
   type DataObservation,
 } from "./prepared-finalization-observations.js";
+import { copyPropertyReadSlots, registerPropertyReadSlots } from "../backend/wasmgc/program/fused-property-read.js";
 import { nativePublishedExportNames } from "../backend/wasmgc/program/native-string-values.js";
 
 export interface IrProgramPresentationRequest {
@@ -908,6 +911,15 @@ export function prepareIrProgramPresentation(request: IrProgramPresentationReque
   if (Object.keys(signatures).length) mod.exportSignatures = Object.freeze(signatures);
   if (mixed) for (const name of asyncNames) mod.asyncFunctions.add(name);
   emittedSupportFunctionReceipts(emission);
+  if (capture.backend.target === "standalone") {
+    const normalizer = program.derivedUnits.find((unit) => unit.role === "runtime-support:property-read-base");
+    const normalize = normalizer && emittedProgramBindingIndex(emission, irUnitCallableBindingId(normalizer.id));
+    const slots = emittedNativeRealmSlots(emission)?.sourceObjects;
+    const get = slots?.find((row) => row.feature === "js.object.get");
+    const guard = slots?.find((row) => row.feature === "js.object.is-ordinary-carrier");
+    if (get && guard && normalize?.space === "function")
+      registerPropertyReadSlots(mod.types, { get: get.index, guard: guard.index, normalize: normalize.index });
+  }
   const presentation = Object.freeze({
     kind: "prepared-presentation" as const,
     program,
@@ -1277,7 +1289,9 @@ function copyModuleData(module: WasmModule): WasmModule {
     if (!Object.isExtensible(value)) Object.preventExtensions(result);
     return result;
   };
-  return copy(module) as WasmModule;
+  const output = copy(module) as WasmModule;
+  copyPropertyReadSlots(module.types, output.types);
+  return output;
 }
 function wideningSlots(mod: WasmModule): ReadonlyMap<object, ReadonlyMap<PropertyKey, ValType>> {
   const result = new Map<object, Map<PropertyKey, ValType>>();

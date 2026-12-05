@@ -2,9 +2,19 @@
 import { physicalFunctionIndex } from "../../../wasm/physical/validate-module.js";
 import type { PhysicalModuleStorage } from "../../../wasm/physical/module-reservations.js";
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
-import type { TypeDef } from "../../../wasm/model/module-records.js";
+import type { InvocationContextSlots, TypeDef } from "../../../wasm/model/module-records.js";
 import { canonicalTypes } from "./canonical-gc-types.js";
 import { indexPhysicalTypes } from "../../../wasm/physical/type-layout.js";
+import { liftInvocationContext } from "./invocation-context.js";
+import { fusePropertyReads } from "./fused-property-read.js";
+
+/** Complete the backend-only projection before the compiler encodes its standalone module. */
+export function finalizeInternalGcProgram<
+  M extends PhysicalModuleStorage & { invocationContext?: InvocationContextSlots },
+>(mod: M): M {
+  const closed = internalGcCarriers(mod);
+  return closed === mod ? mod : fusePropertyReads(mod, liftInvocationContext(closed));
+}
 
 const ANY: ValType = { kind: "anyref" };
 const scalar = (t: ValType) => ["i32", "i64", "f32", "f64"].includes(t.kind);
