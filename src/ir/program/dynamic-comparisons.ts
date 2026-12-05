@@ -27,10 +27,21 @@ const pair = (values: readonly IrValueId[]): Pair => [values[0]!, values[1]!];
 
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];
+const NUMBER: readonly CarrierKind[] = ["number"];
+
+const numberEqual = (lhs: IrValueId, rhs: IrValueId, result: IrValueId, resultType: IrType): IrInstr => ({
+  kind: "binary",
+  op: "f64.eq",
+  lhs,
+  rhs,
+  result,
+  resultType,
+});
 
 export function comparisonBuilders(
   builders: ChainBuilders,
   { toNumber, primitivesOf }: ReturnType<typeof conversionBuilders>,
+  boxedNumber: (value: IrValueId) => IrValueId | undefined,
 ) {
   const { admitted, intrinsic, fresh, holds, branch } = builders;
   /**
@@ -69,7 +80,7 @@ export function comparisonBuilders(
   };
   /** `then` where the test holds, `else_` where not: one arm when the kinds decide it, a branch otherwise. */
   const choose = (
-    test: ReturnType<typeof operandsHold>,
+    test: ReturnType<ChainBuilders["holds"]>,
     then: (r: IrValueId) => IrInstr[],
     else_: (r: IrValueId) => IrInstr[],
     result: IrValueId,
@@ -101,7 +112,7 @@ export function comparisonBuilders(
     );
 
   /** `l <op> r` of two once-evaluated carrier operands into `result` (IsLessThan with the operator's fold). */
-  const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
+  const generalRelational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
     const type = instr.resultType!;
     const { instrs, values: primitives } = primitivesOf(instr, operands);
     const values = pair(primitives);
@@ -119,6 +130,52 @@ export function comparisonBuilders(
       { kind: "binary", op: operator.number, lhs: numbers[0]!, rhs: numbers[1]!, result: r, resultType: type },
     ];
     return [...instrs, ...textOrNumber(instr, values, compare, order, result, type)];
+  };
+
+  /** Preserve an SSA Number operand through IsLessThan when the other operand is also a Number. */
+  const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId): IrInstr[] => {
+    const [left, right] = operands.map(boxedNumber);
+    if (left === undefined && right === undefined) return generalRelational(instr, operator, operands, result);
+    const type = instr.resultType!;
+    const order = (lhs: IrValueId, rhs: IrValueId, r: IrValueId): IrInstr => ({
+      kind: "binary",
+      op: operator.number,
+      lhs,
+      rhs,
+      result: r,
+      resultType: type,
+    });
+    if (left !== undefined && right !== undefined) return [order(left, right, result)];
+    const carrier = left === undefined ? operands[0] : operands[1];
+    return choose(
+      holds(instr, carrier, NUMBER),
+      (r) => {
+        const number = fresh();
+        return [intrinsic(instr, "js.number.unbox", [carrier], number), order(left ?? number, right ?? number, r)];
+      },
+      (r) => generalRelational(instr, operator, operands, r),
+      result,
+      type,
+    );
+  };
+  /** Compare a number box's original value, guarding any operand still on the carrier. */
+  const strictEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
+    const [left, right] = operands.map(boxedNumber);
+    if (left === undefined && right === undefined) return [intrinsic(instr, "js.value.strict_eq", operands, result)];
+    const type = instr.resultType!;
+    if (left !== undefined && right !== undefined) return [numberEqual(left, right, result, type)];
+    const number = left ?? right!;
+    const carrier = left === undefined ? operands[0] : operands[1];
+    return choose(
+      holds(instr, carrier, NUMBER),
+      (r) => {
+        const unboxed = fresh();
+        return [intrinsic(instr, "js.number.unbox", [carrier], unboxed), numberEqual(number, unboxed, r, type)];
+      },
+      (r) => [booleanConst(false, r)],
+      result,
+      type,
+    );
   };
 
   /**
@@ -141,7 +198,7 @@ export function comparisonBuilders(
       const values = pair(primitives);
       const equalStrings = (s: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", values, s)];
       const equalNumbers = (numbers: readonly IrValueId[], s: IrValueId): IrInstr[] => [
-        { kind: "binary", op: "f64.eq", lhs: numbers[0]!, rhs: numbers[1]!, result: s, resultType: type },
+        numberEqual(numbers[0]!, numbers[1]!, s, type),
       ];
       return [
         ...instrs,
@@ -162,5 +219,5 @@ export function comparisonBuilders(
       type,
     );
   };
-  return { relational, looseEquality };
+  return { relational, strictEquality, looseEquality };
 }

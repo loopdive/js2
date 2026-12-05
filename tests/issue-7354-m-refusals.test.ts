@@ -73,6 +73,12 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
     180_000,
   );
 
+  it(
+    "reads the UTF-16 length of a string argument",
+    () => agreesWithNode('function f(v){ return v.length; } var out = String(f("a😀"));'),
+    180_000,
+  );
+
   // C3: the catalog's Object.prototype keys are the one list. (#7354 C2) Off an object, a data key is found on the
   // object's own or source-built chain, else it is Object.prototype's, which the realm lacks: the abort. The accessor
   // `__proto__` is the only key no object can answer, so it still refuses at compile time.
@@ -121,7 +127,6 @@ describe("#7354 M1 — keys a built-in prototype holds", () => {
   // (the TypeError), so the kind that cannot answer is the abort. (#7354 F1, D4) A write of Object.prototype's
   // writable data key `toString` creates an own property (tests/issue-7354-f1-function-kind.test.ts).
   it.each([
-    ["B23: a string's length", "function f(v){ return v.length; } f('abc');"],
     ["B23: a string's index key", "function f(v){ return v['0']; } f('abc');"],
     ["B24: Number.prototype.toFixed", "function f(v){ return v.toFixed; } f(1);"],
     ["B24: String.prototype.charAt", "function f(v){ return v.charAt; } f('a');"],

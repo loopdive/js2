@@ -392,7 +392,7 @@ import { fillVecProtoLinkArms } from "./vec-proto-link.js"; // (#2917)
 import { mintStandaloneClassProtoBuilders } from "./standalone-class-dyn-member.js"; // (#5383 S2h)
 import { mintStandaloneClassStaticBuilders } from "./standalone-class-dyn-static.js"; // (#5383 S2i)
 import { scanForArrayHoles, ensureHoleType } from "./array-holes.js"; // (#2001 S1)
-import { noteRegexPropertySource } from "./regex-runtime/unicode.js"; // (#6677)
+import { noteRegexPropertySource } from "./regex-runtime/property-table.js"; // (#6677)
 import {
   hoistedVarRetypesToConcreteRef,
   inferArrayVecType,
@@ -4279,12 +4279,12 @@ function compileMultiIrOverlaySource(
 /**
  * (#7105) The carrier of a SCRIPT-goal top-level `var`'s `__mod_<name>` slot
  * (`IrScriptVarHome`) when the IR may share that slot as the binding's sole
- * home. Legacy allocates it for scripts exactly as for modules, and a plain
- * read or write is `global.get`/`global.set` on it. A runtime-eval consumer
- * widens every script `var` to `externref` (`registerReassignedFunctionGlobals`),
- * the `dynamic` home; the pull decodes what eval writes back, and the IR's
- * dynamic read decodes eval-built values (#7106 A2b). Two script-only arms
- * move the binding's home away from the slot, and each answers `undefined`:
+ * home; a plain read or write is `global.get`/`global.set` on it. (#7685) An
+ * ES-module `var`'s slot follows #2949's scalar rule, not a home: `undefined`.
+ * A runtime-eval consumer widens every script `var` to `externref`
+ * (`registerReassignedFunctionGlobals`), the `dynamic` home; the pull decodes
+ * what eval writes back, and the IR's dynamic read decodes eval-built values
+ * (#7106 A2b). Two script-only arms move the home off the slot (`undefined`):
  *   - a name in `sloppyImplicitGlobals` (an undeclared `p = v` or a top-level
  *     `this.p = v`) resolves bare reads through the global-environment object;
  *   - a slot the declaration collector has not placed is not a home at all.
@@ -4314,7 +4314,7 @@ export function scriptVarHome(
 }
 
 function scriptVarHomeSlot(ctx: CodegenContext, declaration: IrModuleBindingDeclaration) {
-  if (!ts.isIdentifier(declaration.name)) return undefined;
+  if (!ts.isIdentifier(declaration.name) || ts.isExternalModule(declaration.getSourceFile())) return undefined;
   const name = declaration.name.text;
   if (ctx.runtimeEvalBoundaryPlan === undefined || ctx.sloppyImplicitGlobals === undefined) return undefined;
   if (ctx.sloppyImplicitGlobals.has(name)) return undefined;

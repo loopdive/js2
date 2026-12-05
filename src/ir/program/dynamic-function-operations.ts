@@ -10,14 +10,13 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
-import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
   IR_CLOSURE_RECEIVER,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { closureCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
@@ -65,13 +64,7 @@ function getPrototype(b: Builders, callee: IrValueId, prototype: IrValueId): IrI
  */
 export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
   const receiver = instr.strict ? instr.result! : b.fresh();
-  const read: IrInstr = {
-    kind: "call",
-    target: irIntrinsicFuncRef(IR_CLOSURE_RECEIVER),
-    args: [],
-    result: receiver,
-    resultType: CARRIER,
-  };
+  const read = closureCall(IR_CLOSURE_RECEIVER, [], receiver);
   if (instr.strict) return [read];
   b.kinds.learn(instr.result!, b.objects);
   const { instrs, cond } = b.holds(instr, receiver, b.objects);
@@ -96,25 +89,11 @@ export function dynamicCurrentThis(b: Builders, instr: CurrentThis): IrInstr[] {
  */
 export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
   if (instr.kind === "dyn.arguments_length")
-    return [
-      {
-        kind: "call",
-        target: irIntrinsicFuncRef(IR_CLOSURE_ARGUMENTS_LENGTH),
-        args: [],
-        result: instr.result,
-        resultType: instr.resultType,
-      },
-    ];
+    return [closureCall(IR_CLOSURE_ARGUMENTS_LENGTH, [], instr.result, instr.resultType)];
   const count = b.fresh();
   return [
     { kind: "const", value: { kind: "i32", value: instr.count }, result: count, resultType: I32 },
-    {
-      kind: "call",
-      target: irIntrinsicFuncRef(IR_CLOSURE_PUBLISH_ARGC),
-      args: [count],
-      result: null,
-      resultType: null,
-    },
+    closureCall(IR_CLOSURE_PUBLISH_ARGC, [count], null),
   ];
 }
 
@@ -180,17 +159,37 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
   };
   // (#7557) A held built-in the realm's built-in caller answers has no [[Construct]]. (#7560) A bound function's is
   // its target's (§10.4.1.2), which the dispatcher's call of it is not: the run-time abort.
-  const methods = [
-    ...(bindsFunctions(b.program)
+  // The held builtin identity checks also work in programs that declare no source function objects.
+  const methods =
+    b.program.objects.functions && bindsFunctions(b.program)
       ? [() => boundFunctionTest(b, callee, () => (r) => b.abort(instr, "new on a bound function", r))]
-      : []),
-    ...b.nonConstructors.map((id) => () => identityTest(b, instr, id, callee, notConstructor)),
-  ];
+      : [];
+  const identities = (answer: typeof notConstructor) =>
+    b.nonConstructors.map((id) => () => identityTest(b, instr, id, callee, answer));
+  if (b.program.objects.functions && b.nonConstructors.length > 1) {
+    // After the bound-function test, a source closure cannot equal any realm builtin. Its own
+    // IsConstructor bit still distinguishes constructors from accessors and arrow functions.
+    methods.push(() => {
+      const [layout, cond] = [b.fresh(), b.fresh()];
+      const no = (r: IrValueId) => [booleanConst(false, r)];
+      const yes = (r: IrValueId) => [booleanConst(true, r)];
+      return {
+        instrs: [
+          realmCall("js.object.has-source-closure-layout", [callee], layout),
+          b.branch(layout, no, builtinMethodChain(b, identities(yes), no, BOOLEAN), cond, BOOLEAN),
+        ],
+        cond,
+        answer: notConstructor,
+      };
+    });
+  } else {
+    methods.push(...identities(notConstructor));
+  }
   return [
     ...isFunction.instrs,
     b.branch(
       isFunction.cond,
-      b.program.objects.functions ? builtinMethodChain(b, methods, source, CARRIER) : builtin,
+      builtinMethodChain(b, methods, b.program.objects.functions ? source : builtin, CARRIER),
       notConstructor,
       result,
       CARRIER,

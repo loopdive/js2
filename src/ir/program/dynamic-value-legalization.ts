@@ -141,7 +141,17 @@ export function legalizeDynamicValues(
   const conversions = conversionBuilders(builders, program);
   const { stringOf, toNumber } = conversions;
   const addition = additionBuilder(builders, conversions);
-  const comparisons = comparisonBuilders(builders, conversions);
+  const boxedNumber = (value: IrValueId): IrValueId | undefined => {
+    const box = definitions.get(value);
+    if (box?.kind !== "box" || box.toType.kind !== "dynamic") return undefined;
+    const type = types.get(box.value);
+    return type?.kind === "val" &&
+      type.val.kind === "f64" &&
+      carrierKindOf(box.value, types, definitions, box.toType.tag) === "number"
+      ? box.value
+      : undefined;
+  };
+  const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
   const memberAccess = {
     ...builders,
@@ -172,7 +182,6 @@ export function legalizeDynamicValues(
     slots.push({ index, name, type });
     return index;
   };
-  const argumentIndexSlot = () => slot("fromCharCodeIndex", { kind: "f64" });
   const objectStatics = { ...builders, stringOf, toNumber, program, definitions, slot };
   const realmConstruction = (instr: RealmConstruction, ctor: RealmConstructor, args: readonly IrValueId[]) => {
     switch (ctor.family) {
@@ -317,7 +326,7 @@ export function legalizeDynamicValues(
         return withSense(instr, instr.negate, (result) =>
           instr.loose
             ? comparisons.looseEquality(instr, [instr.lhs, instr.rhs], result)
-            : [intrinsic(instr, "js.value.strict_eq", [instr.lhs, instr.rhs], result)],
+            : comparisons.strictEquality(instr, [instr.lhs, instr.rhs], result),
         );
       // A front-end dynamic helper has no runtime declaration: (#7354 Str2-c) `__ir_dyn_add` is the dynamic `+` and
       // (L0a) `__ir_dyn_lt`, ... the relational operators and (#7471)
@@ -335,7 +344,7 @@ export function legalizeDynamicValues(
         if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
-        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr, argumentIndexSlot);
+        if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
         if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);

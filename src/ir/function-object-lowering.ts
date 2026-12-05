@@ -333,6 +333,16 @@ export function storedCarrierValue(value: IrValueId, source: ts.Expression, cx: 
   return boxed ?? value;
 }
 
+/** `value` on the carrier ({@link storedCarrierValue}), or `null` where it has none: the caller refuses by name. */
+export function carrierOperand(
+  value: IrValueId,
+  source: ts.Expression,
+  cx: FunctionObjectLoweringHost,
+): IrValueId | null {
+  const carried = storedCarrierValue(value, source, cx);
+  return cx.builder.typeOf(carried).kind === "dynamic" ? carried : null;
+}
+
 /**
  * A dynamic member store's key or value, or (#7354 C2) a dynamic construct's argument (`role`), onto the carrier
  * ({@link storedCarrierValue}). A value with no carrier refuses by name.
@@ -343,8 +353,8 @@ export function dynamicStoreOperand(
   cx: FunctionObjectLoweringHost,
   role: "member-store" | "construct argument" | "Object static argument" | "conversion operand" | "array element",
 ): IrValueId {
-  const boxed = storedCarrierValue(value, source, cx);
-  if (cx.builder.typeOf(boxed).kind === "dynamic") return boxed;
+  const carried = carrierOperand(value, source, cx);
+  if (carried !== null) return carried;
   throw new IrUnsupportedError(
     "operand-coercion-unsupported",
     "build",
@@ -353,12 +363,12 @@ export function dynamicStoreOperand(
 }
 
 /**
- * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order as a dynamic
- * value, then `dyn.construct`, which the Prepared legalization (`dynamic-function-operations.ts`) or the ordinary
- * pipeline's resolver lowers. A spread argument refuses.
+ * (#7106 S3a, #7354 C2) `new C(…args)` through a value: the callee, then each argument in source order, each a dynamic
+ * value (a concrete one boxed), then `dyn.construct`, which the Prepared legalization
+ * (`dynamic-function-operations.ts`) or the ordinary pipeline's resolver lowers. A spread argument refuses.
  */
 export function lowerDynamicConstruct(expr: ts.NewExpression, cx: FunctionObjectLoweringHost): IrValueId {
-  const callee = cx.lowerExpression(expr.expression);
+  const callee = concreteIntoDynamic(cx.lowerExpression(expr.expression), expr.expression, cx);
   if (cx.builder.typeOf(callee).kind !== "dynamic") {
     throw new IrUnsupportedError(
       "constructor-resolution-unsupported",

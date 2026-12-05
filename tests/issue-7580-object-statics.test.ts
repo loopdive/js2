@@ -107,6 +107,10 @@ Object.defineProperties(e.value, { isArray: { value: function () { return "f"; }
 var out = String(Array.isArray(Array(1, 2)));`,
   ],
   [
+    "getOwnPropertyNames called through the value answers",
+    "var n = Object.getOwnPropertyNames;\nvar out = String(n({ a: 1 }).length);",
+  ],
+  [
     "a shadowing parameter named Object is the user's binding",
     "var run = function (Object) { return Object.defineProperty; };\nvar out = String(run({ defineProperty: 5 }));",
   ],
@@ -302,9 +306,17 @@ var out = String(Object.getOwnPropertyDescriptor({ a: 1 }, "a"));`,
   );
 
   it(
+    "refuses a constant Object.hasOwn key absent from a partial constructor at compile time",
+    async () => {
+      const source = 'var out = Object.hasOwn(Boolean, "foo");' + CALLS;
+      expect(await refusal(source, runnerOptions())).toContain("Boolean.foo is not reachable");
+    },
+    SLOW,
+  );
+  it(
     "refuses a static the realm does not hold, read as a value",
     async () => {
-      expect(await refusal("var f = Object.keys;\nvar out = typeof f;" + CALLS, runnerOptions())).not.toBe("");
+      expect(await refusal("var f = Object.values;\nvar out = typeof f;" + CALLS, runnerOptions())).not.toBe("");
     },
     SLOW,
   );

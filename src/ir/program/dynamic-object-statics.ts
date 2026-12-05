@@ -8,13 +8,14 @@
  * (#7580) The same algorithm answers a call through the realm's static as a value (`objectStaticTest`).
  */
 import type { IrInstr, IrSlotDef, IrValueId } from "../core/nodes.js";
-import { F64 } from "./dynamic-value-types.js";
+import { numberConst } from "./dynamic-value-types.js";
 import type { NativeObjectStatic } from "../../runtime/contracts/native-realm-catalog.js";
+import { OWN_KEY_LIST_STATICS } from "../runtime/contracts/manifest.js";
 import { isArrayIndexKey, isRealmCatalogKey, nativeObjectStatic, objectStaticId } from "./builtin-prototype-keys.js";
-import { realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
+import { TO_OBJECT, realmCall, typeErrorAnswer, typeErrorThen } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, carried, type ChainBuilders } from "./dynamic-value-chains.js";
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
-import { unlessUnheldOwnKey } from "./own-property-guards.js";
+import { ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 
@@ -28,6 +29,7 @@ export function objectStaticOfHelper(symbol: string): NativeObjectStatic | undef
 
 /** The legalization's builders, with its ToString (`stringOf`, ToPropertyKey here). */
 export type ObjectStaticBuilders = ChainBuilders & {
+  /** A fresh slot of the function being legalized, named `name`: a loop's index or accumulator. */
   readonly slot: (name: string, type: IrSlotDef["type"]) => number;
   readonly stringOf: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
   readonly toNumber: (instr: IrInstr, value: IrValueId, result: IrValueId) => IrInstr[];
@@ -138,24 +140,25 @@ function objectStatic(
 ): IrInstr[] {
   const [first, second, third] = args as [IrValueId, IrValueId, IrValueId | undefined];
   const undefinedValue = (r: IrValueId) => b.intrinsic(instr, "js.value.undefined", [], r);
-  const throwing = (message: string, r: IrValueId) =>
-    typeErrorThen({ ...b, carrier: CARRIER }, message, undefinedValue(r));
-  /** The kernel uses one operation for objects and functions; emit that arm once. */
-  const byKind = (
+  /** `inside` where `value` holds a kind `test` accepts, else `outside` over the kinds it rejects: one test, once. */
+  const splitKinds = (
     value: IrValueId,
-    object: Arm,
-    other: (kind: CarrierKind, r: IrValueId) => IrInstr[],
+    test: (kind: CarrierKind) => boolean,
+    inside: Arm,
+    outside: (kinds: readonly CarrierKind[]) => Arm,
     r: IrValueId,
   ) => {
     const kinds = b.kinds.kindsOf(value);
-    const objects = kinds.filter(served);
-    const others = kinds.filter((kind) => !served(kind));
-    if (others.length === 0) return object(r);
-    const primitive: Arm = (s) => b.kindChain(instr, value, s, other, others, CARRIER);
-    if (objects.length === 0) return primitive(r);
-    const isObject = b.fresh();
-    return [...b.anyKind(instr, objects, value, isObject), b.branch(isObject, object, primitive, r, CARRIER)];
+    const accepted = kinds.filter(test);
+    const rejected = kinds.filter((kind) => !test(kind));
+    if (rejected.length === 0) return inside(r);
+    if (accepted.length === 0) return outside(rejected)(r);
+    const is = b.fresh();
+    return [...b.anyKind(instr, accepted, value, is), b.branch(is, inside, outside(rejected), r, CARRIER)];
   };
+  /** The kernel uses one operation for objects and functions; emit that arm once. */
+  const byKind = (value: IrValueId, object: Arm, other: (kind: CarrierKind, r: IrValueId) => IrInstr[], r: IrValueId) =>
+    splitKinds(value, served, object, (others) => (s) => b.kindChain(instr, value, s, other, others, CARRIER), r);
   /** ToPropertyKey of `value`, then `then` with the key's carrier. */
   const withKey = (value: IrValueId, then: (key: IrValueId) => IrInstr[]): IrInstr[] => {
     const [text, key] = [b.fresh(), b.fresh()];
@@ -183,14 +186,14 @@ function objectStatic(
         undefinedMap === "none" && kind === "undefined"
           ? [carried(object, s)]
           : nullish(kind)
-            ? throwing("Cannot convert undefined or null to object", s)
+            ? typeErrorAnswer(b, instr, TO_OBJECT, s)
             : kind === "string"
               ? b.abort(instr, ownPropertiesOfString, s)
               : [carried(object, s)],
       r,
     );
   const onObject = (object: Arm) =>
-    byKind(first, object, (_kind, r) => throwing(`Object.${name} called on non-object`, r), result);
+    byKind(first, object, (_kind, r) => typeErrorAnswer(b, instr, `Object.${name} called on non-object`, r), result);
   switch (name) {
     case "defineProperty":
       return onObject((r) =>
@@ -212,25 +215,42 @@ function objectStatic(
           ),
         (kind, r) =>
           nullish(kind)
-            ? throwing("Cannot convert undefined or null to object", r)
+            ? typeErrorAnswer(b, instr, TO_OBJECT, r)
             : withKey(second, () =>
                 kind === "string" ? b.abort(instr, ownPropertiesOfString, r) : [undefinedValue(r)],
               ),
         result,
       );
     case "getOwnPropertyNames":
+    case "keys": {
+      const list: Arm = (r) => [realmCall(OWN_KEY_LIST_STATICS[name], [first], r)];
+      // (#7710) Every key a partial intrinsic lacks is a non-enumerable built-in: `keys` needs no intrinsic's guard.
       return byKind(
         first,
-        unlessUnheld(first, undefined, (r) => [realmCall("js.object.own-names", [first], r)]),
+        name === "keys"
+          ? unlessStringObject(b, instr, b.program, first, undefined, list)
+          : unlessUnheld(first, undefined, list),
         (kind, r) => {
-          if (nullish(kind)) return throwing("Cannot convert undefined or null to object", r);
+          if (nullish(kind)) return typeErrorAnswer(b, instr, TO_OBJECT, r);
           if (kind === "string") return b.abort(instr, ownPropertiesOfString, r);
           const length = b.fresh();
-          return [
-            { kind: "const", value: { kind: "f64", value: 0 }, result: length, resultType: F64 },
-            realmCall("js.object.create-array", [length], r),
-          ];
+          return [numberConst(0, length), realmCall("js.object.create-array", [length], r)];
         },
+        result,
+      );
+    }
+    case "hasOwn":
+      // §20.1.2.13: ToObject(O) throws for `undefined` and `null` before ToPropertyKey(P) converts the key.
+      return splitKinds(
+        first,
+        nullish,
+        (r) => typeErrorAnswer(b, instr, TO_OBJECT, r),
+        (kinds) => (r) =>
+          withKey(second, (key) => {
+            const known = constantArgumentOf(b.definitions, second);
+            const query = { object: first, key, known, enumerable: false, operation: "Object.hasOwn" };
+            return b.kindChain(instr, first, r, ownPropertyOfKind(b, instr, b.program, query), kinds, CARRIER);
+          }),
         result,
       );
     case "freeze":
@@ -249,7 +269,7 @@ function objectStatic(
           const success = b.fresh();
           return [
             realmCall("js.object.prevent-extensions", [first], success),
-            b.branch(success, unchanged, (s) => throwing("Cannot prevent extensions", s), r, CARRIER),
+            b.branch(success, unchanged, (s) => typeErrorAnswer(b, instr, "Cannot prevent extensions", s), r, CARRIER),
           ];
         },
         (_kind, r) => unchanged(r),
@@ -295,7 +315,7 @@ function objectStatic(
           if (create) return [create, ...defineAll(object, second, r, "none")];
           return served(kind)
             ? b.abort(instr, `Object.create with ${article(kind)} prototype`, r)
-            : throwing("Object prototype may only be an Object or null", r);
+            : typeErrorAnswer(b, instr, "Object prototype may only be an Object or null", r);
         },
         b.kinds.kindsOf(first),
         CARRIER,

@@ -3,12 +3,14 @@
 // The body producer of `prepareIrProgramSources`: one terminal unit (a function declaration or a script's module-init)
 // lowered from its AST and legalized, against the program-wide plans the producer prepared before any body.
 
+import { identifierValueSymbol } from "../shared/binding-writes.js";
 import {
   supportsIrBackendTargetCapability,
   type IrBackendTargetCapability,
   type IrBackendTargetProfile,
 } from "./backend/legality.js";
 import { ts } from "../ts-api.js";
+import { staticRegExpPairEngineCompiles } from "../regexp-compiler/static-pair.js";
 import type { BlockFunctionHomes } from "./annexb-block-function-values.js";
 import { sourceBooleanAnyResult, assertSourceBooleanAnyReturns } from "../frontend/boolean-return-boundary.js";
 import { checkerAny, checkerScalar, type ProgramDynamicContracts } from "./source-dynamic-contracts.js";
@@ -19,7 +21,7 @@ import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
 import { makeModuleInitSynthetic } from "./module-init.js";
-import { bigIntOperandOption, type IrModuleBindingIdentity } from "./module-bindings.js";
+import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
 import type { IrType } from "./core/types.js";
@@ -113,13 +115,17 @@ function lowerUnitOnce(
   const { input, identity, dynamicContracts } = lowering;
   const source = identity.sourceFileBySourceId.get(unit.sourceId)!;
   const resolveBinding = (node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined => {
-    let symbol = input.checker.getSymbolAtLocation(node);
+    const shorthand =
+      ts.isExternalModule(source) && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node;
+    let symbol = shorthand ? identifierValueSymbol(input.checker, node) : input.checker.getSymbolAtLocation(node);
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
-    const declaration = symbol?.valueDeclaration;
+    // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
+    const declarations = imported ? [symbol?.valueDeclaration] : bindingDeclarationCandidates(node, input.checker);
     const global =
       lowering.blockFunctionHomes?.resolve(node, symbol) ??
-      (declaration ? lowering.globalByDeclaration.get(declaration) : undefined);
+      (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
+      declarations.map((declaration) => declaration && lowering.globalByDeclaration.get(declaration)).find(Boolean);
     if (!global) return undefined;
     if (writeValue && (imported || !global.identity.mutable))
       demoteToLegacy("type-resolution-unsupported", `write to immutable module binding ${node.text}`);
@@ -232,7 +238,11 @@ function lowerUnitOnce(
       [resolver.preparedIsNaNCall, resolver.preparedNumberCall, resolver.preparedBooleanCall].some(
         (plan) => plan?.(call) === true,
       ) ||
-      (ts.isIdentifier(call.expression) && resolver.isAmbientStringBinding?.(call.expression) === true),
+      resolver.preparedParseCall?.(call) !== undefined ||
+      (ts.isIdentifier(call.expression) &&
+        (resolver.isAmbientStringBinding?.(call.expression) === true ||
+          // (#7697) A call of an absent name throws a ReferenceError, whatever the lib types its parameters (`BigInt(v)`).
+          resolver.unresolvedNameIsAbsent?.(call.expression) === true)),
   );
   return { lowered, functions };
 }
@@ -274,7 +284,11 @@ function prepareSourceBuiltinResolvers(
           // unanswered. (#7354 T) The native number formatter (Str2-c): a `+` of a string and a number converts the
           // number like a template does. (#7375) ToNumber of a boxed boolean / string compound right-hand side.
           supportsBackendCapability: (capability: IrBackendTargetCapability) =>
-            PREPARED_LANE_CAPABILITIES.has(capability) && supportsIrBackendTargetCapability(PREPARED_LANE, capability),
+            (input.policy.stringConst?.storage === "native" &&
+              (capability === "native-regexp" || capability === "native-regexp-object")) ||
+            (PREPARED_LANE_CAPABILITIES.has(capability) &&
+              supportsIrBackendTargetCapability(PREPARED_LANE, capability)),
+          nativeRegExpCompiles: staticRegExpPairEngineCompiles,
           ...bigIntOperandOption(input.checker, true), // (#7525) refuse it by name
         }
       : {}),

@@ -3,8 +3,25 @@
 // compile itself is opt-in work (`pnpm run dogfood:acorn-prepared`): it takes minutes.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { generateDriver, locateFailingCheck, pinnedAcorn, scriptForm } from "./acorn-prepared-driver.mjs";
-import { BASE_INPUTS, census, corpusInputs, leadingStatements, peel, refusalFamily } from "./acorn-prepared-walls.mjs";
+import {
+  AST_DIGEST,
+  astDigest,
+  generateDriver,
+  locateFailingCheck,
+  pinnedAcorn,
+  scriptForm,
+} from "./acorn-prepared-driver.mjs";
+import {
+  BASE_INPUTS,
+  census,
+  corpusInputs,
+  leadingStatements,
+  peel,
+  programForm,
+  refusalFamily,
+  selfParseInput,
+  summary,
+} from "./acorn-prepared-walls.mjs";
 
 const acorn = await pinnedAcorn();
 
@@ -18,7 +35,17 @@ function runInNode(driver: string): unknown {
   }
 }
 
+/** Two top-level statements, so a digest check can name the second. */
+const STATEMENTS = { name: "statements", source: "a; b;", options: { ecmaVersion: 2022 } };
+
 describe("acorn M1 driver (#7696)", () => {
+  it("compiles acorn as a Script or as its dist module", () => {
+    expect(programForm(acorn, "script")).toBe(acorn.script);
+    expect(programForm(acorn, "module")).toBe(acorn.module);
+    expect(acorn.module).toMatch(/^export \{/m);
+    expect(() => programForm(acorn, "esm")).toThrow(/unknown form/);
+  });
+
   it("removes exactly the export list from the dist module", () => {
     expect(scriptForm("var a = 1;\nexport { a };\n")).toBe("var a = 1;\n\n");
     expect(acorn.script).not.toMatch(/^export /m);
@@ -71,16 +98,100 @@ describe("acorn M1 driver (#7696)", () => {
     expect(runInNode(source)).toBe("completed");
   });
 
-  it("fails on the broken check, by its number, and bisects to it", async () => {
-    const broken = generateDriver(acorn.oracle, BASE_INPUTS, {
-      breakCheck: true,
-    });
+  it.each([
+    { inputs: BASE_INPUTS, digest: false },
+    { inputs: [STATEMENTS], digest: true },
+  ])("fails on the broken check, by its number, and bisects to it (digest: $digest)", async ({ inputs, digest }) => {
+    const driver = (limit?: number) => generateDriver(acorn.oracle, inputs, { limit, digest, breakCheck: true });
+    const broken = driver();
     expect(runInNode(broken.source)).toBe(broken.checks.length);
-    const completes = async (limit: number) =>
-      runInNode(generateDriver(acorn.oracle, BASE_INPUTS, { limit, breakCheck: true }).source) === "completed";
+    const completes = async (limit: number) => runInNode(driver(limit).source) === "completed";
     expect(await locateFailingCheck(completes, broken.checks.length)).toBe(broken.checks.length);
     expect(await locateFailingCheck(async () => false, 5)).toBe(0);
   });
+});
+
+describe("acorn self-parse by AST digest (#7719)", () => {
+  const fnv1a = (text: string) => {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+    return hash;
+  };
+
+  it("hashes by 32-bit FNV-1a without Math.imul, and tells the value kinds apart", () => {
+    expect(AST_DIGEST).not.toMatch(/Math|JSON/);
+    expect(astDigest("x\u{1F600}")).toEqual({ count: 1, hash: fnv1a("s3:x\u{1F600}") });
+    const hashes = [null, undefined, 0, -0, "0", false, [], {}].map((value) => astDigest(value).hash);
+    expect(new Set(hashes).size).toBe(hashes.length);
+  });
+
+  it("ignores a literal value that its regex or bigint field carries", () => {
+    const ast = acorn.oracle.parse("/a/g; 1n;", { ecmaVersion: 2022 });
+    const before = astDigest(ast);
+    for (const statement of ast.body) statement.expression.value = null;
+    expect(astDigest(ast)).toEqual(before);
+  });
+
+  it("checks root fields, body length and two digests per statement, and acorn in Node satisfies them", () => {
+    const inputs = [...BASE_INPUTS, ...corpusInputs(), selfParseInput(acorn)];
+    const { source, checks } = generateDriver(acorn.oracle, inputs, { digest: true });
+    const selfParse = checks.filter(({ input }) => input === "self-parse");
+    const statementCount = acorn.oracle.parse(acorn.module, selfParseInput(acorn).options).body.length;
+    expect(selfParse).toContainEqual({
+      input: "self-parse",
+      path: "ast.body.length",
+      expected: String(statementCount),
+    });
+    expect(selfParse.filter(({ path }) => path.startsWith("digest["))).toHaveLength(2 * statementCount);
+    expect(source.match(/function __astDigest/g)).toHaveLength(1);
+    expect(runInNode(source)).toBe("completed");
+    expect(runInNode(generateDriver(acorn.oracle, inputs, { digest: true, limit: 7 }).source)).toBe("completed");
+  });
+
+  it("fails exactly the hash check of the statement whose AST changed", () => {
+    const perturbed = {
+      parse(source: string, options: object) {
+        const ast = acorn.oracle.parse(source, options);
+        ast.body[1].expression.name = "c";
+        return ast;
+      },
+    };
+    const { checks: expected } = generateDriver(acorn.oracle, [STATEMENTS], { digest: true });
+    const { source, checks } = generateDriver(perturbed, [STATEMENTS], { digest: true });
+    const differing = checks.flatMap((check, index) => (check.expected === expected[index].expected ? [] : [index]));
+    expect(differing.map((index) => checks[index].path)).toEqual(["digest[1].hash"]);
+    expect(runInNode(source)).toBe(differing[0] + 1);
+  });
+
+  it("narrows a statement to its own per-field checks", () => {
+    const fields = generateDriver(acorn.oracle, [STATEMENTS]).checks;
+    const narrowed = generateDriver(acorn.oracle, [STATEMENTS], { statement: 1 });
+    expect(narrowed.checks.map(({ path }) => path)).toEqual(
+      fields.map(({ path }) => path).filter((path) => path.startsWith("ast.body[1].") || path === "error"),
+    );
+    expect(runInNode(narrowed.source)).toBe("completed");
+  });
+
+  it.runIf(process.env.ACORN_PREPARED === "1")(
+    "compiled acorn parses the corpus and itself like node-acorn on the Prepared path",
+    async () => {
+      // `ACORN_PREPARED_FORM=module` switches to milestone M2 (#7714).
+      const form = process.env.ACORN_PREPARED_FORM ?? "script";
+      const inputs = [...BASE_INPUTS, ...corpusInputs(), selfParseInput(acorn)];
+      const compile = (breakCheck: boolean) =>
+        census(programForm(acorn, form) + generateDriver(acorn.oracle, inputs, { digest: true, breakCheck }).source);
+      const found = await compile(false);
+      // A standalone binary exports no exception tag, so the thrown check number cannot be read here.
+      const message = `${summary(found)}; to name the failing check, run \`pnpm run dogfood:acorn-prepared --corpus --self-parse --locate\``;
+      expect(found.abortBodies?.count, message).toBe(0);
+      expect(found.run?.completed, message).toBe(true);
+      const broken = await compile(true);
+      expect(broken.run?.completed, `a failing check passed, so the driver did not run: ${summary(broken)}`).toBe(
+        false,
+      );
+    },
+    1_800_000,
+  );
 });
 
 describe("acorn wall census (#7696)", () => {

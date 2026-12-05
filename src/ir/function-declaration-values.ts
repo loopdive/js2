@@ -3,18 +3,22 @@
  * (#7354 F1b) A top-level function declaration read as a value on the Prepared path (`var g = f`, `f.x = 1`,
  * `typeof f`). The declaration's own unit stays what a call of the name reaches; the value is one closure per
  * declaration, made by its script's module-init before the first statement (GlobalDeclarationInstantiation,
- * §16.1.7: the function object exists before any code of the script runs) and kept in a dynamic home.
+ * §16.1.7: the function object exists before any code of the script runs; (#7685) for an ES module, its
+ * InitializeEnvironment, §16.2.1.6.4) and kept in a dynamic home.
  * Every read of the name is that home's read, so two reads are the same value. The closure's function is a
  * trampoline that calls the declaration's unit with its own arguments and puts the result into the carrier.
  *
- * The script must be the program's only startup source, whose module-init runs before any code that could read the
- * home (a script that runs first would read the home before its value is stored). (#7363 A3) A called eval source
+ * A Script must be the only startup source. In a Module graph, a dependency-free module initializes its declarations
+ * before an importer can read them; the declaring source owns the home. (#7363 A3) A called eval source
  * runs only from its site, after that prologue, declares no function and stores into no identifier: a text that does
  * is no site (`literal-dynamic-code.ts`), since the write walk below sees only the declaring file. (#7354 H2) The
  * binding is writable (§9.1.1.4.18): where an identifier writes it (`preparedBindingRewritten`, which sees every write on this
  * path), the home is mutable and untagged, and a call of the name reads it: the call planner plans no direct call of a
  * reassigned declaration (`imported-functions.ts`).
  */
+import { identifierValueSymbol } from "../shared/binding-writes.js";
+import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
+import { isLeafModule } from "./module-init-vars.js";
 import { ts } from "../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
 import { irSourceGlobalRef } from "./abi-bindings.js";
@@ -57,40 +61,58 @@ export function enclosingFunctionBody(node: ts.Node): ts.Node | undefined {
 }
 
 /**
- * The top-level function declarations of a program with one startup source that some identifier of that source reads
- * as a value, or that an Annex B block function writes, in source order. A call's callee is no value read: a call
+ * Top-level function declarations read as values at startup. In a Module graph, a declaration in a leaf is
+ * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A call's callee is no value read: a call
  * stays the declaration's direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
  * its `prototype` included.
  */
 export function functionDeclarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
+  resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
 ): readonly ts.FunctionDeclaration[] {
-  const source = startupSources[0]!;
-  // An ES module's declarations are no global bindings; an export names the unit (the export join's question).
-  if (startupSources.length !== 1 || ts.isExternalModule(source)) return [];
+  const multiple = startupSources.length > 1;
+  const modules = startupSources.every(ts.isExternalModule);
+  if (multiple && !modules) return [];
+  const owners = multiple
+    ? startupSources.filter((source) => isLeafModule(source, resolvedDependencies))
+    : startupSources;
+  if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && readsValue(node)) {
-      const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
-      if (declaration) read.add(declaration);
+      if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
+        let symbol = modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node);
+        if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
+        if (symbol?.valueDeclaration) read.add(symbol.valueDeclaration);
+      }
     }
     ts.forEachChild(node, visit);
   };
-  visit(source);
+  for (const source of startupSources) visit(source);
   // (#7372 2a-3) An Annex B block function of its name writes the binding: calls of the name then read the home.
-  return source.statements.filter(
-    (statement): statement is ts.FunctionDeclaration =>
-      ts.isFunctionDeclaration(statement) &&
-      (read.has(statement) || (statement.name !== undefined && annexBWritesScriptBinding(source, statement.name.text))),
+  return owners.flatMap((source) =>
+    source.statements.filter(
+      (statement): statement is ts.FunctionDeclaration =>
+        ts.isFunctionDeclaration(statement) &&
+        statement.name !== undefined &&
+        (!multiple || supportsModuleHome(statement)) &&
+        (read.has(statement) || annexBWritesScriptBinding(source, statement.name.text)),
+    ),
   );
 }
 
+/**
+ * Whether `identifier` reads its binding's value: not the declaration's own name, not a call's callee (the direct
+ * call), and not an export specifier (`export { f }` names the unit, the export join's question).
+ */
 function readsValue(identifier: ts.Identifier): boolean {
   const { parent } = identifier;
   return !(
     (ts.isFunctionDeclaration(parent) && parent.name === identifier) ||
-    (ts.isCallExpression(parent) && parent.expression === identifier)
+    (ts.isCallExpression(parent) && parent.expression === identifier) ||
+    ts.isExportSpecifier(parent)
   );
 }
 
@@ -166,7 +188,7 @@ export function functionDeclarationValues(
   checker: ts.TypeChecker,
   declarations: readonly ts.FunctionDeclaration[],
   startup: readonly IrModuleInitPlan[],
-  identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId">,
+  identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId" | "sourceIdBySourceFile">,
   signatures: ReadonlyMap<IrUnitId, { readonly params: readonly IrType[]; readonly returnType: IrType | null }>,
   diagnostic: { active: IrUnitId | undefined },
 ): readonly (FunctionDeclarationValue & { readonly global: FunctionValueGlobal })[] {
@@ -183,10 +205,16 @@ export function functionDeclarationValues(
     const rewritten = preparedBindingRewritten(checker, declaration.name!);
     const unit = functionDeclarationUnit(identity, signatures, declaration);
     const start = declaration.getStart();
-    const plan = startup.find((row) => row.bindings.some((binding) => binding.start === start))!;
+    const sourceId = identity.sourceIdBySourceFile.get(declaration.getSourceFile());
+    const plan = startup.find((row) => row.sourceId === sourceId)!;
     const binding = plan.bindings.find((row) => row.names[0] === name && row.start === start)!;
     // A script without top-level code has no module-init to make the value: nothing of it runs.
-    const moduleInit = plan.unitId ?? refuse(name, "is in a script that runs no top-level code");
+    const moduleInit =
+      plan.unitId ??
+      refuse(
+        name,
+        `is in a ${ts.isExternalModule(declaration.getSourceFile()) ? "module" : "script"} that runs no top-level code`,
+      );
     const global = moduleInitDynamicHome(moduleInit, plan.sourceId, binding.globalBindingId!, name, {
       type: irDynamic(rewritten ? undefined : JS_TAG_IDS.Function),
       mutable: rewritten,

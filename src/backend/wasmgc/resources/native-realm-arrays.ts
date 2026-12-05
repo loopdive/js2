@@ -12,6 +12,7 @@ import {
   NATIVE_REALM_CATALOG,
   OBJECT_PROTOTYPE_ID,
 } from "../../../runtime/contracts/native-realm-catalog.js";
+import type { OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   buildArrayCreateDefinition,
@@ -159,19 +160,27 @@ export function nativePartialOwnKeyReceivers(
   ];
 }
 
-/** Materialize names only for receivers with a complete own string-key table. */
+/**
+ * The body of an own-key list `contract` (`OWN_KEY_LIST_STATICS`): every own string key, or (#7710) the enumerable
+ * ones alone. Materialize names only for receivers with a complete own string-key table.
+ */
 export function nativeRealmOwnPropertyNamesDefinition(
   tx: PhysicalModuleReservations,
   kernel: NativeBuiltinFunctionReservations,
   arrays: NativeRealmArrays | undefined,
+  contract: OwnKeyListContract,
 ): ReturnType<typeof buildOwnPropertyNamesDefinition> {
   if (!arrays?.indexKey) throw new Error("native realm arrays: own property names requires the index formatter");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  const partialReceivers = nativePartialOwnKeyReceivers(d, "strings");
+  // Unmaterialized catalog properties are non-enumerable, so they cannot affect Object.keys.
+  const enumerableOnly = contract === "js.object.own-enumerable-names";
+  const partialReceivers = enumerableOnly ? [] : nativePartialOwnKeyReceivers(d, "strings");
   return buildOwnPropertyNamesDefinition({
     ...d,
     partialReceivers,
     ownKeys: kernel.functions.ownKeys.handle,
+    ownDescriptor: kernel.functions.ownDescriptor.handle,
+    enumerableOnly,
     createArray: arrays.create.handle,
     defineArray: arrays.define.handle,
     indexKey: arrays.indexKey.handle,

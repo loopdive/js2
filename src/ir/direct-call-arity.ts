@@ -24,7 +24,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
  * - (#7562) Exact arity, unselected (Prepared): the call publishes too, as a dispatched caller's count is still
  *   installed.
  * - (#7354 L0b) Over arity (no spread argument), on the Prepared lane: the actual count is published. A callee
- *   that observes extra positions also receives the extra values.
+ *   that observes extra positions (by a literal or, #7717, a run-time key) also receives the extra values.
  */
 interface DirectCallArityPlan {
   readonly publishArgc: boolean;
@@ -56,9 +56,9 @@ export function directCallArityPlan(
   ) {
     return null;
   }
-  const { use, extras } = argumentsUsePlan(declaration);
+  const { use, extras, computedReads } = argumentsUsePlan(declaration);
   if (over && use === "other") return null;
-  const publishExtras = over && use === "indexed" && extras.size > 0;
+  const publishExtras = over && use === "indexed" && (extras.size > 0 || computedReads);
   if (publishExtras && !cx.unselected) return null;
   return { publishArgc: use !== "none", publishExtras };
 }

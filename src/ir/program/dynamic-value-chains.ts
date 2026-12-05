@@ -13,7 +13,7 @@ import type { IrType } from "../core/types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { ordinaryToPrimitive, type ToPrimitiveAnswer, type ToPrimitiveHint } from "./ordinary-to-primitive.js";
 import { isArrayLiteralCall, realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, STRING, carried } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, STRING, booleanConst, carried, numberConst } from "./dynamic-value-types.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { FUNCTION_PROTOTYPE_ID, REALM_BRAND, realmIntrinsicSelector } from "./builtin-prototype-keys.js";
@@ -30,15 +30,17 @@ import {
   type LegalizationProgram,
 } from "./dynamic-value-kinds.js";
 
-export { BOOLEAN, CARRIER, carried } from "./dynamic-value-types.js";
-
-/** The constant Boolean `value` into `result`. */
-export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
-  kind: "const",
-  value: { kind: "bool", value },
-  result,
-  resultType: BOOLEAN,
-});
+export { BOOLEAN, CARRIER, booleanConst, carried } from "./dynamic-value-types.js";
+/** The realm Boolean `test` leaves, boxed into the carrier `result`. */
+export function boxedBoolean(
+  b: Pick<ChainBuilders, "fresh" | "intrinsic">,
+  instr: IrInstr,
+  test: (value: IrValueId) => IrInstr[],
+  result: IrValueId,
+): IrInstr[] {
+  const value = b.fresh();
+  return [...test(value), b.intrinsic(instr, "js.boolean.box", [value], result)];
+}
 
 const TEST_RESULT: IrType = INTRINSIC_DEFINITIONS["js.value.is_string"].signature.result;
 export const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
@@ -320,12 +322,6 @@ const receiverKind = (kind: CarrierKind): "object" | "function" => (kind === "fu
  */
 export function conversionBuilders(builders: ChainBuilders, program: LegalizationProgram) {
   const { kinds, admitted, intrinsic, fresh, anyKind, text, branch, kindChain, abortText } = builders;
-  const nan = (r: IrValueId): IrInstr => ({
-    kind: "const",
-    value: { kind: "f64", value: NaN },
-    result: r,
-    resultType: F64,
-  });
   /** The kinds a conversion method's result answers with (§7.1.1.1 step 2.b.ii): every admitted one but objects. */
   const primitives = admitted.filter((kind) => !IS_OBJECT[kind]);
   const toPrimitive = (
@@ -336,6 +332,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     kind: CarrierKind,
     answer: ToPrimitiveAnswer,
   ): IrInstr[] => {
+    const converting = receiverKind(kind);
     const b = {
       carrier: CARRIER,
       fresh,
@@ -346,7 +343,12 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : undefined,
       isPrimitive: (v: IrValueId, r: IrValueId) => anyKind(instr, primitives, v, r),
       builtins: (name: string, method: IrValueId, object: IrValueId) =>
-        conversionMethodTests({ ...builders, stringOf }, program, name, { instr, method, receiver: object }),
+        conversionMethodTests({ ...builders, stringOf }, program, name, {
+          instr,
+          method,
+          receiver: object,
+          converting,
+        }),
       ...(program.objects.functions ? {} : { builtinOnly: (r: IrValueId) => builders.abort(instr, BUILTIN_ONLY, r) }),
       ...(holdsFamily(program, "object")
         ? {
@@ -356,7 +358,11 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
         : program.objects.createsFromPrototype
           ? { rootToString: (_: IrValueId, r: IrValueId) => builders.abort(instr, ROOTLESS_CHAIN, r) }
           : program.objects.deletes
-            ? { rootToString: (object: IrValueId, r: IrValueId) => tagAnswer(builders, program, instr, object)(r) }
+            ? // Only an object's chain reaches the root (`ordinaryToPrimitive`'s absent `toString`).
+              {
+                rootToString: (object: IrValueId, r: IrValueId) =>
+                  tagAnswer(builders, program, instr, object, ["object"])(r),
+              }
             : {}),
       ...(holdsFamily(program, "function")
         ? { functionPrototype: (r: IrValueId) => builders.realmIntrinsic(FUNCTION_PROTOTYPE_ID, r) }
@@ -374,7 +380,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
           }
         : {}),
     };
-    return ordinaryToPrimitive(b, program, value, hint, result, receiverKind(kind), answer);
+    return ordinaryToPrimitive(b, program, value, hint, result, converting, answer);
   };
   const toStringArm = (instr: IrInstr, kind: CarrierKind, value: IrValueId, result: IrValueId): IrInstr[] => {
     switch (TO_STRING_ARM[kind]) {
@@ -429,7 +435,7 @@ export function conversionBuilders(builders: ChainBuilders, program: Legalizatio
     const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
       toPrimitive(instr, value, "number", r, kind, {
         type: F64,
-        text: (_, s) => [nan(s)],
+        text: (_, s) => [numberConst(NaN, s)],
         unsupported: (s) => {
           const carrier = fresh();
           return [...builders.abort(instr, ARRAY_TO_PRIMITIVE, carrier), ...unbox(carrier, s)];

@@ -97,6 +97,17 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     }
   });
 
+  it("compares a dynamic operand with numbers without coercing it", async () => {
+    const source = `${ID}function score(v) {
+      return (v === 1 ? 1 : 0) + (0 === v ? 2 : 0) + (v !== 0 / 0 ? 4 : 0);
+    }
+    export function main(): number {
+      const o = { valueOf: function () { throw new TypeError("coerced"); } };
+      return score(id(1)) + score(id(-0)) + score(id("1")) + score(id(true)) + score(id(null)) + score(id(o));
+    }`;
+    expect(await run(source)).toBe(27);
+  });
+
   it("calls one helper with three tags and tests each one", async () => {
     const source = `${ID}function tagOf(v: any): number {
       if (v === undefined) return 1;
@@ -196,7 +207,14 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
       "const n: number = id(1); return n;",
       "local 'n' annotated as f64 but initializer is dynamic",
     ],
-    ["an assignment to a typed local", "", "let n = 0; n = id(1); return n;", 'assignment to "n" (f64) got dynamic'],
+    // (#7687) An unannotated local stored the dynamic value lives on the carrier; the annotated result is the typed
+    // position now.
+    [
+      "a typed result through a local stored into",
+      "",
+      "let n = 0; n = id(1); return n;",
+      flow("number", "ReturnStatement"),
+    ],
     [
       "a typed local through a conditional",
       "",
@@ -281,6 +299,72 @@ describe("#7354 D1 — the legalization pass", () => {
     const out = legalize(fn([unbox as unknown as IrInstr]));
     expect(out.params[0]!.type).toEqual({ kind: "val", val: { kind: "externref" } });
     expect(out.blocks[0]!.instrs[0]).toMatchObject({ kind: "intrinsic", id: "js.number.unbox", args: [0] });
+  });
+
+  it("lowers strict equality against a number box to a guarded f64 comparison", () => {
+    const box: IrInstr = { kind: "box", value: 1, toType: dynamic, result: 2, resultType: dynamic };
+    const eq: IrInstr = { kind: "dyn.eq", lhs: 0, rhs: 2, loose: false, negate: false, result: 3, resultType: i32 };
+    const { blocks } = legalize({ ...fn([box, eq], [dynamic, f64]), valueCount: 4 });
+    expect(blocks[0]!.instrs.slice(1)).toMatchObject([
+      { kind: "intrinsic", id: "js.value.is_number", args: [0] },
+      {
+        kind: "if",
+        then: [
+          { kind: "intrinsic", id: "js.number.unbox", args: [0] },
+          { kind: "binary", op: "f64.eq", lhs: 1 },
+        ],
+        else: [{ kind: "const", value: { kind: "bool", value: false } }],
+        result: 3,
+      },
+    ]);
+    const both = legalize({ ...fn([box, { ...eq, lhs: 2 }], [dynamic, f64]), valueCount: 4 });
+    expect(both.blocks[0]!.instrs.slice(1)).toMatchObject([
+      { kind: "binary", op: "f64.eq", lhs: 1, rhs: 1, result: 3 },
+    ]);
+  });
+
+  it.each([true, false])("preserves operand order in a guarded f64 ordering (known left: %s)", (knownLeft) => {
+    const box: IrInstr = { kind: "box", value: 1, toType: dynamic, result: 2, resultType: dynamic };
+    const lt: IrInstr = {
+      kind: "call",
+      target: irRuntimeFuncRef("__ir_dyn_lt"),
+      args: knownLeft ? [2, 0] : [0, 2],
+      result: 3,
+      resultType: i32,
+    };
+    const out = legalize({ ...fn([box, lt], [dynamic, f64]), valueCount: 4 }).blocks[0]!.instrs;
+    expect(out[1]).toMatchObject({ kind: "intrinsic", id: "js.value.is_number", args: [0] });
+    const guard = out[2];
+    if (guard?.kind !== "if") throw new Error("expected Number guard");
+    expect(guard.then).toMatchObject([
+      { kind: "intrinsic", id: "js.number.unbox", args: [0] },
+      {
+        kind: "binary",
+        op: "f64.lt",
+        lhs: knownLeft ? 1 : guard.then[0]!.result,
+        rhs: knownLeft ? guard.then[0]!.result : 1,
+      },
+    ]);
+    expect(guard.else.length).toBeGreaterThan(0);
+  });
+
+  it("compares the two original f64 values when both operands are number boxes", () => {
+    const box = (value: number, result: number): IrInstr => ({
+      kind: "box",
+      value,
+      toType: dynamic,
+      result,
+      resultType: dynamic,
+    });
+    const lt: IrInstr = {
+      kind: "call",
+      target: irRuntimeFuncRef("__ir_dyn_lt"),
+      args: [3, 2],
+      result: 4,
+      resultType: i32,
+    };
+    const out = legalize({ ...fn([box(0, 2), box(1, 3), lt], [f64, f64]), valueCount: 5 });
+    expect(out.blocks[0]!.instrs.slice(2)).toMatchObject([{ kind: "binary", op: "f64.lt", lhs: 1, rhs: 0, result: 4 }]);
   });
 
   // (#7354 Str) A string is admitted now (its box is the externref that wraps it); an object still is not.
