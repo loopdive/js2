@@ -311,19 +311,25 @@ describe("canonical substrate completion", () => {
       expect(WebAssembly.validate(emitBinary(f.module) as BufferSource)).toBe(true);
     },
   );
-  it.each(["new body", "push locals", "error body", "carrier"] as const)(
-    "detects post-completion %s mutation",
-    (mutation) => {
-      const f = substrateFixture(scalar);
-      complete(f);
-      if (mutation === "new body") f.pack.arguments.newVector.object.body = [{ op: "ref.null.extern" }];
-      if (mutation === "push locals")
-        f.pack.arguments.push.object.locals.push({ name: "extra", type: { kind: "i32" } });
-      if (mutation === "error body") f.pack.errors.newTypeError.object.body = [{ op: "ref.null.extern" }];
-      if (mutation === "carrier") Object.assign(f.pack.arguments.carrier.object, { name: "altered" });
-      expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).toThrow(/altered/);
-    },
-  );
+  // (#7378 Perf4) The ledger audits a completed layout when a phase closes, not on every query: each mutation is
+  // rejected at seal. The substrate re-checks its own vector definitions and the carrier early; the error body's
+  // owner only asserts completion there, so the seal is where its mutation is caught.
+  it.each([
+    ["new body", "native invocation substrate: noncanonical argument-vector new definition", "function", "new"],
+    ["push locals", "native invocation substrate: noncanonical argument-vector push definition", "function", "push"],
+    ["error body", undefined, "function", "errors:new-TypeError"],
+    ["carrier", "native argument vectors: noncanonical argument carrier", "type descriptor", "carrier"],
+  ] as const)("detects post-completion %s mutation", (mutation, early, altered, key) => {
+    const f = substrateFixture(scalar);
+    complete(f);
+    if (mutation === "new body") f.pack.arguments.newVector.object.body = [{ op: "ref.null.extern" }];
+    if (mutation === "push locals") f.pack.arguments.push.object.locals.push({ name: "extra", type: { kind: "i32" } });
+    if (mutation === "error body") f.pack.errors.newTypeError.object.body = [{ op: "ref.null.extern" }];
+    if (mutation === "carrier") Object.assign(f.pack.arguments.carrier.object, { name: "altered" });
+    if (early) expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).toThrow(early);
+    else expect(() => requireCompletedNativeInvocationSubstrate(f.tx, f.pack)).not.toThrow();
+    expect(() => f.tx.seal()).toThrow(new RegExp(`altered (completed )?${altered} .*:${key}$`));
+  });
 });
 
 describe("source invocation owns or borrows exactly one substrate", () => {
@@ -362,16 +368,17 @@ describe("source invocation owns or borrows exactly one substrate", () => {
       const f = sourceSubstrateFixture(source, true, displaced),
         substrate = f.substrate!;
       expect(f.invocation.gaps).toEqual([]);
-      expect(f.invocation.methodArities).toEqual([0, 3]);
+      // (#7415, #7354 O2) The getter literal defines an accessor, so the realm's accessor calls add method 1 (a setter).
+      expect(f.invocation.methodArities).toEqual([0, 1, 3]);
       expect(f.pack.arguments).toBe(substrate.arguments);
       expect(f.pack.errors).toBe(substrate.errors);
       expect(substrate.arguments.carrier.typeIndex).toBeLessThan(f.sourceOwner.types.closures.root.typeIndex);
       const shared = nativeInvocationSubstrateReservationInventory(f.tx, substrate).functions;
       const owned = nativeInvocationFunctions(f.tx, f.pack);
       expect(shared).toHaveLength(3);
-      expect(owned).toHaveLength(5);
+      expect(owned).toHaveLength(6); // undefined, is-undefined, method 0/1/3, apply-vector
       expect(shared.some((token) => owned.includes(token))).toBe(false);
-      expect(new Set([...shared, ...owned]).size).toBe(8);
+      expect(new Set([...shared, ...owned]).size).toBe(9);
       const runtime = sourceSubstrateRuntime(f),
         savedThis = { saved: true },
         savedExtras = runtime.newVector();
@@ -419,6 +426,7 @@ describe("source invocation owns or borrows exactly one substrate", () => {
       key + ":undefined",
       key + ":is-undefined",
       key + ":method:0",
+      key + ":method:1", // (#7354 O2) the realm's accessor setter call
       key + ":method:3",
       key + ":apply-vector",
     ]);
