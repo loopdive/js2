@@ -418,6 +418,11 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
     owners: RefusalOwners,
     converts: (call: ts.CallExpression) => boolean,
   ) => readonly IrFunction[];
+  /**
+   * (#7777) {@link legalize} for a derived function a pass made after lowering: it is lowered from no source, so
+   * only its own operations are legalized.
+   */
+  readonly legalizeDerived: (fn: IrFunction, owners: RefusalOwners) => IrFunction;
 }
 
 /** (#7354 U) What the legalization needs to give its refusals an owner (`abort-bodies.ts`). */
@@ -470,6 +475,8 @@ function propertyReadBaseFunction(
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
+ * (#7777) `toPrimitiveOwner`: the unit that holds the program's shared OrdinaryToPrimitive, the entry's initializer; a
+ * program whose entry has none converts in place.
  */
 export function programDynamicContracts(
   input: DynamicSourceInput,
@@ -479,11 +486,13 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
+    toPrimitiveOwner,
     identity,
     propertyReadBase,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
+    readonly toPrimitiveOwner?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
   },
@@ -584,6 +593,18 @@ export function programDynamicContracts(
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
+  let program: LegalizationProgram | undefined;
+  const legalizationProgram = (): LegalizationProgram =>
+    (program ??= {
+      objects,
+      catches: sourceFiles.some(readsCatchPayload),
+      sharedBuiltinCaller: builtinCaller,
+      ownDataGroups: nativeDynamicLane(policy),
+      ...(readBase ? { propertyReadBase: readBase } : {}),
+      sharedToPrimitive: toPrimitiveOwner !== undefined,
+      // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
+      numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
+    });
   return {
     ...provenance,
     scriptVarProperties: propertyVars,
@@ -654,18 +675,16 @@ export function programDynamicContracts(
         sourceFiles,
         globals,
         allocations,
-        {
-          objects,
-          catches: sourceFiles.some(readsCatchPayload),
-          sharedBuiltinCaller: builtinCaller,
-          ownDataGroups: nativeDynamicLane(policy),
-          ...(readBase ? { propertyReadBase: readBase } : {}),
-          // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
-          numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
-        },
+        legalizationProgram(),
         owners,
         converts,
       ),
+    legalizeDerived: (fn, owners) => {
+      const retargeted = retargetNumberToString(fn);
+      const legalized = legalizeOwnDynamicValues(retargeted, allocations, legalizationProgram(), owners);
+      legalizeDynamicAllocations([legalized], allocations);
+      return legalized;
+    },
   };
 }
 
@@ -881,24 +900,8 @@ function legalizeSourceDynamicValues(
     );
   // (#7354 Str2) Number::toString has one binding on this lane, typed or dynamic (number-to-string-target.ts).
   const retargeted = functions.map(retargetNumberToString);
-  // A gap is the refusal of the function it was met in.
-  const owned = <T>(fn: IrFunction, step: () => T): T => {
-    try {
-      return step();
-    } catch (error) {
-      if (!(error instanceof DynamicValueGap)) throw error;
-      throw ownRefusal(
-        new IrUnsupportedError("type-resolution-unsupported", "build", error.message),
-        owners.declarationOf(fn.unitId),
-      );
-    }
-  };
-  const legalized = retargeted.map((fn) =>
-    owned(fn, () =>
-      legalizeDynamicValues(fn, allocations, program, (reason, shared) => owners.abortSite(fn, reason, shared)),
-    ),
-  );
-  if (program.catches) retargeted.forEach((fn) => owned(fn, () => refuseUnadmittedThrows(fn)));
+  const legalized = retargeted.map((fn) => legalizeOwnDynamicValues(fn, allocations, program, owners));
+  if (program.catches) retargeted.forEach((fn) => ownedGap(fn, owners, () => refuseUnadmittedThrows(fn)));
   if (legalized.some((fn, index) => fn !== retargeted[index])) {
     // The logical result still names the carrier before legalization lowers it to its physical representation.
     const carrierReturns = new Set<ts.SignatureDeclaration>();
@@ -913,6 +916,31 @@ function legalizeSourceDynamicValues(
   }
   legalizeDynamicAllocations(legalized, allocations);
   return legalized;
+}
+
+/** A gap is the refusal of the function it was met in. */
+function ownedGap<T>(fn: IrFunction, owners: RefusalOwners, step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    if (!(error instanceof DynamicValueGap)) throw error;
+    throw ownRefusal(
+      new IrUnsupportedError("type-resolution-unsupported", "build", error.message),
+      owners.declarationOf(fn.unitId),
+    );
+  }
+}
+
+/** `fn`'s own operations on the dynamic value, legalized: a gap is its refusal, a run-time abort its site. */
+function legalizeOwnDynamicValues(
+  fn: IrFunction,
+  allocations: AllocSiteRegistry,
+  program: LegalizationProgram,
+  owners: RefusalOwners,
+): IrFunction {
+  return ownedGap(fn, owners, () =>
+    legalizeDynamicValues(fn, allocations, program, (reason, shared) => owners.abortSite(fn, reason, shared)),
+  );
 }
 
 /**
