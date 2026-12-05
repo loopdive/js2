@@ -32,7 +32,8 @@ import {
 } from "../../../runtime/wasmgc/values/string-exotic-bodies.js";
 import {
   buildStringCopyTreeDefinition,
-  buildStringFlattenDefinition,
+  buildStringFlattenEntryDefinition,
+  buildStringFlattenNonFlatDefinition,
 } from "../../../runtime/wasmgc/values/string-flatten-bodies.js";
 import { buildStringUtf8ToFlatDefinition } from "../../../runtime/wasmgc/values/string-utf8-decode-bodies.js";
 import { buildStringEqualityDefinition } from "../../../runtime/wasmgc/values/string-equality-body.js";
@@ -374,10 +375,11 @@ function canonicalDependencies(tx: PhysicalModuleReservations, d: NativeMixedObj
     : { kind: "absent" as const };
   canonical(tx, flatten.copyTree, buildStringCopyTreeDefinition(layout, flatten.worklist.typeIndex, decoder));
   if (flatten.utf8Decoder) canonical(tx, flatten.utf8Decoder, buildStringUtf8ToFlatDefinition(layout));
+  canonical(tx, flatten.flatten, buildStringFlattenEntryDefinition(layout, flatten.nonFlat.handle));
   canonical(
     tx,
-    flatten.flatten,
-    buildStringFlattenDefinition(layout, {
+    flatten.nonFlat,
+    buildStringFlattenNonFlatDefinition(layout, {
       copyTree: flatten.copyTree.handle,
       emptyLiteralGlobalIndex: tx.physicalIndex(flatten.emptyLiteral),
       utf8Decoder: decoder,

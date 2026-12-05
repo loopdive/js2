@@ -13,6 +13,7 @@ import { lowerFunctionAstToIr, planIrCompilation } from "../src/ir/index.js";
 import { IrInvariantError, IrUnsupportedError } from "../src/ir/outcomes.js";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";
+import { ENGINE_REFUSED_REGEXP } from "./helpers/prepared-node-agreement.js";
 
 const options = (): Test262CompileOptions =>
   ({
@@ -27,20 +28,28 @@ const options = (): Test262CompileOptions =>
   }) as Test262CompileOptions;
 
 // (#7354 U) These programs compile without abort bodies: under them a refusal inside a function becomes that
-// function's abort body, and these cases are about the refusal's code.
+// function's abort body, and these cases are about the refusal's code. (#7689) The Prepared path builds every literal
+// its in-module engine compiles, wherever it stands, so the refused literal is one the engine does not compile.
 describe("#7364 — Prepared-path refusals instead of invariant crashes", () => {
-  it.each([
-    ["a literal's .exec", 'var m = /a/.exec("a");'],
-    ["a literal's .test in a function", 'function f() { return /a/.test("a"); }\nf();'],
-    ["a literal's .source", "var s = /a/.source;"],
-    ["a discarded literal", "/a/;"],
-    // Read, so the #3418 dead-binding elision (#7354 F0) keeps the statement.
-    ["a literal bound to a var", "var r = /a/; var t = r;"],
-  ])("refuses a RegExp literal without a provider: %s", async (_label, source) => {
-    const result = await compile(source, options(), undefined, "refuse");
+  it("refuses a RegExp literal without a provider", async () => {
+    const result = await compile(`var m = ${ENGINE_REFUSED_REGEXP}.exec("a");`, options(), undefined, "refuse");
     expect(result.success).toBe(false);
     expect(result.errors.map((error) => [error.code, error.message])).toEqual([
       ["regexp-constructor-unsupported", expect.stringContaining("RegExp literal has no provider")],
+    ]);
+  });
+
+  // (#7689) The literal builds. (#7715) `RegExp.prototype.exec` is a realm function, but the realm builds no named
+  // group's `groups` object and no `d` flag's `indices`, so a program whose literal may need either holds no `exec`:
+  // the call is refused.
+  it.each([
+    ["a named-group", 'var m = /(?<y>a)/.exec("a");'],
+    ["a `d`-flag", 'var m = /a(b)/d.exec("ab");'],
+  ])("refuses %s literal's .exec by the call's name", async (_, source) => {
+    const result = await compile(source, options(), undefined, "refuse");
+    expect(result.success).toBe(false);
+    expect(result.errors.map((error) => error.message)).toEqual([
+      "dynamic operation js.closure.call:1 in a program that creates no function value has no Prepared intrinsic",
     ]);
   });
 });
