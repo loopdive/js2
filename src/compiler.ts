@@ -1,7 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "./ts-api.js";
-import { liftInvocationContext } from "./backend/wasmgc/program/invocation-context.js";
-import { internalGcCarriers } from "./backend/wasmgc/program/internal-gc-carriers.js";
+import { finalizeInternalGcProgram } from "./backend/wasmgc/program/internal-gc-carriers.js";
 import { createPreparedFrontendBoundary, sourceEarlyErrors } from "./compiler/prepared-pipeline-boundary.js";
 import {
   analyzeFiles,
@@ -1401,8 +1400,7 @@ function finalizePipelineModule(
   let sourceMapJson: string | undefined;
   try {
     if (input.preparedStartup && options.target === "standalone" && targetProfile.backend === "wasmgc") {
-      const closed = internalGcCarriers(mod);
-      encodingModule = closed === mod ? mod : liftInvocationContext(closed);
+      encodingModule = finalizeInternalGcProgram(mod);
     }
     if (emitSourceMap) {
       const emitResult = profilePhase("emit-binary-source-map", () => emitBinaryWithSourceMap(encodingModule));
