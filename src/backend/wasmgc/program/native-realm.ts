@@ -499,6 +499,7 @@ function reserveKernelResources(
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
+    split: features.includes("js.object.regexp-split"),
   };
   // (#7699) A RegExp constructed from strings compiles its pattern at run time.
   const regexpCompiler =
@@ -519,7 +520,7 @@ function reserveKernelResources(
       })
     : undefined;
   const regexpMatch =
-    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec)
+    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec || regexpUses.split)
       ? reserveNativeRealmRegExpMatch(
           tx,
           key + ":regexp-vm",
@@ -776,6 +777,7 @@ function fillRealmRegExp(
   });
   k.regexpMatch?.fill({
     kernel,
+    defineData: k.descriptors.defineData.handle,
     ...(k.arrays ? { arrays: k.arrays } : {}),
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
   });

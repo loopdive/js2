@@ -1,16 +1,35 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { FULL_DATA_DESCRIPTOR } from "../../../shared/contracts/descriptor-word.js";
-import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+import { RE_FLAG_U, RE_FLAG_V } from "../../contracts/regexp-bytecode.js";
+import {
+  RE_FIELD_CLASS_TABLE,
+  RE_FIELD_FLAGS,
+  RE_FIELD_NGROUPS,
+  RE_FIELD_NSCRATCH,
+  RE_FIELD_PROG,
+} from "./regexp-carrier-layouts.js";
+import { advanceStringIndexInstrs } from "./regexp-shared-instrs.js";
 import type { NativeStringLayout } from "./string-layouts.js";
 
 interface SplitOperands {
   readonly strings: NativeStringLayout;
   readonly flatten: FuncHandle;
-  readonly indexOf: FuncHandle;
   readonly createArray: FuncHandle;
   readonly defineData: FuncHandle;
   readonly indexKey: FuncHandle;
 }
+
+export interface RegExpSplitOperands {
+  readonly object: TypeHandle;
+  readonly matcherField: number;
+  readonly matcher: TypeHandle;
+  readonly array: TypeHandle;
+  readonly search: FuncHandle;
+  readonly undefinedValue: Instr[];
+}
+
+type Separator = { readonly indexOf: FuncHandle } | RegExpSplitOperands;
 
 const get = (index: number): Instr => ({ op: "local.get", index });
 const put = (index: number): Instr => ({ op: "local.set", index });
@@ -29,9 +48,26 @@ const SUBJECT = 3,
   CURSOR = 10,
   START = 11,
   END = 12;
+const I32 = { kind: "i32" } as const;
+const i32Local = (name: string): LocalDef => ({ name, type: I32 });
 
-/** Split on UTF-16 code units using the realm's existing indexOf and ordinary array property definitions. */
-export function buildStringSplitDefinition(d: SplitOperands): { locals: LocalDef[]; body: Instr[] } {
+type Span = (start: number, end: number) => Instr[];
+type Append = (value: Instr[]) => Instr[];
+type Flatten = (param: number, slot: number) => Instr[];
+
+interface SplitMatcher {
+  readonly locals: LocalDef[];
+  readonly prepare: Instr[];
+  readonly find: Instr[];
+  readonly advance: Instr[];
+  readonly captures: Instr[];
+}
+
+/** String.prototype.split on native string storage, after the observable conversions in the IR caller. */
+export function buildStringSplitDefinition(
+  d: SplitOperands,
+  separator: Separator,
+): { locals: LocalDef[]; body: Instr[] } {
   const { anyStrTypeIdx, nativeStrTypeIdx: flat } = d.strings;
   const field = (local: number, fieldIdx: number): Instr[] => [
     get(local),
@@ -44,7 +80,6 @@ export function buildStringSplitDefinition(d: SplitOperands): { locals: LocalDef
     call(d.flatten),
     put(slot),
   ];
-  // Reuse the subject's UTF-16 storage for the range [start, end).
   const range = (start: number, end: number): Instr[] => [
     get(end),
     get(start),
@@ -69,40 +104,37 @@ export function buildStringSplitDefinition(d: SplitOperands): { locals: LocalDef
     put(COUNT),
   ];
   const done: Instr[] = [get(ARRAY), { op: "return" }];
+  const atLimit: Instr = {
+    op: "if",
+    blockType: empty,
+    then: done,
+  };
+  const limitReached: Instr[] = [get(COUNT), get(LIMIT), { op: "i32.eq" }, atLimit];
+  const matcher =
+    "indexOf" in separator
+      ? stringMatcher(flat, separator.indexOf, flatten)
+      : regExpMatcher(d.strings, separator, range, (value) => [...append(value), ...limitReached]);
   const loop: Instr[] = [
     get(CURSOR),
     get(SIZE),
     { op: "i32.ge_u" },
     { op: "br_if", depth: 1 },
-    get(SUBJECT),
-    { op: "extern.convert_any" },
-    get(SEPARATOR),
-    { op: "extern.convert_any" },
-    get(CURSOR),
-    call(d.indexOf),
-    put(START),
-    // indexOf returns -1 on a miss, which sorts after every valid unsigned index.
+    ...matcher.find,
     get(START),
     get(SIZE),
     { op: "i32.ge_u" },
     { op: "br_if", depth: 1 },
-    get(START),
-    ...field(SEPARATOR, 0),
-    { op: "i32.add" },
-    put(END),
     get(END),
     get(PREVIOUS),
-    { op: "i32.eq" },
+    { op: "i32.le_s" },
     {
       op: "if",
       blockType: empty,
-      then: [get(START), i32(1), { op: "i32.add" }, put(CURSOR)],
+      then: matcher.advance,
       else: [
         ...append(range(PREVIOUS, START)),
-        get(COUNT),
-        get(LIMIT),
-        { op: "i32.eq" },
-        { op: "if", blockType: empty, then: done },
+        ...limitReached,
+        ...matcher.captures,
         get(END),
         put(PREVIOUS),
         get(END),
@@ -112,13 +144,13 @@ export function buildStringSplitDefinition(d: SplitOperands): { locals: LocalDef
     { op: "br", depth: 0 },
   ];
   const ref = { kind: "ref", typeIdx: flat } as const;
-  const int = { kind: "i32" } as const;
   return {
     locals: [
       { name: "subject", type: ref },
-      { name: "separator", type: ref },
+      { name: "separator", type: "indexOf" in separator ? ref : { kind: "ref", typeIdx: separator.matcher } },
       { name: "array", type: { kind: "externref" } },
-      ...["limit", "count", "size", "previous", "cursor", "start", "end"].map((name) => ({ name, type: int })),
+      ...["limit", "count", "size", "previous", "cursor", "start", "end"].map(i32Local),
+      ...matcher.locals,
     ],
     body: [
       ...toUint32(2),
@@ -131,21 +163,172 @@ export function buildStringSplitDefinition(d: SplitOperands): { locals: LocalDef
       { op: "if", blockType: empty, then: done },
       get(1),
       { op: "ref.is_null" },
-      { op: "if", blockType: empty, then: [...append([get(0)]), ...done] },
+      {
+        op: "if",
+        blockType: empty,
+        then: [...append([get(0)]), ...done],
+      },
       ...flatten(0, SUBJECT),
-      ...flatten(1, SEPARATOR),
+      ...matcher.prepare,
       ...field(SUBJECT, 0),
       put(SIZE),
       get(SIZE),
-      ...field(SEPARATOR, 0),
-      { op: "i32.or" },
       { op: "i32.eqz" },
-      { op: "if", blockType: empty, then: done },
+      {
+        op: "if",
+        blockType: empty,
+        then: [
+          ...matcher.find,
+          get(START),
+          { op: "i32.eqz" },
+          get(END),
+          { op: "i32.eqz" },
+          { op: "i32.and" },
+          { op: "if", blockType: empty, then: done },
+        ],
+      },
       { op: "block", blockType: empty, body: [{ op: "loop", blockType: empty, body: loop }] },
       ...append(range(PREVIOUS, SIZE)),
       get(ARRAY),
     ],
   };
+}
+
+function stringMatcher(flat: TypeHandle, indexOf: FuncHandle, flatten: Flatten): SplitMatcher {
+  return {
+    locals: [],
+    prepare: flatten(1, SEPARATOR),
+    find: [
+      get(SUBJECT),
+      { op: "extern.convert_any" },
+      get(SEPARATOR),
+      { op: "extern.convert_any" },
+      get(CURSOR),
+      call(indexOf),
+      put(START),
+      get(START),
+      get(SEPARATOR),
+      { op: "struct.get", typeIdx: flat, fieldIdx: 0 },
+      { op: "i32.add" },
+      put(END),
+    ],
+    advance: [get(START), i32(1), { op: "i32.add" }, put(CURSOR)],
+    captures: [],
+  };
+}
+
+function regExpMatcher(strings: NativeStringLayout, d: RegExpSplitOperands, range: Span, append: Append): SplitMatcher {
+  const [slots, offsets, unicode, groups, group, lo, hi] = [13, 14, 15, 16, 17, 18, 19];
+  const matcher = (fieldIdx: number): Instr[] => [get(SEPARATOR), { op: "struct.get", typeIdx: d.matcher, fieldIdx }];
+  const flat = (fieldIdx: number): Instr[] => [
+    get(SUBJECT),
+    { op: "struct.get", typeIdx: strings.nativeStrTypeIdx, fieldIdx },
+  ];
+  const at = (index: Instr[]): Instr[] => [get(offsets), ...index, { op: "array.get", typeIdx: d.array }];
+  return {
+    locals: [
+      i32Local("matcher-slots"),
+      { name: "match-offsets", type: { kind: "ref", typeIdx: d.array } },
+      ...["unicode", "group-count", "group", "capture-start", "capture-end"].map(i32Local),
+    ],
+    prepare: [
+      get(1),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: d.object },
+      { op: "struct.get", typeIdx: d.object, fieldIdx: d.matcherField },
+      put(SEPARATOR),
+      ...matcher(RE_FIELD_FLAGS),
+      i32(RE_FLAG_U | RE_FLAG_V),
+      { op: "i32.and" },
+      put(unicode),
+      ...matcher(RE_FIELD_NGROUPS),
+      put(groups),
+      get(groups),
+      i32(2),
+      { op: "i32.mul" },
+      ...matcher(RE_FIELD_NSCRATCH),
+      { op: "i32.add" },
+      put(slots),
+      get(slots),
+      { op: "array.new_default", typeIdx: d.array },
+      put(offsets),
+    ],
+    find: [
+      get(CURSOR),
+      put(START),
+      ...matcher(RE_FIELD_PROG),
+      ...matcher(RE_FIELD_CLASS_TABLE),
+      get(slots),
+      ...flat(2),
+      ...flat(1),
+      ...flat(0),
+      get(CURSOR),
+      i32(1),
+      get(offsets),
+      call(d.search),
+      { op: "if", blockType: { kind: "val", type: I32 }, then: at([i32(1)]), else: [i32(-1)] },
+      put(END),
+    ],
+    advance: [
+      ...advanceStringIndexInstrs(
+        { nativeStr: strings.nativeStrTypeIdx, dataTypeIdx: strings.nativeStrDataTypeIdx },
+        SUBJECT,
+        CURSOR,
+        unicode,
+      ),
+      put(CURSOR),
+    ],
+    captures: appendCaptures(d, { groups, group, lo, hi }, range, append, at),
+  };
+}
+
+function appendCaptures(
+  d: RegExpSplitOperands,
+  { groups, group, lo, hi }: { groups: number; group: number; lo: number; hi: number },
+  range: Span,
+  append: Append,
+  at: (index: Instr[]) => Instr[],
+): Instr[] {
+  return [
+    i32(1),
+    put(group),
+    {
+      op: "block",
+      blockType: empty,
+      body: [
+        {
+          op: "loop",
+          blockType: empty,
+          body: [
+            get(group),
+            get(groups),
+            { op: "i32.ge_u" },
+            { op: "br_if", depth: 1 },
+            ...at([get(group), i32(1), { op: "i32.shl" }]),
+            put(lo),
+            ...at([get(group), i32(1), { op: "i32.shl" }, i32(1), { op: "i32.add" }]),
+            put(hi),
+            ...append([
+              get(lo),
+              i32(0),
+              { op: "i32.lt_s" },
+              {
+                op: "if",
+                blockType: { kind: "val", type: { kind: "externref" } },
+                then: d.undefinedValue,
+                else: range(lo, hi),
+              },
+            ]),
+            get(group),
+            i32(1),
+            { op: "i32.add" },
+            put(group),
+            { op: "br", depth: 0 },
+          ],
+        },
+      ],
+    },
+  ];
 }
 
 /** Reduce modulo 2^32 before converting; NaN and the remainder of Infinity saturate to zero. */

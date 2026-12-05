@@ -248,6 +248,7 @@ const ARRAY_CREATING: ReadonlySet<string> = new Set([
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
   "js.object.string-split",
+  "js.object.regexp-split",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",

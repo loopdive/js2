@@ -244,7 +244,11 @@ export const REGEXP_EXEC_METHOD = "exec";
  * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match and `exec`'s Array. Kept here, below both
  * the IR and the backend, so neither imports the other for it.
  */
-export const REGEXP_MATCH_CONTRACTS = Object.freeze(["js.object.regexp-match", "js.object.regexp-exec"] as const);
+export const REGEXP_MATCH_CONTRACTS = Object.freeze([
+  "js.object.regexp-match",
+  "js.object.regexp-exec",
+  "js.object.regexp-split",
+] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;

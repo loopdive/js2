@@ -15590,6 +15590,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/regexp-shared-instrs.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/realm-string-split.ts",
       "state": "clean",
       "layer": "native-runtime"

@@ -18,6 +18,7 @@ import {
   type RegExpBuiltinExecOperands,
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
+import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { regExpExecResult } from "../../../runtime/wasmgc/values/realm-regexp-result.js";
 import type { NativeRealmArrays } from "./native-realm-arrays.js";
 import { reserveNativeStaticRegExpVm } from "./native-regexp-vm.js";
@@ -25,7 +26,7 @@ import type { NativeRegExpPatternCompiler } from "./native-regexp-pattern-compil
 import { RE_FLAG_D } from "../../../runtime/contracts/regexp-bytecode.js";
 import type { reserveNativeRegExpLiteralResources } from "./native-regexp-literals.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
-import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type {
   FunctionReservation,
   GlobalReservation,
@@ -263,7 +264,7 @@ export function reserveNativeRealmRegExpMatch(
   literals: ReturnType<typeof reserveNativeRegExpLiteralResources>,
   words: TypeReservation,
   flatten: NativeStringFlattenReservations,
-  uses: { readonly test: boolean; readonly exec: boolean },
+  uses: { readonly test: boolean; readonly exec: boolean; readonly split?: boolean },
 ) {
   const { layout, types } = flatten.stringPack;
   const text = types.find((type) => type.typeIndex === layout.nativeStrDataTypeIdx);
@@ -278,7 +279,11 @@ export function reserveNativeRealmRegExpMatch(
     results: [I32],
   });
   const exec = uses.exec ? tx.reserveFunction(key + ":exec", "__realm_regexp_exec", matchSignature(EXT)) : undefined;
+  const split = uses.split
+    ? tx.reserveFunction(key + ":split", "__realm_regexp_split", matchSignature(EXT))
+    : undefined;
   function fill(dependencies: {
+    readonly defineData?: FuncHandle;
     readonly kernel: Parameters<typeof buildSourceObjectSetDefinition>[0] &
       Pick<BuiltinFunctionBodyOperands, "text" | "boxNumber" | "typeError" | "exceptionTag" | "undefinedGlobal">;
     readonly arrays?: NativeRealmArrays;
@@ -286,6 +291,30 @@ export function reserveNativeRealmRegExpMatch(
   }): void {
     const { kernel, arrays, stepCapThrow } = dependencies;
     vm.fill(stepCapThrow);
+    if (split) {
+      if (!arrays?.indexKey || dependencies.defineData === undefined)
+        throw new Error("native RegExp split requires realm arrays");
+      tx.fillFunction(
+        split,
+        buildStringSplitDefinition(
+          {
+            strings: layout,
+            flatten: flatten.flatten.handle,
+            createArray: arrays.create.handle,
+            defineData: dependencies.defineData,
+            indexKey: arrays.indexKey.handle,
+          },
+          {
+            object: regexp.carrier.typeIndex,
+            matcher: literals.carrier.typeIndex,
+            matcherField: REALM_REGEXP_MATCHER_FIELD,
+            array: words.typeIndex,
+            search: vm.search.handle,
+            undefinedValue: builtinUndefined(kernel),
+          },
+        ),
+      );
+    }
     tx.fillFunction(setProperty, buildSourceObjectSetDefinition(kernel, arrays?.define.handle));
     if (match)
       tx.fillFunction(
@@ -390,9 +419,16 @@ export function reserveNativeRealmRegExpMatch(
   return Object.freeze({
     match,
     exec,
+    split,
     fill,
     globals: vm.globals,
     types: vm.types,
-    functions: Object.freeze([...vm.functions, setProperty, ...(match ? [match] : []), ...(exec ? [exec] : [])]),
+    functions: Object.freeze([
+      ...vm.functions,
+      setProperty,
+      ...(match ? [match] : []),
+      ...(exec ? [exec] : []),
+      ...(split ? [split] : []),
+    ]),
   });
 }
