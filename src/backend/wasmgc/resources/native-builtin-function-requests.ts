@@ -61,6 +61,8 @@ export interface NativeBuiltinObject {
   /** (#7352) %Array.prototype%, itself an array. */
   readonly array?: true;
   readonly properties: readonly NativeBuiltinProperty[];
+  /** The source exposes this partial singleton’s ordinary properties; its initial shape comes from the realm catalog. */
+  readonly ordinaryProperties?: true;
   /** (#7609) An object the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
 }

@@ -38,7 +38,23 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
 ];
 /** The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown. */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor)),
+  ...(d.partialObjectShapes.length
+    ? [
+        {
+          op: "block",
+          blockType: empty,
+          body: [
+            ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+              get(cursor),
+              { op: "global.get", index: singleton },
+              call(d.sameValue),
+              { op: "br_if", depth: 0 },
+            ]),
+            ...abortIfUnmodelled(d, object(d, cursor)),
+          ],
+        } satisfies Instr,
+      ]
+    : abortIfUnmodelled(d, object(d, cursor))),
   ...object(d, cursor),
   { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
   { op: "extern.convert_any" },

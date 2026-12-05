@@ -49,6 +49,7 @@ export function planNativeRealmLiterals(
       // (#7354 G1) Only the rows the realm holds: a family the program never reaches adds no string to it.
       ...heldRows.flatMap((row) => [
         ...(row.callable ? [row.callable.initialName] : []),
+        ...(row.initialStringKeys ?? []),
         // (#7354 A1) A key whose value the realm does not hold is no property it seeds (`Array.prototype.map`).
         ...row.properties
           .filter((property) => !unheldMember(property))

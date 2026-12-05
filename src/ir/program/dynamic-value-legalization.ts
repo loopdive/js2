@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { MATH_ID, MATH_OWN_PROPERTIES_SELECTOR } from "../../runtime/contracts/native-realm-catalog.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
 
 /**
@@ -350,6 +351,8 @@ export function legalizeDynamicValues(
         if (toPrimitive !== undefined)
           return conversions.toPrimitiveBody(instr, instr.args[0]!, toPrimitive, instr.result!);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
+        if (realmIntrinsic === MATH_ID && program.objects.mathOwnProperties)
+          return builders.selectorCall("js.object.intrinsic", [], MATH_OWN_PROPERTIES_SELECTOR, instr.result!);
         if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
