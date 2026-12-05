@@ -183,7 +183,7 @@ export function reserveNativeRealmRegExpResources(
       ],
     });
   }
-  return Object.freeze({ recipe, carrier, create, isRegExp, construct: construction?.construct, fill });
+  return Object.freeze({ recipe, carrier, matcher, create, isRegExp, construct: construction?.construct, fill });
 }
 
 export interface NativeRealmRegExpConstruction {
