@@ -105,6 +105,9 @@ import {
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_ID,
+  REGEXP_EXEC_ID,
+  REGEXP_PROTOTYPE_ID,
+  REGEXP_TEST_ID,
   NATIVE_WRAPPER_CONSTRUCTORS,
   realmMethodId,
 } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -133,7 +136,13 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
-import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
+import {
+  REALM_REGEXP_MATCHER_FIELD,
+  type reserveNativeRealmRegExpMatch,
+  type reserveNativeRealmRegExpResources,
+} from "./native-realm-regexp.js";
+import { buildRegExpLineTerminatorRange } from "../../../runtime/wasmgc/values/regexp-line-terminator-range.js";
+import { REGEXP_LINE_TERMINATOR_SOURCE } from "../../../runtime/contracts/regexp-bytecode.js";
 import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
 
@@ -384,6 +393,43 @@ const ROWS = {
   "js.object.construct-regexp": {
     binds: ({ regexp }) => regexp?.construct ?? fail("missing RegExp construction"),
     literals: ["lastIndex", "SyntaxError", "Invalid regular expression"],
+  },
+  "js.object.try-regexp-line-terminator-range": {
+    signature: { params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF], results: [I32] },
+    literals: ["exec", "slice", "lastIndex", REGEXP_LINE_TERMINATOR_SOURCE],
+    body: (deps, tx) => {
+      const { kernel, flatten, regexp } = deps;
+      const operands = nativeBuiltinFunctionOperands(tx, kernel);
+      const slice = realmMethodId("String.prototype", "slice");
+      const stringPrototype = operands.objects.find(({ id }) => id === "%String.prototype%");
+      const regexpPrototype = operands.objects.find(({ id }) => id === REGEXP_PROTOTYPE_ID);
+      const ids = new Set(kernel.entries.map(({ id }) => id));
+      if (
+        !regexp ||
+        !stringPrototype ||
+        !regexpPrototype ||
+        !ids.has(slice) ||
+        !ids.has(REGEXP_TEST_ID) ||
+        !ids.has(REGEXP_EXEC_ID)
+      )
+        return { locals: [], body: [{ op: "i32.const", value: -1 }] };
+      const key = literalKey(tx, deps);
+      const singleton = (id: string) =>
+        tx.physicalIndex(nativeBuiltinFunctionSingletonBinding(tx, kernel, id).singleton);
+      return buildRegExpLineTerminatorRange({
+        kernel: operands,
+        strings: flatten.stringPack.layout,
+        flatten: flatten.flatten.handle,
+        object: regexp.carrier.typeIndex,
+        matcher: regexp.matcher.typeIndex,
+        matcherField: REALM_REGEXP_MATCHER_FIELD,
+        lastIndex: key("lastIndex"),
+        source: key(REGEXP_LINE_TERMINATOR_SOURCE),
+        test: singleton(REGEXP_TEST_ID),
+        exec: { prototype: regexpPrototype.global, key: key("exec"), singleton: singleton(REGEXP_EXEC_ID) },
+        slice: { prototype: stringPrototype.global, key: key("slice"), singleton: singleton(slice) },
+      });
+    },
   },
   "js.object.regexp-match": {
     binds: ({ regexpMatch }) => regexpMatch?.match ?? fail("missing RegExp VM"),

@@ -528,6 +528,7 @@
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/regexp-line-terminator-range.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
         "src/runtime/wasmgc/values/regexp-shared-instrs.ts",
@@ -1972,6 +1973,7 @@
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
+        "src/runtime/wasmgc/values/regexp-line-terminator-range.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
         "src/runtime/wasmgc/values/regexp-shared-instrs.ts"
@@ -17376,6 +17378,22 @@
       "nextBoundary": "Move the source-only method selector to the frontend once the configured TypeScript facade is available inside that boundary."
     },
     {
+      "path": "src/ir/analysis/regexp-line-terminator-range.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "acorn-performance",
+      "nextBoundary": "Keep the syntax-only range recognition with the source planner when migrating the TypeScript facade."
+    },
+    {
+      "path": "src/ir/regexp-range-test-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "acorn-performance",
+      "nextBoundary": "Keep symbolic IR lowering separate from the native string and RegExp proof while migrating the source planner."
+    },
+    {
       "path": "src/ir/ascii-prefix-lowering.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18672,6 +18690,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-test-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-line-terminator-range.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
