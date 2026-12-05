@@ -13429,6 +13429,14 @@
       "nextBoundary": "Builder-slot lowering uses an injected emitter and only type-imports the clean semantic IR nodes, the still-unmigrated string emitter contract and the backend-wasmgc builder slot shapes; establish a complete generic lowering contract closure before activation."
     },
     {
+      "path": "src/ir/lowering/with-statement.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "4206",
+      "nextBoundary": "Keep the Script producer's Object Environment Record resolution on the shared property-presence and write operations as more statement shapes gain support."
+    },
+    {
       "path": "src/ir/lower.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

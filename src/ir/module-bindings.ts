@@ -40,7 +40,11 @@ import {
   moduleBindingDeclarationOrder,
   moduleBindingLexicalFlags as lexicalFlags,
 } from "./module-init-vars.js";
-import { isTopLevelStatementDeclaration, type ScriptVarModel } from "../shared/var-declaration-lists.js";
+import {
+  withVarDeclarationSymbol,
+  isTopLevelStatementDeclaration,
+  type ScriptVarModel,
+} from "../shared/var-declaration-lists.js";
 import {
   IrPlanningIdentityInvariantError,
   requireIrPlanningOwnerUnitId,
@@ -998,19 +1002,9 @@ const NON_F64_NATIVE_NUMBER_ALIASES = new Set(["i8", "i16", "i32", "u8", "u16", 
 
 // ── (#4218 Phase 1) Binding queries through the oracle ────────────────
 //
-// The binding-resolution helpers below used to call
-// `checker.getSymbolAtLocation` directly — the single largest remaining
-// TS5-checker consumer after the lib-walk removal (~20k calls/corpus run).
-// They now go through the `TypeOracle` surface (`valueDeclarationOf` /
-// `declarationsOf`, added by #4218 P1): under the `checker` backend the
-// memoized `TsCheckerOracle` answers (same checker, per-node cache); under
-// the `inhouse` backend the binder answers with no checker at all.
-// Mirrors the `UpdateRetypeQuerySource` pattern in update-retyped-bindings.ts.
+// #4218 P1: the memoized checker oracle and the in-house binder share declaration lookup.
+// The checker can additionally recover lexical var declarations obscured by a with environment.
 type BindingQuerySource = ts.TypeChecker | Pick<TypeOracle, "valueDeclarationOf" | "declarationsOf">;
-
-function bindingOracle(source: BindingQuerySource): Pick<TypeOracle, "valueDeclarationOf" | "declarationsOf"> {
-  return "valueDeclarationOf" in source && "declarationsOf" in source ? source : checkerOracleOf(source);
-}
 
 /** Ordered declaration candidates: value declaration first, then the full
  * merged list — the exact priority the raw
@@ -1018,8 +1012,11 @@ function bindingOracle(source: BindingQuerySource): Pick<TypeOracle, "valueDecla
 export function bindingDeclarationCandidates(
   node: ts.Identifier,
   source: BindingQuerySource,
+  model?: ScriptVarModel,
 ): readonly (ts.Declaration | undefined)[] {
-  const oracle = bindingOracle(source);
+  const lexical = "resolveName" in source && withVarDeclarationSymbol(node, source, model);
+  if (lexical) return lexical.declarations ?? [];
+  const oracle = "declarationsOf" in source ? source : checkerOracleOf(source);
   const candidates = [oracle.valueDeclarationOf(node), ...oracle.declarationsOf(node)];
   return scriptVarBehindLibGlobal(node, candidates) ?? candidates;
 }
@@ -1106,7 +1103,7 @@ export function moduleBindingDeclarations(
 ): IrModuleBindingDeclaration[] {
   const sourceFile = node.getSourceFile();
   const direct = new Set<IrModuleBindingDeclaration>();
-  for (const candidate of bindingDeclarationCandidates(node, checker))
+  for (const candidate of bindingDeclarationCandidates(node, checker, model))
     if (isModuleBindingDeclaration(candidate, sourceFile, model)) direct.add(candidate);
   return [...direct].sort((a, b) => a.pos - b.pos);
 }
@@ -1132,7 +1129,7 @@ function directTopLevelDeclaration(
   const sourceFile = node.getSourceFile();
   const declaration = uniqueTopLevelVariableDeclaration(node, checker, model, true);
   if (!declaration) return undefined;
-  const candidates = bindingDeclarationCandidates(node, checker);
+  const candidates = bindingDeclarationCandidates(node, checker, model);
   if (candidates.length === 0) return undefined;
   if (lexicalFlags(declaration) !== 0) return declaration;
 
