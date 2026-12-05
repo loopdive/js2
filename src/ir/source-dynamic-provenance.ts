@@ -164,8 +164,8 @@ export function sourceDynamicProvenance(
     const node = skipOuterExpressions(expression);
     // (#7806) TypeScript 5.9.3 throws typing a late-bound expando function on a Script global
     // (`pp[Symbol.iterator] = function …`) or its assignment, so neither is asked: an `=` or `,` evaluates to its right
-    // operand (whatever the checker types an assignment declaration), and a function or class expression is never
-    // checker `any`.
+    // operand, even where the checker types an assignment declaration by its left, and a function or class expression
+    // is never checker `any`.
     if (yieldsRight(node)) return walk(node.right, question);
     if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);

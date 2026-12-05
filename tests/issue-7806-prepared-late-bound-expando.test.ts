@@ -25,7 +25,12 @@ const NESTED_RECEIVER = `var out = "";
   a.b[Symbol.iterator] = function () {};
   out += typeof a.b[Symbol.iterator] === "function";`;
 
-it.each([PROTOTYPE_ALIAS, OBJECT_LITERAL, NESTED_RECEIVER])(
+const COMMA_WRAPPED = `var out = "";
+  var o = {};
+  (0, o[Symbol.iterator] = function () {});
+  out += typeof o[Symbol.iterator] === "function";`;
+
+it.each([PROTOTYPE_ALIAS, OBJECT_LITERAL, NESTED_RECEIVER, COMMA_WRAPPED])(
   "stores a late-bound Symbol-keyed function expando at Script top level: %#",
   async (body) => {
     await agreesWithNode(body, true, runnerOptions());

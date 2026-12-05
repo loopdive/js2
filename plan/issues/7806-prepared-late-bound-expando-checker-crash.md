@@ -120,6 +120,22 @@ Commit on `d3ff7357` (adversarial review of `71c63d60`):
 - The comment and the plan no longer claim the checker types `=` by its right operand.
 - Test: a nested receiver `a.b[Symbol.iterator] = function () {}` at Script top level (crashed on `b2b4a981`).
 
+Fresh exact-head review of `264902a8`: APPROVE, no blocker. Its findings are settled here:
+
+- Two answers change by design, both towards the runtime value:
+  - A cast to `any` on the right of `=` or `,` (`x = (1 as any)`, JS `x = /** @type {any} */ (o.p)`) is no longer
+    seen, because `walk(node.right)` strips the cast before the query. That is the gap `walk` already has for a bare
+    cast operand (`var z = (1 as any)`, `a || (1 as any)`). References to such a binding are still typed through
+    `bindingCarries`. test262 and acorn scripts carry no TS or JSDoc casts, and the corpus bytes are identical.
+  - Where the checker types an assignment declaration by its left (`module.exports = {}`, the object-literal expando
+    kinds), the walk now answers by the right operand, which is the runtime value.
+- Test: comma-wrapped `(0, o[Symbol.iterator] = function () {})` at Script top level. The arrow and class arms
+  of the skip have no compiling repro: a later, unrelated check refuses a Script top-level closure without a
+  return type annotation.
+- `isFunctionOrClassExpression` repeats the inline test in `src/ir/logical-assignment-name-targets.ts`. Folding
+  the two into one shared predicate is left to a cleanup outside this fix.
+- The comment on the skip is reworded.
+
 ### Follow-up (not fixed here, tracked as #7824): a Script global initialized by the expando assignment
 
 `var f = o[Symbol.iterator] = function () {};` and `var f = (0, o[Symbol.iterator] = function () {});` at Script
