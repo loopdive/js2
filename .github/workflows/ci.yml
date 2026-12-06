@@ -1055,9 +1055,10 @@ jobs:
   # TWO-PHASE ROLLOUT. Until the post-merge bank seeds the baseline from a
   # complete run on main, the gate is in SEED mode: it prints the proposed
   # red list and exits 0, and the shard step is continue-on-error. The merged
-  # gate fails only a run that cannot be scored (#7860); the jobs are skipped
-  # on pull requests, so a not-yet-required job can never make a PR UNSTABLE
-  # (which `auto-enqueue` skips, #3878/#3904). From the first seeded commit
+  # gate fails only a run that cannot be scored, and only on a push to main
+  # (#7860); the jobs are skipped on pull requests and advisory in the queue,
+  # so a not-yet-required job can never make a PR UNSTABLE (which
+  # `auto-enqueue` skips, #3878/#3904) or park it. From the first seeded commit
   # on, both steps are fatal, and `issue-tests-gate` is ready to be added to the main ruleset
   # (scripts/enable-branch-protection.sh REQUIRED_AFTER_SEEDING,
   # docs/ci-policy.md §7). A PR excuses a file it must leave red with
@@ -1132,7 +1133,10 @@ jobs:
 
   issue-tests-gate:
     needs: [changes, issue-tests-shard]
-    if: always() && needs.changes.outputs.code == 'true'
+    # (#7860) Not when the shards were cancelled: a queue run whose group merged
+    # first cancels them, there is nothing to score, and the gate no longer
+    # swallows "cannot be scored" — a failure there would park the PR.
+    if: always() && needs.changes.outputs.code == 'true' && needs.issue-tests-shard.result != 'cancelled'
     runs-on: ubuntu-latest
     steps:
       # The gate needs only node builtins: its own scripts, the baseline, the
@@ -1175,10 +1179,13 @@ jobs:
           pattern: issue-tests-partial-*
           path: issue-tests-partials
           merge-multiple: true
-      # (#7860) Not continue-on-error: seed mode already exits 0 for any red set,
-      # and fails only a run that cannot be scored (a lost or incomplete shard
-      # partial, a file no report carries), which must never pass silently.
+      # (#7860) Seed mode already exits 0 for any red set and fails only a run
+      # that cannot be scored (a lost or incomplete shard partial, a file no
+      # report carries). On a push to main that fails the job, loudly. In the
+      # merge queue the failure would auto-park the PR for a CI coverage gap
+      # that is not the PR's verdict, so there it stays advisory.
       - name: Gate the merged root suite (#6783)
+        continue-on-error: ${{ github.event_name == 'merge_group' }}
         env:
           MERGE_PARTIALS_DIR: issue-tests-partials
           KNOWN_FAILURES_FETCH_BASE: "1"

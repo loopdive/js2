@@ -75,8 +75,15 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
    - `mergeKnownPartials` reports a `complete: false` partial as a run failure.
    - `scoreKnownFailures` makes seed mode fail a run that cannot be scored: an integrity failure or an unexplained
      problem. Seed mode still passes any red set.
-   - With that, the merged `Gate the merged root suite` step needs no `continue-on-error`, and drops it. These jobs
-     are skipped on pull requests, so this cannot make a PR `UNSTABLE` (#3878).
+   - With that, the merged `Gate the merged root suite` step drops `continue-on-error` on a push to main, where it
+     now fails loudly.
+   - **The merge queue is the exception.** `auto-park-merge-group-failure.mjs` parks a PR when a queue run has a
+     failed job. Queue runs routinely cancel the shards when the group merges first, and the gate then exited 2
+     ("MERGE_PARTIALS_DIR … does not exist"), which `continue-on-error` used to hide. So:
+     - the gate job is skipped when `issue-tests-shard` was cancelled, because there is nothing to score;
+     - in `merge_group` the merged step stays `continue-on-error`, because a coverage gap there is not the PR's
+       verdict and the push run on main is the measurement of record.
+   - These jobs are skipped on pull requests, so nothing here can make a PR `UNSTABLE` (#3878).
    - The shard step keeps `continue-on-error` in seed mode: the merged gate is where a lost or incomplete shard
      fails.
 4. **Shards: 8 → 12**, still round-robin (`shardSlice`). 602+ minutes over 12 is about 50 minutes per shard, against
