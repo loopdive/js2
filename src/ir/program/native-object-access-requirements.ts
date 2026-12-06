@@ -2,6 +2,8 @@
 import type { AllocSiteId, IrClosureSignature, IrInstr, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
+import { FRESH_ORDINARY_RECORD_WIDTH } from "../../shared/contracts/ordinary-record-layout.js";
+import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
@@ -100,6 +102,19 @@ function selectorOf(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Defin
   return last?.kind === "const" && last.value.kind === "i32" ? last.value.value : undefined;
 }
 
+/** Read the assignment order and verify that the packed slots agree with its literal keys. */
+function requireFreshRecordKeys(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): string[] {
+  const keys = call.args.slice(1, FRESH_ORDINARY_RECORD_WIDTH + 1).map((value) => {
+    const key = original(value, definitions)?.instruction;
+    if (key?.kind !== "string.const") fail("fresh record initializer needs literal keys");
+    return key.value;
+  });
+  const packed = freshOrdinaryRecordSlots(keys);
+  if (packed === undefined || selectorOf(call, definitions) !== packed)
+    fail("fresh record initializer has no matching ordinary slot plan");
+  return keys;
+}
+
 function definitionsFor(
   demands: NativeStringValueDemands,
   index: NativeStringValueOwnerIndex,
@@ -175,6 +190,13 @@ function pairOperations(
     same(row.region, original.region, "property operation region changed across projection");
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
+    if (row.feature === "js.object.try-initialize-fresh") {
+      same(
+        requireFreshRecordKeys(original.call, semanticDefs),
+        requireFreshRecordKeys(row.call, projectedDefs),
+        "fresh record initializer keys changed across projection",
+      );
+    }
     if (row.feature.startsWith("js.object.define-")) {
       const originalMask = mask(original.call, semanticDefs),
         projectedMask = mask(row.call, projectedDefs);
