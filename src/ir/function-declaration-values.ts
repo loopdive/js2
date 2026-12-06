@@ -39,6 +39,8 @@ import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../frontend/function-export-signature.js";
 import { findConstructorImplementation, isClassDefinition } from "../shared/class-syntax.js";
+import { functionInstanceName } from "../shared/named-evaluation.js";
+import { emitThrowTypeErrorIf } from "./throw-type-error.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 
@@ -108,8 +110,9 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
 
 /**
  * Top-level function declarations read as values at startup. In a Module graph, a declaration in a leaf is
- * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A call's callee is no value read: a call
- * stays the declaration's direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
+ * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A function's
+ * call is no value read: it stays the declaration's direct call; (#7844) a class's call is one, since a class has no
+ * direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
  * its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
@@ -412,8 +415,8 @@ function liftTrampoline(cx: FunctionValueHost, value: SourceCallableUnit, signat
 /**
  * (#7844) A class constructor's [[Call]] throws a TypeError (§10.2.1 step 2). Its trampoline takes the record of the
  * [[Construct]] that dispatched to it (`js.closure.take-new-target` of its own function object: `undefined` unless the
- * record is this object, and cleared either way) before any argument is used, and throws the realm's TypeError
- * (`js.object.create-type-error`, the legalization's own error contract) where there is none.
+ * record is this object, and cleared either way) before any argument is used, and throws the realm's TypeError where
+ * there is none. The message names the class as its `name` property does (NamedEvaluation included).
  */
 function throwUnlessConstructed(
   builder: IrFunctionBuilder,
@@ -423,16 +426,13 @@ function throwUnlessConstructed(
 ): void {
   const own = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
   const newTarget = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_TAKE_NEW_TARGET), [own], irDynamic())!;
-  const message = `Class constructor ${node.name?.text ?? ""} cannot be invoked without 'new'`;
-  builder.emitIfStmt({
-    cond: builder.emitTagTest(newTarget, JS_TAG_IDS.Undefined),
-    then: builder.collectBodyInstrs(() => {
-      const text = builder.emitCoerceToExternref(builder.emitStringConst(message));
-      const error = builder.emitCall(irIntrinsicFuncRef("js.object.create-type-error"), [text], irDynamic())!;
-      builder.emitThrow(builder.emitCoerceToExternref(error));
-    }),
-    else: [],
-  });
+  const message = `Class constructor ${functionInstanceName(node) ?? ""} cannot be invoked without 'new'`;
+  emitThrowTypeErrorIf(
+    builder,
+    builder.emitTagTest(newTarget, JS_TAG_IDS.Undefined),
+    message,
+    "js.object.create-type-error",
+  );
 }
 
 /**

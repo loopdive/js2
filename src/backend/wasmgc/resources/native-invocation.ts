@@ -702,15 +702,10 @@ function fillNewTarget(
   newTarget: NonNullable<NativeInvocationReservations["newTarget"]>,
   undefinedGlobal: number,
 ): void {
-  const constructCallee = tx.physicalIndex(newTarget.constructCallee);
+  const state = { constructCallee: tx.physicalIndex(newTarget.constructCallee), undefinedGlobal };
   tx.fillGlobal(newTarget.constructCallee, [{ op: "ref.null.eq" }]);
-  if (newTarget.publish)
-    tx.fillFunction(newTarget.publish, { locals: [], body: buildPublishConstructBody(constructCallee) });
-  if (newTarget.take)
-    tx.fillFunction(newTarget.take, {
-      locals: [],
-      body: buildTakeNewTargetBody({ undefined: undefinedGlobal, constructCallee }),
-    });
+  if (newTarget.publish) tx.fillFunction(newTarget.publish, { locals: [], body: buildPublishConstructBody(state) });
+  if (newTarget.take) tx.fillFunction(newTarget.take, { locals: [], body: buildTakeNewTargetBody(state) });
 }
 
 /** (#7557) The dispatcher's built-in arm: the caller's global, its arity's method, the argument vector's layout. */

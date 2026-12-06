@@ -20,6 +20,7 @@ import { ts } from "../ts-api.js";
 import { isNonReferenceName, outermostParenthesized } from "../shared/binding-writes.js";
 import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
 import { isSimpleParameterList } from "../shared/is-strict-function.js";
+import { isDirectEvalCall } from "../shared/body-references-own-this.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
@@ -235,7 +236,7 @@ function bodyRefusal(member: ts.MethodDeclaration | ts.ConstructorDeclaration): 
   if (!isSimpleParameterList(member.parameters)) return "a parameter list that is not simple";
   if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return "a `super` reference (#7488)";
   if (ownArgumentsObjectUse(member) === "other") return "an `arguments` use beyond `arguments.length`";
-  if (holds(member, isDirectEval)) return "a direct `eval` call";
+  if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }
 
@@ -245,9 +246,6 @@ function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
     test(child) || (!ts.isClassLike(child) && (ts.forEachChild(child, visit) ?? false));
   return ts.forEachChild(member, visit) ?? false;
 }
-
-const isDirectEval = (node: ts.Node): boolean =>
-  ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "eval";
 
 const unitless = (identity: IrPlanningIdentityContext, member: ts.ClassElement): string | undefined => {
   const unitId = identity.unitIdByDeclaration.get(member);

@@ -3,6 +3,7 @@
 import type { TypeDef } from "../../../wasm/model/module-records.js";
 import type { FuncHandle, Instr, ValType } from "../../../wasm/model/instructions.js";
 import { CLOSURE_ARITY_FIELD_IDX } from "./closure-layouts.js";
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 import type { ClosureInvocationArityEntry, ClosureInvocationLayout } from "./closure-invocation-types.js";
 
 /**
@@ -351,39 +352,40 @@ export function buildPublishArgcBody(state: Omit<ClosureArgumentState, "extrasAr
   ];
 }
 
-/** WasmGC's abstract `eq` heap type: a record and a function object compare by identity (`ref.eq`). */
-const EQ_HEAP = -19;
 const asEq = (local: number): Instr[] => [
   { op: "local.get", index: local },
   { op: "any.convert_extern" },
-  { op: "ref.cast_null", typeIdx: EQ_HEAP },
+  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
 ];
 
+/** (#7844) The new.target protocol's globals: the record of [[Construct]]'s callee, and the realm's `undefined`. */
+export interface NewTargetState {
+  readonly constructCallee: number;
+  readonly undefinedGlobal: number;
+}
+
 /** (#7844) [[Construct]]'s half of the new.target protocol: record the callee (parameter 0) it dispatches to. */
-export function buildPublishConstructBody(constructCallee: number): Instr[] {
-  return [...asEq(0), { op: "global.set", index: constructCallee }];
+export function buildPublishConstructBody(state: NewTargetState): Instr[] {
+  return [...asEq(0), { op: "global.set", index: state.constructCallee }];
 }
 
 /**
  * (#7844) An observer's entry half: the function object it is (parameter 0) where the record is that very object, else
- * `undefined`; the record is cleared either way, so no other entry and no later [[Call]] can read it.
+ * `undefined`; the record is cleared either way, so no other entry and no later [[Call]] can read it. A record and a
+ * function object compare by identity (`ref.eq`).
  */
-export function buildTakeNewTargetBody(globals: {
-  readonly undefined: number;
-  readonly constructCallee: number;
-}): Instr[] {
-  const { constructCallee } = globals;
+export function buildTakeNewTargetBody(state: NewTargetState): Instr[] {
   return [
-    { op: "global.get", index: constructCallee },
+    { op: "global.get", index: state.constructCallee },
     ...asEq(0),
     { op: "ref.eq" },
     { op: "ref.null.eq" },
-    { op: "global.set", index: constructCallee },
+    { op: "global.set", index: state.constructCallee },
     {
       op: "if",
       blockType: { kind: "val", type: { kind: "externref" } },
       then: [{ op: "local.get", index: 0 }],
-      else: [{ op: "global.get", index: globals.undefined }, { op: "extern.convert_any" }],
+      else: [{ op: "global.get", index: state.undefinedGlobal }, { op: "extern.convert_any" }],
     },
   ];
 }
