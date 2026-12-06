@@ -239,6 +239,16 @@ Per the foundations-first rule, the IR chooses its own representation here.
 Delivery: one held PR per step, one child issue each, with #7838 as the parent that lists them. Each PR gets a fresh
 adversarial review against the IR quality rule, gc A/B, `check:prepared-bytes`, Node 25, and acorn M1 and M2.
 
+5. **(2026-12-06, on #7840's review) A class [[Call]] without `new` is refused at select, with documented holes.**
+   A class constructor can run without `new` only through a computed `constructor` key or a reflective read with a
+   variable key; those programs can give a wrong result instead of a TypeError until #7844 lands (CE → at worst fail,
+   never pass → fail). Refusing every computed key instead costs all of step 1's yield (99 → 0 of the 4,538 class
+   rows: the harness's `b[i]`). Each hole is pinned by a test that #7844 flips. **#7844 (the new.target protocol)
+   comes right after #7840**, ahead of #7841 and #7842.
+
+Children, in delivery order: #7840 (step 1), #7844 (new.target protocol; closes the step-1 holes), #7841 (step 2),
+#7842 (step 3).
+
 ### Related walls, named and not owned
 
 - Generator and async methods (half the sample): the generator foundation on the standalone Prepared path.
