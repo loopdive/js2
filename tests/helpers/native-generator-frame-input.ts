@@ -14,7 +14,7 @@ import { asValueId } from "../../src/ir/nodes.js";
 import { preparedIrCallableSignature } from "../../src/ir/program/abi-signatures.js";
 import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
 import type { PreparedIrProgram } from "../../src/ir/program.js";
-import type { PreparedNativeAsyncFrameInput } from "../../src/ir/program/prepared-native-async-frame-plan.js";
+import type { PreparedNativeFrameInput } from "../../src/ir/program/prepared-async-frame-contracts.js";
 import type { PreparedIrFunction } from "../../src/ir/runtime/contracts/prepared.js";
 import type { IrFuncRef } from "../../src/ir/core/value-references.js";
 import { requireProgram, sourceInput } from "./typed-program-fixtures.js";
@@ -94,7 +94,7 @@ export function generatorFrameInput(
     params: [{ value: asValueId(0), type: F64, name: "seed" }],
   },
   target: "standalone" | "host" = "standalone",
-): PreparedNativeAsyncFrameInput {
+): PreparedNativeFrameInput {
   const fn = { ...abi.run, ...main, name: abi.run.name, unitId: abi.run.unitId, asyncPlan: plan };
   return { ...abi.base, target, fn: { ...fn, asyncRuntime: adapterRuntime(plan, target) } };
 }

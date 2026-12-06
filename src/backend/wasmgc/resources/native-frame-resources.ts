@@ -5,8 +5,8 @@ import type {
   NativeFrameBridge,
   PreparedFrameOutcome,
   PreparedNativeAsyncFramePlan,
+  PreparedNativeFrameInput,
 } from "../../../ir/program/prepared-async-frame-contracts.js";
-import type { PreparedNativeAsyncFrameInput } from "../../../ir/program/prepared-native-async-frame-plan.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
 import { FRAME_AUXILIARIES } from "../../../shared/contracts/frame-auxiliaries.js";
 import { assertPreparedIrAsyncRuntimeCurrent } from "../../../ir/runtime/async-attachment.js";
@@ -25,10 +25,11 @@ import type {
   PreparedIrFrameMapping,
 } from "../../../runtime/wasmgc/async/prepared-async-frame-types.js";
 import { NativeFrameBindings } from "./native-frame-bindings.js";
-import type { PreparedFrameReservations } from "./prepared-frame-layout.js";
+import { frameValType, type PreparedFrameReservations } from "./prepared-frame-layout.js";
 
-const ext = { kind: "externref" } as const,
-  f64 = { kind: "f64" } as const;
+/** The externref type every native frame signature uses. */
+export const ext = { kind: "externref" } as const;
+const f64 = { kind: "f64" } as const;
 
 export function fail(detail: string): never {
   throw new Error(`native frame: ${detail}`);
@@ -52,14 +53,14 @@ type NativeFramePlan<K extends IrAsyncPlan["kind"]> = Pick<
 /** What a resource module recorded when it reserved the frame. */
 export interface NativeFrameOwner<P> {
   readonly tx: PhysicalModuleReservations;
-  readonly input: PreparedNativeAsyncFrameInput;
+  readonly input: PreparedNativeFrameInput;
   readonly plan: P;
 }
 
 /** The kind-specific inputs of the binding: the plan kind, its planner and the frame fields its plan reserved. */
 export interface NativeFrameKind<K extends IrAsyncPlan["kind"], P> {
   readonly kind: K;
-  readonly replan: (input: PreparedNativeAsyncFrameInput) => PreparedFrameOutcome<P, string>;
+  readonly replan: (input: PreparedNativeFrameInput) => PreparedFrameOutcome<P, string>;
   readonly fields: (plan: P) => readonly { readonly name: string; readonly type: ValType; readonly mutable: boolean }[];
 }
 
@@ -155,10 +156,7 @@ export function bindNativeFrame<K extends IrAsyncPlan["kind"], P extends NativeF
     if (preparedIrDataMismatch(frame.target.fields, expectedFields) !== undefined) fail("changed frame layout");
     bindings.assertCurrent();
   };
-  const value = (type: P["primary"]["params"][number]): ValType =>
-    type.kind === "support-ref"
-      ? { kind: type.nullable ? "ref_null" : "ref", typeIdx: reserved.frame.typeIndex }
-      : type;
+  const value = (type: P["primary"]["params"][number]) => frameValType(type, reserved.frame);
   const roles: readonly FrameRole<K>[] = ["entry", ...FRAME_AUXILIARIES[frameKind.kind].map((row) => row.key)];
   const functions = Object.fromEntries(
     roles.map((role) => {

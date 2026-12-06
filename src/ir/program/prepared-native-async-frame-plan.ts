@@ -2,14 +2,13 @@
 
 import { freezePreparedIrValue } from "./data.js";
 import { frameLayout, frameOutcome, withResultField } from "./prepared-async-frame-layout.js";
-import { planNativeFrame } from "./prepared-native-frame-plan.js";
+import { nativeFrameBridges, planFrame } from "./prepared-frame-planning.js";
 import type {
-  PreparedFrameInput,
   PreparedFrameOutcome,
   PreparedNativeAsyncFramePlan,
+  PreparedNativeFrameInput,
 } from "./prepared-async-frame-contracts.js";
 
-export type PreparedNativeAsyncFrameInput = Omit<PreparedFrameInput, "callbacks">;
 export type PreparedNativeAsyncFrameOutcome = PreparedFrameOutcome<
   PreparedNativeAsyncFramePlan,
   "prepared-native-async-frame"
@@ -17,15 +16,19 @@ export type PreparedNativeAsyncFrameOutcome = PreparedFrameOutcome<
 export type { PreparedNativeAsyncFramePlan } from "./prepared-async-frame-contracts.js";
 
 /** Descriptive native frame recipe; complete program/resource acceptance remains mandatory. */
-export function planPreparedNativeAsyncFrame(input: PreparedNativeAsyncFrameInput): PreparedNativeAsyncFrameOutcome {
+export function planPreparedNativeAsyncFrame(input: PreparedNativeFrameInput): PreparedNativeAsyncFrameOutcome {
   return frameOutcome(input, "prepared-native-async-frame", () => {
-    const native = planNativeFrame(input, "async-function", (runtime) =>
-      withResultField(frameLayout(runtime, "native"), { kind: "native-promise" as const }),
-    );
+    const { fields, layout, resolved } = planFrame(input, {
+      mode: "native",
+      kind: "async-function",
+      layout: (runtime) => withResultField(frameLayout(runtime, "native"), { kind: "native-promise" as const }),
+      resolve: nativeFrameBridges,
+    });
     const plan: PreparedNativeAsyncFramePlan = {
-      ...native.fields(),
+      ...fields,
       kind: "native",
-      resultField: native.layout.resultField,
+      resultField: layout.resultField,
+      bridges: [...resolved.bridges.values()],
     };
     return freezePreparedIrValue(plan) as PreparedNativeAsyncFramePlan;
   });

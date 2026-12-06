@@ -30,10 +30,8 @@ import {
   fillPreparedNativeAsyncFrame,
   type NativeFrameDependencies,
 } from "../../src/backend/wasmgc/resources/prepared-native-async-frame.js";
-import {
-  planPreparedNativeAsyncFrame,
-  type PreparedNativeAsyncFrameInput,
-} from "../../src/ir/program/prepared-native-async-frame-plan.js";
+import { planPreparedNativeAsyncFrame } from "../../src/ir/program/prepared-native-async-frame-plan.js";
+import type { PreparedNativeFrameInput } from "../../src/ir/program/prepared-async-frame-contracts.js";
 import {
   buildBoxNumberBody,
   buildBoxNumberLocals,
@@ -56,7 +54,7 @@ export interface SyntheticFrameLayout {
 /** Runtime-kernel harness: actual builders and ledger, no source-admission claim or substitute helpers. */
 export function nativePreparedFrameKernel(
   promiseShape = createNativePromiseShape(),
-  source?: PreparedNativeAsyncFrameInput,
+  source?: PreparedNativeFrameInput,
   completion: "await" | "return" = "await",
   rejectionTracking = false,
   layout?: SyntheticFrameLayout,

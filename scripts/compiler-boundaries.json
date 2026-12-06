@@ -18564,7 +18564,7 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/prepared-native-frame-plan.ts",
+      "path": "src/ir/program/prepared-frame-planning.ts",
       "state": "clean",
       "layer": "ir-program"
     },

@@ -1,9 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import {
-  planPreparedNativeAsyncFrame,
-  type PreparedNativeAsyncFrameInput,
-} from "../../../ir/program/prepared-native-async-frame-plan.js";
-import type { PreparedNativeAsyncFramePlan } from "../../../ir/program/prepared-async-frame-contracts.js";
+import { planPreparedNativeAsyncFrame } from "../../../ir/program/prepared-native-async-frame-plan.js";
+import type {
+  PreparedNativeAsyncFramePlan,
+  PreparedNativeFrameInput,
+} from "../../../ir/program/prepared-async-frame-contracts.js";
 import type {
   PhysicalModuleReservations,
   FunctionReservation,
@@ -15,13 +15,13 @@ import { reservePreparedFrameLayout } from "./prepared-frame-layout.js";
 import type { NativeFrameBindings } from "./native-frame-bindings.js";
 import {
   bindNativeFrame,
+  ext,
   fail,
   type NativeFrameCommonDependencies,
   type NativeFrameOwner,
 } from "./native-frame-resources.js";
 import type { PreparedAsyncFrameReservations } from "./prepared-async-frame.js";
 
-const ext = { kind: "externref" } as const;
 export interface NativeFrameDependencies extends NativeFrameCommonDependencies {
   readonly promise: TypeReservation;
   readonly reaction: TypeReservation;
@@ -48,7 +48,7 @@ function promiseFields(plan: PreparedNativeAsyncFramePlan, promise: TypeReservat
 /** Reserve the source-owned frame using the actual native Promise carrier. */
 export function reservePreparedNativeAsyncFrame(
   tx: PhysicalModuleReservations,
-  input: PreparedNativeAsyncFrameInput,
+  input: PreparedNativeFrameInput,
   entry: FunctionReservation,
   promise: TypeReservation,
 ): PreparedAsyncFrameReservations {

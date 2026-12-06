@@ -15,7 +15,7 @@ import {
   fillPreparedNativeGeneratorFrame,
 } from "../../src/backend/wasmgc/resources/prepared-native-generator-frame.js";
 import { planPreparedNativeGeneratorFrame } from "../../src/ir/program/prepared-native-generator-frame-plan.js";
-import type { PreparedNativeAsyncFrameInput } from "../../src/ir/program/prepared-native-async-frame-plan.js";
+import type { PreparedNativeFrameInput } from "../../src/ir/program/prepared-async-frame-contracts.js";
 import {
   buildBoxNumberBody,
   buildBoxNumberLocals,
@@ -302,7 +302,7 @@ export interface GeneratorLaneFunctions {
  * `async.value.undefined` bridge and the `undefined` export. `callee` builds the body of the plan's one call target.
  */
 export function nativeGeneratorSourceKernel(
-  input: PreparedNativeAsyncFrameInput,
+  input: PreparedNativeFrameInput,
   callee?: (lane: GeneratorLaneFunctions) => Instr[],
 ): Uint8Array {
   const outcome = planPreparedNativeGeneratorFrame(input);

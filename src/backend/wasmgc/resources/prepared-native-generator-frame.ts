@@ -1,19 +1,21 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { PreparedNativeAsyncFrameInput } from "../../../ir/program/prepared-native-async-frame-plan.js";
 import { planPreparedNativeGeneratorFrame } from "../../../ir/program/prepared-native-generator-frame-plan.js";
-import type { PreparedNativeGeneratorFramePlan } from "../../../ir/program/prepared-async-frame-contracts.js";
+import type {
+  PreparedNativeFrameInput,
+  PreparedNativeGeneratorFramePlan,
+} from "../../../ir/program/prepared-async-frame-contracts.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
 import type { PhysicalModuleReservations, FunctionReservation } from "../../../wasm/physical/module-reservations.js";
 import { emitPreparedIrGeneratorFrame } from "../async/prepared-async-frame-adapter.js";
 import { reservePreparedFrameLayout, type PreparedFrameReservations } from "./prepared-frame-layout.js";
 import {
   bindNativeFrame,
+  ext,
   fail,
   type NativeFrameCommonDependencies,
   type NativeFrameOwner,
 } from "./native-frame-resources.js";
 
-const ext = { kind: "externref" } as const;
 export type PreparedGeneratorFrameReservations = PreparedFrameReservations<"generator">;
 export interface NativeGeneratorFrameDependencies extends NativeFrameCommonDependencies {
   /** `construct (externref) → externref` builds the re-entrancy TypeError; `message` pushes its message. */
@@ -24,7 +26,7 @@ const owners = new WeakMap<PreparedGeneratorFrameReservations, NativeFrameOwner<
 /** Reserve the source-owned generator frame: its struct, its factory entry and its resume. */
 export function reservePreparedNativeGeneratorFrame(
   tx: PhysicalModuleReservations,
-  input: PreparedNativeAsyncFrameInput,
+  input: PreparedNativeFrameInput,
   entry: FunctionReservation,
 ): PreparedGeneratorFrameReservations {
   const outcome = planPreparedNativeGeneratorFrame(input);

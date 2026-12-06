@@ -116,6 +116,8 @@ export type PreparedHostAsyncFrameOutcome = PreparedFrameOutcome<
 export type PreparedFrameInput = Omit<PreparedHostAsyncFrameInput, "callbacks"> & {
   readonly callbacks?: PreparedHostAsyncFrameInput["callbacks"];
 };
+/** A native frame planner's input: native frames publish no host callbacks. */
+export type PreparedNativeFrameInput = Omit<PreparedFrameInput, "callbacks">;
 export type FrameValue = PreparedHostAsyncFramePlan["values"][number];
 export type FrameNumericConversion = Extract<
   PreparedHostAsyncFramePlan["conversions"][number]["operation"],

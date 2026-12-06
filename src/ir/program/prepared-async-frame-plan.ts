@@ -1,16 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { freezePreparedIrValue } from "./data.js";
-import {
-  gap,
-  authenticatedRuntime,
-  primary,
-  frameLayout,
-  frameOutcome,
-  withResultField,
-} from "./prepared-async-frame-layout.js";
-import { FrameDeclarations, frameMachinery } from "./prepared-async-frame-declarations.js";
-import { FrameOperations } from "./prepared-async-frame-operations.js";
+import { gap, frameLayout, frameOutcome, withResultField } from "./prepared-async-frame-layout.js";
+import { planFrame } from "./prepared-frame-planning.js";
 import type {
   PreparedHostAsyncFrameInput,
   PreparedHostAsyncFrameOutcome,
@@ -28,30 +20,28 @@ export type {
 /** Data-only preflight. Acceptance must rederive it against its exact current projection before allocation. */
 export function planPreparedHostAsyncFrame(input: PreparedHostAsyncFrameInput): PreparedHostAsyncFrameOutcome {
   return frameOutcome(input, "prepared-host-async-frame", () => {
-    const runtime = authenticatedRuntime(input);
-    const entry = primary(input, runtime);
-    const layout = withResultField(frameLayout(runtime), ext);
-    const declarations = new FrameDeclarations(input);
-    const imports = declarations.imports(runtime);
-    const operations = new FrameOperations(input, runtime, layout.values, (capability) => {
-      const row = imports.find((row) => row.capability === capability);
-      if (!row) return gap(`missing selected ${capability} adapter`);
-      return { kind: "helper" as const, bindingId: row.bindingId };
+    const { fields, layout, resolved, callbacks } = planFrame(input, {
+      mode: "host",
+      kind: "async-function",
+      layout: (runtime) => withResultField(frameLayout(runtime), ext),
+      resolve: (runtime, declarations) => {
+        const imports = declarations.imports(runtime);
+        return {
+          imports,
+          bridge: (capability: (typeof imports)[number]["capability"]) => {
+            const row = imports.find((row) => row.capability === capability);
+            if (!row) return gap(`missing selected ${capability} adapter`);
+            return { kind: "helper" as const, bindingId: row.bindingId };
+          },
+        };
+      },
     });
-    operations.states();
-    const resources = frameMachinery(declarations, layout.fields, "async-function");
     const plan: PreparedHostAsyncFramePlan = {
-      owner: input.fn.unitId,
+      ...fields,
       kind: "host",
-      ...resources,
+      callbacks,
       resultField: layout.resultField,
-      values: layout.values,
-      primary: entry,
-      imports,
-      calls: [...operations.calls.values()],
-      conversions: operations.conversions,
-      undefinedSource: operations.undefinedSource,
-      entries: declarations.entries,
+      imports: resolved.imports,
     };
     return freezePreparedIrValue(plan) as PreparedHostAsyncFramePlan;
   });

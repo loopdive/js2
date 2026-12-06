@@ -6,6 +6,7 @@ import type {
 } from "../../../ir/program/prepared-async-frame-plan.js";
 import type { FrameAuxiliaries, FrameAuxiliaryKey } from "../../../ir/program/prepared-async-frame-declarations.js";
 import { FRAME_AUXILIARIES } from "../../../shared/contracts/frame-auxiliaries.js";
+import type { IrBindingId } from "../../../shared/contracts/ir-identity.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type {
   PhysicalModuleReservations,
@@ -18,6 +19,21 @@ export type PreparedFrameReservations<K extends IrAsyncPlan["kind"]> = {
   readonly frame: TypeReservation;
   readonly entry: FunctionReservation;
 } & Readonly<Record<FrameAuxiliaryKey<K>, FunctionReservation>>;
+
+/**
+ * A frame signature type as a wasm type: the frame's support ref becomes a ref to its reserved struct. Given the
+ * frame's `binding`, a support ref to any other frame fails.
+ */
+export function frameValType(
+  type: PreparedAsyncFrameSignatureType,
+  frame: TypeReservation,
+  binding?: IrBindingId,
+): ValType {
+  if (type.kind !== "support-ref") return type;
+  if (binding !== undefined && type.ref.binding.bindingId !== binding)
+    throw new Error("prepared async resources: foreign frame signature");
+  return { kind: type.nullable ? "ref_null" : "ref", typeIdx: frame.typeIndex };
+}
 
 /** One layout/machinery allocation order for host and materialized native frames of every kind. */
 export function reservePreparedFrameLayout<K extends IrAsyncPlan["kind"]>(
@@ -35,11 +51,7 @@ export function reservePreparedFrameLayout<K extends IrAsyncPlan["kind"]>(
     name: plan.frame.entry.displayName,
     fields: plan.frame.fields.map((field) => ({ ...field })),
   });
-  const value = (type: PreparedAsyncFrameSignatureType): ValType => {
-    if (type.kind !== "support-ref") return type;
-    if (type.ref.binding.bindingId !== plan.frame.entry.id) return fail("foreign frame signature");
-    return { kind: type.nullable ? "ref_null" : "ref", typeIdx: frame.typeIndex };
-  };
+  const value = (type: PreparedAsyncFrameSignatureType) => frameValType(type, frame, plan.frame.entry.id);
   const auxiliaries: Record<string, FunctionReservation> = {};
   for (const { key } of FRAME_AUXILIARIES[kind]) {
     const row = plan.auxiliaries[key as FrameAuxiliaryKey<K>];

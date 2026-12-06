@@ -395,11 +395,18 @@ adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepar
   auxiliaries) and a `publish(output)` that re-checks and fills every frame function, so neither resource repeats
   the fill loop. The async resource checks its Promise tokens through a wrapped `assertAccepted`; the shared check
   covers the tag, the bridges and the calls. `fail` is shared by both resources.
-- **One native planner core.** `planNativeFrame(input, kind, layout)` (`program/prepared-native-frame-plan.ts`,
-  which also holds the bridge closure the plan put in `prepared-native-frame-bridges.ts`) runs the callbacks refusal,
-  `authenticatedRuntime`, `primary`, the layout, the declarations, the bridges, `FrameOperations.states()` and
-  `frameMachinery`, and returns the ten shared plan rows through `fields()`. The async planner adds only the result
-  field, the generator planner only the forced undefined.
+- **One planner core for all three frame planners** (lead, 2026-12-06). `planFrame(input, recipe)`
+  (`program/prepared-frame-planning.ts`, which also holds the native bridge closure the plan put in
+  `prepared-native-frame-bridges.ts`) runs the native callbacks refusal, `authenticatedRuntime`, `primary`, the
+  layout, the declarations, the bridge resolver, `FrameOperations.states()`, an optional `extend(operations)` hook and
+  `frameMachinery`, and returns the shared plan rows as a plain object. A recipe is `{ mode, kind, layout, resolve,
+  extend? }`. The host planner keeps only its resolver (the capability imports), its mode and its callbacks; the
+  native async planner only the result field; the generator planner only the forced undefined (its `extend`). Host
+  error texts are unchanged. Both native planners and the resources take `PreparedNativeFrameInput` from the
+  contracts.
+- **One frame-ref mapping.** `frameValType(type, frame, binding?)` (`resources/prepared-frame-layout.ts`) maps the
+  frame's support ref to its reserved struct for the reservation (with the foreign-binding check) and for
+  `bindNativeFrame` (without). The native resources share one `ext`.
 - **One planner envelope.** `frameOutcome(input, feature, plan)` (layout module) turns a `FrameGap` into the
   `unsupported` outcome for all three planners; the host planner's copy is folded in. The outcome types are one
   generic `PreparedFrameOutcome<P, F>` in the contracts.
@@ -421,11 +428,12 @@ adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepar
   carrying an async plan, and an async owner carrying a generator plan. Deleting `runtime.plan.kind !== kind` from
   `authenticatedRuntime` fails both (measured).
 
-**Size (measured against `24ed2677`, `src`, main's merged files excluded).** +805 / −411: **+394 net**, against the
-+270 estimate. New files are 370 lines: `native-frame-resources.ts` 202, `prepared-native-frame-plan.ts` 68,
-`prepared-native-generator-frame.ts` 59, `prepared-native-generator-frame-plan.ts` 23 and `frame-auxiliaries.ts` 18.
-`native-frame-resources.ts` is over the 150-line estimate (its function, `bindNativeFrame`, is 74 lines); the adapter
-is 368 lines with no function over 90. No LOC or function budget grant. Tests: +953 / −199, +754 net.
+**Size (measured against `24ed2677`, `src`, files merged from main excluded).** +877 / −441: **+436 net**, against
+the +270 estimate. The host fold removed 15 lines from the host planner but the shared recipe types cost more, so the
+overrun did not shrink. The largest contributors: `native-frame-resources.ts` 200 (new; `bindNativeFrame` is 74
+lines), `prepared-frame-planning.ts` 96 (new), the adapter split +71, `prepared-native-generator-frame.ts` 61 (new),
+`prepared-async-frame-layout.ts` +41 (`frameOutcome`, `withResultField`). The adapter is 368 lines with no function
+over 90. No LOC or function budget grant. Tests: +962 / −212, +750 net.
 
 **Not run:** gc `byte-diff-corpus --corpus sample` and acorn M1/M2 (they need a second compiler tree and the
 test262 inputs). gc never sets the generator lowering option; the shared async producer and planners keep their
