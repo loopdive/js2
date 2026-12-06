@@ -121,7 +121,9 @@ type IrAsyncPlanGraph = Pick<IrAsyncPlan, "entry" | "params" | "states">;
  * The values live on entry to each state, keyed by state id. This is the single
  * liveness of the plan: producers derive each suspend's `live` set from it, and
  * the verifier requires the declared sets to equal it. `handlers` is the plan's
- * handler table, first declaration wins.
+ * handler table, first declaration wins. State ids must be unique: liveness is
+ * keyed by id, so duplicates with different edges keep the fixpoint from
+ * settling (#7855); the verifier calls this only once it found none.
  */
 export function asyncPlanLiveIn(
   plan: IrAsyncPlanGraph,
