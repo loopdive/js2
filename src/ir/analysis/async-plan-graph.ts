@@ -115,24 +115,30 @@ function stateLiveness(state: IrAsyncState, isEntry: boolean, params: readonly I
 }
 
 /** The plan graph that liveness reads; a producer asks it before it has filled in `live`. */
-export type IrAsyncPlanGraph = Pick<IrAsyncPlan, "entry" | "params" | "states" | "handlers">;
+type IrAsyncPlanGraph = Pick<IrAsyncPlan, "entry" | "params" | "states">;
 
 /**
- * The values live on entry to each state. This is the single liveness of the
- * resumable plan: producers derive each suspend's `live` set from it, and the
- * verifier requires the declared sets to equal it.
+ * The values live on entry to each state, keyed by state id. This is the single
+ * liveness of the plan: producers derive each suspend's `live` set from it, and
+ * the verifier requires the declared sets to equal it. `handlers` is the plan's
+ * handler table, first declaration wins.
  */
-export function asyncPlanLiveIn(plan: IrAsyncPlanGraph): ReadonlyMap<IrAsyncStateId, ReadonlySet<IrValueId>> {
-  const handlers = new Map<IrAsyncHandlerId, IrAsyncHandler>();
-  for (const handler of plan.handlers) if (!handlers.has(handler.id)) handlers.set(handler.id, handler);
-  const local = plan.states.map((state) => stateLiveness(state, state.id === plan.entry, plan.params));
+export function asyncPlanLiveIn(
+  plan: IrAsyncPlanGraph,
+  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
+): ReadonlyMap<IrAsyncStateId, ReadonlySet<IrValueId>> {
+  const livenessByState = new Map<IrAsyncStateId, StateLiveness>();
+  for (const state of plan.states) {
+    livenessByState.set(state.id, stateLiveness(state, state.id === plan.entry, plan.params));
+  }
   const liveIn = new Map<IrAsyncStateId, ReadonlySet<IrValueId>>();
-  plan.states.forEach((state, index) => liveIn.set(state.id, local[index]!.usesBeforeDef));
+  for (const state of plan.states) liveIn.set(state.id, new Set(livenessByState.get(state.id)!.usesBeforeDef));
   let changed = true;
   while (changed) {
     changed = false;
     for (let index = plan.states.length - 1; index >= 0; index--) {
       const state = plan.states[index]!;
+      const local = livenessByState.get(state.id)!;
       const liveOut = new Set<IrValueId>();
       const updates = updateMap(state);
       for (const edge of stateEdges(state, handlers)) {
@@ -141,8 +147,8 @@ export function asyncPlanLiveIn(plan: IrAsyncPlanGraph): ReadonlyMap<IrAsyncStat
           liveOut.add(updates.get(value) ?? value);
         }
       }
-      const next = new Set(local[index]!.usesBeforeDef);
-      for (const value of liveOut) if (!local[index]!.defs.has(value)) next.add(value);
+      const next = new Set(local.usesBeforeDef);
+      for (const value of liveOut) if (!local.defs.has(value)) next.add(value);
       if (!sameValueSet(next, liveIn.get(state.id)!)) {
         liveIn.set(state.id, next);
         changed = true;
@@ -150,4 +156,17 @@ export function asyncPlanLiveIn(plan: IrAsyncPlanGraph): ReadonlyMap<IrAsyncStat
     }
   }
   return liveIn;
+}
+
+/** The values a suspending state must keep in its frame: live into a successor and not bound by that edge. */
+export function suspendLiveValues(
+  state: IrAsyncState,
+  liveIn: ReadonlyMap<IrAsyncStateId, ReadonlySet<IrValueId>>,
+  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
+): Set<IrValueId> {
+  const live = new Set<IrValueId>();
+  for (const edge of stateEdges(state, handlers)) {
+    for (const value of liveIn.get(edge.target) ?? []) if (value !== edge.boundValue) live.add(value);
+  }
+  return live;
 }

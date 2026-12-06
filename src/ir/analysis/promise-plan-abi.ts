@@ -16,14 +16,17 @@ import type {
   IrAsyncStateId,
   IrCanonicalPromiseAbi,
 } from "../core/async-plan.js";
+import type { IrAsyncPlanInvariantCode } from "./async-plan.js";
 
 export type PromisePlanReport = (
-  code:
+  code: Extract<
+    IrAsyncPlanInvariantCode,
     | "invalid-abi"
     | "value-type-mismatch"
     | "unknown-runtime-intent"
     | "duplicate-runtime-intent"
-    | "missing-runtime-intent",
+    | "missing-runtime-intent"
+  >,
   message: string,
   state?: IrAsyncStateId,
 ) => void;

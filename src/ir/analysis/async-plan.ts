@@ -19,6 +19,7 @@ import { irTypeEquals, type IrType } from "../core/types.js";
 import {
   asyncPlanLiveIn,
   sameValueSet,
+  suspendLiveValues,
   stateEdges,
   stateUpdates,
   terminatorUses,
@@ -491,18 +492,13 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
 
   verifySpillUpdates(plan, values, spillByValue, checkValue, errors);
 
-  const liveIn = asyncPlanLiveIn(plan);
+  const liveIn = asyncPlanLiveIn(plan, handlers);
 
   const requiredSpills = new Set<IrValueId>();
   for (const state of plan.states) {
     const terminator = state.terminator;
     if (terminator.kind !== "suspend") continue;
-    const expected = new Set<IrValueId>();
-    for (const edge of stateEdges(state, handlers)) {
-      for (const value of liveIn.get(edge.target) ?? []) {
-        if (value !== edge.boundValue) expected.add(value);
-      }
-    }
+    const expected = suspendLiveValues(state, liveIn, handlers);
     const declared = new Set(terminator.live);
     if (declared.size !== terminator.live.length) {
       addError(errors, "liveness-mismatch", `state ${state.id} declares duplicate live values`, state.id);

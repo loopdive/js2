@@ -11,8 +11,9 @@
  */
 
 import { ASYNC_RUNTIME_FEATURES } from "./async-runtime-providers.js";
-import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./async-plan.js";
-import { asyncPlanLiveIn } from "./analysis/async-plan-graph.js";
+import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./analysis/async-plan.js";
+import { asyncPlanLiveIn, suspendLiveValues } from "./analysis/async-plan-graph.js";
+import type { IrAsyncHandler, IrAsyncHandlerId } from "./core/async-plan.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
 import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
@@ -474,12 +475,12 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
         ? { kind: "resolve" as const }
         : { kind: "resolve" as const, value: resolvedReturn },
   }));
-  const liveIn = asyncPlanLiveIn({ entry: asAsyncStateId(0), params, states: graphStates, handlers: [] });
+  const noHandlers = new Map<IrAsyncHandlerId, IrAsyncHandler>();
+  const liveIn = asyncPlanLiveIn({ entry: asAsyncStateId(0), params, states: graphStates }, noHandlers);
   const requiredSpills = new Set<IrValueId>();
   const planStates = graphStates.map((state) => {
     if (state.terminator.kind !== "suspend") return state;
-    const { resume } = state.terminator;
-    const live = sortedValues([...liveIn.get(resume.state)!].filter((value) => value !== resume.value));
+    const live = sortedValues(suspendLiveValues(state, liveIn, noHandlers));
     for (const value of live) requiredSpills.add(value);
     return { ...state, terminator: { ...state.terminator, live } };
   });

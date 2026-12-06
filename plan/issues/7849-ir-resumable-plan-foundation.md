@@ -60,8 +60,10 @@ Generator code uses the `IrAsync*` names. If it reads badly, the rename is propo
 
 - New `analysis/async-plan-graph.ts` holds the plan's control and data flow, moved verbatim from the verifier:
   `stateEdges`, `terminatorUses`, `stateUpdates`, `updateMap`, `stateLiveness` and `sameValueSet`. It also adds one
-  export, `asyncPlanLiveIn({ entry, params, states, handlers })`: the fixpoint that was inlined in
-  `verifyIrAsyncPlan` (`analysis/async-plan.ts:677-702`), which the verifier now calls.
+  export, `asyncPlanLiveIn({ entry, params, states }, handlers)`: the fixpoint that was inlined in
+  `verifyIrAsyncPlan` (`analysis/async-plan.ts:677-702`), which the verifier now calls. A second new export,
+  `suspendLiveValues`, holds the live-across-suspend set; before, the verifier's `expected` and the producer's `live`
+  each derived it.
 
   A separate module keeps the export list of `analysis/async-plan.ts` unchanged.
   `issue-3518-semantic-verification-ownership` pins that list.
@@ -74,7 +76,7 @@ Generator code uses the `IrAsync*` names. If it reads badly, the rename is propo
   re-exports `canonicalPromiseAbi` and `irAsyncPlanNeedsNumberBridge`, so no importer changes.
 - `async-linear-prepare.ts` deletes `stateLiveness`, `sameValueSet` and `computeLiveSets` (L339-395) and the
   `terminalValue` field. It builds its plan states with an empty `live` list, asks `asyncPlanLiveIn`, then fills
-  `live` from the target state's live-in minus the resume value, as it does today.
+  `live` from `suspendLiveValues`, the target state's live-in minus the resume value, as it does today.
 
   Equivalence argument: the producer's state bodies are flat (`const` plus helper `call`, no nested result-defining
   instructions), so deep and shallow definitions agree. It has no handlers and no updates. Its terminal value is the
@@ -94,15 +96,19 @@ for async functions would change their output, so that is a separate async follo
 Correctness:
 - `check:prepared-bytes` identical to main.
 - gc `byte-diff-corpus --corpus sample` IDENTICAL.
-- No test file changes. The async plan tests keep the results they have on main.
+- The async plan tests keep the results they have on main. A new test, `tests/issue-7849-async-plan-liveness.test.ts`,
+  pins that duplicate state ids with different bodies report `duplicate-state` instead of looping in the liveness
+  fixpoint. Review round 1 found that hang in a first draft.
 - Node 25, and acorn M1 and M2 unchanged.
 
 Code quality:
 - One liveness implementation in `src/ir/`: grep for `stateLiveness` finds only `analysis/async-plan-graph.ts`.
 - The generic verifier has no Promise vocabulary. Every `promise.*` intent and the canonical Promise ABI live in
   `promise-plan-abi.ts`.
-- Moved code is verbatim; the only new logic is `asyncPlanLiveIn`'s handler map, which is first-wins like the verifier's.
-- No loc or func budget grant: `analysis/async-plan.ts` goes from 855 to 629 lines and `async-linear-prepare.ts` from 610 to 534.
+- Moved code is verbatim. `asyncPlanLiveIn` is the verifier's fixpoint, still keyed by state id, and it takes the
+  verifier's handler table instead of rebuilding it. The "live across a suspend" set is one helper,
+  `suspendLiveValues`, used by the verifier and the producer.
+- No loc or func budget grant: `analysis/async-plan.ts` goes from 855 to 625 lines and `async-linear-prepare.ts` from 610 to 535.
 
 ## Overlap
 
