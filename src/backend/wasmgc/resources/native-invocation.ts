@@ -675,7 +675,7 @@ export function fillNativeInvocationResources(
   for (const row of pack.publishExtras)
     tx.fillFunction(row.function, { locals: [], body: buildPublishExtraArgumentsBody(state, row.arity) });
   if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });
-  if (pack.newTarget) fillNewTarget(tx, pack.newTarget, state.undefinedGlobal);
+  if (pack.newTarget) fillNewTarget(tx, pack.newTarget, state);
   tx.fillFunction(pack.isUndefined, {
     locals: [],
     body: buildClosureUndefinedTest(0, values.types.anyValue.typeIndex),
@@ -700,9 +700,10 @@ export function fillNativeInvocationResources(
 function fillNewTarget(
   tx: PhysicalModuleReservations,
   newTarget: NonNullable<NativeInvocationReservations["newTarget"]>,
-  undefinedGlobal: number,
+  invocation: ClosureInvocationState,
 ): void {
-  const state = { constructCallee: tx.physicalIndex(newTarget.constructCallee), undefinedGlobal };
+  // `state` sets `constructCallee` exactly where the pack reserves `newTarget`.
+  const state = { constructCallee: invocation.constructCallee!, undefinedGlobal: invocation.undefinedGlobal };
   tx.fillGlobal(newTarget.constructCallee, [{ op: "ref.null.eq" }]);
   if (newTarget.publish) tx.fillFunction(newTarget.publish, { locals: [], body: buildPublishConstructBody(state) });
   if (newTarget.take) tx.fillFunction(newTarget.take, { locals: [], body: buildTakeNewTargetBody(state) });

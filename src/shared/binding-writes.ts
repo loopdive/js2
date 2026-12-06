@@ -24,7 +24,6 @@
  * codegen<->ir import edge.
  */
 import { ts } from "../ts-api.js";
-import { isDirectEvalCall } from "./body-references-own-this.js";
 
 /** What one store writes into its target. */
 type WriteSource =
@@ -114,7 +113,7 @@ function dynamicScopeOf(root: ts.Node): { readonly withStatement: boolean; reado
   const visit = (n: ts.Node): void => {
     if (withStatement && directEval) return;
     if (ts.isWithStatement(n)) withStatement = true;
-    if (isDirectEvalCall(n)) directEval = true;
+    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "eval") directEval = true;
     ts.forEachChild(n, visit);
   };
   visit(root);
@@ -123,7 +122,7 @@ function dynamicScopeOf(root: ts.Node): { readonly withStatement: boolean; reado
   return scope;
 }
 
-/** `with` anywhere, or a direct `eval` call (`isDirectEvalCall`), in the subtree: names resolve outside checker identity. */
+/** `with` anywhere, or a direct `eval(...)` identifier call, in the subtree: names resolve outside checker identity. */
 export function hasDynamicScope(root: ts.Node): boolean {
   const scope = dynamicScopeOf(root);
   return scope.withStatement || scope.directEval;

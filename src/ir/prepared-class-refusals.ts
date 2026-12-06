@@ -240,7 +240,7 @@ function bodyRefusal(member: ts.MethodDeclaration | ts.ConstructorDeclaration): 
   return undefined;
 }
 
-/** Whether the member's own code (arrows included, not a nested class's) holds a node `test` accepts. */
+/** Whether the member's code, nested functions and arrows included (a nested class's not), holds a node `test` accepts. */
 function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
   const visit = (child: ts.Node): boolean =>
     test(child) || (!ts.isClassLike(child) && (ts.forEachChild(child, visit) ?? false));
