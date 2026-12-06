@@ -3,7 +3,7 @@ id: 7831
 title: "Module-binding storage wall: object-valued top-level let/const get no typed storage on the Prepared path"
 status: in-progress
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -18,7 +18,7 @@ related: [7829, 7685, 5289, 7354]
 
 # Module-binding storage wall: object-valued top-level `let`/`const` get no typed storage
 
-Plan-only issue. It measures the wall, names its causes and orders the slices. It contains no code.
+It measures the wall, names its causes and orders the slices; slice 1 (the lexical home) is built below.
 
 ## The wall
 
@@ -160,9 +160,11 @@ the T-main-red session scratchpad; the commands above reproduce them.
   `any`/`unknown` (`holdsUntypedValue`: an object, symbol, bigint, `null`/`undefined`, or a union of them). The
   measurement's first cut (object types only) left `temporalHelpers.js`' `SKIP_SYMBOL` (1,479 tests) walled.
 - `src/ir/module-bindings.ts`: a `lexicalHome` resolver option, asked only in the #5289 `any`/`unknown` arm, after
-  every typed kind, so a native-Map or capability binding keeps its storage.
+  every typed kind, so a native-Map or capability binding keeps its storage. One question (`ownsDynamicHome`) answers
+  both that arm and the write check, so a write into the owned home accepts what the home takes.
 - `src/ir/source-dynamic-provenance.ts`, `src/ir/program-source.ts`: provenance's one classifier is both
-  `scriptVarHome` and `lexicalHome` (`bindingHomes`), spread into the Prepared resolver options. Provenance now sees a
+  `scriptVarHome` and `lexicalHome` (`bindingHomes`, typed as those resolver options), spread into the Prepared
+  resolver options (`program-source.ts` may not grow). Provenance now sees a
   read of such a binding as possibly dynamic, as it is.
 
 **Change from the plan.** The plan had the resolver ask the existing `scriptVarHome` option for a lexical binding.
