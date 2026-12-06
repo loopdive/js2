@@ -14,25 +14,38 @@
  * consume an IrAsyncPlan.
  */
 
-import { ASYNC_RUNTIME_FEATURES, isAsyncRuntimeFeature } from "../core/async-intents.js";
 import { collectUses, forEachInstrDeep, type IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
+import {
+  asyncPlanLiveIn,
+  sameValueSet,
+  suspendLiveValues,
+  stateEdges,
+  stateUpdates,
+  terminatorUses,
+  type StateEdge,
+} from "./async-plan-graph.js";
+import {
+  sortPromiseRuntimeIntents,
+  verifyCanonicalPromiseAbi,
+  verifyPromiseRuntimeIntents,
+  verifyPromiseSettlement,
+  type PromisePlanReport,
+} from "./promise-plan-abi.js";
+export { canonicalPromiseAbi, irAsyncPlanNeedsNumberBridge } from "./promise-plan-abi.js";
 import type {
   IrAsyncStateId,
   IrAsyncHandlerId,
-  IrCanonicalPromiseAbi,
-  IrAsyncRuntimeIntent,
-  IrAsyncPlanValue,
+  IrAsyncPlanInvariantCode,
   IrAsyncSpill,
-  IrAsyncSpillUpdate,
   IrAsyncState,
   IrAsyncHandler,
-  IrAsyncTerminator,
   IrAsyncPlan,
 } from "../core/async-plan.js";
 export type {
   IrAsyncStateId,
   IrAsyncHandlerId,
+  IrAsyncPlanInvariantCode,
   IrCanonicalPromiseAbi,
   IrAsyncRuntimeIntent,
   IrAsyncPlanValue,
@@ -60,47 +73,6 @@ export function asAsyncHandlerId(value: number): IrAsyncHandlerId {
   return value as IrAsyncHandlerId;
 }
 
-export function canonicalPromiseAbi(fulfillmentType: IrType | null): IrCanonicalPromiseAbi {
-  return Object.freeze({
-    kind: "canonical-promise",
-    version: 1,
-    fulfillmentType,
-    rejectionType: "dynamic",
-    consumerContract: "promise-only",
-    settlementTiming: "always-async",
-  });
-}
-
-export type IrAsyncPlanInvariantCode =
-  | "forbidden-data"
-  | "invalid-owner"
-  | "invalid-abi"
-  | "duplicate-value"
-  | "unknown-value"
-  | "value-type-mismatch"
-  | "missing-value-definition"
-  | "duplicate-value-definition"
-  | "duplicate-spill"
-  | "missing-spill"
-  | "unused-spill"
-  | "unknown-spill-update"
-  | "duplicate-spill-update"
-  | "spill-update-type-mismatch"
-  | "invalid-spill-update"
-  | "duplicate-state"
-  | "unknown-state"
-  | "unreachable-state"
-  | "invalid-resume"
-  | "unlowered-async-control"
-  | "duplicate-handler"
-  | "unknown-handler"
-  | "handler-cycle"
-  | "invalid-handler"
-  | "unknown-runtime-intent"
-  | "duplicate-runtime-intent"
-  | "missing-runtime-intent"
-  | "liveness-mismatch";
-
 export interface IrAsyncPlanVerifyError {
   readonly code: IrAsyncPlanInvariantCode;
   readonly message: string;
@@ -115,22 +87,6 @@ export class IrAsyncPlanInvariantError extends Error {
   }
 }
 
-interface StateLiveness {
-  readonly defs: ReadonlySet<IrValueId>;
-  readonly usesBeforeDef: ReadonlySet<IrValueId>;
-}
-
-interface StateEdge {
-  readonly target: IrAsyncStateId;
-  readonly source: "control" | "fulfilled" | "rejected";
-  /** Value materialized by this edge and therefore not spilled by its source. */
-  readonly boundValue?: IrValueId;
-}
-
-const runtimeIntentOrder: readonly IrAsyncRuntimeIntent[] = ASYNC_RUNTIME_FEATURES;
-
-const runtimeIntentRank = new Map(runtimeIntentOrder.map((intent, index) => [intent, index] as const));
-
 function isNonNegativeSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
@@ -139,94 +95,8 @@ function compareNumber(a: number, b: number): number {
   return a - b;
 }
 
-function sameValueSet(left: ReadonlySet<IrValueId>, right: ReadonlySet<IrValueId>): boolean {
-  if (left.size !== right.size) return false;
-  for (const value of left) if (!right.has(value)) return false;
-  return true;
-}
-
 function describeValues(values: ReadonlySet<IrValueId>): string {
   return `[${[...values].map(Number).sort(compareNumber).join(", ")}]`;
-}
-
-function terminatorUses(terminator: IrAsyncTerminator): readonly IrValueId[] {
-  switch (terminator.kind) {
-    case "suspend":
-      return [terminator.awaited];
-    case "branch":
-      return [terminator.condition];
-    case "resolve":
-      return terminator.value === undefined ? [] : [terminator.value];
-    case "reject":
-      return [terminator.reason];
-    case "goto":
-    case "complete":
-      return [];
-  }
-}
-
-function stateUpdates(state: IrAsyncState): readonly IrAsyncSpillUpdate[] {
-  return state.updates ?? [];
-}
-
-function updateMap(state: IrAsyncState): ReadonlyMap<IrValueId, IrValueId> {
-  return new Map(stateUpdates(state).map((update) => [update.target, update.value] as const));
-}
-
-function stateEdges(
-  state: IrAsyncState,
-  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
-): readonly StateEdge[] {
-  const terminator = state.terminator;
-  switch (terminator.kind) {
-    case "goto":
-      return [{ target: terminator.target, source: "control" }];
-    case "branch":
-      return [
-        { target: terminator.ifTrue, source: "control" },
-        { target: terminator.ifFalse, source: "control" },
-      ];
-    case "suspend": {
-      const edges: StateEdge[] = [
-        { target: terminator.resume.state, source: "fulfilled", boundValue: terminator.resume.value },
-      ];
-      if (terminator.rejected.kind === "handler") {
-        const handler = handlers.get(terminator.rejected.handler);
-        if (handler) edges.push({ target: handler.entry, source: "rejected" });
-      }
-      return edges;
-    }
-    case "resolve":
-    case "reject":
-    case "complete":
-      return [];
-  }
-}
-
-function stateLiveness(state: IrAsyncState, isEntry: boolean, params: readonly IrAsyncPlanValue[]): StateLiveness {
-  const defs = new Set<IrValueId>();
-  if (isEntry) for (const param of params) defs.add(param.value);
-  if (state.resume) defs.add(state.resume.value);
-  for (const instr of state.body) {
-    forEachInstrDeep(instr, (nested) => {
-      if (nested.result !== null) defs.add(nested.result);
-    });
-  }
-  const usesBeforeDef = new Set<IrValueId>();
-  for (const instr of state.body) {
-    for (const value of collectUses(instr, { deep: true })) {
-      if (!defs.has(value)) usesBeforeDef.add(value);
-    }
-  }
-  const updatedTargets = new Set<IrValueId>();
-  for (const update of stateUpdates(state)) {
-    updatedTargets.add(update.target);
-    if (!defs.has(update.value)) usesBeforeDef.add(update.value);
-  }
-  for (const value of terminatorUses(state.terminator)) {
-    if (!defs.has(value) && !updatedTargets.has(value)) usesBeforeDef.add(value);
-  }
-  return { defs, usesBeforeDef };
 }
 
 function addPurityError(errors: IrAsyncPlanVerifyError[], path: string, message: string): void {
@@ -403,78 +273,13 @@ function verifySpillUpdates(
   }
 }
 
-function verifyCanonicalPromiseAbi(plan: IrAsyncPlan, errors: IrAsyncPlanVerifyError[]): void {
-  const abi = plan.abi;
-  if (
-    abi.kind !== "canonical-promise" ||
-    abi.version !== 1 ||
-    abi.rejectionType !== "dynamic" ||
-    abi.consumerContract !== "promise-only" ||
-    abi.settlementTiming !== "always-async"
-  ) {
-    addError(
-      errors,
-      "invalid-abi",
-      "async functions must expose canonical Promise ABI v1 with always-async settlement",
-    );
-  }
-}
-
-/** Typed primitive crossings need number boxing/unboxing at the Promise runtime boundary. */
-export function irAsyncPlanNeedsNumberBridge(plan: IrAsyncPlan): boolean {
-  const types = new Map(plan.values.map(({ value, type }) => [value, type] as const));
-  const number = (type: IrType | undefined): boolean => type?.kind === "val" && type.val.kind === "f64";
-  return plan.states.some(
-    (state) =>
-      number(state.resume?.type) ||
-      (state.terminator.kind === "suspend" && number(types.get(state.terminator.awaited))) ||
-      (state.terminator.kind === "resolve" &&
-        state.terminator.value !== undefined &&
-        number(types.get(state.terminator.value))),
-  );
-}
-
-function requiredRuntimeIntents(plan: IrAsyncPlan): ReadonlySet<IrAsyncRuntimeIntent> {
-  const required = new Set<IrAsyncRuntimeIntent>(["promise.capability.create"]);
-  if (plan.abi.fulfillmentType === null) required.add("value.undefined");
-  for (const state of plan.states) {
-    const terminator = state.terminator;
-    switch (terminator.kind) {
-      case "suspend":
-        if (
-          plan.values.some(
-            ({ value, type }) => value === terminator.awaited && type.kind === "val" && type.val.kind === "f64",
-          )
-        ) {
-          required.add("promise.number.bridge");
-        }
-        required.add("promise.resolve");
-        required.add("promise.react");
-        required.add("scheduler.enqueue");
-        required.add("scheduler.drain");
-        if (terminator.rejected.kind === "reject") required.add("promise.settle.reject");
-        break;
-      case "resolve":
-        required.add("promise.settle.fulfill");
-        break;
-      case "reject":
-        required.add("promise.settle.reject");
-        break;
-      case "goto":
-      case "branch":
-      case "complete":
-        break;
-    }
-  }
-  return required;
-}
-
 /**
  * Verify the complete plan graph. Unknown/malformed data is always an
  * invariant; there is no fallback policy at this boundary.
  */
 export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerifyError[] {
   const errors: IrAsyncPlanVerifyError[] = [];
+  const report: PromisePlanReport = (code, message, state) => addError(errors, code, message, state);
   verifyPureData(plan, errors);
   if (plan.schemaVersion !== 1 || plan.kind !== "async-function") {
     addError(errors, "invalid-abi", "unsupported async-plan schema or callable kind");
@@ -482,7 +287,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
   if (typeof plan.ownerUnitId !== "string" || !plan.ownerUnitId.startsWith("ir-unit:v1:")) {
     addError(errors, "invalid-owner", "ownerUnitId must be a structural IrUnitId");
   }
-  verifyCanonicalPromiseAbi(plan, errors);
+  verifyCanonicalPromiseAbi(plan, report);
 
   const values = new Map<IrValueId, IrType>();
   for (const entry of plan.values) {
@@ -599,27 +404,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
         );
       }
     }
-    if (terminator.kind === "resolve") {
-      const fulfillmentType = plan.abi.fulfillmentType;
-      if (terminator.value === undefined ? fulfillmentType !== null : fulfillmentType === null) {
-        addError(
-          errors,
-          "value-type-mismatch",
-          `state ${state.id} resolve arity does not match its Promise ABI`,
-          state.id,
-        );
-      } else if (terminator.value !== undefined && fulfillmentType !== null) {
-        const valueType = values.get(terminator.value);
-        if (valueType && !irTypeEquals(valueType, fulfillmentType)) {
-          addError(
-            errors,
-            "value-type-mismatch",
-            `state ${state.id} resolve type does not match its Promise ABI`,
-            state.id,
-          );
-        }
-      }
-    }
+    verifyPromiseSettlement(plan, state, values, report);
     for (const edge of stateEdges(state, handlers)) {
       if (!states.has(edge.target)) {
         addError(errors, "unknown-state", `state ${state.id} targets unknown state ${edge.target}`, state.id);
@@ -674,46 +459,13 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
 
   verifySpillUpdates(plan, values, spillByValue, checkValue, errors);
 
-  const livenessByState = new Map<IrAsyncStateId, StateLiveness>();
-  for (const state of plan.states) {
-    livenessByState.set(state.id, stateLiveness(state, state.id === plan.entry, plan.params));
-  }
-  const liveIn = new Map<IrAsyncStateId, Set<IrValueId>>();
-  for (const state of plan.states) liveIn.set(state.id, new Set(livenessByState.get(state.id)!.usesBeforeDef));
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (let index = plan.states.length - 1; index >= 0; index--) {
-      const state = plan.states[index]!;
-      const local = livenessByState.get(state.id)!;
-      const liveOut = new Set<IrValueId>();
-      const updates = updateMap(state);
-      for (const edge of stateEdges(state, handlers)) {
-        for (const value of liveIn.get(edge.target) ?? []) {
-          if (value === edge.boundValue) continue;
-          liveOut.add(updates.get(value) ?? value);
-        }
-      }
-      const next = new Set(local.usesBeforeDef);
-      for (const value of liveOut) if (!local.defs.has(value)) next.add(value);
-      const current = liveIn.get(state.id)!;
-      if (!sameValueSet(next, current)) {
-        liveIn.set(state.id, next);
-        changed = true;
-      }
-    }
-  }
+  const liveIn = asyncPlanLiveIn(plan, handlers);
 
   const requiredSpills = new Set<IrValueId>();
   for (const state of plan.states) {
     const terminator = state.terminator;
     if (terminator.kind !== "suspend") continue;
-    const expected = new Set<IrValueId>();
-    for (const edge of stateEdges(state, handlers)) {
-      for (const value of liveIn.get(edge.target) ?? []) {
-        if (value !== edge.boundValue) expected.add(value);
-      }
-    }
+    const expected = suspendLiveValues(state, liveIn, handlers);
     const declared = new Set(terminator.live);
     if (declared.size !== terminator.live.length) {
       addError(errors, "liveness-mismatch", `state ${state.id} declares duplicate live values`, state.id);
@@ -753,18 +505,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
     }
   }
 
-  const intents = new Set<IrAsyncRuntimeIntent>();
-  for (const intent of plan.runtimeIntents) {
-    if (!isAsyncRuntimeFeature(intent)) {
-      addError(errors, "unknown-runtime-intent", `runtime intent ${String(intent)} is not semantic async vocabulary`);
-      continue;
-    }
-    if (intents.has(intent)) addError(errors, "duplicate-runtime-intent", `runtime intent ${intent} is duplicated`);
-    intents.add(intent);
-  }
-  for (const intent of requiredRuntimeIntents(plan)) {
-    if (!intents.has(intent)) addError(errors, "missing-runtime-intent", `runtime intent ${intent} is required`);
-  }
+  verifyPromiseRuntimeIntents(plan, report);
   return Object.freeze(errors);
 }
 
@@ -807,11 +548,7 @@ function canonicalPlanInput(plan: IrAsyncPlan): IrAsyncPlan {
     spills: [...plan.spills].sort((left, right) => compareNumber(left.value, right.value)),
     states,
     handlers: [...plan.handlers].sort((left, right) => compareNumber(left.id, right.id)),
-    runtimeIntents: [...plan.runtimeIntents].sort(
-      (left, right) =>
-        (runtimeIntentRank.get(left) ?? Number.MAX_SAFE_INTEGER) -
-          (runtimeIntentRank.get(right) ?? Number.MAX_SAFE_INTEGER) || String(left).localeCompare(String(right)),
-    ),
+    runtimeIntents: sortPromiseRuntimeIntents(plan.runtimeIntents),
   };
 }
 
