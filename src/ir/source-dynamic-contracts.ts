@@ -72,7 +72,7 @@ import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.
 import { stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
-import { functionDeclarationsReadAsValues } from "./function-declaration-values.js";
+import { exportsAsValue, functionDeclarationsReadAsValues } from "./function-declaration-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
 import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
@@ -315,6 +315,18 @@ export function nativeDynamicLane(policy: SourcePolicy): boolean {
   return dynamicLane(policy, undefined) === "native";
 }
 
+/**
+ * (#7829) The program's carrier-export projection: on the native lane a non-numeric export is a global of the
+ * dynamic-value carrier, a function with a dynamic parameter its function value. WIT maps no carrier, so a `--wit`
+ * program has none. The compiler asks this once for the preparation input, and the presentation checks it.
+ */
+export function exportCarrierProjection(
+  policy: SourcePolicy,
+  wit: boolean | object | undefined,
+): "standalone-native" | undefined {
+  return nativeDynamicLane(policy) && !wit ? "standalone-native" : undefined;
+}
+
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
   /** (#7354 F1b) The top-level function declarations read as values (`function-declaration-values.ts`). */
@@ -437,6 +449,8 @@ export interface DynamicSourceInput {
   readonly checker: ts.TypeChecker;
   readonly policy: SourcePolicy;
   readonly entrySource?: ts.SourceFile;
+  /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
+  readonly exportCarrierProjection?: "standalone-native";
   /** Explicit goal for the entry only. */
   readonly entrySourceGoal?: "script" | "module";
   readonly codeStrictness?: (node: ts.Node) => boolean;
@@ -491,7 +505,7 @@ export function programDynamicContracts(
           fn.parameters.every(
             (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
           ),
-        input.entrySource,
+        (fn) => fn.getSourceFile() === input.entrySource && exportsAsValue(fn, input.exportCarrierProjection),
       )
     : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];

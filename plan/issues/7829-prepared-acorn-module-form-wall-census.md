@@ -207,6 +207,17 @@ boxing path, no emitter change.
 live-binding semantics (a later write is visible through the export). `externref` is opaque and keeps the runtime
 rec group private, which was the reason for (b). An `anyref` export would need either a second, unsynchronised global
 (breaks live bindings) or a carrier type change across the dynamic lane. So the export type is `externref`.
+Approved by the project lead, 2026-12-05.
+
+**Review round 1 (2026-12-06).** One policy, asked once: `exportCarrierProjection(policy, wit)`
+(`src/ir/source-dynamic-contracts.ts`) is `"standalone-native"` on the native lane without `--wit`. `src/compiler.ts`
+puts it on the preparation input. The producer (`exportsAsValue(fn, projection)` in the entry's export reads and in
+`buildIrModuleInitPlan`) and the presentation's capture read that same field, and the capture refuses a field the
+options do not ask for (`option-association`). A `--wit` program therefore gets no home for an exported function,
+and its refusals are those of main (only the renamed gap text differs). Also: one `externSlot` predicate for the
+Promise and carrier slots; the capture refusal text now reads "top-level global storage needs a number or, on the
+carrier-export projection, a non-Boolean slot"; the test proves live storage (`r = null; o = P; s = list; wrap = sum`
+after the module's checks show through the exports) and that `--wit` refuses `export { f }` with main's gap.
 
 **Unchanged (deferred).** `--wit` programs keep their refusal. `export function f(x)` (the `export` modifier) stays
 on the host contract lane and refuses as before; `export class C` / `export { C }` of a `class` refuses at select

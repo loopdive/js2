@@ -68,6 +68,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly deferTopLevelInit: boolean;
   /** (#7354 F1b) The declarations read as values whose homes this script's bindings hold. */
   readonly functionValues?: readonly ts.FunctionDeclaration[];
+  /** (#7829) The program's carrier-export projection (`exportCarrierProjection`); absent: none. */
+  readonly exportCarrierProjection?: "standalone-native";
   /** (#7363) The source holds a literal eval's text: its call site runs it, not startup (`literal-dynamic-code.ts`). */
   readonly called?: boolean;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
@@ -270,7 +272,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   );
   // (#7829) An exported function value is exported as its home, not as its unit (`exportsAsValue`).
   functionValues.forEach((declaration, index) => {
-    if (exportsAsValue(declaration))
+    if (exportsAsValue(declaration, input.exportCarrierProjection))
       targetBindingByName.set(declaration.name!.text, valueBindings[index]!.globalBindingId!);
   });
 

@@ -1591,6 +1591,7 @@ export function prepareIrProgramSources(
     );
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
+      const inSource = (node: ts.Node) => node.getSourceFile() === sourceFile;
       startup.push(
         buildIrModuleInitPlan({
           sourceFile,
@@ -1598,14 +1599,11 @@ export function prepareIrProgramSources(
           identityContext: identity,
           target: input.policy.target === "strict-no-host" ? "standalone" : input.policy.target,
           deferTopLevelInit: input.deferTopLevelInit,
-          functionValues: dynamicContracts.functionDeclarationValues.filter(
-            (value) => value.getSourceFile() === sourceFile,
-          ),
+          functionValues: dynamicContracts.functionDeclarationValues.filter(inSource),
+          exportCarrierProjection: input.exportCarrierProjection,
           called: code.calledSources.has(sourceFile),
           scriptVarModel: "with-for-in-heads",
-          blockFunctions: dynamicContracts.blockFunctions.filter(
-            (block) => block.declaration.getSourceFile() === sourceFile,
-          ),
+          blockFunctions: dynamicContracts.blockFunctions.filter((block) => inSource(block.declaration)),
         }),
       );
     }

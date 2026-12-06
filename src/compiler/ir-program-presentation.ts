@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
+import { exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
@@ -149,8 +149,10 @@ const numeric = (type: ValType): boolean => ["i32", "i64", "f32", "f64"].include
 function booleanCarrier(type: ValType): boolean {
   return type.kind === "i32" && type.boolean === true && type.symbol === undefined && type.int32 === undefined;
 }
+/** A slot held in an `externref`: a Promise, or (#7829) the dynamic-value carrier. */
+const externSlot = (slot: PresentationSlot | GlobalSlot): boolean => slot === "promise" || slot === "value";
 function sourceSlotMatches(slot: PresentationSlot | GlobalSlot, type: IrType | undefined): boolean {
-  if (slot === "promise" || slot === "value")
+  if (externSlot(slot))
     return type?.kind === "val" && preparedIrDataMismatch(type.val, { kind: "externref" }) === undefined;
   if (!type || type.kind !== "val") return false;
   if (slot === "boolean") return type.typeRef === undefined && booleanCarrier(type.val);
@@ -163,7 +165,7 @@ function physicalSlotMatches(
 ): boolean {
   return (
     sourceSlotMatches(slot, logical) &&
-    (slot === "promise" || slot === "value"
+    (externSlot(slot)
       ? physical.kind === "externref"
       : logical?.kind === "val" && physical.kind === logical.val.kind) &&
     (slot !== "boolean" || booleanCarrier(physical))
@@ -312,13 +314,16 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         sourceFile: source.fileName,
       });
   }
+  // (#7829) The preparation's carrier-export projection, which must be the one these options ask for.
+  const values = input.exportCarrierProjection !== undefined;
   checkPreparedPresentationProfile(options, backend, policy, gap);
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
-    (options.deferTopLevelInit === true) !== input.deferTopLevelInit
+    (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
+    (values && input.exportCarrierProjection !== exportCarrierProjection(backend, options.wit))
   )
     gap(
       "options",
@@ -339,8 +344,6 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
     gap("codegenOptions.link", "option-association", "resolved link collection must agree with captured options");
   const declarations: DeclarationCapture[] = [];
   const globals: GlobalCapture[] = [];
-  // (#7829) Standalone presents every other exported value in the dynamic-value carrier; WIT maps no carrier.
-  const values = nativeDynamicLane(backend) && !options.wit;
   function classify(type: ts.Type): "number" | "boolean" | "void" | undefined {
     if ((type.flags & ts.TypeFlags.NumberLike) !== 0) return "number";
     if ((type.flags & ts.TypeFlags.BooleanLike) !== 0) return "boolean";
@@ -350,7 +353,8 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   for (const source of input.sourceFiles) {
     for (const statement of source.statements) {
       const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
-      // (#7829) A function declaration's value is a global witness too: its home, which an export of it may name.
+      // (#7829) A function declaration is a global witness for its home, if it has one: the join finds the witness only
+      // through the home's startup binding, which shares its span and name.
       if (values && ts.isFunctionDeclaration(statement) && statement.name && statement.body)
         globals.push({ ...span(statement), name: statement.name.text, slot: "value" });
       if (!ts.isVariableStatement(statement)) continue;
@@ -363,9 +367,12 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const kind = classify(input.checker.getTypeAtLocation(declaration));
         const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
         if (exported && !slot)
-          gap("declaration", "non-numeric-boundary", "top-level global storage needs a numeric source classification", {
-            sourceFile: source.fileName,
-          });
+          gap(
+            "declaration",
+            "non-numeric-boundary",
+            "top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
+            { sourceFile: source.fileName },
+          );
         globals.push({ ...span(declaration), name: declaration.name.text, ...(slot ? { slot } : {}) });
       }
     }
