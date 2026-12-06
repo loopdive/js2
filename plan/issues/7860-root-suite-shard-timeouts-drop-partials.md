@@ -106,15 +106,29 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
    Serial re-runs now run one file per vitest invocation with a 3-minute cap (`KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC`
    overrides it). A file that does not finish is scored red with reason "timeout": it never passes silently, and it
    is never left unscored. This was the lead's choice (b). The three hangers go on the red list as one cluster.
-7. **`workflow_dispatch`** on ci.yml, so the shards can be measured on a branch before a change to them lands. Its
+7. **`issue-tests.yml` gets the same deadline.** The lead found its `pull_request` run on `84abc9b0` (run
+   47657340365) with shard 11 still going past 112 minutes.
+   - **Why it ran long:** that workflow had no step timeout and never set the deadline variable. The per-file serial
+     cap (3 minutes per suspect, up to 40 suspects) then had no deadline above it.
+   - **Fix:**
+     - the shard job sets `KNOWN_FAILURES_STEP_TIMEOUT_MIN: "130"` (the job stays at 150);
+     - the step's `timeout-minutes` reads it;
+     - the partial upload runs `if: always()`.
+   - **No silent gaps:** `scripts/issue-tests-gate.mjs` now records each file its shard did not run as a run-integrity
+     error, which stops the merge from banking it. Those files already appeared as red `<not-run>` ids.
+   - **Other callers:** the only other gate invocations (ci.yml's merged gate, `issue-tests.yml`'s gate steps,
+     test262-sharded.yml's bank) merge partials and run no vitest, so the deadline does not apply to them.
+8. **`workflow_dispatch`** on ci.yml, so the shards can be measured on a branch before a change to them lands. Its
    checks land on the dispatched commit, so dispatch on a scratch branch or push to an open PR again afterwards.
 
-- **Tests:** `tests/issue-7860-known-failures-incomplete-shard.test.ts`, 7 rows:
+- **Tests:** `tests/issue-7860-known-failures-incomplete-shard.test.ts`, 9 rows:
   - seed mode fails a merged run that lost a partial;
   - seed mode still exits 0 for a complete run;
   - an incomplete partial is a run failure;
   - a shard whose step timeout leaves no time before the deadline writes an incomplete partial and fails;
-  - ci.yml's shard step reads its `timeout-minutes` from the job's `KNOWN_FAILURES_STEP_TIMEOUT_MIN`;
+  - ci.yml's and issue-tests.yml's shard steps read their `timeout-minutes` from the job's
+    `KNOWN_FAILURES_STEP_TIMEOUT_MIN`;
+  - issue-tests-gate records every file its shard did not run as a run error;
   - issue-6915 is outside the root-suite population;
   - a file that hangs when run alone is scored red "timeout", and the next file still runs (real vitest, 8-second cap).
   On main's script and ci.yml the three refusal rows and both invariant rows fail. Existing gate tests stay green: `known-failures-gate` 17/17,

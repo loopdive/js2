@@ -108,16 +108,39 @@ describe("#7860 incomplete root-suite shards", () => {
     expect(r.status).toBe(1);
   });
 
-  it("ci.yml's shard step takes its timeout from the variable the gate derives its deadline from", () => {
-    const ci = readFileSync(join(REPO, ".github", "workflows", "ci.yml"), "utf8");
-    const job = ci.slice(ci.indexOf("\n  issue-tests-shard:\n"), ci.indexOf("\n  issue-tests-gate:\n"));
-    expect(job).toMatch(/\n {6}KNOWN_FAILURES_STEP_TIMEOUT_MIN: "\d+"\n/);
-    const step = job.slice(
-      job.indexOf("- name: Run and gate root-suite shard"),
-      job.indexOf("- name: Upload shard partial"),
-    );
-    expect(step).toContain("timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}");
-    expect(step).not.toMatch(/KNOWN_FAILURES_(DEADLINE|STEP_TIMEOUT)_MIN:/);
+  // Every workflow step that runs root test files: [workflow, shard job key, next job key, step name, next step name].
+  it.each([
+    ["ci.yml", "issue-tests-shard", "issue-tests-gate", "Run and gate root-suite shard", "Upload shard partial"],
+    ["issue-tests.yml", "shard", "gate", "Run root-suite shard", "Upload partial result"],
+  ])(
+    "%s's shard step takes its timeout from the variable the gate derives its deadline from",
+    (file, job, next, step, after) => {
+      const workflow = readFileSync(join(REPO, ".github", "workflows", file), "utf8");
+      const jobText = workflow.slice(workflow.indexOf(`\n  ${job}:\n`), workflow.indexOf(`\n  ${next}:\n`));
+      expect(jobText).toMatch(/\n {6}KNOWN_FAILURES_STEP_TIMEOUT_MIN: "\d+"\n/);
+      const stepText = jobText.slice(jobText.indexOf(`- name: ${step}`), jobText.indexOf(`- name: ${after}`));
+      expect(stepText).toContain("timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}");
+      expect(stepText).not.toMatch(/KNOWN_FAILURES_(DEADLINE|STEP_TIMEOUT)_MIN:/);
+    },
+  );
+
+  it("issue-tests-gate records every file its shard did not run as a run error, so the merge cannot bank it", () => {
+    const out = join(fakeRepo(), "partial.json");
+    const clean: NodeJS.ProcessEnv = {};
+    for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_")) clean[k] = v;
+    const r = spawnSync(process.execPath, [join(REPO, "scripts", "issue-tests-gate.mjs")], {
+      cwd: REPO,
+      encoding: "utf8",
+      env: { ...clean, SHARD: "12/12", PARTIAL_OUT: out, KNOWN_FAILURES_STEP_TIMEOUT_MIN: "1" },
+    });
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0);
+    const partial = JSON.parse(readFileSync(out, "utf8"));
+    // Red `<not-run>` ids keep the gap visible; the run errors stop the merge from banking it as known failures.
+    expect(partial.passing).toEqual([]);
+    expect(partial.failing.length).toBeGreaterThan(0);
+    for (const id of partial.failing) expect(id).toMatch(/ :: <not-run>$/);
+    expect(partial.runIntegrityErrors).toHaveLength(partial.failing.length);
+    for (const error of partial.runIntegrityErrors) expect(error).toMatch(/^tests\/\S+\.test\.ts: not run$/);
   });
 
   it("leaves issue-6915, which only its provenance parent can run, out of the root suite", () => {
