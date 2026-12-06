@@ -20,6 +20,7 @@ import {
 import { emitBoundsCheckedArrayGet, resolveArrayInfo } from "../array-methods.js";
 import { emitArrayLengthStore, emitArraySetLengthValidation } from "../array-length-define.js"; // (#4222) §10.4.2.4 step 3; (#7164) shared store
 import { emitArraySetLengthCoercionEffects, emitArraySetLengthNumber } from "../array/array-set-length-coercion.js"; // (#6771 S10a)
+import { tupleStructFields } from "../array/tuple-array-carrier.js";
 import { emitHoleToUndefined, holeSentinelInstrs } from "../array-holes.js";
 import { emitF64GapFillInstrs } from "../vec-f64-hole-gap.js"; // (#4491 T8)
 import { emitF64HoleToUndef, f64HolesActive } from "../vec-f64-hole-presence.js"; // (#4491 T11)
@@ -1985,16 +1986,6 @@ function tryEmitArrayProtoIteratorAssignDrive(
   return true;
 }
 
-/**
- * (#6651 G3) A struct the positional array-pattern readers may treat as a
- * TUPLE: fields named `_0.._n`, or a registered (possibly empty) tuple type.
- */
-function isTupleShapedStruct(ctx: CodegenContext, typeIdx: number, fields: readonly { name?: string }[]): boolean {
-  if (fields.length > 0) return fields.every((f, idx) => f.name === `_${idx}`);
-  for (const t of ctx.tupleTypeMap.values()) if (t === typeIdx) return true;
-  return false;
-}
-
 function compileArrayDestructuringAssignment(
   ctx: CodegenContext,
   fctx: FunctionContext,
@@ -2069,7 +2060,7 @@ function compileArrayDestructuringAssignment(
   // class instance, a native string — is an arbitrary iterable, not a tuple:
   // §13.15.5.2 calls GetIterator on it. Reading its fields positionally bound
   // `[a, b] = { [Symbol.iterator]() {…}, next() {…} }` to the struct's FIELDS.
-  if (!isVecStruct && !isTupleShapedStruct(ctx, typeIdx, typeDef.fields)) {
+  if (!isVecStruct && tupleStructFields(ctx, typeIdx) === null) {
     // (#6651 G4) …unless it provably has no `@@iterator`: GetIterator throws.
     if (isProvablyNonIterableStructSource(ctx, value)) {
       fctx.body.push({ op: "drop" });
@@ -3332,10 +3323,8 @@ function emitArrayDestructureFromLocal(
   // Detect vec vs tuple struct shape (#1225). Tuple fields are named _0, _1, ...
   const isVecStruct =
     srcDef.fields.length === 2 && srcDef.fields[0]?.name === "length" && srcDef.fields[1]?.name === "data";
-  const isTupleStruct =
-    !isVecStruct &&
-    srcDef.fields.length > 0 &&
-    srcDef.fields.every((f: { name?: string }, idx: number) => f.name === `_${idx}`);
+  const srcTupleFields = tupleStructFields(ctx, srcTypeIdx);
+  const isTupleStruct = (srcTupleFields?.length ?? 0) > 0;
 
   // For ref/ref_null sources we want to emit a null guard. The compiler may
   // declare the local as non-nullable `ref T` even though the value at runtime
@@ -3353,7 +3342,7 @@ function emitArrayDestructureFromLocal(
   if (!isVecStruct && !isTupleStruct) {
     // (#6651 G3) A non-tuple struct is an arbitrary iterable — drive it
     // through the externref GetIterator path, like the top-level pattern.
-    if (!isTupleShapedStruct(ctx, srcTypeIdx, srcDef.fields)) {
+    if (srcTupleFields === null) {
       const extLocal = allocLocal(fctx, `__nested_iter_src_${fctx.locals.length}`, { kind: "externref" });
       fctx.body.push({ op: "local.get", index: srcLocal });
       fctx.body.push({ op: "extern.convert_any" });

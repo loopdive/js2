@@ -744,12 +744,16 @@ describe("#4104 IR async plan runtime consumer", () => {
       asyncPlan: undefined,
       asyncRuntime: undefined,
     };
+    // (#7014) An async function with neither a plan nor a runtime is not a prepared async owner: it keeps the direct
+    // lowering and requests no prepared host adapter, where the same unit with its attachment requests them.
     const droppedAuthorityCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
     const droppedAuthorityBefore = allocationShape(droppedAuthorityCtx);
-    expect(() =>
-      materializePreparedAsyncHostAdapters(droppedAuthorityCtx, [host.functions[0]!, droppedAuthority]),
-    ).toThrow(/no valid async plan owner/);
+    materializePreparedAsyncHostAdapters(droppedAuthorityCtx, [droppedAuthority]);
     expect(allocationShape(droppedAuthorityCtx)).toEqual(droppedAuthorityBefore);
+    const attachedCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);
+    const attachedBefore = allocationShape(attachedCtx);
+    materializePreparedAsyncHostAdapters(attachedCtx, [host.functions[1]!]);
+    expect(allocationShape(attachedCtx)).not.toEqual(attachedBefore);
 
     const runtimeWithoutPlan: IrFunction = { ...host.functions[1]!, asyncPlan: undefined };
     const orphanCtx = createCodegenContext(createEmptyModule(), {} as ts.TypeChecker);

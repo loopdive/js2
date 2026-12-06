@@ -12,6 +12,7 @@ import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-s
 import { prepareIrProgramSources, captureTypedIrProgramInput } from "../src/ir/program-source.js";
 import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 import {
   planNativeStringValuePhysical,
   reserveNativeStringValueResources,
@@ -48,7 +49,7 @@ function emitter(len: "native" | "host" = "native") {
   if (outcome.kind !== "planned") throw new Error("expected a planned string setup");
   const tx = new PhysicalModuleReservations(createEmptyModule());
   const types = reserveNativeStringLiteralTypes(tx, outcome.plan.key, false);
-  const outputRequirements = deriveNativeStringOutputRequirements(demands, { emptyIdentity: true });
+  const outputRequirements = deriveNativeStringOutputRequirements(demands, frozenFixture({ emptyIdentity: true }));
   if ("kind" in outputRequirements) throw new Error(outputRequirements.detail);
   const pack = reserveNativeStringValueResources(tx, { demands, plan: outcome.plan, outputRequirements }, types);
   tx.freezeReservations();
