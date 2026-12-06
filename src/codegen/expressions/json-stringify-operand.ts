@@ -92,11 +92,11 @@ function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, typ
 }
 
 /**
- * Compile a value for the codec. A tuple-typed operand takes the tuple arm only when its value really is a closed
- * `__tuple_N` struct of exactly its static length: the type says how many slots the value has (an optional or rest
- * element breaks that), the compiled representation says whether the arm can read them. It is compiled without
- * `hint`, which would widen the struct to an opaque ref, and into a detached body, so a refusal leaves no operand on
- * the stack (#3725).
+ * Compile a value for the codec. A tuple-typed operand takes the tuple arm only when the arm can read all of it: the
+ * type has no optional or rest element and holds no tuple the arm does not open itself (`tupleArmReads`), and the
+ * compiled value is a closed `__tuple_N` struct. Anything else is refused, as #1599 refused every tuple. The operand
+ * is compiled without `hint`, which would widen the struct to an opaque ref, and into a detached body, so a refusal
+ * leaves no operand on the stack (#3725).
  */
 function compileJsonCodecOperand(
   ctx: CodegenContext,
@@ -106,30 +106,67 @@ function compileJsonCodecOperand(
 ): ValType | null {
   const fact = ctx.oracle.typeFactOf(operand);
   if (fact.kind !== "tuple") return compileExpression(ctx, fctx, operand, hint);
-  let type: ValType | null = null;
-  const instrs = collectInstrs(fctx, () => {
-    type = compileExpression(ctx, fctx, operand);
-  });
-  const compiled = type as ValType | null;
-  if (!isFixedLengthTupleFact(fact) || compiled === null || !isTupleStructRef(ctx, compiled)) {
-    reportError(
+  const compiled: { type: ValType | null } = { type: null };
+  const instrs = tupleArmReads(fact)
+    ? collectInstrs(fctx, () => {
+        compiled.type = compileExpression(ctx, fctx, operand);
+      })
+    : [];
+  if (compiled.type === null || !isTupleStructRef(ctx, compiled.type)) {
+    reportJsonProviderRefusal(
       ctx,
       operand,
-      "Codegen error: JSON.stringify of this value is not yet supported by the native JSON provider (#1599). " +
-        "A tuple is serialised only when it has no optional or rest element and is stored as a closed tuple (#7862).",
-      "error",
-      { sticky: true },
+      "stringify",
+      "A tuple is serialised only when it has no optional or rest element, holds no other tuple outside its own " +
+        "elements, and is stored as a closed tuple (#7862).",
     );
     return null;
   }
   fctx.body.push(...instrs);
-  emitTupleStructAsObjVec(ctx, fctx, compiled.typeIdx);
+  emitTupleStructAsObjVec(ctx, fctx, compiled.type.typeIdx);
   return { kind: "externref" };
 }
 
-function isFixedLengthTupleFact(fact: TypeFact & { kind: "tuple" }): boolean {
-  return (
-    fact.fixedLength && fact.elements.every((element) => element.kind !== "tuple" || isFixedLengthTupleFact(element))
+/** Every slot of a value of `fact` is one the tuple arm opens itself, or one the generic codec reads correctly. */
+function tupleArmReads(fact: TypeFact & { kind: "tuple" }): boolean {
+  return fact.fixedLength && fact.elements.every((e) => (e.kind === "tuple" ? tupleArmReads(e) : !mayHoldTuple(e)));
+}
+
+/**
+ * Could a value of `fact` contain a tuple somewhere the generic codec would read (it reads none correctly)? A class
+ * instance, a shapeless object and an untyped value could, so they count as yes.
+ */
+function mayHoldTuple(fact: TypeFact): boolean {
+  switch (fact.kind) {
+    case "tuple":
+    case "class":
+    case "any":
+    case "unknown":
+    case "unresolvable":
+      return true;
+    case "array":
+      return mayHoldTuple(fact.element);
+    case "union":
+      return fact.parts.some(mayHoldTuple);
+    case "object":
+      return fact.shape === undefined || fact.shape.props.some((prop) => mayHoldTuple(prop.fact));
+    default:
+      return false;
+  }
+}
+
+/**
+ * (#1599) Refuse a `JSON.<method>` shape the native codec cannot serialise correctly. (#3725) STICKY: a bare
+ * `return null` is indistinguishable from an ordinary probe miss at `compileExpression`'s rollback, which once turned
+ * this refusal into a clean module that trapped on every call.
+ */
+export function reportJsonProviderRefusal(ctx: CodegenContext, node: ts.Node, method: string, reason: string): void {
+  reportError(
+    ctx,
+    node,
+    `Codegen error: JSON.${method} of this value is not yet supported by the native JSON provider (#1599). ${reason}`,
+    "error",
+    { sticky: true },
   );
 }
 

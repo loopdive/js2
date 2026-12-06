@@ -140,7 +140,7 @@ real programs that `Promise.all` a literal list.
 
 ## Result
 
-Implemented as planned, with four deviations:
+Implemented as planned, with five deviations:
 
 1. **Where the predicate lives.** `tupleStructFields` moved to `src/codegen/array/tuple-array-carrier.ts`, the
    tuple-struct module, instead of `src/codegen/index.ts`. That module imports only types, so the move adds no import
@@ -175,19 +175,43 @@ Implemented as planned, with four deviations:
    - Anything else gets a sticky #1599 refusal naming #7862, with nothing left on the stack (#3725).
    - The type says how many slots a value has; the representation says whether the arm can read them. Both are
      required.
+5. **Refuse a tuple holding anything the generic codec misreads** (review round 2, REQUEST-CHANGES on `609bbcf1`).
+   - **The gap.** The fixed-length check followed only elements that were themselves tuples. A tuple nested inside a
+     union, object or array element still serialised wrongly where main refused it. Examples:
+     - `[[number, string?] | null, number]` gave `[[1,null],2]`;
+     - `[{a: [number, number]}, number]` gave `[{},2]`;
+     - `[[number, number][], number]` gave `[[null],2]`.
+   - **The rule now (`tupleArmReads`).** Every element either is a fixed-length tuple that passes the same check, or
+     cannot hold a tuple at all (`mayHoldTuple`). A class instance, a shapeless object and an any/unknown element are
+     counted as possibly holding one.
+   - **A consequence.** The TS oracle never fills object shapes, so `[{a: number}, number]` is refused again, as on
+     main.
+   - **Also changed:**
+     - the fact is checked before compiling, so a refused operand is never compiled;
+     - the in-house oracle's `factKey` includes `fixedLength`;
+     - `oracle.ts` reads the public `ts.TupleType` element flags;
+     - the #1599 refusal message, which had three copies, is one helper, `reportJsonProviderRefusal`.
 
-**Tests.** `tests/issue-7862-json-stringify-tuple.test.ts` passes 30/30 on both targets:
+**Tests.** `tests/issue-7862-json-stringify-tuple.test.ts` passes 44/44 on both targets:
 
-- mixed, nested, undefined, boolean/null and object elements;
+- mixed, nested, undefined and boolean/null elements;
 - the empty tuple;
 - a tuple inside an array literal;
 - indent and function-replacer routes;
 - a tuple parameter, checked against Node's output;
 - `await Promise.all([...])`, checked for compiling only, because its value is #7869's;
-- four refusals: an optional element, a rest element, a nested optional element, and a tuple-typed value not stored
-  as a tuple.
+- twelve refusals:
+  - an optional element, a rest element, a nested optional element;
+  - a tuple-typed value not stored as a tuple;
+  - an optional or rest tuple inside a union;
+  - an object element; a tuple, optional tuple or entries pair inside an object element;
+  - an array of tuples as an element.
 
-The 20 value rows fail with main's `call-namespace-static.ts`.
+The value rows fail with main's `call-namespace-static.ts`.
+
+Already wrong on main and not touched here (these values are not tuple-typed at the top level): arrays of tuples,
+`{ x: tuple }`, interface fields of tuple type, a non-null `[number, number] | null`. They are filed as their own
+issue.
 
 The six remaining hand-written tuple-shape checks are filed as
 [#7871](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7871-fold-remaining-tuple-shape-checks).

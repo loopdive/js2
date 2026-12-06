@@ -140,6 +140,7 @@ import {
   emitJsonCodecValueAsAnyref,
   isFlatClosedCodecLiteral,
   isPlainJsonCodecObjectLiteral,
+  reportJsonProviderRefusal,
 } from "./json-stringify-operand.js";
 import { sourceHasMethodOverride } from "./member-override-scan.js";
 
@@ -3178,17 +3179,15 @@ export function compileNamespaceStaticCall(
                   // none of them naming JSON. Same message, `sticky` flag and
                   // `return null` shape as the Phase-1 refusal below, which is
                   // what base emitted for these shapes.
-                  reportError(
+                  reportJsonProviderRefusal(
                     ctx,
                     expr,
-                    `Codegen error: JSON.${method} of this value is not yet supported by the native JSON provider (#1599). ` +
-                      `The dynamic-replacer route opens only the OUTER struct of a variable-bound object literal, so it ` +
+                    method,
+                    `The dynamic-replacer route opens only the OUTER struct of a variable-bound object literal, so it ` +
                       `is taken only when every property value is provably a flat primitive; a value this pass cannot ` +
                       `resolve to one — a nested object or array, a call result, a conditional — would be dropped from ` +
                       `the output, so the shape is refused instead. Use a literal with flat primitive property values, ` +
                       `or a callable/array-literal replacer, for now.`,
-                    "error",
-                    { sticky: true },
                   );
                   return null;
                 }
@@ -3365,22 +3364,13 @@ export function compileNamespaceStaticCall(
       // (objects, arrays, strings, and all `JSON.parse`) needs the pure-Wasm
       // codec from Phase 2, which is not yet implemented. Emit a clear
       // compile error rather than a module that traps at instantiation.
-      reportError(
+      reportJsonProviderRefusal(
         ctx,
         expr,
-        `Codegen error: JSON.${method} of this value is not yet supported by the native JSON provider (#1599). ` +
-          `Pure-Wasm JSON.stringify of null/undefined/boolean works standalone; ` +
+        method,
+        `Pure-Wasm JSON.stringify of null/undefined/boolean works standalone; ` +
           `numbers, objects, arrays, strings, and JSON.parse require the Phase 2 pure-Wasm codec (#1599 Phase 2). ` +
           `Avoid this JSON shape when native semantic providers are selected for now.`,
-        "error",
-        // (#3725) STICKY. This `reportError(...); return null` pair is a
-        // deliberate refusal, but `return null` is indistinguishable from an
-        // ordinary probe miss at `compileExpression`'s rollback, which
-        // truncated the diagnostic and substituted a default value. The
-        // observable result was the opposite of a refusal: `JSON.stringify` of
-        // a closed typed-vec compiled to a clean, zero-import standalone module
-        // that trapped on every call ("dereferencing a null pointer").
-        { sticky: true },
       );
       return null;
     }

@@ -74,7 +74,7 @@ export function factKey(fact: TypeFact): string {
     case "array":
       return `array<${factKey(fact.element)}>`;
     case "tuple":
-      return `tuple<${fact.elements.map(factKey).join(",")}>`;
+      return `tuple${fact.fixedLength ? "" : "~"}<${fact.elements.map(factKey).join(",")}>`;
     case "class":
     case "builtin":
       return `${fact.kind}:${fact.name}`;

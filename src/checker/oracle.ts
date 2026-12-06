@@ -673,11 +673,11 @@ export class TsCheckerOracle implements TypeOracle {
         (t as ts.TypeReference).typeArguments ??
         [];
       if (checkerWithCollectionPredicates.isTupleType?.(t) === true) {
-        const target = (t as ts.TypeReference).target as unknown as { minLength: number; hasRestElement: boolean };
+        const { elementFlags } = (t as ts.TypeReference).target as ts.TupleType;
         return {
           kind: "tuple",
           elements: typeArguments.map((element) => this.factOfType(element, depth + 1)),
-          fixedLength: !target.hasRestElement && target.minLength === typeArguments.length,
+          fixedLength: elementFlags.every((flag) => (flag & ts.ElementFlags.Required) !== 0),
         };
       }
       if (checkerWithCollectionPredicates.isArrayType?.(t) === true) {

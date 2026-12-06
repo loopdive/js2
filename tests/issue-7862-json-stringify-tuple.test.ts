@@ -34,7 +34,6 @@ const ROWS: [string, string, string][] = [
     `[1,null]`,
   ],
   ["boolean and null elements", `const t: [boolean, null] = [true, null]; return JSON.stringify(t);`, `[true,null]`],
-  ["an object element", `const t: [{ a: number }, number] = [{ a: 1 }, 2]; return JSON.stringify(t);`, `[{"a":1},2]`],
   ["the empty tuple", `const t: [] = []; return JSON.stringify(t);`, `[]`],
   [
     "a tuple inside an array literal",
@@ -84,6 +83,36 @@ describe.each<Target>(["standalone", "gc"])("#7862 JSON.stringify of a tuple (%s
     ["an optional element", `const t: [number, string?] = [1]; return JSON.stringify(t);`],
     ["a rest element", `const t: [number, ...string[]] = [1, "a", "b"]; return JSON.stringify(t);`],
     ["a nested optional element", `const t: [[number, string?], number] = [[1], 2]; return JSON.stringify(t);`],
+    [
+      "an optional tuple inside a union",
+      `const t: [[number, string?] | null, number] = [[1], 2]; return JSON.stringify(t);`,
+    ],
+    [
+      "a rest tuple inside a union",
+      `const t: [[number, ...string[]] | null, number] = [[1], 2]; return JSON.stringify(t);`,
+    ],
+    [
+      "an optional tuple or undefined",
+      `const t: [[number, string?] | undefined, number] = [[1], 2]; return JSON.stringify(t);`,
+    ],
+    // The type fact carries no object shape, so an object element could hold a tuple the generic codec misreads.
+    ["an object element", `const t: [{ a: number }, number] = [{ a: 1 }, 2]; return JSON.stringify(t);`],
+    [
+      "a tuple inside an object element",
+      `const t: [{ a: [number, number] }, number] = [{ a: [1, 2] }, 2]; return JSON.stringify(t);`,
+    ],
+    [
+      "an optional tuple inside an object element",
+      `const t: [{ a: [number, string?] }, number] = [{ a: [1] }, 2]; return JSON.stringify(t);`,
+    ],
+    [
+      "an entries pair inside an object element",
+      `const o: any = { a: 1 }; const t: [{ a: [string, any] }, number] = [{ a: Object.entries(o)[0] }, 2]; return JSON.stringify(t);`,
+    ],
+    [
+      "an array of tuples as an element",
+      `const t: [[number, number][], number] = [[[1, 3]], 2]; return JSON.stringify(t);`,
+    ],
     [
       "a tuple-typed value not stored as a tuple",
       `const o: any = { a: 1 }; return JSON.stringify(Object.entries(o)[0] as [string, number]);`,
