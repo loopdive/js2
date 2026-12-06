@@ -139,6 +139,8 @@
         "src/ir/analysis/effects.ts",
         "src/ir/analysis/intrinsics.ts",
         "src/ir/analysis/async-plan.ts",
+        "src/ir/analysis/async-plan-graph.ts",
+        "src/ir/analysis/promise-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
@@ -2686,6 +2688,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/dynamic-for-of-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/settled-verdict.ts",
       "state": "clean",
       "layer": "foundation"
@@ -2732,6 +2739,16 @@
     },
     {
       "path": "src/ir/analysis/async-plan.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/async-plan-graph.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/promise-plan-abi.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },
@@ -17970,6 +17987,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-like.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-for-of.ts",
       "state": "clean",
       "layer": "ir-program"
     },
