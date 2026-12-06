@@ -1,7 +1,8 @@
 ---
 id: 7847
 title: "from-ast: fold the #4502 non-void call checks into the typed emitCall overload"
-status: in-progress
+status: done
+completed: 2026-12-06
 assignee: "ttraenkler/T-main-red"
 created: 2026-12-06
 updated: 2026-12-06
@@ -62,6 +63,8 @@ deleted the check when that type cannot be `null`.
   - the Date.now proof-divergence throw. That one is not a void check; its comment is mislabelled. It is left for a
     comment pass, because this issue only removes dead code.
 - typecheck, lint and prettier: clean.
+- `scripts/prepared-byte-identity.mts`: 805 identical (`a9448c8f` and `15e0938f`).
+- gc byte-diff `--corpus sample` (`15e0938f`): IDENTICAL, 2,226 binaries, 0 rows differ.
 
 ## Review (fresh adversarial review, 2026-12-06)
 
