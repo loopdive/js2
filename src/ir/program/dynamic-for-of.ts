@@ -4,11 +4,12 @@
  * (§23.1.5.2.1): the front end loops over the indices with an ordinary [[Get]] per step and asks the two helpers
  * expanded here.
  *
- * - `IR_DYN_FOR_OF_ARRAY` (`dynamic-for-of-helper.ts`) is GetIterator's precondition (§7.4.2). A realm array whose iterator is the default
- *   one passes through. The realm holds no default `@@iterator` (`accessIteratorKey`), so any `@@iterator` the walk
- *   from the array to %Array.prototype% finds was made by the program, and the array iterates only where the walk
- *   finds none and meets no identity-only object. `undefined` and `null` are GetMethod's TypeError. Every other value
- *   is the named run-time abort: its iteration (a String's code points, a user iterator) has no lowering yet.
+ * - `IR_DYN_FOR_OF_ARRAY` (`dynamic-for-of-helper.ts`) is GetIterator's precondition (§7.4.2). A realm array whose
+ *   iterator is the default one passes through. The realm holds no default `@@iterator` (`accessIteratorKey`), so any
+ *   `@@iterator` the walk from the array to %Array.prototype% finds was made by the program, and the array iterates
+ *   only where the walk finds none and meets no identity-only object. `undefined` and `null` are GetMethod's
+ *   TypeError. Every other value is the named run-time abort: its iteration (a String's code points, a user iterator)
+ *   has no lowering yet.
  * - `IR_DYN_LENGTH_OF_ARRAY_LIKE` is LengthOfArrayLike (§7.3.18), which `next` reads on every step.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";

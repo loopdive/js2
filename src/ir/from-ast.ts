@@ -11268,12 +11268,10 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const keySlot = head.target ? undefined : cx.builder.declareSlot(`__forin_${head.name.text}`, { kind: "externref" });
   cx.builder.emitSlotWrite(counterSlot, cx.builder.emitConst({ kind: "i32", value: 0 }, i32));
 
-  let condValue: IrValueId | null = null;
+  let condValue!: IrValueId;
   const cond = cx.builder.collectBodyInstrs(() => {
     condValue = cx.builder.emitBinary("i32.lt_s", cx.builder.emitSlotRead(counterSlot), length, i32);
   });
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (condValue === null) throw new Error(`ir/from-ast: for-in condition produced no value in ${cx.funcName}`);
 
   // #2952 slice 6c — the head binding is now READABLE in the body. The key
   // helper hands back an externref; when the active string carrier IS the
@@ -11296,28 +11294,22 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   lowerCountedLoop(stmt, cx, {
     cond,
     condValue,
-    bind: (bodyScope) => {
+    step: (bodyCx) => {
       if (keySlot !== undefined)
-        bodyScope.set(head.name.text, {
+        bodyCx.scope.set(head.name.text, {
           kind: "slot",
           slotIndex: keySlot,
           type: externref,
           ...(headIsHostString ? { asType: { kind: "string" } as IrType } : {}),
           ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
         });
-    },
-    step: (bodyCx) => {
       const key = cx.builder.emitCall(plan.get, [keys, cx.builder.emitSlotRead(counterSlot)], keyType);
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      if (key === null) throw new Error(`ir/from-ast: for-in key helper returned void in ${cx.funcName}`);
       // Two write positions, on purpose. The loop's own slot is written before `has`: nothing outside the loop reads
       // it, so the order is unobservable, and moving it would change the ordinary pipeline's bytes. (#7377) A binding
       // is written after `has`, in the live branch: a key deleted mid-loop must never reach it (node keeps the
       // previous key). Do not unify them.
       if (keySlot !== undefined) cx.builder.emitSlotWrite(keySlot, key);
       const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      if (live === null) throw new Error(`ir/from-ast: for-in liveness helper returned void in ${cx.funcName}`);
       const liveBody = cx.builder.collectBodyInstrs(() => {
         if (head.target) storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
         lowerStmt(stmt.statement, bodyCx);
@@ -12256,8 +12248,8 @@ function lowerForOfDynamic(
 }
 
 /**
- * (#7377, #7839) The counted loop the dynamic for-in and for-of share. `cond` is collected before the frame; `bind`
- * names the head in the body scope, `step` binds or reads the element and lowers the body, `update` advances.
+ * (#7377, #7839) The counted loop the dynamic for-in and for-of share. `cond` is collected before the frame; `step`
+ * binds the head in the body scope and lowers the body; `update` advances.
  */
 function lowerCountedLoop(
   stmt: ts.ForInStatement | ts.ForOfStatement,
@@ -12265,18 +12257,15 @@ function lowerCountedLoop(
   loop: {
     readonly cond: IrInstr[];
     readonly condValue: IrValueId;
-    readonly bind?: (bodyScope: LowerCtx["scope"]) => void;
     readonly step: (bodyCx: LowerCtx) => void;
     readonly update: () => void;
   },
 ): void {
   const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
   const loopScope = conservativeLoopStringEncodingScope(stmt, cx);
-  const bodyScope = new Map(loopScope);
-  loop.bind?.(bodyScope);
   const bodyCx: LowerCtx = {
     ...cx,
-    scope: bodyScope,
+    scope: new Map(loopScope),
     loopLabel,
     breakTargetLabel: loopLabel,
     pendingLoopLabel: undefined,

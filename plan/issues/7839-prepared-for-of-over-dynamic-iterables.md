@@ -14,17 +14,18 @@ area: ir, backend, runtime
 goal: ir-full-coverage
 parent: 7354
 depends_on: [7354]
-related: [7354, 7377, 7285, 7831, 7106]
+related: [7354, 7377, 7285, 7831, 7106, 7847]
 assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7831 slice 2 classification; id reserved by the lead for ttraenkler/T-main-red"
 # 2026-12-06 (implementation): growth, each reason below.
-# - src/ir/from-ast.ts +85: `lowerForOfDynamic`, the for-of arm beside its for-in sibling, its dispatch line, and
+# - src/ir/from-ast.ts +74: `lowerForOfDynamic`, the for-of arm beside its for-in sibling, its dispatch line, and
 #   `lowerCountedLoop`, the loop frame both arms now share (extracted from `lowerForInStatement`, which shrinks by it).
 #   They use from-ast's private lowering (`LowerCtx`, `lowerStmt`, `bindLocalName`, the loop string-encoding scope); a
 #   module of their own would take about five injected callbacks for two callers, the wider seam #7377's review
 #   (RV7428) rejected for the same reason.
 # - src/ir/builder.ts +3: an `emitCall` overload whose non-null result type answers `IrValueId`, so a caller needs no
-#   void check. The new arm uses it; the 49 existing `returned no SSA value` checks it makes redundant are a follow-up.
+#   void check. The new arm uses it, and the two for-in checks this PR moves are dropped; the other 47 `returned no SSA
+#   value` checks it makes redundant are folded by #7847.
 loc-budget-allow:
   - src/ir/from-ast.ts
   - src/ir/builder.ts

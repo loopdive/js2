@@ -144,6 +144,18 @@ it.each([
   SLOW,
 );
 
+it(
+  "refuses a var head, whose binding is the function's, not a per-iteration one",
+  async () => {
+    expect(
+      await abortBodies(
+        "function g(a) { var c = 0; for (var x of a) c = c + 1; return c; }\nvar out = String(g([1, 2]));",
+      ),
+    ).toEqual(["g: ir/from-ast: for-of over a dynamic value with a var head in g"]);
+  },
+  SLOW,
+);
+
 it.each([
   ["the head name", "function g(x) { var c = 0; for (let x of x) c = c + 1; return c; }"],
   ["the head name inside the iterable", "function g(x) { var c = 0; for (const x of [x]) c = c + 1; return c; }"],
