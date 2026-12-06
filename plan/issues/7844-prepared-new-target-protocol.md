@@ -166,7 +166,7 @@ Results are kept out of the repo.
     (`src/backend/wasmgc/resources/native-invocation.ts:266-276`).
   - The argument count has publish and take callables (`buildPublishArgcBody` /
     `buildArgumentsCountBody`, `src/runtime/wasmgc/values/closure-invocation-bodies.ts:345` / `:304`).
-  - Reservation is gated on uses (`native-invocation-requirements.ts:375-385`).
+  - Reservation is gated on uses (`native-invocation-requirements.ts:381-384`).
   - The slot reuses all three.
 - **Nothing on [[Call]] changes.** Only `new` writes the record, and only an observer's entry reads it. `call:N`,
   `apply-vector`, the built-in caller, bound functions, the realm's accessor calls and planned direct calls are
@@ -183,61 +183,98 @@ Results are kept out of the repo.
 
 1. **Slot.**
    - Step A: one global, `__construct_callee: (ref null eq)`, beside `__argc`.
-   - It is reserved only when some unit uses `js.closure.publish-construct` or `js.closure.take-new-target`
-     (requirement flags beside `publishArgc` / `argumentsLength`).
+   - Its index lives on `ClosureInvocationState` (`closure-method-body.ts:30-36`), the dispatcher's own state, not on
+     `ClosureArgumentState`.
+   - **Gate:** a program-level flag `observesNewTarget`, computed in `receiverBindings`
+     (`source-dynamic-contracts.ts:703-730`) beside `closuresReadArgumentsEntry`. It is set when the program has an
+     observer: in step A a class value, in step B also a function with [[Construct]] that reads `new.target`.
+   - The flag gates both the publish (through `b.program` in the legalization) and the reservation (the callables'
+     uses), so `check:prepared-bytes` changes only in programs with an observer.
    - **Room for later:** `Reflect.construct` and `super()` add a second global, `__construct_new_target` (externref),
      published together with the callee. The match stays on the callee (the entry being entered); the value returned
      on a match becomes the second field. Until then the value on a match is the callee itself, because `new C()` has
      NewTarget = C (§13.3.5.1.1 step 7).
 2. **Publish.**
-   - `dynamicConstruct`'s `construct` arm (`dynamic-function-operations.ts:124-152`) calls
+   - Where the gate holds, `dynamicConstruct`'s `construct` arm (`dynamic-function-operations.ts:124-152`) calls
      `js.closure.publish-construct(callee)` as the last instruction before `call:N` (lines 136-142).
-   - That is after `prototype` is read and the object is made, and after every argument was evaluated (by from-ast,
-     before `dyn.construct`). So a nested `new` cannot overwrite the record.
+   - That is after `prototype` is read, the object is made and every argument is evaluated, so a nested `new` cannot
+     overwrite the record.
    - Only that arm publishes. The not-a-constructor, built-in and bound arms throw or abort first.
-3. **Take.**
-   - `dyn.new_target(self)` is legalized to `js.closure.take-new-target(self)`. It reads the record, compares it with
-     `self` (`ref.eq`), resets the record to null and answers: on a match, the callee as a dynamic value; otherwise
-     `undefined`.
-   - It is emitted only at the entry of an **observer**: a callable that has [[Construct]] (`constructorKindOf(fn) !==
-     none`, `function-object-lowering.ts:153`) and needs `new.target`. Step A: every class trampoline. Step B: also a
-     function that reads `new.target`, itself or through an arrow.
+3. **Take: a pure read.**
+   - `dyn.new_target(self)` has no mode and no message operand. It is legalized to `js.closure.take-new-target(self)`,
+     which reads the record, compares it with `self` (`ref.eq`), resets the record to null, and answers the callee as a
+     dynamic value on a match, `undefined` otherwise.
+   - It is emitted only at the entry of an **observer**, chosen statically: no run-time constructor bit is read.
+     - Step A: every class trampoline (`ts.isClassLike`).
+     - Step B: also a function that reads `new.target`, itself or through an arrow, and has [[Construct]]
+       (`isFunctionConstructor`, `function-object-lowering.ts:159`, exported for this; `constructorKindOf` stays
+       private).
    - A non-observer never reads the record. A record it leaves behind matches no one else, and the next publish
      replaces it.
 4. **Class [[Call]].**
-   - The class trampoline's take is its **first instruction**: before any argument is used, and before anything that
-     can throw.
-   - On `undefined` it throws `TypeError: Class constructor C cannot be invoked without 'new'`, through the `throwing` /
-     `typeErrorThen` helper `dynamicConstruct` already uses (`dynamic-function-operations.ts:50`).
+   - The class trampoline's take is its **first instruction**. It then tests for `undefined` (`emitTagTest(…,
+     JS_TAG_IDS.Undefined)`) and throws through the **existing source path of `throw new TypeError(m)`**:
+     - `lowerRealmIntrinsicRead("TypeError")` (`function-object-lowering.ts:527`);
+     - `emitDynConstruct` with the message `Class constructor C cannot be invoked without 'new'`;
+     - `emitThrow` (`builder.ts:2131`);
+     - legalized by `dynamic-error-constructors.ts`.
+
+     No flag on `dyn.new_target` is needed. The cost: a class program's realm holds %TypeError% (the class rule adds
+     `TypeError` to the realm families the program fact reports, `source-dynamic-contracts.ts:605-608`).
    - The check is in the trampoline because an implicit constructor has no unit (`sourceCallableUnit`,
      `function-declaration-values.ts:255`), and because §10.2.1 step 2 throws before any parameter default runs.
 5. **The one remaining case: the same callee, a throw after publish and before its entry.**
    - **The window.** It runs from the publish to the trampoline's first instruction, inside `call:N`
      (`buildNativeClosureMethodDefinition`, `closure-method-body.ts:152-232`).
-   - **Before the `try_table`**, the dispatcher only copies three globals into locals (`closure-method-body.ts:102-107`).
+   - **Before the `try_table`**, the boundary only copies three globals into locals (`closure-method-body.ts:103-108`).
      That cannot throw.
-   - **Inside it**, everything that can throw before the callee runs unwinds through the boundary's catch
-     (`buildClosureInvocationBoundary`, `closure-method-body.ts:108-118`): the failure arm's TypeError (lines 56-77) and
-     an argument conversion (`closure-argument-bodies.ts`, e.g. `toBigInt`).
-   - **That catch is the single point.** In a program that publishes, its `restore` (lines 95-102) also resets the
-     record to null. It runs only on the exception path, so normal calls still pay nothing. A trap (stack exhaustion) is
-     not caught by the module's tag and ends the program.
+   - **Inside it**, everything that can throw before the callee runs unwinds through the boundary's catch body
+     (`closure-method-body.ts:117`, `body: [...restore(), throw]`): the failure arm's TypeError (lines 56-77) and an
+     argument conversion (`closure-argument-bodies.ts`, e.g. `toBigInt`).
+   - **That catch body is the single point.** In a program that publishes, it resets the record to null before the
+     rethrow. The reset is **not** in `restore()`, which also runs on the normal return (line 121). It therefore runs
+     only on the exception path, and normal calls pay nothing. A trap (stack exhaustion) is not caught by the module's
+     tag and ends the program.
    - **Hence a later plain `C()` cannot see a stale `C`:**
      - on success, C's first instruction took and cleared the record;
-     - on a throw before it, the boundary's catch cleared the record;
+     - on a throw before it, the catch body cleared the record;
      - in any other state the record names a different callee (or nothing) and does not match.
    - The failure arm is also unreachable for a published callee: `js.object.is-constructor`
-     (`dynamic-function-operations.ts:156`) admits only source closures, and each has an arm. The catch reset does not
-     rely on that.
+     (`dynamic-function-operations.ts:156`) admits only source closures, and each has an arm. The reset does not rely
+     on that.
 6. **Read (step B).**
    - `new.target` is a scope binding the entry sets beside `this` (`bindEntryThis`, `src/ir/this-binding.ts:25`):
-     §9.1.1.3 keeps [[ThisValue]] and [[NewTarget]] side by side.
-   - Arrows reach it through the scope, captured like any binding.
-   - In a method, accessor, generator or async function it is `undefined`: they have no [[Construct]].
-   - A function declaration's unit receives the trampoline's take as a leading parameter, and a planned direct call
-     passes `undefined`. The take needs `__self`, which only the closure entry has.
+     §9.1.1.3 keeps [[ThisValue]] and [[NewTarget]] side by side. Arrows reach it through the scope.
+   - **`undefined`** in a method, an accessor, a generator, an async function, a class field initializer and a static
+     block. None has [[Construct]]: a field initializer and a static block run as methods of the class (§15.7.10,
+     §15.7.11 ClassStaticBlockDefinitionEvaluation), whose [[NewTarget]] is undefined.
+   - A top-level function declaration's unit has no `__self`. Its trampoline takes and passes the value as the unit's
+     leading parameter; direct callers pass `undefined` (step B's table).
 
 ## Implementation Plan
+
+### Admitted rows' next walls, by phase (refuse at select, never withdraw)
+
+Removing `valueUse` admits the 62 unlocked rows. The scratch unlock (run 2026-12-06 12:57) classified by the stage of
+each first error: `IrUnsupportedError.stage`; `demoteToLegacy` is `"build"`
+(`src/shared/contracts/ir-preparation-errors.ts:63`); a legalization gap is build-time too. Class-free twins were
+compiled on the #7840 head (scratch probe, 2026-12-06) to tell class-specific walls from general ones.
+
+| Stage | Wall (first error) | Rows | Class-specific? | Step A action |
+|---|---|---|---|---|
+| select | static method (#7841) | 30 | — | none |
+| select | extends (#7488) | 2 | — | none |
+| select | nested class without a unit (#7842) | 2 | — | none |
+| build | `super` in a member: "super used with no class 'this' binding" (`from-ast.ts:7388`), "unsupported expression kind SuperKeyword" (`from-ast.ts:5393`) | 4 | **yes**. #7840 already withdraws here today: `class C { m() { return super.toString; } } new C().m();` fails at build on the #7840 head | **New select refusal** in `memberRefusal`: "uses `super`" (owner: the home-object and extends work) |
+| build | parameter pattern in a member: "binding pattern is not flat", "array destructuring source is not a recognisable vec" | 4 | **yes**, also on the #7840 head (`class C { m([a]) {} }`) | **New select refusal**: a member whose parameter list is not simple. Reuses the simple-parameter test of `sourceDynamicClosureSignature` (`source-dynamic-contracts.ts:271-277`), extracted as `hasSimpleParameterList`; no second copy |
+| build | `arguments` beyond `.length` in a member (`arguments-object.ts:127`) | 1 | **yes** | **New select refusal**: `ownArgumentsObjectUse(member) === "other"`, the predicate `refuseArgumentsObjectUse` reads |
+| build (abort site) | `C()` as a planned direct call (`from-ast.ts:7815`) | 1 fail | **yes** | Removed by step A itself: a class callee lowers as a value call |
+| build | module-init walls: `Symbol` (3), `Proxy` (1), native `Map`/`Set` storage (2), `Object.getPrototypeOf` gap (1), `x ||= …` statement shape (3), `let` without initializer (1) | 11 | **no**. The class-free twins fail identically on the #7840 head: `value ||= function () {}`, `Symbol('x')`, `new Map()`, `Object.getPrototypeOf(new F())`, `let x;` | None: these walls are pre-existing for every Prepared program and are not a class unit's withdrawal |
+
+- The three new member refusals also turn #7840's existing build-time walls on admitted classes (#7840's result:
+  ~170 parameter-pattern rows) into select refusals. Step A re-measures `cls-all` for that.
+- **Rule for the PR:** any build-time first error that the re-run shows in a class member or class value gets a select
+  refusal, or the PR keeps the matching #7840 refusal for that form.
 
 ### Step A (PR 1): the slot and class [[Call]]
 
@@ -245,49 +282,67 @@ Results are kept out of the repo.
 
 | Module | Function | What | Reuses |
 |---|---|---|---|
-| `src/ir/core/closure-invocation-callables.ts` | `FIXED_KINDS` | `IR_CLOSURE_PUBLISH_CONSTRUCT`, `IR_CLOSURE_TAKE_NEW_TARGET` | The fixed-kind table; no new family |
-| `src/ir/program/native-invocation-requirements.ts` | requirement builder (lines 375-385) | `publishConstruct`, `takeNewTarget` from `uses` | The `publishArgc` / `argumentsLength` derivation |
-| `src/runtime/wasmgc/values/closure-invocation-bodies.ts` | `buildPublishConstructBody`, `buildTakeNewTargetBody` | `any.convert_extern`, `ref.cast eq`, `global.set`; `global.get`, `ref.eq`, reset, select | Beside the argc pair, with the same state record (`ClosureArgumentState`) |
-| `src/runtime/wasmgc/values/closure-method-body.ts` | `buildClosureInvocationBoundary` (line 83) | `restore` resets the record when the state carries it | The existing catch path |
-| `src/backend/wasmgc/resources/native-invocation.ts` | `reserveNativeInvocationResources` (line 226), the fill | The global and the two functions under the requirement | `receiver` / `publishArgc` gating |
-| `src/ir/core/nodes.ts`, `builder.ts`, `runtime/verify.ts`, `lower-generic.ts` | the `dyn.*` tables | `dyn.new_target { self, classCall?: string }` | The `dyn.arguments_length` row in each table |
-| `src/ir/program/dynamic-function-operations.ts` | `dynamicConstruct` (line 111); new `dynamicNewTarget` | The publish before the call; the take, and for `classCall` the `throwing` arm | `closureCall`, `throwing` (line 50) |
-| `src/ir/lifted-helper-function.ts` | `liftFunction` (line 39) | `fill` also receives the `__self` value that line 50 already adds | No new lifting helper |
-| `src/ir/function-declaration-values.ts` | `liftTrampoline` (line 391) | A class (`ts.isClassLike(value.declaration)`, as at line 255) takes first | The one trampoline |
-| `src/ir/function-declaration-values.ts` | `readsValue` (line 168) | A class callee counts as a value read, so `C()` lowers through its home (`lowerBindingCall`), not as a planned direct call (the unlock's `class-ctor.js` fail) | `lowerBindingCall` |
+| `src/ir/source-dynamic-contracts.ts` | `receiverBindings` (703-730), the resolver | `observesNewTarget`: the program has a class value | The single function-like walk, beside `closuresReadArgumentsEntry` (line 718) |
+| `src/ir/core/closure-invocation-callables.ts` | `FIXED_KINDS` | `IR_CLOSURE_PUBLISH_CONSTRUCT`, `IR_CLOSURE_TAKE_NEW_TARGET` | The fixed-kind table |
+| `src/ir/program/native-invocation-requirements.ts` | requirement builder (381-384) | `publishConstruct`, `takeNewTarget` from `uses` | The `publishArgc` / `argumentsLength` derivation |
+| `src/runtime/wasmgc/values/closure-invocation-bodies.ts` | `buildPublishConstructBody`, `buildTakeNewTargetBody` | Store the record; `ref.eq`, reset, answer | Beside the argc pair |
+| `src/runtime/wasmgc/values/closure-method-body.ts` | `ClosureInvocationState` (30-36); `buildClosureInvocationBoundary`'s catch body (line 117) | Optional `constructCallee` index; reset before the rethrow, only in the catch body | The existing catch |
+| `src/backend/wasmgc/resources/native-invocation.ts` | `reserveNativeInvocationResources` (226), the fill | The global and the two functions under the requirement | `receiver` / `publishArgc` gating |
+| `src/ir/core/nodes.ts`, `builder.ts`, `runtime/verify.ts`, `lower-generic.ts` | the `dyn.*` tables | `dyn.new_target { self }`, a pure read | The `dyn.arguments_length` row in each table |
+| `src/ir/program/dynamic-function-operations.ts` | `dynamicConstruct` (111); `dynamicNewTarget` | The gated publish; the take | `closureCall` |
+| `src/ir/lifted-helper-function.ts` | `liftFunction` (39) | `fill` also receives the `__self` value that line 50 adds | No new lifting helper |
+| `src/ir/function-declaration-values.ts` | `liftTrampoline` (391) | A class takes first, tests for `undefined`, throws | The one trampoline; the source `throw new TypeError` path (protocol, step 4) |
+| `src/ir/function-declaration-values.ts` | `declarationsReadAsValues`'s symbol filter (150-154) | A top-level class called by name gets a home. `readsValue` (shared and syntactic) is unchanged: callee reads of a class symbol are collected and admitted at the filter. | The existing filter |
+| `src/ir/prepared-class-refusals.ts` | `memberRefusal` (233) | `super`, a non-simple parameter list, `arguments` beyond `.length` | `hasSimpleParameterList` (extracted), `ownArgumentsObjectUse` |
 
-**Deletes** (`src/ir/prepared-class-refusals.ts`): `valueUse`, `isConstructOrMemberRead`, `CLASS_VALUE_KEYS`,
-`programKeyRefusal`, `isConstructorKeyLiteral`, `destructuresConstructor`, `isAdmittedElementKey`, `isComparedOrRead`,
-the `isStrictEqualityOperator` import, and the use check at the end of `classRefusal`. Together that is about 140
-lines of select-time guessing about run-time reachability. The `export default C` mapping to
-`class-export-unsupported` stays (#7842).
+**How `C()` reaches the trampoline:**
+
+- An arity-matching `C()` in the builder that holds the value goes through `staticValue` → `lowerClosureCall`
+  (`from-ast.ts:7769-7772`).
+- Otherwise it goes through `lowerBindingCall` (`function-object-lowering.ts:550`).
+- Both call the closure's function with `__self`, so the take does not match and the class throws.
+
+**Deletes** (`src/ir/prepared-class-refusals.ts`), **99 code lines** plus the module comment's #7844 paragraph:
+
+- `valueUse`;
+- `isConstructOrMemberRead`;
+- `CLASS_VALUE_KEYS`;
+- `programKeyRefusal`, `isConstructorKeyLiteral`, `destructuresConstructor`, `isAdmittedElementKey`,
+  `isComparedOrRead`;
+- the `isStrictEqualityOperator` import;
+- the use check at the end of `classRefusal`;
+- the key check in `classValueRefusal`.
+
+The `export default C` → `class-export-unsupported` mapping stays (#7842).
 
 **Keeps:** `newTargetRead` (step B removes it), and the multiple-source refusal (#7842).
 
-**Tests** (`tests/issue-7840-prepared-class-values.test.ts`, plus a new `tests/issue-7844-*.test.ts`):
+**Tests**
 
-- The three hole tests (lines 213-236) flip to "throws a TypeError".
+- The three hole tests (`issue-7840-prepared-class-values.test.ts:213-236`) flip to "throws a TypeError".
 - The 15-row use-refusal table (lines 96-133) becomes a run-time table checked against node:
-  - a call form (`C()`, `C.call`, `C.apply`, `C.bind(…)()`, `C?.()`, a tag, `(0, C)()`, `Reflect.apply` when
-    reachable) throws a TypeError;
+  - a call form throws a TypeError;
   - a store, an argument or a comparison answers node's value.
 - The implicit constructor throws before an argument's `valueOf` runs.
 - **Stale record:** after `new F()` of a non-observer F (which leaves F recorded), `C()` throws and `new C()`
-  succeeds. A backend test drives the failure arm of `call:N` after a publish and checks that the record is null in
-  the catch.
+  succeeds. A backend test drives `call:N`'s failure arm after a publish and checks that the record is null after the
+  catch, and that a normal return leaves `restore()` unchanged.
+- Select-refusal tests for `super`, a pattern parameter, and `arguments[0]` in a member.
 
-**Code-quality acceptance:**
+**Code-quality acceptance**
 
-- `prepared-class-refusals.ts` shrinks by at least 120 lines.
+- `prepared-class-refusals.ts`: −99 code lines, at most +15 for the three member refusals.
 - `from-ast.ts` is unchanged.
-- No new module: the callables sit in `FIXED_KINDS` and the argc pair's module.
-- One new IR instruction.
+- No new module.
+- One new IR instruction, with no mode.
 - `liftTrampoline` gains one branch, not a second trampoline.
+- `hasSimpleParameterList` has two users and no copy.
 - No budget grant.
 
-**Correctness acceptance:**
+**Correctness acceptance**
 
 - No pass → not-pass on `cls-all` and `class-other`, and at least the unlock's 7 new passes plus `class-ctor.js`.
+- No build-time first error in a class member or class value on either list.
 - gc byte-identical.
 - `check:prepared-bytes` differs only in programs with a class value.
 - Acorn M1 and M2 unchanged.
@@ -295,46 +350,67 @@ lines of select-time guessing about run-time reachability. The `export default C
 
 ### Step B (PR 2): `new.target` as a value
 
+**The ABI change, derived in one place.**
+
+- `newTargetParameter(declaration)` (in `this-binding.ts`): `dynamic` if the declaration is an observer without
+  `__self` (a top-level function declaration, or a class constructor unit), else none.
+- Its two consumers:
+  - `sourceCallSignature` (`program-source-direct-calls.ts:29`), which prepends the parameter and so serves every
+    direct-call plan;
+  - the unit's own parameter list (`prepareSourceFunctionSignatures`'s function-declaration contract, and
+    `classMemberContract`, `class-values.ts:54`).
+- A plan's signature then carries the leading parameter. The one from-ast consumer of a plan (the `direct` arm after
+  `from-ast.ts:7815`) prepends `undefined`.
+
+**Callers that must pass `undefined`, one test each:**
+
+| Caller | Where | Test |
+|---|---|---|
+| Call-graph `uses` | `program-source-direct-calls.ts:83-93` | a reader called by name inside another function declaration sees `undefined` |
+| `plan()` | `program-source-direct-calls.ts:95-107` | a reader called from top-level code, from a closure, and from a class member |
+| `lowerNestedFuncCall` | `from-ast.ts:8161` | a nested function declaration that reads `new.target`, called by name, sees `undefined`. On the Prepared lane a nested declaration is a closure value (L0c, `isFunctionLocalDeclaration`) and takes through `__self`; the `nestedFunc` arm prepends `undefined` where it applies |
+| The trampoline | `liftTrampoline` | `new F()` sees `F`; `F.call(o)` sees `undefined` |
+
 **Adds**
 
 | Module | Function | What | Reuses |
 |---|---|---|---|
-| `src/shared/new-target-reads.ts` (moved) | `referencesOwnNewTarget` | Moved from `src/codegen/expressions/new-target-value.ts:35`, so the IR does not import codegen | The legacy walk; legacy imports the moved copy (gc bytes unchanged) |
-| `src/ir/source-dynamic-contracts.ts` | `receiverBindings` (line 703) | `observesNewTarget`: some function that has [[Construct]] reads `new.target`, itself or through an arrow | The single function-like walk, beside `closuresReadArgumentsEntry` |
-| `src/ir/this-binding.ts` | `bindEntryNewTarget`, `lowerNewTarget` | The entry binding and the read; `undefined` for a function without [[Construct]] | `bindEntryThis`'s scope binding and capture |
-| `src/ir/from-ast.ts` | the closure prologue (near the `bindEntryThis` / arguments-count lines, ~16610-16634); the `MetaProperty` case before the unsupported-kind fallthrough (line 5393) | Two one-line hooks into `this-binding.ts` | — |
-| `src/ir/function-declaration-values.ts` | `liftTrampoline` | An observer declaration takes and passes the value as the unit's leading parameter | The step-A take |
-| `src/ir/program-source-direct-calls.ts` | `sourceCallSignature` (line 29) and the direct-call lowering | An observer's unit has the leading parameter; a direct call passes `undefined` | The existing signature builder |
-| `src/ir/class-values.ts` | `classMemberContract` (line 54) | An observing constructor gets the leading parameter from the trampoline | The all-dynamic contract |
+| `src/shared/new-target-reads.ts` (moved) | `referencesOwnNewTarget` | Moved from `src/codegen/expressions/new-target-value.ts:35`; legacy imports the moved copy (gc bytes unchanged) | The legacy walk |
+| `src/ir/source-dynamic-contracts.ts` | `receiverBindings` | `observesNewTarget` also holds for a function with [[Construct]] that reads `new.target` | Step A's flag |
+| `src/ir/this-binding.ts` | `bindEntryNewTarget`, `lowerNewTarget`, `newTargetParameter` | The binding, the read (`undefined` without [[Construct]]), the ABI rule | `bindEntryThis`'s scope binding and capture |
+| `src/ir/from-ast.ts` | the declaration prologue (2179-2181), the closure prologue (16610-16634), the `MetaProperty` case before line 5393 | **Three** one-line hooks into `this-binding.ts`: bind the parameter; take through `__self`; read | — |
+| `src/ir/function-declaration-values.ts` | `liftTrampoline` | An observer declaration takes and passes the value as the leading argument | Step A's take |
+| `src/ir/program-source-direct-calls.ts`, `from-ast.ts` direct arm | `sourceCallSignature`, the plan consumer | The leading parameter, and `undefined` at the call | — |
 
 **Deletes:**
 
 - `newTargetRead` and its check in `classRefusal`, and `symbolReads`'s MetaProperty exception if TDZ no longer needs
   it.
-- The duplicate walk: `newTargetRead` and legacy's `referencesOwnNewTarget` are the same "own activation, arrows
-  included" search; after the move there is one.
+- The duplicate walk: one `new.target` walk remains.
 
 **Tests:**
 
 - `new.target/value-via-{call,new,fpcall,fpapply}.js` and `asi.js` as unit probes against node.
 - An arrow inherits `new.target`.
-- `new.target` in a method is `undefined`.
-- A direct call sees `undefined`.
-- A reader called from inside a constructor sees `undefined`.
-- A nested `new` in an argument list does not leak its target.
-- `new.target === C` inside a class constructor.
+- In a method, `new.target` is `undefined`.
+- A nested `new` in an argument list does not leak.
+- `new.target === C` in a class constructor.
+- The four caller rows above.
+- **Pending** (`it.todo`, since fields and static blocks are refused today): `new.target` in a field initializer and
+  in a static block is `undefined`.
 
 **Code-quality acceptance:**
 
-- `from-ast.ts` grows by at most 2 lines.
-- One `new.target` walk in the codebase.
-- The entry binding lives beside `bindEntryThis`, with no second entry-binding module.
+- `from-ast.ts` grows by at most 3 lines.
+- The ABI rule lives in one function with two consumers.
+- One `new.target` walk.
+- The binding lives beside `bindEntryThis`.
 - No budget grant.
 
 **Correctness acceptance:**
 
 - The 5 `value-via-*` / `asi` rows pass.
-- No pass → not-pass on the class lists and on the 74 `new.target` files.
+- No pass → not-pass on the class lists and the 74 `new.target` files.
 - gc byte-identical.
 - `check:prepared-bytes` differs only in programs with an observer.
 
@@ -347,9 +423,35 @@ lines of select-time guessing about run-time reachability. The `export default C
 
 ### Risks
 
-- **Generators and async** must keep "no [[Construct]] ⇒ constant `undefined`". A take must never move into a resumed
-  body.
-- **The boundary reset** must stay on the catch path of every dispatcher entry a publish can precede. Today that is
-  `call:N` only; `apply-vector` shares the boundary anyway (`closure-vector-apply-body.ts:169`).
+- **Single-site invariant.** The publish lives only in `dynamicConstruct`. Every future [[Construct]] entry must
+  publish through the same `js.closure.publish-construct`, or an observer class throws a false TypeError.
+  - Today every other `call:N` site is a [[Call]] (`source-closure-invocation.ts:181`, `ordinary-to-primitive.ts:162`,
+    `dynamic-regexp-test.ts:235`, `dynamic-prototype-methods.ts:252`, `function-object-lowering.ts:701`).
+  - The known future entries:
+    - spread `new C(...xs)`, refused today at `function-object-lowering.ts:411-416`;
+    - the realm's own constructs of a source constructor: `Array.from.call(C, …)`, `Array.of`, species constructors,
+      Promise subclassing;
+    - `Reflect.construct`;
+    - `super()`.
+  - Each must reuse the publish, with a test that a class callee is constructed and not thrown at.
+- **Generators and async functions** must keep "no [[Construct]] ⇒ constant `undefined`". A take must never move
+  into a resumed body.
+- **The catch-body reset** must stay in the catch body of every dispatcher entry a publish can precede. Today that is
+  `call:N` only.
 - **Overlap:** `prepared-class-refusals.ts` and `function-declaration-values.ts` are #7841's and #7842's files too.
   #7844 lands first by decision, and those two then rebase on a smaller refusal module.
+
+### Review round 1 (2026-12-06)
+
+A fresh-context plan review found no sequence that breaks the protocol. All findings are taken; none is rebutted.
+
+| Finding | Where it is addressed |
+|---|---|
+| The record reset belongs in the catch body only, not in `restore()` | Protocol step 5, step A table |
+| The publish and the reservation are gated by one flag | `observesNewTarget`, protocol step 1 |
+| Rows admitted at select that fail at build | The phase table, three new select refusals |
+| Step B's three hooks, the ABI derived once, every caller that passes `undefined` | Step B |
+| `dyn.new_target` is a pure read | Protocol steps 3-4 |
+| Field initializers and static blocks | Protocol step 6, a pending test |
+| Nits: the symbol filter, `staticValue`, `ClosureInvocationState`, `isFunctionConstructor`, one deletion figure, line numbers | Fixed in place |
+| The single-site invariant | Risks |
