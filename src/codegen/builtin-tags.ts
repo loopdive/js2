@@ -55,7 +55,7 @@ export const BUILTIN_TYPE_TAGS = {
   Error: -10,
   TypeError: NATIVE_ERROR_TAGS.TypeError,
   RangeError: NATIVE_ERROR_TAGS.RangeError,
-  SyntaxError: -13,
+  SyntaxError: NATIVE_ERROR_TAGS.SyntaxError,
   URIError: -14,
   EvalError: -15,
   ReferenceError: -16,
