@@ -135,6 +135,7 @@ import {
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
+import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "./program/dynamic-for-of.js";
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 
 import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
@@ -11193,6 +11194,10 @@ function lowerForOfStatement(stmt: ts.ForOfStatement, cx: LowerCtx): void {
         `${describeIrType(iterableT)} (${cx.funcName})`,
     );
   }
+  if (iterableT.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver)) {
+    lowerForOfDynamic(stmt, decl, cx, iterableV);
+    return;
+  }
   if (iterableT.kind === "string") {
     // (#2955 slice 5) The strategy selection is resolver-owned; from-ast
     // reads no `nativeStrings` here. Resolver-absent → iter-host, preserving
@@ -12199,6 +12204,60 @@ function lowerForOfIterFromExternrefValue(
     body,
     loopLabel,
   });
+  joinScopeStringEncodingFacts(cx.scope, [loopScope]);
+}
+
+/**
+ * (#7839) A for-of over a dynamic value on the Prepared lane, run as %ArrayIteratorPrototype%.next runs it: the
+ * precondition (`IR_DYN_FOR_OF_ARRAY`) passes a realm array whose iterator is the default one, and each step reads
+ * LengthOfArrayLike, then the element by an ordinary [[Get]]. The array iterator has no `return`, so an early exit
+ * closes nothing.
+ */
+function lowerForOfDynamic(
+  stmt: ts.ForOfStatement,
+  decl: ts.VariableDeclaration,
+  cx: LowerCtx,
+  iterableV: IrValueId,
+): void {
+  const flags = stmt.initializer.flags;
+  // A `var` head is the function's binding, written on each step, not a per-iteration one.
+  if ((flags & ts.NodeFlags.BlockScoped) === 0)
+    throw new IrUnsupportedError(
+      "body-shape-rejected",
+      "build",
+      `ir/from-ast: for-of var head over a dynamic value in ${cx.funcName}`,
+    );
+  const f64 = irVal({ kind: "f64" });
+  const array = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [iterableV], irDynamic());
+  const indexSlot = cx.builder.declareSlot("__forof_i", { kind: "f64" });
+  cx.builder.emitSlotWrite(indexSlot, cx.builder.emitConst({ kind: "f64", value: 0 }, f64));
+  let condValue!: IrValueId;
+  const cond = cx.builder.collectBodyInstrs(() => {
+    const length = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_LENGTH_OF_ARRAY_LIKE), [array], f64);
+    condValue = cx.builder.emitBinary("f64.lt", cx.builder.emitSlotRead(indexSlot), length, IR_BOOL);
+  });
+  const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
+  const loopScope = conservativeLoopStringEncodingScope(stmt, cx);
+  const bodyScope = new Map(loopScope);
+  const bodyCx: LowerCtx = {
+    ...cx,
+    scope: bodyScope,
+    loopLabel,
+    breakTargetLabel: loopLabel,
+    pendingLoopLabel: undefined,
+  };
+  const body = cx.builder.collectBodyInstrs(() => {
+    const key = cx.builder.emitBox(cx.builder.emitSlotRead(indexSlot), irDynamic(JS_TAG_IDS.NumberF64));
+    // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
+    const element = cx.builder.emitDynMemberGet(array, key);
+    bindLocalName(decl, (decl.name as ts.Identifier).text, element, (flags & ts.NodeFlags.Const) !== 0, bodyCx);
+    lowerStmt(stmt.statement, bodyCx);
+  });
+  const update = cx.builder.collectBodyInstrs(() => {
+    const one = cx.builder.emitConst({ kind: "f64", value: 1 }, f64);
+    cx.builder.emitSlotWrite(indexSlot, cx.builder.emitBinary("f64.add", cx.builder.emitSlotRead(indexSlot), one, f64));
+  });
+  cx.builder.emitForLoop({ cond, condValue, body, update, loopLabel });
   joinScopeStringEncodingFacts(cx.scope, [loopScope]);
 }
 

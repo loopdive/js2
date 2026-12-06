@@ -17,6 +17,16 @@ depends_on: [7354]
 related: [7354, 7377, 7285, 7831, 7106]
 assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7831 slice 2 classification; id reserved by the lead for ttraenkler/T-main-red"
+# 2026-12-06 (implementation): growth, each reason below.
+# - src/ir/from-ast.ts +59: `lowerForOfDynamic`, the for-of arm beside its for-in sibling, and its dispatch line. It
+#   uses from-ast's private lowering (`LowerCtx`, `lowerStmt`, `bindLocalName`, the loop string-encoding scope); a
+#   module of its own would take about five injected callbacks for one caller, the wider seam #7377's review (RV7428)
+#   rejected for the same reason.
+# - src/ir/builder.ts +3: an `emitCall` overload whose non-null result type answers `IrValueId`, so a caller needs no
+#   void check. The new arm uses it; the 49 existing `returned no SSA value` checks it makes redundant are a follow-up.
+loc-budget-allow:
+  - src/ir/from-ast.ts
+  - src/ir/builder.ts
 ---
 
 # for-of over a dynamic iterable on the Prepared path

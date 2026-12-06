@@ -1,0 +1,124 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7839 — on the Prepared path a for-of over a dynamic value runs as %ArrayIteratorPrototype%.next does for a realm
+// array whose iterator is the default one (LengthOfArrayLike re-read each step, an ordinary [[Get]] per element),
+// throws GetIterator's TypeError for `undefined` and `null`, and ends at the named run-time abort for anything else.
+import { runInNewContext } from "node:vm";
+import { afterEach, it, vi } from "vitest";
+import { abortsAtRunTime, agreesWithNode, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const SLOW = 300_000;
+const ABORT = "for-of over a value whose iterator the realm does not run";
+
+// `j` takes its iterable as an untyped parameter: a dynamic carrier on the Prepared lane.
+const J = 'function j(a) { var s = ""; for (let x of a) s = s + String(x) + ","; return s; }';
+
+it.each([
+  ["an array of mixed values", 'var out = j([1, "b", true, null]);'],
+  ["holes, read as undefined", "var out = j([1, , 3]);"],
+  ["an empty array", 'var out = j([]) + "|";'],
+  [
+    "a push inside the loop, visited",
+    'function g(a) { var s = ""; for (let x of a) { s = s + String(x); if (a.length < 4) a.push(x + 1); } return s; }\nvar out = g([1]);',
+  ],
+  [
+    "a shrink inside the loop, ending it",
+    'function g(a) { var s = ""; for (let x of a) { s = s + String(x); a.length = 2; } return s; }\nvar out = g([1, 2, 3, 4]);',
+  ],
+  [
+    "break and continue",
+    'function g(a) { var s = ""; for (let x of a) { if (x === 2) continue; if (x === 4) break; s = s + String(x); } return s; }\nvar out = g([1, 2, 3, 4, 5]);',
+  ],
+  [
+    "a labeled continue of an outer loop",
+    'function g(a) { var s = ""; outer: for (let x of a) { for (let y of a) { if (y > x) continue outer; s = s + String(x) + String(y); } } return s; }\nvar out = g([1, 2, 3]);',
+  ],
+  [
+    "a return from inside the loop",
+    "function g(a) { for (let x of a) { if (x > 1) return x; } return 0; }\nvar out = String(g([1, 5, 9]));",
+  ],
+])(
+  "iterates %s like node",
+  async (_, body) => {
+    await agreesWithNode(`${J}\n${body}`);
+  },
+  SLOW,
+);
+
+it(
+  "binds a fresh element per iteration, as a closure sees it",
+  async () => {
+    await agreesWithNode(
+      `function g(a) { var fs = []; for (let x of a) fs.push(function () { return x; }); return fs[0]() === 1 && fs[2]() === 3 ? "fresh" : "shared"; }
+       var out = g([1, 2, 3]);`,
+    );
+  },
+  SLOW,
+);
+
+it(
+  "throws GetIterator's TypeError for undefined and null",
+  async () => {
+    await agreesWithNode(
+      `function t(v) { try { for (let x of v) {} return "no throw"; } catch (e) { return e instanceof TypeError ? "T" : "other"; } }
+       var out = String(t(undefined)) + String(t(null));`,
+    );
+  },
+  SLOW,
+);
+
+it.each([
+  ["a string", 'j("ab");'],
+  // node throws GetIterator's TypeError for these three; the realm cannot prove there is no `@@iterator` the program
+  // added, so it aborts rather than throw. The catch keeps node's run returning.
+  ["a number", "try { j(5); } catch (e) {}"],
+  ["a plain object", "try { j({ a: 1 }); } catch (e) {}"],
+])(
+  "ends %s at the named abort",
+  async (_, body) => {
+    await abortsAtRunTime(`${J}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, ABORT);
+  },
+  SLOW,
+);
+
+// `n` counts the steps: it converts no value, so a program holding function values still compiles.
+const N = "function n(a) { var c = 0; for (let x of a) c = c + 1; return c; }";
+const UNHELD = "the realm does not hold %Array.prototype%[Symbol.iterator]";
+
+it.each([
+  // No route re-prototypes an array on this path yet: `Object.setPrototypeOf` is refused at compile time, and a
+  // `__proto__` write aborts before the loop.
+  [
+    "an array given another prototype",
+    "var a = [1]; a.__proto__ = {}; try { n(a); } catch (e) {}",
+    "member write '__proto__' of an object needs Object.prototype's accessor",
+  ],
+  [
+    "its own @@iterator",
+    "var a = [1]; a[Symbol.iterator] = function () { return [][Symbol.iterator](); }; n(a);",
+    ABORT,
+  ],
+  // The realm holds neither %Array.prototype%[@@iterator] nor %ArrayIteratorPrototype%: reaching either aborts.
+  [
+    "an overridden Array.prototype[Symbol.iterator]",
+    "Array.prototype[Symbol.iterator] = function () { return { next: function () { return { done: true }; } }; }; n([1]);",
+    UNHELD,
+  ],
+  [
+    // %ArrayIteratorPrototype% cannot even be reached to change its `next`: reading the array's iterator aborts.
+    "a reach for %ArrayIteratorPrototype%",
+    "function o() { var f = [][Symbol.iterator]; return 0; } o(); n([1]);",
+    UNHELD,
+  ],
+])(
+  "never iterates an array with %s",
+  async (_, body, reason) => {
+    // node runs each in a fresh realm: one writes Array.prototype, which must not reach this worker.
+    await abortsAtRunTime(`${N}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, reason, (source) =>
+      runInNewContext(source, {}),
+    );
+  },
+  SLOW,
+);
