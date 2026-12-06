@@ -238,7 +238,7 @@ Status on that run: 142 compile_error, 176 fail.
 | 5 | wall: `__globalObject` — `not-direct` | wall |
 | 5 | trap in an unmodelled built-in prototype (`%Date.prototype%` 4, `%RegExp.prototype%` 1) | trap |
 | 4 each | aborts: for-of head shape; `ClassDeclaration` before tail; capability-deferred binary operator; wall: `relativeTo` | mixed |
-| 34 | 22 smaller groups of 1–2 tests (walls on `NaN`, `Infinity`, `undefined`, `varTarget`, …; aborts on `ImportKeyword`, out-of-scope identifiers, …) | mixed |
+| 23 | 18 smaller groups of 1–2 tests (walls on `NaN`, `Infinity`, `undefined`, `varTarget`, …; aborts on `ImportKeyword`, out-of-scope identifiers, …) | mixed |
 
 ### Yield of the largest group (measured)
 
