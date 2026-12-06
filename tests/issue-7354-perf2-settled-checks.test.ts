@@ -29,6 +29,7 @@ import { freezePreparedIrRuntimeValue } from "../src/ir/program/data.js";
 import { preparedAllocationSites } from "../src/ir/program/prepared-allocations.js";
 import { asAllocSiteId } from "../src/ir/core/nodes.js";
 import { sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { whileSharedPrototypeChanged } from "./helpers/shared-prototype-change.js";
 import { readFileSync } from "node:fs";
 import {
   assertNativeValueResourcePlan,
@@ -83,14 +84,8 @@ describe("#7354 Perf2 — checkUnlessSettled", () => {
     checkUnlessSettled(holder, input, c.check);
     checkUnlessSettled(holder, input, c.check);
     expect(c.runs()).toBe(1);
-    const prototype = Object.prototype as { perf2Probe?: unknown };
-    prototype.perf2Probe = 1;
-    try {
-      checkUnlessSettled(holder, input, c.check);
-      expect(c.runs()).toBe(2);
-    } finally {
-      Reflect.deleteProperty(prototype, "perf2Probe");
-    }
+    whileSharedPrototypeChanged(() => checkUnlessSettled(holder, input, c.check));
+    expect(c.runs()).toBe(2);
     checkUnlessSettled(holder, input, c.check);
     expect(c.runs()).toBe(3);
   });

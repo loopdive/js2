@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { descriptorSource } from "./helpers/native-descriptor-fixture.js";
 import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
+import { whileSharedPrototypeChanged } from "./helpers/shared-prototype-change.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import type { IrInstr, IrInstrCall, IrValueId } from "../src/ir/core/nodes.js";
 import { BUILTIN_BRAND_TABLE } from "../src/runtime/contracts/builtin-brands.js";
@@ -165,6 +166,31 @@ describe("source-issued prototype provenance", () => {
       "can still change at (root).program",
     );
   });
+  // #7828: with a shared prototype changed nothing settles, so requirements issued over a program that can still change
+  // are re-checked at every use. A replaced instruction changes the census; one changed in place changes the
+  // re-derivation of the access or the prototype requirements.
+  it.each([
+    ["replaced", "create-with-prototype", "complete occurrence census changed"],
+    ["changed in place", "create-with-prototype", "current prototype requirements differ"],
+    ["changed in place", "create-null", "current object requirements differ"],
+  ] as const)("refuses a borrowed %s %s instruction while a shared prototype is changed", (edit, name, detail) =>
+    whileSharedPrototypeChanged(() => {
+      const f = semanticFixture(),
+        pack = deriveNativePrototypeRequirements(deriveNativeObjectAccessRequirements(f.program, f.projection));
+      assertNativePrototypeRequirementsCurrent(pack);
+      for (const buffer of new Set(f.buffers)) {
+        const at = callIndex(buffer, `js.object.${name}`),
+          call = buffer[at] as IrInstrCall;
+        const changed =
+          name === "create-null"
+            ? { target: irIntrinsicFuncRef("js.object.create-default") }
+            : { args: [(Number(call.args[0]) + 1) as IrValueId] };
+        if (edit === "replaced") buffer[at] = { ...call, ...changed };
+        else Object.assign(call, changed);
+      }
+      expect(() => assertNativePrototypeRequirementsCurrent(pack)).toThrow(detail);
+    }),
+  );
   it("does not certify unknown parent flows as an empty null chain", () => {
     const f = semanticFixture();
     for (const buffer of new Set(f.buffers)) {
