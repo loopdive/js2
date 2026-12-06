@@ -15,6 +15,7 @@ import {
 import { buildSourceObjectSetDefinition } from "../../../runtime/wasmgc/values/source-object-bodies.js";
 import {
   emitRegExpBuiltinExec,
+  indexedBooleanCaptureArray,
   type RegExpBuiltinExecOperands,
   type RegExpBuiltinMatch,
 } from "../../../runtime/wasmgc/values/regexp-test-body.js";
@@ -309,7 +310,8 @@ export function reserveNativeRealmRegExpMatch(
     readonly stepCapThrow: readonly Instr[];
   }): void {
     const { kernel, arrays, stepCapThrow } = dependencies;
-    vm.fill(stepCapThrow, regexp.construct !== undefined);
+    const indexedWords = regexp.construct !== undefined;
+    vm.fill(stepCapThrow, indexedWords);
     if (split) {
       if (!arrays?.indexKey || dependencies.defineData === undefined)
         throw new Error("native RegExp split requires realm arrays");
@@ -338,10 +340,12 @@ export function reserveNativeRealmRegExpMatch(
     if (match)
       tx.fillFunction(
         match,
-        builtinExecBody(kernel, params.length, ({ core, match: { matched } }) => [
-          ...core,
-          { op: "local.get", index: matched },
-        ]),
+        builtinExecBody(
+          kernel,
+          params.length,
+          ({ core, match: { matched } }) => [...core, { op: "local.get", index: matched }],
+          indexedWords,
+        ),
       );
     if (exec) {
       if (!arrays?.indexKey) throw new Error("native RegExp exec requires the realm's arrays");
@@ -414,6 +418,7 @@ export function reserveNativeRealmRegExpMatch(
       operands: Omit<RegExpBuiltinExecOperands, "search">,
       allocate: (name: string, type: ValType) => number,
     ) => Instr[],
+    allowEmptyIndexedCaptures = false,
   ): { locals: LocalDef[]; body: Instr[] } {
     const locals: LocalDef[] = [];
     const core: Instr[] = [];
@@ -443,12 +448,20 @@ export function reserveNativeRealmRegExpMatch(
         local: allocate,
         acquireCaptures: (slots) => {
           const captures = allocate("captures", { kind: "ref", typeIdx: words.typeIndex });
-          core.push(
+          const ordinary: Instr[] = [
             { op: "i32.const", value: -1 },
             { op: "local.get", index: slots },
             { op: "array.new", typeIdx: words.typeIndex },
-            { op: "local.set", index: captures },
-          );
+          ];
+          const captureArray = allowEmptyIndexedCaptures
+            ? indexedBooleanCaptureArray(
+                operands,
+                allocate("indexedProgram", { kind: "ref", typeIdx: words.typeIndex }),
+                tx.physicalIndex(vm.emptyCaptures),
+                ordinary,
+              )
+            : ordinary;
+          core.push(...captureArray, { op: "local.set", index: captures });
           return captures;
         },
         lastIndex: {
