@@ -5754,8 +5754,8 @@ function lowerRegExpLiteral(expr: ts.Expression, cx: LowerCtx, type?: IrType): I
  * `Number::toString(value, 10)`) before it joins the same concat chain; #4503
  * adds the BOOLEAN family, distinguished from a numeric `i32` purely by the
  * `irBool()` brand and lowered to the `"true"`/`"false"` spellings of §7.1.17
- * ToString(Boolean). The remaining families still reject in the selector — see
- * the `ts.isTemplateExpression` arm of `isPhase1Expr`.
+ * ToString(Boolean). The selector rejects the remaining families; (#7285) the
+ * Prepared lane, which has no selector, converts a dynamic one (below).
  *
  * Even when the head text is empty (`${x}rest`) we emit a `string.const ""`
  * to give the chain a consistent left operand for the first concat — same
@@ -5781,12 +5781,10 @@ function lowerTemplateExpression(expr: ts.TemplateExpression, cx: LowerCtx): IrV
 }
 
 /**
- * (#4467, #4503) A lowered substitution as the string carrier. The selector
- * proved its checker family string, number or boolean; the carrier it lands
- * in is the lowerer's choice, so the conversion follows the family the carrier
- * shows (`carrierStringFamily`, brand first). A carrier the family proof did
- * not anticipate (a boxed/dynamic value, say) demotes with the SAME reason the
- * selector uses, keeping the claim⇔lowering boundary reported under one bucket.
+ * (#4467, #4503) A lowered substitution as the string carrier. The selector proved its checker family string, number
+ * or boolean; the conversion follows the family the carrier shows (`carrierStringFamily`, brand first). (#7285) On the
+ * Prepared lane a dynamic carrier takes `dyn.to_string`: §7.1.17 ToString, the string hint (not `+`'s default hint).
+ * Any other carrier the proof did not anticipate demotes with the selector's own reason.
  *
  * (#4503) UNBRANDED-`i32` GUARD. An `i32` is numeric only if it is NOT a
  * boolean some producer failed to brand — and that gap would print `${true}`
@@ -5800,6 +5798,8 @@ function lowerTemplateExpression(expr: ts.TemplateExpression, cx: LowerCtx): IrV
  */
 function templateSubstitutionToString(value: IrValueId, source: ts.Expression, cx: LowerCtx): IrValueId {
   const type = cx.builder.typeOf(value);
+  if (type.kind === "dynamic" && functionObjects.onPreparedDynamicLane(cx.resolver))
+    return cx.builder.emitDynToString(value);
   const family = carrierStringFamily(type);
   if (family === "number") {
     if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== source)
@@ -5817,7 +5817,7 @@ function templateSubstitutionToString(value: IrValueId, source: ts.Expression, c
     throw new IrUnsupportedError(
       "template-substitution-unsupported",
       "build",
-      `ir/from-ast: template substitution lowered to ${describeIrType(type)}, which has no number→string provider (${cx.funcName})`,
+      `ir/from-ast: template substitution lowered to ${describeIrType(type)}, whose ToString is deferred (${cx.funcName})`,
     );
   }
   return asString;
