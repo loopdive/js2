@@ -1,8 +1,7 @@
 ---
 id: 7849
 title: "IR async-plan foundation: one liveness, verifier split by concern"
-status: done
-completed: 2026-12-06
+status: in-progress
 sprint: current
 created: 2026-12-06
 updated: 2026-12-06
