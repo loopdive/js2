@@ -43,9 +43,13 @@ purpose, so `planF64Leaves` selects no leaf for them and `missingIntrinsicMateri
 - **Reused**: the word helpers `__f64_hi` and `__f64_high_part` (`words.ts`), the registry and its callee closure
   (`index.ts`), the dialect conventions of `exp-log.ts` (high-word tests as comparisons of |x| with the double
   that has that high word), the accuracy test `tests/math-library.test.ts`.
-- **Removed**: `ATAN`, `ASIN`, `ACOS`, `ATAN2` sources and entries from `src/stdlib/math.ts`; the stale
-  `["math.atan"]` dependency of the `math.asin` and `math.acos` providers in `src/ir/runtime/manifest.ts` (the
-  ported bodies do not call atan; with the stale dependency the IR path refused a module that uses only asin).
+- **Removed**: `ATAN`, `ASIN`, `ACOS`, `ATAN2` sources and entries from `src/stdlib/math.ts`; the
+  `["math.atan"]` dependency of the `math.asin`, `math.acos` and `math.atan2` providers in
+  `src/ir/runtime/manifest.ts`. The list duplicates the registry's `callees`, which both emission paths follow. For
+  asin and acos it was stale (the ported bodies do not call atan, and the IR path refused an asin-only module with
+  "did not materialize Math_atan"). For atan2 it is true but made every Prepared atan2 program throw #7674's
+  invariant (`canonicalProvider` accepts no provider with dependencies). The rows left for unported members are
+  #7674's, which now records this path.
 - **Unchanged by design**: the Prepared path. A ported member becomes a leaf by joining `EXACT_MATH_LIBRARY`
   (#7666's structural admission).
 - **Boundaries**: `scripts/compiler-boundaries.json` row for the new file, `unmigrated` / `mixed-needs-split` like

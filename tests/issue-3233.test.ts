@@ -3,10 +3,9 @@
 // compiler's own IR pipeline (the #3161 generalized 2-arg path). These tests
 // pin the spec-critical special arms (quadrant signs, sign-of-zero, NaN, the
 // ±Infinity × ±Infinity corners) exactly, plus accuracy on the general path,
-// in both host and standalone (no-host-import) modes. The self-hosted body
-// calls the SAME self-hosted Math_atan, so it is bit-identical to the deleted
-// hand version — verified separately by a 11,664-case bit-exact sweep vs a
-// main-built control.
+// in both host and standalone (no-host-import) modes. Since #7895 the body is
+// V8's atan2 (src/stdlib/math/inverse-trig.ts); tests/math-library.test.ts
+// holds it to node bit for bit.
 import { describe, it, expect } from "vitest";
 import { compile } from "../src/index.js";
 import { buildStringConstants } from "../src/runtime.js";
@@ -88,9 +87,8 @@ function checkSpecials(ex: Atan2) {
   expect(a(-5, -0)).toBe(-Math.PI / 2);
 }
 
-// General finite path routes through the polynomial Math_atan, so results sit a
-// few ULP from correctly-rounded libm — assert a bound loose enough for that
-// inherited error but tight enough to catch a lowering break.
+// General finite path: a relative bound that catches a lowering break; exact
+// agreement with node is tests/math-library.test.ts's job.
 function checkAccuracy(ex: Atan2) {
   const rel = (g: number, w: number) => Math.abs(g - w) / Math.max(Math.abs(w), Number.MIN_VALUE);
   const cases: [number, number][] = [

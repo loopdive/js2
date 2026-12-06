@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
-// (exp, log, pow, round, sign, atan, atan2, asin, acos; #7895) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
-// in #7564's call arm. A member still on a legacy formula, another arity and a program-replaced member are refused.
+// (exp, log, pow, round, sign; atan, atan2, asin, acos since #7895) compiles and agrees with node: its arguments are
+// evaluated, then converted (ToNumber), as in #7564's call arm. A member still on a legacy formula, another arity and
+// a program-replaced member are refused.
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
