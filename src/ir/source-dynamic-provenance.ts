@@ -26,9 +26,10 @@ import { skipOuterExpressions, type IdentifierWrite } from "../shared/binding-wr
 import { isAmbientThis } from "./this-binding.js";
 import { preparedBindingRewritten, scriptVarWrites } from "./module-binding-script-var.js";
 import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
+import { yieldsRight } from "./analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "./module-init-vars.js";
-import type { IrModuleBindingDeclaration, IrScriptVarHome } from "./module-bindings.js";
+import type { IrModuleBindingDeclaration, IrModuleBindingResolverOptions, IrScriptVarHome } from "./module-bindings.js";
 import { realmConstantRead } from "./realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
@@ -43,8 +44,8 @@ type Carries = (expression: ts.Expression) => boolean;
 type Question = "may-carry" | "evident";
 
 export interface SourceDynamicProvenance {
-  /** The resolver's `scriptVarHome` option. */
-  readonly scriptVarHome: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
+  /** The resolver's binding-home options: one classifier answers a `var` and (#7831) a `let`/`const`. */
+  readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
@@ -63,6 +64,7 @@ export function sourceDynamicProvenance(
   pristine: (identifier: ts.Identifier) => boolean,
   dynamicCarrier: boolean,
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
+  entrySource: ts.SourceFile | undefined,
   resultIsDynamic: (declaration: ts.FunctionDeclaration, carries: Carries) => boolean,
   parameterIsDynamic: (declaration: ts.FunctionDeclaration, parameter: ts.ParameterDeclaration) => boolean,
 ): SourceDynamicProvenance {
@@ -109,8 +111,9 @@ export function sourceDynamicProvenance(
     startupSources,
     resolvedDependencies,
     dynamicCarrier ? storesCarry : undefined,
+    entrySource,
   );
-  const scriptVarHome = (declaration: IrModuleBindingDeclaration) =>
+  const bindingHome = (declaration: IrModuleBindingDeclaration) =>
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
@@ -144,13 +147,13 @@ export function sourceDynamicProvenance(
       return ts.isFunctionDeclaration(declaration.parent) && parameterIsDynamic(declaration.parent, declaration);
     if (!ts.isVariableDeclaration(declaration)) return true;
     if (declaration === ownStores) return false;
-    // A module-init global's storage is a global, whose home the classifier names: only a `var` of the program's
-    // startup source can have the dynamic home (a lexical or ambient global is typed by its declaration, and the
-    // resolver refuses a dynamic store into it). (#7372) So is a `var` nested in top-level code. Any other variable
-    // is a local.
+    // A module-init global's storage is a global, whose home the classifier names: only a `var` or (#7831) an
+    // object-valued `let`/`const` of the program's startup source can have the dynamic home (any other lexical or
+    // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
+    // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads"))
       return question === "evident" ? locals.evident(declaration) : localCarries(declaration);
-    return question === "may-carry" && scriptVarHome(declaration) === "dynamic";
+    return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
@@ -159,7 +162,12 @@ export function sourceDynamicProvenance(
   };
   const walk = (expression: ts.Expression, question: Question): boolean => {
     const node = skipOuterExpressions(expression);
-    if (checker.getTypeAtLocation(node) === any) return true;
+    // (#7806) TypeScript 5.9.3 throws typing a late-bound expando function on a Script global
+    // (`pp[Symbol.iterator] = function …`) or its assignment, so neither is asked: an `=` or `,` evaluates to its right
+    // operand, even where the checker types an assignment declaration by its left, and a function or class expression
+    // is never checker `any`.
+    if (yieldsRight(node)) return walk(node.right, question);
+    if (!isFunctionOrClassExpression(node) && checker.getTypeAtLocation(node) === any) return true;
     if (ts.isIdentifier(node)) return bindingCarries(node, question);
     if (ts.isConditionalExpression(node)) return walk(node.whenTrue, question) || walk(node.whenFalse, question);
     if (ts.isBinaryExpression(node)) return binaryCarries(node, question);
@@ -194,9 +202,6 @@ export function sourceDynamicProvenance(
   };
   const binaryCarries = (node: ts.BinaryExpression, question: Question): boolean => {
     switch (node.operatorToken.kind) {
-      case ts.SyntaxKind.CommaToken:
-      case ts.SyntaxKind.EqualsToken:
-        return walk(node.right, question);
       // The value is one of the operands (`||`, `&&`, `??` and their assignments) or a dynamic `+` of them.
       case ts.SyntaxKind.BarBarToken:
       case ts.SyntaxKind.AmpersandAmpersandToken:
@@ -214,7 +219,7 @@ export function sourceDynamicProvenance(
   };
   const carries: Carries = (expression) => walk(expression, "may-carry");
   return {
-    scriptVarHome,
+    bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-heads") && locals.storage(declaration).carrier,
@@ -238,4 +243,8 @@ export function sourceFunctionCallee(
     !preparedBindingRewritten(checker, callee.name!)
     ? callee
     : undefined;
+}
+
+function isFunctionOrClassExpression(node: ts.Expression): boolean {
+  return ts.isFunctionExpression(node) || ts.isArrowFunction(node) || ts.isClassExpression(node);
 }

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
 import type { PreparedIrProgram, PreparedIrAbiEntry } from "../src/ir/program/prepared-contracts.js";
 import { asValueId, type IrInstr } from "../src/ir/core/nodes.js";
@@ -122,14 +123,14 @@ function fixture(order: readonly number[] = [0, 1], extras: readonly PreparedIrA
       },
     },
   } as PreparedIrProgram["runtime"][number];
-  const data = {
+  const data = frozenFixture({
     ...program,
     ir: { ...program.ir, functions },
     runtime: [projection],
     abi: { entries: [...program.abi.entries, ...extras] },
-  };
+  });
   const demands = collectNativeStringValueDemands(data, projection),
-    requirements = deriveNativeStringOutputRequirements(demands, { emptyIdentity: true });
+    requirements = deriveNativeStringOutputRequirements(demands, frozenFixture({ emptyIdentity: true }));
   if ("kind" in requirements) throw Error(requirements.detail);
   const plan = planNativeStringOutputResources(requirements, keys);
   return { program: data, requirements, plan, extras };
