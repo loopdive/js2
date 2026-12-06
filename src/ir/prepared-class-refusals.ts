@@ -21,6 +21,7 @@ import { isNonReferenceName, outermostParenthesized } from "../shared/binding-wr
 import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
 import { isSimpleParameterList } from "../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../shared/body-references-own-this.js";
+import { isMetaPropertyName } from "../shared/new-target-reads.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
@@ -278,7 +279,7 @@ function symbolReads(
       ts.isIdentifier(child) &&
       child !== exclude &&
       !isNonReferenceName(child) &&
-      !ts.isMetaProperty(child.parent) &&
+      !isMetaPropertyName(child) &&
       checker.getSymbolAtLocation(child) === symbol
     )
       reads.push(child);

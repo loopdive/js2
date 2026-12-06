@@ -52,11 +52,11 @@ export function isClassMemberDeclaration(node: ts.Node | undefined): node is Cla
  * (a constructor's object result replaces the new object, `dynamicConstruct`), else none: the trampoline answers
  * `undefined`. (#7844) A constructor that reads `new.target` leads with it (`newTargetContract`).
  */
-export function classMemberContract(member: ClassMemberDeclaration): IrDirectCallSignature {
+export function classMemberContract(member: ClassMemberDeclaration, lane: boolean): IrDirectCallSignature {
   return {
     params: member.parameters.map(() => DYNAMIC),
     returnType: irFunctionBodyReturnsValue(member.body!) ? DYNAMIC : null,
-    ...newTargetContract(member),
+    ...newTargetContract(member, lane),
   };
 }
 

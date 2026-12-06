@@ -24,6 +24,7 @@ import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js"
 import { irModuleGlobalBindingId, irSourceGlobalRef } from "./abi-bindings.js";
 import type { IrDirectCallSignature, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import { takeNewTarget } from "./this-binding.js";
+import { isMetaPropertyName } from "../shared/new-target-reads.js";
 import { IrFunctionBuilder } from "./builder.js";
 import { irRuntimeFuncRef, irUnitFuncRef } from "./callable-bindings.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "./identity.js";
@@ -169,13 +170,15 @@ export function declarationsReadAsValues(
 
 /**
  * Whether `identifier` reads its binding's value: not the declaration's own name, not a call's callee (the direct
- * call), and not an export specifier (`export { f }` names the unit, the export join's question).
+ * call), not a meta property's name (`new.target`), and not an export specifier (`export { f }` names the unit, the
+ * export join's question).
  */
 function readsValue(identifier: ts.Identifier): boolean {
   const { parent } = identifier;
   return !(
     ((ts.isFunctionDeclaration(parent) || ts.isClassDeclaration(parent)) && parent.name === identifier) ||
     isCallee(identifier) ||
+    isMetaPropertyName(identifier) ||
     ts.isExportSpecifier(parent)
   );
 }
@@ -224,11 +227,13 @@ export function declarationValueBindings(
 export interface SourceCallableUnit {
   readonly declaration: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ClassLikeDeclaration;
   readonly unit: { readonly id: IrUnitId; readonly name: string } | undefined;
-  readonly params: readonly IrType[];
-  readonly returnType: IrType | null;
-  readonly leadingNewTarget?: true;
+  readonly contract: UnitContract;
   readonly label: string;
 }
+
+/** The part of a unit's direct-call signature a function object's trampoline calls it with. */
+type UnitContract = Pick<IrDirectCallSignature, "params" | "returnType" | "leadingNewTarget">;
+const NO_UNIT: UnitContract = Object.freeze({ params: [], returnType: null });
 
 /** One function declaration's value: its unit, the unit's contract, and its home. */
 export interface FunctionDeclarationValue extends SourceCallableUnit {
@@ -251,7 +256,7 @@ export function isFunctionDeclarationValue(
   return ts.isFunctionDeclaration(value.declaration);
 }
 
-type UnitContracts = ReadonlyMap<IrUnitId, Pick<IrDirectCallSignature, "params" | "returnType" | "leadingNewTarget">>;
+type UnitContracts = ReadonlyMap<IrUnitId, UnitContract>;
 
 /**
  * The callable's unit: a declaration's or a method's own, a class's its constructor's. A function declaration's
@@ -265,13 +270,13 @@ export function sourceCallableUnit(
   const code = ts.isClassLike(declaration) ? findConstructorImplementation(declaration) : declaration;
   const unitId = code && identity.unitIdByDeclaration.get(code);
   const unit = unitId && { id: unitId, name: identity.terminalByUnitId.get(unitId)!.displayName };
-  const { params, returnType, leadingNewTarget } = unit ? signatures.get(unit.id)! : { params: [], returnType: null };
-  if (ts.isFunctionDeclaration(declaration) && params.some((type) => type.kind !== "dynamic"))
+  const contract = unit ? signatures.get(unit.id)! : NO_UNIT;
+  if (ts.isFunctionDeclaration(declaration) && contract.params.some((type) => type.kind !== "dynamic"))
     refuse(declaration, "has a typed parameter");
   const label = ts.isFunctionDeclaration(declaration)
     ? valueBindingName(declaration)
     : (unit?.name ?? `${declaration.name?.getText() ?? "class"}_new`);
-  return { declaration, unit, params, returnType, ...(leadingNewTarget ? { leadingNewTarget } : {}), label };
+  return { declaration, unit, contract, label };
 }
 
 /** A home as the source producer lists its globals. */
@@ -390,7 +395,7 @@ export function emitFunctionDeclarationValues(
  * (#7840) a class definition one for its constructor and one per method.
  */
 export function emitSourceCallableObject(cx: FunctionValueHost, unit: SourceCallableUnit, name?: string): IrValueId {
-  const signature: IrClosureSignature = { params: unit.params, returnType: DYNAMIC };
+  const signature: IrClosureSignature = { params: unit.contract.params, returnType: DYNAMIC };
   const closure = cx.builder.emitClosureNew(liftTrampoline(cx, unit, signature), signature, [], []);
   emitFunctionObjectInit(cx.builder, closure, unit.declaration, cx.resolver, name);
   const callable = cx.builder.emitCallablePack(closure, signature);
@@ -403,15 +408,16 @@ export function emitSourceCallableObject(cx: FunctionValueHost, unit: SourceCall
  * (`throwUnlessConstructed`), and a unit that leads with `new.target` receives it.
  */
 function liftTrampoline(cx: FunctionValueHost, value: SourceCallableUnit, signature: IrClosureSignature) {
-  const parameters = value.params.map((type, index) => [`a${index}`, type] as const);
-  const { declaration, leadingNewTarget } = value;
+  const { declaration, contract } = value;
+  const parameters = contract.params.map((type, index) => [`a${index}`, type] as const);
   const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => {
-    const newTarget = ts.isClassLike(declaration) || leadingNewTarget ? takeNewTarget(builder, self!) : undefined;
+    const newTarget =
+      ts.isClassLike(declaration) || contract.leadingNewTarget ? takeNewTarget(builder, self!) : undefined;
     if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, newTarget!, declaration);
     if (!value.unit) return [builder.emitDynUndefined()];
     const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
-    const unitArgs = leadingNewTarget ? [newTarget!, ...args] : args;
-    return [intoCarrier(builder, builder.emitCall(target, unitArgs, value.returnType), value.returnType)];
+    const unitArgs = contract.leadingNewTarget ? [newTarget!, ...args] : args;
+    return [intoCarrier(builder, builder.emitCall(target, unitArgs, contract.returnType), contract.returnType)];
   };
   return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature);
 }

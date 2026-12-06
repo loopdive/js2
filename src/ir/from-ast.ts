@@ -507,7 +507,7 @@ import {
 import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
-import * as environment from "./this-binding.js";
+import * as fnEnv from "./this-binding.js";
 import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./class-values.js";
 
 interface ResolvedIrVecType {
@@ -823,7 +823,7 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
     readonly has: IrFuncRef;
   } | null;
   /** (#7609) The source's top-level `this` binding. */
-  topLevelThis?: environment.TopLevelThisPlan;
+  topLevelThis?: fnEnv.TopLevelThisPlan;
   /**
    * (#7377) The script-var model of a module-init unit (`ScriptVarModel`): which `var` lists declare script vars
    * the unit writes in place. Every resolver that lowers a module-init unit names its pipeline's model; without
@@ -1062,7 +1062,7 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
   isAmbientBinding?(node: ts.Identifier): boolean;
   /** (#7118) Every declaration of the identifier's symbol is a lib one. */
   isLibOnlyBinding?(node: ts.Identifier): boolean;
-  /** (#7354 Ty) Closed world: a name the program does not declare is absent from its global environment. */
+  /** (#7354 Ty) Closed world: a name the program does not declare is absent from its global fnEnv. */
   unresolvedNameIsAbsent?(node: ts.Identifier): boolean;
   /** (#7127) The module's builtin-prototype brand companion is seeded. */
   builtinProtoCompanionSeeded?(): boolean;
@@ -1993,11 +1993,11 @@ export function lowerFunctionAstToIr(
     new Set(params.filter((param) => param.type.kind === "dynamic").map((param) => param.name)),
   );
 
-  // Single scope map for both params and let/const locals. Phase 1 forbids
-  // shadowing (enforced by the selector) so there is no nesting to track.
-  const scope = new Map<string, ScopeBinding>(environment.leadingNewTarget(fn, preparedLane, builder));
-  // #1370 Phase B: synthetic `__self` for instance methods. Must be added
-  // FIRST so its SSA index matches the legacy `local 0` slot the
+  // Single scope map for params and let/const locals (the selector forbids shadowing); (#7844) on the Prepared lane it
+  // starts with a leading `new.target` parameter, which never meets a `selfParam` (an ordinary-pipeline class method).
+  const scope = new Map<string, ScopeBinding>(fnEnv.leadingNewTarget(fn, options.resolver, builder));
+  // #1370 Phase B: synthetic `__self` for instance methods. Must be the
+  // first parameter so its SSA index matches the legacy `local 0` slot the
   // pre-allocated typeIdx expects (see `class-bodies.ts:301`). `this` is
   // bound in scope to this SSA value; subsequent `this.field` /
   // `this.method()` accesses route through the existing class.get /
@@ -2181,7 +2181,7 @@ export function lowerFunctionAstToIr(
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
   if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
-  if (options.ambientThisStrict !== undefined) environment.bindEntryThis(scope, builder, options.ambientThisStrict);
+  if (options.ambientThisStrict !== undefined) fnEnv.bindEntryThis(scope, builder, options.ambientThisStrict);
   if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
   checkLogicalVectorConsumption(cx);
@@ -5227,7 +5227,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
     return lowerElementAccess(expr, cx, hint);
   }
   if (ts.isArrayLiteralExpression(expr)) return lowerArrayLiteral(expr, cx, hint);
-  if (environment.isEnvironmentRead(expr)) return environment.lowerEnvironmentRead(expr, cx);
+  if (fnEnv.isEnvironmentRead(expr, cx.resolver)) return fnEnv.lowerEnvironmentRead(expr, cx);
   if (ts.isIdentifier(expr)) {
     const read = classifyIdentifierRead(expr, cx);
     switch (read.kind) {
@@ -7891,7 +7891,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     (extra) => lowerCarrierOperand(extra, calleeName, cx),
     (extra) => lowerDiscardedExpression(extra, cx),
   );
-  const result = cx.builder.emitCall(direct.target, environment.leadDirect(calleeSig, args, cx), calleeSig.returnType);
+  const result = cx.builder.emitCall(direct.target, fnEnv.callArgs(calleeSig, args, cx.builder), calleeSig.returnType);
   if (result === null) {
     if (statementPosition) return null;
     if (calleeSig.returnsImplicitUndefined) return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
@@ -16543,7 +16543,7 @@ function liftClosureBody(
     }
   }
   // (#7106 Stage 4, #7354 C2) A lifted closure that reads its own `this` binds it at entry too.
-  scaffold(expr, () => environment.enterClosure(expr, selfV, thisStrict, cx.resolver, scope, builder));
+  scaffold(expr, () => fnEnv.enterClosure(expr, selfV, thisStrict, cx.resolver, scope, builder));
   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '` in assert.js's `sameValue`,
   // `if (a === undefined) a = 3` in a function value) reads through mutable storage, seeded from its entry value:
   // the slot a top-level function's reassigned parameter gets. Any other closure keeps its parameters immutable.

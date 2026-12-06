@@ -7,7 +7,8 @@
 import { describe, expect, it } from "vitest";
 import { buildClosureInvocationBoundary } from "../src/runtime/wasmgc/values/closure-method-body.js";
 import type { Instr } from "../src/wasm/model/instructions.js";
-import { agreesWithNode, preparedOptions, refusal } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
+import { compile } from "../src/test262/test262-prepared-entry.js";
 
 const SLOW = 240_000;
 const options = () => ({ ...preparedOptions(), skipSemanticDiagnostics: true });
@@ -197,9 +198,57 @@ out += typeof new Outer().inner;`,
     SLOW,
   );
 
-  // An arrow inherits its function's new.target; arrows inside functions meet "closure must have a return type
-  // annotation" first on this path, so this waits for the arrow foundation.
-  it.todo("an arrow inherits its enclosing function's new.target");
+  // An arrow inherits its function's new.target. Arrows inside functions do not lower on this path yet: they stop at
+  // "closure must have a return type annotation" before any new.target read, which this pins. When arrows lower, this
+  // test fails, and the arrow must capture its function's binding then.
+  it(
+    "pins the arrow wall: an arrow inside a constructor function does not lower yet",
+    async () => {
+      const source = "var F = function () { var a = () => new.target; return a(); };\nvar x = new F();";
+      expect(await refusal(source, options())).toContain("closure must have a return type annotation");
+    },
+    SLOW,
+  );
+
+  // (Review B1) The leading parameter is the Prepared lane's ABI only: on the JS-host lanes the function keeps its old
+  // shape (its new.target read stays an abort body there), so a typed caller still compiles.
+  it.each(["gc", "wasi"])(
+    "keeps the %s Prepared lane's contract: no leading new.target parameter off the standalone lane",
+    async (target) => {
+      const result = await compile(
+        "function f(x: number): number { if (new.target) x = 2; return x + 1; }\n" +
+          "export function g(): number { return f(1); }",
+        { ...preparedOptions(), target, fileName: "test.ts", skipSemanticDiagnostics: true } as never,
+      );
+      expect(result.errors.filter((error) => error.severity !== "warning").map((error) => error.message)).toEqual([]);
+    },
+    SLOW,
+  );
+
+  // (Review B2) An export presents its own signature, which has no slot for new.target: refused by name.
+  it(
+    "refuses an exported function with a primitive signature that reads new.target, by name",
+    async () => {
+      expect(
+        await refusal("export function f(x: number): number { if (new.target) x = 2; return x + 1; }", {
+          ...options(),
+          fileName: "test.ts",
+        }),
+      ).toContain("an exported function that reads new.target has no slot for it in its export's signature (#7844)");
+    },
+    SLOW,
+  );
+
+  // (Review B5) `new.target`'s `target` is no read of the enclosing declaration: a typed observer called by name
+  // stays a direct call and gets no function object (whose trampoline would refuse its typed parameter).
+  it(
+    "keeps a typed observer's direct call: new.target is no value read of its function",
+    async () => {
+      const source = "function f(x: number): number { if (new.target) x = 2; return x + 1; }\nif (f(1) !== 2) throw 1;";
+      expect(await runPrepared(source, { ...options(), fileName: "test.ts" })).toBe("returned");
+    },
+    SLOW,
+  );
   // A field initializer and a static block run as methods of the class (§15.7.10, §15.7.11): new.target is undefined
   // there. Fields and static blocks are refused at select today.
   it.todo("new.target is undefined in a class field initializer and in a static block");

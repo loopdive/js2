@@ -26,6 +26,7 @@ import type { IrModuleInitPlan } from "./program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "./source-dynamic-contracts.js";
 import { newTargetContract } from "./this-binding.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
 
 export function sourceCallSignature(
   declaration: ts.FunctionDeclaration,
@@ -39,6 +40,7 @@ export function sourceCallSignature(
     resultTypes: bodyResult ? [bodyResult] : [],
   });
   const returnType = results[0] ?? null;
+  const newTarget = newTargetContract(declaration, onPreparedDynamicLane(resolver));
   if (
     returnType === null &&
     resolver.createsFunctionObjects?.() &&
@@ -47,8 +49,8 @@ export function sourceCallSignature(
     declaration.body &&
     !someReturnedValue(declaration.body, () => true)
   )
-    return { params, returnType, returnsImplicitUndefined: true, ...newTargetContract(declaration) };
-  return { params, returnType, ...newTargetContract(declaration) };
+    return { params, returnType, returnsImplicitUndefined: true, ...newTarget };
+  return { params, returnType, ...newTarget };
 }
 
 function unsupported(detail: string): never {

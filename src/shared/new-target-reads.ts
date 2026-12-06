@@ -5,6 +5,14 @@
  */
 import { forEachChild, ts } from "../ts-api.js";
 
+/**
+ * The name of a meta property (`new.target`'s `target`): no read of a binding, though the checker may resolve it to
+ * the enclosing function or class.
+ */
+export function isMetaPropertyName(identifier: ts.Identifier): boolean {
+  return ts.isMetaProperty(identifier.parent);
+}
+
 /** A `new.target` meta property. */
 export function isNewTargetMeta(node: ts.Node): boolean {
   return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.NewKeyword && node.name.text === "target";
@@ -15,6 +23,8 @@ export function isNewTargetMeta(node: ts.Node): boolean {
  * function's), other functions and classes not.
  */
 export function referencesOwnNewTarget(node: ts.Node): boolean {
+  const known = ownNewTargetReads.get(node);
+  if (known !== undefined) return known;
   let found = false;
   const visit = (n: ts.Node): void => {
     if (found) return;
@@ -26,8 +36,12 @@ export function referencesOwnNewTarget(node: ts.Node): boolean {
     forEachChild(n, visit);
   };
   forEachChild(node, visit);
+  ownNewTargetReads.set(node, found);
   return found;
 }
+
+/** Each node's {@link referencesOwnNewTarget} answer: a program asks it of a function from several places. */
+const ownNewTargetReads = new WeakMap<ts.Node, boolean>();
 
 /**
  * (#7354 O2) A function declaration or expression with [[Construct]] (MakeConstructor in §10.2.9's callers): neither a
