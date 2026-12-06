@@ -254,3 +254,22 @@ not to be fast. The yield of slice 2 is therefore 121 tests, from two mechanisms
 path: a `for-of` over a dynamic iterable (an array at run time here), and a template substitution of dynamic values.
 Neither is a module-binding storage question: slice 2 leaves this issue's wall and should be filed as its own issue
 under #7354.
+
+### Corpus-wide first stops (measured, nightly run 47597937260, main `aabc9132`, 2026-12-06)
+
+On the full corpus (48,735 rows), before #7892 unmasked the 121 RegExp tests above:
+
+| First stop | Tests |
+|---|---|
+| `for-of iterable type dynamic` in `<module-init>` (compile_error) | 26 (RegExp 13, Temporal 9, statements 3, BigInt 1) |
+| `template substitution lowered to dynamic` in `<module-init>` (compile_error) | 9 |
+| the same in a module-init closure (abort) | 6 |
+
+So the two mechanisms stop at least 121 + 26 + 15 = 162 tests first; tests stopped earlier by another refusal are not
+counted. Slice 2 moves to its own issue, #7839.
+
+### Left out: `print` (63)
+
+The 63 tests at `print` call the async harness's `$DONE` (`doneprintHandle.js`), which prints through a host global.
+That is a host-capability question (how a standalone program reports an async completion), not module-binding
+storage; it stays out of this issue.
