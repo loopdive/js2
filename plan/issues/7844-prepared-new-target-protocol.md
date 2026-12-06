@@ -526,3 +526,33 @@ Base is `e9a8c9ffd3` (a `git archive` tree). Head is `3cacd42890` for the four l
 | Gates | `check-loc-budget` and `check-func-budget` (`LOC_GATE_BASE=e4855be1e5`), `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`, `check:ir-fallbacks`, `check:import-cycles`, `check:ir-layering`, typecheck, lint and prettier all pass, with no grant |
 
 Next: step B (`new.target` as a value).
+
+### Code review round 1 (step A, 2026-12-06)
+
+A fresh-context review found no correctness blocker. The fixes are commit `a1c0968c30`, on a merge of upstream main
+`e327ab4167` (`94cd14a25c`).
+
+| Finding | Verdict |
+|---|---|
+| 1. `isDirectEval` missed `(eval)(s)` | Fixed. `isDirectEvalCall` (`src/shared/body-references-own-this.ts`, which strips parentheses) is exported and is the one predicate for the member refusal and for `hasDynamicScope` (`binding-writes.ts`). Test added |
+| 2. `throwUnlessConstructed` copied `emitThrowTypeErrorIf`'s shape and inlined the contract string | Fixed. `emitThrowTypeErrorIf` (`src/ir/throw-type-error.ts`) takes what builds the error: the native `__new_TypeError` (the default) or the realm contract by its typed name, `RealmTypeErrorContract` (`program/dynamic-realm-calls.ts`, also part of `RealmErrorContract`) |
+| 3. A from-ast refusal inside a class member is a build CE, while in a plain function it is an abort body | Rebutted for #7844. This is not a regression (a constructed class already did it), and the select list does not grow. The follow-up issue ("Prepared class member units fail like function units: abort body, not build CE") **could not be allocated**: `claim-issue --allocate` printed `FAILED`, because the open-PR id scan is degraded and `gh` has an invalid token. No id was hand-picked |
+| 4. A fifth local `EQ_HEAP = -19` | Fixed in part. `EQ_HEAP_TYPE` is exported next to `I31_HEAP_TYPE` (`prototype-receiver-bodies.ts`) and used by the new site, `carrier-bag-read-bodies.ts` and `mixed-object-access-bodies.ts`. `object-same-value-body.ts`, `primitive-layouts.ts` and `object-key-bodies.ts` are in other lanes' open PRs (#7891, #7821, #7839, #7879), so they keep their local copies. They are listed for the follow-up |
+| 5. The message gave `var D = class {}` a double space | Fixed. It now names the class as its `name` property does (`functionInstanceName`). Test added |
+| 6. The publish and take bodies had different parameter shapes | Fixed. Both take `state: NewTargetState` |
+| 7. `self` should be non-optional where `closure` is set | Rebutted: not cheap. An overload pair conflicts with `liftHelperFunction`, which forwards an optional `closure`. `self!` stays at its one site |
+| 8. Stale doc sentence in `declarationsReadAsValues` | Fixed |
+
+Re-measured. Base is upstream main `e327ab4167` (a `git archive` tree); head is `a1c0968c30`.
+
+| Check | Result |
+|---|---|
+| gc byte-diff, sample corpus | IDENTICAL: 2,226 binaries, 0 differ, 0 crash, 0 order-dependent |
+| `check:prepared-bytes` | 0 of 805 programs differ |
+| Acorn M1 / M2 | base = head: 3,676,230 B, 0 abort bodies, 5,579 sites / 2,974,701 B, 0 abort bodies, 4,621 sites |
+| The class rows that hold a direct `eval` call, parentheses included (286 listed, 244 run) | No status change against step A's head |
+| #7840 / #7844 tests | 39 / 39, 10 / 10 |
+| Gates (`LOC_GATE_BASE=e327ab4167`): the chained ratchets, lint, typecheck, import-cycles, ir-layering | Pass |
+
+Src semantics changed only in the direct-eval refusal (and `hasDynamicScope` for a parenthesised `eval`, which the
+byte-diff shows does not change gc output), so the 4,538 class rows were not re-run.
