@@ -46,12 +46,12 @@ function refusalNamespace(): Promise<WebAssembly.ModuleExports> {
 async function defaultResult(src: string): Promise<number> {
   const r = await compile(src, { fileName: "t.ts" });
   expect(r.success, JSON.stringify(r.errors)).toBe(true);
-  const io = buildImports(r.imports, undefined, r.stringPool) as unknown as Record<string, unknown> & {
-    setExports?: (exports: Record<string, Function>) => void;
-  };
-  if (importNames(r.binary).some((name) => name.startsWith(`${RUNTIME_EVAL_IMPORT_MODULE}::`))) {
-    io[RUNTIME_EVAL_IMPORT_MODULE] = await refusalNamespace();
-  }
+  // (#7865) The refusal provider is linked through buildImports under an allowing policy; under the default `deny`
+  // buildImports would link its own stubs instead.
+  const io = buildImports(r.imports, undefined, r.stringPool, {
+    dynamicCode: "native",
+    runtimeEvalProvider: await refusalNamespace(),
+  });
   const { instance } = await WebAssembly.instantiate(r.binary, io as unknown as WebAssembly.Imports);
   io.setExports?.(instance.exports as Record<string, Function>);
   return (instance.exports as { test(): number }).test();

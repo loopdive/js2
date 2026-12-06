@@ -18,9 +18,10 @@
  * (`staticValues`), every held one where `Object` is handed on (`var O = Object`, `f(Object)`), else those a read
  * names.
  */
+import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
-import { holdsRegExpExec, type ProgramObjects } from "./program/dynamic-value-kinds.js";
+import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
 import {
   nativeObjectStaticCall,
@@ -46,6 +47,7 @@ import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.
 import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { isClassDefinition } from "../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 /**
@@ -54,12 +56,15 @@ import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
  */
 const MAY_NAME_GROUP = /\(\?<[^=!]/;
 /**
- * (#7715) Whether a match of the literal `text` may have a part the realm's `exec` does not build: a named group's
- * `groups` object, or the `d` flag's `indices`.
+ * (#7715) The parts a match of the literal `text` may have that the realm does not build: a named group's `groups`
+ * object, the `d` flag's `indices`.
  */
-const hasUnbuiltMatchParts = (text: string): boolean => {
+const unbuiltMatchParts = (text: string): RegExpMatchPart[] => {
   const { pattern, flags } = parseRegExpLiteralText(text);
-  return MAY_NAME_GROUP.test(pattern) || flags.includes("d");
+  return [
+    ...(MAY_NAME_GROUP.test(pattern) ? (["groups"] as const) : []),
+    ...(flags.includes("d") ? (["indices"] as const) : []),
+  ];
 };
 
 /**
@@ -80,14 +85,15 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
- * Such a function, like a function expression, is a constructor whose `prototype` is an ordinary object the source
- * spells nowhere, so either one admits the object kind too.
+ * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
+ * object the source spells nowhere, so either one admits the object kind too.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
   readsDeclarationValue: boolean,
   globals: RealmGlobals,
   topLevelThis: TopLevelThisPlan = planTopLevelThis(),
+  isolatedSymbolBinding: (node: ts.Identifier) => boolean = () => false,
 ): ProgramObjects {
   let present = readsDeclarationValue;
   let functions = readsDeclarationValue;
@@ -96,9 +102,10 @@ export function programObjects(
   const methodValues = new Set<string>();
   const objectMethodValues = new Map<string, readonly RealmObject[]>();
   let globalObject = false;
+  let bigintPrototype = false;
   let deletes = false;
   let createsFromPrototype = false;
-  let regexpUnbuiltMatchParts = false;
+  const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesExec = false;
   const realmObjects = new Set<RealmObject>();
   const memberNames = new Set<string>();
@@ -154,7 +161,7 @@ export function programObjects(
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     if (ts.isRegularExpressionLiteral(node)) {
       realmFamilies.add("regexp");
-      regexpUnbuiltMatchParts ||= hasUnbuiltMatchParts(node.text);
+      unbuiltMatchParts(node.text).forEach((part) => regexpUnbuiltMatchParts.add(part));
     }
     // (#7561) `new X(…)` and `X.prototype` are how a program obtains a wrapper of X or its prototype.
     const access = node.parent;
@@ -163,6 +170,7 @@ export function programObjects(
       ((ts.isNewExpression(access) && access.expression === node) || read?.member === "prototype")
     )
       wrappers.add(ctor.name);
+    bigintPrototype ||= ctor?.family === "bigint" && read?.member === "prototype";
     if (ctor?.family === "object") {
       objectWraps(node as ts.Identifier).forEach((kind) => wrappers.add(kind));
       if (read?.member !== undefined && HELD_OBJECT_STATICS.includes(read.member)) staticValues.add(read.member);
@@ -172,6 +180,7 @@ export function programObjects(
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
+      isClassDefinition(node) ||
       objectStatic !== undefined;
     if (isOwnKeyListStatic(objectStatic)) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
@@ -180,8 +189,13 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
-      isFunctionLocalDeclaration(node);
-    namesSymbol ||= ts.isIdentifier(node) && node.text === "Symbol" && !isNonReferenceName(node);
+      isFunctionLocalDeclaration(node) ||
+      isClassDefinition(node);
+    namesSymbol ||=
+      ts.isIdentifier(node) &&
+      node.text === "Symbol" &&
+      !isNonReferenceName(node) &&
+      !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
     globalObject ||= topLevelThis(node) === "script";
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
@@ -236,6 +250,7 @@ export function programObjects(
     globalObject,
     realmFamilies,
     wrappers,
+    bigintPrototype,
     mayHoldStringObjects,
     staticValues: escapes ? new Set(HELD_OBJECT_STATICS) : staticValues,
     deletes,

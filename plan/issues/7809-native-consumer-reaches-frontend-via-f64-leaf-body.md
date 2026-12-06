@@ -46,6 +46,8 @@ Math source leaf.
   modules, 0 TypeScript modules, the oracle row matches. So this edge is the only remaining one.
 - #7810 pins the row as `… (pinned until #7809)`. The pin asserts this exact failure, and it fails once the edge is
   gone (checked with the same stub).
+- The same edge reds `tests/issue-3518-native-realm-source-integration.test.ts` "decodes and executes in a fresh
+  process with zero loaded TypeScript/frontend modules": #7813 pins it the same way, `… (pinned until #7809)`.
 
 ## Fix options
 
@@ -59,8 +61,9 @@ Math source leaf.
 
 ## Acceptance criteria
 
-- The replay of the call/apply program loads no frontend and no TypeScript module. Remove the pin from the row, which
-  then asserts `ok`, and empty `typescriptModules`, `frontendModules` and `failures`.
+- The replays of the call/apply program and of the realm-source program load no frontend and no TypeScript module.
+  Remove both pins (the consumer row and the realm-source integration row); each row then asserts `ok`, and empty
+  `typescriptModules`, `frontendModules` and `failures`.
 - Math leaf programs (`tests/issue-7666-*`) keep their bytes (`check:prepared-bytes`) or change them on purpose,
   stated in the PR.
 - Code quality: one lowering path for the leaves. No second copy of the Math lowering.

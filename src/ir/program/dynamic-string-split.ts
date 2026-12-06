@@ -1,13 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { REGEXP_PROTOTYPE_ID } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { identityTest } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
+import { methodAbort, ownProtocol } from "./dynamic-regexp-test.js";
+import type { Arm } from "./dynamic-value-chains.js";
 import { holdsFamily } from "./dynamic-value-kinds.js";
 import { CARRIER, F64, carried, numberConst } from "./dynamic-value-types.js";
 
-/** String.prototype.split with a separator whose @@split lookup is known to be absent. */
+const UNLIMITED = 0xffffffff;
+
 export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
   const {
     instr,
@@ -15,38 +20,95 @@ export function split(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValu
     args: [separator, limit],
   } = call;
   if (separator !== undefined && b.program.objects.namesSymbol) return gap("String split with a possible Symbol.split");
-  if (separator !== undefined && holdsFamily(b.program, "regexp") && b.kinds.kindsOf(separator).includes("object"))
-    return gap("String split with a possible RegExp separator");
-  const [text, subject, needle, count] = Array.from({ length: 4 }, b.fresh);
+  const regexp =
+    separator !== undefined && holdsFamily(b.program, "regexp") && b.kinds.kindsOf(separator).includes("object");
+  const [text, subject, count] = Array.from({ length: 3 }, b.fresh);
+  const plain = (answer: IrValueId): IrInstr[] => {
+    const needle = b.fresh();
+    return [
+      ...splitArgument(
+        b,
+        instr,
+        separator,
+        (s) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: s, resultType: CARRIER }],
+        (v, s) => {
+          const converted = b.fresh();
+          return [...b.stringOf(instr, v, converted), carried(converted, s)];
+        },
+        needle,
+        CARRIER,
+      ),
+      realmCall("js.object.string-split", [subject, needle, count], answer),
+    ];
+  };
   return [
     ...b.stringOf(instr, receiver, text),
     carried(text, subject),
-    ...argumentOrDefault(
+    ...splitArgument(
       b,
       instr,
       limit,
-      (s) => [numberConst(0xffffffff, s)],
+      (s) => [numberConst(UNLIMITED, s)],
       (v, s) => b.toNumber(instr, v, s),
       count,
       F64,
     ),
-    ...argumentOrDefault(
-      b,
-      instr,
-      separator,
-      (s) => [{ kind: "const", value: { kind: "null", ty: CARRIER }, result: s, resultType: CARRIER }],
-      (v, s) => {
-        const converted = b.fresh();
-        return [...b.stringOf(instr, v, converted), carried(converted, s)];
-      },
-      needle,
-      CARRIER,
-    ),
-    realmCall("js.object.string-split", [subject, needle, count], result),
+    ...(regexp ? regExpSplit(b, instr, separator!, subject, count, plain, result) : plain(result)),
   ];
 }
 
-function argumentOrDefault(
+/**
+ * A separator object's @@split. A realm RegExp runs the realm's splitter where its protocol is %RegExp.prototype%'s
+ * ({@link ownProtocol}), and so is its SpeciesConstructor: %RegExp%, whose @@species no program changes (it is
+ * identity-only); %RegExp.prototype% itself splits on its empty pattern. Any other object inheriting its @@split is the
+ * abort; the rest stringify.
+ */
+function regExpSplit(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  separator: IrValueId,
+  subject: IrValueId,
+  count: IrValueId,
+  plain: Arm,
+  result: IrValueId,
+): IrInstr[] {
+  const unsupported = methodAbort(b, instr, "String.prototype.split");
+  const branded: Arm = (r) =>
+    ownProtocol(
+      b,
+      separator,
+      unsupported,
+      (_, s) => [realmCall("js.object.regexp-split", [subject, separator, count], s)],
+      r,
+    );
+  const intrinsic = identityTest(b, instr, REGEXP_PROTOTYPE_ID, separator, (r) => {
+    const [text, needle] = [b.fresh(), b.fresh()];
+    return [b.text("", text), carried(text, needle), realmCall("js.object.string-split", [subject, needle, count], r)];
+  });
+  const inheriting: Arm = (r) => {
+    const [prototype, inherits] = [b.fresh(), b.fresh()];
+    return [
+      ...b.realmIntrinsic(REGEXP_PROTOTYPE_ID, prototype),
+      realmCall("js.object.inherits", [separator, prototype], inherits),
+      b.branch(inherits, unsupported("with an object that inherits RegExp.prototype's @@split"), plain, r, CARRIER),
+    ];
+  };
+  const unbranded: Arm = (r) => [
+    ...intrinsic.instrs,
+    b.branch(intrinsic.cond, intrinsic.answer, inheriting, r, CARRIER),
+  ];
+  const onObject: Arm = (r) => {
+    const isRegExp = b.fresh();
+    return [
+      realmCall("js.object.is-regexp", [separator], isRegExp),
+      b.branch(isRegExp, branded, unbranded, r, CARRIER),
+    ];
+  };
+  const object = b.holds(instr, separator, ["object"]);
+  return [...object.instrs, b.branch(object.cond, onObject, plain, result, CARRIER)];
+}
+
+function splitArgument(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   value: IrValueId | undefined,
@@ -57,5 +119,5 @@ function argumentOrDefault(
 ): IrInstr[] {
   if (value === undefined) return absent(result);
   const undefinedValue = b.holds(instr, value, ["undefined"]);
-  return [...undefinedValue.instrs, b.branch(undefinedValue.cond, absent, (s) => present(value, s), result, type)];
+  return [...undefinedValue.instrs, b.branch(undefinedValue.cond, absent, (r) => present(value, r), result, type)];
 }

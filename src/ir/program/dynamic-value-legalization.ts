@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { dynamicDateConstruction } from "./dynamic-date.js";
+import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
 
 /**
@@ -13,7 +14,7 @@ import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
  * name instead of reaching the backend.
  *
  * Soundness rests on the admitted value set: only numbers, booleans, native strings (#7354 Str), `undefined`, `null`,
- * (#7354 O2) ordinary objects and (Fa) function values can enter a dynamic value here (every other box refuses,
+ * (#7354 O2) ordinary objects, (Fa) function values and (#7732) the realm's BigInt carriers can enter a dynamic value here (every other box refuses,
  * `carrierKindOf`), and the runtime functions behind the intrinsics are exact for that set. The kinds and each
  * operation's answer per kind are `dynamic-value-kinds.ts`; the instruction builders are `dynamic-value-chains.ts`.
  * (#7354 T) `null` is the carrier's null reference, as on the ordinary standalone pipeline; `undefined` is the
@@ -45,6 +46,7 @@ import {
 import { IR_DYNAMIC_IN } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
+import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import {
   argumentsCount,
   dynamicConstruct,
@@ -52,6 +54,8 @@ import {
   dynamicInstanceOf,
 } from "./dynamic-function-operations.js";
 import { dynamicHasProperty, dynamicObjectStatic, objectStaticOfHelper } from "./dynamic-object-statics.js";
+import { dynamicForOfArray, dynamicLengthOfArrayLike } from "./dynamic-for-of.js";
+import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/contracts/dynamic-for-of-helper.js";
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
@@ -166,6 +170,10 @@ export function legalizeDynamicValues(
     toNumber,
     root: holdsFamily(program, "object"),
     functionPrototype: holdsFamily(program, "function"),
+    iteratorPrototypes: [
+      ...(holdsFamily(program, "array") ? ["%Array.prototype%"] : []),
+      ...(program.objects.wrappers.has("String") ? ["%String.prototype%"] : []),
+    ],
   };
   // (#7354 C2) What `this`, `new`, `instanceof` and (#7562) the argument count are written with
   // (`dynamic-function-operations.ts`).
@@ -202,6 +210,8 @@ export function legalizeDynamicValues(
       // (#7557) CreateDynamicFunction parses source text: the eval lane's.
       case "function":
         return gap("Function(…) (dynamic code)");
+      case "bigint":
+        return dynamicBigIntConstruction(objectStatics, instr, args);
     }
   };
   const isDynamic = (value: IrValueId): boolean => types.get(value)?.kind === "dynamic";
@@ -346,6 +356,8 @@ export function legalizeDynamicValues(
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
         if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
+        if (symbol === IR_DYN_FOR_OF_ARRAY) return dynamicForOfArray(objectStatics, instr);
+        if (symbol === IR_DYN_LENGTH_OF_ARRAY_LIKE) return dynamicLengthOfArrayLike(objectStatics, instr);
         const objectStatic = symbol === undefined ? undefined : objectStaticOfHelper(symbol);
         if (objectStatic !== undefined) return dynamicObjectStatic(objectStatics, instr, objectStatic);
         if (symbol === REALM_BUILTIN_CALL_HELPER) return dynamicBuiltinCall(objectStatics, instr);
@@ -388,7 +400,7 @@ export function legalizeDynamicValues(
     }
   };
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    buffer.flatMap((instr) => {
+    legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, (instr) => {
       const nested = mapNestedBuffers(instr, mapBuffer);
       return expand(nested).map(inCarrierForm);
     });

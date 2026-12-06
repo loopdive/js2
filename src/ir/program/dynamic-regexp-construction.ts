@@ -13,7 +13,7 @@ import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall, unlessUndefined, type RealmConstruction } from "./dynamic-realm-calls.js";
 import { isRealmRegExp } from "./dynamic-regexp-test.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { holdsRegExpExec } from "./dynamic-value-kinds.js";
+import { holdsRegExpReplace } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, STRING, carried } from "./dynamic-value-types.js";
 
 /** RegExpInitialize's ToString of `value` into the carrier `result`: "" where it is absent or `undefined`. */
@@ -41,11 +41,13 @@ export function dynamicRegExpConstruction(
   const [pattern, flags] = args;
   const made = b.fresh();
   const built: Arm = (r) => [carried(made, r)];
-  // The realm's `undefined`: the scan for `(?<` over-approximates a named group (`[(?<]x` matches too).
-  const answered: Arm = holdsRegExpExec(b.program.objects)
+  // The realm's `undefined` where `exec` or (#7700) `replace` may run, which build no `groups`: the scan for `(?<`
+  // over-approximates a named group (`[(?<]x` matches too).
+  const answered: Arm = holdsRegExpReplace(b.program.objects)
     ? (r) => {
         const unbuilt = b.fresh();
-        const reason = "RegExp whose exec result may need groups or indices (a d flag or a `(?<` in the pattern)";
+        const reason =
+          "RegExp whose exec or replace result may need groups or indices (a d flag or a `(?<` in the pattern)";
         return [
           ...b.anyKind(instr, ["undefined"], made, unbuilt),
           b.branch(unbuilt, (s) => b.abort(instr, reason, s), built, r, CARRIER),

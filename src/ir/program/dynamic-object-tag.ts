@@ -11,6 +11,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import {
+  FAMILY_PROTOTYPE_OF_PRIMITIVE,
   GLOBAL_OBJECT_ID,
   REALM_BRAND,
   REALM_OBJECT_ROWS,
@@ -50,7 +51,10 @@ export function objectTagOf(
   );
 }
 
-/** Objects with an own @@toStringTag: a realm plain object's is its name; the global object's is the host's. */
+/**
+ * Objects with an own @@toStringTag: a realm plain object's is its name, and (#7732) BigInt.prototype's is "BigInt";
+ * the global object's is the host's.
+ */
 function objectTag(
   b: ChainBuilders,
   program: LegalizationProgram,
@@ -66,6 +70,12 @@ function objectTag(
     });
   for (const { id, family, name } of REALM_OBJECT_ROWS)
     if (holdsFamily(program, family)) tagged.push({ id, answer: (r) => [b.text(`[object ${name}]`, r)] });
+  // (#7732) §21.2.3.5: %BigInt.prototype%'s own @@toStringTag, which the catalog's keys cannot spell.
+  if (holdsFamily(program, "bigint"))
+    tagged.push({
+      id: FAMILY_PROTOTYPE_OF_PRIMITIVE.bigint,
+      answer: (r) => [b.text(`[object ${OBJECT_TAG.bigint}]`, r)],
+    });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
     (otherwise, { id, answer }) =>

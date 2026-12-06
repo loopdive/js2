@@ -207,7 +207,7 @@ it.each([
   expect(test()).toBe(42);
 });
 
-it("preserves the owned refusal when live RegExp code has no surviving literal", async () => {
+it("acorn's wordsRegexp shape compiles with the run-time matcher and the replace literal, and no imports", async () => {
   const result = await compile(
     'function mk(w){ return new RegExp(w.replace(/ /g, "|")); } var out = "" + mk("a b").test("a");',
     {
@@ -225,16 +225,15 @@ it("preserves the owned refusal when live RegExp code has no surviving literal",
   );
   expect(result.errors).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
-  // (#7699) `new RegExp(…)` lowers; the call of `replace` (#7700) is what still makes `mk` the abort body.
-  expect(requiredPreparedAbortBodies(result)).toEqual([
-    expect.objectContaining({ name: "mk", code: "type-resolution-unsupported" }),
-  ]);
+  // (#7699) `new RegExp(…)` and (#7700) `replace` both lower, so `mk` is no longer an abort body.
+  expect(requiredPreparedAbortBodies(result)).toEqual([]);
   expect(result.wat).toContain("(func $__regexp_create_matcher");
-  expect(result.wat).not.toContain("(global $__regexp_prog_");
+  // `/ /g` stays live as `replace`'s search value.
+  expect(result.wat).toContain("(global $__regexp_prog_");
   const wasm = new WebAssembly.Module(new Uint8Array(result.binary));
   expect(WebAssembly.Module.imports(wasm)).toEqual([]);
   const initialize = new WebAssembly.Instance(wasm).exports.__module_init as () => void;
-  expect(() => initialize()).toThrow(WebAssembly.RuntimeError);
+  expect(() => initialize()).not.toThrow();
 });
 
 it.each([
