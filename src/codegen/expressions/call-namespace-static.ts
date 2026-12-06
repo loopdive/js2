@@ -2773,14 +2773,12 @@ export function compileNamespaceStaticCall(
         const snap = snapshotSpeculative(ctx, fctx);
         const argType = compileExpression(ctx, fctx, arg0);
         const vecShape = resolveExternrefVecArg(ctx, argType);
-        // R3-2's direct VEC admission also includes native `number[]`
-        // carriers, but only when the observable protocol is active. The
-        // runtime loop boxes each f64 slot as it consumes it; it deliberately
-        // does not copy the vector ahead of `Call(resolve, …)` because an
-        // earlier resolve call may mutate a later element.
-        const f64VecShape = observableCombinator ? resolveF64VecArg(ctx, argType) : null;
-        const observableF64Vec = f64VecShape !== null;
-        const admittedVecShape = vecShape ?? f64VecShape;
+        // R3-2's direct VEC admission also includes native `number[]` carriers, but only when the observable
+        // protocol is active. The runtime loop boxes each f64 slot as it consumes it; it deliberately does not copy
+        // the vector ahead of `Call(resolve, …)` because an earlier resolve call may mutate a later element.
+        const f64Vec = resolveF64VecArg(ctx, argType);
+        const observableF64Vec = observableCombinator && f64Vec !== null;
+        const admittedVecShape = vecShape ?? (observableF64Vec ? f64Vec : null);
         if (admittedVecShape) {
           if (observableF64Vec) {
             ensureLateImport(ctx, "__box_number", [{ kind: "f64" }], [{ kind: "externref" }]);
@@ -2801,9 +2799,15 @@ export function compileNamespaceStaticCall(
             observableCombinator ? { observableResolve: true, boxF64Elements: observableF64Vec } : undefined,
           );
         }
-        // Didn't lower as an externref vec — roll back, then either take the
-        // (#2922 arms 2+3) dynamic path or fall through to the host path.
+        // Didn't lower as an externref vec — roll back, then refuse a `number[]` (#7854), take the
+        // (#2922 arms 2+3) dynamic path, or fall through to the host path.
         rollbackSpeculative(ctx, fctx, snap);
+        if (f64Vec !== null) {
+          // No native arm boxes these elements yet, and `env.Promise_*` is retired (#6979).
+          reportError(ctx, expr, `Codegen error: Promise.${methodName} over a number[] has no native lowering yet.`);
+          fctx.body.push({ op: "ref.null.extern" });
+          return { kind: "externref" };
+        }
         if (isDynamicCombinatorArgEligible(ctx, argType, arg0)) {
           // (#6651 D2b) all/race step the iterator in spec order instead of draining it.
           const driven = isPromiseSubclassReceiver
