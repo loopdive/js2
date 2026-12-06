@@ -535,11 +535,7 @@ export function programDynamicContracts(
       : { functionCodeStrict };
   };
   const receivers = receiverBindings(sourceFiles, codeStrictness, receiverFree);
-  const objects = {
-    ...source,
-    functions,
-    defaultRegExpSplit: source.defaultRegExpSplit === true && !receivers.ambientThisMayBeGlobal,
-  };
+  const objects = { ...source, functions };
   const provenance = sourceDynamicProvenance(
     checker,
     startupSources,

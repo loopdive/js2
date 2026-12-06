@@ -41,10 +41,11 @@ export interface NativeRealmIntrinsic {
    */
   readonly identityOnly?: readonly string[];
   /**
-   * (#7580) The own properties (statics) whose call the Prepared path answers without reading them
-   * (`src/ir/realm-static-call.ts`), which holds only while each is the realm's. Where a realm holds one, the kernel
-   * aborts a define on the row, and a [[Set]] or a delete that would take effect (`BUILTIN_FIXED_FLAG`); where it
-   * holds none, a write of one misses the identity row, which aborts already.
+   * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
+   * `src/ir/realm-static-call.ts`; (#7826) a RegExp's flags, which the realm's RegExp VM reads from its matcher), which
+   * holds only while each is the realm's. Where a realm holds one, the kernel aborts a define on the row, function or
+   * plain object, and a [[Set]] or a delete that would take effect (`BUILTIN_FIXED_FLAG`); where it holds none, a
+   * write of one misses the identity row, which aborts already.
    */
   readonly fixed?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
@@ -978,6 +979,8 @@ function regexpRows(): NativeRealmIntrinsic[] {
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
+      // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
+      fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
     ...REGEXP_ACCESSORS.map((name) =>
