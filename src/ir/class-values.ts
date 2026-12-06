@@ -119,7 +119,7 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
   if (!onPreparedDynamicLane(cx.resolver) || !ts.isSourceFile(statement.parent)) return false;
   const value = emitClassValue(cx, statement);
-  const home = statement.name && cx.resolver?.resolveModuleBinding?.(statement.name);
+  const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
   if (home) cx.builder.emitGlobalSet(home.globalRef, value);
   return true;
 }

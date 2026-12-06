@@ -150,13 +150,18 @@ export type FunctionObjectSource =
  * an accessor, a generator or an async function has none. `init-function` records the answer, which `new` asks
  * (`dynamicConstruct`).
  */
-function isConstructorFunction(fn: FunctionObjectSource): FunctionConstructorKind {
+function constructorKindOf(fn: FunctionObjectSource): FunctionConstructorKind {
   if (ts.isClassLike(fn)) return FUNCTION_CONSTRUCTOR_KIND.class;
-  return (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) &&
+  return isFunctionConstructor(fn) ? FUNCTION_CONSTRUCTOR_KIND.function : FUNCTION_CONSTRUCTOR_KIND.none;
+}
+
+/** A function declaration or expression with [[Construct]]: neither a generator nor async. */
+function isFunctionConstructor(fn: FunctionObjectSource): fn is ts.FunctionDeclaration | ts.FunctionExpression {
+  return (
+    (ts.isFunctionDeclaration(fn) || ts.isFunctionExpression(fn)) &&
     fn.asteriskToken === undefined &&
     !fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-    ? FUNCTION_CONSTRUCTOR_KIND.function
-    : FUNCTION_CONSTRUCTOR_KIND.none;
+  );
 }
 
 /** The parameters OrdinaryFunctionCreate counts: (#7840) a class's are its constructor's. */
@@ -180,7 +185,7 @@ function ownFunctionName(fn: FunctionObjectSource): string {
 /**
  * (#7354 F1b) A Prepared source function is a function object from its creation on: `js.object.init-function` gives
  * the fresh `closure`'s bag its `length` (OrdinaryFunctionCreate, the §15.1.5 count the legacy metadata uses), `name`
- * (SetFunctionName, codegen's §10.2.9 answer) and, for a constructor ({@link isConstructorFunction}),
+ * (SetFunctionName, codegen's §10.2.9 answer) and, for a constructor ({@link constructorKindOf}),
  * MakeConstructor's `prototype`, which (#7840) a class's constructor holds non-writable. Every site that creates a
  * function value calls this once, right after `closure.new` (a closure literal, a declaration's value), so the bag
  * is filled once however often the closure later becomes a dynamic value, and no function value reaches the kernel
@@ -207,10 +212,7 @@ export function emitFunctionObjectInit(
   const type = builder.typeOf(closure);
   // invariant (producer-promise): callers pass the value `closure.new` just produced — #4502.
   if (type.kind !== "closure") throw new Error("ir/function-object-lowering: function object init needs its closure");
-  const constructorKind = isConstructorFunction(fn);
-  // A class's code is strict (§11.2.2): only a function constructor may own a `caller`.
-  const ownsCaller =
-    !ts.isClassLike(fn) && constructorKind === FUNCTION_CONSTRUCTOR_KIND.function && !functionCodeStrict(fn, resolver);
+  const ownsCaller = isFunctionConstructor(fn) && !functionCodeStrict(fn, resolver);
   builder.emitCall(
     irIntrinsicFuncRef("js.object.init-function"),
     [
@@ -220,7 +222,7 @@ export function emitFunctionObjectInit(
         { kind: "f64", value: expectedArgumentCountOfParams(functionParameters(fn)) },
         irVal({ kind: "f64" }),
       ),
-      builder.emitConst({ kind: "i32", value: constructorKind }, irVal({ kind: "i32" })),
+      builder.emitConst({ kind: "i32", value: constructorKindOf(fn) }, irVal({ kind: "i32" })),
       builder.emitConst({ kind: "bool", value: ownsCaller }, irVal({ kind: "i32", boolean: true })),
     ],
     null,

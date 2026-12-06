@@ -11,12 +11,16 @@
  *   method. A read of its binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7840) A class's constructor runs only under `new`: a call without it throws a TypeError (§10.2.1 step 2), which
  *   needs the new.target protocol (#7844). Until then each read of a class binding is a `new` callee or the receiver
- *   of a member read whose name no function inherits (not `call`, `apply`, `bind`, `valueOf`, …). In a program that
- *   holds a class value, a `constructor` key read, through which an instance or a prototype reaches the class, is
- *   held to the same rule, or compared.
+ *   of a read of one of the class's own keys (`prototype`, `name`, `length`): any other key may be one the program
+ *   gives Function.prototype or Object.prototype (`Object.prototype.k = function () { return this; }`), whose value
+ *   is the class again. A member that reads `new.target` is refused by name. In a program that holds a class value, a
+ *   `constructor` key read, through which an instance or a prototype reaches the class, is held to the same rule or
+ *   compared. A computed `"constructor"` key (`C.prototype[k]`) and a reflective read
+ *   (`Object.getOwnPropertyDescriptor(C.prototype, "constructor").value`) stay holes until #7844.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName, occurrenceIsWriteTarget, stripParens } from "../shared/binding-writes.js";
+import { isEqualityOperator } from "./analysis/operand-admissibility.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
@@ -24,7 +28,6 @@ import { isClassDefinition, isClassMemberDeclaration } from "./class-values.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
-import { FUNCTION_PROTOTYPE_ID, realmStringKeys } from "./program/builtin-prototype-keys.js";
 
 const EVALUATED = {
   decorator: "a decorator",
@@ -32,10 +35,8 @@ const EVALUATED = {
   "computed-key": "a computed key",
 } as const;
 
-/** The keys a class's constructor inherits from Function.prototype and Object.prototype, but its own. */
-const INHERITED_FUNCTION_KEYS: ReadonlySet<string> = new Set(
-  [...realmStringKeys(FUNCTION_PROTOTYPE_ID, "%Object.prototype%")].filter((key) => key !== "length" && key !== "name"),
-);
+/** The own keys of a class's constructor a read may name in step 1; #7841's static members widen the list. */
+const CLASS_VALUE_KEYS: ReadonlySet<string> = new Set(["prototype", "name", "length"]);
 
 export interface ClassRefusal {
   readonly code: IrUnsupportedCode;
@@ -118,16 +119,19 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
     ts.forEachChild(node, collect);
   };
   collect(file);
+  // Another source (a literal eval's or `Function` site's text included) may read any class, which no rule here sees.
+  const alone = program.identity.sourceFileBySourceId.size === 1;
   let value: ts.ClassLikeDeclaration | undefined;
   for (const node of classes) {
     const reads = bindingReads(program.checker, node);
-    if (reads === undefined) continue;
+    if (reads === undefined && alone) continue;
     value ??= node;
-    const refusal = classRefusal(program, file, node, reads);
+    const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false });
     if (refusal) return { node, refusal };
   }
-  const key = value && constructorKeyRead(file);
-  return key && value && { node: value, refusal: valueUse(`a \`constructor\` key read (\`${key.getText()}\`)`) };
+  if (!value) return undefined;
+  const key = programKeyRefusal(file);
+  return key && { node: value, refusal: key };
 }
 
 function classRefusal(
@@ -145,7 +149,7 @@ function classRefusal(
   if (definition) return definition;
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
   if (program.identity.sourceFileBySourceId.size > 1)
-    return unsupported("is in a program of more than one source, whose class homes are not planned (#7842)");
+    return unsupported("is in a program of more than one source, where another source may read it (#7842)");
   const placement = misplaced(node);
   if (placement) return unsupported(`is ${placement}, where the Prepared path makes no class value yet (#7842)`);
   if (reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
@@ -156,7 +160,13 @@ function classRefusal(
   const early = ts.isClassDeclaration(node) ? reads.reads.find((read) => !readsAfterDefinition(read, node)) : undefined;
   if (early)
     return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
-  const inner = node.name && ts.isClassExpression(node) ? innerNameRead(program.checker, node) : undefined;
+  const target = newTargetRead(node);
+  if (target)
+    return unsupported(`reads \`${target.getText()}\` in a member, which needs the new.target protocol (#7844)`);
+  const inner =
+    node.name && ts.isClassExpression(node)
+      ? symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name)[0]
+      : undefined;
   if (inner)
     return unsupported(`reads its inner name binding (\`${inner.parent.getText()}\`), which is not made yet (#7842)`);
   const use = reads.reads.find((read) => !isConstructOrMemberRead(read));
@@ -194,19 +204,7 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
       ? site.parent.name
       : undefined;
   if (!name) return site ? { reads: [site], written: false } : membersOnly(node);
-  const symbol = checker.getSymbolAtLocation(name);
-  const reads: ts.Node[] = [];
-  const visit = (child: ts.Node): void => {
-    if (
-      ts.isIdentifier(child) &&
-      child !== name &&
-      !isNonReferenceName(child) &&
-      checker.getSymbolAtLocation(child) === symbol
-    )
-      reads.push(child);
-    ts.forEachChild(child, visit);
-  };
-  visit(name.getSourceFile());
+  const reads = symbolReads(checker, checker.getSymbolAtLocation(name), name.getSourceFile(), name);
   if (ts.isClassDeclaration(node) && reads.length === 0) return membersOnly(node);
   return { reads, written: preparedBindingRewritten(checker, name) };
 }
@@ -266,26 +264,45 @@ function readsAfterDefinition(read: ts.Node, declaration: ts.ClassDeclaration): 
   return statement.pos >= declaration.end;
 }
 
-/** A read of a class expression's own name inside its body: its inner binding (§15.7.14 step 4). */
-function innerNameRead(checker: ts.TypeChecker, node: ts.ClassExpression): ts.Identifier | undefined {
-  const symbol = checker.getSymbolAtLocation(node.name!);
-  let found: ts.Identifier | undefined;
+/**
+ * The reads of `symbol` under `root` but `exclude` (its declaring name). The `target` of a `new.target` is no read: the
+ * checker resolves it to the enclosing class ({@link newTargetRead} refuses it by name).
+ */
+function symbolReads(
+  checker: ts.TypeChecker,
+  symbol: ts.Symbol | undefined,
+  root: ts.Node,
+  exclude: ts.Identifier,
+): ts.Identifier[] {
+  const reads: ts.Identifier[] = [];
   const visit = (child: ts.Node): void => {
-    if (found) return;
     if (
       ts.isIdentifier(child) &&
-      child !== node.name &&
+      child !== exclude &&
       !isNonReferenceName(child) &&
+      !ts.isMetaProperty(child.parent) &&
       checker.getSymbolAtLocation(child) === symbol
     )
-      found = child;
+      reads.push(child);
     ts.forEachChild(child, visit);
   };
-  node.members.forEach(visit);
+  visit(root);
+  return reads;
+}
+
+/** A `new.target` of a member of `node` (also inside an arrow, whose `new.target` is its member's). */
+function newTargetRead(node: ts.ClassLikeDeclaration): ts.MetaProperty | undefined {
+  let found: ts.MetaProperty | undefined;
+  const visit = (child: ts.Node): void => {
+    if (found || (ts.isFunctionLike(child) && !ts.isArrowFunction(child)) || ts.isClassLike(child)) return;
+    if (ts.isMetaProperty(child) && child.keywordToken === ts.SyntaxKind.NewKeyword) found = child;
+    else ts.forEachChild(child, visit);
+  };
+  for (const member of node.members) if (isClassMemberDeclaration(member)) ts.forEachChild(member, visit);
   return found;
 }
 
-/** `new C(…)`, or `C.k` / `C["k"]` read (not written) where no function inherits `k`. */
+/** `new C(…)`, or `C.k` / `C["k"]` read (not written) where `k` is one of the class's own keys. */
 function isConstructOrMemberRead(read: ts.Node): boolean {
   const { parent } = read;
   if (ts.isNewExpression(parent)) return parent.expression === read;
@@ -297,29 +314,33 @@ function isConstructOrMemberRead(read: ts.Node): boolean {
   return (
     key !== undefined &&
     (parent as ts.AccessExpression).expression === read &&
-    !INHERITED_FUNCTION_KEYS.has(key) &&
+    CLASS_VALUE_KEYS.has(key) &&
     !occurrenceIsWriteTarget(parent)
   );
 }
 
 /**
- * A `constructor` key read whose value may reach a call: `o.constructor` or `o["constructor"]` anywhere but as an
- * equality operand, a `new` callee or a member read's receiver ({@link isConstructOrMemberRead}), or a `"constructor"`
- * argument (`Reflect.get(o, "constructor")`), whose value no rule follows. The harness's `thrown.constructor !== E`
- * and `thrown.constructor.name` reach none.
+ * (#7844) In a program that holds a class value, the first key read that may reach a class: a `constructor` read
+ * (`o.constructor`, `o["constructor"]`) whose value goes anywhere but an equality operand, a `new` callee or a read of
+ * one of the class's own keys ({@link isConstructOrMemberRead}), or a `"constructor"` argument (`Reflect.get(o,
+ * "constructor")`), whose value no rule follows. The harness's `thrown.constructor !== E` and `thrown.constructor.name`
+ * reach none. A class binding itself as an equality operand is refused before this ({@link classRefusal}). A computed
+ * key that is `"constructor"` (`o[k]`) is a known hole until #7844: refusing every computed element read costs every
+ * class row, through the harness's `b[i]`.
  */
-function constructorKeyRead(file: ts.SourceFile): ts.Node | undefined {
-  let found: ts.Node | undefined;
+function programKeyRefusal(file: ts.SourceFile): ClassRefusal | undefined {
+  let found: ClassRefusal | undefined;
   const visit = (node: ts.Node): void => {
     if (found) return;
-    const access =
+    const constructorRead =
       (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") ||
       (ts.isElementAccessExpression(node) &&
         ts.isStringLiteralLike(node.argumentExpression) &&
         node.argumentExpression.text === "constructor");
-    const argument =
-      ts.isStringLiteralLike(node) && node.text === "constructor" && ts.isCallOrNewExpression(node.parent);
-    if ((access && !isComparedOrRead(node)) || argument) found = argument ? node.parent : node;
+    if (constructorRead && !isComparedOrRead(node))
+      found = valueUse(`a \`constructor\` key read (\`${node.getText()}\`)`);
+    else if (ts.isStringLiteralLike(node) && node.text === "constructor" && ts.isCallOrNewExpression(node.parent))
+      found = valueUse(`a \`constructor\` key read (\`${node.parent.getText()}\`)`);
     else ts.forEachChild(node, visit);
   };
   visit(file);
@@ -328,13 +349,7 @@ function constructorKeyRead(file: ts.SourceFile): ts.Node | undefined {
 
 function isComparedOrRead(read: ts.Node): boolean {
   const { parent } = read;
-  const equality =
-    ts.isBinaryExpression(parent) &&
-    [
-      ts.SyntaxKind.EqualsEqualsEqualsToken,
-      ts.SyntaxKind.ExclamationEqualsEqualsToken,
-      ts.SyntaxKind.EqualsEqualsToken,
-      ts.SyntaxKind.ExclamationEqualsToken,
-    ].includes(parent.operatorToken.kind);
-  return equality || isConstructOrMemberRead(read);
+  return (
+    (ts.isBinaryExpression(parent) && isEqualityOperator(parent.operatorToken.kind)) || isConstructOrMemberRead(read)
+  );
 }

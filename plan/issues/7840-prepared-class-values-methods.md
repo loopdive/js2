@@ -55,10 +55,11 @@ become per-kind dispatch; `program-source.ts` shrinks by ~140 lines.
 
 | What | Detail | Owner |
 |---|---|---|
-| A use of a class binding other than `new C(…)` or a member read `C.k` / `C["k"]` whose key no function inherits (`call`, `apply`, `bind`, `toString`, `valueOf`, …): a bare call, an argument (`Reflect.apply(C, …)`), a store, a return, a comparison | "may call a class constructor without `new` … (#7844)" | #7844 (new.target protocol) |
+| A use of a class binding other than `new C(…)` or a read of one of the class's own keys `C.prototype` / `C.name` / `C.length` (an allow-list: any other key may be one the program adds to Object.prototype or Function.prototype, whose value is the class again): a bare call, `C?.()`, a tagged template, `(0, C)()`, `call` / `apply` / `bind`, an argument (`Reflect.apply(C, …)`), a store, a return, a comparison | "may call a class constructor without `new` … (#7844)" | #7844 (new.target protocol) |
+| A member that reads `new.target` (also in an arrow) | "reads `new.target` in a member … (#7844)" | #7844 |
 | In a program with a class value, a `constructor` key read that is not compared or member-read, or a `"constructor"` argument | same | #7844 |
 | An accessor, a static method | "has an accessor (#7841)", "has a static method (#7841)" | #7841 |
-| Any computed key, a class not at top level (in a block or a function), the inner name of a class expression, a read before the class statement, a written class binding, a program of more than one source | "(#7842)" | #7842 |
+| Any computed key, a class not at top level (in a block or a function), the inner name of a class expression, a read before the class statement, a written class binding, any class in a program of more than one source (a literal `eval` or `Function` text may read it) | "(#7842)" | #7842 |
 | A field, a static block, a private name, a generator or async method | "has a field", … | their own foundations |
 | A definition that runs code (#7488), an exported class (#7500) | unchanged messages | #7488, #7842 |
 
@@ -130,10 +131,39 @@ pnpm run test:262`, read from the run's `benchmarks/results/test262-standalone-i
 typecheck, lint and prettier: all pass, with no grant. `program-source.ts` shrinks from 1,770 to 1,636 lines and
 `from-ast.ts` keeps its 16,931.
 
-### Known gaps (not regressions)
+### Review round 1 (2026-12-06)
 
-- A `constructor` key read through a computed key (`o[k]` with `k === "constructor"`) or a reflective list
-  (`Object.getOwnPropertyNames(C.prototype)` then a read) still reaches the class value, which a call without `new`
-  would then run instead of throwing. Select cannot see those; #7844 closes it at run time.
+All findings of the adversarial review are fixed; none rebutted.
+
+- Blocker 1: a class binding's member reads are an allow-list (`prototype`, `name`, `length`), not "keys no function
+  inherits", so a key the program adds to Object.prototype or Function.prototype (a method or a getter) is refused.
+- Blocker 2: option C (lead's decision): the computed-key rule was measured and dropped; see "Known holes".
+- `new.target` in a member (also in an arrow) is refused by name; its `target` is no longer counted as a class read.
+  `C?.()`, a tagged template, `(0, C)()`, `eval("C()")` and `Function("return C")` have named-refusal tests. Any class
+  in a program of more than one source is refused, since a literal `eval` / `Function` text may read it.
+- `from-ast.ts` keeps its invariant: a `ConstructorDeclaration` without an init shape throws unless the program is on
+  the Prepared lane (`onPreparedDynamicLane`), with no net line growth.
+- One symbol walker (`symbolReads`); `isEqualityOperator` reused; `constructorKindOf` with an
+  `isFunctionConstructor` type guard (no redundant class test in `ownsCaller`); consistent resolver access; the
+  `classValueRefusal` tail and the key-read comment fixed.
+- Re-measured after the fixes: the sample (6), the 4,538 rows (99), the 5,185 other files (1,554), the gc byte-diff
+  (IDENTICAL), prepared bytes (the same 6 programs, identical to the first head) and acorn M1 / M2 (unchanged) all
+  match the first head.
+
+### Known holes (#7844)
+
+A class constructor can run without `new` only through a computed `constructor` key or a reflective read; those
+programs can give a wrong result instead of a TypeError until #7844 lands. Those rows go from CE to at worst fail, never
+from pass to fail, so no verdict regresses.
+
+- The forms: `C.prototype[k]()`, `new C()[k]()` with `k = "constructor"`, and
+  `Object.getOwnPropertyDescriptor(C.prototype, k).value()`. Select cannot follow a computed key's value. A literal
+  `"constructor"` argument (`getOwnPropertyDescriptor(C.prototype, "constructor")`) is refused.
+- `tests/issue-7840-prepared-class-values.test.ts` pins all three as current behaviour (the constructor body runs);
+  #7844 flips each to a TypeError.
+- Cost of closing them at select instead (option A of the review, measured 2026-12-06 on this branch): refusing every
+  element read by a non-literal key in a program with a class value takes the 4,538 class rows from 99 to 0 passes and
+  the 243-row sample from 6 to 0. Every loss is the harness's `b[i]` (compareArray / assert), which every class test
+  includes. The project lead accepted the holes (option C) for #7840.
 - `C.prototype`'s non-writability is not observable in step 1: every way to read the descriptor of `C`'s own
   `prototype` passes `C` as an argument, which is refused.

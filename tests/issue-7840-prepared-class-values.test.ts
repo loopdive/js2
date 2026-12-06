@@ -106,6 +106,20 @@ if (helper(1) !== 2) throw 2;
     ["a store", "class C {}\nvar g = C;", "`g = C`"],
     ["a comparison", "class C {}\nvar same = C === C;", "`C === C`"],
     ["a class expression argument", "function f(g) {}\nf(class {});", "`f(class {})`"],
+    ["an optional call", "class C {}\nC?.();", "`C?.()`"],
+    ["a tagged template", "class C {}\nC`x`;", "`C`x``"],
+    ["a comma callee", "class C {}\n(0, C)();", "`0, C`"],
+    // A key the program gives Object.prototype is read on the class too: `C.k` is the class again.
+    [
+      "a key added to Object.prototype",
+      "Object.prototype.k = function () { return this; };\nclass C {}\nC.k()();",
+      "`C.k`",
+    ],
+    [
+      "a getter added to Object.prototype",
+      'Object.defineProperty(Object.prototype, "s", { get: function () { return this; } });\nclass C {}\nC.s();',
+      "`C.s`",
+    ],
   ])(
     "refuses %s of a class binding",
     async (_label, source, use) => {
@@ -126,8 +140,55 @@ if (helper(1) !== 2) throw 2;
     SLOW,
   );
 
+  // (#7844) Known holes: a class constructor can run without `new` only through a computed `constructor` key or a
+  // reflective read. Each program below throws in node (the TypeError), so `r === 7` never holds; here the constructor
+  // body runs, `r` is 7 and the program throws its `1`. #7844's new.target protocol flips each to a TypeError, and this
+  // test to "returned". Refusing every computed element read instead would cost every class row (the harness's `b[i]`).
+  it.each([
+    ["a computed key on the prototype", "C.prototype[k]();", ""],
+    ["a reflective read", "Object.getOwnPropertyDescriptor(C.prototype, k).value();", ""],
+    ["a computed key on an instance", "c[k]();", "var c = new C();\n"],
+  ])(
+    "pins the hole through %s: the constructor runs without `new` (#7844)",
+    async (_label, call, setup) => {
+      const source = `var k = "constructor";
+var made = 0;
+class C { constructor() { made += 1; if (made > ${setup ? 1 : 0}) throw 7; } m() {} }
+${setup}var r = 0;
+try { ${call} } catch (e) { r = e; }
+if (r === 7) throw 1;
+`;
+      expect(() => new Function(source)()).not.toThrow();
+      expect(await runPrepared(source, options())).toBe("threw");
+    },
+    SLOW,
+  );
+
+  it.each([
+    ["a direct eval", 'class C {}\neval("C()");'],
+    ["a Function site", 'class C {}\nvar f = Function("return C");\nf();'],
+  ])(
+    "refuses a class in a program with %s, whose text may read it",
+    async (_label, source) => {
+      expect(await refusal(source)).toContain(
+        "class C is in a program of more than one source, where another source may read it (#7842)",
+      );
+    },
+    SLOW,
+  );
+
   it.each([
     ["a static method", "class C { static m() {} }\nnew C();", "has a static method (#7841)"],
+    [
+      "new.target",
+      "class C { constructor() { if (new.target === undefined) throw 1; } }\nnew C();",
+      "class C reads `new.target` in a member, which needs the new.target protocol (#7844)",
+    ],
+    [
+      "new.target in an arrow",
+      "class C { m() { return () => new.target; } }\nnew C();",
+      "class C reads `new.target` in a member",
+    ],
     ["an accessor", "class C { get x() { return 1; } }\nnew C();", "has an accessor (#7841)"],
     ["a literal computed key", "class C { ['m']() {} }\nnew C();", "has a computed key (#7842)"],
     ["a generator method", "class C { *g() {} }\nnew C();", "has a generator method"],

@@ -1852,11 +1852,11 @@ export function lowerFunctionAstToIr(
   // and a method/function may have one. Type-narrow before access.
   const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
 
-  // The integration walk's exact init shape makes a constructor the `_init` ABI; (#7840) without one it is a plain body.
-  const isCtor = options.constructorInitClassShape !== undefined;
-  if (isCtor && (!ts.isConstructorDeclaration(fn) || options.selfParam)) {
-    // invariant (producer-promise): the integration walk supplies an init shape for a constructor only — #4502.
-    throw new Error(`ir/from-ast: an init shape lowers a constructor without a self parameter (${name})`);
+  const isCtor = options.constructorInitClassShape !== undefined; // the `_init` ABI
+  const laneBody = functionObjects.onPreparedDynamicLane(options.resolver); // (#7840) a Prepared class's constructor
+  if (isCtor ? !ts.isConstructorDeclaration(fn) || options.selfParam : ts.isConstructorDeclaration(fn) && !laneBody) {
+    // invariant (producer-promise): the integration walk supplies the exact init shape (comment at the site) — #4502.
+    throw new Error(`ir/from-ast: constructor lowering requires the exact init shape (${name})`);
   }
 
   // Slice 7a (#1169f): `function*` produces a Generator-like externref
