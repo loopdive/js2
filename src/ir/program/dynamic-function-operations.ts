@@ -13,6 +13,7 @@ import type { IrType } from "../core/types.js";
 import {
   IR_CLOSURE_ARGUMENTS_LENGTH,
   IR_CLOSURE_PUBLISH_ARGC,
+  IR_CLOSURE_PUBLISH_CONSTRUCT,
   IR_CLOSURE_RECEIVER,
   irClosureMethodReference,
 } from "../core/closure-invocation-callables.js";
@@ -104,8 +105,12 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * Object.prototype; the body runs with the new object as `this` (the dispatcher); an object result (`IS_OBJECT`)
  * replaces the new object.
  *
+ * (#7844) Where the program observes new.target (`observesNewTarget`), the call is the last step after the callee is
+ * recorded (`js.closure.publish-construct`): the callee's entry takes the record as its new.target, and a class's
+ * [[Call]] without one throws (`function-declaration-values.ts`).
+ *
  * IsConstructor is the function-kind test, then (#7354 O2) the function object's own answer
- * (`js.object.is-constructor`, the bit `init-function` sets from `isConstructorFunction`: an accessor has no
+ * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
 export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
@@ -133,6 +138,7 @@ export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {
     return [
       ...getPrototype(b, callee, prototype),
       ...b.kindChain(instr, prototype, object, link, b.admitted, CARRIER),
+      ...(b.program.observesNewTarget ? [closureCall(IR_CLOSURE_PUBLISH_CONSTRUCT, [callee], null)] : []),
       {
         kind: "call",
         target: irClosureMethodReference(args.length),

@@ -76,7 +76,7 @@ out += "," + d.value + d.writable + d.enumerable + d.configurable;`);
 );
 
 const OUTSIDE = "RegExp pattern outside the run-time compiler";
-const UNBUILT = "RegExp whose exec result may need groups or indices (a d flag or a `(?<` in the pattern)";
+const UNBUILT = "RegExp whose exec or replace result may need groups or indices (a d flag or a `(?<` in the pattern)";
 it.each([
   ["a RegExp pattern", `var r = new RegExp(/a/);`, "RegExp construction from a RegExp"],
   ["a v-flag pattern", `var r = new RegExp("a", "v");`, OUTSIDE],

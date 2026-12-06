@@ -32,7 +32,13 @@ export function familyProperties(
   return row.properties.flatMap((property): NativeBuiltinProperty[] => {
     if (property.key.kind !== "string" || (row.callable && SEEDED_BY_THE_KERNEL.has(property.key.value))) return [];
     const seeded = (value: NativeBuiltinProperty["value"], writable: boolean): NativeBuiltinProperty[] => [
-      { key: property.key.value, value, writable, configurable: property.configurable },
+      {
+        key: property.key.value,
+        value,
+        writable,
+        configurable: property.configurable,
+        ...(property.enumerable ? { enumerable: true as const } : {}),
+      },
     ];
     if (property.kind === "accessor") {
       // A catalog accessor without a setter has `null` here, one whose setter the realm does not hold `undefined`.
@@ -82,6 +88,7 @@ export function familyObjects(
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
+      ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     }));
   const members = new Set(heldRows.flatMap((row) => (row.heldWith === undefined ? [] : [row.id])));
   const rootRow = heldRows.find((row) => row.id === OBJECT_PROTOTYPE_ID)!;

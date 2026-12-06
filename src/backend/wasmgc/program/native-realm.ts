@@ -1,14 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
   DATE_PROTOTYPE_ID,
-  REGEXP_ACCESSORS,
   REGEXP_PROTOTYPE_ID,
-  regexpGetterId,
   type RaisedErrorName,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
-import { reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
+import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
 import { builtinThrow, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
@@ -504,6 +502,9 @@ function reserveKernelResources(
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
+    split: features.includes("js.object.regexp-split"),
+    replace: features.includes("js.object.regexp-replace"),
+    global: features.includes("js.object.regexp-global"),
   };
   // (#7699) A RegExp constructed from strings compiles its pattern at run time.
   const regexpCompiler =
@@ -512,7 +513,7 @@ function reserveKernelResources(
           words: pack.strings.regexp.words,
           carrier: pack.strings.regexp.literals.carrier,
           flatten,
-          refusesUnbuiltMatchParts: regexpUses.exec,
+          refusesUnbuiltMatchParts: regexpUses.exec || regexpUses.replace,
         })
       : undefined;
   const regexp = regexpLiterals
@@ -524,7 +525,7 @@ function reserveKernelResources(
       })
     : undefined;
   const regexpMatch =
-    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec)
+    regexp && pack.strings.regexp && Object.values(regexpUses).includes(true)
       ? reserveNativeRealmRegExpMatch(
           tx,
           key + ":regexp-vm",
@@ -536,9 +537,7 @@ function reserveKernelResources(
         )
       : undefined;
   // (#7739) The getters of %RegExp.prototype% the realm holds, which the kernel's entries call.
-  const heldAccessors = REGEXP_ACCESSORS.filter((name) =>
-    pack.requirements.description.intrinsics.includes(regexpGetterId(name)),
-  );
+  const heldAccessors = heldRegExpAccessors(pack.requirements.description.intrinsics);
   const regexpAccessors = heldAccessors.length
     ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
     : undefined;
@@ -611,6 +610,7 @@ function reserveKernelResources(
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
+    ...(features.includes("js.object.symbol-iterator") ? { symbolBox: symbols.functions.box } : {}),
     values: number.values,
     layouts,
     storage,
@@ -619,6 +619,7 @@ function reserveKernelResources(
     flatten,
     scanner: number.scanner,
     errors: pack.substrate.errors,
+    bigints,
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
     ...(date ? { date } : {}),
@@ -754,6 +755,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     globals: Object.freeze(globals),
     ...population,
     kernel: k.kernel,
+    bigints: k.bigints,
     sourceObjects: k.sourceObjects.served,
     completionScope: pack.completionScope,
     unavailable: pack.requirements.description.unavailable,
@@ -792,6 +794,7 @@ function fillRealmRegExp(
   });
   k.regexpMatch?.fill({
     kernel,
+    defineData: k.descriptors.defineData.handle,
     ...(k.arrays ? { arrays: k.arrays } : {}),
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
   });

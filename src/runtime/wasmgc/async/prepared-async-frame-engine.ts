@@ -11,6 +11,7 @@ import type {
   PreparedFrameOutput,
   PreparedFramePlan,
   PreparedFrameResources,
+  PreparedFrameRuntime,
 } from "./prepared-async-frame-types.js";
 
 const empty = { kind: "empty" } as const;
@@ -50,6 +51,10 @@ function resources(r: PreparedFrameResources) {
     promise: rt.kind === "native" ? physicalIndex(rt.promise.target, r.allocator.type(rt.promise)) : -1,
     reaction: rt.kind === "native" ? physicalIndex(rt.reaction.target, r.allocator.type(rt.reaction)) : -1,
   };
+}
+
+function callFor(bound: ReturnType<typeof resources>) {
+  return (h: PreparedFrameFunction): Instr => ({ op: "call", funcIdx: bound.functionIndex(h) });
 }
 
 function sameType(a: ValType, b: ValType): boolean {
@@ -159,7 +164,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   const bound = resources(r);
   const frameType: ValType = { kind: "ref", typeIdx: bound.frame };
   const promiseType: ValType = r.runtime.kind === "host" ? ext : { kind: "ref", typeIdx: bound.promise };
-  const call = (h: PreparedFrameFunction): Instr => ({ op: "call", funcIdx: bound.functionIndex(h) });
+  const call = callFor(bound);
   const field = (index: number): Instr => ({ op: "struct.get", typeIdx: bound.frame, fieldIdx: index });
   const store = (index: number): Instr => ({ op: "struct.set", typeIdx: bound.frame, fieldIdx: index });
   const stateTo = (id: number): Instr[] => [get(0), constant(id), store(0)];
@@ -248,75 +253,13 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
     } else {
       term.awaited(operation(body));
       body.push(set(awaited));
-      if (r.runtime.kind === "host") {
-        const rt = r.runtime;
-        body.push(
-          get(awaited),
-          call(rt.resolve),
-          set(pending),
-          ...stateTo(term.next),
-          ...spill(term.live),
-          get(pending),
-        );
-        for (const id of [rt.fulfillCallback.id, rt.rejectCallback.id]) {
-          body.push(constant(id), get(0), { op: "extern.convert_any" }, call(rt.wrap));
-        }
-        body.push(call(rt.react), { op: "drop" }, { op: "return" });
-      } else {
-        const rt = r.runtime;
-        body.push(
-          ...buildNativeAwaitClassification({
-            alwaysAsync: true,
-            thenableAdoption: {
-              resolveValueFuncIdx: bound.functionIndex(rt.resolveValue),
-              newPendingPromise: [
-                ...createNativePromiseShape().fields.map((field) =>
-                  field.name === "$handled" ? constant(1) : defaultSpillInstr(field.type),
-                ),
-                { op: "struct.new", typeIdx: bound.promise },
-              ],
-            },
-            awaitedLocal: awaited,
-            promiseLocal: pending,
-            frameLocal: 0,
-            suspendedLocal: suspended,
-            promiseTypeIdx: bound.promise,
-            stateTypeIdx: bound.frame,
-            sentField: 1,
-            errorField: 4,
-            enqueueFuncIdx: bound.functionIndex(rt.enqueue),
-            fulfillStepFuncIdx: bound.functionIndex(r.fulfillStep),
-            rejectStepFuncIdx: bound.functionIndex(r.rejectStep),
-            markRejectionHandledFuncIdx:
-              rt.markHandled.kind === "function" ? bound.functionIndex(rt.markHandled.target) : -1,
-            setThrowMode: [get(0), constant(2), store(2)],
-          }),
-          ...stateTo(term.next),
-          ...spill(term.live),
-          get(suspended),
-          constant(1),
-          { op: "i32.eq" },
-          {
-            op: "if",
-            blockType: empty,
-            then: [
-              get(pending),
-              { op: "ref.func", funcIdx: bound.functionIndex(r.fulfillStep) },
-              get(0),
-              { op: "extern.convert_any" },
-              { op: "ref.func", funcIdx: bound.functionIndex(r.rejectStep) },
-              get(0),
-              { op: "extern.convert_any" },
-              get(pending),
-              { op: "struct.get", typeIdx: bound.promise, fieldIdx: 2 },
-              { op: "struct.new", typeIdx: bound.reaction },
-              { op: "extern.convert_any" },
-              { op: "struct.set", typeIdx: bound.promise, fieldIdx: 2 },
-            ],
-          },
-          { op: "return" },
-        );
-      }
+      const park = [...stateTo(term.next), ...spill(term.live)];
+      const rt = r.runtime;
+      body.push(
+        ...(rt.kind === "host"
+          ? suspendHost(rt, call, awaited, pending, park)
+          : suspendNative(rt, r, bound, awaited, pending, suspended, park)),
+      );
     }
     return [
       get(0),
@@ -359,6 +302,26 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
       { op: "ref.null.extern" },
     ],
   });
+  const output: PreparedFrameOutput = {
+    entry: {
+      locals: [
+        { name: "promise", type: promiseType },
+        { name: "frame", type: frameType },
+      ],
+      body: entryBody(plan, r, bound),
+    },
+    resume: { locals, body: resumeBody },
+    fulfillStep: step(false),
+    rejectStep: step(true),
+  };
+  // Include both step builders in the detached-emission interval. No resolver
+  // or operation is called after the final authority check.
+  assertAllocatorUnchanged(plan, r, bound);
+  return output;
+}
+
+function entryBody(plan: PreparedFramePlan, r: PreparedFrameResources, bound: ReturnType<typeof resources>): Instr[] {
+  const call = callFor(bound);
   const paramCount = plan.values.filter((v) => v.param !== undefined).length;
   const entryBody: Instr[] =
     r.runtime.kind === "host"
@@ -387,20 +350,14 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   );
   if (r.runtime.kind === "native") entryBody.push({ op: "extern.convert_any" });
   entryBody.push({ op: "return" });
-  const output: PreparedFrameOutput = {
-    entry: {
-      locals: [
-        { name: "promise", type: promiseType },
-        { name: "frame", type: frameType },
-      ],
-      body: entryBody,
-    },
-    resume: { locals, body: resumeBody },
-    fulfillStep: step(false),
-    rejectStep: step(true),
-  };
-  // Include both step builders in the detached-emission interval. No resolver
-  // or operation is called after the final authority check.
+  return entryBody;
+}
+
+function assertAllocatorUnchanged(
+  plan: PreparedFramePlan,
+  r: PreparedFrameResources,
+  bound: ReturnType<typeof resources>,
+): void {
   preflightPreparedFrame(plan, r);
   const after = resources(r);
   if (
@@ -415,5 +372,90 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   )
     throw new Error("prepared frame allocator changed during emission");
   r.assertCurrent();
-  return output;
+}
+
+function suspendHost(
+  rt: Extract<PreparedFrameRuntime, { kind: "host" }>,
+  call: (h: PreparedFrameFunction) => Instr,
+  awaited: number,
+  pending: number,
+  park: readonly Instr[],
+): Instr[] {
+  return [
+    get(awaited),
+    call(rt.resolve),
+    set(pending),
+    ...park,
+    get(pending),
+    ...[rt.fulfillCallback.id, rt.rejectCallback.id].flatMap((id): Instr[] => [
+      constant(id),
+      get(0),
+      { op: "extern.convert_any" },
+      call(rt.wrap),
+    ]),
+    call(rt.react),
+    { op: "drop" },
+    { op: "return" },
+  ];
+}
+
+function suspendNative(
+  rt: Extract<PreparedFrameRuntime, { kind: "native" }>,
+  r: PreparedFrameResources,
+  bound: ReturnType<typeof resources>,
+  awaited: number,
+  pending: number,
+  suspended: number,
+  park: readonly Instr[],
+): Instr[] {
+  return [
+    ...buildNativeAwaitClassification({
+      alwaysAsync: true,
+      thenableAdoption: {
+        resolveValueFuncIdx: bound.functionIndex(rt.resolveValue),
+        newPendingPromise: [
+          ...createNativePromiseShape().fields.map((field) =>
+            field.name === "$handled" ? constant(1) : defaultSpillInstr(field.type),
+          ),
+          { op: "struct.new", typeIdx: bound.promise },
+        ],
+      },
+      awaitedLocal: awaited,
+      promiseLocal: pending,
+      frameLocal: 0,
+      suspendedLocal: suspended,
+      promiseTypeIdx: bound.promise,
+      stateTypeIdx: bound.frame,
+      sentField: 1,
+      errorField: 4,
+      enqueueFuncIdx: bound.functionIndex(rt.enqueue),
+      fulfillStepFuncIdx: bound.functionIndex(r.fulfillStep),
+      rejectStepFuncIdx: bound.functionIndex(r.rejectStep),
+      markRejectionHandledFuncIdx: rt.markHandled.kind === "function" ? bound.functionIndex(rt.markHandled.target) : -1,
+      setThrowMode: [get(0), constant(2), { op: "struct.set", typeIdx: bound.frame, fieldIdx: 2 }],
+    }),
+    ...park,
+    get(suspended),
+    constant(1),
+    { op: "i32.eq" },
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        get(pending),
+        { op: "ref.func", funcIdx: bound.functionIndex(r.fulfillStep) },
+        get(0),
+        { op: "extern.convert_any" },
+        { op: "ref.func", funcIdx: bound.functionIndex(r.rejectStep) },
+        get(0),
+        { op: "extern.convert_any" },
+        get(pending),
+        { op: "struct.get", typeIdx: bound.promise, fieldIdx: 2 },
+        { op: "struct.new", typeIdx: bound.reaction },
+        { op: "extern.convert_any" },
+        { op: "struct.set", typeIdx: bound.promise, fieldIdx: 2 },
+      ],
+    },
+    { op: "return" },
+  ];
 }

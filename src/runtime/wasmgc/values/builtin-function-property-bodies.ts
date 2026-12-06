@@ -48,11 +48,15 @@ export function entryField(d: BuiltinFunctionPropertyOperands, local: number, fi
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
 export const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
   d.objects.some((object) => object.identityOnly);
+/** Whether the realm holds an entry or (#7609, #7826) an object carrying the catalog mark `mark`. */
+const holdsMarked = (
+  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects">,
+  mark: "identityOnly" | "fixed",
+): boolean => [...d.entries, ...d.objects].some((row) => row[mark]);
 /** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
-const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
-  d.entries.some((entry) => entry.identityOnly) || holdsIdentityOnlyObject(d);
+const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean => holdsMarked(d, "identityOnly");
 /** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
-const abortWhereMarked = (
+export const abortWhereMarked = (
   objectTypeIdx: number,
   storage: readonly Instr[],
   flag: number,
@@ -65,15 +69,16 @@ const abortWhereMarked = (
   { op: "if", blockType: empty, then: onMarked },
 ];
 /**
- * (#7580) The abort of a write about to take effect on a fixed bag (`BUILTIN_FIXED_FLAG`), which `storage` pushes: the
- * IR answers its statics without reading them, so no define, [[Set]] or delete may change one, whatever route reached
- * the object. Emitted only where the realm holds such an entry.
+ * (#7580) The abort of a write about to take effect on fixed storage (`BUILTIN_FIXED_FLAG`), which `storage` pushes:
+ * a function's bag or (#7826) a plain object. The Prepared path answers its fixed properties without reading them, so
+ * no define, [[Set]] or delete may change one, whatever route reached the object. Emitted only where the realm holds a
+ * fixed entry or object.
  */
 export const abortWhereFixed = (
-  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objectTypeIdx" | "unmodelled">,
+  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects" | "objectTypeIdx" | "unmodelled">,
   storage: readonly Instr[],
 ): Instr[] =>
-  d.entries.some((entry) => entry.fixed)
+  holdsMarked(d, "fixed")
     ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
     : [];
 /**

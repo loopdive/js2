@@ -305,7 +305,7 @@ function dependencies(tx: PhysicalModuleReservations, d: NativeBuiltinFunctionDe
 const unmodelledIds = ({ requirements, partialOwnNames }: NativeBuiltinFunctionRequests): string[] => [
   ...new Set([
     ...[...requirements.intrinsics, ...(requirements.objects ?? [])]
-      .filter((row) => row.identityOnly || ("fixed" in row && row.fixed))
+      .filter((row) => row.identityOnly || row.fixed)
       .map((row) => row.id),
     ...partialOwnNames,
   ]),

@@ -150,7 +150,8 @@ export interface FrozenIrBodyOwnerCensusInput {
 
 /** Join source/terminal rows to the producer's exact built/rejected set. */
 export function projectFrozenIrBodyOwnerCensus(input: FrozenIrBodyOwnerCensusInput): readonly FrozenIrBodyOwner[] {
-  return Object.freeze(
+  // (#7704) Frozen bottom-up: a frozen data root is trusted as deep, so each row and its rejection is frozen too.
+  return freezePreparedIrValue(
     input.rows.map((row) => {
       if (input.builtOwnerIds.has(row.ownerUnitId)) {
         return { ...row, outcome: "built" as const };
@@ -162,7 +163,7 @@ export function projectFrozenIrBodyOwnerCensus(input: FrozenIrBodyOwnerCensusInp
         rejection: rejection ?? { reason: "not-attempted" },
       };
     }),
-  );
+  ) as readonly FrozenIrBodyOwner[];
 }
 
 const authenticatedBatches = new WeakSet<object>();
