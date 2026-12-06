@@ -24,6 +24,7 @@ it.each([
     "var out = t({ toString: function () { return {}; }, valueOf: function () { return 7; } });",
   ],
   ["null and undefined", "var out = t(null) + t(undefined);"],
+  ["primitive wrappers", 'var out = t(new Boolean(false)) + t(new Number(3)) + t(new String("q"));'],
   ["a boolean, a number and a string", 'var out = t(true) + t(-0) + t(1e21) + t(NaN) + t("x");'],
 ])(
   "ToStrings %s like node",
