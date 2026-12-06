@@ -21,7 +21,12 @@
  *   #7844.
  */
 import { ts } from "../ts-api.js";
-import { isNonReferenceName, occurrenceIsWriteTarget, stripParens } from "../shared/binding-writes.js";
+import {
+  isNonReferenceName,
+  occurrenceIsWriteTarget,
+  outermostParenthesized,
+  stripParens,
+} from "../shared/binding-writes.js";
 import { isStrictEqualityOperator } from "./analysis/operand-admissibility.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
@@ -197,7 +202,7 @@ interface ClassBindingReads {
 }
 
 function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ClassBindingReads | undefined {
-  const site = ts.isClassExpression(node) ? outermost(node) : undefined;
+  const site = ts.isClassExpression(node) ? outermostParenthesized(node) : undefined;
   const name = ts.isClassDeclaration(node)
     ? node.name
     : site &&
@@ -214,12 +219,6 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
 
 const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
   node.members.some(isClassMemberDeclaration) ? { reads: [], written: false } : undefined;
-
-const outermost = (node: ts.Expression): ts.Expression => {
-  let current = node;
-  while (ts.isParenthesizedExpression(current.parent)) current = current.parent;
-  return current;
-};
 
 /** Where the class is, when that is not a top-level declaration or an expression outside every function. */
 function misplaced(node: ts.ClassLikeDeclaration): string | undefined {
@@ -341,7 +340,7 @@ function programKeyRefusal(file: ts.SourceFile): ClassRefusal | undefined {
     if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor" && !isComparedOrRead(node))
       found = valueUse(`a \`constructor\` key read (\`${node.getText()}\`)`);
     else if (isConstructorKeyLiteral(node) && !isAdmittedElementKey(node))
-      found = valueUse(`a \`"constructor"\` key (\`${outermost(node).parent.getText()}\`)`);
+      found = valueUse(`a \`"constructor"\` key (\`${outermostParenthesized(node).parent.getText()}\`)`);
     else if (destructuresConstructor(node)) found = valueUse(`a \`constructor\` destructuring (\`${node.getText()}\`)`);
     else ts.forEachChild(node, visit);
   };
@@ -378,7 +377,7 @@ function destructuresConstructor(node: ts.Node): boolean {
 
 /** The key of an element read `o["constructor"]`, parentheses aside, whose value is compared or read. */
 function isAdmittedElementKey(key: ts.Expression): boolean {
-  const access = outermost(key).parent;
+  const access = outermostParenthesized(key).parent;
   return (
     ts.isElementAccessExpression(access) && stripParens(access.argumentExpression) === key && isComparedOrRead(access)
   );
