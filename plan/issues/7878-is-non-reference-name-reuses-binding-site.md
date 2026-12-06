@@ -1,6 +1,6 @@
 ---
 id: 7878
-title: "shared: isNonReferenceName reuses isBindingSiteName for its declared-name arm"
+title: "shared: isNonReferenceName and isBindingSiteName share one list of local-declaration kinds"
 status: in-progress
 assignee: "ttraenkler/T-main-red"
 created: 2026-12-06
@@ -16,7 +16,7 @@ area: ir
 related: [7856]
 ---
 
-# shared: isNonReferenceName reuses isBindingSiteName for its declared-name arm
+# shared: isNonReferenceName and isBindingSiteName share one list of local-declaration kinds
 
 ## Problem
 
@@ -31,41 +31,27 @@ related: [7856]
 The two differ only in the four import kinds: `isNonReferenceName` counts an import's local name as a reference. This
 was found by the #7856 review.
 
-## Implementation Plan
+## Implementation Plan (as approved, then narrowed — see Decisions)
 
-- **Where:** `src/shared/binding-writes.ts` only. `isNonReferenceName` replaces its seven declared-name arms with
-  `isBindingSiteName(id)`, and keeps its member, accessor, signature, enum, qualified-name and label arms.
-- **The one behaviour change:** an import's local name (`b` in `import { a as b }`) becomes a non-reference. It names
-  no value read, just like `var b`.
-  - Every caller asks "does this identifier read or write the binding"; an import declaration does neither.
-  - Before writing the code, read each of the 15 callers (8 files: `select.ts`, `closure-captures.ts`,
-    `closure-signature-flow.ts`, `function-local-var.ts`, `builtin-global-binding.ts`, `prepared-class-refusals.ts`,
-    `source-plain-objects.ts`, plus `dom-capability.ts` once #7910 lands). Record any caller that wants an import
-    name counted.
-  - If a caller does want it counted, the fold keeps the current set exactly instead: `isBindingSiteName(id) &&
-    !isImportBindingName(id)`. That exclusion stays private to the file.
-- **Removes:** seven duplicated arms (about 8 lines).
+The approved plan made `isNonReferenceName` reuse `isBindingSiteName` whole, which would turn an import's local name
+into a non-reference. It required reading all callers and running a module census first. The change that landed is
+the behaviour-free half of it:
 
-**Measure first:** import names appear only in modules. Run the Prepared census on the 731 module files
-(`language/module-code`, `language/import`, `language/export`) and on all 9,029 ES5 files, main against head, before
-claiming any change.
-
-**Acceptance — correctness:**
-- 0 pass → not-pass in both censuses.
-- `scripts/prepared-byte-identity.mts` and gc byte-diff `--corpus sample` identical outside module programs.
-- acorn M1 and M2: 865 checks, 0 abort bodies.
-- Node 25.9.0.
-
-**Acceptance — code quality:** each declared-name kind is listed once in `src/shared/`.
+- **Where:** `src/shared/binding-writes.ts` only. A private `isDeclaredLocalName` holds the seven local-declaration
+  kinds. `isBindingSiteName` is that helper plus the four import forms; `isNonReferenceName` is that helper plus
+  members, accessors, signatures, enum members, qualified-name right sides and labels.
+- **Removes:** the duplicated seven-kind list.
+- **Acceptance:** both exported predicates answer exactly as on main for every identifier, both byte checks are
+  identical, acorn M1/M2 give 865 checks and 0 abort bodies, and Node 25.9.0 passes. Code quality: each kind is listed
+  once.
 
 ## Decisions while implementing (2026-12-06)
 
-Reading the callers settled the plan's open branch. `builtin-global-binding.ts` (`:205`) binds no import
-(`declaredBinding` knows none) and relies on the escape: `import { Math } from …` must keep `Math` from reading as
-the pristine global. So an import's local name stays a reference, and both predicates keep today's exact sets.
-`isBindingSiteName`'s seven local-declaration kinds move to a private `isDeclaredLocalName`, which
-`isBindingSiteName` (adding the four import forms) and `isNonReferenceName` (adding members and labels) both use.
-Each kind is now listed once.
+Both predicates keep today's exact sets: an import's local name stays a reference. That makes the change provably
+behaviour-free, with no caller audit or census to rest on. The first reason recorded here was wrong:
+`builtin-global-binding.ts` does bind imports (`declaredBinding` gives them `ANY`), and the review caught it. Turning
+import names into non-references is not taken. It would still need every caller audited and a module census, for a
+gain no caller has shown it needs.
 
 ## Result (2026-12-06, on main `f3facb47`)
 
@@ -74,3 +60,12 @@ Each kind is now listed once.
   and new predicates over every identifier in `src/`, `test262/test/language`, `test262/test/built-ins/Array` and
   `test262/harness`: 29,412 files and 2,436,306 identifiers, of which 32,932 are import names. It found **0
   differences** in either predicate. No caller can change its output, so the plan's census stands in as this proof.
+
+## Review (fresh adversarial review, 2026-12-06)
+
+PASS WITH NITS. Equivalence holds, both on targeted probes (each import form, `export import`, `catch`, binding-element
+key versus name, labels, no parent pointers) and on the corpus.
+- Fixed: the wrong rationale (the doc no longer names a caller, and the Decisions section is corrected); the title and
+  plan now describe what landed; a long doc line is wrapped.
+- Noted, not taken: `dom-capability.ts` (`isNonReferenceName && !isBindingSiteName`) still inverts the declared-name
+  set. That is fine as a composition of the two shared predicates.

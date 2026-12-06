@@ -136,7 +136,10 @@ export function hasWithStatement(root: ts.Node): boolean {
   return dynamicScopeOf(root).withStatement;
 }
 
-/** `node` is the name a local declaration binds: a variable (a `catch (x)` binding is one), parameter, binding element, function or class. */
+/**
+ * `node` is the name a local declaration binds: a variable (a `catch (x)` binding is one), parameter, binding element,
+ * function or class.
+ */
 function isDeclaredLocalName(node: ts.Identifier): boolean {
   const parent = node.parent;
   return (
@@ -171,8 +174,7 @@ export function isBindingSiteName(node: ts.Identifier): boolean {
  * `id` names no value: a member (`o.X`, `{ X: 1 }`, `get X() {}`), a local declaration (`var X`, `function X() {}`),
  * a qualified name's right side or a label (`X:`, `break X`). Every other identifier counts as a reference, including
  * a shorthand property (`{ X }`), a binding element's key (`var { X: y } = o`), an export specifier (`export { X }`)
- * and an import's local name: counting one too many is the safe side for every caller (`builtin-global-binding.ts`
- * binds no import, so an imported `Math` must still escape).
+ * and an import's local name: counting one too many is the safe side for every caller.
  */
 export function isNonReferenceName(id: ts.Identifier): boolean {
   const parent = id.parent;
