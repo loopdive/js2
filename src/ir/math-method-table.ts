@@ -68,9 +68,8 @@ const MATH_METHODS = {
 } satisfies Record<string, IrMathMethodPlan>;
 
 /** The table with a null prototype, so an inherited name (`toString`, `constructor`) is no method of it. */
-export const IR_MATH_METHOD_TABLE: Readonly<Record<string, IrMathMethodPlan>> = Object.freeze(
-  Object.assign(Object.create(null), MATH_METHODS),
-);
+export const IR_MATH_METHOD_TABLE: Readonly<typeof MATH_METHODS & Record<string, IrMathMethodPlan | undefined>> =
+  Object.freeze(Object.assign(Object.create(null), MATH_METHODS));
 
 /**
  * A Math call fits its method whatever its argument count (§21.3.2): a missing argument is `undefined`, whose

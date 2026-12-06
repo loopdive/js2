@@ -224,8 +224,9 @@ const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> 
 };
 
 /**
- * (#7564) `Math.<method>(…)` or (#7883) `Math["<method>"](…)` off the unchanged global `Math`, whose intrinsic converts
- * each argument (ToNumber).
+ * (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber).
+ * `mathCallee` also names a computed `Math["<method>"]`, but `foldsBuiltinMember` folds a dot member only, so on this
+ * path the computed form stays refused (#7883's scope note).
  */
 function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
   const callee = mathCallee(call.expression);

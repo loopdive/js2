@@ -9652,18 +9652,8 @@ function selectorMathCallPlan(call: ts.CallExpression, scope?: ReadonlySet<strin
   const callee = mathCallee(call.expression);
   if (callee === undefined || scope?.has("Math") || !selectorSeesAmbientBinding(callee.receiver)) return undefined;
   const plan = IR_MATH_METHOD_TABLE[callee.method];
-  const fits = plan !== undefined && mathCallArgumentsFit(plan, call.arguments.length);
-  return fits && selectorSupportsMathPlan(plan, call) ? plan : undefined;
-}
-
-function selectorSupportsMathPlan(plan: IrMathMethodPlan, call: ts.CallExpression): boolean {
-  if (
-    call.questionDotToken !== undefined ||
-    (ts.isPropertyAccessExpression(call.expression) && call.expression.questionDotToken !== undefined)
-  ) {
-    return false;
-  }
-  return selectorMathPlanEnabled(plan);
+  if (plan === undefined || call.questionDotToken !== undefined) return undefined;
+  return mathCallArgumentsFit(plan, call.arguments.length) && selectorMathPlanEnabled(plan) ? plan : undefined;
 }
 
 function selectorMathPlanEnabled(plan: IrMathMethodPlan): boolean {

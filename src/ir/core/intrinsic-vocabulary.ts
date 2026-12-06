@@ -5,7 +5,7 @@
  *
  * These identifiers name meaning, never a concrete helper, import, or module
  * index. The initial vocabulary deliberately matches the exact deterministic,
- * exact-arity f64 Math surface certified by `IR_MATH_METHOD_TABLE`. Widening
+ * f64 Math surface certified by `IR_MATH_METHOD_TABLE`. Widening
  * `PURE_MATH_INTRINSIC_IDS` remains the exact source-Math catalogue; other
  * reviewed semantic families are composed into `INTRINSIC_IDS` separately.
  */

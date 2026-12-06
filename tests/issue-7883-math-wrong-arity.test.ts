@@ -74,6 +74,17 @@ describe("#7883 Math calls with a missing or extra argument", () => {
     }
   });
 
+  it("answers as node does on --target standalone", async () => {
+    const result = await compile(SOURCE, {
+      fileName: "issue-7883.ts",
+      skipSemanticDiagnostics: true,
+      target: "standalone",
+    });
+    const { instance } = await WebAssembly.instantiate(result.binary, {});
+    const exports = instance.exports as Record<string, () => number>;
+    expect(NAMES.map((name) => exports[name]!())).toEqual(nodeValues());
+  });
+
   it("answers as node does on the JS target", async () => {
     const result = await compile(SOURCE, { fileName: "issue-7883.ts", skipSemanticDiagnostics: true });
     const built = buildImports(result.imports, {}, result.stringPool);

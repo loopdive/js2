@@ -9181,22 +9181,16 @@ function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId 
   if (callee === undefined) return undefined;
   if (!isAmbientReceiver(callee.receiver, cx.resolver?.isDirectModuleBinding?.(callee.receiver) === true, cx))
     return undefined;
+  const unlisted = `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`;
   const host = functionObjectLoweringHost(cx);
   if (host.createsFunctionObjects()) {
     const value = lowerRealmMathCall(expr, host);
-    if (value === undefined && callee.method !== "pow")
-      demoteToLegacy(
-        "method-call-unsupported",
-        `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`,
-      );
+    if (value === undefined && callee.method !== "pow") demoteToLegacy("method-call-unsupported", unlisted);
     return value;
   }
   const plan = IR_MATH_METHOD_TABLE[callee.method];
   if (plan === undefined || !mathCallArgumentsFit(plan, expr.arguments.length))
-    demoteToLegacy(
-      "method-call-unsupported",
-      `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`,
-    );
+    demoteToLegacy("method-call-unsupported", unlisted);
   const args = expr.arguments.map((argExpr) => {
     const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
     const argType = cx.builder.typeOf(arg);

@@ -16,13 +16,13 @@ parent: 7882
 related: [7882, 6708, 6979, 1472, 7564, 2856]
 assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7882 diagnosis (c), scoped by the lead"
-# 2026-12-06: src/ir/from-ast.ts +20. The Math arm leaves lowerMethodCall (-18 there) for its own
+# 2026-12-06: src/ir/from-ast.ts +17 (16866 -> 16883). The Math arm leaves lowerMethodCall for its own
 # lowerAmbientMathCall, which serves both callee forms and is reached from the element-access call path too. It needs
 # from-ast's private lowering (LowerCtx, lowerExpr, demoteToLegacy, isAmbientReceiver), the same reason #7839's arm
-# stayed. The Math table and its helpers left select.ts (-90 there).
+# stayed. The Math table and its helpers left select.ts (-122 net there).
 loc-budget-allow:
   - src/ir/from-ast.ts
-# lowerCall 300 -> 304: the element-access dispatch to lowerAmbientMathCall (the dot form reaches it through
+# lowerCall 300 -> 303: the element-access dispatch to lowerAmbientMathCall (the dot form reaches it through
 # lowerMethodCall). lowerCall has no other element-access callee arm to share, and splitting it is its own refactor.
 func-budget-allow:
   - src/ir/from-ast.ts::lowerCall
@@ -136,3 +136,26 @@ Confirmed correct by the review:
 - A shadowed `Math`, `(Math)["x"]`, a non-literal key and an optional call are refused.
 - The moved `isPhase1Expr` arm.
 - Coverage for every removed test row.
+
+## Re-review (fresh context, 2026-12-06, on `58673c63`)
+
+**PASS WITH NITS.** The null-prototype table holds for every consumer, and no path left emits an intrinsic for an
+inherited name. Fixed:
+- the realm comment now says the computed key stays refused on that path;
+- `selectorSupportsMathPlan` is folded into `selectorMathCallPlan`, dropping its optional-callee branch, which
+  could not fire;
+- the demote message is built once;
+- a stale "exact-arity" comment in `intrinsic-vocabulary.ts` is corrected;
+- the table type reads a name lookup as possibly `undefined`, while `.pow` stays typed;
+- the size figures above are corrected;
+- `tests/issue-7883-math-wrong-arity.test.ts` now also runs the calls on standalone and checks the values against
+  node.
+
+## Result (2026-12-06, on `58673c63`, main `dc853e88`)
+
+| check | result |
+|---|---|
+| `scripts/prepared-byte-identity.mts` | 805 identical |
+| gc byte-diff `--corpus sample` | 2,226 binaries identical; 6 rows differ only in the reworded diagnostic, all compile errors on both sides |
+| acorn M1 / M2 | 865 checks, 0 abort bodies, run completed |
+| Node 25.9.0 | all 18 changed test files pass |
