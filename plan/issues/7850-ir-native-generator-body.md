@@ -15,7 +15,8 @@ language_feature: generators
 goal: ir-full-coverage
 assignee: "ttraenkler/L7704"
 parent: 7848
-related: [7849, 7851, 7852, 7855]
+depends_on: [7857]
+related: [7849, 7851, 7852, 7855, 7858, 7859]
 ---
 
 # IR native generator body (standalone, Prepared path)
@@ -81,6 +82,32 @@ scratchpad, not committed).
 Consequence: the sample needs **no** structured-control splitter. The splitter is a measured 10 % follow-up, not
 part of the first body slice.
 
+## Measurement (compile run)
+
+Main `e4855be1`, 2026-12-06, CI chunk runner (`tests/test262-chunk-dynamic.test.ts`, `TEST262_COMPILER_PATH=ir
+TEST262_TARGET=standalone TEST262_ORACLE_MODE=honest`).
+
+- **Nightly.** Run 47597937260, head `aabc9132`, IR standalone, 48,735 rows. Files that use `function*` and not
+  `async`: 1,882 rows; 128 pass, 7 fail, 1,747 compile errors. First stops: the presentation refusal 785, closure
+  return annotation 220, closure default parameter 75, class method/getter producers about 190, `Symbol` not in scope
+  67, closure parameter annotations 64. No row reaches a generator body today.
+- **Probe.** 803 rows of the #7848 presentation bucket use `function*` and not `async`; a 150-row sample
+  (`random.seed(7850)`, list in `.claude/worktrees/wtgen/.tmp/sgen-filter.txt`, not committed). Probe: non-exported
+  sync `function*` declarations admitted as `slots: "none"` (`ir-program-presentation.ts`, `ordinary`), which is
+  #7848 (a).
+
+  | Run | pass | fail | compile_error |
+  |---|---|---|---|
+  | base | 0 | 0 | 150 (presentation 150) |
+  | probe | 0 | 42 | 108 |
+
+  **32/150 (21 %)** stop on the missing generator body (`generator X needs host-only env.__gen_create_buffer`). That
+  is the wall #7850 removes; scaled to the 803 rows, about 170. The other first stops are not generator stops:
+  argument-count mismatch 14, `Symbol` 10, closure annotations 14, class producers 21, Prepared intrinsics 10.
+- **Yield of #7850 itself:** 32/150 rows move past the body wall, together with #7848 (a). Passes among them need
+  `.next()` on the generator value (#7851): 43 of the 58 rows of the #7848 sync sample call it. Passes from #7850
+  plus (a) alone are not estimated; the factory-only rows (4/58) are the upper bound measured statically.
+
 ## Implementation Plan
 
 ### Split decision
@@ -90,54 +117,21 @@ the splitter has no user in the sample. Three PRs, each with its own issue (ids 
 
 | PR | Scope | Lands | Real user in the same PR |
 |---|---|---|---|
-| **B1** (new id) | `generator-selection.ts`; select-stage refusal in `select.ts` and `prepared-select-refusals.ts`; `refuseIrGenerator` deleted | **first, alone** | `select.ts` and the Prepared refusal walk |
-| **B2 = #7850** | generator plan kind and ABI, `cause`, generalised linear producer, `gen.start`/`gen.yield`, generator `frameLayout`, generator frame plan and backend resource, generator engine variant | after B1 | the Prepared producer loop (`runtime-program-producers.ts:52-77`) and the native frame kernel tests |
-| **B3** (new id) | `passes/resumable-split.ts` (yield in `if`/loops/`try`), per-state handler region, `finally` handler kind, return-mode routing | after #7851 and #7848 (a), once a sample re-run shows rows stopping on `generator-yield-in-control` | the generator producer; then optionally async |
+| **B1** [#7857](./7857-ir-generator-select-refusal.md) | `generator-selection.ts`; select-stage refusal on the host-free lanes. Landed narrower than planned (lead, 2026-12-06): gc is unchanged and keeps `refuseIrGenerator` (known JS-host defect); the Prepared path needed no refusal because presentation stops generators first | **first, alone** (PR #7909) | `select.ts` |
+| **B2 = #7850** | generator plan kind and ABI, `cause`, generalised linear producer, `gen.start`/`gen.yield`, generator `frameLayout`, generator frame plan and backend resource, generator engine variant, **and native frame admission on the Prepared standalone program** (below) | after B1 | the Prepared producer loop (`runtime-program-producers.ts:52-77`) and the Prepared program itself |
+| **B3** #7859 (deferred; its issue file comes with a re-measure) | `passes/resumable-split.ts` (yield in `if`/loops/`try`), per-state handler region, `finally` handler kind, return-mode routing | after #7851 and #7848 (a), once a sample re-run shows rows stopping on `generator-yield-in-control` | the generator producer; then optionally async |
 
-Missing foundation, outside #7850 (new issue, lead to allocate): **native resumable-frame admission on the Prepared
-standalone program**: wire native frames into `program-physical-plan.ts:1229` and `program-consumer.ts:1345`, and
-type frame values through the backend's IrType lowering instead of `scalar()`. Async (#3527) needs the same work.
-No generator row can pass on the Prepared path without it.
+**Native frame admission is part of #7850** (lead, 2026-12-06). It was opened as #7858, kind-neutral and shared with
+async. The async yield of that measured 0 rows (#7858: no async row reaches the frame before #3527's parameter and
+result contracts and native Promise inventory), so generators are its only user and #7858 is blocked. #7850 builds the
+admission where async will share it later, with no async hooks.
 
-### B1: select-stage refusal (bug fix, lands first)
+### B1: landed as #7857
 
-- **New `src/ir/generator-selection.ts`**, sibling of `async-selection.ts` (83 lines), same shape: one options
-  interface, one exported predicate.
-  ```ts
-  export function generatorIrRefusal(fn: ts.FunctionLikeDeclaration, options: IrGeneratorSelectionOptions | undefined): string | undefined
-  ```
-  Returns a detail string (the sub-bucket) or `undefined` (admit). In B1 it refuses every sync generator
-  (`"no IR generator lowering"`), so it never returns `undefined`. It is consulted only for `asteriskToken` functions.
-- **`IrFallbackReason`** (`shared/contracts/ir-preparation-failure.ts:10`): add `"generator-function"`, next to
-  `"async-generator"` and `"async-function"`. It is also an `IrUnsupportedCode` (`L102-103`), so both pipelines use
-  one label. `check:ir-fallbacks` classes it as deferred (as it does `async-function`); run `-- --update`, which drops
-  the post-claim `build` row.
-- **`select.ts:2221-2230`**: after the async-generator check, `if (isGenerator && !isMethod)` → return
-  `"generator-function"` when `generatorIrRefusal` refuses (detail recorded under `trackFallbacks`). Methods keep
-  `"deferred-feature"` (#7838 owns them). The yield statement arms (`L4824-4834`, `L6245-6254`) stay as they are:
-  unreachable in B1, used again in B2.
-- **`prepared-select-refusals.ts:78`** (`preparedSelectRefusal`): in the per-source statement walk, a top-level
-  `FunctionDeclaration` with `asteriskToken` and no `async` consults the same predicate and returns
-  `failureAt(owner, {kind: "unsupported", code: "generator-function", stage: "select", detail})`. The owner is the
-  declaration's unit (`ownerAt(inventory, unitId, unit)`, as `classRefusal` does). Nested generators already fail
-  closed (`select.ts:7531`, `L2622`).
-- **`from-ast.ts`**: delete `refuseIrGenerator` (`L1702-1715`). `L2065` becomes
-  `throw new IrInvariantError("selection-preparation-mismatch", "build", …)`, the existing pattern at `L2196`. Any
-  generator that reaches the builder is now a selection bug, not a demotion.
-- **Caller effect (needs lead sign-off).** The call-graph closure (`select.ts:1374-1402`) now demotes the IR caller of
-  a refused generator (`run` above becomes `call-graph-closure`). The gc bytes of such modules change: the caller
-  moves from IR to legacy, and the generator was already legacy. No exemption is proposed, because a refused callee
-  has no override row (`codegen/index.ts:3479` iterates claims only), so an exempt caller would fail on its callee
-  type. `byte-diff-corpus --corpus sample` must show differences **only** in modules that contain a sync generator
-  declaration. The PR lists them.
-- Tests: `tests/issue-<B1>-generator-select-refusal.test.ts`:
-  - gc and standalone: no `irPostClaimErrors` entry for `gen`, fallback reason `generator-function` at select;
-  - the program still runs (legacy native generator) with the same result;
-  - the Prepared refusal: `preparedSelectRefusal` on an inventory with an exported generator returns
-    `stage: "select"`, `code: "generator-function"`.
-
-  Re-run `tests/issue-680.test.ts`, `issue-2571-native-method-generators`, `issue-2581-objlit-method-generators`,
-  `issue-7010-regime-eager-buffer-generators` and `issue-3341-strict-postclaim`.
+See [#7857](./7857-ir-generator-select-refusal.md). What #7850 inherits: `generator-selection.ts` with
+`generatorSelectionOption(hostFree)` and `generatorSelectionRefusal(isMethod, options)`, and the `generator-function`
+fallback reason. `refuseIrGenerator` stays for the gc lane, so #7850 does not delete it; #7852 retires the gc eager
+path separately.
 
 ### B2 (#7850): the contract change, `src/ir/core/async-plan.ts`
 
@@ -214,16 +208,33 @@ after select. Named refusal details, checked in this order:
 
 | Detail | Shape | Owner |
 |---|---|---|
-| `generator-host-target` | target not host-free (gc). The gc lane never admits | permanent until the JS lane retires |
-| `generator-ordinary-pipeline` | the ordinary selector (legacy native `__GenState` serves it); only the Prepared refusal walk can admit | permanent (IR-only goal is measured on Prepared) |
-| `generator-frame-unadmitted` | Prepared standalone, until native resumable-frame admission lands | the admission issue flips it |
+| (no option) | gc: `generatorSelectionOption(false)` sets nothing, so gc keeps its current behaviour (#7857) | until the JS lane retires |
+| `generator-function` | the ordinary host-free selector (legacy native `__GenState` serves it): #7857's refusal stays | permanent (IR-only goal is measured on Prepared) |
 | `generator-yield-delegate` | `yield*` | #7851 |
 | `generator-yield-operand` | `yield` not in statement position | B3 |
 | `generator-body-control` | an `if`/loop/`try`/`switch`/labeled/`throw`/early `return` statement, or a conditional / logical operator in the body or in a parameter default (mirrors `isUnsupportedControl`) | B3 |
 | `generator-method`, `generator-expression` | stay `deferred-feature` and `select.ts:2622` | #7838, #7851 |
 
-Because of `generator-frame-unadmitted`, B2 changes no production verdict: it is a kernel-tested foundation, the
-#3527 precedent. The admission issue removes that row in the PR that wires the frame.
+The Prepared path admits the shapes above once presentation does (#7848 (a)); until then presentation stops every
+generator file, so B2 alone changes no test262 verdict. #7850's own tests therefore compile through the Prepared
+entry with presentation's `exportsAsValue` route (an exported generator), and through the native frame kernel.
+
+### B2: native frame admission (folded from #7858)
+
+- **Where.** `program/async-frame-setup.ts` `planAsyncFrameSetup` (85 lines; called from
+  `program-physical-plan.ts:1229`, consumed in `program-consumer.ts`) plans only host frames
+  (`planPreparedHostAsyncFrame`) for owners with an `asyncPlan`. It becomes the resumable-frame setup: per owner it
+  picks the planner by target, host for gc async (unchanged), native for standalone. A standalone generator owner takes
+  `planPreparedNativeGeneratorFrame`. A standalone async owner keeps today's refusal (`async frames do not support
+  wasmgc:standalone`): no async hook is added (#7858). Renaming the module is not part of #7850 (it would touch the
+  #3527 lane); its doc comment says it serves both kinds.
+- **Dynamic frame values.** `scalar(type, where, "native")` (`prepared-async-frame-layout.ts:36-48`) gaps every
+  non-`val` type. Native mode maps the standalone dynamic carrier through the backend's IrType lowering, the same way
+  `preparedHostAsyncDynamicCarrier` does for host mode, so dynamic params, spills and yielded values fit the frame.
+  Host mode is unchanged (gc and `check:prepared-bytes` identical).
+- **Consumer.** The consumer reserves and fills the native generator frame resource next to the host frames
+  (`program-consumer.ts`), through the same ledger calls the kernel helper (`tests/helpers/native-prepared-frame-
+  kernel.ts`) uses today. The kernel helper then becomes a thin test wrapper over the production path.
 
 ### B2: frame and backend reuse
 
@@ -256,32 +267,24 @@ How a generator resume differs from the async resume:
 dispatch, and its struct ↔ func-type recursion needs a rec-group reservation the ledger does not offer
 (`module-reservations.ts:526-546` reserves only self-referential structs). #7851 adds it with its first user.
 
-### Yield (honest)
+### Yield (measured above)
 
-| After | test262 passes on the Prepared path |
+| After | Effect on the 150-row sync sample (seed 7850) |
 |---|---|
-| B1 | 0 (verdict-neutral; moves a post-claim demotion to a select refusal) |
-| B2 (#7850) | 0 (kernel-tested foundation; production still refuses with `generator-frame-unadmitted`) |
-| + native frame admission | 0 alone (presentation still refuses generator files) |
-| + #7848 (a) presentation | at most 4/58 sync sample rows (factory-only rows above). Estimate; it needs closures for `assert.throws` callbacks and parameter-default prologues without control instructions (`generator-body-control`) |
-| + #7851 | the 25 statement-level-yield and 31 no-yield sample rows become reachable; how many pass is not estimated |
-
-The lead's rule ("foundations first, measure yield") is met only by the chain. The first measurable passes come with
-admission + (a) + #7851. Merging B2 with #7851 was considered and rejected: one PR would carry contract, producer,
-frame, engine split, typed value and dispatch, which is too large for an adversarial review.
+| B1 (#7857) | none on the Prepared path (presentation stops generators first) |
+| B2 (#7850) | none alone: presentation still refuses generator files |
+| + #7848 (a) presentation | 32/150 rows move past the generator-body wall (about 170 of 803). Passes need #7851 for `.next()`; at most the 4/58 factory-only rows pass before it |
+| + #7851 | the statement-level and no-yield rows become reachable; re-measure then |
 
 ### Acceptance criteria
 
-Correctness, B1:
-- The probe programs above show no generator post-claim error on gc or standalone; the fallback reason is
-  `generator-function`.
-- `check:ir-fallbacks` is updated on purpose: the post-claim `build` row is gone and the deferred bucket is named.
-- gc `byte-diff-corpus --corpus sample`: differences only in modules that declare a sync generator, listed in the PR
-  and signed off by the lead.
-- `check:prepared-bytes` identical. No ES5 edition regression (`check:edition-ratchet`).
-
 Correctness, B2:
-- `check:prepared-bytes` identical (async plans, async frames, the engine split).
+- `check:prepared-bytes` identical (async plans, async frames, the engine split, host frame setup).
+- Admission: an exported sync generator compiled through the Prepared entry on standalone runs end to end: the
+  factory returns, the body does not run before the first resume, a parameter-initialiser throw reaches the caller,
+  zero imports. A standalone async owner keeps its refusal text.
+- Re-run the 150-row sample (seed 7850) with the (a) probe: the 32 body-wall rows no longer stop on
+  `env.__gen_create_buffer`; report their next first stops.
 - gc byte-identical (generators are refused on gc).
 - Existing async plan tests keep their main results, plus a golden test: `serializeIrAsyncPlan` and
   `hashIrAsyncPlan` of the #7849 fixtures are unchanged.
@@ -302,19 +305,26 @@ Correctness, B2:
   - a parameter-initialiser throw raised by the factory;
   - zero imports.
 
-Code quality (B1 and B2):
+Code quality:
 - One liveness, one linear producer and one dispatch builder, shared by `await` and `yield`. No generator copy of
   `frameLayout`, `FrameDeclarations`, `FrameOperations` or the state arms.
 - `generator-selection.ts` and `generator-plan-abi.ts` mirror the file shape of their async siblings. Each new module
   is under 300 lines; `emitPreparedFrame` and the new engine functions stay under the 300-line function budget
   without a grant.
-- `from-ast.ts` and `select.ts`: net growth ≤ 0 in B2, at most the delegation lines in B1. No `loc-budget-allow` or
-  `func-budget-allow`.
+- `from-ast.ts` and `select.ts`: net growth ≤ 0. No `loc-budget-allow` or `func-budget-allow`.
+- One frame setup for both kinds: the native branch sits next to the host branch in `async-frame-setup.ts`, not in a
+  generator copy.
 - An adversarial review (CLAUDE.md IR rule 2) is recorded in each PR body.
 
 ## Risks and open questions
 
-- **gc bytes in B1** (above): a deliberate change that needs the lead's sign-off against the "gc byte-identical" rule.
+- **#3565 site 4.** #7857 moved that test to gc and wrote that #7850 would restore a standalone path. That is wrong:
+  #7850 keeps the ordinary host-free refusal, and site 4 runs on the ordinary pipeline. The demote loses its last test
+  when the gc lane retires; #7857's plan text is corrected in a follow-up docs edit.
+- **Standalone dynamic carrier** (not verified): which ValType the backend's IrType lowering gives an untagged
+  `dynamic` on standalone, and whether the frame struct can hold it as a mutable field with a default.
+- **Size.** Folding admission in makes #7850 the largest child. If the review finds it too large, the engine split
+  (`prepared-frame-dispatch.ts`, byte-identical for async) lands first as its own PR under #7850's issue.
 - **Prepared callable ABI of the factory** (not verified): how the Prepared ABI derives the physical result of a
   `funcKind: "async"` owner (`primary`, `layout.ts:132`); a generator needs the same rule with externref.
 - **Parameter-default prologues** (not verified): whether `lowerBindingPattern` with defaults emits `if`/`select`
