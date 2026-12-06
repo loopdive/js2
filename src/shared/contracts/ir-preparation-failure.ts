@@ -19,6 +19,8 @@ export type IrFallbackReason =
   // `$Promise` + microtask-queue infra (#1326) is fully wired. Phase A
   // (this slice) just buckets them; Phase C wires the lowering.
   | "async-function"
+  // (#7857) A sync `function*` on a host-free lane, refused at select until the IR lowers generators (#7850).
+  | "generator-function"
   | "return-type-not-resolvable"
   | "param-type-not-resolvable"
   | "param-shape-rejected" // optional/rest/initializer/non-identifier/duplicate
