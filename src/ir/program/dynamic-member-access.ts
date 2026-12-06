@@ -675,7 +675,7 @@ function accessIteratorKey(
   const prototypes = b.iteratorPrototypes;
   const guarded = prototypes.reduceRight<(s: IrValueId) => IrInstr[]>(
     (otherwise, id) => (s) => {
-      const [proto, precedes] = [b.fresh(), b.fresh()];
+      const { prototype: proto, precedes, instrs } = keyPathReaches(b, recv, id, key);
       const missing = (out: IrValueId) => abort(`the realm does not hold ${id}[Symbol.iterator]`, out);
       const unheld = (out: IrValueId) => {
         if (instr.kind !== "dyn.member_set") return missing(out);
@@ -693,31 +693,66 @@ function accessIteratorKey(
           ),
         ];
       };
-      return [
-        ...b.realmIntrinsic(id, proto),
-        ...b.selectorCall("js.object.key-path-unresolved", [recv, proto, key], 0, precedes),
-        b.branch(precedes, unheld, otherwise, s, resultType),
-      ];
+      return [...instrs, b.branch(precedes, unheld, otherwise, s, resultType)];
     },
     ordinary,
   );
-  const [absent, unmodelled] = [b.fresh(), b.fresh()];
+  const unresolved = unmodelledKeyPath(b, instr, recv, key, instr.kind === "dyn.member_set");
   return [
-    b.intrinsic(instr, "js.value.undefined", [], absent),
-    ...b.selectorCall(
-      "js.object.key-path-unresolved",
-      [recv, absent, key],
-      Number(instr.kind === "dyn.member_set"),
-      unmodelled,
-    ),
+    ...unresolved.instrs,
     b.branch(
-      unmodelled,
+      unresolved.unmodelled,
       (r) => abort("a Symbol.iterator key reaches an unmodelled builtin object", r),
       guarded,
       result,
       resultType,
     ),
   ];
+}
+
+/** (#7839) The builders the key-path walks ask for. */
+type KeyPathBuilders = Pick<MemberAccessBuilders, "fresh" | "intrinsic" | "selectorCall" | "realmIntrinsic">;
+
+/**
+ * (#7839) Whether the walk from `recv` for `key` meets an identity-only object (whose keys are unknown) before it
+ * resolves `key`, into `unmodelled`; `write` asks for a write receiver's fixed mark too.
+ */
+export function unmodelledKeyPath(
+  b: KeyPathBuilders,
+  instr: IrInstr,
+  recv: IrValueId,
+  key: IrValueId,
+  write: boolean,
+): { readonly unmodelled: IrValueId; readonly instrs: IrInstr[] } {
+  const [absent, unmodelled] = [b.fresh(), b.fresh()];
+  return {
+    unmodelled,
+    instrs: [
+      b.intrinsic(instr, "js.value.undefined", [], absent),
+      ...b.selectorCall("js.object.key-path-unresolved", [recv, absent, key], Number(write), unmodelled),
+    ],
+  };
+}
+
+/**
+ * (#7839) Whether the walk from `recv` reaches the realm's `id` (into `prototype`) without an own `key` on the way or
+ * on `id` itself, into `precedes`: the key then resolves to `id`'s projected property, which the realm may not hold.
+ */
+export function keyPathReaches(
+  b: KeyPathBuilders,
+  recv: IrValueId,
+  id: string,
+  key: IrValueId,
+): { readonly prototype: IrValueId; readonly precedes: IrValueId; readonly instrs: IrInstr[] } {
+  const [prototype, precedes] = [b.fresh(), b.fresh()];
+  return {
+    prototype,
+    precedes,
+    instrs: [
+      ...b.realmIntrinsic(id, prototype),
+      ...b.selectorCall("js.object.key-path-unresolved", [recv, prototype, key], 0, precedes),
+    ],
+  };
 }
 
 /** The (#7486) reason of {@link canonicalNumeric}'s run-time abort. */

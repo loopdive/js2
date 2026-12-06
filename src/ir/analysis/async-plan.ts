@@ -273,6 +273,45 @@ function verifySpillUpdates(
   }
 }
 
+/** Each suspend declares exactly its live-out values, and the spill table holds exactly the values live across one. */
+function verifyLiveSpills(
+  plan: IrAsyncPlan,
+  handlers: ReadonlyMap<IrAsyncHandlerId, IrAsyncHandler>,
+  spillByValue: ReadonlyMap<IrValueId, IrAsyncSpill>,
+  checkValue: AsyncValueChecker,
+  errors: IrAsyncPlanVerifyError[],
+): void {
+  const liveIn = asyncPlanLiveIn(plan, handlers);
+
+  const requiredSpills = new Set<IrValueId>();
+  for (const state of plan.states) {
+    const terminator = state.terminator;
+    if (terminator.kind !== "suspend") continue;
+    const expected = suspendLiveValues(state, liveIn, handlers);
+    const declared = new Set(terminator.live);
+    if (declared.size !== terminator.live.length) {
+      addError(errors, "liveness-mismatch", `state ${state.id} declares duplicate live values`, state.id);
+    }
+    for (const value of declared) checkValue(value, `state ${state.id} liveness`, state.id);
+    if (!sameValueSet(expected, declared)) {
+      addError(
+        errors,
+        "liveness-mismatch",
+        `state ${state.id} live set ${describeValues(declared)} must equal ${describeValues(expected)}`,
+        state.id,
+      );
+    }
+    for (const value of expected) requiredSpills.add(value);
+  }
+  for (const value of requiredSpills) {
+    if (!spillByValue.has(value)) addError(errors, "missing-spill", `live value ${value} has no frame spill`);
+  }
+  for (const value of spillByValue.keys()) {
+    if (!requiredSpills.has(value))
+      addError(errors, "unused-spill", `spill value ${value} is never live across suspension`);
+  }
+}
+
 /**
  * Verify the complete plan graph. Unknown/malformed data is always an
  * invariant; there is no fallback policy at this boundary.
@@ -326,10 +365,13 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
     else handlers.set(handler.id, handler);
   }
   const states = new Map<IrAsyncStateId, IrAsyncState>();
+  let duplicateStates = false;
   for (const state of plan.states) {
     if (!isNonNegativeSafeInteger(state.id)) addError(errors, "unknown-state", `state id ${state.id} is invalid`);
-    if (states.has(state.id)) addError(errors, "duplicate-state", `state ${state.id} is declared more than once`);
-    else states.set(state.id, state);
+    if (states.has(state.id)) {
+      duplicateStates = true;
+      addError(errors, "duplicate-state", `state ${state.id} is declared more than once`);
+    } else states.set(state.id, state);
   }
   if (!states.has(plan.entry)) addError(errors, "unknown-state", `entry state ${plan.entry} is not declared`);
   if (states.get(plan.entry)?.resume) {
@@ -459,35 +501,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
 
   verifySpillUpdates(plan, values, spillByValue, checkValue, errors);
 
-  const liveIn = asyncPlanLiveIn(plan, handlers);
-
-  const requiredSpills = new Set<IrValueId>();
-  for (const state of plan.states) {
-    const terminator = state.terminator;
-    if (terminator.kind !== "suspend") continue;
-    const expected = suspendLiveValues(state, liveIn, handlers);
-    const declared = new Set(terminator.live);
-    if (declared.size !== terminator.live.length) {
-      addError(errors, "liveness-mismatch", `state ${state.id} declares duplicate live values`, state.id);
-    }
-    for (const value of declared) checkValue(value, `state ${state.id} liveness`, state.id);
-    if (!sameValueSet(expected, declared)) {
-      addError(
-        errors,
-        "liveness-mismatch",
-        `state ${state.id} live set ${describeValues(declared)} must equal ${describeValues(expected)}`,
-        state.id,
-      );
-    }
-    for (const value of expected) requiredSpills.add(value);
-  }
-  for (const value of requiredSpills) {
-    if (!spillByValue.has(value)) addError(errors, "missing-spill", `live value ${value} has no frame spill`);
-  }
-  for (const value of spillByValue.keys()) {
-    if (!requiredSpills.has(value))
-      addError(errors, "unused-spill", `spill value ${value} is never live across suspension`);
-  }
+  if (!duplicateStates) verifyLiveSpills(plan, handlers, spillByValue, checkValue, errors);
 
   if (states.has(plan.entry)) {
     const reachable = new Set<IrAsyncStateId>();
