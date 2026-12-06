@@ -31,7 +31,10 @@ needs #7850 (generator plan contract) and #7872 (dispatch split).
 - A new `program/prepared-native-generator-frame-plan.ts`, sibling of `prepared-native-async-frame-plan.ts` with the
   same file shape.
 - A new `backend/wasmgc/resources/prepared-native-generator-frame.ts`, sibling of `prepared-native-async-frame.ts`.
-- A generator engine on #7872's dispatch: resume `(frame, i32 mode, externref sent) → (externref value, i32 done)`,
+- The kind-neutral frame dispatch, extracted from the async engine, with the per-kind seam: state cell (frame field 0
+  for async, a local for the generator), parameter offset, and a narrow input instead of `PreparedFrameResources`.
+  #7872 deliberately left this to B2c, so the seam has two users from the start (lead decision, 2026-12-06).
+- A generator engine on that dispatch: resume `(frame, i32 mode, externref sent) → (externref value, i32 done)`,
   plus the re-entrancy guard, `COMPLETED`, and `return`/`throw` modes. The full design is in #7850's plan.
 
 ## Acceptance
