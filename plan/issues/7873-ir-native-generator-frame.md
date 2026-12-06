@@ -15,6 +15,7 @@ goal: ir-full-coverage
 assignee: "ttraenkler/L7704"
 parent: 7848
 depends_on: [7872]
+# #7850 (B2a, PR pending) is a dependency too; it moves to depends_on once its issue file is on main.
 related: [7850, 7872, 7874]
 ---
 
