@@ -18250,6 +18250,14 @@
       "nextBoundary": "Source scan of the keys a program may write on a realm object (#7350, the write half of builtin-global-binding.ts's member rule); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
+      "path": "src/ir/math-method-table.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The table and its count rules are ir-core; mathCallee recognises TypeScript source syntax and moves to the frontend half, and the table names its intrinsics through nodes.ts and intrinsics.ts types."
+    },
+    {
       "path": "src/ir/realm-static-call.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
