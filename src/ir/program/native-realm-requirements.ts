@@ -5,10 +5,9 @@ import {
   DATE_PROTOTYPE_ID,
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
+  REGEXP_GETTER_IDS,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
-  MATH_ID,
-  MATH_POW_ID,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -22,12 +21,14 @@ import {
   modelledRow,
   realmMethodId,
   type NativeRealmIntrinsic,
+  type NativeRealmProperty,
 } from "../../runtime/contracts/native-realm-catalog.js";
 import {
   ERROR_TO_STRING_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   OBJECT_PROTOTYPE_ID,
+  REALM_OBJECT_ROWS,
   objectPrototypeMethodId,
   objectStaticId,
 } from "./builtin-prototype-keys.js";
@@ -248,6 +249,8 @@ const ARRAY_CREATING: ReadonlySet<string> = new Set([
   "js.object.create-array",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
+  "js.object.string-split",
+  "js.object.regexp-split",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
@@ -349,10 +352,16 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
+  // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {
-    members: familyIntrinsics(["RegExp"]),
-    contracts: new Set([...REGEXP_CREATING, "js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]),
-    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID],
+    members: [...familyIntrinsics(["RegExp"]), ...REGEXP_GETTER_IDS],
+    contracts: new Set([
+      ...REGEXP_CREATING,
+      "js.object.is-regexp",
+      "js.object.regexp-global",
+      ...REGEXP_MATCH_CONTRACTS,
+    ]),
+    base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
     pinned: pinnedMembers([
       {
         name: "RegExp",
@@ -361,10 +370,23 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       },
     ]),
   },
+  // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone.
+  ...REALM_OBJECT_ROWS.map(({ name }): HeldFamily => {
+    const members = familyIntrinsics([name]);
+    return { members, contracts: new Set(), base: members };
+  }),
+  // (#7732) The BigInt family: `BigInt`, its prototype and the prototype's native methods, which every BigInt's
+  // member access reads through; `BigInt(s)`'s SyntaxError is the Error family's where that is held.
   {
-    members: [MATH_ID, MATH_POW_ID],
-    contracts: new Set(),
-    base: [MATH_ID, MATH_POW_ID],
+    members: familyIntrinsics(["BigInt"]),
+    contracts: new Set([
+      "js.object.bigint-from-string",
+      "js.object.bigint-from-number",
+      "js.object.bigint-to-string",
+      "js.object.is-bigint",
+    ]),
+    base: familyIntrinsics(["BigInt"]),
+    throws: ["%SyntaxError%"],
   },
   // (#7574) The Object family: `Object` and the realm's root; the root's methods and (#7580) `Object`'s statics as
   // pinned.
@@ -410,6 +432,11 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     ]),
   );
 }
+/** A property whose value is an intrinsic outside `ids` is no property the realm seeds (`Array.prototype.map`). */
+const holdsValue =
+  (ids: ReadonlySet<string>) =>
+  (property: NativeRealmProperty): boolean =>
+    property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id);
 /**
  * (#7354 G1) The catalog rows of the realm `description` holds: those of every realm and those its held values bring,
  * (#7350 B3b-0) each as far as a realm models it (`modelledRow`); (#7561) a family row without the properties whose
@@ -427,11 +454,31 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
     ),
   );
   return held.map((row) => {
-    const properties = row.properties.filter(
-      (property) => property.kind !== "data" || property.value.kind !== "intrinsic" || ids.has(property.value.id),
-    );
+    const properties = row.properties.filter(holdsValue(ids));
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
+}
+/**
+ * The literal texts of the held rows, once each: each callable's initial name, each property's string key and string
+ * value, skipping a property whose value the realm does not hold (#7354 A1). A superset of what the kernel seeds
+ * (`familyProperties`): any held row's id counts as held, since reserving a text the kernel never reads is harmless
+ * while a missing one fails the fill. The realm's literal plan and the public builtin declaration read this one set.
+ */
+export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): readonly string[] {
+  const held = holdsValue(new Set(rows.map((row) => row.id)));
+  return [
+    ...new Set(
+      rows.flatMap((row) => [
+        ...(row.callable ? [row.callable.initialName] : []),
+        ...row.properties
+          .filter(held)
+          .flatMap((property) => [
+            ...(property.key.kind === "string" ? [property.key.value] : []),
+            ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),
+          ]),
+      ]),
+    ),
+  ];
 }
 function calculate(
   program: PreparedIrProgram,

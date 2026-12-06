@@ -150,7 +150,8 @@ export function buildOwnPropertyNamesDefinition(
     readonly indexKey: FuncHandle;
     readonly anyStrTypeIdx: number;
     readonly sameValue: FuncHandle;
-    readonly partialReceivers: readonly (readonly Instr[])[];
+    /** The receivers whose own names the realm does not hold all of, each with (#7739) its row's named abort. */
+    readonly partialReceivers: readonly { readonly receiver: readonly Instr[]; readonly abort: FuncHandle }[];
     readonly enumerableOnly: boolean;
   },
 ): Definition {
@@ -178,11 +179,15 @@ export function buildOwnPropertyNamesDefinition(
       ...(d.enumerableOnly ? [{ name: "word", type: { kind: "i32" } as const }] : []),
     ],
     body: [
-      ...d.partialReceivers.flatMap((receiver): Instr[] => [
+      ...d.partialReceivers.flatMap(({ receiver, abort }): Instr[] => [
         get(0),
         ...receiver,
         call(d.sameValue),
-        { op: "if", blockType: empty, then: [{ op: "unreachable" }] },
+        {
+          op: "if",
+          blockType: empty,
+          then: [call(abort), { op: "unreachable" }],
+        },
       ]),
       f64(0),
       call(d.createArray),

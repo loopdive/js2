@@ -148,7 +148,6 @@ const KEPT = [
     "var m = { f: function () { return new.target; } }; var p = { m: 1 }; if (p.m !== 1) throw 1;",
     CLOSURE,
   ],
-  ["the test262 shim's `print` is called", `${SHIM}print("x");`, 'identifier "console" is not in scope'],
 ] as const;
 
 // Kept bindings whose initializer lowers now (`-` of an object or a function value, #7663): the program runs as node's.
@@ -238,6 +237,11 @@ describe("#7354 F0 — dead top-level bindings are dropped before the Prepared p
   // Each row keeps the dead-looking binding, so it still reaches the refusal its initializer causes.
   it.each(KEPT)("keeps a binding when %s", async (_name, source, message) => {
     expect(await refusal(source)).toContain(message);
+  });
+
+  // (#7709) The shim's `print` calls the realm's `console.log`: had the binding been dropped, the call would refuse.
+  it("keeps the test262 shim's `print` when it is called", async () => {
+    expect(await run(`${SHIM}print("x");`)).toBe("returned");
   });
 
   it("keeps a binding whose `-` runs a throwing valueOf", async () => {
@@ -415,6 +419,7 @@ describe("#7354 F0 — the elision cannot change the real gate's verdict", () =>
     ...RUNS.map(([, template]) => template.replace("@", "1")),
     ...KEPT.map(([, source]) => source),
     ...KEPT_RUNS.map(([, template]) => template.replace("@", "1")),
+    `${SHIM}print("x");`,
     KEPT_THROW,
     ...REFLECTS.map(([, source]) => source),
     REFLECT_ABORT,

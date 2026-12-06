@@ -6,6 +6,7 @@ import {
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { DATE_VALUE_FIELD } from "../../../runtime/wasmgc/values/realm-date-bodies.js";
 import { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "../resources/native-realm-regexp.js";
+import { heldRegExpAccessors, reserveNativeRealmRegExpAccessors } from "../resources/native-realm-regexp-accessors.js";
 import { reserveNativeRegExpPatternCompiler } from "../resources/native-regexp-pattern-compiler.js";
 import { builtinThrow, builtinUndefined } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
@@ -382,9 +383,11 @@ function beginRealm(
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     };
   });
+  const builtinRows = { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) };
+  const needsOwnNames = requirements.description.objectUses.some(({ feature }) => feature === "js.object.own-names");
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
-    { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) },
+    needsOwnNames ? { ...builtinRows, completeOwnNames: true } : builtinRows,
     {
       arguments: substrate.arguments,
       argumentPlan: substrate.argumentPlan,
@@ -499,6 +502,9 @@ function reserveKernelResources(
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
+    split: features.includes("js.object.regexp-split"),
+    replace: features.includes("js.object.regexp-replace"),
+    global: features.includes("js.object.regexp-global"),
   };
   // (#7699) A RegExp constructed from strings compiles its pattern at run time.
   const regexpCompiler =
@@ -507,7 +513,7 @@ function reserveKernelResources(
           words: pack.strings.regexp.words,
           carrier: pack.strings.regexp.literals.carrier,
           flatten,
-          refusesUnbuiltMatchParts: regexpUses.exec,
+          refusesUnbuiltMatchParts: regexpUses.exec || regexpUses.replace,
         })
       : undefined;
   const regexp = regexpLiterals
@@ -519,7 +525,7 @@ function reserveKernelResources(
       })
     : undefined;
   const regexpMatch =
-    regexp && pack.strings.regexp && (regexpUses.test || regexpUses.exec)
+    regexp && pack.strings.regexp && Object.values(regexpUses).includes(true)
       ? reserveNativeRealmRegExpMatch(
           tx,
           key + ":regexp-vm",
@@ -530,6 +536,11 @@ function reserveKernelResources(
           regexpUses,
         )
       : undefined;
+  // (#7739) The getters of %RegExp.prototype% the realm holds, which the kernel's entries call.
+  const heldAccessors = heldRegExpAccessors(pack.requirements.description.intrinsics);
+  const regexpAccessors = heldAccessors.length
+    ? reserveNativeRealmRegExpAccessors(tx, key + ":regexp-accessors", heldAccessors)
+    : undefined;
   const lookupDependencies = { layouts, layoutPlan, strings, flatten, equality, symbols };
   const lookup = reserveNativeObjectLookupResources(
     tx,
@@ -595,9 +606,11 @@ function reserveKernelResources(
     ...(wrappers ? { wrappers } : {}),
     ...(date ? { date } : {}),
     ...(regexp ? { regexp: regexp.carrier } : {}),
+    ...(regexpAccessors ? { algorithms: regexpAccessors.algorithms } : {}),
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
+    ...(features.includes("js.object.symbol-iterator") ? { symbolBox: symbols.functions.box } : {}),
     values: number.values,
     layouts,
     storage,
@@ -606,11 +619,13 @@ function reserveKernelResources(
     flatten,
     scanner: number.scanner,
     errors: pack.substrate.errors,
+    bigints,
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
     ...(date ? { date } : {}),
     ...(regexp ? { regexp } : {}),
     ...(regexpMatch ? { regexpMatch } : {}),
+    ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
   });
   return {
     equality,
@@ -627,6 +642,7 @@ function reserveKernelResources(
     regexp,
     regexpMatch,
     regexpCompiler,
+    regexpAccessors,
     lookup,
     storage,
     sameValue,
@@ -701,6 +717,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.regexp?.construct ? [k.regexp.construct] : []),
     ...(k.regexpMatch?.functions ?? []),
     ...(k.regexpCompiler?.functions ?? []),
+    ...(k.regexpAccessors?.functions ?? []),
   ];
   const types: TypeReservation[] = [
     ...substrate.types,
@@ -738,6 +755,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     globals: Object.freeze(globals),
     ...population,
     kernel: k.kernel,
+    bigints: k.bigints,
     sourceObjects: k.sourceObjects.served,
     completionScope: pack.completionScope,
     unavailable: pack.requirements.description.unavailable,
@@ -776,6 +794,7 @@ function fillRealmRegExp(
   });
   k.regexpMatch?.fill({
     kernel,
+    defineData: k.descriptors.defineData.handle,
     ...(k.arrays ? { arrays: k.arrays } : {}),
     stepCapThrow: realmThrow("RangeError", "RegExp exceeded the native step budget"),
   });
@@ -806,6 +825,14 @@ export function fillNativeRealmResources(tx: PhysicalModuleReservations, pack: N
           .functions[1]!,
       });
     if (k.regexp) fillRealmRegExp(tx, pack, k, k.regexp);
+    const toBoolean = pack.strings.number?.dynamicValues?.toBoolean;
+    k.regexpAccessors?.fill(nativeBuiltinFunctionOperands(tx, k.kernel), {
+      get: k.kernel.functions.get.handle,
+      ...(toBoolean ? { toBoolean: toBoolean.handle } : {}),
+      boxedBoolean: pack.strings.number!.values.types.boxedBoolean,
+      layout: pack.strings.number!.flatten.stringPack.layout,
+      ...(k.regexp ? { regexp: k.regexp } : {}),
+    });
     fillNativeSourceObjectResources(tx, k.sourceObjects);
     owner.phase = "complete";
   } catch (error) {

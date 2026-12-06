@@ -23,6 +23,31 @@ export const RE_FLAG_U = 16;
 export const RE_FLAG_Y = 32;
 export const RE_FLAG_D = 64;
 export const RE_FLAG_V = 128;
+/**
+ * (#7739) Each RegExp flag: its getter on `RegExp.prototype`, its character and its bit, in the order
+ * `RegExp.prototype.flags` appends them (§22.2.6.4). The one table the catalog, the realm's getters and the run-time
+ * flag parse read.
+ */
+export const RE_FLAGS = [
+  ["hasIndices", "d", RE_FLAG_D],
+  ["global", "g", RE_FLAG_G],
+  ["ignoreCase", "i", RE_FLAG_I],
+  ["multiline", "m", RE_FLAG_M],
+  ["dotAll", "s", RE_FLAG_S],
+  ["unicode", "u", RE_FLAG_U],
+  ["unicodeSets", "v", RE_FLAG_V],
+  ["sticky", "y", RE_FLAG_Y],
+] as const;
+/**
+ * (#7739) EscapeRegExpPattern's spelling of each LineTerminator (§22.2.6.13.1): the compile-time escape
+ * (`src/regexp-compiler/source.ts`) and the run-time one (`regexp-pattern-compiler/escape.ts`) both read it.
+ */
+export const RE_LINE_TERMINATOR_ESCAPES: readonly (readonly [unit: number, sequence: string])[] = [
+  [0x0a, "\\n"],
+  [0x0d, "\\r"],
+  [0x2028, "\\u2028"],
+  [0x2029, "\\u2029"],
+];
 
 /** Maximum number of words in one native WasmGC constant array chunk. */
 export const REGEXP_I32_ARRAY_CHUNK = 8192;

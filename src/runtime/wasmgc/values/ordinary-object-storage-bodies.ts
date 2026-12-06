@@ -22,6 +22,8 @@ export interface OrdinaryObjectGrowResources {
 }
 
 export const NATIVE_OBJECT_INITIAL_CAPACITY = 8;
+/** (#7700) The field of an ordinary object that counts its inserted own properties ({@link ordinaryObjectStorageFields}). */
+export const ORDINARY_OBJECT_COUNT_FIELD = 2;
 
 /** Initialize the storage fields shared by ordinary objects and their native subtypes. */
 export function ordinaryObjectStorageFields(propMapTypeIdx: TypeHandle, initialCapacity: number, flags = 0): Instr[] {
@@ -131,10 +133,10 @@ export function buildOrdinaryObjectInsertBody(resources: OrdinaryObjectInsertRes
                 // o.count++
                 { op: "local.get", index: 0 },
                 { op: "local.get", index: 0 },
-                { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 2 },
+                { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
                 { op: "i32.const", value: 1 },
                 { op: "i32.add" },
-                { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 2 },
+                { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
                 { op: "return" },
               ],
             },
@@ -212,7 +214,7 @@ export function buildOrdinaryObjectGrowBody(resources: OrdinaryObjectGrowResourc
     { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 1 },
     { op: "local.get", index: 0 },
     { op: "i32.const", value: 0 },
-    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 2 },
+    { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: ORDINARY_OBJECT_COUNT_FIELD },
     { op: "local.get", index: 0 },
     { op: "i32.const", value: 0 },
     { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: 3 },
