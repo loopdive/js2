@@ -32,7 +32,8 @@ import {
 } from "../src/ir/core/nodes.js";
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import { captureNativeFamilyRuntimeSupport } from "./helpers/native-family-runtime-support.js";
-import { sourceInput, typedOptions, requireProgram, startupFiles } from "./helpers/typed-program-fixtures.js";
+import { liveStartupFiles, sourceInput, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 
 const ORIGINAL = readFileSync(new URL("../website/playground/examples/js/async.ts", import.meta.url), "utf8");
 const policy = {
@@ -105,17 +106,20 @@ function prepare(
   assertPreparedIrProgram(program);
   return program;
 }
+/** The census of `program` frozen as it now stands: edit an `editable` copy before this, never after. */
 function census(program: PreparedIrProgram): NativeStringValueDemands {
-  return collectNativeStringValueDemands(program, program.runtime[0]!);
+  return collectNativeStringValueDemands(frozenFixture(program), program.runtime[0]!);
+}
+function derive(program: PreparedIrProgram) {
+  return deriveNativeStringOutputRequirements(census(program), frozenFixture({ emptyIdentity: false }));
 }
 function requireOutput(demands: NativeStringValueDemands, emptyIdentity = false): NativeStringOutputRequirements {
-  const result = deriveNativeStringOutputRequirements(demands, { emptyIdentity });
+  const result = deriveNativeStringOutputRequirements(demands, frozenFixture({ emptyIdentity }));
   if (!("demands" in result)) throw new Error(`${result.kind}: ${result.detail}`);
   assertNativeStringOutputRequirementsCurrent(result);
   return result;
 }
-/** Isolated copies of real prepared bodies, for positive-first corruption probes only. */
-function editable(original = prepared.get("off:original")!) {
+function isolatedCopy(original: PreparedIrProgram) {
   const old = original.runtime[0]!;
   const projection = {
     ...old,
@@ -131,9 +135,16 @@ function editable(original = prepared.get("off:original")!) {
     allocations: structuredClone(original.allocations),
     runtime: [projection],
   };
-  const demands = census(program);
-  const positive = requireOutput(demands);
-  return { program, projection, demands, positive };
+  return { program, projection };
+}
+/**
+ * Isolated copies of real prepared bodies, for positive-first corruption probes only. The positive runs over a frozen
+ * twin (#7704: requirements are issued only over frozen data); `demands` locates the instructions to edit in the copy.
+ */
+function editable(original = prepared.get("off:original")!) {
+  const positive = requireOutput(census(isolatedCopy(original).program));
+  const { program, projection } = isolatedCopy(original);
+  return { program, projection, demands: collectNativeStringValueDemands(program, projection), positive };
 }
 function selectedInstruction<K extends NativeStringOutputUse["kind"]>(
   data: ReturnType<typeof editable>,
@@ -147,7 +158,7 @@ function selectedInstruction<K extends NativeStringOutputUse["kind"]>(
   return instruction as K extends "binary-concat" ? IrInstrStringConcat : IrInstrCall;
 }
 function failure(program: PreparedIrProgram, expected: RegExp): void {
-  const result = deriveNativeStringOutputRequirements(census(program), { emptyIdentity: false });
+  const result = derive(program);
   expect(result).toMatchObject({ kind: "unsupported", code: "body-shape-rejected", stage: "build" });
   if ("demands" in result) throw new Error("unexpected admission");
   expect(result.detail).toMatch(expected);
@@ -227,7 +238,9 @@ describe("native string output requirements over the complete prepared family", 
         expect(program.derivedUnits).toHaveLength(11);
         expect(demands.owners).toHaveLength(16);
         expect(demands.buffers).toHaveLength(80);
-        expect(demands.occurrences).toHaveLength(216);
+        // (#7354 L0c) 16 of them are the cells of `delay`'s parameters its closures share, made at entry, and their
+        // reads, in `delay` and its inlined copy in fetchUser's async state, in both views.
+        expect(demands.occurrences).toHaveLength(232);
         expect(demands.buffers.filter((row) => row.path.length > 0)).toHaveLength(12);
         expect(demands.allocations).toBe(program.allocations);
         expect(new Set(demands.buffers.map((row) => row.root.kind))).toEqual(
@@ -269,9 +282,12 @@ describe("native string output requirements over the complete prepared family", 
   it.each(["scalar", "startup"])("keeps genuine no-output %s programs empty including initializer owners", (kind) => {
     const files =
       kind === "startup"
-        ? startupFiles
+        ? // `var`s: on this lane an imported `let` read needs a TDZ check, which refuses the program (#7354 L0c2).
+          liveStartupFiles
         : { "./entry.ts": "export function identity(x: number): number { return x + 1; }" };
     const program = prepare("off", files, false);
+    if (kind === "startup")
+      expect(program.inventory.terminalUnits.filter((unit) => unit.displayName === "<module-init>")).toHaveLength(2);
     const output = requireOutput(census(program));
     expect(output.uses).toEqual([]);
     expect(output.batchArities).toEqual([]);
@@ -310,31 +326,37 @@ describe("native string output requirements over the complete prepared family", 
         Object.assign(canonical, { implementation: { kind: "runtime-callable", symbol: "__foreign_concat" } });
       if (mutation === "signature") Object.assign(canonical, { signature: { params: [], results: [] } });
       if (mutation === "policy") Object.assign(manifest.policy, { stringConcat: { concat: "host" } });
-      expect(() => deriveNativeStringOutputRequirements(census(data.program), { emptyIdentity: false })).toThrow(
-        /provider|native concatenation/,
-      );
+      expect(() => derive(data.program)).toThrow(/provider|native concatenation/);
     },
   );
 
   it.each(["missing", "wrong-binding", "same-binding-renamed"])("rejects %s binary provider attachment", (mutation) => {
     const data = editable();
     const instruction = selectedInstruction(data, "binary-concat");
-    if (mutation === "missing") {
-      const id = data.positive.uses.find((row) => row.kind === "binary-concat")!.occurrence;
-      const buffer = data.demands.buffers[data.demands.occurrences[id]!.bufferIndex]!;
-      const original = data.demands.owners.find((owner) => owner.unitId === buffer.ownerUnitId)!.programFunction;
-      const peer = original.blocks[buffer.root.index]!.instrs[data.demands.occurrences[id]!.instructionIndex]!;
+    // Attaches the canonical provider to the original-view peer, and with `projected` to the projection's call too.
+    const attach = (target: ReturnType<typeof editable>, projected: boolean) => {
+      const id = target.positive.uses.find((row) => row.kind === "binary-concat")!.occurrence;
+      const buffer = target.demands.buffers[target.demands.occurrences[id]!.bufferIndex]!;
+      const original = target.demands.owners.find((owner) => owner.unitId === buffer.ownerUnitId)!.programFunction;
+      const peer = original.blocks[buffer.root.index]!.instrs[target.demands.occurrences[id]!.instructionIndex]!;
       Object.assign(peer, { provider: irIntrinsicFuncRef(IR_STRING_CONCAT_FN) });
-      Object.assign(instruction, { provider: irIntrinsicFuncRef(IR_STRING_CONCAT_FN) });
-      requireOutput(census(data.program));
-      Reflect.deleteProperty(instruction, "provider");
+      if (projected)
+        Object.assign(selectedInstruction(target, "binary-concat"), {
+          provider: irIntrinsicFuncRef(IR_STRING_CONCAT_FN),
+        });
+    };
+    if (mutation === "missing") {
+      // The attachment on both views is admitted; a separate copy then loses the projection's (#7704: a census
+      // freezes its program, so the admitted copy cannot be edited after).
+      const attached = editable();
+      attach(attached, true);
+      requireOutput(census(attached.program));
+      attach(data, false);
     }
     if (mutation === "wrong-binding") Object.assign(instruction, { provider: irIntrinsicFuncRef("foreign.concat") });
     if (mutation === "same-binding-renamed")
       Object.assign(instruction, { provider: { ...irIntrinsicFuncRef(IR_STRING_CONCAT_FN), name: "__str_concat" } });
-    expect(() => deriveNativeStringOutputRequirements(census(data.program), { emptyIdentity: false })).toThrow(
-      /attachment|provider/,
-    );
+    expect(() => derive(data.program)).toThrow(/attachment|provider/);
   });
 
   it.each(["arity", "result", "argument"])("refuses canonical batch with wrong logical %s", (mutation) => {
@@ -366,9 +388,7 @@ describe("native string output requirements over the complete prepared family", 
     const data = editable();
     const instruction = selectedInstruction(data, "batched-concat");
     Object.assign(instruction, { target: { ...irIntrinsicFuncRef("foreign.batch"), name: instruction.target.name } });
-    expect(() => deriveNativeStringOutputRequirements(census(data.program), { emptyIdentity: false })).toThrow(
-      /differs across prepared views/,
-    );
+    expect(() => derive(data.program)).toThrow(/differs across prepared views/);
   });
 
   it("reconciles exact operands across views instead of accepting signature equality", () => {
@@ -376,9 +396,7 @@ describe("native string output requirements over the complete prepared family", 
     const instruction = selectedInstruction(data, "batched-concat");
     expect(instruction.args[0]).not.toBe(instruction.args[1]);
     Object.assign(instruction, { args: [instruction.args[1], instruction.args[0], ...instruction.args.slice(2)] });
-    expect(() => deriveNativeStringOutputRequirements(census(data.program), { emptyIdentity: false })).toThrow(
-      /instruction differs across prepared views/,
-    );
+    expect(() => derive(data.program)).toThrow(/instruction differs across prepared views/);
   });
 
   it.each(["missing", "extra"])("rejects matching views with a %s original owner", (mutation) => {
@@ -398,9 +416,7 @@ describe("native string output requirements over the complete prepared family", 
         ],
       });
     }
-    expect(() => deriveNativeStringOutputRequirements(census(data.program), { emptyIdentity: false })).toThrow(
-      /missing or extra original\/derived/,
-    );
+    expect(() => derive(data.program)).toThrow(/missing or extra original\/derived/);
   });
 
   it("refuses copied census instructions even when their data is equal", () => {
@@ -412,15 +428,13 @@ describe("native string output requirements over the complete prepared family", 
     expect(() => deriveNativeStringOutputRequirements(detached, { emptyIdentity: false })).toThrow(/detached borrowed/);
   });
 
-  it("authenticates exact issued requirements and caller-owned option values", () => {
+  it("authenticates exact issued requirements over frozen options", () => {
     const data = editable();
-    const options = { emptyIdentity: true };
-    const output = deriveNativeStringOutputRequirements(data.demands, options);
+    const demands = census(data.program);
+    const output = deriveNativeStringOutputRequirements(demands, frozenFixture({ emptyIdentity: true }));
     if (!("demands" in output)) throw new Error(output.detail);
     assertNativeStringOutputRequirementsCurrent(output);
     expect(() => assertNativeStringOutputRequirementsCurrent({ ...output })).toThrow(/unissued/);
-    options.emptyIdentity = false;
-    expect(() => assertNativeStringOutputRequirementsCurrent(output)).toThrow(/stale output selections or options/);
     expect(() => assertNativeStringOutputRequirementsCurrent(data.positive)).not.toThrow();
   });
 
@@ -435,21 +449,19 @@ describe("native string output requirements over the complete prepared family", 
     expect(row.entries.at(-1)![1]).toBe(payload);
   });
 
-  it("rejects equal-data replacement of an unknown metadata payload", () => {
+  // #7704: issued requirements are frozen over their census, so a payload, an allocation snapshot or options that can
+  // still change after issue break the producers' bottom-up rule; the self-checks refuse them at issue.
+  it.each(["payload", "allocations", "options"] as const)("refuses %s that can still change at issue", (part) => {
     const data = editable();
-    const row = data.program.allocations.metadata[0]!;
-    const payload = { nested: { value: 17 } };
-    const pair = ["test.output.unknown", payload] as const;
-    Object.assign(row, { entries: [...row.entries, pair] });
-    const positive = requireOutput(census(data.program));
-    Object.assign(payload, { nested: { value: 17 } });
-    expect(() => assertNativeStringOutputRequirementsCurrent(positive)).toThrow(/metadata identity changed/);
-  });
-
-  it("rejects allocation snapshot identity replacement after a positive", () => {
-    const data = editable();
-    Object.assign(data.program, { allocations: structuredClone(data.program.allocations) });
-    expect(() => assertNativeStringOutputRequirementsCurrent(data.positive)).toThrow(/detached borrowed/);
+    if (part === "payload") {
+      const row = data.program.allocations.metadata[0]!;
+      Object.assign(row, { entries: [...row.entries, ["test.output.unknown", { nested: { value: 17 } }]] });
+    }
+    const demands = part === "options" ? census(data.program) : data.demands;
+    const options = part === "options" ? { emptyIdentity: true } : frozenFixture({ emptyIdentity: true });
+    expect(() => deriveNativeStringOutputRequirements(demands, options)).toThrow(
+      part === "options" ? "can still change at (root).1" : "can still change at (root).program",
+    );
   });
 
   it("retains the located owned-append refusal", () => {
@@ -481,7 +493,7 @@ describe("native string output requirements over the complete prepared family", 
       ["program", data.program.ir.functions],
       ["projection", data.projection.prepared.functions],
     ] as const) {
-      const demands = census(data.program);
+      const demands = collectNativeStringValueDemands(data.program, data.projection);
       const buffers = demands.buffers.filter(
         (buffer) => buffer.view === view && buffer.root.kind === "block" && buffer.path.length === 0,
       );

@@ -231,15 +231,6 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   return { bindings, introductions, escaped, writes, createCallees };
 }
 
-/**
- * (#7697) The standard global this path lacks by design: the IR has no BigInt value (#7525), so its realm has no
- * `BigInt`, as a pre-ES2020 engine. While only the lib declares the name it is absent like a name nothing declares
- * (`typeof` is "undefined", any other read or call throws a ReferenceError), under every write and escape guard of
- * that rule. This diverges from node until the IR has a BigInt value. A standard global this path will provide but
- * does not yet is not absent: every read of it, `typeof` included, refuses by name.
- */
-const UNPROVIDED_GLOBAL = "BigInt";
-
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly absent: (identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>) => boolean;
@@ -263,7 +254,6 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
   let globalsMayEscape: boolean | undefined;
-  const unprovided = (identifier: ts.Identifier) => identifier.text === UNPROVIDED_GLOBAL && libOnly(identifier);
   const facts: BuiltinGlobalFacts = {
     pristine,
     absent: (identifier, closedSites) => {
@@ -273,12 +263,12 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         writtenKeys?.has("__proto__") === false &&
         !introductions.has(name) &&
         writtenKeys?.has(name) === false &&
-        (unprovided(identifier) || !isProvidedGlobalName(name)) &&
+        !isProvidedGlobalName(name) &&
         !REALM_GLOBAL_NAMES.has(name) &&
         !OBJECT_PROTOTYPE_KEYS.has(name) &&
         !Object.hasOwn(Object.prototype, name) &&
         sourceFiles.includes(identifier.getSourceFile()) &&
-        (unprovided(identifier) || checker.getSymbolAtLocation(identifier) === undefined) &&
+        checker.getSymbolAtLocation(identifier) === undefined &&
         !(globalsMayEscape ??= sourceFiles.some(
           (file) => sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file),
         )) &&

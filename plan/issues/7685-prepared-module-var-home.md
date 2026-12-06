@@ -296,3 +296,31 @@ Adversarial reviews (fresh context, diff + plan only):
   exists) and is refused at the export join until (b). No wrong-value miscompile and no invariant crash was found in
   about 100 module probes.
 - No third round was run on the round-2 fixes.
+
+
+### Internal leaf module exports
+
+On the native Prepared Standalone path, an exported `var` of a dependency-free
+non-entry startup module can use the existing source-owned home. The leaf
+initializes before its importers and the module resolver already reads the
+same home for named imports and their aliases. The entry must have locally
+declared public exports, including when an export name is aliased. The public
+export join and forwarding stay under (b). The entry and dynamic-code
+activations do not qualify for the leaf extension.
+
+Measured 2026-12-03 on upstream `31c2f92e5ec7` with pinned Acorn 8.16.0 and a
+numeric entry function importing `parse`. The original 230,975-byte
+`dist/acorn.mjs` (SHA-256 `efb0124a960b34d53f9928c4926bfcfd300bb6a3d7ab64ee949b3a8bed1c7e5f`)
+moved from `module binding TokenType has no exact typed storage: not-direct`
+to `RegExp literal has no provider (<module-init>)` (#7689). Both compiles stopped
+before emitting Wasm.
+
+Small Required Prepared controls exercised a real aliased import of an
+exported constructor before and after the leaf replaced it. The separate
+numeric return control still recorded the named dynamic-to-number abort body.
+The private and unused-export variants both produced the original 27,089-byte
+private-case binary and executed with zero imports. A dynamic variable exported
+directly by the entry still failed at the public export join. Named and star
+forwarding still report the storage refusal. Exporting an imported namespace
+still reports an unsupported local binding. Six module graphs produced
+byte-identical JS-host and direct Standalone outputs.

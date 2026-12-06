@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { RE_FLAGS } from "./regexp-bytecode.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
  * ECMA-262 2026 §§9.3.2, 10.2.4, 18, 20.1, 20.2:
@@ -14,13 +16,14 @@ export type NativeRealmPropertyValue =
   | { readonly kind: "number"; readonly value: number };
 export type NativeRealmProperty = {
   readonly key: NativeRealmPropertyKey;
-  readonly enumerable: false;
+  /** Enumerable only on (#7709) the console's methods, which node's console makes enumerable. */
+  readonly enumerable: boolean;
   readonly configurable: boolean;
   readonly normativeOptional?: true;
   readonly legacy?: true;
 } & (
   | { readonly kind: "data"; readonly writable: boolean; readonly value: NativeRealmPropertyValue }
-  | { readonly kind: "accessor"; readonly get: string; readonly set: string }
+  | { readonly kind: "accessor"; readonly get: string; readonly set?: string }
 );
 export interface NativeRealmIntrinsic {
   readonly id: string;
@@ -38,10 +41,11 @@ export interface NativeRealmIntrinsic {
    */
   readonly identityOnly?: readonly string[];
   /**
-   * (#7580) The own properties (statics) whose call the Prepared path answers without reading them
-   * (`src/ir/realm-static-call.ts`), which holds only while each is the realm's. Where a realm holds one, the kernel
-   * aborts a define on the row, and a [[Set]] or a delete that would take effect (`BUILTIN_FIXED_FLAG`); where it
-   * holds none, a write of one misses the identity row, which aborts already.
+   * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
+   * `src/ir/realm-static-call.ts`; (#7826) a RegExp's flags, which the realm's RegExp VM reads from its matcher), which
+   * holds only while each is the realm's. Where a realm holds one, the kernel aborts a define on the row, function or
+   * plain object, and a [[Set]] or a delete that would take effect (`BUILTIN_FIXED_FLAG`); where it holds none, a
+   * write of one misses the identity row, which aborts already.
    */
   readonly fixed?: readonly string[];
   /** (#7350 B3b-0) A wrapper prototype's [[StringData]], [[NumberData]] or [[BooleanData]] (§22.1.3, §21.1.3, §20.3.3). */
@@ -77,14 +81,29 @@ function data(
   value: NativeRealmPropertyValue,
   writable = true,
   configurable = true,
+  enumerable = false,
 ): NativeRealmProperty {
-  return { key: key(name), kind: "data", value, writable, enumerable: false, configurable };
+  return { key: key(name), kind: "data", value, writable, enumerable, configurable };
 }
-function reference(name: string, id: string, writable = true, configurable = true): NativeRealmProperty {
-  return data(name, { kind: "intrinsic", id }, writable, configurable);
+function reference(
+  name: string,
+  id: string,
+  writable = true,
+  configurable = true,
+  enumerable = false,
+): NativeRealmProperty {
+  return data(name, { kind: "intrinsic", id }, writable, configurable, enumerable);
 }
-function accessor(name: string, get: string, set: string): NativeRealmProperty {
-  return { key: key(name), kind: "accessor", get, set, enumerable: false, configurable: true };
+/** An accessor property; (#7739) without `set`, its [[Set]] is undefined. */
+function accessor(name: string, get: string, set?: string): NativeRealmProperty {
+  return {
+    key: key(name),
+    kind: "accessor",
+    get,
+    ...(set === undefined ? {} : { set }),
+    enumerable: false,
+    configurable: true,
+  };
 }
 function callable(
   id: string,
@@ -208,7 +227,9 @@ export type NativeErrorConstructor = (typeof NATIVE_ERROR_CONSTRUCTORS)[number];
  * (#7350 B3e) The builtin tags of the errors the invocation substrate builds as `$Error_struct` where the realm holds
  * no Error family: the one table, which `BUILTIN_TYPE_TAGS` (`src/codegen/builtin-tags.ts`) reads too.
  */
-export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12 } as const);
+export const NATIVE_ERROR_TAGS = Object.freeze({ TypeError: -11, RangeError: -12, SyntaxError: -13 } as const);
+/** (#7350 B3e, #7699) The errors a realm builds beyond its TypeError, each only where the program can raise it. */
+export type RaisedErrorName = Exclude<keyof typeof NATIVE_ERROR_TAGS, "TypeError">;
 /** (#7350 B3a) The primitive wrapper constructors (§22.1.1, §21.1.1, §20.3.1). */
 export const NATIVE_WRAPPER_CONSTRUCTORS = Object.freeze(["String", "Number", "Boolean"] as const);
 export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[number];
@@ -222,13 +243,53 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */
-export const REALM_BRAND = { error: 0x800, array: 0x1000, date: 0x8000 } as const;
+export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = ["pop", "push", "indexOf", "join"] as const;
+export const REGEXP_ID = "%RegExp%";
+export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
+export const REGEXP_TEST_METHOD = "test";
+export const REGEXP_EXEC_METHOD = "exec";
+/**
+ * (#7739) %RegExp.prototype%'s getter-only accessors (§22.2.6): `flags`, the flag getters (`RE_FLAGS`, in `flags`'
+ * order) and `source`, whose answer for %RegExp.prototype% itself is `"(?:)"`.
+ */
+export const REGEXP_ACCESSORS = ["flags", ...RE_FLAGS.map(([getter]) => getter), "source"] as const;
+export type RegExpAccessor = (typeof REGEXP_ACCESSORS)[number];
+export const regexpGetterId = (name: RegExpAccessor) => `%get RegExp.prototype.${name}%`;
+export const REGEXP_GETTER_IDS: readonly string[] = REGEXP_ACCESSORS.map(regexpGetterId);
+export const REGEXP_PROTOTYPE_SOURCE = "(?:)";
+/**
+ * (#7715) The realm contracts that run RegExpBuiltinExec: `test`'s match, `exec`'s Array, (#7700)
+ * String.prototype.replace's string and split's Array. Kept here, below both the IR and the backend, so neither
+ * imports the other for it.
+ */
+export const REGEXP_MATCH_CONTRACTS = Object.freeze([
+  "js.object.regexp-match",
+  "js.object.regexp-exec",
+  "js.object.regexp-replace",
+  "js.object.regexp-split",
+] as const);
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
-export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = ["trim", "indexOf", "charCodeAt"] as const;
+export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
+  "trim",
+  "indexOf",
+  "lastIndexOf",
+  "replace",
+  "charCodeAt",
+  "charAt",
+  "slice",
+  "split",
+  "substr",
+  "substring",
+] as const;
+export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALGORITHMS)[number];
+/** (#7732) §21.2: the BigInt constructor and its prototype's methods answered natively (thisBigIntValue). */
+export const BIGINT_ID = "%BigInt%";
+export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
+export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
 /** The one answer to "is `parent.name` native": the lists above. */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
@@ -244,6 +305,8 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
+  "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
+  "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
 };
 const isNativeMember = (parent: string, name: string): boolean => NATIVE_MEMBERS[parent]?.includes(name) === true;
 const objectMethods: readonly Method[] = [
@@ -272,10 +335,17 @@ const functionMethods: readonly Method[] = [
 ];
 /** The catalog id of the member `name` of the intrinsic `parent` (`%Object.prototype.hasOwnProperty%`). */
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
-export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
+export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
+export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
+const regexpMethods: readonly Method[] = [
+  [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
+  [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
+  ["toString", 0, ["ToString"]],
+];
 
-export const MATH_ID = "%Math%";
-export const MATH_POW_ID = realmMethodId("Math", "pow");
+export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
+/** The catalog id of the intrinsic the global `name` names (`%Math%`). */
+export const intrinsicId = (name: string) => `%${name}%`;
 function members(parent: string, rows: readonly Method[], legacy = false): NativeRealmIntrinsic[] {
   return rows.map(([name, length, requires]) =>
     callable(
@@ -291,8 +361,8 @@ function members(parent: string, rows: readonly Method[], legacy = false): Nativ
     ),
   );
 }
-const methodProperties = (parent: string, rows: readonly Method[]) =>
-  rows.map(([name]) => reference(name, realmMethodId(parent, name)));
+const methodProperties = (parent: string, rows: readonly Method[], enumerable = false) =>
+  rows.map(([name]) => reference(name, realmMethodId(parent, name), true, true, enumerable));
 /** An Annex B member's property: Normative Optional and legacy. */
 const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
   ...row,
@@ -300,6 +370,61 @@ const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
   legacy: true,
 });
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
+/**
+ * A plain object the realm serves under the global `name`: its native `methods` as own properties, each row held on its
+ * own. `identityOnly`: the members modelled, where the object has more.
+ */
+interface PlainObject {
+  readonly name: string;
+  readonly methods: readonly Method[];
+  readonly identityOnly?: readonly string[];
+  /** Its methods are enumerable (the console's are; Math's, like every ECMAScript built-in's, are not). */
+  readonly enumerable?: true;
+}
+const MATH: PlainObject = {
+  name: "Math",
+  methods: [["pow", 2, ["ToNumber", "Number::exponentiate"]]],
+  identityOnly: ["pow"],
+};
+/** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
+const CONSOLE: PlainObject = {
+  name: "console",
+  methods: CONSOLE_METHODS.map((name): Method => [name, 0, ["Formatter"]]),
+  // A host's console has more members (`table`, `createTask`, …), which the realm does not model: a read of any other
+  // key is the run-time abort, never an `undefined` the host would not answer.
+  identityOnly: CONSOLE_METHODS,
+  enumerable: true,
+};
+/** A plain object's catalog ids: its own, then each method's. */
+const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
+  intrinsicId(name),
+  ...methods.map(([method]) => realmMethodId(name, method)),
+];
+function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
+  const { name, methods, identityOnly, enumerable } = plain;
+  const [id, ...methodIds] = plainObjectIds(plain) as [string, ...string[]];
+  const object: NativeRealmIntrinsic = {
+    id,
+    heldWith: id,
+    aliases: [id, name],
+    prototype: objectPrototype,
+    extensible: true,
+    immutablePrototype: false,
+    constructible: false,
+    normativeOptional: false,
+    legacy: false,
+    ...(identityOnly ? { identityOnly } : {}),
+    properties: methodProperties(name, methods, enumerable),
+  };
+  const callables = methods.map(([method, length, requires], index): NativeRealmIntrinsic => {
+    const methodId = methodIds[index]!;
+    return {
+      ...callable(methodId, method, length, `${name}.${method}`, requires, [], false, "native"),
+      heldWith: methodId,
+    };
+  });
+  return [object, ...callables];
+}
 /**
  * (#7609) §9.3.1 [[GlobalObject]], the value of `this` at script level. The realm models only its identity
  * (`identityOnly`, no property): its own properties are the script's bindings and the host's, which stay in their
@@ -534,7 +659,8 @@ const arrayMethods: readonly Method[] = (
  * wrapper constructors, (#7609) the global object, (#7561) the wrappers' prototype objects and those prototypes'
  * methods, (#7352) `Array`, its prototype, `Array.isArray` and Array.prototype's methods, (#7574) `Object`, the realm's
  * root and the root's methods held with `Object`, (#7580) the statics it holds as values, (#7557) `Function`, every
- * function's prototype and Function.prototype's methods held by name. Positional: new rows are appended.
+ * function's prototype and Function.prototype's methods held by name, (#7732) `BigInt`, its prototype and the
+ * prototype's native methods. Positional: new rows are appended.
  */
 /** Own read-only key installed by the realm for sloppy plain functions. */
 export const SLOPPY_FUNCTION_OWN_CALLER_KEY = "caller";
@@ -565,10 +691,18 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   DATE_ID,
   DATE_PROTOTYPE_ID,
   ...DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
-  MATH_ID,
-  MATH_POW_ID,
+  ...plainObjectIds(MATH),
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
+  BIGINT_ID,
+  BIGINT_PROTOTYPE_ID,
+  ...BIGINT_PROTOTYPE_METHODS.map((name) => realmMethodId("BigInt.prototype", name)),
+  REGEXP_ID,
+  REGEXP_PROTOTYPE_ID,
+  REGEXP_TEST_ID,
+  REGEXP_EXEC_ID,
+  ...plainObjectIds(CONSOLE),
+  ...REGEXP_GETTER_IDS,
 ]);
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
@@ -785,6 +919,84 @@ function dateRows(): NativeRealmIntrinsic[] {
     ...members("Date.prototype", legacy, true),
   ].map((row) => ({ ...row, heldWith: row.id }));
 }
+/**
+ * (#7732) §21.2.1-3, in `dateRows`' shape: the BigInt constructor (length 1, identity-only: `length`, `name` and
+ * `prototype`; NewTarget defined is its TypeError), %BigInt.prototype% (an ordinary object, no [[BigIntData]]; its
+ * `@@toStringTag` is a symbol key the catalog does not model) and one row per static and method.
+ */
+function bigintRows(): NativeRealmIntrinsic[] {
+  const statics: readonly Method[] = [
+    ["asIntN", 2, ["ToIndex", "ToBigInt"]],
+    ["asUintN", 2, ["ToIndex", "ToBigInt"]],
+  ];
+  const methods: readonly Method[] = [
+    ["toLocaleString", 0, ["ThisBigIntValue"]],
+    ["toString", 0, ["ThisBigIntValue", "ToIntegerOrInfinity", "RangeError", "BigInt::toString"]],
+    ["valueOf", 0, ["ThisBigIntValue"]],
+  ];
+  return [
+    {
+      ...callable(
+        BIGINT_ID,
+        "BigInt",
+        1,
+        "BigInt",
+        ["ToPrimitive", "NumberToBigInt", "ToBigInt"],
+        [reference("prototype", BIGINT_PROTOTYPE_ID, false, false), ...methodProperties("BigInt", statics)],
+        true,
+        "native",
+      ),
+      aliases: [BIGINT_ID, "BigInt"],
+      identityOnly: ["length", "name", "prototype"],
+    },
+    familyPrototype("BigInt", {}, [
+      reference("constructor", BIGINT_ID),
+      ...methodProperties("BigInt.prototype", methods),
+    ]),
+    ...members("BigInt", statics),
+    ...members("BigInt.prototype", methods),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
+
+/** RegExp identities used by native pattern allocation and ordinary method lookup. */
+function regexpRows(): NativeRealmIntrinsic[] {
+  const regexpConstructor = callable(
+    REGEXP_ID,
+    "RegExp",
+    2,
+    "RegExp",
+    ["RegExpAlloc", "RegExpInitialize"],
+    [reference("prototype", REGEXP_PROTOTYPE_ID, false, false)],
+    true,
+    "native",
+  );
+  return [
+    { ...regexpConstructor, aliases: [REGEXP_ID, "RegExp"], identityOnly: ["length", "name", "prototype"] },
+    {
+      ...familyPrototype("RegExp", {}, [
+        reference("constructor", REGEXP_ID),
+        ...methodProperties("RegExp.prototype", regexpMethods),
+        ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
+      ]),
+      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
+      // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
+      fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
+    },
+    ...members("RegExp.prototype", regexpMethods),
+    ...REGEXP_ACCESSORS.map((name) =>
+      callable(
+        regexpGetterId(name),
+        `get ${name}`,
+        0,
+        `get RegExp.prototype.${name}`,
+        name === "flags" ? ["Get", "ToBoolean"] : name === "source" ? ["EscapeRegExpPattern"] : ["RegExpHasFlag"],
+        [],
+        false,
+        "native",
+      ),
+    ),
+  ].map((row) => ({ ...row, heldWith: row.id }));
+}
 
 function catalog(): readonly NativeRealmIntrinsic[] {
   const rows: NativeRealmIntrinsic[] = [
@@ -902,23 +1114,10 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     globalObjectRow,
     ...arrayRows(),
     ...dateRows(),
-    {
-      id: MATH_ID,
-      heldWith: MATH_ID,
-      aliases: [MATH_ID, "Math"],
-      prototype: objectPrototype,
-      extensible: true,
-      immutablePrototype: false,
-      constructible: false,
-      normativeOptional: false,
-      legacy: false,
-      identityOnly: ["pow"],
-      properties: [reference("pow", MATH_POW_ID)],
-    },
-    {
-      ...callable(MATH_POW_ID, "pow", 2, "Math.pow", ["ToNumber", "Number::exponentiate"], [], false, "native"),
-      heldWith: MATH_POW_ID,
-    },
+    ...plainObjectRows(MATH),
+    ...plainObjectRows(CONSOLE),
+    ...bigintRows(),
+    ...regexpRows(),
   ];
   return rows.map((row) => ({
     ...row,
