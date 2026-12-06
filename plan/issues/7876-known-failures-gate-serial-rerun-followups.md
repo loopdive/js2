@@ -11,14 +11,13 @@ reasoning_effort: medium
 task_type: refactor
 area: ci
 goal: ir-full-coverage
-depends_on: []
-# 2026-12-06: needs #7860 (PR #7904) on main first; the symbols cited below land with it. Promote to depends_on then.
+depends_on: [7860]
 related: [7860]
 ---
 
 # #7876 — Serial re-run follow-ups (#7860 review, Low)
 
-#7860 (PR #7904, released at `84abc9b0`) runs serial re-runs one file per vitest invocation, with a 3-minute cap
+#7860 (PR #7904, merged 2026-12-06) runs serial re-runs one file per vitest invocation, with a 3-minute cap
 (`KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC`). Its delta review (comment 7458543421) left three Low findings. They were
 held so the dispatch evidence stayed on the released head.
 
