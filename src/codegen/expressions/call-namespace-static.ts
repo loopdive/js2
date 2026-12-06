@@ -2766,9 +2766,9 @@ export function compileNamespaceStaticCall(
       // locals / late imports / errors the probe allocated — via the #1919
       // helper (a raw `body.length =` rollback would leak a phantom late
       // import); the (#2922) dynamic path below then decides whether to take
-      // the probed shape at runtime or keep the host fallthrough
-      // byte-unchanged (f64-backed `number[]` vecs outside the bounded R3-2
-      // observable arm, strings, native generators).
+      // the probed shape at runtime or keep the host fallthrough (strings,
+      // native generators); f64-backed `number[]` vecs outside the bounded
+      // R3-2 observable arm are refused (#7854).
       if (nativeCombinatorEligible && arg0 !== undefined) {
         const snap = snapshotSpeculative(ctx, fctx);
         const argType = compileExpression(ctx, fctx, arg0);

@@ -35,6 +35,11 @@ describe("#7854 Promise combinators over number[]", () => {
         "export async function f(values: Promise<number>[]): Promise<number> { const r = await Promise.all(values); return r[0]; }",
       ],
       ["array literal", "export function f(): number { Promise.all([1, 2]); return 1; }"],
+      // R3-2's observable arm (a syntactic `Promise.resolve` write) still boxes a number[] natively.
+      [
+        "observable number[]",
+        "const original = Promise.resolve;\nexport function f(values: number[]): number { (Promise as any).resolve = original; Promise.all(values); return 1; }",
+      ],
     ])(`keeps the %s argument compiling on ${target}`, async (_label, source) => {
       const result = await compileFor(source, target);
       expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
