@@ -57,8 +57,6 @@ import { isRuntimeEvalProviderAbsent } from "./standalone-dynamic-code.js";
 import { emitUndefined, ensureLateImport, flushLateImportShifts } from "./late-imports.js";
 import { RUNTIME_EVAL_IMPORT_MODULE } from "../../shared/runtime-eval-abi.js";
 
-export { RUNTIME_EVAL_IMPORT_MODULE };
-
 /**
  * Build the program's runtime-eval boundary plan and enable the callable boundary it requires. The source tags
  * (#7644) derive from that plan and the same sources, so they are decided here too.
