@@ -1,5 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { FRESH_ORDINARY_RECORD_WIDTH } from "../../shared/contracts/ordinary-record-layout.js";
+import {
+  FRESH_RECORD_VALUES,
+  SHARED_RECORD_INITIALIZER,
+  DISTINCT_RECORD_INITIALIZER,
+  type FreshRecordInitializer,
+} from "../../shared/contracts/ordinary-record-layout.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { realmCall } from "./dynamic-realm-calls.js";
@@ -31,6 +36,7 @@ function sameReceiver(first: Write, later: Write, definitions: Definitions): boo
 }
 
 interface WriteGroup {
+  readonly initializer: FreshRecordInitializer;
   readonly end: number;
   readonly writes: readonly Write[];
   readonly prelude: readonly IrInstr[];
@@ -42,26 +48,36 @@ function selectWriteGroup(
   start: number,
   first: Write,
   definitions: Definitions,
+  initializer: FreshRecordInitializer,
 ): WriteGroup | undefined {
   const value = literalValue(first.value, definitions);
-  if (value === undefined) return undefined;
+  const shared = initializer === SHARED_RECORD_INITIALIZER;
+  const width = FRESH_RECORD_VALUES[initializer].length;
+  if (shared && value === undefined) return undefined;
   const writes: Write[] = [];
   const prelude: IrInstr[] = [];
   const keys: string[] = [];
-  // The straight-line chain emits a write and, at most, a key literal and box per step.
-  const end = Math.min(buffer.length, start + 3 * FRESH_ORDINARY_RECORD_WIDTH);
+  // Allow a literal and box for each key and each value between the writes.
+  const end = Math.min(buffer.length, start + 5 * width);
   for (let i = start; i < end; i++) {
     const instr = buffer[i]!;
     if (instr.kind === "dyn.member_set") {
-      if (!sameReceiver(first, instr, definitions) || literalValue(instr.value, definitions) !== value)
+      if (
+        instr.result != null ||
+        !sameReceiver(first, instr, definitions) ||
+        (shared && literalValue(instr.value, definitions) !== value)
+      )
         return undefined;
       const key = constantKeyOf(definitions, instr.key);
       if (key === undefined) return undefined;
       keys.push(key);
       writes.push(instr);
-      if (writes.length === FRESH_ORDINARY_RECORD_WIDTH) {
-        const slots = freshOrdinaryRecordSlots(keys);
-        return slots === undefined ? undefined : { end: i + 1, writes, prelude, slots };
+      if (writes.length === width) {
+        // Uniform literal chains remain the responsibility of the shared-value form.
+        if (!shared && value !== undefined && writes.every((w) => literalValue(w.value, definitions) === value))
+          return undefined;
+        const slots = freshOrdinaryRecordSlots(keys, initializer);
+        return slots === undefined ? undefined : { initializer, end: i + 1, writes, prelude, slots };
       }
     } else if (
       instr.kind === "string.const" ||
@@ -84,7 +100,11 @@ export function legalizeFreshOrdinaryRecordWrites(
   const out: IrInstr[] = [];
   for (let i = 0; i < buffer.length; ) {
     const first = buffer[i]!;
-    const group = first.kind === "dyn.member_set" ? selectWriteGroup(buffer, i, first, definitions) : undefined;
+    const group =
+      first.kind === "dyn.member_set"
+        ? (selectWriteGroup(buffer, i, first, definitions, SHARED_RECORD_INITIALIZER) ??
+          selectWriteGroup(buffer, i, first, definitions, DISTINCT_RECORD_INITIALIZER))
+        : undefined;
     if (group === undefined || first.kind !== "dyn.member_set") {
       out.push(...lower(first));
       i++;
@@ -101,8 +121,15 @@ export function legalizeFreshOrdinaryRecordWrites(
         resultType: { kind: "val", val: { kind: "i32" } },
       },
       realmCall(
-        "js.object.try-initialize-fresh",
-        [first.recv, ...group.writes.map((write) => write.key), first.value, slots],
+        group.initializer,
+        [
+          first.recv,
+          ...group.writes.map((write) => write.key),
+          ...(group.initializer === SHARED_RECORD_INITIALIZER
+            ? [first.value]
+            : group.writes.map((write) => write.value)),
+          slots,
+        ],
         succeeded,
       ),
       statementIf(succeeded, [], group.writes.flatMap(lower)),

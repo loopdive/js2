@@ -89,6 +89,35 @@ if (!readonlyOnly) throw 7;
     expect(functions.some((fn) => fn.includes(`call ${index}\n`))).toBe(true);
   }, 180_000);
 
+  it("batches three precomputed values and preserves ordered setter and strict-write effects", async () => {
+    const wat = await run(`
+"use strict";
+function NodeLike(pos) { this.type = ""; this.start = pos; this.end = 0; }
+function make(C,p) {return new C(p);}
+var plain=make(NodeLike,37);
+if (plain.type !== "" || plain.start !== 37 || plain.end !== 0) throw 1;
+var keys = Object.keys(plain);
+if (keys.length !== 3 || keys[0] !== "type" || keys[1] !== "start" || keys[2] !== "end") throw 2;
+var seen=0; var observed;
+Object.defineProperty(NodeLike.prototype,"start",{configurable:true,set:function(v) {
+  observed=this; if(this.type!=="" || Object.getOwnPropertyDescriptor(this,"end")!==undefined) throw 3;
+  seen=v;
+}});
+var other=make(NodeLike,91);
+if(seen!==91 || observed!==other || other.end!==0 || Object.getOwnPropertyDescriptor(other,"start")!==undefined) throw 4;
+Object.defineProperty(NodeLike.prototype,"end",{value:12,writable:false,configurable:true});
+var threw=false;try{make(NodeLike,42)}catch(e){threw=true}
+if(!threw||seen!==42||observed.type!==""||observed.end!==12||Object.getOwnPropertyDescriptor(observed,"end")!==undefined) throw 5;
+`);
+    const functions = wat.split(/^ {2}\(func /gm).slice(1);
+    const index = functions.findIndex((fn) =>
+      fn.split("\n", 1)[0]?.includes("source-objects:js.object.try-initialize-fresh-three"),
+    );
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(functions[index]!.match(/\barray\.set\b/g)).toHaveLength(3);
+    expect(functions.some((fn) => fn.includes(`call ${index}\n`))).toBe(true);
+  }, 180_000);
+
   it("leaves a duplicate key and an intervening call in their original order", async () => {
     const wat = await run(`
       "use strict";

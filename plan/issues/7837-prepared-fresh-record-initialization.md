@@ -100,3 +100,16 @@ Over four isolated process rotations the median elapsed improvement against the
 faster of two identical controls was 1.09% for Acorn and 1.19% for Deno. Both
 improved in every rotation. Median warm Acorn elapsed time was 36.68 ms versus
 3.02 ms on native V8. The optimized Wasm grew by 428 bytes.
+
+## Three ordered initial assignments
+
+The Prepared initializer also accepts three distinct keys with precomputed
+values. The guarded fallback performs each assignment in source order so an
+inherited setter sees earlier writes and a strict write error occurs at the
+original assignment. Four focused tests and the type check passed.
+
+On the staged Standalone build, all 23 AST comparisons and all 41,890 token
+labels and spans matched. In four interleaved processes the paired median
+thread CPU improvement for the warm Acorn 8.16.0 self-parse was 3.57%.
+Absolute medians were 34.95 ms for this change, 35.95 and 36.09 ms for two
+identical controls, and 3.16 ms for stock V8.
