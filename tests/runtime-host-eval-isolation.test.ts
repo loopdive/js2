@@ -1,177 +1,165 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-/** Eval-only Worker isolation while the AOT Wasm instance stays in the host. */
+/**
+ * Eval in compiled code cannot reach the host realm. The JS-host lane once met this by running `eval` /
+ * `new Function` strings in a Worker behind `__extern_eval`, `__extern_direct_eval` and `__extern_new_function`;
+ * #6979 S7 removed those imports. Dynamic code now runs in the native runtime-eval provider (`js2wasm:runtime-eval`),
+ * a separate Wasm instance, so this file asserts the same isolation against that path.
+ *
+ * The behaviour rows need the interpreter provider, which `node scripts/build-runtime-eval-provider.mjs` builds into
+ * `.test262-cache`. Compiling it here does not fit a vitest fork's heap, so without the cached build they skip, as
+ * the QuickJS-backed rows elsewhere do.
+ */
 
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { Worker } from "node:worker_threads";
-import { build } from "esbuild";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  RUNTIME_EVAL_IMPORT_MODULE,
+  buildRuntimeEvalProviderSource,
+  computeCompilerBundleHash,
+  defaultRuntimeEvalProviderCacheDir,
+  instantiateRuntimeEvalNamespace,
+  readCachedRuntimeEvalProvider,
+  runtimeEvalProviderCacheKey,
+} from "../scripts/runtime-eval-provider.mjs";
 import { type CompileResult, compile } from "../src/index.js";
-import { type NodeEvalWorkerEvaluator, connectNodeEvalWorker } from "../src/runtime-node-eval-worker.js";
-import { buildImports, instantiateWasm, wrapExports } from "../src/runtime.js";
+import { buildImports, wrapExports } from "../src/runtime.js";
 
 const MAIN_ONLY = "__js2wasm_eval_main_only__";
-const WORKER_ONLY = "__js2wasm_eval_worker_only__";
+const EVAL_ONLY = "__js2wasm_eval_only__";
+const REMOVED_HOST_EVAL_IMPORTS = ["__extern_eval", "__extern_direct_eval", "__extern_new_function"];
 
-let workerBuildDir: string;
-let workerEntryUrl: URL;
+const SOURCE = `
+  export function evalSource(source: any): any {
+    return (0, eval)(source);
+  }
+
+  export function evalObjectProperty(source: any): any {
+    const object: any = (0, eval)(source);
+    return object.answer;
+  }
+
+  export function evalAndCall(source: any, value: any): any {
+    const fn: any = (0, eval)(source);
+    return fn(value);
+  }
+
+  export function makeFunction(body: any): any {
+    const fn: any = new Function("value", body);
+    return fn(41);
+  }
+
+  export function directEvalLocal(source: any): any {
+    let value: any = 40;
+    const result: any = eval(source);
+    return value * 100 + result;
+  }
+
+  export function directEvalClosure(source: any): any {
+    let value: any = 40;
+    const fn: any = eval(source);
+    value = 41;
+    return fn();
+  }
+
+  export function directEvalWriteBeforeThrow(source: any): any {
+    let value: any = 40;
+    try {
+      eval(source);
+    } catch {}
+    return value;
+  }
+
+  export function directEvalMissing(source: any): any {
+    return eval(source);
+  }
+
+  export function directEvalFunctionReassignment(source: any): number {
+    function fn(): number { return 1; }
+    const original: any = fn;
+    if (original() !== 1) return 100;
+    eval(source);
+    const current: any = fn;
+    return current();
+  }
+
+  export function catchesSyntaxError(source: any): number {
+    try {
+      (0, eval)(source);
+      return 0;
+    } catch (error: any) {
+      return error instanceof SyntaxError ? 1 : 2;
+    }
+  }
+`;
+
+const providerBinary = readCachedRuntimeEvalProvider(
+  defaultRuntimeEvalProviderCacheDir(),
+  runtimeEvalProviderCacheKey(buildRuntimeEvalProviderSource(), computeCompilerBundleHash()),
+);
+
 let compiled: CompileResult;
-let activeEvaluator: NodeEvalWorkerEvaluator | undefined;
 
 beforeAll(async () => {
-  const temporaryRoot = join(process.cwd(), ".tmp");
-  await mkdir(temporaryRoot, { recursive: true });
-  workerBuildDir = await mkdtemp(join(temporaryRoot, "eval-worker-"));
-  const outfile = join(workerBuildDir, "worker.mjs");
-  await build({
-    entryPoints: [fileURLToPath(new URL("./fixtures/node-eval-worker.mjs", import.meta.url))],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    packages: "external",
-    outfile,
-  });
-  workerEntryUrl = pathToFileURL(outfile);
-
-  compiled = await compile(
-    `
-      export function evalSource(source: any): any {
-        return (0, eval)(source);
-      }
-
-      export function evalObjectProperty(source: any): any {
-        const object: any = (0, eval)(source);
-        return object.answer;
-      }
-
-      export function evalAndCall(source: any, value: any): any {
-        const fn: any = (0, eval)(source);
-        return fn(value);
-      }
-
-      export function makeFunction(body: any): any {
-        const fn: any = new Function("value", body);
-        return fn(41);
-      }
-
-      export function directEvalLocal(source: any): any {
-        let value: any = 40;
-        const result: any = eval(source);
-        return value * 100 + result;
-      }
-
-      export function directEvalClosure(source: any): any {
-        let value: any = 40;
-        const fn: any = eval(source);
-        value = 41;
-        return fn();
-      }
-
-      export function directEvalWriteBeforeThrow(source: any): any {
-        let value: any = 40;
-        try {
-          eval(source);
-        } catch {}
-        return value;
-      }
-
-      export function directEvalMissing(source: any): any {
-        return eval(source);
-      }
-
-      export function directEvalFunctionReassignment(source: any): number {
-        function fn(): number { return 1; }
-        const original: any = fn;
-        if (original() !== 1) return 100;
-        eval(source);
-        const current: any = fn;
-        return current();
-      }
-
-      export function catchesSyntaxError(source: any): number {
-        try {
-          (0, eval)(source);
-          return 0;
-        } catch (error: any) {
-          return error instanceof SyntaxError ? 1 : 2;
-        }
-      }
-    `,
-    { skipSemanticDiagnostics: true, directEval: "reified-host" },
-  );
+  compiled = await compile(SOURCE, { skipSemanticDiagnostics: true });
   expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
-  expect(compiled.imports.some((descriptor) => descriptor.name === "__extern_eval")).toBe(true);
-  expect(compiled.imports.some((descriptor) => descriptor.name === "__extern_direct_eval")).toBe(true);
-  expect(compiled.imports.some((descriptor) => descriptor.name === "__extern_new_function")).toBe(true);
 });
 
-afterEach(async () => {
-  await activeEvaluator?.terminate();
-  activeEvaluator = undefined;
+afterEach(() => {
   delete (globalThis as Record<string, unknown>)[MAIN_ONLY];
-  delete (globalThis as Record<string, unknown>)[WORKER_ONLY];
+  delete (globalThis as Record<string, unknown>)[EVAL_ONLY];
 });
 
-afterAll(async () => {
-  await rm(workerBuildDir, { recursive: true, force: true });
-});
-
-async function instantiateWithEvalWorker(timeoutMs = 30_000): Promise<Record<string, Function>> {
-  activeEvaluator = await connectNodeEvalWorker(new Worker(workerEntryUrl), {
-    timeoutMs,
-  });
-  const imports = buildImports(compiled.imports, undefined, compiled.stringPool, {
-    dynamicCode: "evaluator",
-    dynamicCodeEvaluator: activeEvaluator,
-  });
-  const { instance } = await instantiateWasm(
-    compiled.binary,
-    imports.env,
-    imports.string_constants,
-    imports.string_constants16,
-  );
+async function instantiate(): Promise<Record<string, Function>> {
+  const imports = buildImports(compiled.imports, undefined, compiled.stringPool);
+  const { instance } = await WebAssembly.instantiate(compiled.binary, {
+    ...imports,
+    [RUNTIME_EVAL_IMPORT_MODULE]: instantiateRuntimeEvalNamespace(new WebAssembly.Module(providerBinary!)),
+  } as WebAssembly.Imports);
   imports.setInstance?.(instance);
   return wrapExports(instance, { signatures: compiled.exportSignatures });
 }
 
-describe("isolated JS-host evaluator", () => {
-  it("keeps the legacy direct-eval lowering byte-identical by default", async () => {
+describe("compiled eval call sites", () => {
+  it("import the native runtime-eval provider, not the removed host-eval imports", () => {
+    const names = compiled.imports.map((descriptor) => descriptor.name);
+    for (const removed of REMOVED_HOST_EVAL_IMPORTS) expect(names).not.toContain(removed);
+    const modules = WebAssembly.Module.imports(new WebAssembly.Module(compiled.binary)).map((entry) => entry.module);
+    expect(modules).toContain(RUNTIME_EVAL_IMPORT_MODULE);
+  });
+
+  it("keeps the default direct-eval lowering identical to the explicit legacy one", async () => {
     const source = `export function run(source: any): any { let value: any = 1; return eval(source); }`;
     const implicit = await compile(source, { skipSemanticDiagnostics: true });
-    const explicit = await compile(source, {
-      skipSemanticDiagnostics: true,
-      directEval: "legacy",
-    });
+    const explicit = await compile(source, { skipSemanticDiagnostics: true, directEval: "legacy" });
 
     expect(implicit.success).toBe(true);
     expect(explicit.success).toBe(true);
     expect(Buffer.from(explicit.binary)).toEqual(Buffer.from(implicit.binary));
-    expect(implicit.imports.some((descriptor) => descriptor.name === "__extern_direct_eval")).toBe(false);
   });
+});
 
-  it("keeps the AOT module in the host and eval globals in the Worker realm", async () => {
+describe.skipIf(!providerBinary)("eval in compiled code stays out of the host realm", () => {
+  it("does not see host globals, and its own globals do not reach the host", async () => {
     (globalThis as Record<string, unknown>)[MAIN_ONLY] = 91;
-    const exports = await instantiateWithEvalWorker();
+    const exports = await instantiate();
 
     expect(exports.evalSource(`typeof globalThis.${MAIN_ONLY}`)).toBe("undefined");
-    expect(exports.evalSource(`globalThis.${WORKER_ONLY} = 41; globalThis.${WORKER_ONLY}`)).toBe(41);
-    expect(exports.evalSource(`globalThis.${WORKER_ONLY} + 1`)).toBe(42);
+    expect(exports.evalSource(`globalThis.${EVAL_ONLY} = 41; globalThis.${EVAL_ONLY}`)).toBe(41);
+    expect(exports.evalSource(`globalThis.${EVAL_ONLY} + 1`)).toBe(42);
     expect((globalThis as Record<string, unknown>)[MAIN_ONLY]).toBe(91);
-    expect((globalThis as Record<string, unknown>)[WORKER_ONLY]).toBeUndefined();
+    expect((globalThis as Record<string, unknown>)[EVAL_ONLY]).toBeUndefined();
   });
 
-  it("keeps Worker objects and functions remote while compiled code uses them synchronously", async () => {
-    const exports = await instantiateWithEvalWorker();
+  it("hands eval-made objects and functions back to compiled code synchronously", async () => {
+    const exports = await instantiate();
 
     expect(exports.evalObjectProperty("({ answer: 42 })")).toBe(42);
     expect(exports.evalAndCall("(value) => value + 1", 41)).toBe(42);
-    exports.evalSource(`globalThis.${WORKER_ONLY} = 1`);
-    expect(exports.makeFunction(`return value + globalThis.${WORKER_ONLY}`)).toBe(42);
+    exports.evalSource(`globalThis.${EVAL_ONLY} = 1`);
+    expect(exports.makeFunction(`return value + globalThis.${EVAL_ONLY}`)).toBe(42);
   });
 
-  it("keeps reified direct-eval cells live in the main AOT instance", async () => {
-    const exports = await instantiateWithEvalWorker();
+  it("keeps direct-eval cells live in the compiled instance", async () => {
+    const exports = await instantiate();
 
     expect(exports.directEvalLocal("value = value + 2; value")).toBe(4242);
     expect(exports.directEvalClosure("() => ++value")).toBe(42);
@@ -182,35 +170,13 @@ describe("isolated JS-host evaluator", () => {
     );
   });
 
-  it("reconstructs standard errors for compiled catch and host escape", async () => {
-    const exports = await instantiateWithEvalWorker();
+  it("reports standard errors to compiled catch and to the host", async () => {
+    const exports = await instantiate();
 
     expect(exports.catchesSyntaxError("@")).toBe(1);
     expect(() => exports.evalSource("throw new RangeError('isolated boom')")).toThrowError(
       expect.objectContaining({ name: "RangeError", message: "isolated boom" }),
     );
-  });
-
-  it("hard-terminates an eval Worker at the synchronous deadline", async () => {
-    const exports = await instantiateWithEvalWorker(250);
-
-    expect(() => exports.evalSource("for (;;) {}")).toThrowError(expect.objectContaining({ name: "TimeoutError" }));
-    expect(() => exports.evalSource("1 + 1")).toThrowError(expect.objectContaining({ name: "TimeoutError" }));
-  });
-
-  it("supports a fail-closed host without starting an evaluator", async () => {
-    const imports = buildImports(compiled.imports, undefined, compiled.stringPool, { dynamicCode: "deny" });
-    const { instance } = await instantiateWasm(
-      compiled.binary,
-      imports.env,
-      imports.string_constants,
-      imports.string_constants16,
-    );
-    imports.setInstance?.(instance);
-    const exports = wrapExports(instance);
-
     expect(exports.evalSource(41)).toBe(41);
-    expect(() => exports.evalSource("1 + 1")).toThrow(/dynamic code generation is disabled/);
-    expect(() => exports.makeFunction("return value + 1")).toThrow(/dynamic code generation is disabled/);
   });
 });
