@@ -131,7 +131,9 @@ function lowerUnitOnce(
     const imported = symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0;
     if (imported) symbol = input.checker.getAliasedSymbol(symbol!);
     // (#7688) A script var named like a lib global (`var Node`) is not the symbol's value declaration: lib's is.
-    const declarations = imported ? [symbol?.valueDeclaration] : bindingDeclarationCandidates(node, input.checker);
+    const declarations = imported
+      ? [symbol?.valueDeclaration]
+      : bindingDeclarationCandidates(node, input.checker, "with-for-in-heads");
     const global =
       lowering.blockFunctionHomes?.resolve(node, symbol) ??
       (shorthand && symbol?.valueDeclaration ? lowering.globalByDeclaration.get(symbol.valueDeclaration) : undefined) ??
