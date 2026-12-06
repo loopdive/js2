@@ -67,8 +67,10 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
    every serial re-run. The shard path has one `writePartial` helper, used both by that callback and by the final
    write. A partial is `complete` only when every file of its slice has a result, so a step killed mid-run leaves
    the partial of everything that finished, marked `complete: false`.
-2. **In-gate deadline.** With `KNOWN_FAILURES_DEADLINE_MIN` set (85 in CI, below the 100-minute step limit), no new
-   vitest invocation starts after the deadline, and each one's timeout is capped at the time left. The files the
+2. **In-gate deadline.** `KNOWN_FAILURES_STEP_TIMEOUT_MIN` is set once, at job level, and ci.yml derives the step's
+   `timeout-minutes` from it (100). The gate's deadline is 15 minutes before it, so the two cannot drift. After the
+   deadline no new vitest invocation starts, and each one's timeout is capped at the time left. The partial is
+   written to a temp file and renamed, so a kill mid-write leaves the previous partial, not truncated JSON. The files the
    shard never ran stay out of its report. They are already in its `expected` list, so the merge names them
    ("expected by its shard but absent from the report"); no separate `notRun` list is needed.
 3. **Loud coverage failure.**
@@ -80,7 +82,8 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
    - **The merge queue is the exception.** `auto-park-merge-group-failure.mjs` parks a PR when a queue run has a
      failed job. Queue runs routinely cancel the shards when the group merges first, and the gate then exited 2
      ("MERGE_PARTIALS_DIR … does not exist"), which `continue-on-error` used to hide. So:
-     - the gate job is skipped when `issue-tests-shard` was cancelled, because there is nothing to score;
+     - in `merge_group` the gate job is skipped when `issue-tests-shard` was cancelled, because there is nothing to
+       score. On a push to main a cancelled shard (its job timeout) still reaches the gate, which fails;
      - in `merge_group` the merged step stays `continue-on-error`, because a coverage gap there is not the PR's
        verdict and the push run on main is the measurement of record.
    - These jobs are skipped on pull requests, so nothing here can make a PR `UNSTABLE` (#3878).
@@ -88,12 +91,17 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
      fails.
 4. **Shards: 8 → 12**, still round-robin (`shardSlice`). 602+ minutes over 12 is about 50 minutes per shard, against
    the 85-minute deadline.
+5. **issue-6915 leaves the root-suite population** (`ROOT_EXCLUDE`). It runs only under its trusted parent
+   `scripts/hooks/run-linear-append-provenance.mjs` (frozen, pinned), which `issue-tests-changed` and the pre-push hook
+   invoke; plain vitest refuses it ("JS2WASM_APPEND_EXPECTED_PROVENANCE is required"), so in this gate it was a
+   permanent false red.
+6. **`workflow_dispatch`** on ci.yml, so the shards can be measured on a branch before a change to them lands.
 
 - **Tests:** `tests/issue-7860-known-failures-incomplete-shard.test.ts`, 4 rows:
   - seed mode fails a merged run that lost a partial;
   - seed mode still exits 0 for a complete run;
   - an incomplete partial is a run failure;
-  - a shard past its deadline writes an incomplete partial and fails.
+  - a shard whose step timeout leaves no time before the deadline writes an incomplete partial and fails.
   On main's script the three refusal rows fail. Existing gate tests stay green: `known-failures-gate` 17/17,
   `issue-7014` 5/5, `issue-7014-integrity` 28/28, `issue-3340` 3/3, `issue-1897` 5/5, `issue-3934` 63/63.
 - **Code-quality criterion:** one partial writer, and no second coverage check: an incomplete partial joins the

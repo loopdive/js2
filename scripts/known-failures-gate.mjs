@@ -87,6 +87,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -111,8 +112,12 @@ const ALLOW_KEY = "known-failures-allow";
 
 // Root files owned by another gate: linear-*/c-abi/simd* run in `linear-tests`;
 // the test262 chunk / local-shard / vitest entry points run the conformance
-// corpus itself (test262-sharded.yml), not a unit suite.
-export const ROOT_EXCLUDE = /^(linear-|c-abi\.|simd|test262-(chunk|local-shard|vitest\.))/;
+// corpus itself (test262-sharded.yml), not a unit suite. (#7860) issue-6915 runs
+// only under its trusted parent, scripts/hooks/run-linear-append-provenance.mjs,
+// which ci.yml's `issue-tests-changed` job and the pre-push hook invoke; plain
+// vitest refuses it for want of that parent's provenance env.
+export const ROOT_EXCLUDE =
+  /^(linear-|c-abi\.|simd|test262-(chunk|local-shard|vitest\.)|issue-6915-linear-owned-ascii-append-copy-kernel\.test\.ts$)/;
 
 function listTestFiles(root, dir, rel) {
   const abs = join(root, dir);
@@ -405,13 +410,18 @@ function vitestOnce(root, toRel, files, { serial, heapMb, timeoutMs }) {
 
 const STARTED_AT = Date.now();
 
+/** Minutes the gate keeps after its deadline to score, write the partial and exit before the step is killed. */
+const DEADLINE_RESERVE_MIN = 15;
+
 /**
- * (#7860) `KNOWN_FAILURES_DEADLINE_MIN`, minutes since this process started: past it no new vitest invocation
- * starts, so a shard ends below its CI step timeout with a partial that lists what it ran. The files it never ran
- * stay absent from the report, which the merged gate reports as a run failure.
+ * (#7860) `KNOWN_FAILURES_STEP_TIMEOUT_MIN` is the CI step's own `timeout-minutes` (ci.yml reads both from that one
+ * variable). From `DEADLINE_RESERVE_MIN` before it, no new vitest invocation starts, so a shard ends below the step
+ * timeout with a partial that lists what it ran. The files it never ran stay absent from the report, which the merged
+ * gate reports as a run failure.
  */
 function untilDeadlineMs() {
-  return envInt("KNOWN_FAILURES_DEADLINE_MIN", Infinity) * 60_000 - (Date.now() - STARTED_AT);
+  const deadlineMin = envInt("KNOWN_FAILURES_STEP_TIMEOUT_MIN", Infinity) - DEADLINE_RESERVE_MIN;
+  return deadlineMin * 60_000 - (Date.now() - STARTED_AT);
 }
 
 function pastDeadline(label, waiting) {
@@ -927,7 +937,9 @@ async function main(argv, env) {
         unexpectedPasses: [...partialPasses].sort(),
         flakes,
       };
-      writeFileSync(env.PARTIAL_OUT, `${JSON.stringify(partial, null, 2)}\n`);
+      // Write-then-rename, so a step killed mid-write leaves the previous partial rather than truncated JSON.
+      writeFileSync(`${env.PARTIAL_OUT}.tmp`, `${JSON.stringify(partial, null, 2)}\n`);
+      renameSync(`${env.PARTIAL_OUT}.tmp`, env.PARTIAL_OUT);
     };
     let results;
     try {

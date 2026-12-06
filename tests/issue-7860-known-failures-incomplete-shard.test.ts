@@ -76,7 +76,7 @@ describe("#7860 incomplete root-suite shards", () => {
     expect(r.status).toBe(1);
   });
 
-  it("seed mode still exits 0 for a complete run, whatever its red set", () => {
+  it("seed mode still passes a complete run", () => {
     const m = mergeKnownPartials([partial("1/2", [A]), partial("2/2", [B])], "issue-tests");
     expect(scoreKnownFailures(m.summary, { known: null, expected: m.expected, diskFiles: [A, B] }).ok).toBe(true);
   });
@@ -90,10 +90,10 @@ describe("#7860 incomplete root-suite shards", () => {
     expect(scoreKnownFailures(m.summary, { known: null, expected: m.expected, diskFiles: [A, B] }).ok).toBe(false);
   });
 
-  it("a shard past its deadline runs nothing, still writes its partial, and marks it incomplete", () => {
+  it("a shard whose step timeout leaves no time before the deadline runs nothing, still writes its partial, and marks it incomplete", () => {
     const root = fakeRepo();
     const out = join(root, "partial.json");
-    const r = gate(root, { SHARD: "1/1", PARTIAL_OUT: out, KNOWN_FAILURES_DEADLINE_MIN: "0.000001" });
+    const r = gate(root, { SHARD: "1/1", PARTIAL_OUT: out, KNOWN_FAILURES_STEP_TIMEOUT_MIN: "1" });
     expect(r.out).toContain("passed its deadline; 2 file(s) not run");
     const written = JSON.parse(readFileSync(out, "utf8"));
     expect(written).toMatchObject({ shard: "1/1", complete: false, files: [], expected: [A, B] });

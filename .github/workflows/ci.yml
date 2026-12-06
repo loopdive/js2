@@ -8,6 +8,9 @@ on:
   merge_group:
     branches: [main]
     types: [checks_requested]
+  # (#7860) Runs the push-to-main job set on any branch, e.g. to measure the root-suite shards before a change to
+  # them lands. Nothing in this workflow writes or publishes on a non-push event.
+  workflow_dispatch:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -1078,6 +1081,8 @@ jobs:
     env:
       # Same toolchain-light engine as the changed-root gate in `quality`.
       JS2WASM_EVAL_ENGINE: interpreter
+      # (#7860) The shard step's timeout, and the one input of the gate's own deadline (15 minutes earlier).
+      KNOWN_FAILURES_STEP_TIMEOUT_MIN: "100"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -1114,10 +1119,9 @@ jobs:
         # stops starting vitest at its own deadline, 15 minutes earlier, and
         # rewrites its partial after every batch, so even a killed step uploads
         # what ran and the merged gate names what did not.
-        timeout-minutes: 100
+        timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}
         env:
           SHARD: ${{ matrix.shard }}/12
-          KNOWN_FAILURES_DEADLINE_MIN: "85"
           PARTIAL_OUT: issue-tests-partial-${{ matrix.shard }}.json
           KNOWN_FAILURES_FETCH_BASE: "1"
         run: node scripts/known-failures-gate.mjs --suite issue-tests
@@ -1133,10 +1137,11 @@ jobs:
 
   issue-tests-gate:
     needs: [changes, issue-tests-shard]
-    # (#7860) Not when the shards were cancelled: a queue run whose group merged
-    # first cancels them, there is nothing to score, and the gate no longer
-    # swallows "cannot be scored" — a failure there would park the PR.
-    if: always() && needs.changes.outputs.code == 'true' && needs.issue-tests-shard.result != 'cancelled'
+    # (#7860) Not in a queue run whose shards were cancelled (its group merged
+    # first): there is nothing to score, and a failure there would park the
+    # PR. On main a cancelled shard (job timeout) still reaches the gate, which
+    # fails on the missing partial.
+    if: always() && needs.changes.outputs.code == 'true' && !(github.event_name == 'merge_group' && needs.issue-tests-shard.result == 'cancelled')
     runs-on: ubuntu-latest
     steps:
       # The gate needs only node builtins: its own scripts, the baseline, the
