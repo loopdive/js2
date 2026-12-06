@@ -1,0 +1,103 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7860: a root-suite shard that hit its CI step timeout uploaded no partial and the job still passed, so its files
+// went unscored without a red check. The gate now writes the partial as it goes, stops at a deadline below the step
+// timeout, marks a partial that did not score its whole slice incomplete, and fails a run that cannot be scored even
+// in seed mode.
+
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { mergeKnownPartials, scoreKnownFailures } from "../scripts/known-failures-gate.mjs";
+
+const GATE = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "known-failures-gate.mjs");
+const SHA = "b".repeat(40);
+const A = "tests/issue-1-a.test.ts";
+const B = "tests/issue-2-b.test.ts";
+
+function partial(shard: string, files: string[], extra: { complete?: boolean; expected?: string[] } = {}) {
+  return {
+    format: "known-failures/1",
+    suite: "issue-tests",
+    sha: SHA,
+    shard,
+    failing: [],
+    passing: files.map((f) => `${f} :: passes`),
+    files,
+    fileFailures: [],
+    unexplained: [],
+    ...(extra.complete === undefined ? {} : { complete: extra.complete }),
+    expected: extra.expected ?? files,
+    unexpectedPasses: [],
+    flakes: [],
+  };
+}
+
+const tmpDirs: string[] = [];
+afterEach(() => {
+  while (tmpDirs.length) rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+});
+
+function fakeRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), "kf-7860-"));
+  tmpDirs.push(root);
+  for (const f of [A, B]) {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), "// fixture\n");
+  }
+  return root;
+}
+
+function gate(root: string, env: Record<string, string>) {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env))
+    if (!k.startsWith("GIT_") && !["SHARD", "KNOWN_FAILURES_BASELINE", "KNOWN_FAILURES_ONLY"].includes(k)) clean[k] = v;
+  const r = spawnSync(process.execPath, [GATE, "--suite", "issue-tests"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...clean, KNOWN_FAILURES_ROOT: root, GITHUB_SHA: SHA, ...env },
+  });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+describe("#7860 incomplete root-suite shards", () => {
+  it("seed mode fails a merged run that lost a shard partial, instead of passing it silently", () => {
+    const root = fakeRepo();
+    const dir = join(root, "partials");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(partial("1/2", [A])));
+    const r = gate(root, { MERGE_PARTIALS_DIR: dir });
+    expect(r.out).toContain("SEED MODE");
+    expect(r.out).toContain(`RUN FAILURE: ${B} — on disk but absent from the report (never run)`);
+    expect(r.status).toBe(1);
+  });
+
+  it("seed mode still exits 0 for a complete run, whatever its red set", () => {
+    const m = mergeKnownPartials([partial("1/2", [A]), partial("2/2", [B])], "issue-tests");
+    expect(scoreKnownFailures(m.summary, { known: null, expected: m.expected, diskFiles: [A, B] }).ok).toBe(true);
+  });
+
+  it("reports a partial written before its shard finished as a run failure", () => {
+    const m = mergeKnownPartials(
+      [partial("1/2", [A], { complete: false, expected: [A] }), partial("2/2", [B])],
+      "issue-tests",
+    );
+    expect(m.summary.unexplained).toContain("partial for shard 1/2 is incomplete: the shard stopped early");
+    expect(scoreKnownFailures(m.summary, { known: null, expected: m.expected, diskFiles: [A, B] }).ok).toBe(false);
+  });
+
+  it("a shard past its deadline runs nothing, still writes its partial, and marks it incomplete", () => {
+    const root = fakeRepo();
+    const out = join(root, "partial.json");
+    const r = gate(root, { SHARD: "1/1", PARTIAL_OUT: out, KNOWN_FAILURES_DEADLINE_MIN: "0.000001" });
+    expect(r.out).toContain("passed its deadline; 2 file(s) not run");
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    expect(written).toMatchObject({ shard: "1/1", complete: false, files: [], expected: [A, B] });
+    expect(r.out).toContain(`RUN FAILURE: ${A} — expected by its shard but absent from the report`);
+    expect(r.status).toBe(1);
+  });
+});

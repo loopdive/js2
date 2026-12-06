@@ -277,9 +277,9 @@ export function scoreKnownFailures(
   const integrityFailures = [...verdict.fileFailures];
   const unexplained = [...verdict.unexplained];
   const seed = known === null;
-  const ok = seed
-    ? true
-    : !regressions.length && !unexpected.length && !integrityFailures.length && !unexplained.length;
+  // (#7860) Seed mode scores no red file, but a run that cannot be scored is never a silent pass.
+  const scored = !integrityFailures.length && !unexplained.length;
+  const ok = seed ? scored : scored && !regressions.length && !unexpected.length;
   return {
     ok,
     seed,
@@ -403,6 +403,23 @@ function vitestOnce(root, toRel, files, { serial, heapMb, timeoutMs }) {
   });
 }
 
+const STARTED_AT = Date.now();
+
+/**
+ * (#7860) `KNOWN_FAILURES_DEADLINE_MIN`, minutes since this process started: past it no new vitest invocation
+ * starts, so a shard ends below its CI step timeout with a partial that lists what it ran. The files it never ran
+ * stay absent from the report, which the merged gate reports as a run failure.
+ */
+function untilDeadlineMs() {
+  return envInt("KNOWN_FAILURES_DEADLINE_MIN", Infinity) * 60_000 - (Date.now() - STARTED_AT);
+}
+
+function pastDeadline(label, waiting) {
+  if (untilDeadlineMs() > 0) return false;
+  console.error(`known-failures-gate: ${label} passed its deadline; ${waiting} file(s) not run.`);
+  return true;
+}
+
 /**
  * Run `files` to completion despite crashes and hangs. Files a dead or
  * killed invocation never started are queued again; files it was running go
@@ -513,7 +530,7 @@ async function locateErrorFiles(search, files, keys) {
   return exhausted;
 }
 
-export async function runFiles(root, toRel, files, { label, serial = false, onRunIntegrity }) {
+export async function runFiles(root, toRel, files, { label, serial = false, onRunIntegrity, onProgress }) {
   const batch = envInt("KNOWN_FAILURES_BATCH", 150);
   const heap = envInt("KNOWN_FAILURES_FORK_HEAP_MB", 2048);
   const rerunHeap = envInt("KNOWN_FAILURES_RERUN_HEAP_MB", 4096);
@@ -531,12 +548,15 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
   const bisection = { budgetMs: envInt("KNOWN_FAILURES_BISECT_BUDGET_S", 900) * 1000, spentMs: 0, label };
   let pending = serial ? [] : [...files];
   let pass = 0;
-  while (pending.length) {
+  while (pending.length && !pastDeadline(label, pending.length)) {
     const chunk = pending.slice(0, batch);
     pending = pending.slice(batch);
     pass++;
     const t0 = Date.now();
-    const r = await vitestOnce(root, toRel, chunk, batchOptions);
+    const r = await vitestOnce(root, toRel, chunk, {
+      ...batchOptions,
+      timeoutMs: Math.min(batchOptions.timeoutMs, untilDeadlineMs()),
+    });
     if (onRunIntegrity) {
       const runErrors = unaccountedRunErrors(r, chunk);
       const labels = await bisectUntaggedErrors(root, toRel, chunk, runErrors, r, batchOptions, bisection);
@@ -556,6 +576,7 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
     }
     suspects.push(...inflight);
     pending = [...unstarted, ...pending];
+    onProgress?.(results);
   }
 
   // Serial re-runs: one file at a time, so a crash names its file exactly.
@@ -567,11 +588,11 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
   if (suspects.length > cap) {
     console.error(`known-failures-gate: ${suspects.length} file(s) died in flight; re-running only the first ${cap}.`);
   }
-  while (queue.length) {
+  while (queue.length && !pastDeadline(label, queue.length)) {
     const r = await vitestOnce(root, toRel, queue, {
       serial: true,
       heapMb: rerunHeap,
-      timeoutMs: (8 * 60 + 90 * queue.length) * 1000,
+      timeoutMs: Math.min((8 * 60 + 90 * queue.length) * 1000, untilDeadlineMs()),
     });
     if (onRunIntegrity) for (const error of unaccountedRunErrors(r, queue)) onRunIntegrity(error);
     for (const [rel, entry] of r.ended) if (want.has(rel)) results.set(rel, { entry });
@@ -583,6 +604,7 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
           : `worker died even when run alone at ${rerunHeap} MB heap (OOM / crash)`,
       });
     }
+    onProgress?.(results);
     const next = queue.filter((f) => !results.has(f));
     if (next.length === queue.length) {
       console.error(`known-failures-gate: the serial re-run picked up none of ${next.length} file(s); left unscored.`);
@@ -736,6 +758,7 @@ export function mergeKnownPartials(partials, suite) {
       continue;
     }
     if (seen.has(p.shard)) problems.push(`two partials claim shard ${p.shard}`);
+    if (p.complete === false) problems.push(`partial for shard ${p.shard} is incomplete: the shard stopped early`);
     seen.add(p.shard);
     shas.add(p.sha);
     for (const f of p.expected || []) expected.add(f);
@@ -889,9 +912,29 @@ async function main(argv, env) {
     console.log(
       `known-failures-gate: ${opts.suite} — running ${slice.length}/${population.length} file(s)${shard ? ` (shard ${shard})` : ""}.`,
     );
+    // (#7860) The partial is rewritten after every batch, so a shard killed by its step timeout still uploads what
+    // it ran; only the final write, with every file scored, is `complete`.
+    const writePartial = (results) => {
+      if (!env.PARTIAL_OUT) return;
+      const { summary: partialSummary, unexpectedPasses: partialPasses } = summarizeResults(results, toRel, shard);
+      const partial = {
+        format: PARTIAL_FORMAT,
+        suite: opts.suite,
+        sha,
+        ...toPartial(partialSummary, shard),
+        complete: slice.every((f) => results.has(f)),
+        expected: [...slice].sort(),
+        unexpectedPasses: [...partialPasses].sort(),
+        flakes,
+      };
+      writeFileSync(env.PARTIAL_OUT, `${JSON.stringify(partial, null, 2)}\n`);
+    };
     let results;
     try {
-      results = await runFiles(root, toRel, slice, { label: shard ? `shard ${shard}` : "suite" });
+      results = await runFiles(root, toRel, slice, {
+        label: shard ? `shard ${shard}` : "suite",
+        onProgress: writePartial,
+      });
       if (known) flakes = await confirmChanges(root, toRel, results, known);
     } catch (e) {
       console.error(`known-failures-gate: ${e.message}`);
@@ -901,19 +944,8 @@ async function main(argv, env) {
     if (shard) summary.shards.push(shard);
     expected = new Set(slice);
     if (!shard) diskFiles = present = population;
-    if (env.PARTIAL_OUT) {
-      const partial = {
-        format: PARTIAL_FORMAT,
-        suite: opts.suite,
-        sha,
-        ...toPartial(summary, shard),
-        expected: [...slice].sort(),
-        unexpectedPasses: [...unexpectedPasses].sort(),
-        flakes,
-      };
-      writeFileSync(env.PARTIAL_OUT, `${JSON.stringify(partial, null, 2)}\n`);
-      console.log(`known-failures-gate: wrote partial ${env.PARTIAL_OUT}`);
-    }
+    writePartial(results);
+    if (env.PARTIAL_OUT) console.log(`known-failures-gate: wrote partial ${env.PARTIAL_OUT}`);
   }
 
   const allowances = loadAllowances(root, baseline);

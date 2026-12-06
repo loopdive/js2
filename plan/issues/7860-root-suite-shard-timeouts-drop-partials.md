@@ -1,7 +1,8 @@
 ---
 id: 7860
 title: "Root-suite gate: a timed-out shard uploads no partial and the job still reports success"
-status: in-progress
+status: done
+completed: 2026-12-06
 assignee: ttraenkler/T-main-red2
 created: 2026-12-06
 updated: 2026-12-06
@@ -60,29 +61,36 @@ Other `continue-on-error` sites in `ci.yml` (none hides a timeout the same way, 
 
 ## Implementation Plan
 
-Changes in `scripts/known-failures-gate.mjs` and `.github/workflows/ci.yml` only. No baseline is added.
+Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `docs/ci-policy.md`. No baseline is added.
 
-1. **Incremental partial.** `runFiles` already works in batches of 150 files. After each batch the gate rewrites
-   `PARTIAL_OUT` from the results so far, marked `complete: false`. The final write sets `complete: true`. A kill
-   mid-run therefore leaves the partial of every finished batch.
-2. **Shard deadline inside the gate.** `KNOWN_FAILURES_DEADLINE_MIN` (set to 85 in CI, below the 100-minute step
-   limit): once it has passed, no new batch starts. The files never run are recorded in the partial as `notRun`, and
-   the script exits after writing it. A timeout then becomes a visible, scorable "not run" list instead of a lost
-   shard.
-3. **Loud coverage failure.** The merge treats a partial with `complete: false` or a non-empty `notRun` as an
-   integrity failure. That joins the existing "missing partial" and "file absent from the report" failures. The
-   gate writes `coverage=incomplete` to `$GITHUB_OUTPUT` whenever the run cannot be scored completely, and a
-   following step without `continue-on-error` fails `issue-tests-gate` with `::error::`. Seed mode stays advisory
-   for the red set only. These jobs are skipped on pull requests, and in merge groups the shards are cancelled, so
-   this cannot block auto-enqueue (#3878). It turns red only on a push run to main, which is where it must.
-4. **Shards: 8 → 12**, still round-robin. 602+ minutes over 12 shards is about 50 minutes per shard, against a
-   deadline of 85. The matrix, `SHARD: n/12` and the step name change together.
-- **Tests:** `tests/issue-7860-*.test.ts` (unit, on the exported functions):
-  - a partial written mid-run carries the finished files and `complete: false`;
-  - `mergeKnownPartials` reports an incomplete partial and a `notRun` list as integrity failures;
-  - the deadline stops new batches and lists the remaining files as `notRun`.
-- **Code-quality criterion:** one partial writer used by both the incremental and the final write, and no second
-  coverage check: the new cases feed the existing integrity list.
+1. **Incremental partial.** `runFiles` takes an `onProgress(results)` callback and calls it after every batch and
+   every serial re-run. The shard path has one `writePartial` helper, used both by that callback and by the final
+   write. A partial is `complete` only when every file of its slice has a result, so a step killed mid-run leaves
+   the partial of everything that finished, marked `complete: false`.
+2. **In-gate deadline.** With `KNOWN_FAILURES_DEADLINE_MIN` set (85 in CI, below the 100-minute step limit), no new
+   vitest invocation starts after the deadline, and each one's timeout is capped at the time left. The files the
+   shard never ran stay out of its report. They are already in its `expected` list, so the merge names them
+   ("expected by its shard but absent from the report"); no separate `notRun` list is needed.
+3. **Loud coverage failure.**
+   - `mergeKnownPartials` reports a `complete: false` partial as a run failure.
+   - `scoreKnownFailures` makes seed mode fail a run that cannot be scored: an integrity failure or an unexplained
+     problem. Seed mode still passes any red set.
+   - With that, the merged `Gate the merged root suite` step needs no `continue-on-error`, and drops it. These jobs
+     are skipped on pull requests, so this cannot make a PR `UNSTABLE` (#3878).
+   - The shard step keeps `continue-on-error` in seed mode: the merged gate is where a lost or incomplete shard
+     fails.
+4. **Shards: 8 → 12**, still round-robin (`shardSlice`). 602+ minutes over 12 is about 50 minutes per shard, against
+   the 85-minute deadline.
+
+- **Tests:** `tests/issue-7860-known-failures-incomplete-shard.test.ts`, 4 rows:
+  - seed mode fails a merged run that lost a partial;
+  - seed mode still exits 0 for a complete run;
+  - an incomplete partial is a run failure;
+  - a shard past its deadline writes an incomplete partial and fails.
+  On main's script the three refusal rows fail. Existing gate tests stay green: `known-failures-gate` 17/17,
+  `issue-7014` 5/5, `issue-7014-integrity` 28/28, `issue-3340` 3/3, `issue-1897` 5/5, `issue-3934` 63/63.
+- **Code-quality criterion:** one partial writer, and no second coverage check: an incomplete partial joins the
+  existing integrity list.
 
 ## Out of scope
 

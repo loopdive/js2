@@ -1044,8 +1044,8 @@ jobs:
   #
   # Sharded exactly like equivalence-shard / equivalence-gate (#6785): each
   # shard gates its own files and uploads a partial; `issue-tests-gate`
-  # merges the eight, and a missing, duplicated or cross-commit partial — or a
-  # file on disk that reached no report — fails it. Each shard runs vitest's
+  # merges the twelve, and a missing, duplicated, cross-commit or incomplete
+  # partial — or a file on disk that reached no report — fails it (#7860). Each shard runs vitest's
   # default fork count (3 on a 4-vCPU runner) with a crash-safe reporter: a
   # worker that dies of OOM no longer erases the shard (it did on 4 of 12
   # shards of issue-tests.yml run 36962288398); the files it was running are
@@ -1054,10 +1054,11 @@ jobs:
   #
   # TWO-PHASE ROLLOUT. Until the post-merge bank seeds the baseline from a
   # complete run on main, the gate is in SEED mode: it prints the proposed
-  # red list and exits 0, and both gate steps are continue-on-error, so a
-  # not-yet-required job can never make a PR UNSTABLE (which `auto-enqueue`
-  # skips, #3878/#3904). From the first seeded commit on, both steps are
-  # fatal, and `issue-tests-gate` is ready to be added to the main ruleset
+  # red list and exits 0, and the shard step is continue-on-error. The merged
+  # gate fails only a run that cannot be scored (#7860); the jobs are skipped
+  # on pull requests, so a not-yet-required job can never make a PR UNSTABLE
+  # (which `auto-enqueue` skips, #3878/#3904). From the first seeded commit
+  # on, both steps are fatal, and `issue-tests-gate` is ready to be added to the main ruleset
   # (scripts/enable-branch-protection.sh REQUIRED_AFTER_SEEDING,
   # docs/ci-policy.md §7). A PR excuses a file it must leave red with
   # `known-failures-allow:` in its own issue frontmatter — never by editing
@@ -1070,7 +1071,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # (#7860) 12, not 8: the 8 shards' step medians summed to 602+ minutes, so even a perfect split ran each
+        # near the 100-minute step limit and 14 of 15 main runs lost a shard to it.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
       # Same toolchain-light engine as the changed-root gate in `quality`.
       JS2WASM_EVAL_ENGINE: interpreter
@@ -1103,13 +1106,17 @@ jobs:
             echo "seeded=false" >> "$GITHUB_OUTPUT"
             echo "No scripts/issue-tests-baseline.json yet — seed mode (advisory, #6783)."
           fi
-      - name: Run and gate root-suite shard ${{ matrix.shard }}/8
+      - name: Run and gate root-suite shard ${{ matrix.shard }}/12
         continue-on-error: ${{ steps.mode.outputs.seeded != 'true' }}
         # Below the job budget, so a stuck shard fails THIS step — which seed
-        # mode tolerates — instead of timing out the whole job.
+        # mode tolerates — instead of timing out the whole job. (#7860) The gate
+        # stops starting vitest at its own deadline, 15 minutes earlier, and
+        # rewrites its partial after every batch, so even a killed step uploads
+        # what ran and the merged gate names what did not.
         timeout-minutes: 100
         env:
-          SHARD: ${{ matrix.shard }}/8
+          SHARD: ${{ matrix.shard }}/12
+          KNOWN_FAILURES_DEADLINE_MIN: "85"
           PARTIAL_OUT: issue-tests-partial-${{ matrix.shard }}.json
           KNOWN_FAILURES_FETCH_BASE: "1"
         run: node scripts/known-failures-gate.mjs --suite issue-tests
@@ -1168,8 +1175,10 @@ jobs:
           pattern: issue-tests-partial-*
           path: issue-tests-partials
           merge-multiple: true
+      # (#7860) Not continue-on-error: seed mode already exits 0 for any red set,
+      # and fails only a run that cannot be scored (a lost or incomplete shard
+      # partial, a file no report carries), which must never pass silently.
       - name: Gate the merged root suite (#6783)
-        continue-on-error: ${{ steps.mode.outputs.seeded != 'true' }}
         env:
           MERGE_PARTIALS_DIR: issue-tests-partials
           KNOWN_FAILURES_FETCH_BASE: "1"
