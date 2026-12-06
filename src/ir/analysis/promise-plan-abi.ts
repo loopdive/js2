@@ -11,12 +11,12 @@ import type { IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type {
   IrAsyncPlan,
+  IrAsyncPlanInvariantCode,
   IrAsyncRuntimeIntent,
   IrAsyncState,
   IrAsyncStateId,
   IrCanonicalPromiseAbi,
 } from "../core/async-plan.js";
-import type { IrAsyncPlanInvariantCode } from "./async-plan.js";
 
 export type PromisePlanReport = (
   code: Extract<

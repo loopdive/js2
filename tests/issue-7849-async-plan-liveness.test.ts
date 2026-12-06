@@ -11,7 +11,10 @@ import { irVal } from "../src/ir/core/types.js";
 const EXTERN = irVal({ kind: "externref" });
 
 describe("#7849 async plan liveness", () => {
-  it("reports duplicate state ids with different bodies instead of looping in the liveness fixpoint", () => {
+  // The draft of #7849 keyed local liveness by array index; its fixpoint never settled on these
+  // two id-1 states (no successors, different uses).
+  // Duplicates that differ in their edges still loop on main as well; that is a separate issue.
+  it("keys local liveness by state id, so duplicates with the same successor edges report duplicate-state", () => {
     const reason = asValueId(0);
     const plan: IrAsyncPlan = {
       schemaVersion: 1,

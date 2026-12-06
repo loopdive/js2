@@ -114,7 +114,7 @@ function stateLiveness(state: IrAsyncState, isEntry: boolean, params: readonly I
   return { defs, usesBeforeDef };
 }
 
-/** The plan graph that liveness reads; a producer asks it before it has filled in `live`. */
+/** The part of a plan that liveness reads. A producer passes its states with `live: []` and fills them from the result. */
 type IrAsyncPlanGraph = Pick<IrAsyncPlan, "entry" | "params" | "states">;
 
 /**

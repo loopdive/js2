@@ -97,18 +97,23 @@ Correctness:
 - `check:prepared-bytes` identical to main.
 - gc `byte-diff-corpus --corpus sample` IDENTICAL.
 - The async plan tests keep the results they have on main. A new test, `tests/issue-7849-async-plan-liveness.test.ts`,
-  pins that duplicate state ids with different bodies report `duplicate-state` instead of looping in the liveness
-  fixpoint. Review round 1 found that hang in a first draft.
+  pins that local liveness is keyed by state id. A first draft keyed it by array index and never settled on two
+  states that share an id but have no successors but different uses; review round 1 found it.
+- Known and unchanged: on main, too, the fixpoint never settles when duplicate state ids differ in their edges
+  (round 2 repro: states `0: goto 1`, `1: goto 2`, `1: complete`, `2: reject p0`). Fixing it changes the verdict for
+  duplicate ids, so it is a follow-up issue, not part of this zero-behaviour-change refactor.
 - Node 25, and acorn M1 and M2 unchanged.
 
 Code quality:
 - One liveness implementation in `src/ir/`: grep for `stateLiveness` finds only `analysis/async-plan-graph.ts`.
-- The generic verifier has no Promise vocabulary. Every `promise.*` intent and the canonical Promise ABI live in
-  `promise-plan-abi.ts`.
+- The generic verifier has no Promise vocabulary. Every `promise.*` intent the verifier checks, and the canonical
+  Promise ABI, live in `promise-plan-abi.ts`. Producers still write the intents they need.
+- `IrAsyncPlanInvariantCode` moves to `core/async-plan.ts`, so the Promise module and the verifier share it without a
+  type-only import cycle. `analysis/async-plan.ts` re-exports it.
 - Moved code is verbatim. `asyncPlanLiveIn` is the verifier's fixpoint, still keyed by state id, and it takes the
   verifier's handler table instead of rebuilding it. The "live across a suspend" set is one helper,
   `suspendLiveValues`, used by the verifier and the producer.
-- No loc or func budget grant: `analysis/async-plan.ts` goes from 855 to 625 lines and `async-linear-prepare.ts` from 610 to 535.
+- No loc or func budget grant: `analysis/async-plan.ts` goes from 855 to 592 lines and `async-linear-prepare.ts` from 610 to 535.
 
 ## Overlap
 

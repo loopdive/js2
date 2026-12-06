@@ -36,19 +36,16 @@ export { canonicalPromiseAbi, irAsyncPlanNeedsNumberBridge } from "./promise-pla
 import type {
   IrAsyncStateId,
   IrAsyncHandlerId,
-  IrCanonicalPromiseAbi,
-  IrAsyncRuntimeIntent,
-  IrAsyncPlanValue,
+  IrAsyncPlanInvariantCode,
   IrAsyncSpill,
-  IrAsyncSpillUpdate,
   IrAsyncState,
   IrAsyncHandler,
-  IrAsyncTerminator,
   IrAsyncPlan,
 } from "../core/async-plan.js";
 export type {
   IrAsyncStateId,
   IrAsyncHandlerId,
+  IrAsyncPlanInvariantCode,
   IrCanonicalPromiseAbi,
   IrAsyncRuntimeIntent,
   IrAsyncPlanValue,
@@ -75,36 +72,6 @@ export function asAsyncStateId(value: number): IrAsyncStateId {
 export function asAsyncHandlerId(value: number): IrAsyncHandlerId {
   return value as IrAsyncHandlerId;
 }
-
-export type IrAsyncPlanInvariantCode =
-  | "forbidden-data"
-  | "invalid-owner"
-  | "invalid-abi"
-  | "duplicate-value"
-  | "unknown-value"
-  | "value-type-mismatch"
-  | "missing-value-definition"
-  | "duplicate-value-definition"
-  | "duplicate-spill"
-  | "missing-spill"
-  | "unused-spill"
-  | "unknown-spill-update"
-  | "duplicate-spill-update"
-  | "spill-update-type-mismatch"
-  | "invalid-spill-update"
-  | "duplicate-state"
-  | "unknown-state"
-  | "unreachable-state"
-  | "invalid-resume"
-  | "unlowered-async-control"
-  | "duplicate-handler"
-  | "unknown-handler"
-  | "handler-cycle"
-  | "invalid-handler"
-  | "unknown-runtime-intent"
-  | "duplicate-runtime-intent"
-  | "missing-runtime-intent"
-  | "liveness-mismatch";
 
 export interface IrAsyncPlanVerifyError {
   readonly code: IrAsyncPlanInvariantCode;
