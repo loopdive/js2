@@ -218,3 +218,39 @@ functions, IIFEs, closures and static fields; `const` writes; mixed unions; `nul
 6. Comment narrating `reachableScriptVarHome`: removed.
 7. `lexicalHome`'s return: doc says only `dynamic` is read.
 8. Missing evidence: this section.
+
+## Slice 2 classification (measured, main `ee7d6e59`, 2026-12-06)
+
+The 318 tests slice 1 left open (142 still at the wall, 176 honest fails), rerun on main `ee7d6e59` (after #7892)
+with `TEST262_TARGET=standalone TEST262_COMPILER_PATH=ir`, grouped by the first refusal or abort that stops them.
+Status on that run: 142 compile_error, 176 fail.
+
+| Tests | First stop | Kind |
+|---|---|---|
+| 121 | `testPropertyOfStrings` (harness `regExpUtils.js`) aborts: `for-of iterable type dynamic not supported in slice 6` | abort |
+| 63 | wall: module binding `print` (harness `doneprintHandle.js`, a host global) — `not-direct` | wall |
+| 26 | wall: module binding `arg` — `unsupported` (a number part) | wall |
+| 18 | run-time trap `__js_value_unsupported_at` (Array, Function, Iterator, String, RegExp match-indices) | trap |
+| 20 | wall: module binding `binding` — `not-direct` | wall |
+| 9 | wall: module binding `x` — `not-direct` (`with` scopes) | wall |
+| 7 | abort: `ClassExpression` in a module-init closure | abort |
+| 5 | abort: TDZ check with no Prepared throw in a module-init closure | abort |
+| 5 | wall: `__globalObject` — `not-direct` | wall |
+| 5 | trap in an unmodelled built-in prototype (`%Date.prototype%` 4, `%RegExp.prototype%` 1) | trap |
+| 4 each | aborts: for-of head shape; `ClassDeclaration` before tail; capability-deferred binary operator; wall: `relativeTo` | mixed |
+| 34 | 22 smaller groups of 1–2 tests (walls on `NaN`, `Infinity`, `undefined`, `varTarget`, …; aborts on `ImportKeyword`, out-of-scope identifiers, …) | mixed |
+
+### Yield of the largest group (measured)
+
+The 121 tests (114 `built-ins/RegExp/unicodeSets`, 7 `built-ins/RegExp/property-escapes`) all stop in one harness
+function. Two local probes on `ee7d6e59`, editing an uncommitted copy of `regExpUtils.js` only:
+
+1. The two `for (let string of …Strings)` loops as index loops: all 121 move to the next abort in the same function,
+   `template substitution lowered to dynamic, which has no number→string provider`.
+2. Also the two failure messages as plain strings: **121 / 121 pass.**
+
+Both loops and both messages run only when an assertion fails, so the happy path needs the two lowerings to exist,
+not to be fast. The yield of slice 2 is therefore 121 tests, from two mechanisms the IR does not have on the Prepared
+path: a `for-of` over a dynamic iterable (an array at run time here), and a template substitution of dynamic values.
+Neither is a module-binding storage question: slice 2 leaves this issue's wall and should be filed as its own issue
+under #7354.
