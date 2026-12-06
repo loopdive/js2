@@ -21,8 +21,8 @@ const EXTERNREF: IrType = irVal({ kind: "externref" });
 interface Source {
   readonly code: string;
   readonly params: readonly IrType[];
-  /** The return completion's type; null for `return;`. */
-  readonly returns: IrType | null;
+  /** The return completion's type; null for `return;`; absent to read it from the source annotation. */
+  readonly returns?: IrType | null;
 }
 
 function lower(source: Source, lowersGenerators: boolean) {
@@ -31,7 +31,7 @@ function lower(source: Source, lowersGenerators: boolean) {
   return lowerFunctionAstToIr(fn, {
     ownerUnitId: identities.next(fn.name!.text).unitId,
     paramTypeOverrides: source.params,
-    returnTypeOverride: source.returns,
+    ...(source.returns === undefined ? {} : { returnTypeOverride: source.returns }),
     ...generatorLoweringOption(lowersGenerators),
   });
 }
@@ -123,6 +123,12 @@ describe("#7850 generator producer", () => {
     ["a yield inside if", "function* branch(n: number) { if (n > 0) { yield n; } return; }", F64],
   ])("refuses %s as body-shape-rejected", (_shape, code, param) => {
     expect(produce({ code, params: [param], returns: null })).toBe("body-shape-rejected");
+  });
+
+  // The completion type must come from the caller's override: a `Generator<…>` annotation is not one.
+  it("refuses a generator whose result type would come from its Generator<…> annotation", () => {
+    const code = "function* annotated(n: number): Generator<number> { yield n; return; }";
+    expect(produce({ code, params: [F64] })).toBe("type-resolution-unsupported");
   });
 
   it("without the option still refuses the generator at build (the JS-host lane's behaviour)", () => {

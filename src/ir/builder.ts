@@ -1657,19 +1657,24 @@ export class IrFunctionBuilder {
     return result;
   }
 
-  /** (#7850) Emit `gen.start`, or `gen.yield operand`; the result is the value the resuming `next` sends. */
-  emitGenSuspend(operand?: IrValueId): IrValueId {
+  /** (#7850) Emit `gen.start` (GeneratorStart); the result is the ignored first `next` argument. */
+  emitGenStart(): IrValueId {
+    return this.emitGenSuspend((result, resultType) => ({ kind: "gen.start", result, resultType }));
+  }
+
+  /** (#7850) Emit `gen.yield operand`; the result is the value the resuming `next` sends. */
+  emitGenYield(operand: IrValueId): IrValueId {
+    return this.emitGenSuspend((result, resultType) => ({ kind: "gen.yield", operand, result, resultType }));
+  }
+
+  private emitGenSuspend(instr: (result: IrValueId, resultType: IrType) => IrInstr): IrValueId {
     if (this.funcKind !== "generator") {
-      throw new Error(`IrFunctionBuilder: emitGenSuspend requires funcKind=generator (${this.id.name})`);
+      throw new Error(`IrFunctionBuilder: generator suspensions require funcKind=generator (${this.id.name})`);
     }
     const result = this.allocator.fresh();
     const resultType = irDynamic();
     this.valueTypes.set(result, resultType);
-    this.pushInstr(
-      operand === undefined
-        ? { kind: "gen.start", result, resultType }
-        : { kind: "gen.yield", operand, result, resultType },
-    );
+    this.pushInstr(instr(result, resultType));
     return result;
   }
 

@@ -10,14 +10,15 @@
 import { ASYNC_RUNTIME_FEATURES, isAsyncRuntimeFeature } from "../core/async-intents.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
-import type {
-  IrAsyncFunctionPlan,
-  IrAsyncPlan,
-  IrAsyncPlanInvariantCode,
-  IrAsyncRuntimeIntent,
-  IrAsyncState,
-  IrAsyncStateId,
-  IrCanonicalPromiseAbi,
+import {
+  suspendOperand,
+  type IrAsyncFunctionPlan,
+  type IrAsyncPlan,
+  type IrAsyncPlanInvariantCode,
+  type IrAsyncRuntimeIntent,
+  type IrAsyncState,
+  type IrAsyncStateId,
+  type IrCanonicalPromiseAbi,
 } from "../core/async-plan.js";
 
 export type PlanAbiReport = (
@@ -34,6 +35,13 @@ export type PlanAbiReport = (
   state?: IrAsyncStateId,
 ) => void;
 
+/** The checks one plan kind's ABI adds to the kind-neutral graph verifier, bound to the plan once. */
+export interface PlanAbiChecks {
+  readonly abi: () => void;
+  readonly resolve: (state: IrAsyncState, values: ReadonlyMap<IrValueId, IrType>) => void;
+  readonly runtimeIntents: () => void;
+}
+
 const runtimeIntentOrder: readonly IrAsyncRuntimeIntent[] = ASYNC_RUNTIME_FEATURES;
 const runtimeIntentRank = new Map(runtimeIntentOrder.map((intent, index) => [intent, index] as const));
 
@@ -48,7 +56,7 @@ export function canonicalPromiseAbi(fulfillmentType: IrType | null): IrCanonical
   });
 }
 
-export function verifyCanonicalPromiseAbi(plan: IrAsyncFunctionPlan, report: PlanAbiReport): void {
+function verifyCanonicalPromiseAbi(plan: IrAsyncFunctionPlan, report: PlanAbiReport): void {
   const abi = plan.abi;
   if (
     abi.kind !== "canonical-promise" ||
@@ -81,29 +89,18 @@ export function verifyResolveOperand(
   }
 }
 
-/** A `resolve` terminator settles the Promise, so its operand must match the ABI's fulfillment type. */
-export function verifyPromiseSettlement(
-  plan: IrAsyncFunctionPlan,
-  state: IrAsyncState,
-  values: ReadonlyMap<IrValueId, IrType>,
-  report: PlanAbiReport,
-): void {
-  verifyResolveOperand(plan.abi.fulfillmentType, "Promise", state, values, report);
-}
-
-/** Typed primitive crossings need number boxing/unboxing at the Promise runtime boundary. */
+/** Typed primitive crossings need number boxing/unboxing at the runtime boundary. */
 export function irAsyncPlanNeedsNumberBridge(plan: IrAsyncPlan): boolean {
   const types = new Map(plan.values.map(({ value, type }) => [value, type] as const));
-  const number = (type: IrType | undefined): boolean => type?.kind === "val" && type.val.kind === "f64";
+  const number = (value: IrValueId | undefined): boolean => {
+    const type = value === undefined ? undefined : types.get(value);
+    return type?.kind === "val" && type.val.kind === "f64";
+  };
   return plan.states.some(
     (state) =>
-      number(state.resume?.type) ||
-      (state.terminator.kind === "suspend" &&
-        state.terminator.cause === undefined &&
-        number(types.get(state.terminator.awaited))) ||
-      (state.terminator.kind === "resolve" &&
-        state.terminator.value !== undefined &&
-        number(types.get(state.terminator.value))),
+      (state.resume?.type.kind === "val" && state.resume.type.val.kind === "f64") ||
+      (state.terminator.kind === "suspend" && number(suspendOperand(state.terminator))) ||
+      (state.terminator.kind === "resolve" && number(state.terminator.value)),
   );
 }
 
@@ -164,14 +161,22 @@ export function verifyRuntimeIntentSet(
   }
 }
 
-/** The declared runtime intents are known, unique, and cover what the plan's Promise needs. */
-export function verifyPromiseRuntimeIntents(plan: IrAsyncFunctionPlan, report: PlanAbiReport): void {
-  verifyRuntimeIntentSet(
-    plan,
-    { name: "semantic async", admits: isAsyncRuntimeFeature },
-    requiredRuntimeIntents(plan),
-    report,
-  );
+/**
+ * The Promise ABI's checks: its literal shape; a `resolve` settles the Promise, so its operand matches the
+ * fulfillment type; the declared intents are known, unique, and cover what the plan's Promise needs.
+ */
+export function promisePlanAbiChecks(plan: IrAsyncFunctionPlan, report: PlanAbiReport): PlanAbiChecks {
+  return {
+    abi: () => verifyCanonicalPromiseAbi(plan, report),
+    resolve: (state, values) => verifyResolveOperand(plan.abi.fulfillmentType, "Promise", state, values, report),
+    runtimeIntents: () =>
+      verifyRuntimeIntentSet(
+        plan,
+        { name: "semantic async", admits: isAsyncRuntimeFeature },
+        requiredRuntimeIntents(plan),
+        report,
+      ),
+  };
 }
 
 export function sortPromiseRuntimeIntents(intents: readonly IrAsyncRuntimeIntent[]): IrAsyncRuntimeIntent[] {

@@ -3,6 +3,7 @@
 import type { IrBindingId } from "../../shared/contracts/ir-identity.js";
 import type { IrInstr } from "../core/nodes.js";
 import { irTypeEquals } from "../core/types.js";
+import { awaitedOperand } from "../core/async-plan.js";
 import { irCallableBindingKey } from "../core/callable-bindings.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import type { ValType } from "../../wasm/model/instructions.js";
@@ -181,8 +182,7 @@ export class FrameOperations<B extends FrameBridge> {
       const term = state.terminator;
       switch (term.kind) {
         case "suspend":
-          if (term.cause !== undefined) gap(`${term.cause} suspend in an async frame`, index);
-          this.convert(this.type(Number(term.awaited), index), ext, index);
+          this.convert(this.type(Number(awaitedOperand(term)), index), ext, index);
           break;
         case "resolve":
           if (term.value === undefined) this.undefined();

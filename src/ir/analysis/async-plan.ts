@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Backend-neutral async suspension plan.
+ * Backend-neutral resumable plan: an async function's or (#7850) a sync
+ * generator's suspension graph.
  *
  * This is the preparation boundary needed by #1042/#1373b: source analysis
- * produces one immutable state graph and every async backend consumes that
+ * produces one immutable state graph and every resumable backend consumes that
  * graph. The contract deliberately contains only structural IR identities,
- * IR values/types/instructions, and semantic Promise/scheduler intents. It has
+ * IR values/types/instructions, and semantic runtime intents. It has
  * no TypeScript AST, checker, codegen context, callbacks, target selection, or
  * concrete Wasm indices.
  *
@@ -25,20 +26,10 @@ import {
   terminatorUses,
   type StateEdge,
 } from "./async-plan-graph.js";
-import {
-  sortPromiseRuntimeIntents,
-  verifyCanonicalPromiseAbi,
-  verifyPromiseRuntimeIntents,
-  verifyPromiseSettlement,
-  type PlanAbiReport,
-} from "./promise-plan-abi.js";
-import {
-  verifyGeneratorAbi,
-  verifyGeneratorReturn,
-  verifyGeneratorRuntimeIntents,
-  verifySuspendCauses,
-} from "./generator-plan-abi.js";
+import { promisePlanAbiChecks, sortPromiseRuntimeIntents, type PlanAbiReport } from "./promise-plan-abi.js";
+import { generatorPlanAbiChecks, verifySuspendCauses } from "./generator-plan-abi.js";
 export { canonicalPromiseAbi, irAsyncPlanNeedsNumberBridge } from "./promise-plan-abi.js";
+export { awaitedOperand } from "../core/async-plan.js";
 import type {
   IrAsyncStateId,
   IrAsyncHandlerId,
@@ -341,8 +332,9 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
   if (typeof plan.ownerUnitId !== "string" || !plan.ownerUnitId.startsWith("ir-unit:v1:")) {
     addError(errors, "invalid-owner", "ownerUnitId must be a structural IrUnitId");
   }
-  if (plan.kind === "generator") verifyGeneratorAbi(plan, report);
-  else verifyCanonicalPromiseAbi(plan, report);
+  const abiChecks =
+    plan.kind === "generator" ? generatorPlanAbiChecks(plan, report) : promisePlanAbiChecks(plan, report);
+  abiChecks.abi();
   verifySuspendCauses(plan, report);
 
   const values = new Map<IrValueId, IrType>();
@@ -463,8 +455,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
         );
       }
     }
-    if (plan.kind === "generator") verifyGeneratorReturn(plan, state, values, report);
-    else verifyPromiseSettlement(plan, state, values, report);
+    abiChecks.resolve(state, values);
     for (const edge of stateEdges(state, handlers)) {
       if (!states.has(edge.target)) {
         addError(errors, "unknown-state", `state ${state.id} targets unknown state ${edge.target}`, state.id);
@@ -537,8 +528,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
     }
   }
 
-  if (plan.kind === "generator") verifyGeneratorRuntimeIntents(plan, report);
-  else verifyPromiseRuntimeIntents(plan, report);
+  abiChecks.runtimeIntents();
   return Object.freeze(errors);
 }
 

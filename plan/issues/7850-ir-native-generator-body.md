@@ -320,7 +320,7 @@ Code quality:
   copy of the split loop, `makeHelper` or the spill derivation.
 - `generator-plan-abi.ts` mirrors `promise-plan-abi.ts` (file shape, report type); `generatorLoweringOption` sits next
   to `generatorSelectionOption`. Each new module is under 300 lines.
-- `from-ast.ts`: net growth ≤ 0. No `loc-budget-allow` or `func-budget-allow`.
+- `from-ast.ts`: net growth ≤ 0. Grants only for the switch arms and union lines of the two new kinds (`gen.start`/`gen.yield`), listed in the frontmatter.
 - An adversarial review (CLAUDE.md IR rule 2) is recorded in the PR body.
 
 ## Risks and open questions

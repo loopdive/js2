@@ -15,7 +15,7 @@
 import { ASYNC_RUNTIME_FEATURES } from "./async-runtime-providers.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./analysis/async-plan.js";
 import { asyncPlanLiveIn, suspendLiveValues } from "./analysis/async-plan-graph.js";
-import { generatorAbi } from "./analysis/generator-plan-abi.js";
+import { generatorAbi, generatorRuntimeIntents } from "./analysis/generator-plan-abi.js";
 import {
   suspendOperand,
   type IrAsyncHandler,
@@ -99,7 +99,6 @@ export const ASYNC_SUSPENSION: SuspensionProfile = {
   }),
 };
 
-/** A generator's return value crosses to the caller like a yielded one, so an f64 return also needs the bridge. */
 export const GENERATOR_SUSPENSION: SuspensionProfile = {
   funcKind: "generator",
   suspension: (instr, resolve) =>
@@ -111,12 +110,7 @@ export const GENERATOR_SUSPENSION: SuspensionProfile = {
   contract: (completionType, numberOperand) => ({
     kind: "generator",
     abi: generatorAbi(completionType),
-    runtimeIntents: [
-      "value.undefined",
-      ...(numberOperand || (completionType !== null && irTypeEquals(completionType, F64))
-        ? ["promise.number.bridge" as const]
-        : []),
-    ],
+    runtimeIntents: generatorRuntimeIntents(completionType, numberOperand),
   }),
 };
 

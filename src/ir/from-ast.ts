@@ -2178,7 +2178,7 @@ export function lowerFunctionAstToIr(
   if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
   // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
   if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
-  if (isGenerator) builder.emitGenSuspend(); // (#7850) GeneratorStart: the body runs on the first `next`
+  if (isGenerator) builder.emitGenStart(); // (#7850) GeneratorStart: the body runs on the first `next`
   if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
   checkLogicalVectorConsumption(cx);
@@ -10801,7 +10801,7 @@ function lowerYield(expr: ts.YieldExpression, cx: LowerCtx): void {
     ? lowerExpr(expr.expression, cx, externref)
     : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
   const native = asVal(cx.builder.typeOf(value))?.kind;
-  cx.builder.emitGenSuspend(native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value));
+  cx.builder.emitGenYield(native === "f64" || native === "i32" ? value : coerceIrValueToExternref(cx.builder, value));
 }
 
 /**

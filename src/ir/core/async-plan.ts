@@ -1,11 +1,12 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * Backend-neutral async suspension plan.
+ * Backend-neutral resumable plan: an async function's or (#7850) a sync
+ * generator's suspension graph.
  *
  * This is the preparation boundary needed by #1042/#1373b: source analysis
- * produces one immutable state graph and every async backend consumes that
+ * produces one immutable state graph and every resumable backend consumes that
  * graph. The contract deliberately contains only structural IR identities,
- * IR values/types/instructions, and semantic Promise/scheduler intents. It has
+ * IR values/types/instructions, and semantic runtime intents. It has
  * no TypeScript AST, checker, codegen context, callbacks, target selection, or
  * concrete Wasm indices.
  *
@@ -145,6 +146,12 @@ export function suspendOperand(terminator: IrAsyncSuspendTerminator): IrValueId 
   }
 }
 
+/** The awaited value of an async frame's suspend; the plan verifier admits no other cause in an async plan. */
+export function awaitedOperand(terminator: IrAsyncSuspendTerminator): IrValueId {
+  if (terminator.cause !== undefined) throw new Error(`a ${terminator.cause} suspend reached an async frame`);
+  return terminator.awaited;
+}
+
 export interface IrAsyncGotoTerminator {
   readonly site?: IrSiteId;
   readonly kind: "goto";
@@ -216,7 +223,7 @@ export function irAsyncPlanCompletionType(plan: IrAsyncPlan): IrType | null {
   return plan.kind === "async-function" ? plan.abi.fulfillmentType : plan.abi.returnType;
 }
 
-/** Invariant codes of the plan verifier (`analysis/async-plan.ts` and the Promise ABI checks it calls). */
+/** Invariant codes of the plan verifier (`analysis/async-plan.ts` and the Promise and generator ABI checks it calls). */
 export type IrAsyncPlanInvariantCode =
   | "forbidden-data"
   | "invalid-owner"

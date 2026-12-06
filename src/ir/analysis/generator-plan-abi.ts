@@ -7,18 +7,17 @@
  * `promise-plan-abi.ts`.
  */
 
-import type { IrValueId } from "../core/nodes.js";
-import type { IrType } from "../core/types.js";
+import { irTypeEquals, irVal, type IrType } from "../core/types.js";
+import type { IrAsyncPlan, IrAsyncRuntimeIntent, IrGeneratorAbi, IrGeneratorPlan } from "../core/async-plan.js";
 import {
-  suspendOperand,
-  type IrAsyncPlan,
-  type IrAsyncRuntimeIntent,
-  type IrAsyncState,
-  type IrGeneratorAbi,
-  type IrGeneratorPlan,
-} from "../core/async-plan.js";
-import { verifyResolveOperand, verifyRuntimeIntentSet, type PlanAbiReport } from "./promise-plan-abi.js";
+  irAsyncPlanNeedsNumberBridge,
+  verifyResolveOperand,
+  verifyRuntimeIntentSet,
+  type PlanAbiChecks,
+  type PlanAbiReport,
+} from "./promise-plan-abi.js";
 
+// Generators reuse `promise.number.bridge` for f64 → externref boxing; renaming the intent is deferred.
 const GENERATOR_RUNTIME_INTENTS: ReadonlySet<string> = new Set<IrAsyncRuntimeIntent>([
   "value.undefined",
   "promise.number.bridge",
@@ -28,10 +27,13 @@ export function generatorAbi(returnType: IrType | null): IrGeneratorAbi {
   return Object.freeze({ kind: "generator-object", version: 1, returnType });
 }
 
-export function verifyGeneratorAbi(plan: IrGeneratorPlan, report: PlanAbiReport): void {
-  if (plan.abi.kind !== "generator-object" || plan.abi.version !== 1) {
-    report("invalid-abi", "generators must expose generator-object ABI v1");
-  }
+/**
+ * The runtime intents of a generator plan: `undefined` completes every generator, and an f64 yielded
+ * (`numberOperand`) or returned value is boxed through the number bridge.
+ */
+export function generatorRuntimeIntents(completionType: IrType | null, numberOperand: boolean): IrAsyncRuntimeIntent[] {
+  const returnsNumber = completionType !== null && irTypeEquals(completionType, irVal({ kind: "f64" }));
+  return ["value.undefined", ...(numberOperand || returnsNumber ? ["promise.number.bridge" as const] : [])];
 }
 
 /**
@@ -60,39 +62,24 @@ export function verifySuspendCauses(plan: IrAsyncPlan, report: PlanAbiReport): v
   }
 }
 
-/** A `resolve` terminator is the return completion, so its operand must match the ABI's return type. */
-export function verifyGeneratorReturn(
-  plan: IrGeneratorPlan,
-  state: IrAsyncState,
-  values: ReadonlyMap<IrValueId, IrType>,
-  report: PlanAbiReport,
-): void {
-  verifyResolveOperand(plan.abi.returnType, "generator", state, values, report);
-}
-
-/** `undefined` completes every generator; an f64 yielded or returned value is boxed through the number bridge. */
-function requiredRuntimeIntents(plan: IrGeneratorPlan): ReadonlySet<IrAsyncRuntimeIntent> {
-  const required = new Set<IrAsyncRuntimeIntent>(["value.undefined"]);
-  const types = new Map(plan.values.map(({ value, type }) => [value, type] as const));
-  for (const { terminator } of plan.states) {
-    const crossing =
-      terminator.kind === "suspend"
-        ? suspendOperand(terminator)
-        : terminator.kind === "resolve"
-          ? terminator.value
-          : undefined;
-    const type = crossing === undefined ? undefined : types.get(crossing);
-    if (type?.kind === "val" && type.val.kind === "f64") required.add("promise.number.bridge");
-  }
-  return required;
-}
-
-/** The declared runtime intents are generator vocabulary, unique, and cover what the plan needs. */
-export function verifyGeneratorRuntimeIntents(plan: IrGeneratorPlan, report: PlanAbiReport): void {
-  verifyRuntimeIntentSet(
-    plan,
-    { name: "generator", admits: (intent) => GENERATOR_RUNTIME_INTENTS.has(intent) },
-    requiredRuntimeIntents(plan),
-    report,
-  );
+/**
+ * The generator ABI's checks: its literal shape; a `resolve` is the return completion, so its operand matches
+ * `abi.returnType`; the declared intents are generator vocabulary, unique, and cover what the plan needs.
+ */
+export function generatorPlanAbiChecks(plan: IrGeneratorPlan, report: PlanAbiReport): PlanAbiChecks {
+  return {
+    abi: () => {
+      if (plan.abi.kind !== "generator-object" || plan.abi.version !== 1) {
+        report("invalid-abi", "generators must expose generator-object ABI v1");
+      }
+    },
+    resolve: (state, values) => verifyResolveOperand(plan.abi.returnType, "generator", state, values, report),
+    runtimeIntents: () =>
+      verifyRuntimeIntentSet(
+        plan,
+        { name: "generator", admits: (intent) => GENERATOR_RUNTIME_INTENTS.has(intent) },
+        new Set(generatorRuntimeIntents(plan.abi.returnType, irAsyncPlanNeedsNumberBridge(plan))),
+        report,
+      ),
+  };
 }
