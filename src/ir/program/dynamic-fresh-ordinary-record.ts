@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  FRESH_RECORD_VALUES,
+  SHARED_RECORD_INITIALIZER,
+  DISTINCT_RECORD_INITIALIZER,
+  type FreshRecordInitializer,
+} from "../../shared/contracts/ordinary-record-layout.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { constantKeyOf } from "./dynamic-member-access.js";
+import { realmCall } from "./dynamic-realm-calls.js";
+import { statementIf } from "./dynamic-value-types.js";
+import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
+
+type Write = Extract<IrInstr, { kind: "dyn.member_set" }>;
+type Definitions = ReadonlyMap<IrValueId, IrInstr>;
+
+/** A literal value's existing definition, underneath its optional boxing. */
+function literalValue(value: IrValueId, definitions: Definitions): IrValueId | undefined {
+  const boxed = definitions.get(value);
+  const raw = boxed?.kind === "box" ? boxed.value : value;
+  const def = definitions.get(raw);
+  if (def?.kind === "string.const") return raw;
+  if (def?.kind === "const" && ["f64", "bool", "null"].includes(def.value.kind)) return raw;
+  if (def?.kind === "unary" && def.op === "f64.neg") {
+    const operand = definitions.get(def.rand);
+    if (operand?.kind === "const" && operand.value.kind === "f64") return raw;
+  }
+  return undefined;
+}
+
+function sameReceiver(first: Write, later: Write, definitions: Definitions): boolean {
+  if (first.recv === later.recv) return true;
+  const left = definitions.get(first.recv);
+  const right = definitions.get(later.recv);
+  return left?.kind === "dyn.current_this" && right?.kind === "dyn.current_this" && left.strict === right.strict;
+}
+
+interface WriteGroup {
+  readonly initializer: FreshRecordInitializer;
+  readonly end: number;
+  readonly writes: readonly Write[];
+  readonly prelude: readonly IrInstr[];
+  readonly slots: number;
+}
+
+function selectWriteGroup(
+  buffer: readonly IrInstr[],
+  start: number,
+  first: Write,
+  definitions: Definitions,
+  initializer: FreshRecordInitializer,
+): WriteGroup | undefined {
+  const value = literalValue(first.value, definitions);
+  const shared = initializer === SHARED_RECORD_INITIALIZER;
+  const width = FRESH_RECORD_VALUES[initializer].length;
+  if (shared && value === undefined) return undefined;
+  const writes: Write[] = [];
+  const prelude: IrInstr[] = [];
+  const keys: string[] = [];
+  // Allow a literal and box for each key and each value between the writes.
+  const end = Math.min(buffer.length, start + 5 * width);
+  for (let i = start; i < end; i++) {
+    const instr = buffer[i]!;
+    if (instr.kind === "dyn.member_set") {
+      if (
+        instr.result != null ||
+        !sameReceiver(first, instr, definitions) ||
+        (shared && literalValue(instr.value, definitions) !== value)
+      )
+        return undefined;
+      const key = constantKeyOf(definitions, instr.key);
+      if (key === undefined) return undefined;
+      keys.push(key);
+      writes.push(instr);
+      if (writes.length === width) {
+        // Uniform literal chains remain the responsibility of the shared-value form.
+        if (!shared && value !== undefined && writes.every((w) => literalValue(w.value, definitions) === value))
+          return undefined;
+        const slots = freshOrdinaryRecordSlots(keys, initializer);
+        return slots === undefined ? undefined : { initializer, end: i + 1, writes, prelude, slots };
+      }
+    } else if (
+      instr.kind === "string.const" ||
+      instr.kind === "const" ||
+      (instr.kind === "box" && instr.result !== null && literalValue(instr.result, definitions) !== undefined)
+    ) {
+      prelude.push(instr);
+    } else return undefined;
+  }
+  return undefined;
+}
+
+/** The guard can run once every pure operand is ready. On a miss, run the original ordered writes. */
+export function legalizeFreshOrdinaryRecordWrites(
+  buffer: readonly IrInstr[],
+  definitions: Definitions,
+  fresh: () => IrValueId,
+  lower: (instr: IrInstr) => IrInstr[],
+): IrInstr[] {
+  const out: IrInstr[] = [];
+  for (let i = 0; i < buffer.length; ) {
+    const first = buffer[i]!;
+    const group =
+      first.kind === "dyn.member_set"
+        ? (selectWriteGroup(buffer, i, first, definitions, SHARED_RECORD_INITIALIZER) ??
+          selectWriteGroup(buffer, i, first, definitions, DISTINCT_RECORD_INITIALIZER))
+        : undefined;
+    if (group === undefined || first.kind !== "dyn.member_set") {
+      out.push(...lower(first));
+      i++;
+      continue;
+    }
+    const slots = fresh();
+    const succeeded = fresh();
+    out.push(
+      ...group.prelude.flatMap(lower),
+      {
+        kind: "const",
+        value: { kind: "i32", value: group.slots },
+        result: slots,
+        resultType: { kind: "val", val: { kind: "i32" } },
+      },
+      realmCall(
+        group.initializer,
+        [
+          first.recv,
+          ...group.writes.map((write) => write.key),
+          ...(group.initializer === SHARED_RECORD_INITIALIZER
+            ? [first.value]
+            : group.writes.map((write) => write.value)),
+          slots,
+        ],
+        succeeded,
+      ),
+      statementIf(succeeded, [], group.writes.flatMap(lower)),
+    );
+    i = group.end;
+  }
+  return out;
+}

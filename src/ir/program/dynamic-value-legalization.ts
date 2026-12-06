@@ -46,6 +46,7 @@ import {
 import { IR_DYNAMIC_IN } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
+import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import {
   argumentsCount,
   dynamicConstruct,
@@ -395,7 +396,7 @@ export function legalizeDynamicValues(
     }
   };
   const mapBuffer = (buffer: readonly IrInstr[]): readonly IrInstr[] =>
-    buffer.flatMap((instr) => {
+    legalizeFreshOrdinaryRecordWrites(buffer, definitions, fresh, (instr) => {
       const nested = mapNestedBuffers(instr, mapBuffer);
       return expand(nested).map(inCarrierForm);
     });
