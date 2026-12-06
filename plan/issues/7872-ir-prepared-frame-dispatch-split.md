@@ -50,7 +50,7 @@ together with their second user, the generator engine.
 
 1. **Split the suspend arm by concern.** `term.awaited(...)` and `set(awaited)` stay in the caller, and so does the
    pure `park = [...stateTo(term.next), ...spill(term.live)]`, computed before the call. The output stays identical.
-   Two module-level functions take the rest, moved verbatim:
+   Two module-level functions take the rest. Their instruction sequences are unchanged; they return them directly:
    - `suspendHost(rt, call, awaited, pending, park)` (L251-262);
    - `suspendNative(rt, r, bound, awaited, pending, suspended, park)` (L264-318). `rt` is passed narrowed because
      `PreparedFrameResources` is not a union, so the caller's `r.runtime.kind` test does not narrow `r`.
@@ -91,7 +91,8 @@ together with their second user, the generator engine.
 - Measured line counts (the plan estimated about 155 for `emitPreparedFrame`): `emitPreparedFrame` 263 → 160,
   `suspendHost` 24, `suspendNative` 60 (50-line body plus prettier-split parameters), `entryBody` 32,
   `assertAllocatorUnchanged` 20, `callFor` 3.
-- No new interface, factory or seam. Every moved block is verbatim apart from its indentation and argument passing.
+- No new interface, factory or seam. Every extracted unit produces byte-identical output (pinned by the six fixture
+  hashes); the code differs from the original only in argument passing, direct returns and the shared `callFor`.
   The PR body shows `git diff --color-moved=dimmed-zebra` evidence for each moved block.
 - No new import edge from `runtime/` into `ir/` or `backend/` (`check:import-cycles`).
 - No `loc-budget-allow` or `func-budget-allow`.
@@ -108,7 +109,7 @@ Done on this branch, byte-identical (engine-output A/B on base `e327ab41` and he
   hash). `nativePreparedFrameKernel().publish` takes an optional plan so a native fixture can use the kernel's
   resources with its own states; it throws if a source frame is also set. `tests/issue-7872-prepared-frame-emission.test.ts`
   pins the SHA-256 of each module, taken on base (the first five on `e327ab41`, `native-mark-handled` on `b5158cde`).
-- Step 2: `entryBody(plan, r, bound)` and `assertAllocatorUnchanged(plan, r, bound)`, moved verbatim.
+- Step 2: `entryBody(plan, r, bound)` and `assertAllocatorUnchanged(plan, r, bound)`, extracted with byte-identical output.
   `entryBody` 32 lines, `assertAllocatorUnchanged` 20.
 - Step 1 landed: `suspendHost(rt, call, awaited, pending, park)` and
   `suspendNative(rt, r, bound, awaited, pending, suspended, park)`. Both return their sequence directly instead of
