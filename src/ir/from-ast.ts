@@ -66,6 +66,7 @@ import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
 import {
   isCommaExpression,
   isLexicalBindingWrite,
+  isNonReferenceName,
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
@@ -12097,7 +12098,7 @@ function lowerForOfDynamic(
   // reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not raise.
   const readsHead = ts.isIdentifier(stmt.expression)
     ? stmt.expression.text === name.text
-    : referencesNamed(name, stmt.expression).length > 0;
+    : referencesNamed(name, stmt.expression).some((id) => !isNonReferenceName(id));
   if ((flags & ts.NodeFlags.BlockScoped) === 0 || readsHead)
     throw new IrUnsupportedError(
       "body-shape-rejected",
