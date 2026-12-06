@@ -4,7 +4,12 @@ import { ts } from "../ts-api.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "./abi-bindings.js";
 import { irUnitCallableBindingId } from "./callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId } from "./identity.js";
-import { exportsAsValue, functionValueBindings, type CarrierExportProgram } from "./function-declaration-values.js";
+import {
+  declarationValueBindings,
+  exportsAsValue,
+  type CarrierExportProgram,
+  type ValueDeclaration,
+} from "./function-declaration-values.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "./annexb-block-function-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { moduleBindingDeclarations } from "./module-bindings.js";
@@ -66,8 +71,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly identityContext: IrPlanningIdentityContext;
   readonly target: IrModuleInitTarget;
   readonly deferTopLevelInit: boolean;
-  /** (#7354 F1b) The declarations read as values whose homes this script's bindings hold. */
-  readonly functionValues?: readonly ts.FunctionDeclaration[];
+  /** (#7354 F1b, #7840) The declarations read as values whose homes this script's bindings hold. */
+  readonly declarationValues?: readonly ValueDeclaration[];
   /** (#7829) The program's carrier-export projection (`exportsAsValue`); absent: none. */
   readonly carrierExports?: CarrierExportProgram;
   /** (#7363) The source holds a literal eval's text: its call site runs it, not startup (`literal-dynamic-code.ts`). */
@@ -266,15 +271,13 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   let sourceOrdinal = 0;
   const declarationOrder = moduleBindingDeclarationOrder(sourceFile, scriptVarModel);
   const redeclared = redeclaredScriptVarOrdinals(checker, scriptVarModel, declarationOrder);
-  const functionValues = input.functionValues ?? [];
-  const valueBindings = functionValueBindings(sourceFile, functionValues, declarationOrder.length, (ordinal) =>
-    irModuleGlobalBindingId(sourceId, ordinal),
-  );
+  const declarationValues = input.declarationValues ?? [];
+  const valueBindings = declarationValueBindings(sourceFile, sourceId, declarationValues, declarationOrder.length);
   // (#7829) An exported function value is exported as its home, not as its unit (`exportsAsValue`).
   // (#7833) So is one the `export` modifier exports, an anonymous `export default function` included.
   const valueHomes = new Map<ts.FunctionDeclaration, IrBindingId>();
-  functionValues.forEach((declaration, index) => {
-    if (!exportsAsValue(checker, declaration, input.carrierExports)) return;
+  declarationValues.forEach((declaration, index) => {
+    if (!ts.isFunctionDeclaration(declaration) || !exportsAsValue(checker, declaration, input.carrierExports)) return;
     const home = valueBindings[index]!.globalBindingId!;
     valueHomes.set(declaration, home);
     if (declaration.name) targetBindingByName.set(declaration.name.text, home);
@@ -483,7 +486,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
     ...nestedVarBindings(sourceFile, sourceId, scriptVarModel, declarationOrder, declarationOrdinal, redeclared),
   );
   bindings.push(...valueBindings);
-  const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, functionValues, scriptVarModel);
+  const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, declarationValues, scriptVarModel);
   bindings.push(...blockFunctionBindings(sourceFile, sourceId, input.blockFunctions ?? [], blockFunctionOrdinal));
 
   const functions = sourceFile.statements.filter(ts.isFunctionDeclaration);
