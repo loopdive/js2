@@ -84,6 +84,8 @@ import {
   type IrAsyncSelectionOptions,
 } from "./async-selection.js";
 export { isAsyncIrReady } from "./async-selection.js";
+import { generatorSelectionRefusal, type IrGeneratorSelectionOptions } from "./generator-selection.js";
+export { generatorSelectionOption } from "./generator-selection.js";
 import { collectIrSafeVarDeclarationLists } from "./function-local-var.js";
 import { isInLoopOfOwnFunction, isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { carrierLeafReads, collectIrSafeModuleVarDeclarationLists } from "./module-init-vars.js";
@@ -529,7 +531,7 @@ export interface IrModuleInitAssessment {
   readonly detail?: string;
 }
 
-export interface IrSelectionOptions extends IrAsyncSelectionOptions {
+export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGeneratorSelectionOptions {
   /** Exact stable same-source function bindings, only at property receiver sites. */
   readonly functionObjectValues?: IrImportedFunctionResolver;
   readonly functionMemberClosures?: import("./function-member-closure-plan.js").IrFunctionMemberClosures;
@@ -2180,6 +2182,8 @@ function whyNotIrClaimable(
   //     and `static` for the IR claim check; reject `abstract`, `async`, and
   //     accessor (`get`/`set`) modifiers explicitly so they slot into the
   //     right fallback bucket.
+  // ConstructorDeclaration has no asteriskToken.
+  const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
   let isAsyncFn = false;
   if (!isMethod) {
     if (fn.modifiers) {
@@ -2189,10 +2193,8 @@ function whyNotIrClaimable(
       // route into the existing `"async-generator"` bucket; plain async
       // functions get the new `"async-function"` bucket.
       const hasAsyncModifier = fn.modifiers.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
-      const isGeneratorFn =
-        (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!(fn as ts.FunctionDeclaration).asteriskToken;
       if (hasAsyncModifier) {
-        if (isGeneratorFn) return "async-generator";
+        if (isGenerator) return "async-generator";
         // (#1373b C-1) Gate open? Then the sync-pass-through async fn falls
         // through to the NORMAL body-shape pipeline (with `await` accepted
         // in `isPhase1Expr` and the return type unwrapped from Promise<T>).
@@ -2210,24 +2212,13 @@ function whyNotIrClaimable(
         // (#1373) Same async-function vs async-generator distinction for
         // class methods. Async generator methods land in the existing
         // `async-generator` bucket via the post-modifier check below.
-        if (m.kind === ts.SyntaxKind.AsyncKeyword) {
-          const isGeneratorMethod = ts.isMethodDeclaration(fn) && !!fn.asteriskToken;
-          return isGeneratorMethod ? "async-generator" : "async-function";
-        }
+        if (m.kind === ts.SyntaxKind.AsyncKeyword) return isGenerator ? "async-generator" : "async-function";
       }
     }
   }
 
-  // Generator detection. ConstructorDeclaration has no asteriskToken.
-  const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
-  if (isGenerator && fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
-    return "async-generator";
-  }
-  // #1370 Phase A: defer generator methods (and constructors-as-generators
-  // are syntactically invalid). The top-level FunctionDeclaration generator
-  // path lands via Slice 7a's lowerer; lifting that to method position
-  // requires extra wiring (Phase D).
-  if (isMethod && isGenerator) return "deferred-feature";
+  const generatorRefusal = isGenerator ? generatorSelectionRefusal(isMethod, currentSelectionOptions) : undefined;
+  if (generatorRefusal) return generatorRefusal;
 
   // Method/constructor names don't participate in TypeMap propagation today
   // — that map is keyed by top-level FunctionDeclaration text. Phase A

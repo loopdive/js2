@@ -149,7 +149,7 @@ Implemented as planned, with five deviations:
    `tupleFields?.length` to keep its old behaviour.
 2. **The compile hint.** Compiling the operand with the codec's `anyref` or `externref` hint already widened the
    tuple to an opaque ref, so the arm never saw the struct. `compileJsonCodecOperand` drops the hint only for
-   tuple-typed operands. The type fact therefore picks the hint, and the representation (`isTupleStructRef`) decides
+   tuple-typed operands. The type fact therefore picks the hint, and the representation (`tupleStructOf`) decides
    the arm. Every other operand compiles exactly as before.
 3. **A new module.** The tuple arm took `call-namespace-static.ts` past its LOC budget (4054 > 4015). Instead of asking
    for an allowance, the `JSON.stringify` operand normalisation moved to the new
@@ -168,8 +168,8 @@ Implemented as planned, with five deviations:
 
    An optional or rest element compiles to a struct of fixed width, so the representation alone cannot tell.
    The fix:
-   - The oracle's tuple fact gains `fixedLength`. `oracle.ts` reads it from TypeScript's tuple target (`minLength`,
-     `hasRestElement`); `inhouse-oracle.ts` reads it from the tuple type node.
+   - The oracle's tuple fact gains `fixedLength`. `oracle.ts` reads it from the tuple target's `elementFlags`
+     (every element `Required`); `inhouse-oracle.ts` reads it from the tuple type node.
    - `compileJsonCodecOperand` compiles a tuple-typed operand into a detached body. It takes the arm only when the
      fact is fixed-length all the way down and the compiled value is a tuple struct.
    - Anything else gets a sticky #1599 refusal naming #7862, with nothing left on the stack (#3725).
