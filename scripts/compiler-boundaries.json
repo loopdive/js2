@@ -13815,6 +13815,14 @@
       "nextBoundary": "Pure-AST question whether a function reads its own `this`, shared by codegen's receiver plumbing and the Prepared path's `this` binding (#7354 C2); becomes a frontend fact when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/shared/new-target-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7844",
+      "nextBoundary": "Pure-AST `new.target` reads (whether a function reads its own `new.target`, whether it has [[Construct]]) shared by codegen's new.target value, the eval early errors and the Prepared path's new.target binding (#7844); becomes a frontend fact when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/shared/named-evaluation.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
