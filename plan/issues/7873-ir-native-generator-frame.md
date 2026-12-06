@@ -329,16 +329,22 @@ follow move chains:
 
 - `scripts/check-compiler-boundaries.mjs`: `movedPaths` follows `moves` from the original path, one symbol at a
   time. A move may list `symbols`; it then carries only those, and every other symbol stays at its `from`. A
-  repeated path reports `move-cycle`, and more than 8 hops report `move-chain-too-long`; both fail the inventory. An
-  empty or malformed `symbols` list is an `invalid-move`.
+  repeated path reports `move-cycle`, and more than 8 hops report `move-chain-too-long`; both fail the inventory. A
+  `symbols` list that is not a non-empty array of names is an `invalid-move`, and the move is not stored. A symbol
+  carried by a `symbols` move counts only at the last path of its chain, so a same-named binding earlier in the chain
+  cannot stand in for it; chains without a `symbols` move keep the old behaviour.
 - `scripts/compiler-boundaries.json`: one new move, `runtime/wasmgc/async/prepared-async-frame-engine.ts` →
   `runtime/wasmgc/frame/prepared-frame-dispatch.ts`, with `symbols: [get, set, constant, physicalIndex, sameType]`.
   `resources`, `preflightPreparedFrame` and `emitPreparedFrame` are still searched only in the async engine. The
   record is unchanged: `expectedCount` 10, all ten `bound-unresolved`, no new record, and no
   `evidence-denominator-changed` against main.
+- The base comparison pins the evidence records but not the `moves` table. Pinning moves changes how every future
+  move is reviewed, so it is its own issue: [#7892](./7892-boundaries-pin-moves-in-base-comparison.md).
 - `tests/issue-3518-compiler-boundaries.test.ts`: a chain A → B → C; a symbol deleted at the chain's end; a cycle;
   exactly 8 hops (bound) and exactly 9 (`move-chain-too-long`); a symbol outside a move's `symbols`, deleted at the
-  origin, is missing even though its target declares the same name; an empty `symbols` list.
+  origin, is missing even though its target declares the same name; a same-named binding earlier in a carried
+  chain; an empty list, an object and a string as `symbols`. The held-B test declares each held symbol where its
+  chain ends.
 
 ### Departures from the plan (implementation)
 
@@ -350,13 +356,13 @@ follow move chains:
   rejected-resume check would never run, so a `throw(e)` would be dropped.
 - **Seam shape.** There is no `FrameDispatchInput`: `emitFrameDispatch(plan, r, bound, resumeParams, kind)` reads
   the common resources and one binding. `bindFrame` returns that binding with `call`, `field` and `store` bound once
-  for both engines. The dispatch also exports `whenEquals` (every state and mode test), `THROW_MODE`, `empty` and
-  `ext`. `promiseFrameKind` takes the Promise type as a parameter.
-- **Layering debt.** `frame/` imports `defaultSpillInstr` (`async/frame-defaults.ts`) and the frame types
-  (`async/prepared-async-frame-types.ts`) from `async/`. Moving them is left out of this PR: the types that `frame/`
-  uses are about 110 of that file's 167 lines, plus re-exports for its 12 importers, well over the 80-line limit set
-  for it, and `async/frame-defaults.ts` is an activated native-runtime entry whose path cannot leave the active
-  layer's list (`activation-demoted`). Filed as [#7891](./7891-ir-frame-kind-neutral-types.md) (lead, 2026-12-06).
+  for both engines. The dispatch also shares `whenEquals` (every state and mode test), `THROW_MODE` and `ext`, and
+  one post-emission check (`assertEmissionUnchanged`) and one alias rule (`assertDistinctMachinery`) for both engines.
+  `promiseFrameKind` takes the Promise type as a parameter.
+- **Layering debt.** `defaultSpillInstr` moved to `frame/frame-defaults.ts`; `async/frame-defaults.ts` stays as a
+  re-export at its path, an activated native-runtime layer entry (`activation-demoted` otherwise). `frame/` still
+  imports the frame types from `async/prepared-async-frame-types.ts`: they are about 110 of its 167 lines, with 12
+  importers, over the 80-line limit set for this PR. Filed as [#7891](./7891-ir-frame-kind-neutral-types.md) (lead, 2026-12-06).
 - **Test helpers.** `kernel-type-error.ts` also exports `kernelText`, shared with the resolution kernel.
   `frame-kernel-ledger.ts` holds the module, ledger, `fn`, `get` and the fixed frame fields both frame kernels use,
   and the allocator over the ledger. The async kernel reserves its `async.value.undefined` stub only when the source

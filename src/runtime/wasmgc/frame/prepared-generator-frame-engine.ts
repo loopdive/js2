@@ -9,7 +9,8 @@ import type {
   PreparedGeneratorFrameResources,
 } from "../async/prepared-async-frame-types.js";
 import {
-  assertSameBinding,
+  assertDistinctMachinery,
+  assertEmissionUnchanged,
   bindFrame,
   constant,
   emitFrameDispatch,
@@ -38,8 +39,7 @@ function preflightGeneratorFrame(
 ): PreparedFrameFunction {
   preflightFramePlan(plan, r);
   if (r.undefinedSource.kind !== "helper") throw new Error("prepared generator frame requires canonical undefined");
-  if (r.entry.target === r.resume.target)
-    throw new Error("prepared frame machinery aliases another allocated function");
+  assertDistinctMachinery([r.entry, r.resume]);
   if (!r.typeError.message.length) throw new Error("prepared generator frame has no re-entrancy message");
   const resumed = new Set(plan.states.flatMap((s) => (s.terminator.kind === "suspend" ? [s.terminator.next] : [])));
   // A throw is delivered by the resumed state's rejected-resume check, which exists only with a resume operation.
@@ -141,8 +141,9 @@ export function emitPreparedGeneratorFrame(
       body: [...resume.body, { op: "unreachable" }],
     },
   };
-  preflightGeneratorFrame(plan, r);
-  assertSameBinding(bound, bindGenerator(r));
-  r.assertCurrent();
+  assertEmissionUnchanged(r, bound, () => {
+    preflightGeneratorFrame(plan, r);
+    return bindGenerator(r);
+  });
   return output;
 }

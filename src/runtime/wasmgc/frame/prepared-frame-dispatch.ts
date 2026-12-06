@@ -3,9 +3,10 @@
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { buildStandardTryTable, type StandardEhHandler } from "../../../wasm/physical/exception-control.js";
-import { defaultSpillInstr } from "../async/frame-defaults.js";
+import { defaultSpillInstr } from "./frame-defaults.js";
 import type {
   PreparedFrameCommonResources,
+  PreparedFrameHandle,
   PreparedFrameEmission,
   PreparedFrameFunction,
   PreparedFrameOperation,
@@ -13,7 +14,7 @@ import type {
   PreparedFrameSuspendEdge,
 } from "../async/prepared-async-frame-types.js";
 
-export const empty = { kind: "empty" } as const;
+const empty = { kind: "empty" } as const;
 export const ext = { kind: "externref" } as const;
 /** The resume mode that delivers an abrupt throw; the frame's mode field (2) holds it. */
 export const THROW_MODE = 2;
@@ -60,7 +61,22 @@ export function bindFrame(r: PreparedFrameCommonResources, functions: readonly P
 }
 export type BoundFrame = ReturnType<typeof bindFrame>;
 
-export function assertSameBinding(before: BoundFrame, after: BoundFrame): void {
+/** The entry, resume and step functions of one frame are distinct allocations. */
+export function assertDistinctMachinery(functions: readonly PreparedFrameHandle<WasmFunction>[]): void {
+  if (new Set(functions.map((fn) => fn.target)).size !== functions.length)
+    throw new Error("prepared frame machinery aliases another allocated function");
+}
+
+/**
+ * After detached emission: `recheck` re-runs the kind's preflight and binding, which must resolve every index as
+ * before, then the owner's authority is checked once more. Returns the new binding for the kind's own indices.
+ */
+export function assertEmissionUnchanged<B extends BoundFrame>(
+  r: PreparedFrameCommonResources,
+  before: B,
+  recheck: () => B,
+): B {
+  const after = recheck();
   if (
     after.frame !== before.frame ||
     after.tag !== before.tag ||
@@ -70,6 +86,8 @@ export function assertSameBinding(before: BoundFrame, after: BoundFrame): void {
     )
   )
     throw new Error("prepared frame allocator changed during emission");
+  r.assertCurrent();
+  return after;
 }
 
 /** No allocations or published function bodies on either side of this check. */
@@ -172,7 +190,7 @@ export function newFrame(
   ];
 }
 
-export interface FrameScope {
+interface FrameScope {
   readonly scratch: readonly number[];
   readonly reason: number;
 }

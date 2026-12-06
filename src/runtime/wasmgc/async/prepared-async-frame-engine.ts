@@ -3,7 +3,8 @@
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
 import { assertNativePromiseShape, createNativePromiseShape } from "../promise/promise-layout.js";
 import {
-  assertSameBinding,
+  assertDistinctMachinery,
+  assertEmissionUnchanged,
   bindFrame,
   constant,
   emitFrameDispatch,
@@ -18,7 +19,7 @@ import {
   whenEquals,
   type FrameKind,
 } from "../frame/prepared-frame-dispatch.js";
-import { defaultSpillInstr } from "./frame-defaults.js";
+import { defaultSpillInstr } from "../frame/frame-defaults.js";
 import { buildNativeAwaitClassification } from "./native-await.js";
 import type {
   PreparedFrameAwait,
@@ -56,9 +57,7 @@ export function preflightPreparedFrame(plan: PreparedFramePlan, r: PreparedFrame
   ) {
     throw new Error("prepared frame has the wrong Promise result carrier");
   }
-  if (new Set([r.entry.target, r.resume.target, r.fulfillStep.target, r.rejectStep.target]).size !== 4) {
-    throw new Error("prepared frame machinery aliases another allocated function");
-  }
+  assertDistinctMachinery([r.entry, r.resume, r.fulfillStep, r.rejectStep]);
   if (r.runtime.kind === "host") {
     const { fulfillCallback: yes, rejectCallback: no } = r.runtime;
     if (
@@ -194,12 +193,12 @@ function entryBody(plan: PreparedFramePlan, r: PreparedFrameResources, bound: Bo
 }
 
 function assertAllocatorUnchanged(plan: PreparedFramePlan, r: PreparedFrameResources, bound: BoundPromiseFrame): void {
-  preflightPreparedFrame(plan, r);
-  const after = resources(r);
-  assertSameBinding(bound, after);
+  const after = assertEmissionUnchanged(r, bound, () => {
+    preflightPreparedFrame(plan, r);
+    return resources(r);
+  });
   if (after.promise !== bound.promise || after.reaction !== bound.reaction)
     throw new Error("prepared frame allocator changed during emission");
-  r.assertCurrent();
 }
 
 function suspendHost(

@@ -798,13 +798,19 @@ describe("#3518 real compiler boundary detector", () => {
       expect(matches[0].to).toBe(expectedHeldTargets[originalPath]);
       return matches[0];
     });
+    // Each held symbol is declared where its chain ends: past the file move, a `symbols` move (#7873) carries it on.
+    const homes = new Map<string, string[]>();
     for (const move of heldMoves) {
-      const symbols = manifest.evidence[0].symbols.filter((item: any) => item.originalPath === move.from);
-      f.put(
-        move.to,
-        symbols.map((item: any) => `function ${item.symbol}() { return 1; }`).join("\n") + "\nsameType();",
-      );
-      f.policy.files.push({ path: move.to, layer: "frontend-ts", state: "unmigrated" });
+      for (const item of manifest.evidence[0].symbols.filter((held: any) => held.originalPath === move.from)) {
+        let home = move.to;
+        for (let next; (next = manifest.moves.find((m: any) => m.from === home && m.symbols?.includes(item.symbol))); )
+          home = next.to;
+        homes.set(home, [...(homes.get(home) ?? []), item.symbol]);
+      }
+    }
+    for (const [home, symbols] of homes) {
+      f.put(home, symbols.map((symbol) => `function ${symbol}() { return 1; }`).join("\n") + "\nsameType();");
+      f.policy.files.push({ path: home, layer: "frontend-ts", state: "unmigrated" });
     }
     const moved = f.run("inventory");
     expect(moved.exit).toBe(0);
@@ -904,10 +910,24 @@ describe("#3518 real compiler boundary detector", () => {
       expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
     });
 
-    it("rejects an empty symbols list", () => {
-      expect(codes(chained([["src/frontend/a.ts", "src/frontend/c.ts", []]]).run("inventory"))).toContain(
-        "invalid-move",
-      );
+    it.each([
+      ["an empty list", []],
+      ["an object", {}],
+      ["a string", "helper"],
+    ])("rejects %s as a move's symbols", (_, symbols) => {
+      const f = chained([]);
+      f.policy.moves = [{ from: "src/frontend/a.ts", to: "src/frontend/c.ts", symbols }];
+      const result = f.run("inventory");
+      expect(result.exit).toBe(1);
+      expect(codes(result)).toContain("invalid-move");
+    });
+
+    it("counts a carried symbol only at the end of its chain", () => {
+      const f = chained([chain[0]!, ["src/frontend/b.ts", "src/frontend/c.ts", ["helper"]]]);
+      f.put("src/frontend/c.ts", "export {};");
+      // A same-named binding earlier in the chain must not stand in for the moved declaration.
+      f.put("src/frontend/b.ts", "export function zz() { const helper = 1; return helper; }");
+      expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
     });
   });
 });
