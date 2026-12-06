@@ -2248,6 +2248,14 @@
       "nextBoundary": "Frontend function declarations read as values (the walk, their startup homes and module-init trampolines); moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/function-export-signature.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7354-prepared-path",
+      "nextBoundary": "Checker classification of a declaration's primitive export signature (#7833), shared by the Prepared presentation and the carrier-export projection; moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/annexb-block-function-values.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

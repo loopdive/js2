@@ -253,10 +253,11 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
   });
 
   it.each([
+    // (#7833) Its export is its function value, which a module without top-level code has no module-init to make.
     [
-      "an exported `any` contract (a host boundary)",
+      "an exported `any` contract",
       "export function f(v: any): any { return v; }\n",
-      "complete synchronous",
+      "function declaration 'f' read as a value is in a module that runs no top-level code",
     ],
   ])("keeps %s refused", async (_label, source, expected) => {
     expect(await refusal(source + "export function main(): number { return f(1) === 1 ? 1 : 0; }\n")).toContain(

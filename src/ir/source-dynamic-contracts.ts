@@ -72,7 +72,12 @@ import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.
 import { stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
-import { exportsAsValue, functionDeclarationsReadAsValues } from "./function-declaration-values.js";
+import {
+  exportsAsValue,
+  functionBindingName,
+  functionDeclarationsReadAsValues,
+} from "./function-declaration-values.js";
+import { promiseFulfillment } from "./function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
 import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
@@ -94,7 +99,10 @@ import { planSourceGoal, planTopLevelThis, type SourceGoalPlan, type TopLevelThi
 type Carries = SourceDynamicProvenance["carries"];
 type Signature = { readonly params: readonly IrType[]; readonly returnType: IrType | null };
 /** A program global as the source producer holds it: only its storage type matters here. */
-type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringConst">;
+type SourcePolicy = Pick<RuntimeManifestPolicy, "backend" | "target" | "stringConst"> & {
+  /** (#7833) Whether the program's export of a declaration is its function value (`exportsAsValue`). */
+  readonly exportsAsValue?: (declaration: ts.FunctionDeclaration) => boolean;
+};
 type DynamicLane = "host-async" | "native" | undefined;
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const IR_BOOLEAN_RESULT: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
@@ -140,30 +148,17 @@ function uncheckedResult(body: ts.Block, checkerSaysAny: boolean, carries: Carri
   );
 }
 
-function hostPromiseFulfillment(checker: ts.TypeChecker, type: ts.Type): ts.Type | undefined {
-  const ambient = checker.resolveName("Promise", undefined, ts.SymbolFlags.Type, false);
-  if (
-    !ambient?.declarations?.length ||
-    !ambient.declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile)
-  )
-    return undefined;
-  // Checking the resolved symbol admits aliases, but not source classes or structural thenables.
-  if ((type.flags & ts.TypeFlags.Object) === 0 || type.getSymbol() !== ambient) return undefined;
-  const arguments_ = checker.getTypeArguments(type as ts.TypeReference);
-  return arguments_.length === 1 ? arguments_[0] : undefined;
-}
-
 /**
  * The lane of `declaration`'s contracts. The native lane is for functions no host calls: an `export` modifier
- * (also `export default`) leaves it here. A function exported by name (`export { f }`) keeps the native
- * contract, and the presentation's export join refuses it, since its slots are not the host's.
+ * (also `export default`) leaves it here, unless (#7833) the export is the declaration's function value. A function
+ * exported by name (`export { f }`) keeps the native contract, and the presentation's export join refuses it unless
+ * its export is its value, since its slots are not the host's.
  */
 function dynamicLane(policy: SourcePolicy, declaration: ts.FunctionDeclaration | undefined): DynamicLane {
   if (policy.backend !== "wasmgc") return undefined;
   if (hasModifier(declaration, ts.SyntaxKind.AsyncKeyword)) return policy.target === "host" ? "host-async" : undefined;
-  return policy.target === "standalone" && !hasModifier(declaration, ts.SyntaxKind.ExportKeyword)
-    ? "native"
-    : undefined;
+  const hostCalled = hasModifier(declaration, ts.SyntaxKind.ExportKeyword) && !policy.exportsAsValue?.(declaration!);
+  return policy.target === "standalone" && !hostCalled ? "native" : undefined;
 }
 
 function hasModifier(
@@ -191,7 +186,7 @@ function sourceDynamicParameter(
   if (lane !== "host-async") return undefined;
   // Preserve logical any independently of a typed Promise's host callable carrier.
   for (const type of [checker.getTypeFromTypeNode(annotation), checker.getTypeAtLocation(parameter.name)]) {
-    const fulfillment = hostPromiseFulfillment(checker, type);
+    const fulfillment = promiseFulfillment(checker, type);
     if (!fulfillment || (fulfillment.flags & ts.TypeFlags.NumberLike) === 0) return undefined;
   }
   return { kind: "val", val: { kind: "externref" } };
@@ -220,8 +215,8 @@ function sourceDynamicResult(
       : uncheckedResult(declaration.body!, result === any, carries);
     return dynamic ? { kind: "dynamic" } : undefined;
   }
-  if (hostPromiseFulfillment(checker, result) !== any) return undefined;
-  if (declaration.type && hostPromiseFulfillment(checker, checker.getTypeFromTypeNode(declaration.type)) !== any)
+  if (promiseFulfillment(checker, result) !== any) return undefined;
+  if (declaration.type && promiseFulfillment(checker, checker.getTypeFromTypeNode(declaration.type)) !== any)
     return undefined;
   return { kind: "dynamic" };
 }
@@ -317,8 +312,8 @@ export function nativeDynamicLane(policy: SourcePolicy): boolean {
 
 /**
  * (#7829) The program's carrier-export projection: on the native lane a non-numeric export is a global of the
- * dynamic-value carrier, a function with a dynamic parameter its function value. WIT maps no carrier, so a `--wit`
- * program has none. The compiler asks this once for the preparation input, and the presentation checks it.
+ * dynamic-value carrier, a function without a primitive signature its function value (`exportsAsValue`). WIT maps no
+ * carrier, so a `--wit` program has none. The compiler asks this once for the preparation input, and the presentation checks it.
  */
 export function exportCarrierProjection(
   policy: SourcePolicy,
@@ -492,7 +487,9 @@ export function programDynamicContracts(
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
   },
 ): ProgramDynamicContracts {
-  const { checker, policy } = input;
+  const { checker } = input;
+  const exportedAsValue = (fn: ts.FunctionDeclaration) => exportsAsValue(checker, fn, input);
+  const policy: SourcePolicy = { ...input.policy, exportsAsValue: exportedAsValue };
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
   // (#7354 F1b) A function object's `name` is a native string.
   const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
@@ -508,7 +505,7 @@ export function programDynamicContracts(
           fn.parameters.every(
             (parameter) => sourceDynamicParameter(checker, policy, fn, parameter)?.kind === "dynamic",
           ),
-        (fn) => fn.getSourceFile() === input.entrySource && exportsAsValue(fn, input.exportCarrierProjection),
+        exportedAsValue,
       )
     : [];
   const blockFunctions = functionObjects ? scriptBlockFunctions(startupSources) : [];
@@ -617,7 +614,7 @@ export function programDynamicContracts(
       throw new IrUnsupportedError(
         "type-resolution-unsupported",
         "build",
-        `function ${declaration.name?.text} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
+        `function ${functionBindingName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
       );
     },
     legalize: (roots, functions, owners, converts) =>
