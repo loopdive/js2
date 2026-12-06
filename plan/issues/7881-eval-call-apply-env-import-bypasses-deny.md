@@ -1,7 +1,7 @@
 ---
 id: 7881
 title: "`eval.call` / `eval.apply` lower to an `env::eval` import that bypasses the `deny` dynamic-code policy"
-status: ready
+status: in-progress
 created: 2026-12-06
 updated: 2026-12-06
 priority: high
@@ -11,8 +11,10 @@ task_type: bugfix
 area: runtime
 goal: ir-full-coverage
 sprint: current
-depends_on: []
-# 2026-12-06: needs #7865 (PR #7915) on main first; `runtimeEvalImports` and `DYNAMIC_CODE_DENIED_MESSAGE` land with it. Promote to depends_on then.
+depends_on: [7865]
+# 2026-12-06 (#7881): +1 line in extern-declarations.ts, the `eval` skip beside its host-free ambient-stub siblings; the file is at its ceiling.
+loc-budget-allow:
+  - src/codegen/extern-declarations.ts
 related: [6779, 6979, 7865]
 ---
 
