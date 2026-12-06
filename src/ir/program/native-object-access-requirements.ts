@@ -2,7 +2,12 @@
 import type { AllocSiteId, IrClosureSignature, IrInstr, IrInstrCall, IrType, IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { AllocSiteRegistry } from "../analysis/alloc-registry.js";
-import { FRESH_ORDINARY_RECORD_WIDTH } from "../../shared/contracts/ordinary-record-layout.js";
+import {
+  FRESH_RECORD_VALUES,
+  SHARED_RECORD_INITIALIZER,
+  DISTINCT_RECORD_INITIALIZER,
+  type FreshRecordInitializer,
+} from "../../shared/contracts/ordinary-record-layout.js";
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
@@ -103,13 +108,17 @@ function selectorOf(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Defin
 }
 
 /** Read the assignment order and verify that the packed slots agree with its literal keys. */
-function requireFreshRecordKeys(call: IrInstrCall, definitions: ReadonlyMap<IrValueId, Definition>): string[] {
-  const keys = call.args.slice(1, FRESH_ORDINARY_RECORD_WIDTH + 1).map((value) => {
+function requireFreshRecordKeys(
+  call: IrInstrCall,
+  definitions: ReadonlyMap<IrValueId, Definition>,
+  initializer: FreshRecordInitializer,
+): string[] {
+  const keys = call.args.slice(1, FRESH_RECORD_VALUES[initializer].length + 1).map((value) => {
     const key = original(value, definitions)?.instruction;
     if (key?.kind !== "string.const") fail("fresh record initializer needs literal keys");
     return key.value;
   });
-  const packed = freshOrdinaryRecordSlots(keys);
+  const packed = freshOrdinaryRecordSlots(keys, initializer);
   if (packed === undefined || selectorOf(call, definitions) !== packed)
     fail("fresh record initializer has no matching ordinary slot plan");
   return keys;
@@ -190,10 +199,10 @@ function pairOperations(
     same(row.region, original.region, "property operation region changed across projection");
     same(row.call.target.binding, original.call.target.binding, "property binding changed across projection");
     same(row.call.site, original.call.site, "property source site changed across projection");
-    if (row.feature === "js.object.try-initialize-fresh") {
+    if (row.feature === SHARED_RECORD_INITIALIZER || row.feature === DISTINCT_RECORD_INITIALIZER) {
       same(
-        requireFreshRecordKeys(original.call, semanticDefs),
-        requireFreshRecordKeys(row.call, projectedDefs),
+        requireFreshRecordKeys(original.call, semanticDefs, row.feature),
+        requireFreshRecordKeys(row.call, projectedDefs, row.feature),
         "fresh record initializer keys changed across projection",
       );
     }

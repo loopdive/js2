@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
-  FRESH_ORDINARY_RECORD_WIDTH,
+  FRESH_RECORD_OPERANDS,
+  FRESH_RECORD_VALUES,
+  type FreshRecordInitializer,
   FRESH_RECORD_SLOT_BITS,
   NATIVE_OBJECT_INITIAL_CAPACITY,
 } from "../../../shared/contracts/ordinary-record-layout.js";
@@ -17,10 +19,8 @@ type Bindings = {
   readonly stringWrapperType?: TypeHandle;
 };
 
-const value = FRESH_ORDINARY_RECORD_WIDTH + 1;
-const slots = value + 1;
+const slots = FRESH_RECORD_OPERANDS + 1;
 const [object, table, cursor, next, depth] = [slots + 1, slots + 2, slots + 3, slots + 4, slots + 5];
-const keys = Array.from({ length: FRESH_ORDINARY_RECORD_WIDTH }, (_, index) => index + 1);
 const empty = { kind: "empty" } as const;
 const get = (index: number): Instr => ({ op: "local.get", index });
 const set = (index: number): Instr => ({ op: "local.set", index });
@@ -44,7 +44,7 @@ function guardOrdinaryObject(d: Bindings, receiver: number): Instr[] {
 }
 
 /** Every prototype must explicitly hold none of the keys. A partial/exotic walk declines before changing the receiver. */
-function guardPrototypes(d: Bindings): Instr[] {
+function guardPrototypes(d: Bindings, keys: readonly number[]): Instr[] {
   return [
     get(object),
     set(cursor),
@@ -109,11 +109,11 @@ function guardPrototypes(d: Bindings): Instr[] {
   ];
 }
 
-function initializeTable(d: Bindings): Instr[] {
+function initializeTable(d: Bindings, keys: readonly number[], values: readonly number[]): Instr[] {
   const mask = NATIVE_OBJECT_INITIAL_CAPACITY - 1;
   const count = (fieldIdx: number): Instr[] => [
     get(object),
-    num(FRESH_ORDINARY_RECORD_WIDTH),
+    num(keys.length),
     { op: "struct.set", typeIdx: d.objectType, fieldIdx },
   ];
   return [
@@ -125,7 +125,7 @@ function initializeTable(d: Bindings): Instr[] {
       { op: "i32.and" },
       get(key),
       { op: "any.convert_extern" },
-      get(value),
+      get(values[sequence]!),
       { op: "any.convert_extern" },
       num(flags.writable | flags.enumerable | flags.configurable),
       num(sequence),
@@ -140,7 +140,12 @@ function initializeTable(d: Bindings): Instr[] {
 }
 
 /** The Prepared selection has authenticated the distinct literal keys and the packed collision-resolving slots. */
-export function buildFreshOrdinaryRecordDefinition(d: Bindings): SourceObjectDefinition {
+export function buildFreshOrdinaryRecordDefinition(
+  d: Bindings,
+  initializer: FreshRecordInitializer,
+): SourceObjectDefinition {
+  const values = FRESH_RECORD_VALUES[initializer];
+  const keys = values.map((_, index) => index + 1);
   const objectRef = { kind: "ref_null", typeIdx: d.objectType } as const;
   return {
     locals: [
@@ -176,8 +181,8 @@ export function buildFreshOrdinaryRecordDefinition(d: Bindings): SourceObjectDef
       num(NATIVE_OBJECT_INITIAL_CAPACITY),
       { op: "i32.ne" },
       failIf,
-      ...guardPrototypes(d),
-      ...initializeTable(d),
+      ...guardPrototypes(d, keys),
+      ...initializeTable(d, keys, values),
       num(1),
     ],
   };
