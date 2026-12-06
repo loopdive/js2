@@ -44,7 +44,29 @@ function partial(shard: string, files: string[], extra: { complete?: boolean; ex
   };
 }
 
+const IMPORTED_AT = Date.now();
 const tmpDirs: string[] = [];
+
+/** A vitest root whose `globalSetup` never returns once `hangWhen` exists: vitest then starts no test file. */
+function brokenRunnerRoot(files: Record<string, string>, hangWhen = ""): string {
+  const root = mkdtempSync(join(tmpdir(), "kf-broken-"));
+  tmpDirs.push(root);
+  symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"), "dir");
+  writeFileSync(
+    join(root, "vitest.config.mjs"),
+    'export default { test: { include: ["**/*.test.{js,ts}"], pool: "forks", globalSetup: ["./hang-setup.mjs"] } };\n',
+  );
+  const guard = hangWhen ? `if (!existsSync(${JSON.stringify(hangWhen)})) return;\n  ` : "";
+  writeFileSync(
+    join(root, "hang-setup.mjs"),
+    `import { existsSync } from "node:fs";\nexport default () => {\n  ${guard}for (;;) {}\n};\n`,
+  );
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), body);
+  }
+  return root;
+}
 afterEach(() => {
   while (tmpDirs.length) rmSync(tmpDirs.pop()!, { recursive: true, force: true });
 });
@@ -176,17 +198,10 @@ describe("#7860 incomplete root-suite shards", () => {
   }, 120_000);
 
   it("stops the serial re-runs when the runner itself starts nothing, instead of spending the cap on every file", async () => {
-    const root = mkdtempSync(join(tmpdir(), "kf-7876-broken-"));
-    tmpDirs.push(root);
-    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"), "dir");
-    // A global setup that never returns: vitest starts no test file, and every invocation runs into its cap.
-    writeFileSync(
-      join(root, "vitest.config.mjs"),
-      'export default { test: { include: ["*.test.js"], pool: "forks", globalSetup: ["./hang-setup.mjs"] } };\n',
-    );
-    writeFileSync(join(root, "hang-setup.mjs"), "export default () => {\n  for (;;) {}\n};\n");
     const files = ["a.test.js", "b.test.js", "c.test.js"];
-    for (const file of files) writeFileSync(join(root, file), 'import {it} from "vitest";\nit("x", () => {});\n');
+    const root = brokenRunnerRoot(
+      Object.fromEntries(files.map((f) => [f, 'import {it} from "vitest";\nit("x", () => {});\n'])),
+    );
     const capSec = 6;
     vi.stubEnv("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", String(capSec));
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -203,5 +218,45 @@ describe("#7860 incomplete root-suite shards", () => {
       errors.mockRestore();
       vi.unstubAllEnvs();
     }
+  }, 120_000);
+
+  it("blames the deadline, not the runner, when the deadline ends a serial re-run that started nothing", async () => {
+    const files = ["a.test.js", "b.test.js"];
+    const root = brokenRunnerRoot(
+      Object.fromEntries(files.map((f) => [f, 'import {it} from "vitest";\nit("x", () => {});\n'])),
+    );
+    // (#7894) The deadline falls ~3 s from now (the gate counts from its import), well before the 60 s cap.
+    const stepMin = 15 + (Date.now() - IMPORTED_AT + 3000) / 60_000;
+    vi.stubEnv("KNOWN_FAILURES_STEP_TIMEOUT_MIN", String(stepMin));
+    vi.stubEnv("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", "60");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const results = await runFiles(root, makeToRel(root), files, { label: "late", serial: true });
+      const log = errors.mock.calls.flat().join("\n");
+      expect(results.size).toBe(0);
+      expect(log).not.toMatch(/started nothing/);
+      expect(log).toMatch(/late passed its deadline; 1 file\(s\) not run/);
+    } finally {
+      errors.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  }, 120_000);
+
+  it("fails the run when the confirm re-run cannot confirm a status change, instead of keeping the first run's", () => {
+    const marker = join(tmpdir(), `kf-7894-${process.pid}-${Date.now()}`);
+    const file = "tests/issue-1-a.test.ts";
+    // Known red in the baseline, green in the first run; the run writes the marker, so the confirm re-run's runner hangs.
+    const root = brokenRunnerRoot(
+      {
+        [file]: `import {it} from "vitest";\nimport {writeFileSync} from "node:fs";\nit("x", () => writeFileSync(${JSON.stringify(marker)}, ""));\n`,
+      },
+      marker,
+    );
+    tmpDirs.push(marker);
+    const baseline = join(root, "baseline.json");
+    writeFileSync(baseline, JSON.stringify({ suite: "issue-tests", measuredAt: SHA, knownFailures: [file] }));
+    const r = gate(root, { KNOWN_FAILURES_BASELINE: baseline, KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC: "6" });
+    expect(r.out).toMatch(/confirm re-run produced no result for 1 changed file\(s\): tests\/issue-1-a\.test\.ts/);
+    expect(r.status).toBe(2);
   }, 120_000);
 });

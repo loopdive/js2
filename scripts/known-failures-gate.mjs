@@ -614,8 +614,9 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
       heapMb: rerunHeap,
       timeoutMs: Math.min(fileTimeoutMs, untilDeadlineMs()),
     });
-    if (r.timedOut && r.started.size === 0) {
-      // (#7876) The runner itself is broken: every remaining file would cost the full cap. They stay unscored.
+    if (r.timedOut && r.started.size === 0 && untilDeadlineMs() > 0) {
+      // (#7876) The runner itself is broken: every remaining file would cost the full cap. They stay unscored. (#7894)
+      // Not when the deadline cut the run: that is the deadline's stop, reported by pastDeadline on the next turn.
       console.error(
         `known-failures-gate: a serial re-run started nothing in ${fileTimeoutMs / 1000} s; ` +
           `stopping, ${queue.length - index} file(s) left unscored.`,
@@ -680,13 +681,17 @@ async function confirmChanges(root, toRel, results, known) {
   }
   const candidates = [...toRed.slice(0, max), ...toGreen.slice(0, max)];
   const flakes = [];
-  if (!candidates.length) return flakes;
+  const unconfirmed = [];
+  if (!candidates.length) return { flakes, unconfirmed };
   console.log(`known-failures-gate: confirming ${candidates.length} status change(s) with a serial re-run…`);
   const rerun = await runFiles(root, toRel, candidates, { label: "confirm", serial: true });
   for (const file of candidates) {
     const first = statusOf(results.get(file), toRel);
     const again = rerun.get(file);
-    if (!again) continue;
+    if (!again) {
+      unconfirmed.push(file);
+      continue;
+    }
     const second = statusOf(again, toRel);
     const firstChanged = first.red !== known.has(file) || first.unexpected;
     const secondChanged = second.red !== known.has(file) || second.unexpected;
@@ -695,7 +700,7 @@ async function confirmChanges(root, toRel, results, known) {
       results.set(file, again);
     }
   }
-  return flakes;
+  return { flakes, unconfirmed };
 }
 
 // ---------------------------------------------------------------------------
@@ -960,7 +965,17 @@ async function main(argv, env) {
         label: shard ? `shard ${shard}` : "suite",
         onProgress: writePartial,
       });
-      if (known) flakes = await confirmChanges(root, toRel, results, known);
+      if (known) {
+        const confirmed = await confirmChanges(root, toRel, results, known);
+        flakes = confirmed.flakes;
+        // (#7894) A status change the serial re-run could not confirm is not banked on one run's word: fail the run.
+        if (confirmed.unconfirmed.length) {
+          throw new Error(
+            `the confirm re-run produced no result for ${confirmed.unconfirmed.length} changed file(s): ` +
+              `${confirmed.unconfirmed.join(", ")} — their status change is unconfirmed`,
+          );
+        }
+      }
     } catch (e) {
       console.error(`known-failures-gate: ${e.message}`);
       return 2;
