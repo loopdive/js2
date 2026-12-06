@@ -17,6 +17,8 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
+import { FRESH_ORDINARY_RECORD_WIDTH } from "../../../shared/contracts/ordinary-record-layout.js";
+import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
   PhysicalModuleReservations,
@@ -530,6 +532,20 @@ const ROWS = {
         arrays?.define.handle,
         nativeDescriptorStringWrapperType(tx, descriptors),
       ),
+  },
+  "js.object.try-initialize-fresh": {
+    signature: {
+      params: [EXTERNREF, ...Array.from({ length: FRESH_ORDINARY_RECORD_WIDTH }, () => EXTERNREF), EXTERNREF, I32],
+      results: [I32],
+    },
+    body: ({ kernel, layouts, descriptors }, tx) =>
+      buildFreshOrdinaryRecordDefinition({
+        objectType: layouts.object.typeIndex,
+        mapType: layouts.propMap.typeIndex,
+        entryType: layouts.propEntry.typeIndex,
+        findOwn: nativeBuiltinFunctionOperands(tx, kernel).findOrdinary,
+        stringWrapperType: nativeDescriptorStringWrapperType(tx, descriptors),
+      }),
   },
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
