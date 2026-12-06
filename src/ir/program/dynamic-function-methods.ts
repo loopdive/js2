@@ -27,13 +27,14 @@ import {
 } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import type { BuiltinRung } from "./dynamic-prototype-methods.js";
-import type { Arm } from "./dynamic-value-chains.js";
+import { I32, type Arm } from "./dynamic-value-chains.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import { argumentCount, closureCall, getNamed, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { readArrayLikeLength } from "./dynamic-array-like.js";
 import { nonNegative } from "./dynamic-number-steps.js";
 import { IS_OBJECT, MEMBER_ACCESS_ARM, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, STRING, carried, numberConst } from "./dynamic-value-types.js";
+import { FUNCTION_CONSTRUCTOR_KIND } from "../../shared/contracts/function-constructor-kind.js";
 
 /** The legalization's builders with its ToNumber (LengthOfArrayLike). */
 export type FunctionMethodBuilders = ObjectStaticBuilders & {
@@ -204,14 +205,15 @@ function apply(b: FunctionMethodBuilders, call: BuiltinCall, result: IrValueId):
 function bind(b: ObjectStaticBuilders, call: CallerCall, result: IrValueId): IrInstr[] {
   const { argumentVector: vector } = call;
   const create: Arm = (r) => {
-    const [bound, length, name, nameValue, no] = Array.from({ length: 5 }, b.fresh);
+    const [bound, length, name, nameValue, none, no] = Array.from({ length: 6 }, b.fresh);
     return [
       closureCall(IR_CLOSURE_BIND, [call.receiver, vector], bound),
       ...boundLength(b, call, vector, length),
       ...boundName(b, call, name),
       carried(name, nameValue),
+      { kind: "const", value: { kind: "i32", value: FUNCTION_CONSTRUCTOR_KIND.none }, result: none, resultType: I32 },
       { kind: "const", value: { kind: "bool", value: false }, result: no, resultType: BOOLEAN },
-      realmCall("js.object.init-function", [bound, nameValue, length, no, no]),
+      realmCall("js.object.init-function", [bound, nameValue, length, none, no]),
       carried(bound, r),
     ];
   };

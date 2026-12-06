@@ -105,7 +105,7 @@ export function argumentsCount(b: Builders, instr: ArgumentsCount): IrInstr[] {
  * replaces the new object.
  *
  * IsConstructor is the function-kind test, then (#7354 O2) the function object's own answer
- * (`js.object.is-constructor`, the bit `init-function` sets from `isConstructorFunction`: an accessor has no
+ * (`js.object.is-constructor`, the bit `init-function` sets from `constructorKindOf`: an accessor has no
  * [[Construct]]), and (#7557) the held built-ins that have none (`Builders.nonConstructors`).
  */
 export function dynamicConstruct(b: Builders, instr: Construct): IrInstr[] {

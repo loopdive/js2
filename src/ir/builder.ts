@@ -278,6 +278,9 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** (#7839) A call with a result type answers its value: no caller needs a void check. */
+  emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType): IrValueId;
+  emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null;
   emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
     let result: IrValueId | null = null;
     if (resultType !== null) {

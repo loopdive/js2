@@ -107,6 +107,8 @@ export type IrUnsupportedCode =
   | "static-class-initialization"
   | "class-definition-evaluation"
   | "class-export-unsupported"
+  // (#7840) A class the Prepared path's class value (`class-values.ts`) does not take yet, refused at select by name.
+  | "class-value-unsupported"
   | "export-target-unsupported"
   | "restricted-global-lexical"
   | "void-call-expression"

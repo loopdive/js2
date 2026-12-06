@@ -72,7 +72,13 @@ import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.
 import { stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
-import { exportsAsValue, functionName, functionDeclarationsReadAsValues } from "./function-declaration-values.js";
+import { isClassMemberDeclaration } from "./class-values.js";
+import {
+  declarationsReadAsValues,
+  exportsAsValue,
+  functionName,
+  type ValueDeclaration,
+} from "./function-declaration-values.js";
 import { promiseFulfillment } from "../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
@@ -308,6 +314,11 @@ export function nativeDynamicLane(policy: SourcePolicy): boolean {
   return policy.backend === "wasmgc" && policy.target === "standalone";
 }
 
+/** (#7354 F1b) Closures are function objects: the native lane, where a function object's `name` is a native string. */
+export function createsFunctionObjects(policy: SourcePolicy): boolean {
+  return nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
+}
+
 /**
  * (#7829) The program's carrier-export projection: on the native lane a non-numeric export is a global of the
  * dynamic-value carrier, a function without a primitive signature its function value (`exportsAsValue`). WIT maps no
@@ -322,8 +333,8 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
-  /** (#7354 F1b) The top-level function declarations read as values (`function-declaration-values.ts`). */
-  readonly functionDeclarationValues: readonly ts.FunctionDeclaration[];
+  /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
+  readonly declarationValues: readonly ValueDeclaration[];
   /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
   readonly blockFunctions: readonly AnnexBBlockFunction[];
   /** The dynamic (or host Promise) contract of a parameter of `declaration`, if any. */
@@ -416,7 +427,7 @@ export interface ProgramDynamicContracts extends SourceDynamicProvenance {
    * argument has no implicit flow into its parameter, and its value is the conversion's primitive, never dynamic.
    */
   readonly legalize: (
-    roots: ts.FunctionDeclaration | readonly ts.Statement[],
+    roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
     functions: readonly IrFunction[],
     owners: RefusalOwners,
     converts: (call: ts.CallExpression) => boolean,
@@ -495,10 +506,9 @@ export function programDynamicContracts(
   };
   const policy: LanePolicy = { ...input.policy, exportsAsValue: exportedAsValue };
   // (#7354 O2, O2b) What the source allows its objects: one answer every group asks.
-  // (#7354 F1b) A function object's `name` is a native string.
-  const functionObjects = nativeDynamicLane(policy) && policy.stringConst?.storage === "native";
-  const functionDeclarationValues = functionObjects
-    ? functionDeclarationsReadAsValues(
+  const functionObjects = createsFunctionObjects(policy);
+  const declarationValues = functionObjects
+    ? declarationsReadAsValues(
         checker,
         startupSources,
         input.inventoryOptions?.resolvedDependencies,
@@ -527,7 +537,7 @@ export function programDynamicContracts(
   const topLevelThis = planTopLevelThis(sourceGoal);
   const source = programObjects(
     sourceFiles,
-    functionDeclarationValues.length > 0 ||
+    declarationValues.length > 0 ||
       blockFunctions.length > 0 ||
       (functionObjects && literalCode.functionSites.size > 0),
     globals,
@@ -574,7 +584,7 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
-    functionDeclarationValues,
+    declarationValues,
     blockFunctions,
     codeStrictness,
     ambientThisMayBeGlobal: receivers.ambientThisMayBeGlobal,
@@ -683,11 +693,12 @@ function programIsolatesSymbol(
 }
 
 /**
- * One pass over every non-arrow function-like. (#7354 C2) `closuresBindReceivers`: some function expression binds its
- * own `this` from the dispatcher's receiver (`ambientThisStrict`, defined only where functions are values). (#7363
- * A4) `ambientThisMayBeGlobal`: some function that is not known strict reads its ambient `this` and lets it escape.
- * That one is judged from the code's own strictness, whether or not functions are values: a sloppy plain call gives
- * the global object too, and only the run-time trap in sloppy `dyn.current_this` stops it today (#7503).
+ * One pass over every non-arrow function-like. (#7354 C2) `closuresBindReceivers`: some function expression or (#7840)
+ * class member, which only the dispatcher calls, binds its own `this` from the dispatcher's receiver
+ * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some
+ * function that is not known strict reads its ambient `this` and lets it escape. That one is judged from the code's
+ * own strictness, whether or not functions are values: a sloppy plain call gives the global object too, and only the
+ * run-time trap in sloppy `dyn.current_this` stops it today (#7503).
  */
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],
@@ -705,7 +716,8 @@ function receiverBindings(
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
       closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
-      closuresBindReceivers ||= ts.isFunctionExpression(node) && ambientThisStrict !== undefined;
+      closuresBindReceivers ||=
+        (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=
         !receiverFree?.has(node) &&
         functionCodeStrict !== true &&
@@ -869,7 +881,7 @@ function landsInCarrier(
 function legalizeSourceDynamicValues(
   checker: ts.TypeChecker,
   policy: LanePolicy,
-  declaration: ts.FunctionDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   functions: readonly IrFunction[],
   carries: Carries,
   sourceFiles: readonly ts.SourceFile[],
