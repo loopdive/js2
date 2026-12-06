@@ -1,24 +1,22 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // (#7106 S1e, #7562) What the lowering does with a function's own arguments object, by the one scope-correct answer
-// of `ownArgumentsObjectUse` / `argumentsObjectOwner` (`analysis/ast-scope.ts`): it builds `arguments.length` reads
-// from the entry count and indexed reads from the supplied parameter values or mapped bindings.
+// of `ownArgumentsObjectUse` / `argumentsObjectOwner` (`analysis/ast-scope.ts`): the entry frame an invocation takes
+// before a nested call can replace it, and `arguments.length` reads from its count. Element reads over the frame are
+// `arguments-element-read.ts`.
 
 import { ts } from "../ts-api.js";
 import {
   argumentsLengthReceiver,
   argumentsObjectOwner,
-  literalArgumentIndex,
   argumentsUsePlan,
   ownArgumentsObjectUse,
 } from "./analysis/ast-scope.js";
 import { irDynamic, irVal, type IrValueId } from "./nodes.js";
-import { irBool } from "./boolean-brand.js";
 import type { AstToIrOptions } from "./from-ast.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import { IR_CLOSURE_ARGUMENT_EXTRA } from "./core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT_EXTRA, IR_CLOSURE_EXTRAS_VECTOR } from "./core/closure-invocation-callables.js";
 import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
-import { OBJECT_PROTOTYPE_ID, realmIntrinsicSelector } from "./program/builtin-prototype-keys.js";
 import { demoteToLegacy } from "./outcomes.js";
 
 /** Per-invocation storage for a written index independent of its parameter (strict or originally omitted). */
@@ -26,25 +24,41 @@ interface MutablePosition {
   readonly value: number;
   readonly state: number;
 }
+/** (#7717) What a run-time key reads beyond the formals: the entry's extras as an argument vector. */
+interface ComputedReads {
+  readonly extrasVector: IrValueId;
+}
 export interface ArgumentsFrame {
   count?: IrValueId;
   readonly indexed?: {
-    owner: ts.FunctionDeclaration;
+    owner: ts.SignatureDeclaration;
     incoming: readonly IrValueId[];
     extras: ReadonlyMap<number, IrValueId>;
+    /** Present exactly when some read's key is computed; every formal is then the dynamic carrier. */
+    computed?: ComputedReads;
     strict: boolean;
     slots: ReadonlyMap<number, MutablePosition>;
   };
 }
 
+export const ENTRY_REQUIRED = "indexed argument requires a dynamic parameter and its entry count";
+
+/**
+ * Everything an indexed read takes at entry, before a nested call can replace it. (#7717) A function expression's
+ * frame is a declaration's; a method or accessor takes none.
+ *
+ * The caller sets `count` (`emitDynArgumentsLength`) after this returns, never before: reading the count clears the
+ * published extras (`__extra_args`) this frame takes. The count stays the caller's because a declaration reads it only
+ * once its parameter preamble has run, and a constructor takes no count.
+ */
 export function functionArgumentsFrame(
-  fn: ts.FunctionLikeDeclaration,
+  fn: ts.SignatureDeclaration,
   incoming: readonly IrValueId[],
   options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "resolver">,
   builder: IrFunctionBuilder,
 ): ArgumentsFrame | undefined {
-  if (!ts.isFunctionDeclaration(fn)) return undefined;
-  const { use, writes, deletes, extras } = argumentsUsePlan(fn);
+  if (!ts.isFunctionDeclaration(fn) && !ts.isFunctionExpression(fn)) return undefined;
+  const { use, writes, deletes, extras, computedReads } = argumentsUsePlan(fn);
   if (use === "indexed" && options.unselected && options.functionCodeStrict !== undefined) {
     const slots = new Map<number, MutablePosition>();
     for (const i of new Set([...writes, ...deletes])) {
@@ -57,12 +71,32 @@ export function functionArgumentsFrame(
     }
     const extraValues = new Map<number, IrValueId>();
     for (const index of extras) {
-      const offset = positionState(builder, (index - incoming.length) | 0);
+      const offset = builder.emitConst({ kind: "i32", value: (index - incoming.length) | 0 }, irVal({ kind: "i32" }));
       extraValues.set(index, builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_ARGUMENT_EXTRA), [offset], irDynamic())!);
     }
-    return { indexed: { owner: fn, incoming, extras: extraValues, strict: options.functionCodeStrict, slots } };
+    if (computedReads && incoming.some((value) => builder.typeOf(value).kind !== "dynamic"))
+      demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
+    const computed = computedReads && {
+      extrasVector: builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_EXTRAS_VECTOR), [], irVal({ kind: "externref" }))!,
+    };
+    return {
+      indexed: {
+        owner: fn,
+        incoming,
+        extras: extraValues,
+        ...(computed ? { computed } : {}),
+        strict: options.functionCodeStrict,
+        slots,
+      },
+    };
   }
   return use === "none" ? undefined : {};
+}
+
+/** The count the frame took at entry; a frame without one (a constructor's) serves no indexed read. */
+export function entryCount(frame: ArgumentsFrame): IrValueId {
+  if (frame.count === undefined) demoteToLegacy("body-shape-rejected", ENTRY_REQUIRED);
+  return frame.count;
 }
 
 /**
@@ -91,109 +125,4 @@ export function argumentsLengthRead(
 export function refuseArgumentsObjectUse(fn: ts.SignatureDeclaration, unselected: true | undefined, funcName: string) {
   if (unselected && ownArgumentsObjectUse(fn) === "other")
     demoteToLegacy("body-shape-rejected", `ir/from-ast: arguments object beyond arguments.length (${funcName})`);
-}
-
-// Wasm locals start at zero, so an untouched position needs no initialization.
-const initial = 0;
-const stored = 1;
-const deleted = 2;
-
-function positionState(builder: IrFunctionBuilder, state: number): IrValueId {
-  return builder.emitConst({ kind: "i32", value: state }, irVal({ kind: "i32" }));
-}
-
-function checkedMissingArgument(builder: IrFunctionBuilder, index: number, absent: () => IrValueId): IrValueId {
-  const selector = builder.emitConst(
-    { kind: "i32", value: realmIntrinsicSelector(OBJECT_PROTOTYPE_ID) },
-    irVal({ kind: "i32" }),
-  );
-  const proto = builder.emitCall(irIntrinsicFuncRef("js.object.intrinsic"), [selector], irVal({ kind: "externref" }))!;
-  const key = builder.emitCoerceToExternref(builder.emitBox(builder.emitStringConst(String(index)), irDynamic()));
-  const inherited = builder.emitCall(irIntrinsicFuncRef("js.object.has"), [proto, key], irBool())!;
-  return builder.emitIfElseValue(
-    inherited,
-    () => builder.emitBox(builder.emitIntrinsic("js.value.unsupported", []), irDynamic()),
-    absent,
-    irDynamic(),
-  );
-}
-
-/** A literal position whose receiver belongs to this invocation's indexed plan. */
-export function plannedArgumentIndex(expr: ts.ElementAccessExpression, frame: ArgumentsFrame | undefined) {
-  const owner = frame?.indexed?.owner;
-  if (!owner || !ts.isIdentifier(expr.expression) || argumentsObjectOwner(expr.expression) !== owner) return undefined;
-  return literalArgumentIndex(expr, owner);
-}
-
-/** Strict arguments preserve the incoming value. Sloppy simple parameters share their current binding. */
-export function indexedArgumentAccess(
-  expr: ts.ElementAccessExpression,
-  scope: {
-    readonly argumentsFrame?: ArgumentsFrame;
-    readonly builder: IrFunctionBuilder;
-    readonly checker?: ts.TypeChecker;
-    readonly funcName: string;
-  },
-  parameter: (id: ts.Identifier, value?: IrValueId) => IrValueId,
-  operation?: "delete" | (() => IrValueId),
-): IrValueId | undefined {
-  const { argumentsFrame: frame, builder, checker, funcName } = scope;
-  if (operation === undefined) {
-    const length = argumentsLengthRead(expr, frame?.count, funcName);
-    if (length !== undefined) return length;
-  }
-  const args = frame?.indexed;
-  if (!args) return undefined;
-  const index = plannedArgumentIndex(expr, frame);
-  if (index === undefined) return undefined;
-  const slot = args.slots.get(index);
-  if (operation !== undefined && !slot)
-    demoteToLegacy("body-shape-rejected", "indexed mutation without a writable arguments position");
-  if (operation === "delete") {
-    builder.emitSlotWrite(slot!.state, positionState(builder, deleted));
-    return builder.emitConst({ kind: "i32", value: 1 }, irBool());
-  }
-
-  const entry = args.incoming[index] ?? args.extras.get(index);
-  if (entry === undefined || frame.count === undefined || builder.typeOf(entry).kind !== "dynamic")
-    demoteToLegacy("body-shape-rejected", "indexed argument requires a dynamic parameter and its entry count");
-  const rhs = operation?.();
-  const detached = (read: () => IrValueId) => {
-    if (rhs === undefined) return read();
-    builder.emitSlotWrite(slot!.value, rhs);
-    builder.emitSlotWrite(slot!.state, positionState(builder, stored));
-    return rhs;
-  };
-  const missing = () => checkedMissingArgument(builder, index, () => detached(() => builder.emitDynUndefined()));
-  const fromEntry = () => {
-    const offset = builder.emitConst({ kind: "f64", value: index }, irVal({ kind: "f64" }));
-    const supplied = builder.emitBinary("f64.gt", frame.count!, offset, irBool());
-    return builder.emitIfElseValue(
-      supplied,
-      () => {
-        if (args.strict || index >= args.incoming.length) return detached(() => entry);
-        const name = args.owner.parameters[index]!.name as ts.Identifier;
-        const symbol = checker?.getSymbolAtLocation(name);
-        if (!symbol || checker?.resolveName(name.text, expr, ts.SymbolFlags.Value, false) !== symbol)
-          demoteToLegacy("body-shape-rejected", "mapped arguments index needs the original parameter binding");
-        return parameter(name, rhs);
-      },
-      missing,
-      irDynamic(),
-    );
-  };
-  if (!slot) return fromEntry();
-  const state = builder.emitSlotRead(slot.state);
-  return builder.emitIfElseValue(
-    builder.emitBinary("i32.eq", state, positionState(builder, initial), irBool()),
-    fromEntry,
-    () =>
-      builder.emitIfElseValue(
-        builder.emitBinary("i32.eq", state, positionState(builder, deleted), irBool()),
-        missing,
-        () => detached(() => builder.emitSlotReadAs(slot.value, irDynamic())),
-        irDynamic(),
-      ),
-    irDynamic(),
-  );
 }

@@ -2,8 +2,8 @@
 //
 // #7579 (array PR B) — array literals and computed member keys on the Prepared path. A literal is the realm's array
 // (ArrayCreate, then CreateDataProperty per present element, left to right); a computed key is converted at run time
-// (ToString of a primitive; an object key aborts) and a string key the receiver's chain lacks aborts unless it is a
-// canonical numeric string. What stays out (iteration, spread, destructuring, method bodies, ToPrimitive of an array)
+// and a missing string key needs a complete ordinary chain, a catalogued root miss or a canonical numeric key.
+// What stays out (iteration, spread, destructuring, method bodies, ToPrimitive of an array)
 // refuses or aborts.
 //
 // Each program computes the string `out` and is checked against node in a fresh realm, with a wrong answer that must
@@ -48,6 +48,8 @@ var out = a[i] + "|" + a.length + "|" + a[3] + String(a[5]) + "|" + b[0] + b[1] 
 ];
 
 const MODULE: readonly (readonly [string, string])[] = [
+  // (#7717) A closure's arguments object.
+  ["reads a closure's arguments object", "var f = function () { return arguments[0]; }; var out = String(f(3)) + f();"],
   [
     "enumerates a literal in function-local for-in order",
     'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
@@ -55,6 +57,26 @@ const MODULE: readonly (readonly [string, string])[] = [
   [
     "joins a literal and a fresh list of array names",
     'var out = [1, 2].join("-") + ":" + Object.getOwnPropertyNames([1]).join();',
+  ],
+  [
+    "computed misses on ordinary and null-prototype objects, with live inherited accessors",
+    `var trace = "";
+function read(object, key) { return object[key]; }
+function write(object, key, value) { object[key] = value; }
+function drop(object, key) { return delete object[key]; }
+var ordinary = {}; var bare = Object.create(null);
+var out = String(read(ordinary, "nocheck")) + ":" + String(read(bare, "__proto__"));
+write(ordinary, "added", 4); write(bare, "__proto__", 5);
+out += ":" + String(read(ordinary, "added")) + String(read(bare, "__proto__"));
+out += ":" + String(drop(ordinary, "added")) + String(drop(bare, "__proto__"))
+  + String(drop(ordinary, "added")) + String(read(ordinary, "added"));
+Object.defineProperty(Object.prototype, "watch", {
+  get: function () { trace += "g"; return this.own; },
+  set: function (value) { trace += "s"; this.own = value; }, configurable: true
+});
+write(ordinary, "watch", 7);
+out += ":" + String(read(ordinary, "watch")) + trace;
+delete Object.prototype.watch;`,
   ],
   [
     "computed object keys coerce once each for reads, writes and deletes",
@@ -189,12 +211,12 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       'var key = { toString: function () { return "reverse"; } }; var out = typeof [][key];',
     ],
     ["a computed read of a member the realm did not materialise", 'var k = "reverse"; var out = typeof [][k];'],
-    ["a computed read of an absent name", 'var o = { a: 1 }, k = "b"; var out = String(o[k]);'],
-    ["a computed write of a new name", 'var o = {}, k = "x"; o[k] = 1; var out = String(o.x);'],
+    [
+      "a computed read of a member the realm did not materialise in an inherited builtin prototype",
+      'var o = Object.create(Array.prototype); var k = "sort"; var out = typeof o[k];',
+    ],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
-    // A string's and a String object's index properties are not built (`stringOwnKey`, #7350 B3c).
-    ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
-    ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
+    // A String object's index properties are not built (#7350 B3c); a string's are read (#7693, below).
     ["a computed key past a String object's length", 'var s = new String("ab"), i = 2; var out = String(s[i]);'],
     // V8's message renders an object key its own way (`#<Object>`, a function's source, or nothing).
     [
@@ -205,12 +227,17 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       "a computed key where a String object may be",
       'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
     ],
-    ["arguments", "var f = function () { return arguments[0]; }; var out = String(f(3));"],
     [
       "for-of over a literal in a function",
       "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  // (#7693) A string's own index keys, the run-time abort here before.
+  it.each([
+    ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
+    ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
+  ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],

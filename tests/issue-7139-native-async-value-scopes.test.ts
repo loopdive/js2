@@ -4,7 +4,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { prepareWholeIrProgram } from "../src/ir/program-preparation.js";
 import { acceptPreparedIrProgram } from "../src/ir/program-consumer.js";
 import { decodePreparedIrProgram, encodePreparedIrProgram } from "../src/ir/program-codec.js";
-import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  indexNativeStringValueOwners,
+} from "../src/ir/program/native-string-value-demands.js";
 import { indexNativeValueDefinitions } from "../src/ir/program/native-value-definitions.js";
 import { deriveNativeObjectAccessRequirements } from "../src/ir/program/native-object-access-requirements.js";
 import { deriveNativePrototypeRequirements } from "../src/ir/program/native-prototype-requirements.js";
@@ -14,6 +17,7 @@ import { forEachPreparedIrInstruction } from "../src/ir/runtime/prepared-instruc
 import type { IrInstr } from "../src/ir/core/nodes.js";
 import { sourceInput, requireProgram } from "./helpers/typed-program-fixtures.js";
 import { replayOptions } from "./helpers/ir-whole-program-replay.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 
 const policy = {
   backend: "wasmgc",
@@ -40,6 +44,7 @@ afterAll(() => vi.unstubAllEnvs());
 const ambiguous = (): never => {
   throw Error("duplicate in one representation");
 };
+/** An isolated copy to edit; freeze it with `frozenFixture` before deriving from it (#7704). */
 function copied() {
   return structuredClone(original);
 }
@@ -94,8 +99,9 @@ describe("native SSA definitions retain async representation boundaries", () => 
       const program = decoded ? decodePreparedIrProgram(encodePreparedIrProgram(original)) : original;
       const demands = collectNativeStringValueDemands(program, program.runtime[0]!);
       const owner = demands.owners.find((owner) => owner.programFunction.name === "main")!;
-      const semantic = indexNativeValueDefinitions(demands, owner.unitId, "projection", ambiguous, "semantic");
-      const execution = indexNativeValueDefinitions(demands, owner.unitId, "projection", ambiguous, "execution");
+      const index = indexNativeStringValueOwners(demands);
+      const semantic = indexNativeValueDefinitions(demands, index, owner.unitId, "projection", ambiguous, "semantic");
+      const execution = indexNativeValueDefinitions(demands, index, owner.unitId, "projection", ambiguous, "execution");
       const clocks = [...semantic.definitions.values()].filter(
         (row) =>
           row.instruction.kind === "call" &&
@@ -136,14 +142,16 @@ describe("native SSA definitions retain async representation boundaries", () => 
         { fn, body } = stateCopy(program, field);
       const instruction = body.find((i) => i.result !== null)!;
       body.push({ ...instruction });
-      const demands = collectNativeStringValueDemands(program, program.runtime[0]!);
+      const demands = collectNativeStringValueDemands(frozenFixture(program), program.runtime[0]!);
       const representation = field === "asyncPlan" ? "semantic" : "execution";
-      expect(() => indexNativeValueDefinitions(demands, fn.unitId, "projection", ambiguous, representation)).toThrow(
-        "duplicate in one representation",
-      );
+      const index = indexNativeStringValueOwners(demands);
+      expect(() =>
+        indexNativeValueDefinitions(demands, index, fn.unitId, "projection", ambiguous, representation),
+      ).toThrow("duplicate in one representation");
       expect(() =>
         indexNativeValueDefinitions(
           demands,
+          index,
           fn.unitId,
           "projection",
           ambiguous,
@@ -191,7 +199,7 @@ describe("native SSA definitions retain async representation boundaries", () => 
       if (call.kind !== "call") throw Error("missing real call");
       body[at] = { ...call, target: irIntrinsicFuncRef("js.object.create-null"), args: [] };
     }
-    expect(() => deriveNativeObjectAccessRequirements(program, program.runtime[0]!)).toThrow(
+    expect(() => deriveNativeObjectAccessRequirements(frozenFixture(program), program.runtime[0]!)).toThrow(
       "property operation population differs",
     );
   });
@@ -200,8 +208,9 @@ describe("native SSA definitions retain async representation boundaries", () => 
     const program = copied(),
       { fn } = stateCopy(program, "asyncRuntime");
     Reflect.deleteProperty(fn, "asyncPlan");
-    const demands = collectNativeStringValueDemands(program, program.runtime[0]!);
-    expect(() => indexNativeValueDefinitions(demands, fn.unitId, "projection", ambiguous)).toThrow(
+    const demands = collectNativeStringValueDemands(frozenFixture(program), program.runtime[0]!);
+    const index = indexNativeStringValueOwners(demands);
+    expect(() => indexNativeValueDefinitions(demands, index, fn.unitId, "projection", ambiguous)).toThrow(
       "runtime states lack their semantic plan",
     );
   });

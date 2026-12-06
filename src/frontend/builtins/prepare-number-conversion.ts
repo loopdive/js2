@@ -4,6 +4,8 @@ import { isCurrentCompilerLibrarySourceFile } from "../../checker/index.js";
 
 /** (#7350) The realm keeps its own value under the callee's name (`pristineBuiltinGlobal`, `src/ir`). */
 type Pristine = (identifier: ts.Identifier) => boolean;
+type ParseName = "parseInt" | "parseFloat";
+type ConversionName = "Number" | "String" | "Boolean" | "isNaN" | ParseName;
 
 /**
  * Source binding evidence for direct calls `Name(…)` of one ambient conversion function; the conversion's
@@ -16,8 +18,8 @@ type Pristine = (identifier: ts.Identifier) => boolean;
 function ambientConversionCalls(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionDeclaration | readonly ts.Statement[],
-  name: "Number" | "String" | "Boolean" | "isNaN",
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
+  name: ConversionName,
   binding: Pristine | "unaliased",
 ): (call: ts.CallExpression) => boolean {
   const calls = new WeakSet<ts.CallExpression>();
@@ -83,7 +85,7 @@ function ambientConversionCalls(
 export function prepareNumberConversionResolver(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
 ): { readonly preparedNumberCall: (call: ts.CallExpression) => boolean } {
   return { preparedNumberCall: ambientConversionCalls(checker, sourceFiles, declaration, "Number", "unaliased") };
 }
@@ -94,18 +96,21 @@ export function prepareNumberConversionResolver(
  * callee identifier (`isAmbientStringBinding`), so only the callee of an admitted direct call answers yes. (#7350) Each
  * plan holds while the realm's global is pristine, independent of value reads: a read of the value
  * (`map.call(a, String)` in the harness prelude, `var N = Number`) is the realm's own value (`identifier-read.ts`) and
- * cannot rebind the name, while a declaration or write of it anywhere in the program withdraws the plan.
+ * cannot rebind the name, while a declaration or write of it anywhere in the program withdraws the plan. (#7697)
+ * `parseInt(s, r)` / `parseFloat(s)` hold on the same evidence: ToString of the first argument, then the realm's parse.
  */
 export function prepareConversionResolvers(
   checker: ts.TypeChecker,
   sourceFiles: readonly ts.SourceFile[],
-  declaration: ts.FunctionDeclaration | readonly ts.Statement[],
+  declaration: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   pristine: Pristine,
 ) {
-  const plan = (name: "Number" | "String" | "Boolean" | "isNaN") =>
-    ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);
+  const plan = (name: ConversionName) => ambientConversionCalls(checker, sourceFiles, declaration, name, pristine);
   const stringCall = plan("String");
+  const parseCalls = (["parseInt", "parseFloat"] as const).map((name) => [name, plan(name)] as const);
   return {
+    preparedParseCall: (call: ts.CallExpression): ParseName | undefined =>
+      parseCalls.find(([, admits]) => admits(call))?.[0],
     preparedNumberCall: plan("Number"),
     preparedBooleanCall: plan("Boolean"),
     isAmbientStringBinding: (node: ts.Identifier): boolean =>
