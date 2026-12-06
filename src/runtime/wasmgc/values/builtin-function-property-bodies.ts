@@ -24,6 +24,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly sameValue: FuncHandle;
   readonly provenOwnMisses: readonly {
     readonly receiver: readonly Instr[];
+    /** With a native string type, keys lists the unseeded initial names. Otherwise each key is a proven miss. */
+    readonly completeStringType?: number;
     readonly keys: readonly (readonly Instr[])[];
   }[];
   readonly defineData: FuncHandle;
@@ -176,21 +178,28 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
   if (!d.provenOwnMisses.length)
     return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
-  const proven = d.provenOwnMisses.flatMap(({ receiver, keys }): Instr[] => [
-    get(0),
-    ...receiver,
-    call(d.sameValue),
-    {
-      op: "if",
-      blockType: empty,
-      then: keys.flatMap((key): Instr[] => [
+  const proven = d.provenOwnMisses.flatMap(({ receiver, keys, completeStringType }): Instr[] => {
+    // Inside this receiver arm, depth 0 tries the next row; depth 1 exits the proof block before the abort.
+    const onMatch = completeStringType === undefined ? 1 : 0;
+    const tests = keys.flatMap((key): Instr[] => [
+      get(1),
+      ...structuredClone(key),
+      call(d.sameValue),
+      { op: "br_if", depth: onMatch },
+    ]);
+    if (completeStringType !== undefined) {
+      // Only a native string unequal to every listed name proves absence. A symbol never qualifies.
+      tests.unshift(
         get(1),
-        ...structuredClone(key),
-        call(d.sameValue),
-        { op: "br_if", depth: 1 },
-      ]),
-    },
-  ]);
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: completeStringType },
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 0 },
+      );
+      tests.push({ op: "br", depth: 1 });
+    }
+    return [get(0), ...receiver, call(d.sameValue), { op: "if", blockType: empty, then: tests }];
+  });
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
     { op: "block", blockType: empty, body: [...proven, ...abortUnmodelledRow(d, storage)] },
   ]);
