@@ -44,6 +44,7 @@ import {
 import { legalizeDynamicAllocations } from "./program/dynamic-carrier-types.js";
 import { retargetNumberToString } from "./program/number-to-string-target.js";
 import { programObjects } from "./source-plain-objects.js";
+import { isClassDefinition } from "../shared/class-syntax.js";
 import { realmObjectOf } from "./program/builtin-prototype-keys.js";
 import { realmBuiltinOperand, type RealmGlobals } from "./realm-static-call.js";
 import {
@@ -579,6 +580,7 @@ export function programDynamicContracts(
       catches: sourceFiles.some(readsCatchPayload),
       sharedBuiltinCaller: builtinCaller,
       sharedToPrimitive: toPrimitiveOwner !== undefined,
+      observesNewTarget: receivers.observesNewTarget,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,
     });
@@ -698,7 +700,8 @@ function programIsolatesSymbol(
  * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some
  * function that is not known strict reads its ambient `this` and lets it escape. That one is judged from the code's
  * own strictness, whether or not functions are values: a sloppy plain call gives the global object too, and only the
- * run-time trap in sloppy `dyn.current_this` stops it today (#7503).
+ * run-time trap in sloppy `dyn.current_this` stops it today (#7503). (#7844) `observesNewTarget`: some callable takes
+ * [[Construct]]'s record as its new.target: a class, whose [[Call]] throws without it (`dynamicConstruct`).
  */
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],
@@ -708,11 +711,14 @@ function receiverBindings(
   readonly closuresBindReceivers: boolean;
   readonly closuresReadArgumentsEntry: boolean;
   readonly ambientThisMayBeGlobal: boolean;
+  readonly observesNewTarget: boolean;
 } {
   let closuresBindReceivers = false;
   let closuresReadArgumentsEntry = false;
+  let observesNewTarget = false;
   let ambientThisMayBeGlobal = false;
   const visit = (node: ts.Node): void => {
+    observesNewTarget ||= isClassDefinition(node);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
       closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
@@ -727,7 +733,7 @@ function receiverBindings(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal };
+  return { closuresBindReceivers, closuresReadArgumentsEntry, ambientThisMayBeGlobal, observesNewTarget };
 }
 
 /**

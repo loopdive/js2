@@ -42,5 +42,8 @@ needs #7850 (generator plan contract) and #7872 (dispatch split).
 - Executed tests on `tests/helpers/native-prepared-frame-kernel.ts`:
   - laziness, `next(v)` values, and `return(v)` and `throw(e)` at start, mid-body and after completion;
   - re-entrancy `TypeError`, a parameter-initialiser throw at the factory, and zero imports.
+- The async engine output stays byte-identical: the engine-output pinning test of #7872
+  (`tests/issue-7872-prepared-frame-emission.test.ts`, 6 fixtures, host and native) is reused unchanged, and the
+  generator fixtures are added to the same harness.
 - `check:prepared-bytes` identical; gc byte-identical; acorn M1/M2 unchanged.
 - Code quality: no generator copy of `FrameDeclarations`, `FrameOperations` or the state arms.

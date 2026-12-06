@@ -135,6 +135,9 @@ async function runVitest() {
     label: `shard ${SHARD || "full"}`,
     onRunIntegrity: (error) => runIntegrityErrors.push(error),
   });
+  // (#7860) A file with no result — the shard reached its deadline, or the runner never started it — is a gap in the
+  // measurement, never a pass: it fails the merge as a run error instead of vanishing from the partial.
+  for (const file of files) if (!results.has(file)) runIntegrityErrors.push(`${file}: not run`);
   return { ...resultsToIds(files, results), runIntegrityErrors };
 }
 

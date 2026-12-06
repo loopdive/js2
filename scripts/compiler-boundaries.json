@@ -2643,6 +2643,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/shared/contracts/runtime-eval-abi.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/function-source-text.ts",
       "state": "clean",
       "layer": "foundation"
@@ -6230,6 +6235,14 @@
     },
     {
       "path": "src/codegen/expressions/is-prototype-of-call-arm.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "backend-wasmgc",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
+    },
+    {
+      "path": "src/codegen/expressions/json-stringify-operand.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "backend-wasmgc",
