@@ -1,7 +1,8 @@
 ---
 id: 7855
 title: "verifyIrAsyncPlan hangs on duplicate state ids with different edges"
-status: in-progress
+status: done
+completed: 2026-12-06
 sprint: current
 created: 2026-12-06
 updated: 2026-12-06
@@ -64,3 +65,15 @@ malformed plan should give an error list, not hang the compiler.
     to the duplicate.
 - **Code-quality criterion:** one guard at the call site, the shared graph helper unchanged except for its stated
   precondition, and a comment that says why.
+
+## Result
+
+- `verifyIrAsyncPlan` gates the new sibling `verifyLiveSpills` (the liveness, suspend-live and spill checks moved out
+  of it unchanged) on `duplicateStates`, which is set where `duplicate-state` is reported. `asyncPlanLiveIn` states its
+  unique-id precondition.
+- `tests/issue-7855-async-plan-duplicate-state-liveness.test.ts`: 4/4.
+  - The repro returns `["duplicate-state"]`. On base `src` this file hangs and the outer timeout kills it.
+  - With unique ids, a wrong live set is still reported (`liveness-mismatch`).
+  - With a duplicated id only the liveness checks are skipped: `unreachable-state`, which runs after them, is still
+    reported (the lead's extra row).
+- `tests/issue-7849-async-plan-liveness.test.ts` 1/1, `tests/issue-3527-linear-suspension-preparation.test.ts` 4/4.
