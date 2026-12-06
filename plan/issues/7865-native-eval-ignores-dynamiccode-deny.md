@@ -35,22 +35,43 @@ Measured on 2026-12-06 at main `a4ad900ac`, gc target, interpreter provider, wit
 The original test's row ("fail-closed host … `dynamic code generation is disabled`") passed only while the host imports
 existed.
 
+## How embedders link the provider today (2026-12-06)
+
+- `scripts/test262-import-object.mjs` sets `importObj["js2wasm:runtime-eval"] = instantiateRuntimeEvalNamespace(...)`
+  itself and runs under `dynamicCode: "hostEval"` (`TEST262_DYNAMIC_CODE_POLICY`).
+- Root tests (`issue-1102`, `issue-2928-*`, `es5-*`, `runtime-host-eval-isolation`) spread a provider namespace next to
+  `buildImports(...)` and pass no policy, which means the default, `deny`.
+- `buildImports` never adds a `js2wasm:runtime-eval` namespace. Without one from the embedder, instantiation fails with
+  a link error, not the documented "dynamic code generation is disabled".
+
+So enforcing `deny` (the default) where it stands today would break every embedder that links a provider without
+naming a policy. The enforcement point has to move into `buildImports`.
+
 ## Implementation Plan
 
-To be designed by the owner of the runtime-eval boundary. The constraints:
+**Proposed. Needs the lead's go-ahead, because it changes the runtime API and touches other lanes' harnesses.**
 
-- **Where.** The import object for `js2wasm:runtime-eval` is the enforcement point. `buildImports` already knows the
-  policy. A `deny` call must give the module a `js2wasm:runtime-eval` namespace whose entries throw the documented
-  error (`EvalError`-family, "dynamic code generation is disabled"). It must not leave the namespace to the embedder.
-  Reuse the refusal provider's ABI (`buildRuntimeEvalRefusalProviderSource`) rather than a second stub set.
-- **Composition.** An embedder that spreads its own provider over `buildImports`' result must not be able to bypass
-  `deny` by accident. Decide and document one rule: either `buildImports` owns the namespace for every policy, or an
-  explicit `runtimeEvalProvider` option is honoured only under a policy that allows dynamic code.
-- **Policies.** Define what `hostEval`, `native` and `evaluator` mean now that no host import exists. Either map them to
-  "link the native provider" or retire them, with the JS-host owner's agreement (#7866).
-- **Tests.**
-  - Under `deny`, indirect eval, direct eval and `new Function` all throw. Build the module from the #7864 source.
-  - Under an allowing policy, the #7864 isolation rows pass.
-  - A spread-override attempt does not bypass `deny`, or the rule is documented and tested.
+1. **`RuntimeOptions.runtimeEvalProvider`** (`WebAssembly.Module`, or the QuickJS bundle descriptor). `buildImports`
+   always returns a `js2wasm:runtime-eval` namespace:
+   - **`deny` (default):** stubs with the provider ABI (`__runtime_indirect_eval`, `__runtime_direct_eval`,
+     `__runtime_new_function`, `__runtime_script_eval`, `__runtime_apply_interpreted`). Each throws
+     `EvalError("dynamic code generation is disabled")`. This replaces today's link error, so it fails closed with the
+     documented error.
+   - **An allowing policy (`hostEval`, `native`):** `instantiateRuntimeEvalNamespace(runtimeEvalProvider)` when a
+     provider is given. Without one, the namespace is omitted, as today.
+   - **`evaluator`:** settled with #7866, which retires it.
+   - **The ABI list:** move `instantiateRuntimeEvalNamespace`'s export list out of `scripts/runtime-eval-provider.mjs`
+     into `src/runtime/` and have the script re-export it, so the stubs and the real namespace share one list.
+2. **Migrate the callers** above to pass `runtimeEvalProvider` with an explicit allowing policy instead of spreading.
+   A spread after `buildImports` can still override the namespace, because JS cannot prevent that, so document the
+   option as the only supported way to link a provider.
+3. **Tests (`tests/issue-7865-dynamic-code-deny.test.ts`):**
+   - under default `deny`, with `runtimeEvalProvider` given, indirect eval, direct eval and `new Function` each throw
+     `EvalError` "dynamic code generation is disabled";
+   - under `hostEval` with a provider, the #7864 isolation rows pass;
+   - an unknown policy still throws.
 
-Acceptance: no policy value is accepted and then ignored.
+Acceptance:
+- no accepted policy is silently ignored;
+- the migrated callers keep their verdicts (test262 standalone lane unchanged);
+- gc output byte-identical, since this is runtime only.
