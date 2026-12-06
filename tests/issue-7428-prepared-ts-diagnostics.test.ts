@@ -32,32 +32,33 @@ describe("#7428 one compile-refusal predicate for both test262 lanes", () => {
       backend: "wasmgc",
       units: { sources: ["test.js"], original: [1], emitted: [1], physical: [1], abi: [1] },
     };
-    const compiler = {
-      preparedRuntimeExecutionObservation: (_execution: unknown, binary?: Uint8Array) =>
-        binary === undefined
-          ? { base }
-          : {
-              base,
-              actualRuntimeContext: "GENUINE_FIXED_CONSTRUCTION_AND_INSTANCE",
-              actualBinary: "MATCHED_ACTUAL_ENGINE_OPERAND",
-              actualImports: "MATCHED_ACTUAL_ENGINE_OPERAND",
-            },
-      requiredPreparedFinalArtifactObservation: () => ({ base }),
-    };
     const request = capturePreparedJobRequest({
       wholeProgram: { kind: "prepared-program-required", version: 1 },
       target: "standalone",
     });
     const observe = (errors: readonly object[]) =>
       observePreparedExecutionJobResult(
-        compiler,
-        { success: true, errors, binary: new Uint8Array(16) },
-        { imports: {} },
+        {
+          preparedRuntimeExecutionJobObservation: () => ({
+            base,
+            actualRuntimeContext: "GENUINE_FIXED_CONSTRUCTION_AND_INSTANCE",
+            actualBinary: "MATCHED_ACTUAL_ENGINE_OPERAND",
+            actualImports: "MATCHED_ACTUAL_ENGINE_OPERAND",
+            binaryBytes: 16,
+            success: true,
+            errors,
+          }),
+        },
+        undefined,
+        undefined,
         request,
         "var x;",
         1,
         2,
       );
+    expect(() => observePreparedExecutionJobResult({}, undefined, undefined, request, "var x;", 1, 2)).toThrow(
+      "compiler bundle lacks actual runtime owner",
+    );
     expect(observe([warning]).emittedUnits).toBe(1);
     expect(() => observe([error])).toThrow("complete successful units/errors are missing");
   });

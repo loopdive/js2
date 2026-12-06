@@ -19,6 +19,10 @@ const FIXED = {
   "arguments-length": { params: [], results: [scalar("f64")] },
   "publish-argc": { params: [scalar("i32")], results: [] },
   "argument-extra": { params: [scalar("i32")], results: [EXTERNAL] },
+  "extras-vector": { params: [], results: [EXTERNAL] },
+  // (#7844) The new.target protocol: [[Construct]]'s record of its callee, and an observer's take of it.
+  "publish-construct": { params: [EXTERNAL], results: [] },
+  "take-new-target": { params: [EXTERNAL], results: [EXTERNAL] },
   // (#7557) The realm's built-in caller: its installation, and its reads of the argument vector.
   "install-builtin-caller": { params: [EXTERNAL], results: [] },
   argument: { params: [EXTERNAL, scalar("f64")], results: [EXTERNAL] },

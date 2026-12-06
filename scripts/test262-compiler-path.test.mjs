@@ -318,9 +318,8 @@ test("actual worker admission refuses missing strict APIs before any compiler ca
   );
   const names = [
     "instantiatePreparedArtifact",
-    "preparedRuntimeExecutionObservation",
+    "preparedRuntimeExecutionJobObservation",
     "requiredPreparedEmission",
-    "requiredPreparedFinalArtifactObservation",
     "requiredPreparedFrontendFailure",
     "requiredPreparedAbortBodies",
   ];

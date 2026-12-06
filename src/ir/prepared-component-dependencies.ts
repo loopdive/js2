@@ -785,7 +785,7 @@ function addClassLayout(
     if (dependency) {
       evidence.abiDependencies.set(
         key,
-        Object.freeze({ ...dependency, borrowing: { kind: "nested-accessor-class-layout" as const } }),
+        Object.freeze({ ...dependency, borrowing: Object.freeze({ kind: "nested-accessor-class-layout" as const }) }),
       );
     }
   }
@@ -1022,10 +1022,10 @@ function recordGlobalReference(
             dependencyKey,
             Object.freeze({
               ...dependency,
-              borrowing: {
+              borrowing: Object.freeze({
                 kind: "class-setter-writeback-global" as const,
                 dynamicCarrierBindingId: writeback.dynamicCarrierRef.binding.bindingId,
-              },
+              }),
             }),
           );
           return;
@@ -1069,10 +1069,10 @@ function recordGlobalReference(
             dependencyKey,
             Object.freeze({
               ...dependency,
-              borrowing: {
+              borrowing: Object.freeze({
                 kind: "class-setter-writeback-tdz-global" as const,
                 valueGlobalBindingId: writeback.valueGlobalBindingId,
-              },
+              }),
             }),
           );
           return;

@@ -2,7 +2,7 @@
 import * as legacy from "../index.js";
 import type { CompileError, CompileOptions, CompileResult } from "../index.js";
 import { analyzeMultiSource, type MultiTypedAST } from "../checker/index.js";
-import { normalizeMultiFileName } from "../checker/multi-file-paths.js";
+import { multiFileScriptKind, normalizeMultiFileName } from "../checker/multi-file-paths.js";
 import { ts } from "../ts-api.js";
 import { elideDeadBindings } from "./prepared-dead-bindings.js";
 import {
@@ -23,6 +23,7 @@ import {
   usesReservedDynamicFunctionPrefix,
 } from "../ir/literal-dynamic-code.js";
 import { failResult } from "../compiler/output.js";
+import { normalizeScriptHtmlLikeComments } from "../compiler/html-like-comments.js";
 import { resolveCompileTargetProfile } from "../target-profile.js";
 import { AbortBodies, type AbortBodyRow, type AbortSiteRow } from "../ir/abort-bodies.js";
 
@@ -177,8 +178,35 @@ interface DataRow {
   readonly bytes?: Uint8Array;
   readonly buffer?: ArrayBufferLike;
   readonly byteOffset?: number;
-  readonly indexFlags?: Uint8Array;
 }
+
+const byteArrayPrototype = Uint8Array.prototype;
+const typedArrayPrototype: object = Object.getPrototypeOf(byteArrayPrototype);
+const isBinaryView = ArrayBuffer.isView;
+function typedArrayGetter<T>(key: PropertyKey): (view: object) => T {
+  return Function.prototype.call.bind(Object.getOwnPropertyDescriptor(typedArrayPrototype, key)!.get!);
+}
+const typedArrayTag = typedArrayGetter<string | undefined>(Symbol.toStringTag);
+const typedArrayBuffer = typedArrayGetter<ArrayBufferLike>("buffer");
+const typedArrayOffset = typedArrayGetter<number>("byteOffset");
+const typedArrayLength = typedArrayGetter<number>("length");
+const arrayBufferMode = Function.prototype.call.bind(
+  (Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable") ??
+    Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength"))!.get!,
+) as (buffer: ArrayBufferLike) => boolean | number;
+
+function fixedBinaryBuffer(view: object): ArrayBufferLike {
+  const buffer = typedArrayBuffer(view);
+  try {
+    if (arrayBufferMode(buffer) !== true) return buffer;
+  } catch {
+    // Shared buffers do not have the ordinary ArrayBuffer slots.
+  }
+  return invalidRequest("unsupported binary buffer");
+}
+// Creating the intrinsic iterator validates attachment and bounds without reading bytes or metadata.
+const validateTypedArray = Function.prototype.call.bind(byteArrayPrototype.values) as (view: object) => void;
+
 /** Result metadata only, never frontend/Program/provider certification. */
 function observeResult(value: object): readonly DataRow[] {
   const rows: DataRow[] = [];
@@ -191,30 +219,28 @@ function observeResult(value: object): readonly DataRow[] {
     if (seen.has(item)) return;
     seen.add(item);
     const prototype = Object.getPrototypeOf(item);
-    if (item instanceof Uint8Array) {
-      if (prototype !== Uint8Array.prototype) invalidRequest("unsupported binary prototype");
-      const bytes = new Uint8Array(item);
+    if (isBinaryView(item) || prototype === byteArrayPrototype) {
+      if (prototype !== byteArrayPrototype || typedArrayTag(item) !== "Uint8Array")
+        invalidRequest("unsupported binary prototype or brand");
+      const buffer = fixedBinaryBuffer(item);
+      const length = typedArrayLength(item);
+      // A genuine in-bounds typed array has a dense ordered prefix of own data indices with fixed flags.
+      const keys = Reflect.ownKeys(item);
+      if (keys.length < length) invalidRequest("binary index population incomplete");
       const fields: (readonly [PropertyKey, PropertyDescriptor])[] = [];
-      const indexFlags = new Uint8Array(bytes.length);
-      let index = 0;
-      for (const key of Reflect.ownKeys(item)) {
-        const descriptor = ownData(item, key);
-        if (typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)) {
-          if (Number(key) !== index || index >= bytes.length || !Object.is(descriptor.value, bytes[index]))
-            invalidRequest("binary index population differs");
-          indexFlags[index++] = descriptorFlags(descriptor);
-        } else fields.push([key, descriptor]);
+      for (let index = length; index < keys.length; index++) {
+        const key = keys[index]!;
+        if (typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)) invalidRequest("binary index population differs");
+        fields.push([key, ownData(item, key)]);
       }
-      if (index !== bytes.length) invalidRequest("binary index population incomplete");
       rows.push({
         object: item,
         prototype,
         extensible: Object.isExtensible(item),
         fields,
-        bytes,
-        buffer: item.buffer,
-        byteOffset: item.byteOffset,
-        indexFlags,
+        bytes: new Uint8Array(item as Uint8Array),
+        buffer,
+        byteOffset: typedArrayOffset(item),
       });
       return;
     }
@@ -227,38 +253,25 @@ function observeResult(value: object): readonly DataRow[] {
   visit(value);
   return rows;
 }
-function descriptorFlags(descriptor: PropertyDescriptor): number {
-  return (
-    (descriptor.writable === true ? 1 : 0) |
-    (descriptor.enumerable === true ? 2 : 0) |
-    (descriptor.configurable === true ? 4 : 0)
-  );
-}
 function unchanged(rows: readonly DataRow[]): boolean {
   for (const row of rows) {
     if (Object.getPrototypeOf(row.object) !== row.prototype || Object.isExtensible(row.object) !== row.extensible)
       return false;
-    const keys: PropertyKey[] = [];
-    let index = 0;
-    for (const key of Reflect.ownKeys(row.object)) {
-      if (row.bytes && typeof key === "string" && /^(0|[1-9][0-9]*)$/.test(key)) {
-        const descriptor = Object.getOwnPropertyDescriptor(row.object, key);
-        if (
-          Number(key) !== index ||
-          index >= row.bytes.length ||
-          !descriptor ||
-          !Object.hasOwn(descriptor, "value") ||
-          !Object.is(descriptor.value, row.bytes[index]) ||
-          descriptorFlags(descriptor) !== row.indexFlags![index]
-        )
-          return false;
-        index++;
-      } else keys.push(key);
+    const length = row.bytes ? typedArrayLength(row.bytes) : 0;
+    if (row.bytes) {
+      validateTypedArray(row.object);
+      if (
+        typedArrayBuffer(row.object) !== row.buffer ||
+        typedArrayOffset(row.object) !== row.byteOffset ||
+        typedArrayLength(row.object) !== length
+      )
+        return false;
     }
-    if ((row.bytes && index !== row.bytes.length) || keys.length !== row.fields.length) return false;
-    for (let index = 0; index < keys.length; index++) {
+    const keys = Reflect.ownKeys(row.object);
+    if (keys.length !== length + row.fields.length) return false;
+    for (let index = 0; index < row.fields.length; index++) {
       const [key, previous] = row.fields[index]!;
-      if (keys[index] !== key) return false;
+      if (keys[length + index] !== key) return false;
       const current = Object.getOwnPropertyDescriptor(row.object, key);
       if (
         !current ||
@@ -271,10 +284,8 @@ function unchanged(rows: readonly DataRow[]): boolean {
         return false;
     }
     if (row.bytes) {
-      const bytes = row.object as Uint8Array;
-      if (bytes.buffer !== row.buffer || bytes.byteOffset !== row.byteOffset || bytes.length !== row.bytes.length)
-        return false;
-      for (let index = 0; index < row.bytes.length; index++) if (bytes[index] !== row.bytes[index]) return false;
+      const view = row.object as Uint8Array;
+      for (let index = 0; index < length; index++) if (view[index] !== row.bytes[index]) return false;
     }
   }
   return true;
@@ -409,7 +420,7 @@ function withLiteralDynamicCodeSources(
   options: Test262CompileOptions,
   compileGraph: GraphCompile,
 ): CompileResult {
-  const evalTexts = texts.filter(({ kind }) => kind === "eval");
+  const evalTexts = texts.filter(({ kind }) => kind !== "function");
   const tries = evalTexts.length > 0 && evalTexts.length < texts.length ? [texts, evalTexts] : [texts];
   const failures: CompileResult[] = [];
   for (const added of tries.filter((tried) => tried.length > 0)) {
@@ -494,10 +505,22 @@ function present(
       jsDocIsComment: profile.target === "standalone",
       ...(options.platform ? { platform: options.platform } : {}),
     });
+  // The parser sees an offset-preserving mask. Frontend receipts keep the original input graph.
+  const scriptGoal = options.scriptGoal === true || options.inferModuleStrictArguments === false;
+  const maskComments =
+    singleSource &&
+    profile.backend === "wasmgc" &&
+    profile.target === "standalone" &&
+    scriptGoal &&
+    !options.sourceMap &&
+    multiFileScriptKind(normalizeMultiFileName(entryFile)) === ts.ScriptKind.JS;
+  const source = exactFiles[entryFile]!;
+  const lexed = maskComments ? normalizeScriptHtmlLikeComments(source, true) : source;
+  const parserFiles = lexed === source ? exactFiles : { [entryFile]: lexed };
   // #7354 F0 decides on the unelided graph's diagnostics; a graph it changes is analyzed again.
-  const suppliedAst = analyze(exactFiles);
-  const analyzedFiles = elide(exactFiles, suppliedAst, profile, options);
-  const analyzedAst = analyzedFiles === exactFiles ? suppliedAst : analyze(analyzedFiles);
+  const suppliedAst = analyze(parserFiles);
+  const analyzedFiles = elide(parserFiles, suppliedAst, profile, options);
+  const analyzedAst = analyzedFiles === parserFiles ? suppliedAst : analyze(analyzedFiles);
   // (#7363) The dynamic-code sources join after F0, which elides only a one-source graph and keeps every name a
   // literal eval or Function text mentions; so the sites are the elided entry's.
   const entryKey = Object.keys(analyzedFiles).find(
@@ -505,10 +528,12 @@ function present(
   )!;
   // Module code is strict, so no direct eval in it runs as a sloppy Script, and a Script source beside a Module entry
   // is a program shape this path does not take; a text is a JavaScript root, which only an allowJs program holds.
+  const isolatedEval = singleSource && scriptGoal && profile.backend === "wasmgc" &&
+    profile.target === "standalone" && !options.standaloneScriptVarBindings;
   const codeTexts =
     options.inferModuleStrictArguments === true || options.allowJs !== true
       ? []
-      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!);
+      : literalDynamicCodeTexts(entryKey, analyzedFiles[entryKey]!, isolatedEval);
   // (#7487) A dynamic function's synthesized name must be no name the program's own code can spell.
   if (
     codeTexts.some(({ kind }) => kind === "function") &&

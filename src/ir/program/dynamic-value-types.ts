@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
- * (#7561) The dynamic value's carrier, its one coercion, a number, the realm's Boolean and (#7350 B3e) the native
- * string: a leaf every legalization builder module can import, so none imports another for them
- * (`dynamic-value-chains.ts` re-exports the first three).
+ * (#7561) The dynamic value's carrier, its one coercion, a number, the realm's Boolean (and a constant of it), (#7350
+ * B3e) the native string and a statement `if`: a leaf every legalization builder module can import, so none imports another for
+ * them (`dynamic-value-chains.ts` re-exports the carrier, its coercion and the Boolean).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
@@ -13,11 +13,45 @@ export const CARRIER: IrType = Object.freeze({ kind: "val", val: Object.freeze({
 /** The JS Number, unboxed. */
 export const F64: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "f64" }) });
 
+/** The constant Number `value` into `result`. */
+export const numberConst = (value: number, result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "f64", value },
+  result,
+  resultType: F64,
+});
+
 /** The native string. */
 export const STRING: IrType = Object.freeze({ kind: "string" });
 
 /** The Boolean the realm's tests and `delete` answer (the chains' `TEST_RESULT` is unbranded). */
 export const BOOLEAN: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32", boolean: true }) });
+
+/** The constant Boolean `value` into `result`. */
+export const booleanConst = (value: boolean, result: IrValueId): IrInstr => ({
+  kind: "const",
+  value: { kind: "bool", value },
+  result,
+  resultType: BOOLEAN,
+});
+
+/** `if (cond) then else otherwise` as a statement. */
+export const statementIf = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr[] = []): IrInstr => ({
+  kind: "if.stmt",
+  cond,
+  then,
+  else: otherwise,
+  result: null,
+  resultType: null,
+});
+
+/** (#7732) A Boolean of two f64s (`f64.eq`, `f64.le`, `f64.lt`) or two Booleans (`i32.and`) into `result`. */
+export const booleanOf = (
+  op: "f64.eq" | "f64.le" | "f64.lt" | "i32.and",
+  lhs: IrValueId,
+  rhs: IrValueId,
+  result: IrValueId,
+): IrInstr => ({ kind: "binary", op, lhs, rhs, result, resultType: BOOLEAN });
 
 /** The carrier value `value` (a native string or a carrier value) into `result`, unchanged. */
 export const carried = (value: IrValueId, result: IrValueId): IrInstr => ({
