@@ -41,13 +41,20 @@ export interface PreparedFrameConversion {
 
 /** Each operation has already been lowered from validated IR. */
 export type PreparedFrameOperation = (emission: PreparedFrameEmission) => void;
-export type PreparedFrameTerminator =
-  | {
-      readonly kind: "suspend";
-      readonly awaited: PreparedFrameOperation;
-      readonly next: number;
-      readonly live: readonly number[];
-    }
+export interface PreparedFrameSuspendEdge {
+  readonly kind: "suspend";
+  readonly next: number;
+  readonly live: readonly number[];
+}
+export interface PreparedFrameAwait extends PreparedFrameSuspendEdge {
+  readonly awaited: PreparedFrameOperation;
+}
+/** A generator suspend; without `yielded` it is the start suspend, which yields nothing. */
+export interface PreparedFrameYield extends PreparedFrameSuspendEdge {
+  readonly yielded?: PreparedFrameOperation;
+}
+export type PreparedFrameTerminator<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> =
+  | S
   | { readonly kind: "resolve"; readonly value: PreparedFrameOperation }
   | { readonly kind: "goto"; readonly target: number }
   | {
@@ -57,17 +64,17 @@ export type PreparedFrameTerminator =
       readonly whenFalse: number;
     };
 
-export interface PreparedFrameState {
+export interface PreparedFrameState<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> {
   readonly id: number;
   readonly resume?: PreparedFrameOperation;
   readonly restore: readonly number[];
   readonly body: PreparedFrameOperation;
-  readonly terminator: PreparedFrameTerminator;
+  readonly terminator: PreparedFrameTerminator<S>;
 }
 
-export interface PreparedFramePlan {
+export interface PreparedFramePlan<S extends PreparedFrameSuspendEdge = PreparedFrameAwait> {
   readonly owner: IrUnitId;
-  readonly states: readonly PreparedFrameState[];
+  readonly states: readonly PreparedFrameState<S>[];
   readonly handlers: readonly never[];
   readonly values: readonly {
     readonly id: number;
@@ -104,18 +111,14 @@ export type PreparedFrameRuntime =
         | { readonly kind: "function"; readonly target: PreparedFrameFunction };
     });
 
-/** Complete physical reservations, supplied by acceptance/materialization. */
-export interface PreparedFrameResources {
+/** Complete physical reservations of every frame kind, supplied by acceptance/materialization. */
+export interface PreparedFrameCommonResources {
   readonly owner: IrUnitId;
   readonly allocator: PreparedFrameAllocator;
   readonly frame: PreparedFrameHandle<StructTypeDef>;
-  readonly resultField: number;
   readonly entry: PreparedFrameHandle<WasmFunction>;
   readonly resume: PreparedFrameHandle<WasmFunction>;
-  readonly fulfillStep: PreparedFrameHandle<WasmFunction>;
-  readonly rejectStep: PreparedFrameHandle<WasmFunction>;
   readonly exceptionTag: PreparedFrameHandle<TagDef | Import>;
-  readonly runtime: PreparedFrameRuntime;
   /** Includes every callable used by state operations (boxing, helper calls, etc.). */
   readonly operations: readonly PreparedFrameFunction[];
   readonly conversions: readonly PreparedFrameConversion[];
@@ -124,6 +127,23 @@ export interface PreparedFrameResources {
     | { readonly kind: "helper"; readonly target: PreparedFrameFunction };
   /** The owning backend revalidates semantic plan/current-runtime authority here. */
   assertCurrent(): void;
+}
+
+export interface PreparedFrameResources extends PreparedFrameCommonResources {
+  readonly resultField: number;
+  readonly fulfillStep: PreparedFrameHandle<WasmFunction>;
+  readonly rejectStep: PreparedFrameHandle<WasmFunction>;
+  readonly runtime: PreparedFrameRuntime;
+}
+
+export interface PreparedGeneratorFrameResources extends PreparedFrameCommonResources {
+  /** `construct (externref) → externref`; `message` pushes the re-entrancy message as an externref. */
+  readonly typeError: { readonly construct: PreparedFrameFunction; readonly message: readonly Instr[] };
+}
+
+export interface PreparedGeneratorFrameOutput {
+  readonly entry: Pick<WasmFunction, "body" | "locals">;
+  readonly resume: Pick<WasmFunction, "body" | "locals">;
 }
 
 export interface PreparedFrameOutput {

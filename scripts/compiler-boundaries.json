@@ -443,6 +443,8 @@
         "src/runtime/wasmgc/async/frame-defaults.ts",
         "src/runtime/wasmgc/async/prepared-async-frame-engine.ts",
         "src/runtime/wasmgc/async/prepared-async-frame-types.ts",
+        "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+        "src/runtime/wasmgc/frame/prepared-generator-frame-engine.ts",
         "src/runtime/wasmgc/values/object-layouts.ts",
         "src/runtime/wasmgc/values/any-to-string-body.ts",
         "src/runtime/wasmgc/values/any-to-string-object-bodies.ts",
@@ -15518,6 +15520,16 @@
     },
     {
       "path": "src/runtime/wasmgc/async/prepared-async-frame-types.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/frame/prepared-generator-frame-engine.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

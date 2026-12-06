@@ -2,6 +2,9 @@
 
 import { createHash } from "node:crypto";
 import { emitBinary } from "../../src/emit/binary.js";
+import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
+import { acceptPreparedIrProgram, emitAcceptedIrProgram } from "../../src/ir/program-consumer.js";
+import type { PreparedIrProgram } from "../../src/ir/program.js";
 import { createEmptyModule, type Import, type StructTypeDef, type WasmFunction } from "../../src/ir/types.js";
 import type { IrBindingId, IrUnitId } from "../../src/ir/identity.js";
 import type { Instr } from "../../src/wasm/model/instructions.js";
@@ -14,6 +17,9 @@ import type {
   PreparedFrameResources,
 } from "../../src/runtime/wasmgc/async/prepared-async-frame-types.js";
 import { nativePreparedFrameKernel } from "./native-prepared-frame-kernel.js";
+import { bumping, controlShape, counterShape, nativeGeneratorFrameKernel } from "./native-generator-frame-kernel.js";
+import { replayOptions } from "./ir-whole-program-replay.js";
+import { requireProgram, sourceInput } from "./typed-program-fixtures.js";
 
 const ext = { kind: "externref" } as const;
 const num = { kind: "f64" } as const;
@@ -281,6 +287,71 @@ export const preparedFrameEmissionFixtures: Readonly<Record<string, () => Uint8A
   "native-return": () => nativeFixture("return"),
   "native-control": () => nativeFixture("control"),
   "native-mark-handled": () => nativeFixture("mark-handled"),
+};
+
+const frameSources = {
+  two: "export async function run(seed:number):Promise<number>{const first=await seed; const second=await first; return second;}",
+  live: "export async function run(seed:number, other:number):Promise<number>{const first=await seed; await other; return first;}",
+  void: "export async function run(seed:number):Promise<void>{await seed; return;}",
+  call: "function twice(x:number):number{return x*2;} export async function run(seed:number):Promise<number>{const a=await seed; return twice(a);}",
+} as const;
+
+/** Prepares with IR GVN off, as the #3527 frame tests do. */
+function prepareFrameSource(source: string, target: "standalone" | "host"): PreparedIrProgram {
+  const saved = process.env.JS2WASM_IR_GVN;
+  process.env.JS2WASM_IR_GVN = "0";
+  try {
+    const policy =
+      target === "host"
+        ? ({ backend: "wasmgc", target: "host" } as const)
+        : ({
+            backend: "wasmgc",
+            target: "standalone",
+            stringConst: { storage: "native" },
+            stringConcat: { concat: "native" },
+            numberBoundary: { box: "native", unbox: "native" },
+          } as const);
+    return requireProgram(prepareWholeIrProgram({ ...sourceInput({ "./entry.ts": source }), policy }));
+  } finally {
+    if (saved === undefined) Reflect.deleteProperty(process.env, "JS2WASM_IR_GVN");
+    else process.env.JS2WASM_IR_GVN = saved;
+  }
+}
+
+function nativeSourceFixture(source: keyof typeof frameSources): Uint8Array {
+  const program = prepareFrameSource(frameSources[source], "standalone");
+  const kernel = nativePreparedFrameKernel(undefined, {
+    fn: program.runtime[0]!.prepared.functions.find((f) => f.name === "run")!,
+    backend: "wasmgc",
+    target: "standalone",
+    abiEntries: program.abi.entries,
+    anchor: program.inventory.sources.find((s) => s.kind === "entry")!,
+    declarationOrderStart: Math.max(...program.abi.entries.map((row) => row.plan.order.declarationOrder)) + 1,
+  });
+  kernel.publish();
+  return emitBinary(kernel.module);
+}
+
+function hostSourceFixture(source: keyof typeof frameSources): Uint8Array {
+  const acceptance = acceptPreparedIrProgram(prepareFrameSource(frameSources[source], "host"), replayOptions("wasmgc"));
+  if (acceptance.kind !== "accepted") throw new Error(`host frame source not accepted: ${acceptance.kind}`);
+  return emitBinary(emitAcceptedIrProgram(acceptance).module);
+}
+
+/** Frame modules from real source programs, through the native kernel and the host consumer. */
+export const preparedFrameSourceFixtures: Readonly<Record<string, () => Uint8Array>> = {
+  "native-source-two": () => nativeSourceFixture("two"),
+  "native-source-live": () => nativeSourceFixture("live"),
+  "native-source-void": () => nativeSourceFixture("void"),
+  "host-source-two": () => hostSourceFixture("two"),
+  "host-source-call": () => hostSourceFixture("call"),
+  "host-source-void": () => hostSourceFixture("void"),
+};
+
+/** Generator engine output for the synthetic kernel shapes. */
+export const preparedGeneratorFrameFixtures: Readonly<Record<string, () => Uint8Array>> = {
+  "generator-yield": () => nativeGeneratorFrameKernel(counterShape(bumping)),
+  "generator-control": () => nativeGeneratorFrameKernel(controlShape),
 };
 
 export function sha256(bytes: Uint8Array): string {
