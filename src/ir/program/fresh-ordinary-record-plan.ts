@@ -1,6 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import {
-  FRESH_ORDINARY_RECORD_WIDTH,
+  FRESH_RECORD_VALUES,
+  SHARED_RECORD_INITIALIZER,
+  type FreshRecordInitializer,
   FRESH_RECORD_SLOT_BITS,
   NATIVE_OBJECT_INITIAL_CAPACITY,
   nativeStringLiteralHash,
@@ -8,9 +10,12 @@ import {
 import { isArrayIndexKey, OBJECT_PROTOTYPE_KEYS } from "./builtin-prototype-keys.js";
 
 /** Packed slots in assignment order, from the same probe order as OrdinaryInsert's empty table. */
-export function freshOrdinaryRecordSlots(keys: readonly string[]): number | undefined {
+export function freshOrdinaryRecordSlots(
+  keys: readonly string[],
+  initializer: FreshRecordInitializer = SHARED_RECORD_INITIALIZER,
+): number | undefined {
   if (
-    keys.length !== FRESH_ORDINARY_RECORD_WIDTH ||
+    keys.length !== FRESH_RECORD_VALUES[initializer].length ||
     new Set(keys).size !== keys.length ||
     keys.some((key) => OBJECT_PROTOTYPE_KEYS.has(key) || isArrayIndexKey(key))
   )

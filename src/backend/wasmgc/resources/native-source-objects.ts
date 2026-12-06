@@ -17,7 +17,12 @@
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
 import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
-import { FRESH_ORDINARY_RECORD_WIDTH } from "../../../shared/contracts/ordinary-record-layout.js";
+import {
+  FRESH_RECORD_OPERANDS,
+  SHARED_RECORD_INITIALIZER,
+  DISTINCT_RECORD_INITIALIZER,
+  type FreshRecordInitializer,
+} from "../../../shared/contracts/ordinary-record-layout.js";
 import { buildFreshOrdinaryRecordDefinition } from "../../../runtime/wasmgc/values/fresh-ordinary-record-body.js";
 import type {
   FunctionReservation,
@@ -314,6 +319,26 @@ const STRING_INDEX_OF = {
   },
 } as const satisfies Pick<OwnHelper, "signature" | "body">;
 /** The contracts the realm serves. A new realm-served contract is one row. */
+function freshRecordRow(initializer: FreshRecordInitializer): Extract<Row, { body: Body }> {
+  return {
+    signature: {
+      params: [EXTERNREF, ...Array.from({ length: FRESH_RECORD_OPERANDS }, () => EXTERNREF), I32],
+      results: [I32],
+    },
+    body: ({ kernel, layouts, descriptors }, tx) =>
+      buildFreshOrdinaryRecordDefinition(
+        {
+          objectType: layouts.object.typeIndex,
+          mapType: layouts.propMap.typeIndex,
+          entryType: layouts.propEntry.typeIndex,
+          findOwn: nativeBuiltinFunctionOperands(tx, kernel).findOrdinary,
+          stringWrapperType: nativeDescriptorStringWrapperType(tx, descriptors),
+        },
+        initializer,
+      ),
+  };
+}
+
 const ROWS = {
   "js.object.create-regexp": {
     binds: ({ regexp }) => regexp?.create ?? fail("missing RegExp storage"),
@@ -533,20 +558,8 @@ const ROWS = {
         nativeDescriptorStringWrapperType(tx, descriptors),
       ),
   },
-  "js.object.try-initialize-fresh": {
-    signature: {
-      params: [EXTERNREF, ...Array.from({ length: FRESH_ORDINARY_RECORD_WIDTH }, () => EXTERNREF), EXTERNREF, I32],
-      results: [I32],
-    },
-    body: ({ kernel, layouts, descriptors }, tx) =>
-      buildFreshOrdinaryRecordDefinition({
-        objectType: layouts.object.typeIndex,
-        mapType: layouts.propMap.typeIndex,
-        entryType: layouts.propEntry.typeIndex,
-        findOwn: nativeBuiltinFunctionOperands(tx, kernel).findOrdinary,
-        stringWrapperType: nativeDescriptorStringWrapperType(tx, descriptors),
-      }),
-  },
+  [SHARED_RECORD_INITIALIZER]: freshRecordRow(SHARED_RECORD_INITIALIZER),
+  [DISTINCT_RECORD_INITIALIZER]: freshRecordRow(DISTINCT_RECORD_INITIALIZER),
   "js.object.has": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
