@@ -135,7 +135,13 @@ import {
   type RealmParseName,
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
-import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters } from "./math-method-table.js";
+import {
+  IR_MATH_METHOD_TABLE,
+  mathCallArgumentsFit,
+  mathCallee,
+  mathMethodPlan,
+  mathParameters,
+} from "./math-method-table.js";
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
 import { referencesNamed } from "./dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
@@ -9181,30 +9187,33 @@ function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId 
   if (callee === undefined) return undefined;
   if (!isAmbientReceiver(callee.receiver, cx.resolver?.isDirectModuleBinding?.(callee.receiver) === true, cx))
     return undefined;
-  const plan = IR_MATH_METHOD_TABLE[callee.method];
   const host = functionObjectLoweringHost(cx);
   if (host.createsFunctionObjects()) {
     const value = lowerRealmMathCall(expr, host);
-    if (value !== undefined) return value;
-  } else if (plan !== undefined && mathCallArgumentsFit(plan, expr.arguments.length)) {
-    const args = expr.arguments.map((argExpr) => {
-      const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
-      const argType = cx.builder.typeOf(arg);
-      if (argType.kind === "val" && argType.val.kind === "f64") return arg;
-      const detail = `Math.${callee.method} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`;
-      return demoteToLegacy("method-call-unsupported", `ir/from-ast: ${detail}`);
-    });
-    const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
-    const nan = () => cx.builder.emitConst({ kind: "f64", value: NaN }, irVal({ kind: "f64" }));
-    const operands = mathParameters(plan, args, nan);
-    return cx.builder.emitIntrinsic(plan.intrinsic, operands, { line: line + 1, column: character });
+    if (value === undefined && callee.method !== "pow")
+      demoteToLegacy(
+        "method-call-unsupported",
+        `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`,
+      );
+    return value;
   }
-  if (!host.createsFunctionObjects() || callee.method !== "pow")
+  const plan = mathMethodPlan(callee.method);
+  if (plan === undefined || !mathCallArgumentsFit(plan, expr.arguments.length))
     demoteToLegacy(
       "method-call-unsupported",
       `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`,
     );
-  return undefined;
+  const args = expr.arguments.map((argExpr) => {
+    const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
+    const argType = cx.builder.typeOf(arg);
+    if (argType.kind === "val" && argType.val.kind === "f64") return arg;
+    const detail = `Math.${callee.method} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`;
+    return demoteToLegacy("method-call-unsupported", `ir/from-ast: ${detail}`);
+  });
+  const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
+  const nan = () => cx.builder.emitConst({ kind: "f64", value: NaN }, irVal({ kind: "f64" }));
+  const operands = mathParameters(plan, args, nan);
+  return cx.builder.emitIntrinsic(plan.intrinsic, operands, { line: line + 1, column: character });
 }
 function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (!ts.isPropertyAccessExpression(expr.expression)) {

@@ -126,7 +126,13 @@ import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imp
 import { programCallablePhase1Verdict, visitProgramCallableUse } from "./program-callable-selection.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { lowersAsPreparedComponent } from "./prepared-component-ownership.js";
-import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, type IrMathMethodPlan } from "./math-method-table.js";
+import {
+  IR_MATH_METHOD_TABLE,
+  mathCallArgumentsFit,
+  mathCallee,
+  mathMethodPlan,
+  type IrMathMethodPlan,
+} from "./math-method-table.js";
 import { admitAmbientGlobalFunctionCall } from "./ambient-global-function-call.js";
 import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "./builtin-proto-member.js";
 import * as objectStatics from "./object-statics.js";
@@ -8598,6 +8604,7 @@ function expressionIsProvenNumber(expr: ts.Expression, seen = new Set<ts.Variabl
   ) {
     return expressionIsProvenNumber(candidate.expression, seen);
   }
+  // A member call proves a number only as an ambient Math call; any other one ends the proof here.
   if (
     ts.isCallExpression(candidate) &&
     (ts.isPropertyAccessExpression(candidate.expression) || mathCallee(candidate.expression) !== undefined)
@@ -8906,6 +8913,7 @@ function exactNumericExponentiationOperand(
     }
   }
   if (ts.isCallExpression(candidate)) {
+    // A member call is an exact numeric operand only as an ambient Math call.
     if (ts.isPropertyAccessExpression(candidate.expression) || mathCallee(candidate.expression) !== undefined) {
       if (selectorMathCallPlan(candidate, scope) === undefined) return false;
       return candidate.arguments.every(
@@ -9649,7 +9657,7 @@ function literalPatternLeaf(expression: ts.Expression): ts.BindingElement | unde
 function selectorMathCallPlan(call: ts.CallExpression, scope?: ReadonlySet<string>): IrMathMethodPlan | undefined {
   const callee = mathCallee(call.expression);
   if (callee === undefined || scope?.has("Math") || !selectorSeesAmbientBinding(callee.receiver)) return undefined;
-  const plan = IR_MATH_METHOD_TABLE[callee.method];
+  const plan = mathMethodPlan(callee.method);
   const fits = plan !== undefined && mathCallArgumentsFit(plan, call.arguments.length);
   return fits && selectorSupportsMathPlan(plan, call) ? plan : undefined;
 }

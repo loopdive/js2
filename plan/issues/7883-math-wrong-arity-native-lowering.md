@@ -65,7 +65,14 @@ was never called.
     extra one once evaluated.
 - **Unchanged:** `min` and `max` are variadic, so they keep their rule. The realm path converts every argument; the
   ordinary path takes them with exactly two.
-- **Out of scope:** a spread argument, filed as #7890. The Prepared `<module-init>` legacy pass, filed as #7884.
+- **Out of scope:**
+  - A spread argument, filed as #7890.
+  - The Prepared `<module-init>` legacy pass, filed as #7884.
+  - `Math["<m>"](…)` on the Prepared path. It refuses as on main ("identifier Math is not in scope"), because
+    `foldsBuiltinMember` (`builtin-global-binding.ts`) folds a `Math` receiver only in a dot member and counts a
+    computed one as an escape.
+  - An extra argument that is not a proven number. The selector leaves such a call to legacy, which still drops the
+    argument without evaluating it, as on main. The legacy path is frozen, and #7882 owns that path.
 - **Diagnostic:** `refuseStandaloneObjectImport` (`src/codegen/expressions/late-imports.ts`) says "has no native
   lowering yet (#1472 Phase B)". Every native-first environment reaches it, not only standalone. Only the message
   text changes.

@@ -67,6 +67,11 @@ export const IR_MATH_METHOD_TABLE: Readonly<Record<string, IrMathMethodPlan>> = 
   atan2: { arity: 2, intrinsic: "math.atan2" },
 };
 
+/** The plan of Math method `name`: an own key of the table only, so an inherited name (`toString`) has none. */
+export function mathMethodPlan(name: string): IrMathMethodPlan | undefined {
+  return Object.hasOwn(IR_MATH_METHOD_TABLE, name) ? IR_MATH_METHOD_TABLE[name] : undefined;
+}
+
 /**
  * A Math call fits its method whatever its argument count (§21.3.2): a missing argument is `undefined`, whose
  * ToNumber is NaN, and an extra one is evaluated and dropped. `min` and `max` are variadic; the builder lowers them

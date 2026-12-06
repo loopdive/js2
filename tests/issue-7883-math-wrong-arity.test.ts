@@ -58,6 +58,19 @@ describe("#7883 Math calls with a missing or extra argument", () => {
     expect(result.irCompiledFuncs).toEqual(expect.arrayContaining(methods.map(([method]) => `key_${method}`)));
   });
 
+  it("keeps an inherited Math member (toString) off the intrinsic table", async () => {
+    const source = "export function f(): string { return Math.toString(); }";
+    for (const options of [{}, { target: "standalone" as const }]) {
+      const result = await compile(source, {
+        fileName: "issue-7883-inherited.ts",
+        skipSemanticDiagnostics: true,
+        ...options,
+      });
+      expect(result.success, result.errors[0]?.message).toBe(true);
+      expect(result.irCompiledFuncs ?? []).not.toContain("f");
+    }
+  });
+
   it("answers as node does on the JS target", async () => {
     const result = await compile(SOURCE, { fileName: "issue-7883.ts", skipSemanticDiagnostics: true });
     const built = buildImports(result.imports, {}, result.stringPool);

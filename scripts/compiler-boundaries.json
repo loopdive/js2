@@ -18208,7 +18208,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "3518-coordinator",
-      "nextBoundary": "The Math method table names its intrinsics through nodes.ts and intrinsics.ts types; it becomes clean ir-core with them."
+      "nextBoundary": "The table and its count rules are ir-core; mathCallee recognises TypeScript source syntax and moves to the frontend half, and the table names its intrinsics through nodes.ts and intrinsics.ts types."
     },
     {
       "path": "src/ir/realm-static-call.ts",
