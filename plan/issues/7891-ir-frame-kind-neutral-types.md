@@ -1,6 +1,6 @@
 ---
 id: 7891
-title: "Move the prepared frame types out of async/ into a kind-neutral home"
+title: "Move the kind-neutral frame types, defaults, generator emitter and adapter mapping out of the async/ folders"
 status: ready
 sprint: Backlog
 created: 2026-12-06
@@ -19,7 +19,7 @@ depends_on: [7873, 7892]
 related: [7886]
 ---
 
-# Move the prepared frame types out of `async/` into a kind-neutral home
+# Move the kind-neutral frame types, defaults, generator emitter and adapter mapping out of the `async/` folders
 
 Layering debt left by #7873 (B2c-1), lead decision 2026-12-06. The kind-neutral `src/runtime/wasmgc/frame/` modules
 import from `src/runtime/wasmgc/async/`: `prepared-frame-dispatch.ts` and `prepared-generator-frame-engine.ts` import

@@ -88,7 +88,18 @@ list.
   These are the reservations `native-values.ts` and `native-dynamic-values.ts` fill for `js.number.box`,
   `js.number.unbox` and `js.value.undefined`. Body code tests a value with `js.value.is_number` (`ref.test` of the one
   `boxedNumber` struct) and compares against the one undefined global. A second box or undefined source would break
-  both. Add a test where a frame-yielded number reaches `typeof … === "number"` in compiled code.
+  both.
+
+  The lane reserves those functions only on demand:
+  - `__js_undefined` only when a body uses `js.value.undefined` (`native-dynamic-values.ts:103`);
+  - `__box_number` and its siblings only with a numeric use (`native-string-values.ts:358-371`).
+
+  So the frame's bridge roles must add demands for those lane functions. A generator whose body has no such use then
+  still gets the one lane copy, never a second.
+
+  **Required end-to-end test:** a frame-yielded number reaches `typeof … === "number"` in compiled code. #7886's kernel
+  "outbound" case checks only the engine path, because its kernel shares one box struct by construction. This test is
+  what protects the invariant.
 - **The re-entrancy `TypeError` is authenticated here (#7886 risk 8).** #7886 adds no plan row for it and checks only
   the signature. Per admitted generator owner, B2d:
   - demands the literal and the native-errors `newTypeError`, as closure invocation does

@@ -35,13 +35,10 @@ backend layers on top of it.
 - New siblings: the generator frame plan `program/prepared-native-generator-frame-plan.ts` and the backend resource.
   The native fill becomes one shared `bindNativeFrame`.
 - The async frame adapter splits into a shared IR-to-frame mapping plus one emitter per kind.
-- ~~The native `dynamic` frame carrier moves here from #7874.~~ Dropped (lead, 2026-12-06): native standalone
-  legalizes `dynamic` to `externref` before the producer, so the generator profile accepts that carrier instead
-  (Implementation Plan, finding 1).
+- The generator suspension profile accepts the lane's `externref` dynamic carrier: native standalone legalizes
+  `dynamic` to `externref` before the producer (Implementation Plan, finding 1). There is no `dynamic` frame carrier.
 
-The detailed design, the byte-identity pins (synthetic async plans for the adapter rewrite, plus source-owned host and
-native pins), the tests and the risks are in #7873's plan file, section "Design for #7886 (B2c-2)". They move here
-when this issue is picked up.
+The design, the byte-identity pins, the tests and the risks are in the Implementation Plan below.
 
 ## Acceptance
 
@@ -51,10 +48,10 @@ when this issue is picked up.
   - this issue's adapter pins, taken on base.
 
   `byte-diff-corpus` does not reach frames.
-- The planner and resource are tested on the real source plan `function* g(a: number) { yield a; return a; }`.
+- The planner and resource are tested on a source plan with a synthetic ABI,
+  `function* g(a: number) { yield a; return a; }` (Implementation Plan, Tests).
 - `check:prepared-bytes` identical; gc byte-identical; acorn M1/M2 unchanged.
-- Size (estimate): about +410 net source lines. If the `dynamic` carrier (about +150) pushes it well past ~600, it
-  becomes its own PR and the lead is told first.
+- Size (estimate): about +270 net source lines (Implementation Plan, Size), under the ~600 line limit.
 
 ## Implementation Plan
 
@@ -62,8 +59,8 @@ Head `700bb7c1` (#7850 B2a + #7873 B2c-1, main merged), 2026-12-06. Every line r
 measured (probed or run on this head), **R** = read in the source, **E** = estimate. Probes live in `.tmp/` (not
 committed): `probe-7886-a.test.ts` through `probe-7886-d.test.ts`.
 
-This plan supersedes #7873's section "Design for #7886 (B2c-2)" where the two differ. **Lead decision, 2026-12-06
-(provisional until this revision is reviewed): the carrier is dropped (finding 1).**
+This plan supersedes #7873's section "Design for #7886 (B2c-2)" where the two differ. **Lead decision, 2026-12-06:
+the carrier is dropped (finding 1).** Revision 3 (2026-12-06) applies the re-review's text fixes.
 
 **Revision 2 (2026-12-06)** answers the review that returned NOT-READY:
 
@@ -162,8 +159,8 @@ This plan supersedes #7873's section "Design for #7886 (B2c-2)" where the two di
    - The frame boxes and unboxes numbers and makes `undefined` through the async providers `promise.number.bridge`
      and `value.undefined`, as native bridges `number.box`, `number.unbox` and `async.value.undefined`
      (`prepared-native-async-frame-plan.ts:33`).
-   - Body code reads the same values through the lane intrinsics: `js.number.box` and `js.value.undefined`
-     (`dynamic-value-legalization.ts:312,479`), and `js.value.is_number` (`dynamic-value-kinds.ts:56`).
+   - Body code reads the same values through the lane intrinsics: `js.number.box` (`dynamic-value-legalization.ts:241`),
+     `js.value.undefined` (`:312,479`) and `js.value.is_number` (`dynamic-value-kinds.ts:56`).
 
    **Invariant:** each frame bridge is bound to the same function, or to the same type and global, as its lane
    intrinsic:
@@ -180,12 +177,24 @@ This plan supersedes #7873's section "Design for #7886 (B2c-2)" where the two di
 
    On the frame side nothing binds the bridges in production today. The native async providers are `native-managed`
    with no symbol (`async-providers.ts:234-235`). The caller passes `d.bridges` (`prepared-native-async-frame.ts:96-100`),
-   and only the test kernels do so (`native-prepared-frame-kernel.ts:36-41`, with the same `number-bodies.ts`
+   and only the test kernels do so (`native-prepared-frame-kernel.ts:226-231`, filled with the same `number-bodies.ts`
    builders).
 
    So the invariant is an obligation on the binder, #7874's consumer: pass the lane's `__box_number`,
-   `__unbox_number` and `__js_undefined` reservations as the bridges. It is recorded in #7874's file. #7886 pins it in
-   the kernel (Tests, "outbound").
+   `__unbox_number` and `__js_undefined` reservations as the bridges.
+
+   Those lane functions are reserved only on demand:
+   - `__js_undefined` only when a body uses `js.value.undefined` (`native-dynamic-values.ts:103`);
+   - `__box_number` and its siblings only with a numeric use (`native-string-values.ts:358-371`).
+
+   So the frame's bridge roles must add demands for those lane functions. Otherwise a generator whose body has no such
+   use would get a second copy of them. This is recorded in #7874's file.
+
+   Native async frames have the same obligation and no owner yet, because `bindNativeFrame` is shared. It is noted in
+   #7858, the issue that would admit them.
+
+   The kernel "outbound" case (Tests) checks only the engine path. Its kernel shares one box struct by construction,
+   so it cannot catch a production mismatch. The end-to-end `typeof` test in #7874 is what protects the invariant.
 
 ### Target structure
 
@@ -283,11 +292,19 @@ not touch. The PR body shows `git diff --color-moved=dimmed-zebra` for every mov
 | Case | Expected |
 |---|---|
 | source plan, synthetic ABI | `function* g(a: number) { yield a; return a; }` through the planner and the resource. `run(7)`, then `next()` → `(v₁, 0)` with `unbox(v₁) = 7`, then `next(box(3))` → `(v₂, 1)` with `unbox(v₂) = 7`, then `next()` → `(undefined, 1)`. The plan's values are `f64, externref, externref` |
-| outbound (review B1), synthetic | The source `const x = yield a; return typeof x === "number" ? x + 1 : 0` is refused by from-ast today: `unsupported expression kind YieldExpression` (M, probe d). So it is an `IrGeneratorPlan` of the shape the producer would emit. State 2 calls a kernel helper built from the lane's `typeof-number` and `unbox` bodies on the resume value. Checks: `isNumber(v₁) = 1` for the frame-boxed yield; `next(box(5))` → `6`; `next(undefined())` → `0`. That proves frame-boxed and lane-boxed numbers are one representation, and frame `undefined` and lane `undefined` are one value |
+| outbound (review B1), synthetic | The source `const x = yield a; return typeof x === "number" ? x + 1 : 0` is refused by from-ast today: `unsupported expression kind YieldExpression` (M, probe d). So it is an `IrGeneratorPlan` of the shape the producer would emit. State 2 calls a kernel helper built from the lane's `typeof-number` and `unbox` bodies on the resume value. Checks: `isNumber(v₁) = 1` for the frame-boxed yield; `next(box(5))` → `6`; `next(undefined())` → `0`. **This checks the engine path only.** The kernel shares one box struct and one undefined global by construction, so the case cannot catch a production mismatch. The end-to-end `typeof` test in #7874 protects the invariant (finding 8) |
 | synthetic | A generator `IrGeneratorPlan` with a `branch` and a live spill of `f64`, `i32` and `externref`, through the planner and the resource |
 | refusals | An async planner given a generator plan gaps at `authenticatedRuntime`. The generator planner given an async plan gaps there too. A generator primary entry that carries a `promise` gaps |
 | other targets (finding 1's limit) | An unlegalized generator plan (`dynamic` resume values, the shape every target except native standalone keeps) still plans at the producer. `planPreparedNativeGeneratorFrame` refuses it with `value 1 requires an unsupported scalar/domain mapping`, and `planPreparedHostAsyncFrame` refuses it at `authenticatedRuntime` |
 | producer (A1 pin) | In `issue-7850-generator-producer.test.ts`: `function* g(a: number) { yield a; return a; }`, legalized by `legalizeDynamicValues`, plans with `externref` resume values. The same source without legalization plans with `dynamic`. The async profile still refuses an `externref` await result. #7874 turns the first into a `prepareWholeIrProgram` test once the option is set |
+
+What the carrier pins cover, and what they do not:
+- Both the producer pin and the source-plan case call `legalizeDynamicValues` directly. If the Prepared path stopped
+  legalizing, at `source-dynamic-contracts.ts:901` or `program-source-units.ts:242`, these tests would stay green.
+  Production would still refuse safely: the native planner refuses a `dynamic` value at `frameLayout`, and the
+  other-targets case pins that.
+- On the host target, the other-targets case pins the new kind check in `authenticatedRuntime`. It does not pin the
+  surviving `dynamic`: host mode maps `dynamic` to `externref`.
 
 ### Size (all E; budgets: 300 lines per function, 1,500 per file)
 
@@ -295,9 +312,9 @@ not touch. The PR body shows `git diff --color-moved=dimmed-zebra` for every mov
 |---|---|
 | core and producer (`PLAN_FUNC_KIND`, `planSuspendOperand`, profile member) | about +20 |
 | program layer (layout, declarations table, operations, bridges, generator plan, contracts) | about +105 |
-| backend layer (frame layout, `native-frame-resources.ts`, two resource siblings, adapter split, mapping type) | about +85 |
+| backend layer: generator resource about +90, adapter split and generator emitter about +23, shared `native-frame-resources.ts` and the mapping type about +8 (moves net out), frame layout and role table about +19 | about +140 |
 | native `dynamic` carrier | **0: dropped** (finding 1; #7873's estimate was about +150) |
-| **#7886 `src`** | **about +210 net** (about 450 changed, with moves); **tests about +520** (revision 2 adds the outbound, other-target and constant-arm cases) |
+| **#7886 `src`** | **about +270 net** (about 500 changed, with moves); **tests about +520** (revision 2 adds the outbound, other-target and constant-arm cases) |
 
 That is well under ~600, so nothing splits off. No function or file comes near a budget, so no grant is expected.
 
