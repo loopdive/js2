@@ -13,8 +13,8 @@
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted. A member that reads
  *   `new.target` is refused by name until #7844 step B, and so is a member whose body lowering cannot take it: one that
- *   uses `super` (the home object, with the extends work), has a parameter list that is not simple (§15.1.3), or reads
- *   `arguments` beyond `arguments.length`.
+ *   uses `super` (the home object, with the extends work), has a parameter list that is not simple (§15.1.3), reads
+ *   `arguments` beyond `arguments.length`, or calls `eval` directly.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName, outermostParenthesized } from "../shared/binding-writes.js";
@@ -228,21 +228,26 @@ function memberRefusal(identity: IrPlanningIdentityContext, member: ts.ClassElem
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: a parameter list that is not simple (§15.1.3), a `super` reference (its [[HomeObject]] comes with the
- * extends work, #7488), and an `arguments` use beyond `arguments.length` (`refuseArgumentsObjectUse`).
+ * extends work, #7488), an `arguments` use beyond `arguments.length` (`refuseArgumentsObjectUse`), and a direct `eval`
+ * (a program with a literal eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ts.MethodDeclaration | ts.ConstructorDeclaration): string | undefined {
   if (!isSimpleParameterList(member.parameters)) return "a parameter list that is not simple";
-  if (referencesSuper(member)) return "a `super` reference (#7488)";
+  if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return "a `super` reference (#7488)";
   if (ownArgumentsObjectUse(member) === "other") return "an `arguments` use beyond `arguments.length`";
+  if (holds(member, isDirectEval)) return "a direct `eval` call";
   return undefined;
 }
 
-/** A `super` of the member itself, arrows included; a nested class's own `super` is its own. */
-function referencesSuper(member: ts.Node): boolean {
+/** Whether the member's own code (arrows included, not a nested class's) holds a node `test` accepts. */
+function holds(member: ts.Node, test: (node: ts.Node) => boolean): boolean {
   const visit = (child: ts.Node): boolean =>
-    child.kind === ts.SyntaxKind.SuperKeyword || (!ts.isClassLike(child) && (ts.forEachChild(child, visit) ?? false));
+    test(child) || (!ts.isClassLike(child) && (ts.forEachChild(child, visit) ?? false));
   return ts.forEachChild(member, visit) ?? false;
 }
+
+const isDirectEval = (node: ts.Node): boolean =>
+  ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "eval";
 
 const unitless = (identity: IrPlanningIdentityContext, member: ts.ClassElement): string | undefined => {
   const unitId = identity.unitIdByDeclaration.get(member);

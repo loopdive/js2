@@ -104,6 +104,7 @@ new A();
       "class C { constructor() { this.a = arguments; } }\nnew C();",
       "an `arguments` use beyond `arguments.length`",
     ],
+    ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
   ])(
     "refuses %s in a member at select",
     async (_label, source, detail) => {
