@@ -1,8 +1,7 @@
 ---
 id: 7887
 title: "A tuple struct silently coerces a wrong-typed `as any` element, and truncates a longer `as any` array, when it stores them"
-status: in-progress
-assignee: ttraenkler/T-main-red2
+status: blocked
 created: 2026-12-06
 updated: 2026-12-06
 priority: low
@@ -67,3 +66,39 @@ Constraints:
 - Every row of step 1 matches Node on standalone, or the program throws a `TypeError` at the store, as the plan
   decides.
 - The byte-diff on the sample corpus changes only files with an `as any` store into a tuple.
+
+## Status: blocked on the IR tuple representation (lead decision, 2026-12-06)
+
+**Measured on main `3208f6d9`, step 1.** Each row is read inside Wasm: `JSON.stringify(t)`, `String(t[0])` and
+`t.length`. Standalone and gc behave alike:
+
+| Value | Declared | Wrong reads | What the program sees |
+|---|---|---|---|
+| `[null as any, 1]` | `[boolean, number]` | JSON, `t[0]` | `false` |
+| `[true as any, 1]` | `[number, number]` | JSON, `t[0]` | `1` |
+| `["x" as any, 1]` | `[number, number]` | JSON, `t[0]` | `null` / `NaN` |
+| `[undefined as any, 1]` | `[number, number]` | `t[0]` | `NaN` (JSON happens to match) |
+| `[1, 2, 3] as any` | `[number, number]` | JSON, `length` | `[1,2]`, length 2 |
+| `[{ a: 1 } as any, 1]` | `[string, number]` | all | traps: "dereferencing a null pointer" |
+| `[1, "a"]` (control) | `[number, string]` | none | correct |
+
+**Where it happens.** The value is lost at the store: `compileTupleLiteral` in `src/codegen/literals.ts`, and the
+coercion into the field type in `src/codegen/type-coercion.ts`. Both are legacy direct-AST code. The representation is
+chosen per type: every value of a declared `[boolean, number]`, including parameters and returns, is the closed
+`__tuple_N` struct with one typed field per element.
+
+**Options considered:**
+- **(a) Check at the store, standalone only:** throw a `TypeError` when an `any` element does not fit its field, or
+  when an `as any` array has the wrong length. Rejected:
+  - it puts a semantic change into the frozen direct-AST path;
+  - it makes valid JavaScript throw, which swaps one non-conformance for another.
+- **(b) Representation:** a tuple type that receives an `any` element, or an `as any` cast, gets an open array carrier
+  instead of the closed struct. This is the correct semantics. Because the representation is per type, it is a
+  program-wide type decision, and it belongs to the IR's own representation choice (the 2026-11-15 rule), not to a
+  legacy patch.
+- **(c) Park until the IR owns it.** Chosen.
+
+**Owner: the IR tuple representation.** The IR picks an open array carrier for tuple types that receive `any` elements
+or `as any` casts, and keeps the closed struct only for tuple types whose every store is statically well typed. When
+that lands, the rows above are its acceptance tests; the null-deref trap must become a correct read.
+
