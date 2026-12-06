@@ -1,0 +1,275 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * The value operand of `JSON.stringify`, normalised into the native codec's `anyref` ABI (#2166, #1599, #5269, #7862).
+ * The codec reads `$Object`, `$ObjVec` and boxed primitives; the closed carriers the compiler picks for literals,
+ * variable-bound object literals and tuples are opened into those here, so the call-site dispatcher
+ * (`call-namespace-static.ts`) only chooses a route.
+ */
+import { ts } from "../../ts-api.js";
+import type { ValType } from "../../ir/types.js";
+import { tupleStructFields } from "../array/tuple-array-carrier.js";
+import { allocLocal } from "../context/locals.js";
+import type { CodegenContext, FunctionContext } from "../context/types.js";
+import { jsonIsPrimitive } from "../json-stringify-carriers.js";
+import { compileObjectLiteralAsExternref, materializeStructAsDynamicObject } from "../literals.js";
+import { ensureObjectRuntime, ensureObjVecBuilders } from "../object-runtime.js";
+import { coerceType, compileExpression, skipTransparentExpressions } from "../shared.js";
+import { collectInstrs } from "../statements/shared.js";
+
+/**
+ * Materialize a syntactic array literal as the existing standalone `$ObjVec`
+ * carrier consumed by the native JSON codec. Ordinary array lowering chooses a
+ * closed typed vec from the literal's first element; that is the right general
+ * representation, but `__json_stringify_value` deliberately consumes the
+ * universal `$ObjVec` graph used by JSON.parse/object-runtime. Keep this
+ * normalization local to JSON.stringify rather than adding another array
+ * representation or teaching the codec every typed-vec element ABI.
+ */
+function emitJsonArrayLiteralAsObjVec(
+  ctx: CodegenContext,
+  fctx: FunctionContext,
+  literal: ts.ArrayLiteralExpression,
+): void {
+  const { newIdx, pushIdx } = ensureObjVecBuilders(ctx);
+  const vecLocal = allocLocal(fctx, `__json_vec_${fctx.locals.length}`, { kind: "externref" });
+  fctx.body.push({ op: "call", funcIdx: newIdx }, { op: "local.set", index: vecLocal });
+
+  for (const element of literal.elements) {
+    fctx.body.push({ op: "local.get", index: vecLocal });
+    if (ts.isOmittedExpression(element)) {
+      // Array holes stringify as null. A null externref is the codec's
+      // undefined/hole carrier for an array element.
+      fctx.body.push({ op: "ref.null.extern" });
+    } else if (ts.isArrayLiteralExpression(element) && !element.elements.some(ts.isSpreadElement)) {
+      emitJsonArrayLiteralAsObjVec(ctx, fctx, element);
+    } else if (ts.isObjectLiteralExpression(element) && isPlainJsonCodecObjectLiteral(element)) {
+      ensureObjectRuntime(ctx);
+      coerceJsonCodecElement(ctx, fctx, compileObjectLiteralAsExternref(ctx, fctx, element));
+    } else {
+      coerceJsonCodecElement(ctx, fctx, compileJsonCodecOperand(ctx, fctx, element, { kind: "externref" }));
+    }
+    fctx.body.push({ op: "call", funcIdx: pushIdx });
+  }
+
+  fctx.body.push({ op: "local.get", index: vecLocal });
+}
+
+/**
+ * (#7862) A TS tuple lowers to a closed `__tuple_N` struct, which the codec's value ladder has no arm for: open it
+ * into the same `$ObjVec` an array literal becomes. Takes the tuple ref from the stack, leaves an externref.
+ */
+function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, tupleType: ValType & { typeIdx: number }) {
+  const fields = tupleStructFields(ctx, tupleType.typeIdx)!;
+  const { newIdx, pushIdx } = ensureObjVecBuilders(ctx);
+  const tupleLocal = allocLocal(fctx, `__json_tuple_${fctx.locals.length}`, {
+    kind: "ref_null",
+    typeIdx: tupleType.typeIdx,
+  });
+  const vecLocal = allocLocal(fctx, `__json_vec_${fctx.locals.length}`, { kind: "externref" });
+  fctx.body.push({ op: "local.set", index: tupleLocal });
+  const build = collectInstrs(fctx, () => {
+    fctx.body.push({ op: "call", funcIdx: newIdx }, { op: "local.set", index: vecLocal });
+    fields.forEach((field, fieldIdx) => {
+      fctx.body.push(
+        { op: "local.get", index: vecLocal },
+        { op: "local.get", index: tupleLocal },
+        { op: "struct.get", typeIdx: tupleType.typeIdx, fieldIdx },
+      );
+      coerceJsonCodecElement(ctx, fctx, field.type);
+      fctx.body.push({ op: "call", funcIdx: pushIdx });
+    });
+    fctx.body.push({ op: "local.get", index: vecLocal });
+  });
+  fctx.body.push(
+    { op: "local.get", index: tupleLocal },
+    { op: "ref.is_null" },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [{ op: "ref.null.extern" }],
+      else: build,
+    },
+  );
+}
+
+/**
+ * Compile a value for the codec. A tuple-typed operand is compiled without `hint`, which would widen its closed
+ * `__tuple_N` struct to an opaque ref before `emitTupleStructAsObjVec` could open it.
+ */
+function compileJsonCodecOperand(
+  ctx: CodegenContext,
+  fctx: FunctionContext,
+  operand: ts.Expression,
+  hint: ValType,
+): ValType | null {
+  return ctx.oracle.typeFactOf(operand).kind === "tuple"
+    ? compileExpression(ctx, fctx, operand)
+    : compileExpression(ctx, fctx, operand, hint);
+}
+
+function isTupleStructRef(ctx: CodegenContext, type: ValType): type is ValType & { typeIdx: number } {
+  return (type.kind === "ref" || type.kind === "ref_null") && tupleStructFields(ctx, type.typeIdx) !== null;
+}
+
+/** Convert the element of `type` on the stack to the codec's externref element ABI; a failed compile pushes null. */
+function coerceJsonCodecElement(ctx: CodegenContext, fctx: FunctionContext, type: ValType | null): void {
+  if (type === null) {
+    fctx.body.push({ op: "ref.null.extern" });
+  } else if (isTupleStructRef(ctx, type)) {
+    emitTupleStructAsObjVec(ctx, fctx, type);
+  } else if (type.kind !== "externref") {
+    coerceType(ctx, fctx, type, { kind: "externref" });
+  }
+}
+
+export function isPlainJsonCodecObjectLiteral(literal: ts.ObjectLiteralExpression): boolean {
+  return literal.properties.every((property) => {
+    if (ts.isShorthandPropertyAssignment(property)) return true;
+    if (!ts.isPropertyAssignment(property)) return false;
+    return (
+      ts.isIdentifier(property.name) ||
+      ts.isStringLiteral(property.name) ||
+      ts.isNoSubstitutionTemplateLiteral(property.name) ||
+      ts.isNumericLiteral(property.name)
+    );
+  });
+}
+
+/**
+ * (#5269 F3) Is this closed-struct initializer FLAT — is every property's VALUE
+ * something the shallow materializer can copy across intact?
+ *
+ * `materializeStructAsDynamicObject` opens the outer struct into a `$Object`,
+ * but it copies each field ACROSS AS-IS (`extern.convert_any`). A nested
+ * literal is its own closed struct, so the copy hands the codec a value no arm
+ * recognises and `SerializeJSONObject` silently DROPS the key:
+ * `var o = {a:1, b:{c:2}}; JSON.stringify(o, {})` answered `{"a":1}` where node
+ * answers `{"a":1,"b":{"c":2}}` — and where the base compiler REFUSED the shape
+ * outright (#1599). A wrong answer is strictly worse than a refusal.
+ *
+ * (#5269 R2-1) The first cut asked only about the property initializer's
+ * SYNTACTIC KIND, so it saw through the BINDING (`variableInitializerOf` on the
+ * `var o = …`) but not through the property VALUE. Six spellings still dropped
+ * the key — a nested object reached through an identifier, a shorthand, a
+ * parenthesis, a `const`/`let`, a call result, a conditional. So the test now
+ * RESOLVES each value the same way the binding is resolved, and — this is the
+ * load-bearing half — treats anything it cannot resolve (call result,
+ * conditional, parameter, property access) as NOT flat.
+ *
+ * Refusing conservatively is right here: base refused ALL of these shapes, so a
+ * false "not flat" costs only a refusal that already existed, while a false
+ * "flat" silently loses data.
+ */
+export function isFlatClosedCodecLiteral(ctx: CodegenContext, literal: ts.ObjectLiteralExpression): boolean {
+  const valueIsFlat = (expr: ts.Expression, depth: number): boolean => {
+    // Bounded: a resolution chain this long is pathological, and refusing is
+    // the safe answer anyway.
+    if (depth > 4) return false;
+    let value: ts.Expression = expr;
+    while (
+      ts.isParenthesizedExpression(value) ||
+      ts.isAsExpression(value) ||
+      ts.isTypeAssertionExpression(value) ||
+      ts.isNonNullExpression(value) ||
+      ts.isSatisfiesExpression(value)
+    ) {
+      value = value.expression;
+    }
+    // A literal of either kind is the original defect.
+    if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value)) return false;
+    // An identifier is flat only if what it is BOUND to is flat. An identifier
+    // with no resolvable initializer (a parameter, an import, a reassigned
+    // binding) is not something this can reason about — refuse.
+    if (ts.isIdentifier(value)) {
+      const init = ctx.oracle.variableInitializerOf(value);
+      return init === undefined ? false : valueIsFlat(init, depth + 1);
+    }
+    // Primitives are the only values the shallow copy is known to carry.
+    return (
+      ts.isStringLiteral(value) ||
+      ts.isNoSubstitutionTemplateLiteral(value) ||
+      ts.isNumericLiteral(value) ||
+      value.kind === ts.SyntaxKind.TrueKeyword ||
+      value.kind === ts.SyntaxKind.FalseKeyword ||
+      value.kind === ts.SyntaxKind.NullKeyword ||
+      (ts.isPrefixUnaryExpression(value) &&
+        value.operator === ts.SyntaxKind.MinusToken &&
+        ts.isNumericLiteral(value.operand))
+    );
+  };
+
+  return literal.properties.every((property) => {
+    // `{ a: 1, c }` — the shorthand's VALUE is the binding `c` names, which is
+    // exactly the spelling that slipped through before.
+    if (ts.isShorthandPropertyAssignment(property)) return valueIsFlat(property.name, 0);
+    if (!ts.isPropertyAssignment(property)) return false;
+    return valueIsFlat(property.initializer, 0);
+  });
+}
+
+/**
+ * Normalize the bounded JSON.stringify value shapes into the existing codec's
+ * `anyref` ABI. This keeps literal-carrier selection out of the namespace
+ * dispatcher and gives compact/replacer routes one identical conversion path.
+ */
+export function emitJsonCodecValueAsAnyref(
+  ctx: CodegenContext,
+  fctx: FunctionContext,
+  value: ts.Expression,
+  opts?: { materializeClosedStruct?: boolean },
+): boolean {
+  const unwrapped = skipTransparentExpressions(value);
+  let valueType: ValType | null = { kind: "externref" };
+  if (ts.isArrayLiteralExpression(unwrapped) && !unwrapped.elements.some(ts.isSpreadElement)) {
+    emitJsonArrayLiteralAsObjVec(ctx, fctx, unwrapped);
+  } else if (ts.isObjectLiteralExpression(unwrapped) && isPlainJsonCodecObjectLiteral(unwrapped)) {
+    ensureObjectRuntime(ctx);
+    valueType = compileObjectLiteralAsExternref(ctx, fctx, unwrapped);
+  } else {
+    // (#5269 G-3) A `var o = {…}` binding lowers to a CLOSED struct, which the
+    // codec's value ladder has no arm for — it serialises as the literal
+    // `null`. The replacer routes reach this with the binding's identifier
+    // (the static fold, which resolves the literal, is skipped whenever a
+    // replacer is observable), so open the struct into a `$Object` first.
+    // Narrow on purpose: only an identifier whose own initializer is a plain
+    // object literal, never a vec / class instance / dynamic value.
+    const closedLiteralInit =
+      (opts?.materializeClosedStruct ?? false) && ts.isIdentifier(unwrapped)
+        ? ctx.oracle.variableInitializerOf(unwrapped)
+        : undefined;
+    const closedLiteralStruct =
+      closedLiteralInit !== undefined &&
+      ts.isObjectLiteralExpression(closedLiteralInit) &&
+      isPlainJsonCodecObjectLiteral(closedLiteralInit);
+    if (closedLiteralStruct) {
+      const raw = compileExpression(ctx, fctx, value);
+      if (raw === null) return false;
+      const mat =
+        (raw.kind === "ref" || raw.kind === "ref_null") && materializeStructAsDynamicObject(ctx, fctx, raw.typeIdx);
+      if (mat) {
+        valueType = { kind: "externref" };
+      } else {
+        valueType = raw;
+      }
+    } else if (jsonIsPrimitive(ctx, unwrapped)) {
+      valueType = compileExpression(ctx, fctx, value, { kind: "externref" });
+      if (valueType !== null && valueType.kind !== "externref") {
+        coerceType(ctx, fctx, valueType, { kind: "externref" });
+        valueType = { kind: "externref" };
+      }
+    } else {
+      valueType = compileJsonCodecOperand(ctx, fctx, value, { kind: "anyref" });
+      if (valueType !== null && isTupleStructRef(ctx, valueType)) {
+        emitTupleStructAsObjVec(ctx, fctx, valueType);
+        valueType = { kind: "externref" };
+      }
+    }
+  }
+  if (valueType === null) return false;
+  if (valueType.kind === "externref" || valueType.kind === "ref_extern") {
+    fctx.body.push({ op: "any.convert_extern" });
+  } else if (valueType.kind !== "anyref") {
+    coerceType(ctx, fctx, valueType, { kind: "anyref" });
+  }
+  return true;
+}

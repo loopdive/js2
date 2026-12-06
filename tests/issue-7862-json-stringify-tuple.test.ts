@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+/**
+ * #7862 — `JSON.stringify` of a tuple-typed value.
+ *
+ * A TS tuple lowers to a closed `__tuple_N` struct the native JSON codec had no arm for, so every tuple-typed value —
+ * including `await Promise.all([a, b])`, which TypeScript types as a tuple — was a #1599 compile refusal on both the
+ * standalone and the JS-host target. The value is now opened into the codec's `$ObjVec` array arm. Each row compares
+ * in Wasm against Node's answer.
+ */
+import { describe, expect, it } from "vitest";
+import { compile } from "../src/index.js";
+import { buildImports } from "../src/runtime.js";
+
+type Target = "standalone" | "gc";
+
+async function stringifiesTo(target: Target, body: string, want: string): Promise<number> {
+  const r = await compile(
+    `export function test(): number { const got: any = (() => { ${body} })(); return got === ${JSON.stringify(want)} ? 1 : 0; }`,
+    { fileName: "t.ts", target, skipSemanticDiagnostics: true },
+  );
+  expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
+  const imports = target === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
+  const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+  (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
+  return (instance.exports.test as () => number)();
+}
+
+const ROWS: [string, string, string][] = [
+  ["a mixed tuple literal", `const t: [number, string] = [1, "a"]; return JSON.stringify(t);`, `[1,"a"]`],
+  ["a nested tuple", `const t: [[number, number], number] = [[1, 2], 3]; return JSON.stringify(t);`, `[[1,2],3]`],
+  [
+    "an undefined element as null",
+    `const t: [number, undefined] = [1, undefined]; return JSON.stringify(t);`,
+    `[1,null]`,
+  ],
+  ["boolean and null elements", `const t: [boolean, null] = [true, null]; return JSON.stringify(t);`, `[true,null]`],
+  ["an object element", `const t: [{ a: number }, number] = [{ a: 1 }, 2]; return JSON.stringify(t);`, `[{"a":1},2]`],
+  ["the empty tuple", `const t: [] = []; return JSON.stringify(t);`, `[]`],
+  [
+    "a tuple inside an array literal",
+    `const t: [number, string] = [1, "a"]; return JSON.stringify([t, 2]);`,
+    `[[1,"a"],2]`,
+  ],
+  ["a static indent", `const t: [number, string] = [1, "a"]; return JSON.stringify(t, null, 2);`, `[\n  1,\n  "a"\n]`],
+  [
+    "a function replacer",
+    `const t: [number, number] = [1, 2]; return JSON.stringify(t, (k: any, v: any) => (typeof v === "number" ? v * 10 : v));`,
+    `[10,20]`,
+  ],
+];
+
+describe.each<Target>(["standalone", "gc"])("#7862 JSON.stringify of a tuple (%s)", (target) => {
+  it.each(ROWS)("serialises %s", async (_name, body, want) => {
+    expect(await stringifiesTo(target, body, want)).toBe(1);
+  });
+
+  it("compiles a tuple-typed parameter and an awaited Promise.all of a literal list", async () => {
+    const r = await compile(
+      `export function p(t: [number, string]): string { return JSON.stringify(t); }
+       export async function pa(): Promise<string> {
+         const r = await Promise.all([Promise.resolve(1), Promise.resolve(2)]);
+         return JSON.stringify(r);
+       }`,
+      { fileName: "t.ts", target, skipSemanticDiagnostics: true },
+    );
+    expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
+  });
+});
