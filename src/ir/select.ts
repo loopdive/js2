@@ -84,6 +84,8 @@ import {
   type IrAsyncSelectionOptions,
 } from "./async-selection.js";
 export { isAsyncIrReady } from "./async-selection.js";
+import { generatorSelectionRefusal, type IrGeneratorSelectionOptions } from "./generator-selection.js";
+export { generatorSelectionOption } from "./generator-selection.js";
 import { collectIrSafeVarDeclarationLists } from "./function-local-var.js";
 import { isInLoopOfOwnFunction, isModuleInitVarList } from "../shared/var-declaration-lists.js";
 import { carrierLeafReads, collectIrSafeModuleVarDeclarationLists } from "./module-init-vars.js";
@@ -529,7 +531,7 @@ export interface IrModuleInitAssessment {
   readonly detail?: string;
 }
 
-export interface IrSelectionOptions extends IrAsyncSelectionOptions {
+export interface IrSelectionOptions extends IrAsyncSelectionOptions, IrGeneratorSelectionOptions {
   /** Exact stable same-source function bindings, only at property receiver sites. */
   readonly functionObjectValues?: IrImportedFunctionResolver;
   readonly functionMemberClosures?: import("./function-member-closure-plan.js").IrFunctionMemberClosures;
@@ -2220,14 +2222,8 @@ function whyNotIrClaimable(
 
   // Generator detection. ConstructorDeclaration has no asteriskToken.
   const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
-  if (isGenerator && fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
-    return "async-generator";
-  }
-  // #1370 Phase A: defer generator methods (and constructors-as-generators
-  // are syntactically invalid). The top-level FunctionDeclaration generator
-  // path lands via Slice 7a's lowerer; lifting that to method position
-  // requires extra wiring (Phase D).
-  if (isMethod && isGenerator) return "deferred-feature";
+  const generatorRefusal = isGenerator ? generatorSelectionRefusal(fn, isMethod, currentSelectionOptions) : undefined;
+  if (generatorRefusal) return generatorRefusal;
 
   // Method/constructor names don't participate in TypeMap propagation today
   // — that map is keyed by top-level FunctionDeclaration text. Phase A

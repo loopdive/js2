@@ -12508,6 +12508,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/generator-selection.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7857",
+      "nextBoundary": "Like async-selection.ts: the selector reads TypeScript declarations; the IR-side refusal codes are pure."
+    },
+    {
       "path": "src/ir/async-semantic-runtime.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
