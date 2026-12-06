@@ -15,7 +15,7 @@ goal: ir-full-coverage
 assignee: "ttraenkler/L7704"
 parent: 7848
 depends_on: [3527]
-related: [7850, 3527]
+related: [7850, 3527, 7870]
 ---
 
 # Native resumable frames in the standalone Prepared program, with non-scalar IR types
@@ -63,5 +63,6 @@ When they land: re-measure with the same method, then wire async through the nat
 
 ## Side finding
 
-An array local held across `await` makes the Prepared compile **throw** (`call f resultType externref contradicts
-the module-declared result f64`) instead of refusing. Filed separately.
+A called async function with an array local makes the Prepared compile **throw** (`call f resultType externref
+contradicts the module-declared result f64`) instead of refusing. The trigger is the array, not the `await`. Filed as
+[#7870](./7870-prepared-async-array-local-call-throws.md).
