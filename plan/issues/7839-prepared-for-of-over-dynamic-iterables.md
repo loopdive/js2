@@ -59,48 +59,84 @@ Floor: 121 + 26 = 147. Tests stopped earlier by another refusal are not counted.
   brand bodies, and the `js.object.key-path-unresolved` probe that tells whether a program or the realm overrides a
   key.
 
-## Implementation Plan
+## Implementation Plan (revised 2026-12-06, before code)
 
-**Shape: the #7377 for-in arm, not `forof.iter`.** Making `forof.iter` work on Prepared would need a provider field
-threaded through its lowering, the hard-coded close, component dependencies, the physical plan, runtime demands and
-verify, for an instruction no lane runs today. It stays for a later user-iterator slice, which must also add
-IteratorClose on throw.
+The first plan (sha `e1d6a8ff`, plus the fixed-mark amendment) proposed a resolver plan with three new runtime
+contracts and a new Wasm body module. Reading the legalization layer showed the Prepared path already has every piece
+an array for-of needs, so the revision adds no runtime contract and no body module.
 
-1. **Resolver plan** (`src/ir/from-ast.ts` resolver interface, next to `dynamicForInPlan`):
-   `dynamicForOfPlan?(): { iterator; step; value } | null`, three intrinsic refs. Only the Prepared native-lane resolver
-   (`src/ir/source-dynamic-contracts.ts`, beside the for-in plan) supplies it. The ordinary resolver omits it, so a
-   dynamic iterable keeps its refusal there: gc and ordinary standalone output are unchanged by construction.
-2. **from-ast arm** (`src/ir/from-ast.ts`, `lowerForOfStatement`): a `dynamic` arm before the refusal,
-   `lowerForOfDynamic`, beside `lowerForInStatement`: `rec = call iterator(v)`; a loop whose condition is
-   `call step(rec)`; the body opens with `x = call value(rec)` into a slot bound `asType: irDynamic()`. Refused by name
-   when the plan is absent, for a pattern head, and for a `return` in the body (as today). The dynamic head binding and
-   call-result checks the for-in arm already has are factored into one helper both arms call, not copied.
-3. **Runtime contracts** (the existing manifest → `ordinary-object-callables` → `native-source-objects` pattern), with
-   one new body module `src/runtime/wasmgc/values/iterator-record-bodies.ts` built from the kernel get, length and
-   brand pieces:
-   - an **array**, only while both `%Array.prototype%[@@iterator]` and `%ArrayIteratorPrototype%.next` are unmodified
-     and the array has no own `@@iterator` (the #7826 fixed-mark discipline; lead, 2026-12-06): an index record; `step`
-     re-reads LengthOfArrayLike each time, as the ArrayIterator does. Either one modified → the named abort;
-   - a **string**: steps by code point;
-   - `null`, `undefined`, or a primitive with no `@@iterator`: TypeError, as the spec says;
-   - any other object (own or inherited `@@iterator`, an array with an own `@@iterator`): the named run-time abort,
-     never iteration, until a slice that calls user iterators and closes them.
-   The array and string records have no `return`, so no close is needed in this slice.
+**Shape.** `for (x of v)` over a dynamic `v` on the Prepared lane lowers as the ArrayIterator would run it:
 
-**Acceptance — correctness.**
-- A new `tests/issue-7839-prepared-dynamic-for-of.test.ts` agreeing with node (run with node's answer and with a wrong
-  one): an array through a dynamic carrier; holes; an array grown and shrunk inside the loop; `break` and `continue`; a
-  string with astral code points; `null`/`undefined`/a number → TypeError; an object with its own `@@iterator`, an
-  overridden `Array.prototype[Symbol.iterator]` and an overridden `%ArrayIteratorPrototype%.next` → each the named
-  abort, never a wrong answer.
-- test262 on the Prepared path: the 26 module-init tests above re-measured (each moves or names its next stop); no ES5
-  pass → not-pass; the 121 measured together with #7285.
-- gc byte-diff (`scripts/byte-diff-corpus.mts --corpus sample`) and `scripts/prepared-byte-identity.mts` identical
-  outside programs that had this refusal.
+```
+src = __ir_dyn_for_of_array(v)          // GetIterator's precondition, expanded in legalization (below)
+for (i = 0; i < ToNumber(src.length); i += 1) { x = src[i]; <body> }
+```
+
+- The bound is re-read on every step and each element is an ordinary [[Get]] (`dyn.member_get` with a Number key),
+  exactly what %ArrayIteratorPrototype%.next does (§23.1.5.2.1): holes read `undefined`, an index getter runs, a push
+  inside the loop is visited, a shrink ends it.
+- `break`, `continue` and labels are the ordinary loop's. No IteratorClose exists to call: the array iterator has no
+  `return` method.
+
+**`__ir_dyn_for_of_array`** is a front-end dynamic helper with no runtime declaration, expanded in legalization like
+`__ir_dyn_add` and `__ir_dynamic_in`. It lives in a new module `src/ir/program/dynamic-for-of.ts`, one `kindChain` over
+the value:
+
+- **object kinds:** the realm's array brand (`js.object.has-brand`, as `Array.isArray` reads it), and
+  `js.object.key-path-unresolved(v, %Array.prototype%, @@iterator)`. That check answers "unresolved" only when the walk
+  from `v` reaches %Array.prototype% with no own `@@iterator` on the way or on %Array.prototype% itself. The realm
+  holds no default `@@iterator`, so any `@@iterator` found was made by the program. Both hold → `v`. Otherwise the
+  named run-time abort ("for-of over a value whose @@iterator the realm does not call").
+- **%ArrayIteratorPrototype%.next** is unreachable today: the realm makes no iterator object, and a read of
+  `[][Symbol.iterator]` already aborts by name (`accessIteratorKey`). So it cannot be modified. A test pins that the
+  attempt aborts and never iterates.
+- **`undefined` / `null`:** the TypeError (`x is not iterable`), exact by §7.4.2 GetIterator → GetMethod.
+- **every other kind** (string, number, boolean, bigint, symbol, a function): the named run-time abort in this slice.
+  - A string's code-point iteration is **narrowed out** versus the first plan: no measured test needs it. Every
+    measured iterable is an array literal or an array argument, and `printStringCodePoints` runs only on a failed
+    assertion.
+  - A number's TypeError would be exact only while no program can add `Number.prototype[Symbol.iterator]`. The abort is
+    always honest.
+
+**from-ast** (`lowerForOfStatement`): a `dynamic` arm before today's refusal, on the Prepared dynamic lane only
+(`functionObjects.onPreparedDynamicLane`). Everywhere else the refusal stays, so gc and ordinary standalone output are
+unchanged by construction.
+- The loop uses `emitForLoop` as the for-in arm does.
+- The head binding (a `let`/`const` identifier) is a slot typed `asType: irDynamic()`, through the same dynamic-head
+  helper the for-in arm uses (extracted, not copied).
+- A pattern head and a `return` in the body keep their named refusals.
+
+**Reuses:** `dyn.member_get` and `dyn.to_number` (real [[Get]] and ToNumber), `js.object.has-brand`,
+`js.object.key-path-unresolved`, `js.object.symbol-iterator`, the realm intrinsic %Array.prototype%, `typeErrorAnswer`,
+`b.abort`, `kindChain`. **Removes from the first plan:** the resolver plan, three runtime contracts and the body module.
+
+**Acceptance — correctness.** A new `tests/issue-7839-prepared-dynamic-for-of.test.ts` agreeing with node (each row
+also run with a wrong answer):
+- an array through a dynamic carrier; holes; push and shrink inside the loop;
+- `break`, `continue`, a labeled `continue`;
+- an inherited index getter;
+- `null` and `undefined` → TypeError.
+
+Named aborts, never a wrong answer:
+- an own `@@iterator` on the array;
+- an overridden `Array.prototype[Symbol.iterator]`;
+- an attempt to reach and override `%ArrayIteratorPrototype%.next`;
+- a string, a number, a plain object.
+
+test262 on the Prepared path:
+- the 26 module-init tests above: each passes or names its next stop;
+- the 121, measured together with #7285;
+- no ES5 pass → not-pass.
+
+Checks:
+- gc byte-diff (`--corpus sample`) and `scripts/prepared-byte-identity.mts` identical outside programs that had this
+  refusal;
+- acorn M1 and M2 unchanged;
+- Node 25.9.0.
 
 **Acceptance — code quality.**
-- One loop shape for dynamic for-in and for-of (shared head-binding helper); no second iterator protocol beside
-  `forof.iter`; no host import; nothing in `select.ts`.
-- The new body module holds only the iterator record; it reuses the kernel get, length and brand bodies.
-- from-ast.ts is over its LOC budget: the arm's growth is kept to the arm and the shared helper, and any grant is
-  argued in this frontmatter. A fresh adversarial review before release.
+- One dynamic loop-head helper shared by for-in and for-of.
+- One legalization module for the new helper, in the existing helper-dispatch pattern.
+- No runtime contract, no host import, nothing in `select.ts`.
+- from-ast.ts growth limited to the arm; any grant argued in this frontmatter.
+- A fresh adversarial review before release.
