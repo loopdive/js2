@@ -19,7 +19,8 @@
  *
  * The default used to be `compat`, which made every embedder's eval reach the
  * host realm unless it opted out. It is now `deny`, the only policy that needs
- * no wiring and keeps dynamic code from reaching the host. *
+ * no wiring and keeps dynamic code from reaching the host.
+ *
  * Since #6979 S7 no compiled module imports a host-eval path, so for one the
  * non-`deny` policies differ in nothing: each links `runtimeEvalProvider`.
  * #7866 decides whether they keep their names.
@@ -55,12 +56,11 @@ export function runtimeEvalImports(
   asModuleThrow: (stub: () => never) => Function,
 ): { [RUNTIME_EVAL_IMPORT_MODULE]?: RuntimeEvalNamespace } {
   if (resolveDynamicCodePolicy(policy) !== "deny") return provider ? { [RUNTIME_EVAL_IMPORT_MODULE]: provider } : {};
+  const denied = asModuleThrow(() => {
+    throw new EvalError(DYNAMIC_CODE_DENIED_MESSAGE);
+  });
   const stubs = {} as RuntimeEvalNamespace;
-  for (const name of RUNTIME_EVAL_ABI_NAMES) {
-    stubs[name] = asModuleThrow(() => {
-      throw new EvalError(DYNAMIC_CODE_DENIED_MESSAGE);
-    });
-  }
+  for (const name of RUNTIME_EVAL_ABI_NAMES) stubs[name] = denied;
   return { [RUNTIME_EVAL_IMPORT_MODULE]: stubs };
 }
 

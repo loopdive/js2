@@ -155,7 +155,7 @@ describe("#4162 the shared import object supplies js2wasm:runtime-eval", () => {
     expect(workerLike).toContain(RUNTIME_EVAL_IMPORT_MODULE);
   });
 
-  it("host-lane binaries are untouched — no namespace is invented for them", async () => {
+  it("host-lane binaries keep the deny stubs — the seam attaches no provider to them", async () => {
     const r = await compile(`export function probe(): number { return 7; }`, { fileName: "host.ts" });
     expect(r.success).toBe(true);
     const imports = buildImports(r.imports, undefined, r.stringPool) as unknown as Record<string, unknown>;
