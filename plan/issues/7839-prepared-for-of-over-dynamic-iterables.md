@@ -78,8 +78,9 @@ IteratorClose on throw.
 3. **Runtime contracts** (the existing manifest → `ordinary-object-callables` → `native-source-objects` pattern), with
    one new body module `src/runtime/wasmgc/values/iterator-record-bodies.ts` built from the kernel get, length and
    brand pieces:
-   - an **array** whose `@@iterator` is not overridden (`key-path-unresolved`): an index record; `step` re-reads
-     LengthOfArrayLike each time, as the ArrayIterator does;
+   - an **array**, only while both `%Array.prototype%[@@iterator]` and `%ArrayIteratorPrototype%.next` are unmodified
+     and the array has no own `@@iterator` (the #7826 fixed-mark discipline; lead, 2026-12-06): an index record; `step`
+     re-reads LengthOfArrayLike each time, as the ArrayIterator does. Either one modified → the named abort;
    - a **string**: steps by code point;
    - `null`, `undefined`, or a primitive with no `@@iterator`: TypeError, as the spec says;
    - any other object (own or inherited `@@iterator`, an array with an own `@@iterator`): the named run-time abort,
@@ -89,8 +90,9 @@ IteratorClose on throw.
 **Acceptance — correctness.**
 - A new `tests/issue-7839-prepared-dynamic-for-of.test.ts` agreeing with node (run with node's answer and with a wrong
   one): an array through a dynamic carrier; holes; an array grown and shrunk inside the loop; `break` and `continue`; a
-  string with astral code points; `null`/`undefined`/a number → TypeError; an object with its own `@@iterator` → the
-  named abort, not a wrong answer.
+  string with astral code points; `null`/`undefined`/a number → TypeError; an object with its own `@@iterator`, an
+  overridden `Array.prototype[Symbol.iterator]` and an overridden `%ArrayIteratorPrototype%.next` → each the named
+  abort, never a wrong answer.
 - test262 on the Prepared path: the 26 module-init tests above re-measured (each moves or names its next stop); no ES5
   pass → not-pass; the 121 measured together with #7285.
 - gc byte-diff (`scripts/byte-diff-corpus.mts --corpus sample`) and `scripts/prepared-byte-identity.mts` identical
