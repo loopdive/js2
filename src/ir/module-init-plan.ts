@@ -4,7 +4,7 @@ import { ts } from "../ts-api.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId } from "./abi-bindings.js";
 import { irUnitCallableBindingId } from "./callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId } from "./identity.js";
-import { functionValueBindings } from "./function-declaration-values.js";
+import { exportsAsValue, functionValueBindings } from "./function-declaration-values.js";
 import { blockFunctionBindings, blockFunctionFirstOrdinal } from "./annexb-block-function-values.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { moduleBindingDeclarations } from "./module-bindings.js";
@@ -68,6 +68,8 @@ export interface BuildIrModuleInitPlanInput {
   readonly deferTopLevelInit: boolean;
   /** (#7354 F1b) The declarations read as values whose homes this script's bindings hold. */
   readonly functionValues?: readonly ts.FunctionDeclaration[];
+  /** (#7829) The program's carrier-export projection (`exportCarrierProjection`); absent: none. */
+  readonly exportCarrierProjection?: "standalone-native";
   /** (#7363) The source holds a literal eval's text: its call site runs it, not startup (`literal-dynamic-code.ts`). */
   readonly called?: boolean;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
@@ -264,6 +266,15 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   let sourceOrdinal = 0;
   const declarationOrder = moduleBindingDeclarationOrder(sourceFile, scriptVarModel);
   const redeclared = redeclaredScriptVarOrdinals(checker, scriptVarModel, declarationOrder);
+  const functionValues = input.functionValues ?? [];
+  const valueBindings = functionValueBindings(sourceFile, functionValues, declarationOrder.length, (ordinal) =>
+    irModuleGlobalBindingId(sourceId, ordinal),
+  );
+  // (#7829) An exported function value is exported as its home, not as its unit (`exportsAsValue`).
+  functionValues.forEach((declaration, index) => {
+    if (exportsAsValue(declaration, input.exportCarrierProjection))
+      targetBindingByName.set(declaration.name!.text, valueBindings[index]!.globalBindingId!);
+  });
 
   for (let statementOrdinal = 0; statementOrdinal < sourceFile.statements.length; statementOrdinal++) {
     const statement = sourceFile.statements[statementOrdinal]!;
@@ -467,12 +478,8 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   bindings.push(
     ...nestedVarBindings(sourceFile, sourceId, scriptVarModel, declarationOrder, declarationOrdinal, redeclared),
   );
-  bindings.push(
-    ...functionValueBindings(sourceFile, input.functionValues ?? [], declarationOrder.length, (ordinal) =>
-      irModuleGlobalBindingId(sourceId, ordinal),
-    ),
-  );
-  const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, input.functionValues ?? [], scriptVarModel);
+  bindings.push(...valueBindings);
+  const blockFunctionOrdinal = blockFunctionFirstOrdinal(sourceFile, functionValues, scriptVarModel);
   bindings.push(...blockFunctionBindings(sourceFile, sourceId, input.blockFunctions ?? [], blockFunctionOrdinal));
 
   const functions = sourceFile.statements.filter(ts.isFunctionDeclaration);

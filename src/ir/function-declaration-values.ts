@@ -54,16 +54,32 @@ export function enclosingFunctionBody(node: ts.Node): ts.Node | undefined {
 }
 
 /**
+ * (#7829) Whether the program's export of a function value is that value: only under the carrier-export projection
+ * (`exportCarrierProjection`). A function value's parameters are all the dynamic value (`functionDeclarationUnit`),
+ * which no function export of the presentation carries, so its export is its home: a global of the dynamic carrier. A
+ * parameterless one keeps its direct function export, whose result may be a number or a Boolean.
+ */
+export function exportsAsValue(
+  declaration: ts.FunctionDeclaration,
+  projection: "standalone-native" | undefined,
+): boolean {
+  return projection === "standalone-native" && declaration.parameters.length > 0;
+}
+
+/**
  * Top-level function declarations read as values at startup. In a Module graph, a declaration in a leaf is
  * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A call's callee is no value read: a call
  * stays the declaration's direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
- * its `prototype` included.
+ * its `prototype` included. (#7829) So is a name of a local `export { … }` list whose export is its value
+ * (`exportedAsValue`: `exportsAsValue`, in the entry, the only source whose exports the program presents) and whose
+ * contract a home carries (`supportsModuleHome`).
  */
 export function functionDeclarationsReadAsValues(
   checker: ts.TypeChecker,
   startupSources: readonly ts.SourceFile[],
   resolvedDependencies: ReadonlyMap<ts.SourceFile, readonly ts.SourceFile[]> | undefined,
   supportsModuleHome: (declaration: ts.FunctionDeclaration) => boolean,
+  exportedAsValue: (declaration: ts.FunctionDeclaration) => boolean,
 ): readonly ts.FunctionDeclaration[] {
   const multiple = startupSources.length > 1;
   const modules = startupSources.every(ts.isExternalModule);
@@ -73,8 +89,12 @@ export function functionDeclarationsReadAsValues(
     : startupSources;
   if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
+  const exported = new Set<ts.Declaration>();
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && readsValue(node)) {
+    if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
+      const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.valueDeclaration;
+      if (declaration) exported.add(declaration);
+    } else if (ts.isIdentifier(node) && readsValue(node)) {
       if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
         let symbol = modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node);
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
@@ -91,7 +111,9 @@ export function functionDeclarationsReadAsValues(
         ts.isFunctionDeclaration(statement) &&
         statement.name !== undefined &&
         (!multiple || supportsModuleHome(statement)) &&
-        (read.has(statement) || annexBWritesScriptBinding(source, statement.name.text)),
+        (read.has(statement) ||
+          annexBWritesScriptBinding(source, statement.name.text) ||
+          (exported.has(statement) && exportedAsValue(statement) && supportsModuleHome(statement))),
     ),
   );
 }

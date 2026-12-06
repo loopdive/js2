@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
+import { exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
@@ -123,6 +123,8 @@ export type PreparedIrPipelinePresentationResult =
   | Exclude<IrProgramPresentationResult, { kind: "prepared-presentation" }>;
 
 type PresentationSlot = "number" | "boolean" | "promise";
+/** (#7829) A global's slot: a number in its own Wasm type, or any other value in the dynamic-value carrier. */
+type GlobalSlot = "number" | "value";
 /** A declaration whose every parameter and result has a number/Boolean/Promise slot capture. */
 interface PrimitiveDeclaration {
   readonly slots: "primitive";
@@ -147,17 +149,23 @@ const numeric = (type: ValType): boolean => ["i32", "i64", "f32", "f64"].include
 function booleanCarrier(type: ValType): boolean {
   return type.kind === "i32" && type.boolean === true && type.symbol === undefined && type.int32 === undefined;
 }
-function sourceSlotMatches(slot: PresentationSlot, type: IrType | undefined): boolean {
-  if (slot === "promise")
+/** A slot held in an `externref`: a Promise, or (#7829) the dynamic-value carrier. */
+const externSlot = (slot: PresentationSlot | GlobalSlot): boolean => slot === "promise" || slot === "value";
+function sourceSlotMatches(slot: PresentationSlot | GlobalSlot, type: IrType | undefined): boolean {
+  if (externSlot(slot))
     return type?.kind === "val" && preparedIrDataMismatch(type.val, { kind: "externref" }) === undefined;
   if (!type || type.kind !== "val") return false;
   if (slot === "boolean") return type.typeRef === undefined && booleanCarrier(type.val);
   return numeric(type.val) && (type.val.kind !== "i32" || type.val.boolean !== true);
 }
-function physicalSlotMatches(slot: PresentationSlot, physical: ValType, logical: IrType | undefined): boolean {
+function physicalSlotMatches(
+  slot: PresentationSlot | GlobalSlot,
+  physical: ValType,
+  logical: IrType | undefined,
+): boolean {
   return (
     sourceSlotMatches(slot, logical) &&
-    (slot === "promise"
+    (externSlot(slot)
       ? physical.kind === "externref"
       : logical?.kind === "val" && physical.kind === logical.val.kind) &&
     (slot !== "boolean" || booleanCarrier(physical))
@@ -260,7 +268,8 @@ interface GlobalCapture {
   start: number;
   end: number;
   name: string;
-  numeric: boolean;
+  /** Absent: the binding has no slot an export may present. */
+  slot?: GlobalSlot;
 }
 interface PresentationCapture {
   input: IrWholeProgramPreparationInput;
@@ -305,13 +314,16 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         sourceFile: source.fileName,
       });
   }
+  // (#7829) The preparation's carrier-export projection, which must be the one these options ask for.
+  const values = input.exportCarrierProjection !== undefined;
   checkPreparedPresentationProfile(options, backend, policy, gap);
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||
     (options.moduleName ?? "module") !== backend.moduleName ||
     (options.sharedExceptionTag === true) !== backend.sharedExceptionTag ||
     (options.utf8Storage === true) !== backend.utf8Storage ||
-    (options.deferTopLevelInit === true) !== input.deferTopLevelInit
+    (options.deferTopLevelInit === true) !== input.deferTopLevelInit ||
+    (values && input.exportCarrierProjection !== exportCarrierProjection(backend, options.wit))
   )
     gap(
       "options",
@@ -340,19 +352,28 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
   }
   for (const source of input.sourceFiles) {
     for (const statement of source.statements) {
+      const span = (node: ts.Node) => ({ sourceFile: source.fileName, start: node.getStart(source), end: node.end });
+      // (#7829) A function declaration is a global witness for its home, if it has one: the join finds the witness only
+      // through the home's startup binding, which shares its span and name.
+      if (values && ts.isFunctionDeclaration(statement) && statement.name && statement.body)
+        globals.push({ ...span(statement), name: statement.name.text, slot: "value" });
       if (!ts.isVariableStatement(statement)) continue;
       // (#7354 G) Only an exported global has a host contract; any other is the IR's own storage (#7188 S1). An
-      // `export { name }` of one is refused at the export join, whose witness must be numeric.
+      // `export { name }` of one is refused at the export join, whose witness must have a slot.
       const exported = statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword);
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
-        const span = { sourceFile: source.fileName, start: declaration.getStart(source), end: declaration.end };
-        const numeric = classify(input.checker.getTypeAtLocation(declaration)) === "number";
-        if (exported && !numeric)
-          gap("declaration", "non-numeric-boundary", "top-level global storage needs a numeric source classification", {
-            sourceFile: source.fileName,
-          });
-        globals.push({ ...span, name: declaration.name.text, numeric });
+        // A Boolean global keeps its own `i32` storage, which no global export presents.
+        const kind = classify(input.checker.getTypeAtLocation(declaration));
+        const slot = kind === "number" ? "number" : kind === undefined && values ? "value" : undefined;
+        if (exported && !slot)
+          gap(
+            "declaration",
+            "non-numeric-boundary",
+            "top-level global storage needs a number or, on the carrier-export projection, a non-Boolean slot",
+            { sourceFile: source.fileName },
+          );
+        globals.push({ ...span(declaration), name: declaration.name.text, ...(slot ? { slot } : {}) });
       }
     }
     const visit = (node: ts.Node): void => {
@@ -530,7 +551,7 @@ function checkAbiExports(
             row.end === binding.binding.end &&
             binding.binding.names.length === 1 &&
             row.name === binding.binding.names[0] &&
-            row.numeric,
+            row.slot !== undefined,
         );
       const global =
         slot?.space === "global"
@@ -546,15 +567,13 @@ function checkAbiExports(
         physical.length !== 1 ||
         physical[0]!.desc.kind !== "global" ||
         physical[0]!.desc.index !== slot.index ||
-        type.kind !== "val" ||
-        !numeric(type.val) ||
-        global.type.kind !== type.val.kind ||
+        !physicalSlotMatches(witnesses[0]!.slot!, global.type, type) ||
         global.mutable !== target.contract.mutable
       )
         gap(
           "exports",
           "global-export-join",
-          "primitive source binding, global ABI slot and physical export must join exactly",
+          "source binding slot, global ABI slot and physical export must join exactly",
           { bindingId: plan.id },
         );
       if (witExports)
