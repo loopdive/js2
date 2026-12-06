@@ -12513,7 +12513,7 @@
       "layer": "mixed-needs-split",
       "destination": "ir-core",
       "owner": "7857",
-      "nextBoundary": "Like async-selection.ts: the selector reads TypeScript declarations; the IR-side refusal codes are pure."
+      "nextBoundary": "Pure: no TypeScript or codegen import. It moves to ir-core with the selector's other option modules."
     },
     {
       "path": "src/ir/async-semantic-runtime.ts",

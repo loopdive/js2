@@ -3,7 +3,8 @@
 /**
  * (#7857) Generator selector evidence. A host-free lane has no IR lowering for a sync generator yet (#7850), so its
  * selector refuses the declaration instead of claiming it and failing at build. The JavaScript-environment lane keeps
- * its current behaviour, so its output is unchanged.
+ * its current behaviour, so its output is unchanged. Generator methods are refused on every lane until the class
+ * enabler lands (#7838).
  */
 export interface IrGeneratorSelectionOptions {
   readonly refusesGeneratorFunctions?: true;

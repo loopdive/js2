@@ -62,7 +62,8 @@ change without the project owner's OK.
   - a sync `function*`: `"generator-function"` when the option is set.
 
   Async generators are refused earlier, with the async functions, so the old `async-generator` check in that arm was
-  unreachable and is dropped. `whyNotIrClaimable` shrinks.
+  unreachable and is dropped. `whyNotIrClaimable` now computes `isGenerator` once, before the modifier checks, instead
+  of three times (the function-modifier, method-modifier and generator arms each tested `asteriskToken`), and shrinks.
 - The option is set at the selection-option sites of the host-free lanes:
   - `codegen/index.ts` (`hostFreeEnvironment(ctx)`, next to `bigIntOperandOption`);
   - `ir/integration.ts` (`environment !== "javascript"`);
@@ -98,15 +99,17 @@ caller only looked IR before because the generator was demoted after the claim.
 generator for-of on standalone. That shape no longer reaches the demote on host-free lanes, and no non-generator shape
 does: an `any` array, an `any` parameter, a Set, `JSON.parse` and an optional chain were probed, and all compile in
 the IR. The test now runs the same shape on the gc lane, which still reaches it. It still pins the demote and the
-result 3.
+result 3. Follow-up: when the gc lane is retired, this demote loses its last test; #7850 (native generator lowering)
+restores a host-free path to it, so #7850 re-pins site 4 on standalone.
 
 ## Acceptance
 
-- Standalone: no post-claim error, outcome `generator-function` at `select`, and the program still runs (legacy
-  native generator). Covered by `tests/issue-7857-generator-select-refusal.test.ts`.
+- Standalone: no post-claim error, outcome `generator-function` at `select` for `gen` and `call-graph-closure` for
+  `run`, and the program still runs (legacy native generator). wasi: the same refusal. Covered by
+  `tests/issue-7857-generator-select-refusal.test.ts`.
 - Linear: the linear IR report shows `gen` refused at `select:generator-function` and `run` at
-  `select:call-graph-closure`. On main both were demoted at build. (Linear's legacy backend cannot compile `yield`
-  either way, before or after; that is unchanged.)
+  `select:call-graph-closure`. On main both were demoted at build. Checked by probe only: the linear compile fails
+  either way, because its legacy backend cannot compile `yield`, so no test can pin it through `compile()`.
 - gc: unchanged. The same test pins the known `build:gen` demotion, so a later owner decision flips it on purpose.
 - gc `byte-diff-corpus --corpus sample`: IDENTICAL on the gc rows. wasi rows may differ only in modules that declare
   a sync generator.
@@ -116,4 +119,4 @@ result 3.
   `issue-3341-*`).
 - `plan/log/ir-adoption.md` is regenerated for the new `generator-function` row; `gen-ir-adoption --check` passes.
 - Code quality: one new module holds the sync-generator selection, and `whyNotIrClaimable` shrinks. There are three
-  one-line option sites. Generator detection still happens in two places: in the async arm and here.
+  one-line option sites. Generator detection happens once in `whyNotIrClaimable`.

@@ -8,7 +8,7 @@ const SOURCE = `function* gen(n: number) { yield n; return; }
 export function run(): number { gen(1); return 1; }
 `;
 
-async function compileWithOutcomes(target: "gc" | "standalone") {
+async function compileWithOutcomes(target: "gc" | "standalone" | "wasi") {
   const result = await compile(SOURCE, { fileName: "test.ts", target, experimentalIR: true, trackIrOutcomes: true });
   expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
   const outcome = (name: string): IrObservedOutcome | undefined =>
@@ -21,8 +21,15 @@ describe("#7857 generator selection", () => {
     const { result, outcome } = await compileWithOutcomes("standalone");
     expect(result.irPostClaimErrors ?? []).toEqual([]);
     expect(outcome("gen")).toMatchObject({ code: "generator-function", stage: "select" });
+    expect(outcome("run")).toMatchObject({ code: "call-graph-closure", stage: "select" });
     const { instance } = await WebAssembly.instantiate(result.binary, {});
     expect((instance.exports.run as () => number)()).toBe(1);
+  });
+
+  it("refuses it at select on the wasi lane too", async () => {
+    const { result, outcome } = await compileWithOutcomes("wasi");
+    expect(result.irPostClaimErrors ?? []).toEqual([]);
+    expect(outcome("gen")).toMatchObject({ code: "generator-function", stage: "select" });
   });
 
   it("leaves the JavaScript-environment lane as it was (known defect: it still claims, then demotes at build)", async () => {
