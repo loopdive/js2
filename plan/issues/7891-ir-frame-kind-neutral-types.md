@@ -43,7 +43,9 @@ To be detailed when picked up (measure first):
   re-exports, unless an importer is outside the runtime layer.
 
 **Acceptance:**
-- No import from `runtime/wasmgc/frame/` into `runtime/wasmgc/async/`.
+- No file under `runtime/wasmgc/frame/` imports from `runtime/wasmgc/async/`.
+- The `async/frame-defaults.ts` re-export is removed together with its native-runtime layer entry.
+  `src/codegen/frame-core.ts:24` can import `frame/frame-defaults.js` directly.
 - `check:import-cycles` does not grow. `check-compiler-boundaries --mode inventory` passes.
 - Async output byte-identical: #7872's and #7873's engine-output pins, and `check:prepared-bytes`.
 - No `loc-budget-allow`.

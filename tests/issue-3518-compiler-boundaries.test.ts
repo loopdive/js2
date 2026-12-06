@@ -792,21 +792,24 @@ describe("#3518 real compiler boundary detector", () => {
       "src/codegen/prepared-async-frame-adapter.ts": "src/backend/wasmgc/async/prepared-async-frame-adapter.ts",
     };
     expect([...heldOriginalPaths].sort()).toEqual(Object.keys(expectedHeldTargets).sort());
+    const engine = "src/codegen/prepared-async-frame-engine.ts";
     const heldMoves = heldOriginalPaths.map((originalPath) => {
       const matches = manifest.moves.filter((move: any) => move.from === originalPath);
       expect(matches).toHaveLength(1);
       expect(matches[0].to).toBe(expectedHeldTargets[originalPath]);
       return matches[0];
     });
-    // Each held symbol is declared where its chain ends: past the file move, a `symbols` move (#7873) carries it on.
-    const homes = new Map<string, string[]>();
+    // #7873 carried five engine symbols on to the frame dispatch with a `symbols` move; the rest stay at the targets.
+    const dispatch = "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts";
+    const carried = ["get", "set", "constant", "physicalIndex", "sameType"];
+    const homes = new Map<string, string[]>([[dispatch, carried]]);
     for (const move of heldMoves) {
-      for (const item of manifest.evidence[0].symbols.filter((held: any) => held.originalPath === move.from)) {
-        let home = move.to;
-        for (let next; (next = manifest.moves.find((m: any) => m.from === home && m.symbols?.includes(item.symbol))); )
-          home = next.to;
-        homes.set(home, [...(homes.get(home) ?? []), item.symbol]);
-      }
+      const held = manifest.evidence[0].symbols.filter((item: any) => item.originalPath === move.from);
+      const stays = held.filter((item: any) => move.from !== engine || !carried.includes(item.symbol));
+      homes.set(
+        move.to,
+        stays.map((item: any) => item.symbol),
+      );
     }
     for (const [home, symbols] of homes) {
       f.put(home, symbols.map((symbol) => `function ${symbol}() { return 1; }`).join("\n") + "\nsameType();");
@@ -816,8 +819,16 @@ describe("#3518 real compiler boundary detector", () => {
     expect(moved.exit).toBe(0);
     expect(moved.report.evidence[0]).toMatchObject({ accounted: 10, resolved: 0 });
     expect(moved.report.evidence[0].symbols.every((symbol: any) => symbol.status === "bound-unresolved")).toBe(true);
+    const carriedRows = moved.report.evidence[0].symbols.filter(
+      (item: any) => item.originalPath === engine && carried.includes(item.symbol),
+    );
+    expect(carriedRows.map((item: any) => item.presentPaths)).toEqual(carried.map(() => [dispatch]));
     expect(f.run().exit).not.toBe(0);
-    const engineMove = heldMoves.find((move: any) => move.from === "src/codegen/prepared-async-frame-engine.ts");
+    f.put(dispatch, "export {};");
+    expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
+    f.put(dispatch, carried.map((symbol) => `function ${symbol}() { return 1; }`).join("\n") + "\nsameType();");
+    expect(f.run("inventory").exit).toBe(0);
+    const engineMove = heldMoves.find((move: any) => move.from === engine);
     expect(engineMove).toBeDefined();
     f.put(engineMove.to, "export {};");
     expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");

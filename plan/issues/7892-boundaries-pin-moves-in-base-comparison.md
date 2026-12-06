@@ -24,9 +24,15 @@ Follow-up from #7873's gate change (lead decision 2026-12-06).
 
 `scripts/check-compiler-boundaries.mjs` compares the policy with the base commit's policy and pins the evidence
 records (`evidence-denominator-changed`), but not the `moves` table. Evidence is searched along move chains (#7873).
-So a later move without `symbols` from a file that holds evidence names would carry every held symbol of that file
-to a new path without review. For example, a move from `src/runtime/wasmgc/async/prepared-async-frame-engine.ts`
-would carry `resources`, `preflightPreparedFrame` and `emitPreparedFrame`.
+So a move change can carry held symbols to a new path without review. A second move from the same `from` is
+already an `invalid-move`, which leaves two routes:
+
+- **Editing an existing move.** Changing `to` or `symbols` of the move from
+  `src/runtime/wasmgc/async/prepared-async-frame-engine.ts` re-homes `get`, `set`, `constant`, `physicalIndex` and
+  `sameType`; dropping its `symbols` list would also carry `resources`, `preflightPreparedFrame` and
+  `emitPreparedFrame` to the dispatch file.
+- **Adding a move from a chain's end.** A move from `src/runtime/wasmgc/frame/prepared-frame-dispatch.ts` extends
+  the chain of the five carried symbols. Main followed one hop only, so this route is new with #7873.
 
 ## Implementation Plan
 

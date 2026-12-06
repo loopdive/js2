@@ -34,6 +34,12 @@ export function physicalIndex<T extends object>(target: T, resolved: { index: nu
   return resolved.index;
 }
 
+type FramePlan = PreparedFramePlan<PreparedFrameSuspendEdge>;
+const planValue = (plan: FramePlan, id: number) => plan.values.find((v) => v.id === id);
+/** The frame field of a parameter or a spilled value. */
+const fieldOf = (value: FramePlan["values"][number]): number =>
+  value.param === undefined ? value.spill! : 5 + value.param;
+
 function sameType(a: ValType, b: ValType): boolean {
   return a.kind === b.kind && (!("typeIdx" in a) || ("typeIdx" in b && a.typeIdx === b.typeIdx));
 }
@@ -67,10 +73,7 @@ export function assertDistinctMachinery(functions: readonly PreparedFrameHandle<
     throw new Error("prepared frame machinery aliases another allocated function");
 }
 
-/**
- * After detached emission: `recheck` re-runs the kind's preflight and binding, which must resolve every index as
- * before, then the owner's authority is checked once more. Returns the new binding for the kind's own indices.
- */
+/** After emission, `recheck` (the kind's preflight and binding) must resolve every index as before. */
 export function assertEmissionUnchanged<B extends BoundFrame>(
   r: PreparedFrameCommonResources,
   before: B,
@@ -91,10 +94,7 @@ export function assertEmissionUnchanged<B extends BoundFrame>(
 }
 
 /** No allocations or published function bodies on either side of this check. */
-export function preflightFramePlan(
-  plan: PreparedFramePlan<PreparedFrameSuspendEdge>,
-  r: PreparedFrameCommonResources,
-): void {
+export function preflightFramePlan(plan: FramePlan, r: PreparedFrameCommonResources): void {
   r.assertCurrent();
   if (plan.owner !== r.owner) throw new Error("prepared frame has a foreign owner projection");
   if (plan.handlers.length) throw new Error("prepared frame handlers require separate validated materialization");
@@ -104,15 +104,8 @@ export function preflightFramePlan(
   if (ids.size !== plan.values.length) throw new Error("prepared frame has duplicate values");
 }
 
-/**
- * The sealed layout: fixed fields 0-4, the parameters, the spills, then the kind's `trailing` fields, which must be
- * the last fields in order.
- */
-export function preflightFrameLayout(
-  plan: PreparedFramePlan<PreparedFrameSuspendEdge>,
-  r: PreparedFrameCommonResources,
-  trailing: readonly number[],
-): void {
+/** The sealed layout: fields 0-4, the parameters, the spills, then the kind's `trailing` fields, last and in order. */
+export function preflightFrameLayout(plan: FramePlan, r: PreparedFrameCommonResources, trailing: readonly number[]) {
   const fields = r.frame.target.fields;
   const params = plan.values
     .filter((v) => v.param !== undefined)
@@ -131,7 +124,7 @@ export function preflightFrameLayout(
   const occupied = new Set<number>([0, 1, 2, 3, 4, ...trailing]);
   for (const value of plan.values) {
     if (value.param === undefined && value.spill === undefined) continue;
-    const field = value.param === undefined ? value.spill! : 5 + value.param;
+    const field = fieldOf(value);
     if (
       !Number.isInteger(field) ||
       occupied.has(field) ||
@@ -164,7 +157,7 @@ export function preflightFrameLayout(
       target(term.whenFalse);
     }
     for (const id of [...state.restore, ...(term.kind === "suspend" ? term.live : [])]) {
-      const value = plan.values.find((v) => v.id === id);
+      const value = planValue(plan, id);
       if (!value || (value.param === undefined && value.spill === undefined))
         throw new Error(`prepared frame missing spill ${id}`);
     }
@@ -175,7 +168,7 @@ export function preflightFrameLayout(
 
 /** Allocate a frame from the entry's parameters; `slots` supplies the kind's own fields. */
 export function newFrame(
-  plan: PreparedFramePlan<PreparedFrameSuspendEdge>,
+  plan: FramePlan,
   r: PreparedFrameCommonResources,
   frame: number,
   slots: ReadonlyMap<number, Instr>,
@@ -261,14 +254,11 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
       body.push(operationCall(r.undefinedSource.target));
     },
   });
-  const hydrate = (id: number): Instr[] => {
-    const value = plan.values.find((v) => v.id === id)!;
-    return [get(0), field(value.param === undefined ? value.spill! : 5 + value.param), set(local(id))];
-  };
+  const hydrate = (id: number): Instr[] => [get(0), field(fieldOf(planValue(plan, id)!)), set(local(id))];
   const spill = (ids: readonly number[]): Instr[] =>
     ids.flatMap((id) => {
-      const value = plan.values.find((v) => v.id === id)!;
-      return value.param === undefined ? [get(0), get(local(id)), store(value.spill!)] : [];
+      const value = planValue(plan, id)!;
+      return value.param === undefined ? [get(0), get(local(id)), store(fieldOf(value))] : [];
     });
   const arms = plan.states.map((state) => {
     const body: Instr[] = state.restore.flatMap(hydrate);
