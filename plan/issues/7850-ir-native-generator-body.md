@@ -15,8 +15,8 @@ language_feature: generators
 goal: ir-full-coverage
 assignee: "ttraenkler/L7704"
 parent: 7848
-depends_on: [7857]
-related: [7849, 7851, 7852, 7855, 7858, 7859]
+# 7857 (PR #7909) lands first; it becomes depends_on once its issue file is on main.
+related: [7849, 7851, 7852, 7855, 7857, 7858, 7859]
 ---
 
 # IR native generator body (standalone, Prepared path)
