@@ -27,12 +27,19 @@ func-budget-allow:
 ## Measurements (main `3751db78`, 2026-12-06)
 
 - **Program:** `export async function f(values: number[]): Promise<number> { await Promise.all(values); return 1; }`.
-  It fails on every target already, with no binary. Only the diagnostic differs:
-  - `gc`: the late #6979 refusal: "The host-semantic implementation was removed (#6979); this module would need
-    retired host imports: env::Promise_all (env builtin 'Promise_all' is not an adapter, capability, lifecycle hook or
-    accelerator). The construct has no native lowering yet — a native regime gap belongs to #5385."
-  - `standalone`: the #2961 "Host import leak (warning)" for `env.Promise_all`, then the same #6979 error.
-  - `wasi`: an allowlist warning for `env.Promise_all`, then unrelated follow-on errors (`__get_builtin`).
+  - A direct `Promise.X(values)` fails on every target already, with no binary. Only the diagnostic differs:
+    - `gc`: the late #6979 refusal: "The host-semantic implementation was removed (#6979); this module would need
+      retired host imports: env::Promise_all (env builtin 'Promise_all' is not an adapter, capability, lifecycle hook
+      or accelerator). The construct has no native lowering yet — a native regime gap belongs to #5385."
+    - `standalone`: the #2961 "Host import leak (warning)" for `env.Promise_all`, then the same #6979 error.
+    - `wasi`: an allowlist warning for `env.Promise_all`, then unrelated follow-on errors (`__get_builtin`).
+  - **The exception, wasi only** (found in review): `Promise.all.call(Promise, values)` and a subclass receiver
+    (`class P<T> extends Promise<T> {}; P.all(values)`). The strict gate makes `ensureLateImport` drop the import with
+    a warning, and the call falls into the generic native call path, which compiles them. Both binaries were wrong
+    at run time under node:wasi: the `.call` one throws "Promise.all is not yet implemented in --target standalone",
+    and the subclass one's `.then` never runs. On `gc` and `standalone` both shapes already failed. The lead decided
+    (2026-12-06) that a named refusal replaces a binary that compiles but behaves wrongly, so these two shapes now
+    fail to compile on wasi.
 - `Promise.race`, `allSettled` and `any` behave the same. A `Promise<number>[]` argument and an array literal compile
   on all three targets.
 - **test262:** the standalone baseline (`test262-standalone-current.jsonl`, run 2026-12-06 03:25) has 0 rows with a
@@ -54,13 +61,15 @@ func-budget-allow:
   placeholder. This is the same refusal pattern the file uses for standalone `Reflect`. The refusal comes before
   `ensureLateImport`, so no host import is emitted.
 - **Reuse:** no new predicate.
-- **Targets:** every target. `gc` publishes no binary for this program before or after, so gc output stays
-  byte-identical; only the gc diagnostic text changes (before/after above and in the PR).
+- **Targets:** every target. `gc` published no binary for any of these programs before, so gc output stays
+  byte-identical; only the gc diagnostic text changes (before/after above and in the PR). The two wasi shapes above
+  change from a misbehaving binary to the refusal.
 - **Tests:** `tests/issue-7854-promise-combinator-number-array.test.ts`:
-  - all four methods on `standalone`, `wasi` and `gc` give the named error and no `Promise_*`/#6979/#2961
-    diagnostic;
-  - `Promise<number>[]` and literal arguments still compile with no `Promise_*` import.
-  - On base `src` the 12 refusal rows fail and the 6 controls pass.
+  - all four methods, and `Promise.all` through a `.call` or subclass receiver, on `standalone`, `wasi` and `gc`
+    give the named error and no `Promise_*`/#6979/#2961 diagnostic;
+  - `Promise<number>[]`, an array literal and R3-2's observable `number[]` arm still compile with no `Promise_*`
+    import.
+  - On base `src` the 18 refusal rows fail and the 9 controls pass.
 - **Code-quality criterion:** one guard at the decision point, no duplicate predicate, and a comment that states why.
 
 ## Pending step: 4110 retarget (depends on the owner's decision about the host-only rows)
@@ -89,4 +98,7 @@ already boxes f64 slots (`boxF64Elements`, `__box_number`). The ordinary vector 
 
 ## Result
 
-(pending)
+- `tests/issue-7854-promise-combinator-number-array.test.ts`: 27/27.
+- gc sample byte A/B (`scripts/byte-diff-corpus.mts --corpus sample`): IDENTICAL, 2,731 rows, 0 differ.
+- `check:prepared-bytes`: 805 rows identical, base `3751db78` vs head.
+- The 4110 retarget stays a pending step (above), so this issue stays `in-progress` after the PR lands.
