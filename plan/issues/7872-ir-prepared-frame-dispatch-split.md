@@ -84,8 +84,7 @@ together with their second user, the generator engine.
 
 ### Acceptance (code quality)
 
-- `emitPreparedFrame` shrinks from 263 to about 155 lines. This is an estimate: about 66 lines from the suspend split
-  and about 40 from steps 2. The PR reports the measured number. Measured: `emitPreparedFrame` 263 → 160,
+- Measured line counts (the plan estimated about 155 for `emitPreparedFrame`): `emitPreparedFrame` 263 → 160,
   `suspendHost` 15, `suspendNative` 63 (52-line verbatim body plus prettier-split parameters), `entryBody` 36,
   `assertAllocatorUnchanged` 20.
 - No new interface, factory or seam. Every moved block is verbatim apart from its indentation and argument passing.
