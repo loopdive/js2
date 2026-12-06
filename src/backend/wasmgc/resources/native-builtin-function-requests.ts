@@ -15,6 +15,7 @@ import {
 import {
   assertNativeRealmRequirementsIssued,
   heldCatalogRows,
+  heldCatalogRowTexts,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { NATIVE_REALM_CATALOG, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
@@ -63,6 +64,8 @@ export interface NativeBuiltinObject {
   readonly properties: readonly NativeBuiltinProperty[];
   /** (#7609) An object the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
+  /** (#7826) An object holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
+  readonly fixed?: true;
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -363,18 +366,7 @@ interface PublicOwner {
 }
 const publicOwners = new WeakMap<NativePublicBuiltinFunctionRequests, PublicOwner>();
 function publicLiterals(tx: PhysicalModuleReservations, owner: PublicOwner) {
-  const texts = [
-    ...new Set(
-      heldCatalogRows(owner.realm.description).flatMap((row) => [
-        ...(row.callable ? [row.callable.initialName] : []),
-        ...row.properties.flatMap((property) => [
-          ...(property.key.kind === "string" ? [property.key.value] : []),
-          ...(property.kind === "data" && property.value.kind === "string" ? [property.value.value] : []),
-        ]),
-      ]),
-    ),
-  ];
-  return literalBindings(tx, owner.dependencies.strings, texts);
+  return literalBindings(tx, owner.dependencies.strings, heldCatalogRowTexts(heldCatalogRows(owner.realm.description)));
 }
 export function declareNativePublicBuiltinFunctionRequests(
   tx: PhysicalModuleReservations,

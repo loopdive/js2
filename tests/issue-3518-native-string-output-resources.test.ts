@@ -44,6 +44,7 @@ import { deriveNativeStringOutputRequirements } from "../src/ir/program/native-s
 import { collectNativeStringValueDemands } from "../src/ir/program/native-string-value-demands.js";
 import { prepareTypedIrProgram } from "../src/ir/program-prepare-ir.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 import { asValueId, type IrInstr } from "../src/ir/core/nodes.js";
 import { irIntrinsicFuncRef } from "../src/ir/core/callable-bindings.js";
 import { IR_STRING_CONCAT_FN, irStringConcatManySymbol } from "../src/ir/core/string-callables.js";
@@ -122,9 +123,9 @@ function requirementFixture(
       },
     },
   } as PreparedIrProgram["runtime"][number];
-  const program = { ...base, ir: { ...base.ir, functions }, runtime: [projection] };
+  const program = frozenFixture({ ...base, ir: { ...base.ir, functions }, runtime: [projection] });
   const demands = collectNativeStringValueDemands(program, projection);
-  const requirements = deriveNativeStringOutputRequirements(demands, { emptyIdentity });
+  const requirements = deriveNativeStringOutputRequirements(demands, frozenFixture({ emptyIdentity }));
   if ("kind" in requirements) throw Error(requirements.detail);
   return { requirements, program, instructions };
 }

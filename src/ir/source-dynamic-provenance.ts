@@ -29,7 +29,7 @@ import { annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { yieldsRight } from "./analysis/carrier-expression.js";
 import { irOwnedScriptVarHome } from "./module-binding-script-var-home.js";
 import { isModuleInitGlobalDeclaration } from "./module-init-vars.js";
-import type { IrModuleBindingDeclaration, IrScriptVarHome } from "./module-bindings.js";
+import type { IrModuleBindingDeclaration, IrModuleBindingResolverOptions, IrScriptVarHome } from "./module-bindings.js";
 import { realmConstantRead } from "./realm-static-call.js";
 import { sourceDynamicLocals } from "./source-dynamic-locals.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
@@ -44,8 +44,8 @@ type Carries = (expression: ts.Expression) => boolean;
 type Question = "may-carry" | "evident";
 
 export interface SourceDynamicProvenance {
-  /** The resolver's `scriptVarHome` option. */
-  readonly scriptVarHome: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
+  /** The resolver's binding-home options: one classifier answers a `var` and (#7831) a `let`/`const`. */
+  readonly bindingHomes: Required<Pick<IrModuleBindingResolverOptions, "scriptVarHome" | "lexicalHome">>;
   /** The value of `expression` may be the dynamic value. */
   readonly carries: Carries;
   /** (#7354 L0b, #7687) The resolver's `localNeedsDynamicCarrier` (`source-dynamic-locals.ts`). */
@@ -113,7 +113,7 @@ export function sourceDynamicProvenance(
     dynamicCarrier ? storesCarry : undefined,
     entrySource,
   );
-  const scriptVarHome = (declaration: IrModuleBindingDeclaration) =>
+  const bindingHome = (declaration: IrModuleBindingDeclaration) =>
     once(homes, declaration, "dynamic", () => classify(declaration));
   const locals = sourceDynamicLocals(
     checker,
@@ -147,13 +147,13 @@ export function sourceDynamicProvenance(
       return ts.isFunctionDeclaration(declaration.parent) && parameterIsDynamic(declaration.parent, declaration);
     if (!ts.isVariableDeclaration(declaration)) return true;
     if (declaration === ownStores) return false;
-    // A module-init global's storage is a global, whose home the classifier names: only a `var` of the program's
-    // startup source can have the dynamic home (a lexical or ambient global is typed by its declaration, and the
-    // resolver refuses a dynamic store into it). (#7372) So is a `var` nested in top-level code. Any other variable
-    // is a local.
+    // A module-init global's storage is a global, whose home the classifier names: only a `var` or (#7831) an
+    // object-valued `let`/`const` of the program's startup source can have the dynamic home (any other lexical or
+    // ambient global is typed by its declaration, and the resolver refuses a dynamic store into it). (#7372) So is a
+    // `var` nested in top-level code. Any other variable is a local.
     if (!isModuleInitGlobalDeclaration(declaration, "with-for-in-heads"))
       return question === "evident" ? locals.evident(declaration) : localCarries(declaration);
-    return question === "may-carry" && scriptVarHome(declaration) === "dynamic";
+    return question === "may-carry" && bindingHome(declaration) === "dynamic";
   };
   const callCarries = (call: ts.CallExpression): boolean => {
     const callee = sourceFunctionCallee(checker, call);
@@ -219,7 +219,7 @@ export function sourceDynamicProvenance(
   };
   const carries: Carries = (expression) => walk(expression, "may-carry");
   return {
-    scriptVarHome,
+    bindingHomes: { scriptVarHome: bindingHome, lexicalHome: bindingHome },
     carries,
     localNeedsDynamicCarrier: (declaration) =>
       !isModuleInitGlobalDeclaration(declaration, "with-for-in-heads") && locals.storage(declaration).carrier,

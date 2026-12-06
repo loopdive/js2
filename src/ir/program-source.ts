@@ -1584,13 +1584,14 @@ export function prepareIrProgramSources(
         allowBuiltinMapExtern: input.policy.target === "host" && input.policy.stringConst?.storage !== "native",
         allowNativeMapStorage: input.policy.stringConst?.storage === "native",
         oracle: input.oracle,
-        scriptVarHome: dynamicContracts.scriptVarHome,
+        ...dynamicContracts.bindingHomes,
         scriptVarModel: "with-for-in-heads",
       },
       identity,
     );
     for (const sourceFile of sourceFiles) {
       diagnostic.active = identity.moduleInitUnitIdBySourceFile.get(sourceFile);
+      const inSource = (node: ts.Node) => node.getSourceFile() === sourceFile;
       startup.push(
         buildIrModuleInitPlan({
           sourceFile,
@@ -1598,14 +1599,11 @@ export function prepareIrProgramSources(
           identityContext: identity,
           target: input.policy.target === "strict-no-host" ? "standalone" : input.policy.target,
           deferTopLevelInit: input.deferTopLevelInit,
-          functionValues: dynamicContracts.functionDeclarationValues.filter(
-            (value) => value.getSourceFile() === sourceFile,
-          ),
+          functionValues: dynamicContracts.functionDeclarationValues.filter(inSource),
+          carrierExports: input,
           called: code.calledSources.has(sourceFile),
           scriptVarModel: "with-for-in-heads",
-          blockFunctions: dynamicContracts.blockFunctions.filter(
-            (block) => block.declaration.getSourceFile() === sourceFile,
-          ),
+          blockFunctions: dynamicContracts.blockFunctions.filter((block) => inSource(block.declaration)),
         }),
       );
     }
