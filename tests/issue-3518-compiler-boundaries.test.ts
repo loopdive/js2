@@ -818,4 +818,62 @@ describe("#3518 real compiler boundary detector", () => {
     f.policy.evidence[0].status = "resolved";
     expect(codes(f.run("inventory"))).toContain("evidence-policy");
   });
+
+  describe("held evidence across a move chain (#7873)", () => {
+    const chained = (moves: [string, string][]) => {
+      const f = fixture();
+      f.policy.evidence = [
+        {
+          id: "chain",
+          scope: "external-held-checkpoint",
+          status: "unresolved",
+          sourceRevision: "0000000",
+          expectedCount: 1,
+          symbols: [{ originalPath: "src/frontend/a.ts", symbol: "helper" }],
+        },
+      ];
+      f.policy.moves = moves.map(([from, to]) => ({ from, to }));
+      f.put("src/frontend/b.ts", "export {};");
+      f.put("src/frontend/c.ts", "export function helper() { return 1; }");
+      for (const path of ["src/frontend/b.ts", "src/frontend/c.ts"])
+        f.policy.files.push({ path, layer: "frontend-ts", state: "clean" });
+      return f;
+    };
+    const chain: [string, string][] = [
+      ["src/frontend/a.ts", "src/frontend/b.ts"],
+      ["src/frontend/b.ts", "src/frontend/c.ts"],
+    ];
+
+    it("binds a symbol at the end of A -> B -> C", () => {
+      const result = chained(chain).run("inventory");
+      expect(result.exit).toBe(0);
+      expect(result.report.evidence[0].symbols[0]).toMatchObject({
+        mappedPaths: ["src/frontend/a.ts", "src/frontend/b.ts", "src/frontend/c.ts"],
+        presentPaths: ["src/frontend/c.ts"],
+        status: "bound-unresolved",
+      });
+    });
+
+    it("reports a symbol deleted at the end of the chain", () => {
+      const f = chained(chain);
+      f.put("src/frontend/c.ts", "export {};");
+      expect(codes(f.run("inventory"))).toContain("evidence-symbol-missing");
+    });
+
+    it("fails on a move cycle instead of stopping", () => {
+      const result = chained([...chain, ["src/frontend/c.ts", "src/frontend/a.ts"]]).run("inventory");
+      expect(result.exit).not.toBe(0);
+      expect(codes(result)).toContain("move-cycle");
+    });
+
+    it("fails on a chain longer than eight moves", () => {
+      const long = Array.from({ length: 9 }, (_, i): [string, string] => [
+        `src/frontend/m${i}.ts`,
+        `src/frontend/m${i + 1}.ts`,
+      ]);
+      const result = chained([["src/frontend/a.ts", "src/frontend/m0.ts"], ...long]).run("inventory");
+      expect(result.exit).not.toBe(0);
+      expect(codes(result)).toContain("move-chain-too-long");
+    });
+  });
 });

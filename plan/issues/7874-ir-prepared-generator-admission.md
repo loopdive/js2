@@ -74,3 +74,5 @@ list.
 - **Gc byte identity does not cover frames.** Frames run only under `runPreparedIrPipelinePresentation`, whose only
   caller is `src/test262/test262-prepared-entry.ts:609`. The source pins of #7873 and #7886 carry frame byte
   identity.
+- Real async sources with `if` or a loop around `await` are refused by the producer today (probe in #7873's plan); this
+  is a yield gap, to be measured once B2d lands.

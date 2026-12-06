@@ -250,6 +250,29 @@ function inventory(root, policy, error) {
   return { modules, assets };
 }
 
+const MAX_MOVE_HOPS = 8;
+
+/**
+ * The original path and every later home of its declarations. A move chain follows a symbol that moved again after
+ * its file moved (#7873: the frame primitives left the async engine for `frame/prepared-frame-dispatch.ts`).
+ */
+function movedPaths(moves, originalPath, error) {
+  const paths = [originalPath];
+  while (moves.has(paths.at(-1))) {
+    const next = moves.get(paths.at(-1));
+    if (paths.includes(next)) {
+      error("move-cycle", [...paths, next].join(" -> "));
+      break;
+    }
+    if (paths.length > MAX_MOVE_HOPS) {
+      error("move-chain-too-long", originalPath + ": more than " + MAX_MOVE_HOPS + " moves");
+      break;
+    }
+    paths.push(next);
+  }
+  return paths;
+}
+
 function evidenceReport(policy, modules, error) {
   const moves = new Map();
   for (const move of policy.moves) {
@@ -271,7 +294,7 @@ function evidenceReport(policy, modules, error) {
       const key = item.originalPath + "#" + item.symbol;
       if (!safePath(item.originalPath) || !item.symbol || keys.has(key)) error("evidence-symbol", key);
       keys.add(key);
-      const paths = [item.originalPath, moves.get(item.originalPath)].filter(Boolean);
+      const paths = movedPaths(moves, item.originalPath, error);
       const present = paths.filter((path) => modules.has(path));
       const found = present.filter((path) => {
         const tree = ts.createSourceFile(path, modules.get(path).text, ts.ScriptTarget.Latest, true);

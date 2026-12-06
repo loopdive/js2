@@ -1,7 +1,8 @@
 ---
 id: 7873
 title: "Native generator frame engine on a kind-neutral frame dispatch (B2c-1)"
-status: in-progress
+status: done
+completed: 2026-12-06
 sprint: current
 created: 2026-12-06
 updated: 2026-12-06
@@ -315,6 +316,42 @@ Code quality:
 | 4 | The generator engine reaches no real source plan before #7886 (finding 1) | Measured |
 | 5 | Ownership: the engine and frame files belong to the #1373b/#3527 lanes. Post the seam on #7526 before the PR | Not done |
 | 6 | The #7872 pin is green on this head | **Measured**: 7/7 pass, 2026-12-06 |
+
+### Gate change (lead decision 2026-12-06)
+
+The move of `get`, `set`, `constant`, `physicalIndex` and `sameType` into `frame/prepared-frame-dispatch.ts` broke
+the compiler-boundaries inventory: `evidence-symbol-missing` for those five symbols. The held record
+`held-b-unreferenced-functions` (`scripts/compiler-boundaries.json`) binds them to
+`src/codegen/prepared-async-frame-engine.ts`, and the checker followed exactly one move, to
+`runtime/wasmgc/async/prepared-async-frame-engine.ts`. Keeping the primitives in the async engine and importing them
+into the dispatch (A′) adds a value-import cycle (`sccCountOver1` 4 → 5), so the lead chose to let the checker
+follow move chains:
+
+- `scripts/check-compiler-boundaries.mjs`: `movedPaths` follows `moves` from the original path. A repeated path
+  reports `move-cycle`, and more than 8 hops report `move-chain-too-long`; both fail the inventory.
+- `scripts/compiler-boundaries.json`: one new move, `runtime/wasmgc/async/prepared-async-frame-engine.ts` →
+  `runtime/wasmgc/frame/prepared-frame-dispatch.ts`. The record is unchanged: `expectedCount` 10, all ten
+  `bound-unresolved`, no new record, and no `evidence-denominator-changed` against main.
+- `tests/issue-3518-compiler-boundaries.test.ts`: a chain A → B → C, a symbol deleted at the chain's end, a cycle,
+  and a chain over the bound.
+
+### Departures from the plan (implementation)
+
+- **Prologue order.** The `return` check runs before the `completed` check: `return(v)` sets `COMPLETED` and
+  returns `(v, 1)` from any state, so the completed branch handles only `throw` and `next`. Same observable result,
+  one branch fewer.
+- **Generator preflight.** `preflightGeneratorFrame` returns the canonical undefined helper, which the prologue calls
+  for a completed `next()`. It does not check that every resumed state has a `resume` operation; without one, a
+  `throw(e)` would not be delivered. The #7850 producer always emits one.
+- **Extra dispatch exports.** Besides the plan's list, the dispatch exports `frameAccess(frame)` (the frame's
+  `struct.get`/`struct.set`), `callFor` and the `BoundFrame` type, which both engines use. `promiseFrameKind` takes
+  the Promise type as a parameter.
+- **Size.** `prepared-frame-dispatch.ts` is 308 lines, over this plan's 300-line target for a new module (no budget
+  is near: the file budget is 1,500).
+- **Test helpers.** `kernel-type-error.ts` also exports `kernelText`, shared with the resolution kernel. The async
+  kernel reserves its `async.value.undefined` stub only when the source plan needs it, so the other source kernels
+  keep their bytes. The generator fixtures `generator-yield` and `generator-control` live in
+  `prepared-frame-emission-fixtures.ts` and are pinned on head.
 
 ## Design for #7886 (B2c-2)
 
