@@ -31,7 +31,6 @@ import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
 import { makeModuleInitSynthetic } from "./module-init.js";
 import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
-import { generatorSelectionOption } from "./generator-selection.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
 import type { IrType } from "./core/types.js";
@@ -348,7 +347,6 @@ function prepareSourceBuiltinResolvers(
               supportsIrBackendTargetCapability(PREPARED_LANE, capability)),
           nativeRegExpCompiles: staticRegExpPairEngineCompiles,
           ...bigIntOperandOption(input.checker, true), // (#7525) refuse it by name
-          ...generatorSelectionOption(true), // (#7857)
         }
       : {}),
   };

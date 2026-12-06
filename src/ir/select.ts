@@ -2222,7 +2222,7 @@ function whyNotIrClaimable(
 
   // Generator detection. ConstructorDeclaration has no asteriskToken.
   const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
-  const generatorRefusal = isGenerator ? generatorSelectionRefusal(fn, isMethod, currentSelectionOptions) : undefined;
+  const generatorRefusal = isGenerator ? generatorSelectionRefusal(isMethod, currentSelectionOptions) : undefined;
   if (generatorRefusal) return generatorRefusal;
 
   // Method/constructor names don't participate in TypeMap propagation today

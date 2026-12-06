@@ -1700,13 +1700,13 @@ function lowerMutableParameterStorage(
 }
 
 function refuseIrGenerator(name: string): never {
-  // (#3565 contract, #6979) The IR generator lowering needs the host-only import
-  // `env.__gen_create_buffer`, which the native regime never registers — the
-  // legacy path lowers generators to the native `__GenState` state machine
-  // (see tests/issue-680). Claiming such a function would emit a reference to
-  // an import that does not exist, which the exact import resolver reports as a
-  // HARD `unknown-function-ref` invariant at the `lower` stage. So refuse at
-  // BUILD stage, which demotes the function to legacy.
+  // (#3565, #6979) IR generators need the host-only `env.__gen_create_buffer`, which
+  // the native regime never registers (legacy lowers them to `__GenState`, see
+  // tests/issue-680); claiming one would leave an unknown-function-ref invariant at
+  // `lower`, so it is refused at BUILD and demoted. (#7857) Host-free lanes refuse
+  // sync generators at select, so only the JavaScript-environment lane still claims
+  // and then withdraws here: a known defect, left to the owner while that lane is
+  // frozen.
   throw new IrUnsupportedError(
     "imported-call-planning-unsupported",
     "build",

@@ -22,6 +22,7 @@ related: [7850, 7858]
 loc-budget-allow:
   - src/codegen/index.ts
   - src/ir/integration.ts
+  - src/ir/backend/linear-integration.ts
   # select.ts re-exports the option for codegen, as it does isAsyncIrReady, so codegen gains no new import edge into ir/.
   - src/ir/select.ts
 # 2026-12-06: the same option line, inside the two functions that build the selection options.
@@ -55,20 +56,28 @@ change without the project owner's OK.
 - New `src/ir/generator-selection.ts`, a sibling of `async-selection.ts`. It holds the options interface
   `IrGeneratorSelectionOptions { refusesGeneratorFunctions?: true }` and `generatorSelectionOption(hostFree)`, which
   sets the option on host-free lanes only. This is the pattern of `bigIntOperandOption` (#7525).
-- `IrSelectionOptions` extends it. The generator arm of `whyNotIrClaimable` moves to `generatorSelectionRefusal` in the
-  same module:
-  - async generators: `async-generator`;
+- `IrSelectionOptions` extends it. The sync-generator arm of `whyNotIrClaimable` moves to `generatorSelectionRefusal`
+  in the same module:
   - generator methods: `deferred-feature` (#7838);
   - a sync `function*`: `"generator-function"` when the option is set.
 
-  `whyNotIrClaimable` shrinks.
-- The option is set at the three selection-option sites, next to `bigIntOperandOption`:
-  - `codegen/index.ts` (`hostFreeEnvironment(ctx)`);
+  Async generators are refused earlier, with the async functions, so the old `async-generator` check in that arm was
+  unreachable and is dropped. `whyNotIrClaimable` shrinks.
+- The option is set at the selection-option sites of the host-free lanes:
+  - `codegen/index.ts` (`hostFreeEnvironment(ctx)`, next to `bigIntOperandOption`);
   - `ir/integration.ts` (`environment !== "javascript"`);
-  - `ir/program-source-units.ts` (the Prepared lane, always host-free).
+  - `ir/backend/linear-integration.ts` (the linear backend, always host-free).
+
+  The Prepared path needs no option: its presentation contract refuses generator declarations before selection
+  (`ir-program-presentation.ts`, #7848). `program-source-units.ts` builds a from-ast resolver, not selection
+  options.
+- `codegen/index.ts` imports the option through `select.ts`, which re-exports it as it does `isAsyncIrReady`. A
+  direct import would add a codegen → ir edge to a module codegen did not import before, and `check:import-cycles`
+  counts that pair (`twoWayDirEdges[codegen->ir]` 305 → 306).
 - `IrFallbackReason` gains `"generator-function"`. `check-ir-fallbacks` classes it as deferred, like `async-function`,
   and `gen-ir-adoption.mjs` documents it.
-- `refuseIrGenerator` stays in place: the gc lane still reaches it. On host-free lanes it is now unreachable.
+- `refuseIrGenerator` stays in place: the gc lane still reaches it. On host-free lanes it is now unreachable, and its
+  comment says so.
 
 Reuse: the existing host-free option pattern and the existing fallback-reason vocabulary. No new mechanism.
 
@@ -78,10 +87,26 @@ On the gc lane the claim-then-withdraw stays as it is: claimed at select, demote
 would also refuse the generator's IR callers through the call-graph closure, which changes gc bytes. The JS-host lane
 is frozen, so the owner decides.
 
+## Effect on host-free IR coverage
+
+A refusal at select spreads to callers through the call-graph closure. On standalone, wasi and linear, the IR caller
+of a sync generator now goes to legacy as `call-graph-closure`; on main it was IR-compiled. Example: `run` in the probe
+above, where `irCompiledFuncs` goes from `["run"]` to `[]`. The program still runs. This is the honest state: the
+caller only looked IR before because the generator was demoted after the claim.
+
+`tests/issue-3565.test.ts` site 4 exercised the #3565 "compound assign RHS has no numeric carrier" demote through a
+generator for-of on standalone. That shape no longer reaches the demote on host-free lanes, and no non-generator shape
+does: an `any` array, an `any` parameter, a Set, `JSON.parse` and an optional chain were probed, and all compile in
+the IR. The test now runs the same shape on the gc lane, which still reaches it. It still pins the demote and the
+result 3.
+
 ## Acceptance
 
 - Standalone: no post-claim error, outcome `generator-function` at `select`, and the program still runs (legacy
   native generator). Covered by `tests/issue-7857-generator-select-refusal.test.ts`.
+- Linear: the linear IR report shows `gen` refused at `select:generator-function` and `run` at
+  `select:call-graph-closure`. On main both were demoted at build. (Linear's legacy backend cannot compile `yield`
+  either way, before or after; that is unchanged.)
 - gc: unchanged. The same test pins the known `build:gen` demotion, so a later owner decision flips it on purpose.
 - gc `byte-diff-corpus --corpus sample`: IDENTICAL on the gc rows. wasi rows may differ only in modules that declare
   a sync generator.
@@ -89,5 +114,6 @@ is frozen, so the owner decides.
 - `check:ir-fallbacks` passes.
 - The existing generator tests keep their results (`issue-680`, `issue-2571-*`, `issue-2581-*`, `issue-7010-*`,
   `issue-3341-*`).
-- Code quality: one new module holds all generator selection, and `whyNotIrClaimable` shrinks. Three one-line option
-  sites. No duplicate predicate.
+- `plan/log/ir-adoption.md` is regenerated for the new `generator-function` row; `gen-ir-adoption --check` passes.
+- Code quality: one new module holds the sync-generator selection, and `whyNotIrClaimable` shrinks. There are three
+  one-line option sites. Generator detection still happens in two places: in the async arm and here.
