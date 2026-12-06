@@ -19,9 +19,9 @@
  * carrier cannot hold yet is refused at its store, not here. A string home
  * needs the presentation's string policies (#7354 Str).
  *
- * (#7831) A top-level `let`/`const` holding an object has the same `dynamic` home on that lane. The resolver types a
- * scalar, string or native-Map lexical binding itself and asks for this home only where it has no typed value kind;
- * the binding's TDZ global, not a reads proof, guards a read before its initializer.
+ * (#7831) A top-level `let`/`const` holding a value the resolver does not type (`holdsUntypedValue`) has the same
+ * `dynamic` home on that lane. The resolver still types a native-Map binding itself and asks for this home only where it
+ * has no typed value kind; the binding's TDZ global, not a reads proof, guards a read before its initializer.
  *
  * Not shared with codegen's classifier: that one reads back the slot legacy's
  * allocation chose (including legacy's own zero for an unwritten typed slot),
@@ -88,7 +88,7 @@ export function irOwnedScriptVarHome(
       return storesDynamic &&
         declaration.type === undefined &&
         ownsStartup(declaration) &&
-        holdsObject(checker, declaration)
+        holdsUntypedValue(checker, declaration)
         ? "dynamic"
         : undefined;
     // (#7354 Fa, N1) The var's home would not hold the hoisted function, and a direct call of the name binds the
@@ -141,9 +141,19 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
   }
 }
 
-/** The checker types the binding as one object type: no primitive, no union with one. */
-function holdsObject(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
-  return (checker.getTypeAtLocation(declaration.name).flags & (ts.TypeFlags.Object | ts.TypeFlags.NonPrimitive)) !== 0;
+/**
+ * No part of the binding's checker type is one the resolver stores typed (a number, boolean or string), and it is not
+ * `any`/`unknown` (#5289 stores those already): an object, symbol, bigint, `null` or `undefined`, or a union of them.
+ */
+function holdsUntypedValue(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
+  const type = checker.getTypeAtLocation(declaration.name);
+  const typed =
+    ts.TypeFlags.NumberLike |
+    ts.TypeFlags.BooleanLike |
+    ts.TypeFlags.StringLike |
+    ts.TypeFlags.Any |
+    ts.TypeFlags.Unknown;
+  return (type.isUnion() ? type.types : [type]).every((part) => (part.flags & typed) === 0);
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {
