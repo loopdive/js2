@@ -115,6 +115,8 @@ const DEFERRED: ReadonlySet<IrFallbackReason> = new Set([
   // Until then async functions are infrastructurally distinct but still
   // fall back to legacy.
   "async-function",
+  // (#7857) Host-free lanes refuse sync generators at select until #7850 lowers them.
+  "generator-function",
   "deferred-feature",
   "type-parameters",
   "non-export-modifier",
