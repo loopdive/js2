@@ -236,7 +236,13 @@ Per the foundations-first rule, the IR chooses its own representation here.
    entry removes a real duplicate, it goes back to the project lead.
 4. The direct-call test (Risks, "Receiver flow") stays.
 
-Delivery: one held PR per step, one child issue each, with #7838 as the parent that lists them. Each PR gets a fresh
+Delivery: one held PR per step, one child issue each, with #7838 as the parent that lists them:
+
+- #7840: step 1, methods, constructors and class expressions.
+- #7841: step 2, accessors and statics, including the gated function-object define.
+- #7842: step 3, computed keys, the inner name, TDZ, nested and exported classes.
+
+ Each PR gets a fresh
 adversarial review against the IR quality rule, gc A/B, `check:prepared-bytes`, Node 25, and acorn M1 and M2.
 
 ### Related walls, named and not owned
