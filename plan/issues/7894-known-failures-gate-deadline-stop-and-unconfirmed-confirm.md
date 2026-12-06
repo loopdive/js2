@@ -60,3 +60,23 @@ Done as planned.
   - the deadline row: the log says `started nothing`;
   - the confirm row: no "unconfirmed" error.
 - **Other gate tests:** `issue-7014`, `issue-7014-integrity` and `known-failures-gate` stay green.
+
+**Review of PR #7930 (`4b28e4b9`): REQUEST-CHANGES**, one High, one Medium and two Lows. All are handled:
+- **High: the failed shard's partial stayed `complete` with the unconfirmed green, and the post-merge bank banked it.**
+  The first pass's `onProgress` had written a complete partial, and the gate returned 2 before rewriting it.
+  `promote-baseline` fetches partials whatever the job's result. Fix: drop the unconfirmed files from the results and
+  rewrite the partial (`complete: false`) before failing. The confirm row now sets `SHARD` and `PARTIAL_OUT`, and
+  asserts an incomplete partial that does not list the file as passing.
+- **Medium: candidates past `KNOWN_FAILURES_CONFIRM_MAX` were banked on one run.** A known-red file that passed once
+  past the cap now keeps its baseline status: red, with the reason `not confirmed alone (over <max> candidates)`. The
+  truncation is logged. A new red past the cap stays red, the conservative side. Covered by a new row: cap 1 and two
+  fixed candidates, so exactly one is held back.
+- **Low: the deadline cutting the last file was named nowhere.** After each serial invocation that timed out, the
+  loop now asks `pastDeadline` and stops, so the last file's cut is reported too. The deadline row now uses a single
+  file, which is the last-file case.
+- **Low: fail versus keep the baseline status.** Failing is kept, for an unconfirmable re-run (a broken runner), so the
+  breakage is visible, as #7860 does; the High fix makes it safe. The cap case keeps the baseline status instead,
+  because it is a deliberate budget, not a failure.
+
+The file passes 13/13, and the three changed or new rows fail on `4b28e4b9`'s gate.
+

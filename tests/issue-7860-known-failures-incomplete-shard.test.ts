@@ -220,8 +220,8 @@ describe("#7860 incomplete root-suite shards", () => {
     }
   }, 120_000);
 
-  it("blames the deadline, not the runner, when the deadline ends a serial re-run that started nothing", async () => {
-    const files = ["a.test.js", "b.test.js"];
+  it("blames the deadline, not the runner, when the deadline ends the last serial re-run, which started nothing", async () => {
+    const files = ["a.test.js"];
     const root = brokenRunnerRoot(
       Object.fromEntries(files.map((f) => [f, 'import {it} from "vitest";\nit("x", () => {});\n'])),
     );
@@ -255,8 +255,50 @@ describe("#7860 incomplete root-suite shards", () => {
     tmpDirs.push(marker);
     const baseline = join(root, "baseline.json");
     writeFileSync(baseline, JSON.stringify({ suite: "issue-tests", measuredAt: SHA, knownFailures: [file] }));
-    const r = gate(root, { KNOWN_FAILURES_BASELINE: baseline, KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC: "6" });
+    const out = join(root, "partial.json");
+    const r = gate(root, {
+      KNOWN_FAILURES_BASELINE: baseline,
+      KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC: "6",
+      SHARD: "1/1",
+      PARTIAL_OUT: out,
+    });
     expect(r.out).toMatch(/confirm re-run produced no result for 1 changed file\(s\): tests\/issue-1-a\.test\.ts/);
     expect(r.status).toBe(2);
+    // The first pass wrote a complete partial; the bank must not take its unconfirmed green.
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    expect(written.complete).toBe(false);
+    expect(JSON.stringify(written.passing)).not.toContain(file);
+  }, 120_000);
+
+  it("keeps a known-red file past the confirm cap at its baseline status instead of banking one run's green", () => {
+    const root = mkdtempSync(join(tmpdir(), "kf-7894-cap-"));
+    tmpDirs.push(root);
+    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"), "dir");
+    writeFileSync(
+      join(root, "vitest.config.mjs"),
+      'export default { test: { include: ["**/*.test.ts"], pool: "forks" } };\n',
+    );
+    const files = ["tests/issue-1-a.test.ts", "tests/issue-2-b.test.ts"];
+    mkdirSync(join(root, "tests"));
+    for (const file of files) writeFileSync(join(root, file), 'import {it} from "vitest";\nit("x", () => {});\n');
+    const baseline = join(root, "baseline.json");
+    writeFileSync(baseline, JSON.stringify({ suite: "issue-tests", measuredAt: SHA, knownFailures: files }));
+    const out = join(root, "partial.json");
+    const r = gate(root, {
+      KNOWN_FAILURES_BASELINE: baseline,
+      KNOWN_FAILURES_CONFIRM_MAX: "1",
+      SHARD: "1/1",
+      PARTIAL_OUT: out,
+    });
+    expect(r.out).toMatch(/0 new red and 2 fixed candidate\(s\); confirming 1 of each/);
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    // One fix is confirmed alone; the other, past the cap, stays red with the reason.
+    expect(written.fileFailures).toEqual([
+      {
+        file: expect.stringMatching(/^tests\/issue-[12]-[ab]\.test\.ts$/),
+        reason: "not confirmed alone (over 1 candidates)",
+      },
+    ]);
+    expect(written.passing).toHaveLength(1);
   }, 120_000);
 });
