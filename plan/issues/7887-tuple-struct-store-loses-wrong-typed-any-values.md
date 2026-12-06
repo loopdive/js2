@@ -1,7 +1,8 @@
 ---
 id: 7887
 title: "A tuple struct silently coerces a wrong-typed `as any` element, and truncates a longer `as any` array, when it stores them"
-status: ready
+status: in-progress
+assignee: ttraenkler/T-main-red2
 created: 2026-12-06
 updated: 2026-12-06
 priority: low
