@@ -14,9 +14,7 @@ language_feature: generators
 goal: ir-full-coverage
 assignee: "ttraenkler/L7704"
 parent: 7848
-depends_on: [7872]
-# #7873 (B2c-1, runtime layer) is a dependency too; it moves to depends_on once its issue file has landed on main
-# with its implementation.
+depends_on: [7873]
 related: [7850, 7873, 7874, 7858, 3527]
 ---
 
