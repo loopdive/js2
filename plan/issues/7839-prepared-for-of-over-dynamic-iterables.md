@@ -186,16 +186,24 @@ Narrowings, recorded as planned: a string, any other primitive, a plain object o
 abort "for-of over a value whose iterator the realm does not run"; a `var` head and an iterable that reads the head
 name (its TDZ) are refused at lowering.
 
-## Review (two fresh adversarial reviews)
+## Review (two fresh adversarial reviews, then RV)
 
 1. First review: one wrong answer, an iterable reading the head name ran without its TDZ. Fixed by the `readsHead`
    refusal, with two rows.
 2. Second review: PASS WITH NITS, no wrong answer; both extractions (`lowerCountedLoop`, the key-path walk) emit IR
    identical to before. Fixed in `9ed7e614`: for-in binds its head like for-of, the two impossible void checks
    dropped, one condition form in both siblings, a `var`-head row. Rebutted:
-   - `referencesNamed` also matches a property named like the head: it refuses more, never answers wrong.
+   - `referencesNamed` also matches a property named like the head (`for (const x of o.x)` is refused): it refuses
+     more, never answers wrong. The fix is not trivial in the clean sense: the "identifier is a property name, not a
+     binding reference" predicate already exists three times, privately (`array-element-inference.ts`,
+     `closure-captures.ts`, `dom-capability.ts`), and a fourth copy here is the duplication the IR rule forbids. It
+     belongs in one shared predicate that `referencesNamed` uses, as its own change.
    - Three of the four realm-stop rows pin today's realm limits, not the helper: they still prove no wrong answer, and
      they turn into helper tests when the realm holds those intrinsics.
    - The identity-only branch has no test: no program on this path can build an identity-only object on an array's
      chain yet.
    - The `undefined`/`null` message differs from node's: the spec fixes only the TypeError, which the row checks.
+3. RV (on `e7d929ca`): REQUEST_CHANGES for one blocker, `check:compiler-boundaries:inventory` failing on the two new
+   modules. Fixed: `src/ir/program/dynamic-for-of.ts` is classified `ir-program` and
+   `src/shared/contracts/dynamic-for-of-helper.ts` `foundation`, as their siblings are; the gate exits 0. The
+   `o.x` over-refusal nit is rebutted above.

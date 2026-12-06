@@ -2677,6 +2677,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/dynamic-for-of-helper.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/settled-verdict.ts",
       "state": "clean",
       "layer": "foundation"
@@ -17937,6 +17942,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-like.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-for-of.ts",
       "state": "clean",
       "layer": "ir-program"
     },
