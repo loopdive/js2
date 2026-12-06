@@ -92,11 +92,11 @@ function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, typ
 }
 
 /**
- * Compile a value for the codec. A tuple-typed operand takes the tuple arm only when the arm can read all of it: the
- * type has no optional or rest element and holds no tuple the arm does not open itself (`tupleArmReads`), and the
- * compiled value is a closed `__tuple_N` struct. Anything else is refused, as #1599 refused every tuple. The operand
- * is compiled without `hint`, which would widen the struct to an opaque ref, and into a detached body, so a refusal
- * leaves no operand on the stack (#3725).
+ * Compile a value for the codec. A tuple-typed operand takes the tuple arm only when every slot holds a value the
+ * arm or the generic codec serialises exactly as JSON.stringify does (`tupleArmReads`) and the compiled value is a
+ * closed `__tuple_N` struct. Anything else is refused, as #1599 refused every tuple. The operand is compiled without
+ * `hint`, which would widen the struct to an opaque ref, and into a detached body, so a refusal leaves no operand on
+ * the stack (#3725).
  */
 function compileJsonCodecOperand(
   ctx: CodegenContext,
@@ -106,50 +106,54 @@ function compileJsonCodecOperand(
 ): ValType | null {
   const fact = ctx.oracle.typeFactOf(operand);
   if (fact.kind !== "tuple") return compileExpression(ctx, fctx, operand, hint);
-  const compiled: { type: ValType | null } = { type: null };
-  const instrs = tupleArmReads(fact)
-    ? collectInstrs(fctx, () => {
-        compiled.type = compileExpression(ctx, fctx, operand);
-      })
-    : [];
-  if (compiled.type === null || !isTupleStructRef(ctx, compiled.type)) {
-    reportJsonProviderRefusal(
-      ctx,
-      operand,
-      "stringify",
-      "A tuple is serialised only when it has no optional or rest element, holds no other tuple outside its own " +
-        "elements, and is stored as a closed tuple (#7862).",
-    );
-    return null;
-  }
+  if (!tupleArmReads(fact)) return refuseTupleOperand(ctx, operand);
+  let type: ValType | null = null;
+  const instrs = collectInstrs(fctx, () => {
+    type = compileExpression(ctx, fctx, operand);
+  });
+  const compiled = type as ValType | null;
+  if (compiled === null || !isTupleStructRef(ctx, compiled)) return refuseTupleOperand(ctx, operand);
   fctx.body.push(...instrs);
-  emitTupleStructAsObjVec(ctx, fctx, compiled.type.typeIdx);
+  emitTupleStructAsObjVec(ctx, fctx, compiled.typeIdx);
   return { kind: "externref" };
 }
 
-/** Every slot of a value of `fact` is one the tuple arm opens itself, or one the generic codec reads correctly. */
+function refuseTupleOperand(ctx: CodegenContext, operand: ts.Expression): null {
+  reportJsonProviderRefusal(
+    ctx,
+    operand,
+    "stringify",
+    "A tuple is serialised only when it is stored as a closed tuple with no optional or rest element, and its " +
+      "elements are primitives, functions, or arrays, unions and tuples of those (#7862).",
+  );
+  return null;
+}
+
+/** A fixed-length tuple whose elements are tuples the arm opens in turn, or values `codecReadsExactly`. */
 function tupleArmReads(fact: TypeFact & { kind: "tuple" }): boolean {
-  return fact.fixedLength && fact.elements.every((e) => (e.kind === "tuple" ? tupleArmReads(e) : !mayHoldTuple(e)));
+  return fact.fixedLength && fact.elements.every((e) => (e.kind === "tuple" ? tupleArmReads(e) : codecReadsExactly(e)));
 }
 
 /**
- * Could a value of `fact` contain a tuple somewhere the generic codec would read (it reads none correctly)? A class
- * instance, a shapeless object and an untyped value could, so they count as yes.
+ * An allowlist of the values the generic codec serialises exactly as JSON.stringify does. Every other kind is
+ * refused: a tuple outside the arm's own elements (in an array or a union) and a class or builtin (`Date`, `Map`, a
+ * typed array, `Iterable<tuple>`) are misread, `bigint` must throw, and an object or untyped value could hold a tuple.
  */
-function mayHoldTuple(fact: TypeFact): boolean {
+function codecReadsExactly(fact: TypeFact): boolean {
   switch (fact.kind) {
-    case "tuple":
-    case "class":
-    case "any":
-    case "unknown":
-    case "unresolvable":
+    case "number":
+    case "string":
+    case "boolean":
+    case "null":
+    case "undefined":
+    case "void":
+    case "symbol":
+    case "function":
       return true;
     case "array":
-      return mayHoldTuple(fact.element);
+      return codecReadsExactly(fact.element);
     case "union":
-      return fact.parts.some(mayHoldTuple);
-    case "object":
-      return fact.shape === undefined || fact.shape.props.some((prop) => mayHoldTuple(prop.fact));
+      return fact.parts.every(codecReadsExactly);
     default:
       return false;
   }

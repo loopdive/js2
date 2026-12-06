@@ -181,9 +181,13 @@ Implemented as planned, with five deviations:
      - `[[number, string?] | null, number]` gave `[[1,null],2]`;
      - `[{a: [number, number]}, number]` gave `[{},2]`;
      - `[[number, number][], number]` gave `[[null],2]`.
-   - **The rule now (`tupleArmReads`).** Every element either is a fixed-length tuple that passes the same check, or
-     cannot hold a tuple at all (`mayHoldTuple`). A class instance, a shapeless object and an any/unknown element are
-     counted as possibly holding one.
+   - **The rule now (`tupleArmReads`), from review round 3 (REQUEST-CHANGES on `01aaaba5`).**
+     - Round 2's denylist accepted every fact kind it did not list. That let a builtin, boxed or bigint element, or an
+       `Iterable<tuple>`, through to wrong output where main refused. Examples: `[Date, n]` gave `[null,2]`, a typed
+       array gave array form, and `bigint` did not throw.
+     - It is now an allowlist, `codecReadsExactly`. A direct tuple element must pass the same rule. Every other
+       element must be a `number`, `string`, `boolean`, `null`, `undefined`, `void`, `symbol` or `function`, or an
+       array or union built only from those.
    - **A consequence.** The TS oracle never fills object shapes, so `[{a: number}, number]` is refused again, as on
      main.
    - **Also changed:**
@@ -192,7 +196,7 @@ Implemented as planned, with five deviations:
      - `oracle.ts` reads the public `ts.TupleType` element flags;
      - the #1599 refusal message, which had three copies, is one helper, `reportJsonProviderRefusal`.
 
-**Tests.** `tests/issue-7862-json-stringify-tuple.test.ts` passes 44/44 on both targets:
+**Tests.** `tests/issue-7862-json-stringify-tuple.test.ts` passes 56/56 on both targets:
 
 - mixed, nested, undefined and boolean/null elements;
 - the empty tuple;
@@ -200,12 +204,13 @@ Implemented as planned, with five deviations:
 - indent and function-replacer routes;
 - a tuple parameter, checked against Node's output;
 - `await Promise.all([...])`, checked for compiling only, because its value is #7869's;
-- twelve refusals:
+- eighteen refusals:
   - an optional element, a rest element, a nested optional element;
   - a tuple-typed value not stored as a tuple;
   - an optional or rest tuple inside a union;
   - an object element; a tuple, optional tuple or entries pair inside an object element;
-  - an array of tuples as an element.
+  - an array of tuples as an element;
+  - a Date, Map, typed-array, boxed-string or bigint element, and an `Iterable` of tuples.
 
 The value rows fail with main's `call-namespace-static.ts`.
 

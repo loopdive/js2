@@ -95,6 +95,16 @@ describe.each<Target>(["standalone", "gc"])("#7862 JSON.stringify of a tuple (%s
       "an optional tuple or undefined",
       `const t: [[number, string?] | undefined, number] = [[1], 2]; return JSON.stringify(t);`,
     ],
+    // Builtins, boxed primitives and bigint the generic codec misserialises; bigint must throw.
+    ["a Date element", `const t: [Date, number] = [new Date(0), 2]; return JSON.stringify(t);`],
+    ["a Map element", `const t: [Map<string, number>, number] = [new Map(), 2]; return JSON.stringify(t);`],
+    ["a typed-array element", `const t: [Uint8Array, number] = [new Uint8Array(2), 2]; return JSON.stringify(t);`],
+    ["a boxed-string element", `const t: [String, number] = [new String("a"), 2]; return JSON.stringify(t);`],
+    ["a bigint element", `const t: [bigint, number] = [1n, 2]; return JSON.stringify(t);`],
+    [
+      "an iterable of tuples",
+      `const t: [Iterable<[number, number]>, number] = [[[1, 3]], 2]; return JSON.stringify(t);`,
+    ],
     // The type fact carries no object shape, so an object element could hold a tuple the generic codec misreads.
     ["an object element", `const t: [{ a: number }, number] = [{ a: 1 }, 2]; return JSON.stringify(t);`],
     [
