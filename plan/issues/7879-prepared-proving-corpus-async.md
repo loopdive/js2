@@ -31,7 +31,7 @@ To be detailed when picked up:
   frames are refused today (#7858), so the standalone shapes are refusal cases.
 - Add those programs to the corpus as fixtures, so the gate reaches the host frame engine and pins the standalone
   refusals.
-- Regenerate the corpus output through the script's own flow. The baseline is main's to write.
+- `prepared-byte-identity.mts` compares two trees and commits no hash, so adding the fixtures is the whole change.
 
 **Acceptance:**
 - `check:prepared-bytes` compiles at least one program per frame terminator kind (`resolve`, `goto`, `branch`,
