@@ -4,8 +4,7 @@
 // constructor unit with an ordinary prototype that holds its methods, made at the class statement (or where a class
 // expression is evaluated). Methods, constructors and implicit constructors compile through `lowerFunctionAstToIr` and
 // run as node runs them. What the step does not take is refused at select, by name: accessors and static members
-// (#7841), computed keys, nesting, TDZ reads and the inner name (#7842), and every use of a class binding that could
-// call its constructor without `new` (#7844).
+// (#7841), computed keys, nesting, TDZ reads and the inner name (#7842). (#7844) A call without `new` throws.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as directCalls from "../src/ir/program-source-direct-calls.js";
 import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
@@ -93,108 +92,51 @@ if (helper(1) !== 2) throw 2;
     SLOW,
   );
 
-  // (#7844) A call without `new` must throw a TypeError, which needs the new.target protocol: every use of a class
-  // binding that could reach [[Call]] is refused at select.
+  // (#7844) A class's [[Call]] throws a TypeError (§10.2.1 step 2): its trampoline takes no record of a [[Construct]], so
+  // every route that reaches it without `new` throws, and every other use of the value is node's. (`C.valueOf()` and a
+  // destructuring at top level meet walls of their own, Function.prototype's properties and the binding-pattern
+  // producer, as a function's would.)
+  const callWithoutNew = (setup: string, call: string) =>
+    `${setup}\nvar out = "returned";\ntry { ${call}; } catch (e) { out = e instanceof TypeError ? "TypeError" : "other"; }`;
   it.each([
-    ["a bare call", "class C {}\nC();", "`C()`"],
-    ["call", "class C {}\nC.call({});", "`C.call`"],
-    ["apply", "class C {}\nC.apply({}, []);", "`C.apply`"],
-    ["bind", "class C {}\nC.bind(null)();", "`C.bind`"],
-    ["valueOf", "class C {}\nC.valueOf()();", "`C.valueOf`"],
-    ["Reflect.apply", "class C {}\nReflect.apply(C, undefined, []);", "`Reflect.apply(C, undefined, [])`"],
-    ["an argument", "class C {}\nfunction f(g) {}\nf(C);", "`f(C)`"],
-    ["a store", "class C {}\nvar g = C;", "`g = C`"],
-    ["a comparison", "class C {}\nvar same = C === C;", "`C === C`"],
-    ["a class expression argument", "function f(g) {}\nf(class {});", "`f(class {})`"],
-    ["an optional call", "class C {}\nC?.();", "`C?.()`"],
-    ["a tagged template", "class C {}\nC`x`;", "`C`x``"],
-    ["a comma callee", "class C {}\n(0, C)();", "`0, C`"],
-    // A key the program gives Object.prototype is read on the class too: `C.k` is the class again.
-    [
-      "a key added to Object.prototype",
-      "Object.prototype.k = function () { return this; };\nclass C {}\nC.k()();",
-      "`C.k`",
-    ],
+    ["a bare call", "class C {}", "C()"],
+    ["call", "class C {}", "C.call({})"],
+    ["apply", "class C {}", "C.apply({}, [])"],
+    ["bind", "class C {}", "C.bind(null)()"],
+    ["a comma callee", "class C {}", "(0, C)()"],
+    ["a stored value", "class C {}\nvar g = C;", "g()"],
+    ["an argument", "class C {}\nfunction f(g) { return g(); }", "f(C)"],
+    ["a class expression", "var D = class { m() {} };", "D()"],
+    ["a key added to Object.prototype", "Object.prototype.k = function () { return this; };\nclass C {}", "C.k()()"],
     [
       "a getter added to Object.prototype",
-      'Object.defineProperty(Object.prototype, "s", { get: function () { return this; } });\nclass C {}\nC.s();',
-      "`C.s`",
+      'Object.defineProperty(Object.prototype, "s", { get: function () { return this; } });\nclass C {}',
+      "C.s()",
     ],
+    ["a `constructor` read", "class C { m() {} }", "new C().constructor()"],
+    ["a literal `constructor` key", "class C { m() {} }", 'C.prototype["constructor"]()'],
+    ["a reflective read", "class C { m() {} }", 'Object.getOwnPropertyDescriptor(C.prototype, "constructor").value()'],
+    ["an explicit constructor", "class C { constructor(a) { this.a = a; } m() {} }", "C(1)"],
   ])(
-    "refuses %s of a class binding",
-    async (_label, source, use) => {
-      expect(await refusal(source)).toContain(
-        `${use} may call a class constructor without \`new\`, whose TypeError needs the new.target protocol (#7844)`,
-      );
+    "throws a TypeError for %s of a class without `new`, as node does",
+    async (_label, setup, call) => {
+      await agreesWithNode(callWithoutNew(setup, call), false, options());
     },
     SLOW,
   );
 
   it(
-    "refuses a `constructor` key read in a program with a class value",
+    "keeps every other use of a class value: a store, a comparison, typeof, `new` through a stored value",
     async () => {
-      expect(await refusal("class C { m() {} }\nvar c = new C();\nc.constructor;")).toContain(
-        "a `constructor` key read (`c.constructor`) may call a class constructor without `new`",
-      );
-    },
-    SLOW,
-  );
-
-  // A literal `"constructor"`, parentheses and commas aside, is admitted only as the key of an element read whose value
-  // is strictly compared or read: anywhere else its value may reach a call of the class.
-  it.each([
-    [
-      "a parenthesised element key (an implicit constructor: node throws, the class would return)",
-      'class C { m() {} }\nC.prototype[("constructor")]();',
-      '`C.prototype[("constructor")]`',
-    ],
-    [
-      "a parenthesised argument",
-      'class C { m() {} }\nObject.getOwnPropertyDescriptor(C.prototype, ("constructor")).value();',
-      '`Object.getOwnPropertyDescriptor(C.prototype, ("constructor"))`',
-    ],
-    [
-      "a comma argument",
-      'class C { m() {} }\nObject.getOwnPropertyDescriptor(C.prototype, (0, "constructor")).value();',
-      '`0, "constructor"`',
-    ],
-    [
-      "an array element passed to apply",
-      'class C { m() {} }\nObject.getOwnPropertyDescriptor.apply(null, [C.prototype, "constructor"]).value();',
-      '`[C.prototype, "constructor"]`',
-    ],
-  ])(
-    'refuses a `"constructor"` literal as %s',
-    async (_label, source, where) => {
-      expect(await refusal(source)).toContain(`a \`"constructor"\` key (${where}`);
-    },
-    SLOW,
-  );
-
-  it.each([
-    ["a binding pattern", "class C { m() {} }\nvar { constructor: K } = C.prototype;", "`constructor: K`"],
-    [
-      "a parameter pattern",
-      "class C { m() {} }\nfunction f({ constructor: K }) { K(); }\nf(C.prototype);",
-      "`constructor: K`",
-    ],
-    ["an assignment pattern", "class C { m() {} }\nvar K;\n({ constructor: K } = C.prototype);", "`constructor: K`"],
-  ])(
-    "refuses a `constructor` key read by %s",
-    async (_label, source, where) => {
-      expect(await refusal(source)).toContain(`a \`constructor\` destructuring (${where})`);
-    },
-    SLOW,
-  );
-
-  // `==` converts its operand, and ToPrimitive may call a method the program gives Function.prototype.
-  it(
-    "refuses a `constructor` read compared with `==`",
-    async () => {
-      const source =
-        "Function.prototype.valueOf = function () { this(); return 1; };\nclass C { m() {} }\nvar same = C.prototype.constructor == 1;";
-      expect(await refusal(source)).toContain(
-        "a `constructor` key read (`C.prototype.constructor`) may call a class constructor without `new`",
+      await agreesWithNode(
+        `var out = "";
+class C { m() { return 1; } }
+var g = C;
+out += (g === C) + "," + typeof C + "," + (new g() instanceof C) + "," + (C.prototype.constructor === C) + ",";
+out += new g().m() + "," + (new C().constructor === g);
+`,
+        true,
+        options(),
       );
     },
     SLOW,
@@ -210,16 +152,14 @@ if (helper(1) !== 2) throw 2;
     SLOW,
   );
 
-  // (#7844) Known holes: a class constructor can run without `new` only through a computed `constructor` key or a
-  // reflective read, whose key is built at run time (a literal `"constructor"` is refused above). Each program below throws in node (the TypeError), so `r === 7` never holds; here the constructor
-  // body runs, `r` is 7 and the program throws its `1`. #7844's new.target protocol flips each to a TypeError, and this
-  // test to "returned". Refusing every computed element read instead would cost every class row (the harness's `b[i]`).
+  // (#7844) #7840's holes, closed: a key built at run time reaches the constructor without `new`, and the TypeError
+  // comes before its body runs. Each program throws in node (the TypeError), so `r === 7` never holds.
   it.each([
     ["a computed key on the prototype", "C.prototype[k]();", ""],
     ["a reflective read", "Object.getOwnPropertyDescriptor(C.prototype, k).value();", ""],
     ["a computed key on an instance", "c[k]();", "var c = new C();\n"],
   ])(
-    "pins the hole through %s: the constructor runs without `new` (#7844)",
+    "throws a TypeError through %s before the constructor runs (#7844)",
     async (_label, call, setup) => {
       const source = `var k = "constr" + "uctor";
 var made = 0;
@@ -229,7 +169,7 @@ try { ${call} } catch (e) { r = e; }
 if (r === 7) throw 1;
 `;
       expect(() => new Function(source)()).not.toThrow();
-      expect(await runPrepared(source, options())).toBe("threw");
+      expect(await runPrepared(source, options())).toBe("returned");
     },
     SLOW,
   );

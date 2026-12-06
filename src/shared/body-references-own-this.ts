@@ -19,7 +19,8 @@ export function isReceiverBindingFunction(node: ts.Node): node is ts.FunctionLik
   );
 }
 
-function isDirectEvalCall(node: ts.Node): boolean {
+/** A direct `eval(…)` call (§13.3.6.1): the callee is the identifier `eval`, parentheses aside. */
+export function isDirectEvalCall(node: ts.Node): boolean {
   if (!ts.isCallExpression(node)) return false;
   let callee: ts.Expression = node.expression;
   while (ts.isParenthesizedExpression(callee)) callee = callee.expression;

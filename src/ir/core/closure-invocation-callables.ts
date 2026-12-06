@@ -17,6 +17,13 @@ export const IR_CLOSURE_ARGUMENTS_LENGTH = "js.closure.arguments-length";
 export const IR_CLOSURE_PUBLISH_ARGC = "js.closure.publish-argc";
 export const IR_CLOSURE_ARGUMENT_EXTRA = "js.closure.argument-extra";
 export const IR_CLOSURE_EXTRAS_VECTOR = "js.closure.extras-vector";
+/**
+ * (#7844) The new.target protocol: [[Construct]] records the callee it dispatches to (`publish-construct`, the callee),
+ * and the entry of a callable that observes new.target takes the record (`take-new-target`, its own function object):
+ * the callee where the record is that function object, else `undefined`; the take always clears the record.
+ */
+export const IR_CLOSURE_PUBLISH_CONSTRUCT = "js.closure.publish-construct";
+export const IR_CLOSURE_TAKE_NEW_TARGET = "js.closure.take-new-target";
 const PUBLISH_EXTRAS_PREFIX = "js.closure.publish-extras:";
 /**
  * (#7557) The realm's built-in caller: module-init installs the program's caller closure (`realm-builtin-caller.ts`),
@@ -47,6 +54,8 @@ const FIXED_KINDS = {
   [IR_CLOSURE_PUBLISH_ARGC]: "publish-argc",
   [IR_CLOSURE_ARGUMENT_EXTRA]: "argument-extra",
   [IR_CLOSURE_EXTRAS_VECTOR]: "extras-vector",
+  [IR_CLOSURE_PUBLISH_CONSTRUCT]: "publish-construct",
+  [IR_CLOSURE_TAKE_NEW_TARGET]: "take-new-target",
   [IR_CLOSURE_INSTALL_BUILTIN_CALLER]: "install-builtin-caller",
   [IR_CLOSURE_ARGUMENT]: "argument",
   [IR_CLOSURE_ARGUMENT_COUNT]: "argument-count",

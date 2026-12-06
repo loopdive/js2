@@ -21,10 +21,11 @@ import { isValueReference } from "../shared/intrinsic-prototype-writes.js";
 import { isLeafModule } from "./module-init-vars.js";
 import { ts } from "../ts-api.js";
 import { IR_DYN_CALL_BOX_FN } from "../shared/contracts/dynamic-call-helpers.js";
+import { IR_CLOSURE_TAKE_NEW_TARGET } from "./core/closure-invocation-callables.js";
 import { irModuleGlobalBindingId, irSourceGlobalRef } from "./abi-bindings.js";
 import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import { IrFunctionBuilder } from "./builder.js";
-import { irRuntimeFuncRef, irUnitFuncRef } from "./callable-bindings.js";
+import { irIntrinsicFuncRef, irRuntimeFuncRef, irUnitFuncRef } from "./callable-bindings.js";
 import type { IrBindingId, IrSourceId, IrUnitId } from "./identity.js";
 import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import { irDynamic, type IrClosureSignature, type IrType, type IrValueId } from "./nodes.js";
@@ -38,6 +39,8 @@ import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../frontend/function-export-signature.js";
 import { findConstructorImplementation, isClassDefinition } from "../shared/class-syntax.js";
+import { functionInstanceName } from "../shared/named-evaluation.js";
+import { emitThrowTypeErrorIf } from "./throw-type-error.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 
@@ -107,8 +110,9 @@ export function functionName(declaration: ts.FunctionDeclaration): string {
 
 /**
  * Top-level function declarations read as values at startup. In a Module graph, a declaration in a leaf is
- * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A call's callee is no value read: a call
- * stays the declaration's direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
+ * initialized before an importer can observe it. A sole Script also includes Annex B block-function writes. A function's
+ * call is no value read: it stays the declaration's direct call; (#7844) a class's call is one, since a class has no
+ * direct call. (#7354 C2) `new`'s constructor is one: [[Construct]] takes the function object,
  * its `prototype` included. (#7829) So is an exported declaration, which a local `export { … }` list names or (#7833)
  * an `export` modifier marks (`export default function` included), whose export is its value (`exportedAsValue`:
  * `exportsAsValue`). Its export has no other presentation, so a home its contract cannot have refuses by name
@@ -129,6 +133,7 @@ export function declarationsReadAsValues(
     : startupSources;
   if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
+  const called = new Set<ts.Declaration>();
   const exported = new Set<ts.Declaration>();
   const visit = (node: ts.Node): void => {
     if (ts.isFunctionDeclaration(node) && node.body && ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
@@ -136,22 +141,23 @@ export function declarationsReadAsValues(
     else if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
       const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.valueDeclaration;
       if (declaration) exported.add(declaration);
-    } else if (ts.isIdentifier(node) && readsValue(node)) {
+    } else if (ts.isIdentifier(node) && (readsValue(node) || isCallee(node))) {
       if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
         let symbol = modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node);
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-        if (symbol?.valueDeclaration) read.add(symbol.valueDeclaration);
+        if (symbol?.valueDeclaration) (isCallee(node) ? called : read).add(symbol.valueDeclaration);
       }
     }
     ts.forEachChild(node, visit);
   };
   for (const source of startupSources) visit(source);
   // (#7372 2a-3) An Annex B block function of its name writes the binding: calls of the name then read the home.
-  // (#7840) A read class is too: nothing calls a class's constructor but through its value.
+  // (#7840) A read class is too: nothing calls a class's constructor but through its value. (#7844) So is a called
+  // one: a class has no direct call, and its value's [[Call]] throws.
   return owners.flatMap((source) =>
     source.statements.filter(
       (statement): statement is ValueDeclaration =>
-        (isClassValueDeclaration(statement) && read.has(statement)) ||
+        (isClassValueDeclaration(statement) && (read.has(statement) || called.has(statement))) ||
         (ts.isFunctionDeclaration(statement) &&
           (!multiple || supportsModuleHome(statement)) &&
           ((statement.name !== undefined &&
@@ -169,10 +175,13 @@ function readsValue(identifier: ts.Identifier): boolean {
   const { parent } = identifier;
   return !(
     ((ts.isFunctionDeclaration(parent) || ts.isClassDeclaration(parent)) && parent.name === identifier) ||
-    (ts.isCallExpression(parent) && parent.expression === identifier) ||
+    isCallee(identifier) ||
     ts.isExportSpecifier(parent)
   );
 }
+
+const isCallee = (identifier: ts.Identifier): boolean =>
+  ts.isCallExpression(identifier.parent) && identifier.parent.expression === identifier;
 
 /**
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
@@ -387,15 +396,43 @@ export function emitSourceCallableObject(cx: FunctionValueHost, unit: SourceCall
   return cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_CALL_BOX_FN), [callable], irDynamic())!;
 }
 
-/** `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. */
+/**
+ * `(__self, ...args) => carrier(unit(...args))`: a derived function of the lowering unit. (#7844) A class's first
+ * instruction is its [[Call]] check (`throwUnlessConstructed`).
+ */
 function liftTrampoline(cx: FunctionValueHost, value: SourceCallableUnit, signature: IrClosureSignature) {
   const parameters = value.params.map((type, index) => [`a${index}`, type] as const);
-  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[]) => {
+  const { declaration } = value;
+  const fill = (builder: IrFunctionBuilder, args: readonly IrValueId[], self?: IrValueId) => {
+    if (ts.isClassLike(declaration)) throwUnlessConstructed(builder, self!, signature, declaration);
     if (!value.unit) return [builder.emitDynUndefined()];
     const target = irUnitFuncRef({ unitId: value.unit.id, name: value.unit.name });
     return [intoCarrier(builder, builder.emitCall(target, args, value.returnType), value.returnType)];
   };
   return liftFunction(cx, `${value.label}__value`, parameters, [DYNAMIC], fill, signature);
+}
+
+/**
+ * (#7844) A class constructor's [[Call]] throws a TypeError (§10.2.1 step 2). Its trampoline takes the record of the
+ * [[Construct]] that dispatched to it (`js.closure.take-new-target` of its own function object: `undefined` unless the
+ * record is this object, and cleared either way) before any argument is used, and throws the realm's TypeError where
+ * there is none. The message names the class as its `name` property does (NamedEvaluation included).
+ */
+function throwUnlessConstructed(
+  builder: IrFunctionBuilder,
+  self: IrValueId,
+  signature: IrClosureSignature,
+  node: ts.ClassLikeDeclaration,
+): void {
+  const own = builder.emitCoerceToExternref(builder.emitCallablePack(self, signature));
+  const newTarget = builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_TAKE_NEW_TARGET), [own], irDynamic())!;
+  const message = `Class constructor ${functionInstanceName(node) ?? ""} cannot be invoked without 'new'`;
+  emitThrowTypeErrorIf(
+    builder,
+    builder.emitTagTest(newTarget, JS_TAG_IDS.Undefined),
+    message,
+    "js.object.create-type-error",
+  );
 }
 
 /**
