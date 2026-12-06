@@ -1,7 +1,8 @@
 ---
 id: 7853
 title: "Main red: six async/prepared test files assert contracts that intended changes replaced"
-status: in-progress
+status: done
+completed: 2026-12-06
 assignee: ttraenkler/T-main-red2
 created: 2026-12-06
 updated: 2026-12-06
@@ -12,7 +13,7 @@ task_type: bugfix
 area: tests
 goal: ir-full-coverage
 sprint: current
-related: [3518, 3527, 4104, 4110, 1373, 6708, 6979, 7040, 7354, 7380, 7443]
+related: [3518, 3527, 4104, 4110, 1373, 6708, 6979, 7040, 7354, 7380, 7443, 7854]
 ---
 
 # #7853 — Six async/prepared test files assert replaced contracts
@@ -28,7 +29,9 @@ related: [3518, 3527, 4104, 4110, 1373, 6708, 6979, 7040, 7354, 7380, 7443]
 | `tests/ir/issue-1373b-async-plan.test.ts` | 1 | #6672 `99e6e890` (#6708 native-first default) |
 | `tests/issue-4110-ir-fetch-all-parallel.test.ts` | 7 | 1 row: #6394 `9ba8f119`; 6 rows: #6672 `99e6e890` |
 
-No open PR owned these failures (checked 2026-12-06). There are five causes, so no single fix covers them.
+No open PR owned these failures (checked 2026-12-06). There are five causes, so no single fix covers them. This issue
+fixes the clock-projection, provider-verification, 4104 and 1373b files. The 4110 file moves to #7854, and the 3527
+file stays with #7443.
 
 ## Root causes and fixes
 
@@ -53,7 +56,7 @@ No open PR owned these failures (checked 2026-12-06). There are five causes, so 
    selection (`host-surface-unavailable`) and its callers with it (`call-graph-closure`). The host-assisted profile
    was removed by #6979, so it cannot be opted back into. On `--target standalone` all five functions are IR-emitted.
    **Fix:** the row compiles on `standalone`, and its claim is unchanged.
-5. **4110 fetchAllParallel:** see the section below.
+5. **4110 fetchAllParallel:** moved to #7854 (the lead's decision, 2026-12-06); the measurements are in the section below.
 6. **3527 async `any` carrier (#7353): not fixed here.** #7353 made "no `dynamic` type survives legalization" hold
    for every projection. It assumed the `wasmgc:host` async dynamic-carrier lane was unreachable, and these rows
    (host target, `any` through async) reach exactly that lane. #7443 owns this.
@@ -64,13 +67,13 @@ No open PR owned these failures (checked 2026-12-06). There are five causes, so 
      with one of these rows as the program that reaches the lane.
    - **Deleting the lane instead** retires JS-host code, which needs its own reviewed change (project owner).
 
-## 4110 fetchAllParallel
+## 4110 fetchAllParallel (moved to #7854, file untouched here)
 
 Since #6672 the `gc` target has no prepared async ownership left: the async function picks the native standalone
 runtime, and the host-adapter census refuses that on the JS environment ("selected a native standalone runtime on the
 wrong target"). So the near-miss rows that still pass on `gc` (owner "off prepared ownership") are vacuous there.
 
-- **Retargeted to `standalone`, where the claim translates:** the near-miss table (6 of 7 cases hold) and the
+- **Translates to `standalone` (#7854 retargets these):** the near-miss table (6 of 7 cases hold) and the
   fixed-point row. "projects the unchanged exact owner through the standalone native runtime" was already on
   `standalone`.
 - **Host-only rows, left for the project owner (retiring JS-host code needs its own reviewed change):**
@@ -86,14 +89,17 @@ wrong target"). So the near-miss rows that still pass on `gc` (owner "off prepar
     timers.
 - **Ordinary-array near miss:** on `standalone` the legacy fallback of `Promise.all(number[])` leaks the
   `env.Promise_all` host import. This is a documented gap (`src/codegen/promise-combinators.ts` header: f64-backed
-  `number[]` vecs still take the host path). Decision pending.
+  `number[]` vecs still take the host path). #7854 makes that path refuse at compile time on `standalone`.
 
 ## Implementation Plan
 
-- Test files only, no `src/` change. Each row keeps its original claim where it still holds, and no row becomes a
+- Four test files only, no `src/` change. Each row keeps its original claim where it still holds, and no row becomes a
   tautology: every rewritten row asserts the refusal or the effect, plus a contrast where one is needed.
 - Code-quality criterion: reuse `frozenFixture`; no new helpers; comments state why.
 
 ## Result
 
-(pending)
+- One file per vitest run: `tests/issue-3518-native-clock-projection.test.ts` 37/37,
+  `tests/issue-3518-provider-verification-ownership.test.ts` 33/33,
+  `tests/issue-4104-ir-async-plan-runtime-consumer.test.ts` 17/17, `tests/ir/issue-1373b-async-plan.test.ts` 12/12.
+- No `src/` or `scripts/` change, so no compiled output can change.
