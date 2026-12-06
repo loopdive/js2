@@ -7,7 +7,7 @@
  *   - where §B.3.2.2 allows it (`writesVar`, `shared/annexb-block-functions.ts`), a script `var` of the same name,
  *     `undefined` from instantiation, set to the block binding's current value when the declaration is evaluated.
  *
- * Both are homes in the dynamic carrier: module-init globals with `var` startup intents, numbered after the script's
+ * Both are homes in the dynamic carrier, numbered after the script's
  * declarations and F1b's function values. Script-level code runs once, so one global per block binding is exact;
  * a declaring scope inside a loop body is re-entered and refuses. The checker binds a sloppy block function to its
  * file, so one symbol stands for both bindings: {@link BlockFunctionHomes.resolve} splits a reference by position.
@@ -19,7 +19,7 @@
  * Refused by name here: a function the dynamic closure route does not take (typed, defaulted or rest parameters), a
  * built-in global's name (the global object already has the property, whose value a read before the block sees), a
  * name whose existing script binding has no dynamic home, two declarations of a name in one scope, a generator or
- * async function, a scope in a loop body, and a read the var binding does not cover.
+ * async function, a scope in a loop body, and a checker-bound read the var binding does not cover.
  */
 import { ts } from "../ts-api.js";
 import { irModuleGlobalBindingId } from "./abi-bindings.js";
@@ -113,6 +113,7 @@ export function blockFunctionBindings(
       functions.map((entry) => entry.declaration),
       firstOrdinal,
       id,
+      "block-function",
     ),
     ...functionValueBindings(sourceFile, firstOfEach, firstOrdinal + functions.length, id),
   ];
@@ -130,7 +131,7 @@ export interface BlockFunctionHomes {
   readonly homesOf: (declaration: ts.FunctionDeclaration) => BlockFunctionHomeRefs | undefined;
   /**
    * The home a reference to a block function's symbol means: the block binding of the innermost declaring scope that
-   * contains it, else the var binding. A reference neither covers refuses (no binding exists there).
+   * contains it, else the var binding. An unresolved reference outside both uses ordinary global lookup.
    */
   readonly resolve: (node: ts.Identifier, symbol: ts.Symbol | undefined) => FunctionValueGlobal | undefined;
 }
@@ -178,7 +179,7 @@ export function blockFunctionHomes(
       const covering = own.filter((entry) => node.pos >= entry.scope.pos && node.end <= entry.scope.end);
       const innermost = covering.sort((a, b) => b.scope.pos - a.scope.pos)[0];
       if (innermost) return blocks.get(innermost);
-      return varHome(node.text) ?? refuse(node.text, "is read where no binding of it exists");
+      return varHome(node.text) ?? (symbol ? refuse(node.text, "is read where no binding of it exists") : undefined);
     },
   };
 }

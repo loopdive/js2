@@ -12,6 +12,8 @@
  * the name still reads the built-in's.
  */
 import { ts } from "../ts-api.js";
+import { enclosingVarScope, isScriptVarFunction } from "../shared/annexb-block-functions.js";
+import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import {
   sourceMayWriteBindingUnseen,
@@ -119,6 +121,22 @@ function declaredBinding(name: ts.Identifier): NameBinding | undefined {
   return ANY;
 }
 
+/** A declared name can still affect value analysis without introducing a global binding. */
+function mayIntroduceGlobal(name: ts.Identifier): boolean {
+  const declaration = name.parent;
+  if (ts.isFunctionDeclaration(declaration)) {
+    const scope = enclosingVarScope(declaration);
+    return scope === null || !ts.isSourceFile(scope) || isScriptVarFunction(scope, declaration);
+  }
+  if (!ts.isVariableDeclaration(declaration)) return true;
+  const list = declaration.parent;
+  return (
+    !ts.isVariableDeclarationList(list) ||
+    isVarDeclarationList(list) ||
+    (ts.isVariableStatement(list.parent) && ts.isSourceFile(list.parent.parent))
+  );
+}
+
 /** The value an assignment `x op= e` stores in `x`: `e` through a chain of `=`, `e` for a logical assignment. */
 function assignedValue(assignment: ts.BinaryExpression): ts.Expression {
   switch (assignment.operatorToken.kind) {
@@ -201,7 +219,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isIdentifier(node)) {
       const binding = declaredBinding(node);
-      if (binding) bind(node.text, binding);
+      if (binding) bind(node.text, binding, mayIntroduceGlobal(node));
       if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
     }
     memberWrites(node, (write) => writes.push(write));
