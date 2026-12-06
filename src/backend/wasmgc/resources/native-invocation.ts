@@ -69,6 +69,8 @@ import {
   buildExtraArgumentBody,
   buildExtrasVectorBody,
   buildPublishArgcBody,
+  buildPublishConstructBody,
+  buildTakeNewTargetBody,
   buildPublishExtraArgumentsBody,
 } from "../../../runtime/wasmgc/values/closure-invocation-bodies.js";
 import type { ClosureInvocationLayout } from "../../../runtime/wasmgc/values/closure-invocation-types.js";
@@ -109,6 +111,12 @@ export interface NativeInvocationReservations {
   readonly argumentExtra?: FunctionReservation;
   readonly extrasVector?: FunctionReservation;
   readonly publishExtras: readonly { readonly arity: number; readonly function: FunctionReservation }[];
+  /** (#7844) The new.target protocol: `__construct_callee`, and the record's publication and take. */
+  readonly newTarget?: {
+    readonly constructCallee: GlobalReservation;
+    readonly publish?: FunctionReservation;
+    readonly take?: FunctionReservation;
+  };
   readonly isUndefined: FunctionReservation;
   readonly methods: readonly { readonly arity: number; readonly function: FunctionReservation }[];
   readonly applyVector?: FunctionReservation;
@@ -248,6 +256,9 @@ export function reserveNativeInvocationResources(
     ...(requirements.argumentExtra ? [key("argument-extra")] : []),
     ...(requirements.extrasVector ? [key("extras-vector")] : []),
     ...requirements.publishExtrasArities.map((arity) => key(`publish-extras:${arity}`)),
+    ...(requirements.publishConstruct || requirements.takeNewTarget ? [key("construct-callee")] : []),
+    ...(requirements.publishConstruct ? [key("publish-construct")] : []),
+    ...(requirements.takeNewTarget ? [key("take-new-target")] : []),
     ...requirements.methodArities.map((arity) => key(`method:${arity}`)),
     ...(requirements.applyVector ? [key("apply-vector")] : []),
     ...(requirements.builtinCaller ? ["builtin-caller", "install-builtin-caller"].map(key) : []),
@@ -301,6 +312,7 @@ export function reserveNativeInvocationResources(
         results: [{ kind: "externref" }],
       })
     : undefined;
+  const newTarget = reserveNewTarget(tx, requirements, key);
   const publishExtras = Object.freeze(
     requirements.publishExtrasArities.map((arity) =>
       Object.freeze({
@@ -367,6 +379,7 @@ export function reserveNativeInvocationResources(
     ...(argumentExtra ? { argumentExtra } : {}),
     ...(extrasVector ? { extrasVector } : {}),
     publishExtras,
+    ...(newTarget ? { newTarget } : {}),
     isUndefined,
     methods,
     ...(applyVector ? { applyVector } : {}),
@@ -393,6 +406,8 @@ export function reserveNativeInvocationResources(
       ...(argumentExtra ? [argumentExtra] : []),
       ...(extrasVector ? [extrasVector] : []),
       ...publishExtras.map((row) => row.function),
+      ...(newTarget?.publish ? [newTarget.publish] : []),
+      ...(newTarget?.take ? [newTarget.take] : []),
       isUndefined,
       ...methods.map((row) => row.function),
       ...(applyVector ? [applyVector] : []),
@@ -401,6 +416,35 @@ export function reserveNativeInvocationResources(
     ]),
   });
   return pack;
+}
+
+/** (#7844) The new.target protocol's record and callables, where some unit publishes or takes it. */
+function reserveNewTarget(
+  tx: PhysicalModuleReservations,
+  requirements: NativeInvocationRequirements,
+  key: (role: string) => string,
+): NativeInvocationReservations["newTarget"] {
+  if (!requirements.publishConstruct && !requirements.takeNewTarget) return undefined;
+  const externref = { kind: "externref" } as const;
+  return Object.freeze({
+    constructCallee: tx.reserveGlobal(key("construct-callee"), "__construct_callee", { kind: "eqref" }, true),
+    ...(requirements.publishConstruct
+      ? {
+          publish: tx.reserveFunction(key("publish-construct"), "__closure_publish_construct", {
+            params: [externref],
+            results: [],
+          }),
+        }
+      : {}),
+    ...(requirements.takeNewTarget
+      ? {
+          take: tx.reserveFunction(key("take-new-target"), "__closure_take_new_target", {
+            params: [externref],
+            results: [externref],
+          }),
+        }
+      : {}),
+  });
 }
 
 /** (#7557) The built-in caller's global and install, where module-init installs one. */
@@ -584,6 +628,7 @@ export function fillNativeInvocationResources(
     undefinedGlobal: tx.physicalIndex(values.globals.undefined),
     anyValueTypeIdx: values.types.anyValue.typeIndex,
     receiverPolicy: "exact",
+    ...(pack.newTarget ? { constructCallee: tx.physicalIndex(pack.newTarget.constructCallee) } : {}),
   };
   const literal = requireNativeStringLiteral(tx, strings, "Value is not callable");
   const failure: ClosureInvocationFailure = {
@@ -630,6 +675,7 @@ export function fillNativeInvocationResources(
   for (const row of pack.publishExtras)
     tx.fillFunction(row.function, { locals: [], body: buildPublishExtraArgumentsBody(state, row.arity) });
   if (pack.publishArgc) tx.fillFunction(pack.publishArgc, { locals: [], body: buildPublishArgcBody(state) });
+  if (pack.newTarget) fillNewTarget(tx, pack.newTarget, state.undefinedGlobal);
   tx.fillFunction(pack.isUndefined, {
     locals: [],
     body: buildClosureUndefinedTest(0, values.types.anyValue.typeIndex),
@@ -649,6 +695,22 @@ export function fillNativeInvocationResources(
   }
   owner.callables = callables;
   owner.filled = true;
+}
+
+function fillNewTarget(
+  tx: PhysicalModuleReservations,
+  newTarget: NonNullable<NativeInvocationReservations["newTarget"]>,
+  undefinedGlobal: number,
+): void {
+  const constructCallee = tx.physicalIndex(newTarget.constructCallee);
+  tx.fillGlobal(newTarget.constructCallee, [{ op: "ref.null.eq" }]);
+  if (newTarget.publish)
+    tx.fillFunction(newTarget.publish, { locals: [], body: buildPublishConstructBody(constructCallee) });
+  if (newTarget.take)
+    tx.fillFunction(newTarget.take, {
+      locals: [],
+      body: buildTakeNewTargetBody({ undefined: undefinedGlobal, constructCallee }),
+    });
 }
 
 /** (#7557) The dispatcher's built-in arm: the caller's global, its arity's method, the argument vector's layout. */

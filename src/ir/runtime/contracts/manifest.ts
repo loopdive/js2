@@ -44,6 +44,8 @@ export type RuntimeFeature =
   | "js.closure.publish-extras"
   | "js.closure.argument-extra"
   | "js.closure.extras-vector"
+  | "js.closure.publish-construct"
+  | "js.closure.take-new-target"
   | "js.closure.install-builtin-caller"
   | "js.closure.argument"
   | "js.closure.argument-count"

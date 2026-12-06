@@ -351,6 +351,43 @@ export function buildPublishArgcBody(state: Omit<ClosureArgumentState, "extrasAr
   ];
 }
 
+/** WasmGC's abstract `eq` heap type: a record and a function object compare by identity (`ref.eq`). */
+const EQ_HEAP = -19;
+const asEq = (local: number): Instr[] => [
+  { op: "local.get", index: local },
+  { op: "any.convert_extern" },
+  { op: "ref.cast_null", typeIdx: EQ_HEAP },
+];
+
+/** (#7844) [[Construct]]'s half of the new.target protocol: record the callee (parameter 0) it dispatches to. */
+export function buildPublishConstructBody(constructCallee: number): Instr[] {
+  return [...asEq(0), { op: "global.set", index: constructCallee }];
+}
+
+/**
+ * (#7844) An observer's entry half: the function object it is (parameter 0) where the record is that very object, else
+ * `undefined`; the record is cleared either way, so no other entry and no later [[Call]] can read it.
+ */
+export function buildTakeNewTargetBody(globals: {
+  readonly undefined: number;
+  readonly constructCallee: number;
+}): Instr[] {
+  const { constructCallee } = globals;
+  return [
+    { op: "global.get", index: constructCallee },
+    ...asEq(0),
+    { op: "ref.eq" },
+    { op: "ref.null.eq" },
+    { op: "global.set", index: constructCallee },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "externref" } },
+      then: [{ op: "local.get", index: 0 }],
+      else: [{ op: "global.get", index: globals.undefined }, { op: "extern.convert_any" }],
+    },
+  ];
+}
+
 export function orderClosureDispatchEntries<T extends { funcTypeIdx: number; rest?: unknown }>(
   types: readonly TypeDef[],
   entries: T[],

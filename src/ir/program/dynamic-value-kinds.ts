@@ -284,6 +284,11 @@ export interface LegalizationProgram {
    * function for (`src/ir/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
    */
   readonly sharedToPrimitive?: boolean;
+  /**
+   * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
+   * whose [[Call]] throws without the record (`source-dynamic-contracts.ts`, `receiverBindings`).
+   */
+  readonly observesNewTarget?: boolean;
 }
 
 /** A program that builds no ordinary object. */
