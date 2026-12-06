@@ -156,6 +156,16 @@ it(
   SLOW,
 );
 
+it(
+  "iterates an iterable that names the head only as a property, like node",
+  async () => {
+    await agreesWithNode(
+      'function g(o) { var s = ""; for (const x of o.x) s = s + String(x); return s; }\nvar out = g({ x: [1, 2] });',
+    );
+  },
+  SLOW,
+);
+
 it.each([
   ["the head name", "function g(x) { var c = 0; for (let x of x) c = c + 1; return c; }"],
   ["the head name inside the iterable", "function g(x) { var c = 0; for (const x of [x]) c = c + 1; return c; }"],

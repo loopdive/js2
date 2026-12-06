@@ -210,6 +210,8 @@ function typeContainsLibraryDomSurface(type: ts.Type, seen: Set<ts.Type> = new S
   );
 }
 
+// Not `isNonReferenceName` (`src/shared/binding-writes.ts`): a declared `document` must stay a binding here, and a
+// binding element's key (`{ document: d }`) names no binding.
 function isNonBindingPropertyName(identifier: ts.Identifier): boolean {
   const parent = identifier.parent;
   return (
