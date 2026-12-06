@@ -858,6 +858,7 @@ function collectExternDeclarationsImpl(
       // (#6664) standalone `queueMicrotask(cb)` enqueues on the module's own
       // microtask queue (standalone-queue-microtask.ts), never on the host.
       if (name === "queueMicrotask") continue;
+      if (name === "eval" && hostFreeEnvironment(ctx)) continue; // #7881: `%eval%` is the provider's, never env.eval
       if (isStandaloneUnavailableTimerGlobal(ctx, name)) continue; // #6675: no event loop, no env.<timer>
       if (skipStandalonePackageStub(ctx, sourceFile, stmt.name)) continue; // #6843: not a host global
       if (!ctx.funcMap.has(name)) {
