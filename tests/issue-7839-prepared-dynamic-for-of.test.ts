@@ -4,8 +4,15 @@
 // array whose iterator is the default one (LengthOfArrayLike re-read each step, an ordinary [[Get]] per element),
 // throws GetIterator's TypeError for `undefined` and `null`, and ends at the named run-time abort for anything else.
 import { runInNewContext } from "node:vm";
-import { afterEach, it, vi } from "vitest";
-import { abortsAtRunTime, agreesWithNode, preparedOptions, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  abortBodies,
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -43,6 +50,20 @@ it.each([
   "iterates %s like node",
   async (_, body) => {
     await agreesWithNode(`${J}\n${body}`);
+  },
+  SLOW,
+);
+
+it(
+  "reads a hole through an inherited index getter, as node does",
+  async () => {
+    // node runs it in a fresh realm: it writes Array.prototype, which must not reach this worker.
+    await agreesWithNode(
+      `${J}\nObject.defineProperty(Array.prototype, "1", { get: function () { return "G"; }, configurable: true });\nvar out = j([1, , 3]);`,
+      true,
+      preparedOptions(),
+      freshRealmOut,
+    );
   },
   SLOW,
 );
@@ -113,12 +134,25 @@ it.each([
     UNHELD,
   ],
 ])(
-  "never iterates an array with %s",
+  "the realm stops before iterating an array with %s",
   async (_, body, reason) => {
     // node runs each in a fresh realm: one writes Array.prototype, which must not reach this worker.
     await abortsAtRunTime(`${N}\n${body}`, { ...preparedOptions(), ...runnerOptions() }, reason, (source) =>
       runInNewContext(source, {}),
     );
+  },
+  SLOW,
+);
+
+it.each([
+  ["the head name", "function g(x) { var c = 0; for (let x of x) c = c + 1; return c; }"],
+  ["the head name inside the iterable", "function g(x) { var c = 0; for (const x of [x]) c = c + 1; return c; }"],
+])(
+  "refuses an iterable that reads %s (its TDZ), never a wrong answer",
+  async (_, fn) => {
+    expect(await abortBodies(`${fn}\nvar out = String(g([1, 2]));`)).toEqual([
+      "g: ir/from-ast: for-of over a dynamic value with an iterable that reads the head name in g",
+    ]);
   },
   SLOW,
 );

@@ -135,7 +135,8 @@ import {
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
-import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "./program/dynamic-for-of.js";
+import { referencesNamed } from "./dynamic-home-uses.js";
+import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 
 import { checkerOracleOf, TsCheckerOracle, type TypeOracle } from "../checker/oracle.js";
@@ -11274,9 +11275,6 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
   if (condValue === null) throw new Error(`ir/from-ast: for-in condition produced no value in ${cx.funcName}`);
 
-  const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
-  const loopScope = conservativeLoopStringEncodingScope(stmt, cx);
-  const bodyScope = new Map(loopScope);
   // #2952 slice 6c — the head binding is now READABLE in the body. The key
   // helper hands back an externref; when the active string carrier IS the
   // host externref (`resolveString()`), that value is interchangeable with an
@@ -11292,50 +11290,46 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   // is `extern.convert_any`), so the head reads as `dynamic` — the selector's
   // `forInHeadValueIsDynamicCarrier` admits exactly this lane.
   const headIsDynamicCarrier = !headIsHostString && cx.resolver?.dynamicCarrierIsExternref?.() === true;
-  if (keySlot !== undefined)
-    bodyScope.set(head.name.text, {
-      kind: "slot",
-      slotIndex: keySlot,
-      type: externref,
-      ...(headIsHostString ? { asType: { kind: "string" } as IrType } : {}),
-      ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
-    });
-  const bodyCx: LowerCtx = {
-    ...cx,
-    scope: bodyScope,
-    loopLabel,
-    breakTargetLabel: loopLabel,
-    pendingLoopLabel: undefined,
-  };
   // (#7377) A binding takes the key as the dynamic value it is on the externref-carrier lane; anywhere else the
   // store refuses the externref by name.
   const keyType = head.target && headIsDynamicCarrier ? irDynamic() : externref;
-  const body = cx.builder.collectBodyInstrs(() => {
-    const key = cx.builder.emitCall(plan.get, [keys, cx.builder.emitSlotRead(counterSlot)], keyType);
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    if (key === null) throw new Error(`ir/from-ast: for-in key helper returned void in ${cx.funcName}`);
-    // Two write positions, on purpose. The loop's own slot is written before `has`: nothing outside the loop reads
-    // it, so the order is unobservable, and moving it would change the ordinary pipeline's bytes. (#7377) A binding
-    // is written after `has`, in the live branch: a key deleted mid-loop must never reach it (node keeps the
-    // previous key). Do not unify them.
-    if (keySlot !== undefined) cx.builder.emitSlotWrite(keySlot, key);
-    const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    if (live === null) throw new Error(`ir/from-ast: for-in liveness helper returned void in ${cx.funcName}`);
-    const liveBody = cx.builder.collectBodyInstrs(() => {
-      if (head.target) storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
-      lowerStmt(stmt.statement, bodyCx);
-    });
-    cx.builder.emitIfStmt({ cond: live, then: liveBody, else: [] });
+  lowerCountedLoop(stmt, cx, {
+    cond,
+    condValue,
+    bind: (bodyScope) => {
+      if (keySlot !== undefined)
+        bodyScope.set(head.name.text, {
+          kind: "slot",
+          slotIndex: keySlot,
+          type: externref,
+          ...(headIsHostString ? { asType: { kind: "string" } as IrType } : {}),
+          ...(headIsDynamicCarrier ? { asType: irDynamic() } : {}),
+        });
+    },
+    step: (bodyCx) => {
+      const key = cx.builder.emitCall(plan.get, [keys, cx.builder.emitSlotRead(counterSlot)], keyType);
+      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
+      if (key === null) throw new Error(`ir/from-ast: for-in key helper returned void in ${cx.funcName}`);
+      // Two write positions, on purpose. The loop's own slot is written before `has`: nothing outside the loop reads
+      // it, so the order is unobservable, and moving it would change the ordinary pipeline's bytes. (#7377) A binding
+      // is written after `has`, in the live branch: a key deleted mid-loop must never reach it (node keeps the
+      // previous key). Do not unify them.
+      if (keySlot !== undefined) cx.builder.emitSlotWrite(keySlot, key);
+      const live = cx.builder.emitCall(plan.has, [receiver, key], IR_BOOL);
+      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
+      if (live === null) throw new Error(`ir/from-ast: for-in liveness helper returned void in ${cx.funcName}`);
+      const liveBody = cx.builder.collectBodyInstrs(() => {
+        if (head.target) storeIdentifierWrite(head.name, head.target, { source: head.name, lower: () => key }, bodyCx);
+        lowerStmt(stmt.statement, bodyCx);
+      });
+      cx.builder.emitIfStmt({ cond: live, then: liveBody, else: [] });
+    },
+    update: () => {
+      const one = cx.builder.emitConst({ kind: "i32", value: 1 }, i32);
+      const next = cx.builder.emitBinary("i32.add", cx.builder.emitSlotRead(counterSlot), one, i32);
+      cx.builder.emitSlotWrite(counterSlot, next);
+    },
   });
-
-  const update = cx.builder.collectBodyInstrs(() => {
-    const one = cx.builder.emitConst({ kind: "i32", value: 1 }, i32);
-    const next = cx.builder.emitBinary("i32.add", cx.builder.emitSlotRead(counterSlot), one, i32);
-    cx.builder.emitSlotWrite(counterSlot, next);
-  });
-  cx.builder.emitForLoop({ cond, condValue, body, update, loopLabel });
-  joinScopeStringEncodingFacts(cx.scope, [loopScope]);
 }
 
 /**
@@ -12220,12 +12214,17 @@ function lowerForOfDynamic(
   iterableV: IrValueId,
 ): void {
   const flags = stmt.initializer.flags;
-  // A `var` head is the function's binding, written on each step, not a per-iteration one.
-  if ((flags & ts.NodeFlags.BlockScoped) === 0)
+  const name = decl.name as ts.Identifier;
+  // A `var` head is the function's binding, written on each step, not a per-iteration one. A head name the iterable
+  // reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not raise.
+  const readsHead = ts.isIdentifier(stmt.expression)
+    ? stmt.expression.text === name.text
+    : referencesNamed(name, stmt.expression).length > 0;
+  if ((flags & ts.NodeFlags.BlockScoped) === 0 || readsHead)
     throw new IrUnsupportedError(
       "body-shape-rejected",
       "build",
-      `ir/from-ast: for-of var head over a dynamic value in ${cx.funcName}`,
+      `ir/from-ast: for-of over a dynamic value with ${readsHead ? "an iterable that reads the head name" : "a var head"} in ${cx.funcName}`,
     );
   const f64 = irVal({ kind: "f64" });
   const array = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_FOR_OF_ARRAY), [iterableV], irDynamic());
@@ -12236,9 +12235,45 @@ function lowerForOfDynamic(
     const length = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_LENGTH_OF_ARRAY_LIKE), [array], f64);
     condValue = cx.builder.emitBinary("f64.lt", cx.builder.emitSlotRead(indexSlot), length, IR_BOOL);
   });
+  lowerCountedLoop(stmt, cx, {
+    cond,
+    condValue,
+    step: (bodyCx) => {
+      const key = cx.builder.emitBox(cx.builder.emitSlotRead(indexSlot), irDynamic(JS_TAG_IDS.NumberF64));
+      // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
+      const element = cx.builder.emitDynMemberGet(array, key);
+      bindLocalName(decl, name.text, element, (flags & ts.NodeFlags.Const) !== 0, bodyCx);
+      lowerStmt(stmt.statement, bodyCx);
+    },
+    update: () => {
+      const one = cx.builder.emitConst({ kind: "f64", value: 1 }, f64);
+      cx.builder.emitSlotWrite(
+        indexSlot,
+        cx.builder.emitBinary("f64.add", cx.builder.emitSlotRead(indexSlot), one, f64),
+      );
+    },
+  });
+}
+
+/**
+ * (#7377, #7839) The counted loop the dynamic for-in and for-of share. `cond` is collected before the frame; `bind`
+ * names the head in the body scope, `step` binds or reads the element and lowers the body, `update` advances.
+ */
+function lowerCountedLoop(
+  stmt: ts.ForInStatement | ts.ForOfStatement,
+  cx: LowerCtx,
+  loop: {
+    readonly cond: IrInstr[];
+    readonly condValue: IrValueId;
+    readonly bind?: (bodyScope: LowerCtx["scope"]) => void;
+    readonly step: (bodyCx: LowerCtx) => void;
+    readonly update: () => void;
+  },
+): void {
   const loopLabel = cx.pendingLoopLabel ?? cx.builder.freshLoopLabel();
   const loopScope = conservativeLoopStringEncodingScope(stmt, cx);
   const bodyScope = new Map(loopScope);
+  loop.bind?.(bodyScope);
   const bodyCx: LowerCtx = {
     ...cx,
     scope: bodyScope,
@@ -12246,18 +12281,9 @@ function lowerForOfDynamic(
     breakTargetLabel: loopLabel,
     pendingLoopLabel: undefined,
   };
-  const body = cx.builder.collectBodyInstrs(() => {
-    const key = cx.builder.emitBox(cx.builder.emitSlotRead(indexSlot), irDynamic(JS_TAG_IDS.NumberF64));
-    // Each step binds a fresh element, as a body-level `let` is bound: a closure captures this iteration's value.
-    const element = cx.builder.emitDynMemberGet(array, key);
-    bindLocalName(decl, (decl.name as ts.Identifier).text, element, (flags & ts.NodeFlags.Const) !== 0, bodyCx);
-    lowerStmt(stmt.statement, bodyCx);
-  });
-  const update = cx.builder.collectBodyInstrs(() => {
-    const one = cx.builder.emitConst({ kind: "f64", value: 1 }, f64);
-    cx.builder.emitSlotWrite(indexSlot, cx.builder.emitBinary("f64.add", cx.builder.emitSlotRead(indexSlot), one, f64));
-  });
-  cx.builder.emitForLoop({ cond, condValue, body, update, loopLabel });
+  const body = cx.builder.collectBodyInstrs(() => loop.step(bodyCx));
+  const update = cx.builder.collectBodyInstrs(loop.update);
+  cx.builder.emitForLoop({ cond: loop.cond, condValue: loop.condValue, body, update, loopLabel });
   joinScopeStringEncodingFacts(cx.scope, [loopScope]);
 }
 

@@ -18,10 +18,11 @@ related: [7354, 7377, 7285, 7831, 7106]
 assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7831 slice 2 classification; id reserved by the lead for ttraenkler/T-main-red"
 # 2026-12-06 (implementation): growth, each reason below.
-# - src/ir/from-ast.ts +59: `lowerForOfDynamic`, the for-of arm beside its for-in sibling, and its dispatch line. It
-#   uses from-ast's private lowering (`LowerCtx`, `lowerStmt`, `bindLocalName`, the loop string-encoding scope); a
-#   module of its own would take about five injected callbacks for one caller, the wider seam #7377's review (RV7428)
-#   rejected for the same reason.
+# - src/ir/from-ast.ts +85: `lowerForOfDynamic`, the for-of arm beside its for-in sibling, its dispatch line, and
+#   `lowerCountedLoop`, the loop frame both arms now share (extracted from `lowerForInStatement`, which shrinks by it).
+#   They use from-ast's private lowering (`LowerCtx`, `lowerStmt`, `bindLocalName`, the loop string-encoding scope); a
+#   module of their own would take about five injected callbacks for two callers, the wider seam #7377's review
+#   (RV7428) rejected for the same reason.
 # - src/ir/builder.ts +3: an `emitCall` overload whose non-null result type answers `IrValueId`, so a caller needs no
 #   void check. The new arm uses it; the 49 existing `returned no SSA value` checks it makes redundant are a follow-up.
 loc-budget-allow:
@@ -111,13 +112,21 @@ the value:
 **from-ast** (`lowerForOfStatement`): a `dynamic` arm before today's refusal, on the Prepared dynamic lane only
 (`functionObjects.onPreparedDynamicLane`). Everywhere else the refusal stays, so gc and ordinary standalone output are
 unchanged by construction.
-- The loop uses `emitForLoop` as the for-in arm does.
-- The head binding (a `let`/`const` identifier) is a slot typed `asType: irDynamic()`, through the same dynamic-head
-  helper the for-in arm uses (extracted, not copied).
-- A pattern head and a `return` in the body keep their named refusals.
+- The loop is `lowerCountedLoop`, the loop frame now shared with the for-in arm (label, body scope and context,
+  `emitForLoop`, the string-encoding join), extracted from `lowerForInStatement`.
+- The element is bound as a body-level `let`/`const` is (`bindLocalName`): a fresh binding per iteration, which a
+  closure captures. (Changed from the first plan's slot typed `asType: irDynamic()`, which a closure could not capture.)
+- Refused by name:
+  - a `var` head (the function's binding, not a per-iteration one);
+  - an iterable that reads the head name, which is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this
+    lowering does not raise;
+  - a pattern head (as today).
+- A `return` in the body is lowered: the array iterator has no `return` method to call. (Changed from the first plan,
+  which kept the refusal.)
 
-**Reuses:** `dyn.member_get` and `dyn.to_number` (real [[Get]] and ToNumber), `js.object.has-brand`,
-`js.object.key-path-unresolved`, `js.object.symbol-iterator`, the realm intrinsic %Array.prototype%, `typeErrorAnswer`,
+**Reuses:** `dyn.member_get` (real [[Get]]), `lengthOfArrayLike` (ToLength of `length`), `js.object.has-brand`,
+the `@@iterator` key-path walks `unmodelledKeyPath` / `keyPathReaches`, now shared with `accessIteratorKey`
+(extracted from it), `js.object.symbol-iterator`, the realm intrinsic %Array.prototype%, `typeErrorAnswer`,
 `b.abort`, `kindChain`. **Removes from the first plan:** the resolver plan, three runtime contracts and the body module.
 
 **Acceptance — correctness.** A new `tests/issue-7839-prepared-dynamic-for-of.test.ts` agreeing with node (each row
@@ -145,7 +154,7 @@ Checks:
 - Node 25.9.0.
 
 **Acceptance — code quality.**
-- One dynamic loop-head helper shared by for-in and for-of.
+- One counted-loop frame shared by for-in and for-of; one `@@iterator` key-path walk shared with member access.
 - One legalization module for the new helper, in the existing helper-dispatch pattern.
 - No runtime contract, no host import, nothing in `select.ts`.
 - from-ast.ts growth limited to the arm; any grant argued in this frontmatter.
