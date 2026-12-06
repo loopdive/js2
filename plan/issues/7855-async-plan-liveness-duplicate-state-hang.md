@@ -47,15 +47,16 @@ malformed plan should give an error list, not hang the compiler.
 
 ## Implementation Plan
 
-- **Choice: skip liveness when the state table is ill-formed** (the first option above). In `verifyIrAsyncPlan`,
-  the `asyncPlanLiveIn` call and the suspend-live and spill checks that read its result run only when no
-  `duplicate-state` was reported.
+- **Choice: skip liveness when the state table is ill-formed** (the first option above). The `asyncPlanLiveIn` call
+  and the suspend-live and spill checks that read its result move unchanged into a sibling of `verifySpillUpdates`,
+  `verifyLiveSpills`, which `verifyIrAsyncPlan` calls only when no `duplicate-state` was reported.
 - **Why not first-wins:** running the fixpoint over the verifier's first-wins map would keep reporting liveness
   errors for a graph whose real edges are ambiguous. Liveness over an ill-formed state table has no meaning.
   `asyncPlanLiveIn` keeps one precondition, unique state ids, which its only other caller (the linear producer)
   already meets. The precondition goes into its doc comment; no defensive dedupe is added to the shared helper.
 - **Module:** `src/ir/analysis/async-plan.ts` (the guard) and `src/ir/analysis/async-plan-graph.ts` (the doc comment
-  only). No new helper, no duplicate check: the verifier already records `duplicate-state` while it builds `states`.
+  only). The moved checks form one sibling helper; there is no second duplicate check, because the verifier already
+  records `duplicate-state` while it builds `states`.
 - **Effect:** only plans with duplicate state ids change: they no longer get the liveness and spill errors after
   `duplicate-state`, and they no longer hang. Valid plans are unchanged, so emitted bytes cannot change. Check with
   `check:prepared-bytes` and the gc sample byte A/B.
@@ -63,8 +64,8 @@ malformed plan should give an error list, not hang the compiler.
   - the repro returns `["duplicate-state"]` within the test timeout;
   - a contrast plan, the same graph without the duplicate, still reports its liveness errors, so the skip is tied
     to the duplicate.
-- **Code-quality criterion:** one guard at the call site, the shared graph helper unchanged except for its stated
-  precondition, and a comment that says why.
+- **Code-quality criterion:** one guard where the sibling helper is called, the shared graph helper unchanged except
+  for its stated precondition, and that precondition stated once, in its doc comment.
 
 ## Result
 

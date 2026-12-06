@@ -273,10 +273,6 @@ function verifySpillUpdates(
   }
 }
 
-/**
- * Verify the complete plan graph. Unknown/malformed data is always an
- * invariant; there is no fallback policy at this boundary.
- */
 /** Each suspend declares exactly its live-out values, and the spill table holds exactly the values live across one. */
 function verifyLiveSpills(
   plan: IrAsyncPlan,
@@ -316,6 +312,10 @@ function verifyLiveSpills(
   }
 }
 
+/**
+ * Verify the complete plan graph. Unknown/malformed data is always an
+ * invariant; there is no fallback policy at this boundary.
+ */
 export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerifyError[] {
   const errors: IrAsyncPlanVerifyError[] = [];
   const report: PromisePlanReport = (code, message, state) => addError(errors, code, message, state);
@@ -501,7 +501,6 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
 
   verifySpillUpdates(plan, values, spillByValue, checkValue, errors);
 
-  // (#7855) Liveness is keyed by state id: over a duplicated id it has no meaning, and its fixpoint need not settle.
   if (!duplicateStates) verifyLiveSpills(plan, handlers, spillByValue, checkValue, errors);
 
   if (states.has(plan.entry)) {
