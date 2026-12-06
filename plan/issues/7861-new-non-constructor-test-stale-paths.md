@@ -24,10 +24,11 @@ The root-suite red list (`plan/log/root-suite-red-2026-12-06.tsv`, from the CI s
 cbeeaf7c) has `tests/new-non-constructor.test.ts` failing at load: it imports `../../src/index.js` and
 `../test262-runner.js`, paths written for a subdirectory, and reads `/workspace/test262/...` by absolute path.
 
-Once the paths resolve, `new-non-constructor`'s "guard preamble" row fails with "Empty binary": its fixture passes
-`Math.ceil` to an `isConstructor(f: number)` parameter, and the compile stops at the type error
-("Argument of type '(x: number) => number' is not assignable to parameter of type 'number'") before reaching the
-codegen path the row guards.
+Once the paths resolve, `new-non-constructor`'s "guard preamble" row fails with "Empty binary". Its fixture keeps
+the test262 pattern verbatim, which does not type-check: the compile reports four errors, e.g. `Math.ceil` passed to
+an `isConstructor(f: number)` parameter and `new` on a non-void function. It stops before reaching the codegen path
+the row guards. `tests/test262-runner.ts` compiles every test262 file with `skipSemanticDiagnostics: true`, which is
+how the #432 bug was originally hit.
 
 ## Implementation Plan
 

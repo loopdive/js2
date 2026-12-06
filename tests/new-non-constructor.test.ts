@@ -78,8 +78,8 @@ export function test(): number {
   return 1;
 }
 `,
-      // The fixture keeps the test262 pattern verbatim: `isConstructor(Math.ceil)` passes a function to a `number`
-      // parameter, which the checker reports as an error.
+      // The fixture keeps the test262 pattern verbatim, which does not type-check (e.g. `isConstructor(Math.ceil)`
+      // passes a function to a `number` parameter); test262-runner compiles every test this way.
       { fileName: "test.ts", skipSemanticDiagnostics: true },
     );
     const err = tryInstantiate(result);
