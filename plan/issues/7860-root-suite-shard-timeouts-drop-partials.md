@@ -97,16 +97,26 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
    invokes when a change touches the file (the pre-push hook, and `quality`'s root-tests lane in the merge queue).
    Plain vitest refuses it ("JS2WASM_APPEND_EXPECTED_PROVENANCE is required"), so in this gate it was a permanent
    false red. No run on main covers it, as before: the parent is change-scoped.
-6. **`workflow_dispatch`** on ci.yml, so the shards can be measured on a branch before a change to them lands. Its
+6. **A hung file costs at most 3 minutes.** Dispatch run 47648056960 (on `09119529`) produced 11 of 12 complete
+   partials:
+   - shard 11 drew three files that hang (`issue-287`, `issue-1234`, `generator-yield-contexts`);
+   - its first batch spent the 30-minute batch timeout on them;
+   - its serial re-ran them with the old `8 min + 90 s × n` budget and hit the deadline with `issue-287` unrun.
+
+   Serial re-runs now run one file per vitest invocation with a 3-minute cap (`KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC`
+   overrides it). A file that does not finish is scored red with reason "timeout": it never passes silently, and it
+   is never left unscored. This was the lead's choice (b). The three hangers go on the red list as one cluster.
+7. **`workflow_dispatch`** on ci.yml, so the shards can be measured on a branch before a change to them lands. Its
    checks land on the dispatched commit, so dispatch on a scratch branch or push to an open PR again afterwards.
 
-- **Tests:** `tests/issue-7860-known-failures-incomplete-shard.test.ts`, 6 rows:
+- **Tests:** `tests/issue-7860-known-failures-incomplete-shard.test.ts`, 7 rows:
   - seed mode fails a merged run that lost a partial;
   - seed mode still exits 0 for a complete run;
   - an incomplete partial is a run failure;
   - a shard whose step timeout leaves no time before the deadline writes an incomplete partial and fails;
   - ci.yml's shard step reads its `timeout-minutes` from the job's `KNOWN_FAILURES_STEP_TIMEOUT_MIN`;
-  - issue-6915 is outside the root-suite population.
+  - issue-6915 is outside the root-suite population;
+  - a file that hangs when run alone is scored red "timeout", and the next file still runs (real vitest, 8-second cap).
   On main's script and ci.yml the three refusal rows and both invariant rows fail. Existing gate tests stay green: `known-failures-gate` 17/17,
   `issue-7014` 5/5, `issue-7014-integrity` 28/28, `issue-3340` 3/3, `issue-1897` 5/5, `issue-3934` 63/63.
 - **Code-quality criterion:** one partial writer, and no second coverage check: an incomplete partial joins the

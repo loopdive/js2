@@ -6,13 +6,19 @@
 // in seed mode.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ROOT_EXCLUDE, mergeKnownPartials, scoreKnownFailures } from "../scripts/known-failures-gate.mjs";
+import {
+  ROOT_EXCLUDE,
+  makeToRel,
+  mergeKnownPartials,
+  runFiles,
+  scoreKnownFailures,
+} from "../scripts/known-failures-gate.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const GATE = join(REPO, "scripts", "known-failures-gate.mjs");
@@ -118,4 +124,30 @@ describe("#7860 incomplete root-suite shards", () => {
     expect(ROOT_EXCLUDE.test("issue-6915-linear-owned-ascii-append-copy-kernel.test.ts")).toBe(true);
     expect(ROOT_EXCLUDE.test("issue-6915-other.test.ts")).toBe(false);
   });
+
+  it("scores a file that hangs when run alone red with reason timeout, and still runs the rest", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kf-7860-hang-"));
+    tmpDirs.push(root);
+    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"), "dir");
+    writeFileSync(
+      join(root, "vitest.config.mjs"),
+      'export default { test: { include: ["*.test.js"], pool: "forks" } };\n',
+    );
+    writeFileSync(
+      join(root, "hang.test.js"),
+      'import {it} from "vitest";\nit("hangs", () => { for (;;) {} }, 600_000);\n',
+    );
+    writeFileSync(join(root, "ok.test.js"), 'import {it,expect} from "vitest";\nit("ok", () => expect(1).toBe(1));\n');
+    vi.stubEnv("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", "8");
+    try {
+      const results = await runFiles(root, makeToRel(root), ["hang.test.js", "ok.test.js"], {
+        label: "hang",
+        serial: true,
+      });
+      expect(results.get("hang.test.js")?.crash).toMatch(/^timeout: did not finish within 8 s when run alone$/);
+      expect(results.get("ok.test.js")?.entry?.status).toBe("passed");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 120_000);
 });

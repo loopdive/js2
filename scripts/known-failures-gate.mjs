@@ -72,6 +72,8 @@
 //   KNOWN_FAILURES_FETCH_BASE=1  fetch `measuredAt` from origin when the clone lacks it (CI)
 //   KNOWN_FAILURES_FORK_HEAP_MB  per-fork heap for the parallel pass (default 2048)
 //   KNOWN_FAILURES_RERUN_HEAP_MB per-fork heap for serial re-runs (default 4096)
+//   KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC a serial re-run longer than this is scored red "timeout" (default 180)
+//   KNOWN_FAILURES_STEP_TIMEOUT_MIN the CI step timeout; no vitest run starts in its last 15 minutes (default: none)
 //   KNOWN_FAILURES_BATCH         files per vitest invocation (default 150)
 //   KNOWN_FAILURES_BISECT_BUDGET_S seconds of bisection runs per runFiles call (default 900)
 //   KNOWN_FAILURES_CONFIRM_MAX   status changes re-run to confirm, per direction (default 25)
@@ -411,6 +413,11 @@ function vitestOnce(root, toRel, files, { serial, heapMb, timeoutMs }) {
 
 const STARTED_AT = Date.now();
 
+/** (#7860) A file that runs longer than this alone is hung: it is scored red ("timeout") instead of holding the shard. */
+function serialFileTimeoutMs() {
+  return envInt("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", 180) * 1000;
+}
+
 /** Minutes the gate keeps after its deadline to score, write the partial and exit before the step is killed. */
 const DEADLINE_RESERVE_MIN = 15;
 
@@ -590,45 +597,34 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
     onProgress?.(results);
   }
 
-  // Serial re-runs: one file at a time, so a crash names its file exactly.
-  // Past the cap (mass crashes mean the runner, not the files, is broken) and
-  // for files vitest never picks up, there is NO result: the gate reports them
-  // as absent from the report — a run failure, never a red file to bank.
+  // Serial re-runs: one file per vitest invocation, so a crash or hang names its file exactly and costs at most
+  // serialFileTimeoutMs(). Past the cap (mass crashes mean the runner, not the files, is broken), for a file vitest
+  // never picks up, and for a file the deadline cuts off, there is NO result: the gate reports it absent from the
+  // report — a run failure, never a red file to bank.
   const cap = serial ? suspects.length : envInt("KNOWN_FAILURES_CRASH_MAX", 40);
-  let queue = suspects.slice(0, cap);
+  const queue = suspects.slice(0, cap);
   if (suspects.length > cap) {
     console.error(`known-failures-gate: ${suspects.length} file(s) died in flight; re-running only the first ${cap}.`);
   }
-  while (queue.length && !pastDeadline(label, queue.length)) {
-    const r = await vitestOnce(root, toRel, queue, {
+  for (const [index, file] of queue.entries()) {
+    if (pastDeadline(label, queue.length - index)) break;
+    const r = await vitestOnce(root, toRel, [file], {
       serial: true,
       heapMb: rerunHeap,
-      timeoutMs: Math.min((8 * 60 + 90 * queue.length) * 1000, untilDeadlineMs()),
+      timeoutMs: Math.min(serialFileTimeoutMs(), untilDeadlineMs()),
     });
-    if (onRunIntegrity) for (const error of unaccountedRunErrors(r, queue)) onRunIntegrity(error);
+    if (onRunIntegrity) for (const error of unaccountedRunErrors(r, [file])) onRunIntegrity(error);
     for (const [rel, entry] of r.ended) if (want.has(rel)) results.set(rel, { entry });
-    // A re-run cut off by the deadline proves nothing about the files it was running: leave them unscored, as the
-    // batch phase does, so the merged gate reports them absent instead of banking them red.
-    if (r.timedOut && untilDeadlineMs() <= 0) {
-      onProgress?.(results);
-      queue = queue.filter((f) => !results.has(f));
-      continue;
-    }
-    const died = queue.filter((f) => !results.has(f) && r.started.has(f));
-    for (const f of died) {
-      results.set(f, {
+    if (!results.has(file) && r.started.has(file) && !(r.timedOut && untilDeadlineMs() <= 0)) {
+      results.set(file, {
         crash: r.timedOut
-          ? "did not finish within the serial re-run timeout"
+          ? `timeout: did not finish within ${serialFileTimeoutMs() / 1000} s when run alone`
           : `worker died even when run alone at ${rerunHeap} MB heap (OOM / crash)`,
       });
     }
+    if (!r.started.has(file))
+      console.error(`known-failures-gate: the serial re-run never started ${file}; left unscored.`);
     onProgress?.(results);
-    const next = queue.filter((f) => !results.has(f));
-    if (next.length === queue.length) {
-      console.error(`known-failures-gate: the serial re-run picked up none of ${next.length} file(s); left unscored.`);
-      break;
-    }
-    queue = next;
   }
   return results;
 }
