@@ -99,8 +99,8 @@ caller only looked IR before because the generator was demoted after the claim.
 generator for-of on standalone. That shape no longer reaches the demote on host-free lanes, and no non-generator shape
 does: an `any` array, an `any` parameter, a Set, `JSON.parse` and an optional chain were probed, and all compile in
 the IR. The test now runs the same shape on the gc lane, which still reaches it. It still pins the demote and the
-result 3. Follow-up: when the gc lane is retired, this demote loses its last test; #7850 (native generator lowering)
-restores a host-free path to it, so #7850 re-pins site 4 on standalone.
+result 3. Follow-up: when the gc lane is retired, this demote loses its last test. #7850 does not restore a host-free
+path to it: site 4 runs on the ordinary pipeline, which keeps this refusal (corrected 2026-12-06).
 
 ## Acceptance
 
