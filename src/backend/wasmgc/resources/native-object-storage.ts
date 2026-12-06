@@ -193,10 +193,8 @@ export function fillNativeObjectStorageResources(
     pack.grow,
     buildOrdinaryObjectGrowDefinition({
       ...types,
-      objInsertIdx: pack.insert.handle,
-      objFindIdx: lookup.findOwn.handle,
+      objHashIdx: lookup.hash.handle,
       tombstoneFlag: encoding.tombstone,
-      accessorFlag: encoding.accessor,
     }),
   );
   owner.filled = true;

@@ -1,13 +1,15 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import {
   buildOrdinaryObjectCreateBody,
   buildOrdinaryObjectInsertBody,
-  buildOrdinaryObjectGrowBody,
+  scanLivePropertyEntries,
   type OrdinaryObjectCreateResources,
   type OrdinaryObjectInsertResources,
   type OrdinaryObjectGrowResources,
 } from "./ordinary-object-storage-bodies.js";
+import { advanceObjectPropertyProbe } from "./object-key-bodies.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING } from "./ordinary-object-descriptor-common.js";
 
 /** The supplied prototype has already been checked against the issued ordinary layout. */
@@ -56,19 +58,94 @@ export function buildOrdinaryObjectInsertDefinition(d: OrdinaryObjectInsertResou
   };
 }
 
-export function buildOrdinaryObjectGrowDefinition(d: OrdinaryObjectGrowResources): {
+type RehashResources = Pick<
+  OrdinaryObjectGrowResources,
+  "objectTypeIdx" | "propMapTypeIdx" | "propEntryTypeIdx" | "tombstoneFlag"
+> & {
+  readonly objHashIdx: FuncHandle;
+};
+
+/** A grow relocates existing own properties, including on a non-extensible receiver. Only new keys need an extensibility test. */
+export function buildOrdinaryObjectGrowDefinition(d: RehashResources): {
   locals: LocalDef[];
   body: Instr[];
 } {
+  const { objectTypeIdx, propMapTypeIdx, propEntryTypeIdx } = d;
+  const object = 0,
+    old = 1,
+    mask = 2,
+    oldLen = 4,
+    entry = 5,
+    table = 6,
+    slot = 7;
+  const get = (index: number): Instr => ({ op: "local.get", index });
+  const set = (index: number): Instr => ({ op: "local.set", index });
+  const relocate: Instr[] = [
+    get(entry),
+    { op: "ref.as_non_null" },
+    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
+    { op: "extern.convert_any" },
+    { op: "call", funcIdx: d.objHashIdx },
+    get(mask),
+    { op: "i32.and" },
+    set(slot),
+    {
+      op: "block",
+      blockType: { kind: "empty" },
+      body: [
+        {
+          op: "loop",
+          blockType: { kind: "empty" },
+          body: [
+            get(table),
+            get(slot),
+            { op: "array.get", typeIdx: propMapTypeIdx },
+            { op: "ref.is_null" },
+            { op: "br_if", depth: 1 },
+            ...advanceObjectPropertyProbe(slot, mask),
+            { op: "br", depth: 0 },
+          ],
+        },
+      ],
+    },
+    get(table),
+    get(slot),
+    get(entry),
+    { op: "array.set", typeIdx: propMapTypeIdx },
+  ];
   return {
     locals: [
-      { name: "old", type: { kind: "ref", typeIdx: d.propMapTypeIdx } },
-      { name: "newCap", type: { kind: "i32" } },
+      { name: "old", type: { kind: "ref", typeIdx: propMapTypeIdx } },
+      { name: "mask", type: { kind: "i32" } },
       { name: "i", type: { kind: "i32" } },
       { name: "oldLen", type: { kind: "i32" } },
-      { name: "e", type: { kind: "ref_null", typeIdx: d.propEntryTypeIdx } },
-      { name: "inserted", type: { kind: "ref_null", typeIdx: d.propEntryTypeIdx } },
+      { name: "entry", type: { kind: "ref_null", typeIdx: propEntryTypeIdx } },
+      { name: "table", type: { kind: "ref", typeIdx: propMapTypeIdx } },
+      { name: "slot", type: { kind: "i32" } },
     ],
-    body: buildOrdinaryObjectGrowBody(d),
+    body: [
+      get(object),
+      { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.props },
+      { op: "local.tee", index: old },
+      { op: "array.len" },
+      { op: "local.tee", index: oldLen },
+      { op: "i32.const", value: 2 },
+      { op: "i32.mul" },
+      { op: "local.tee", index: mask },
+      { op: "array.new_default", typeIdx: propMapTypeIdx },
+      set(table),
+      get(mask),
+      { op: "i32.const", value: 1 },
+      { op: "i32.sub" },
+      set(mask),
+      ...scanLivePropertyEntries(d, relocate),
+      // Publish only the complete table. Lookups revalidate the hinted slot against its current live key.
+      get(object),
+      get(table),
+      { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.props },
+      get(object),
+      { op: "i32.const", value: 0 },
+      { op: "struct.set", typeIdx: objectTypeIdx, fieldIdx: OBJECT_FIELD.tombstones },
+    ],
   };
 }
