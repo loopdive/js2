@@ -80,7 +80,7 @@ Acceptance:
 
 ## Result
 
-- **Shared ABI.** `src/shared/runtime-eval-abi.ts` holds the module name and the five provider export names.
+- **Shared ABI.** `src/shared/contracts/runtime-eval-abi.ts` holds the module name and the five provider export names.
   - The IR boundary plan's `PROVIDER_NAMES` and codegen's `RUNTIME_EVAL_IMPORT_MODULE` now read from it.
   - A test pins `instantiateRuntimeEvalNamespace`'s keys (in `scripts/`) to it. Scripts are plain `.mjs` and cannot
     import `src/*.ts`, so the plan's "re-export" is a pin test instead.

@@ -72,7 +72,7 @@ import {
 // (#5370) typed-array brand identity at the host boundary (inbound + `.constructor`)
 import { COMPILED_TYPED_ARRAY_CTORS as _COMPILED_TYPED_ARRAY_CTORS } from "./runtime/typed-array-host-brand.js";
 import * as dynamicCodePolicy from "./runtime/dynamic-code-policy.js"; // (#6779)
-import type { RuntimeEvalNamespace } from "./shared/runtime-eval-abi.js";
+import type { RuntimeEvalNamespace } from "./shared/contracts/runtime-eval-abi.js";
 import { createBoundaryObjectAdapter } from "./runtime/boundary-object-adapter.js";
 import { isNativeRegimeExports, readNativeRegimeBag } from "./runtime/native-regime-view.js"; // (#6879)
 import { resolveProcessCapability } from "./runtime/process-capability.js"; // (#1490, #6910)

@@ -8,7 +8,7 @@ import type { TypeOracle } from "../checker/oracle.js";
 import { forEachChild, ts } from "../ts-api.js";
 import { identifierWritesOf, isStoreTarget } from "../shared/binding-writes.js";
 import { isBareFunctionPrototypeValue, isInertFunctionMention } from "../shared/function-mention.js";
-import { RUNTIME_EVAL_ABI_NAMES } from "../shared/runtime-eval-abi.js";
+import { RUNTIME_EVAL_ABI_NAMES } from "../shared/contracts/runtime-eval-abi.js";
 
 export type IrRuntimeEvalSiteKind =
   | "direct-eval"

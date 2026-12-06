@@ -17,7 +17,7 @@ import {
 import { type CompileResult, compile } from "../src/index.js";
 import { type BuildImportsOptions, buildImports, wrapExports } from "../src/runtime.js";
 import { DYNAMIC_CODE_DENIED_MESSAGE } from "../src/runtime/dynamic-code-policy.js";
-import { RUNTIME_EVAL_ABI_NAMES } from "../src/shared/runtime-eval-abi.js";
+import { RUNTIME_EVAL_ABI_NAMES } from "../src/shared/contracts/runtime-eval-abi.js";
 
 const SOURCE = `
   export function indirect(source: any): any { return (0, eval)(source); }

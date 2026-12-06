@@ -30,7 +30,7 @@ import {
   RUNTIME_EVAL_ABI_NAMES,
   RUNTIME_EVAL_IMPORT_MODULE,
   type RuntimeEvalNamespace,
-} from "../shared/runtime-eval-abi.js";
+} from "../shared/contracts/runtime-eval-abi.js";
 
 export type DynamicCodePolicy = "deny" | "evaluator" | "hostEval" | "native" | "compat";
 

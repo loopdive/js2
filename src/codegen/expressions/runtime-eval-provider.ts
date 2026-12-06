@@ -55,7 +55,7 @@ import { foldedEvalStaticSyntaxError } from "../../frontend/eval/script.js";
 import { parseEvalScript, providerOwnsEvalDeclarations } from "./eval-script.js";
 import { isRuntimeEvalProviderAbsent } from "./standalone-dynamic-code.js";
 import { emitUndefined, ensureLateImport, flushLateImportShifts } from "./late-imports.js";
-import { RUNTIME_EVAL_IMPORT_MODULE } from "../../shared/runtime-eval-abi.js";
+import { RUNTIME_EVAL_IMPORT_MODULE } from "../../shared/contracts/runtime-eval-abi.js";
 
 /**
  * Build the program's runtime-eval boundary plan and enable the callable boundary it requires. The source tags
