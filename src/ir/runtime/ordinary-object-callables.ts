@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
+import { FRESH_ORDINARY_RECORD_WIDTH } from "../../shared/contracts/ordinary-record-layout.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import type { IrType } from "../core/types.js";
@@ -72,6 +73,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.create-range-error": declaration("js.object.create-range-error", [EXTERNAL], [EXTERNAL]),
   // (#7354 O3) OrdinarySet (§10.1.9.2): the original receiver beside the object whose chain it walks, as Get's.
   "js.object.set": declaration("js.object.set", [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.try-initialize-fresh": declaration(
+    "js.object.try-initialize-fresh",
+    [EXTERNAL, ...Array.from({ length: FRESH_ORDINARY_RECORD_WIDTH }, () => EXTERNAL), EXTERNAL, I32],
+    [BOOLEAN],
+  ),
   // (#7354 G1, #7352) Whether an object carries the realm brand `selector` (`REALM_BRAND`): [[ErrorData]]
   // (`Object.prototype.toString`'s "Error" tag) or an Array exotic object (IsArray, the "Array" tag).
   "js.object.has-brand": declaration("js.object.has-brand", [EXTERNAL, I32], [BOOLEAN]),
