@@ -17,6 +17,8 @@ const CONTRACTS = [
   ["js.object.define-data", [REF, REF, REF, FLAGS], []],
   ["js.object.define-accessor", [REF, REF, REF, REF, FLAGS], []],
   ["js.object.define-attributes", [REF, REF, FLAGS], []],
+  // (#7841) the kernel's define, on a function object as well as an ordinary one
+  ["js.object.define-function-data", [REF, REF, REF, FLAGS], [REF]],
   ["js.object.get", [REF, REF, REF], [REF]],
   ["js.object.has", [REF, REF], [BOOL]],
   // (#7354 O4) the dynamic-value legalization's RequireObjectCoercible TypeError

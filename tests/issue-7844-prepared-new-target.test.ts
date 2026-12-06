@@ -117,11 +117,7 @@ new A();
       "class C { constructor(a = 1) { this.a = a; } }\nnew C();",
       "a parameter list that is not simple",
     ],
-    [
-      "an `arguments` use beyond its length",
-      "class C { constructor() { this.a = arguments; } }\nnew C();",
-      "an `arguments` use beyond `arguments.length`",
-    ],
+    ["an `arguments` use", "class C { constructor() { this.a = arguments; } }\nnew C();", "an `arguments` use"],
     ["a direct eval", "var s = 'x';\nclass C { f() { eval(s); } }\nnew C().f();", "a direct `eval` call"],
     [
       "a parenthesised direct eval",

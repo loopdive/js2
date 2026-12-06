@@ -62,6 +62,14 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [],
   ),
   "js.object.define-attributes": declaration("js.object.define-attributes", [EXTERNAL, EXTERNAL, FLAGS], []),
+  // (#7841) `define-data` on a function object as well as an ordinary one, through the kernel's own define (a
+  // function's properties live in its bag): the home of a class's static method (§10.2.8 DefineMethodProperty). It
+  // answers its target.
+  "js.object.define-function-data": declaration(
+    "js.object.define-function-data",
+    [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS],
+    [EXTERNAL],
+  ),
   "js.object.symbol-iterator": declaration("js.object.symbol-iterator", [], [EXTERNAL]),
   "js.object.get": declaration("js.object.get", [EXTERNAL, EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.key-path-unresolved": declaration(

@@ -529,6 +529,7 @@ const ROWS = {
   "js.object.create-null": { binds: ({ storage }) => storage.createNull },
   "js.object.define-data": { binds: ({ descriptors }) => descriptors.defineData },
   "js.object.define-accessor": { binds: ({ descriptors }) => descriptors.defineAccessor },
+  "js.object.define-function-data": { binds: ({ kernel }) => kernel.functions.defineData },
   "js.object.create-type-error": { binds: ({ errors }) => errors.newTypeError },
   // (#7350 B3e) Reserved by the substrate exactly where the program calls this contract (`native-realm.ts`).
   "js.object.create-range-error": { binds: ({ errors }) => errors.raised.RangeError!, literals: ["RangeError"] },

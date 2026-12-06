@@ -7,14 +7,15 @@
  *   class.
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or an expression in top-level code of a program's
- *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: an accessor or a
- *   static member (#7841), a computed key (#7842), a field, a static block, a private name, or a generator or async
- *   method. A read of its binding must follow the class statement (its TDZ, #7842), and nothing may write it.
+ *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: an accessor
+ *   (#7841), a computed key (#7842), a field, a static block, a private name, or a generator or async method. (#7841) A
+ *   static method is a method like any other. A read of its binding must follow the class statement (its TDZ, #7842),
+ *   and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
- *   home object, with the extends work), has a parameter list that is not simple (§15.1.3), reads `arguments` beyond
- *   `arguments.length`, or calls `eval` directly.
+ *   home object, with the extends work), has a parameter list that is not simple (§15.1.3), uses `arguments`, or calls
+ *   `eval` directly.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName, outermostParenthesized } from "../shared/binding-writes.js";
@@ -210,7 +211,6 @@ function memberRefusal(identity: IrPlanningIdentityContext, member: ts.ClassElem
   if (ts.isClassStaticBlockDeclaration(member)) return "a static block";
   if (!ts.isMethodDeclaration(member) && !ts.isConstructorDeclaration(member)) return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
-  if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) return "a static method (#7841)";
   if (ts.isConstructorDeclaration(member))
     return member.parameters.some(
       (parameter) => ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier,
@@ -227,13 +227,14 @@ function memberRefusal(identity: IrPlanningIdentityContext, member: ts.ClassElem
 /**
  * (#7844) What a member unit's body lowering (`lowerFunctionAstToIr`) refuses, refused here first so the unit is never
  * claimed: a parameter list that is not simple (§15.1.3), a `super` reference (its [[HomeObject]] comes with the
- * extends work, #7488), an `arguments` use beyond `arguments.length` (`refuseArgumentsObjectUse`), and a direct `eval`
+ * extends work, #7488), (#7841) any `arguments` use (a member unit takes no argument count: `functionArgumentsFrame`
+ * serves function declarations and expressions only, so even `arguments.length` would refuse), and a direct `eval`
  * (a program with a literal eval site is refused above, so any other has no eval provider).
  */
 function bodyRefusal(member: ts.MethodDeclaration | ts.ConstructorDeclaration): string | undefined {
   if (!isSimpleParameterList(member.parameters)) return "a parameter list that is not simple";
   if (holds(member, (node) => node.kind === ts.SyntaxKind.SuperKeyword)) return "a `super` reference (#7488)";
-  if (ownArgumentsObjectUse(member) === "other") return "an `arguments` use beyond `arguments.length`";
+  if (ownArgumentsObjectUse(member) !== "none") return "an `arguments` use";
   if (holds(member, isDirectEvalCall)) return "a direct `eval` call";
   return undefined;
 }

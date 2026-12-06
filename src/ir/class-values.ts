@@ -7,9 +7,10 @@
  * The class is a function object with an ordinary prototype, not the ordinary pipeline's class struct (`IrClassShape`,
  * `_new` / `_init`): its constructor is the function object of the class (`emitSourceCallableObject`, the class kind
  * of `emitFunctionObjectInit`: a non-writable `prototype`) over its constructor unit, and each method is one over its
- * own unit, defined on that prototype (§10.2.8 DefineMethodProperty). Every member unit has the all-dynamic contract,
- * since only the dispatcher calls it, which also installs its receiver (`this`): no call is planned to a member unit
- * directly (`program-source-direct-calls.ts` plans calls of function declarations only).
+ * own unit, defined on its home object (§10.2.8 DefineMethodProperty): that prototype, or (#7841) for a static method
+ * the class's function object itself. Every member unit has the all-dynamic contract, since only the dispatcher calls
+ * it, which also installs its receiver (`this`): no call is planned to a member unit directly
+ * (`program-source-direct-calls.ts` plans calls of function declarations only).
  */
 import { ts } from "../ts-api.js";
 import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
@@ -28,6 +29,7 @@ import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { irFunctionBodyReturnsValue } from "./select.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
+const EXTERNREF: IrType = irVal({ kind: "externref" });
 
 /** §10.2.8 DefineMethodProperty's descriptor: writable and configurable, not enumerable. */
 const METHOD_DESCRIPTOR = FULL_DATA_DESCRIPTOR & ~DESCRIPTOR_WORD.enumerable;
@@ -76,8 +78,8 @@ export interface ClassValueHost extends FunctionValueHost {
 }
 
 /**
- * The class's value: its constructor's function object, whose `prototype` then gets each method in source order
- * (§15.7.14 step 29, ClassElementEvaluation of each element).
+ * The class's value: its constructor's function object, which then gets each method in source order (§15.7.14 step
+ * 29, ClassElementEvaluation of each element): (#7841) a static one on the class itself, any other on its `prototype`.
  */
 export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration): IrValueId {
   const unitOf = cx.resolver!.sourceCallableUnit!;
@@ -89,15 +91,19 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
   for (const member of node.members) {
     if (!isClassMemberDeclaration(member) || ts.isConstructorDeclaration(member)) continue;
     const method = emitSourceCallableObject(cx, unitOf(member));
+    const home =
+      ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static
+        ? { define: "js.object.define-function-data", target: b.emitCoerceToExternref(classValue), result: EXTERNREF }
+        : { define: "js.object.define-data", target: prototype, result: null };
     b.emitCall(
-      irIntrinsicFuncRef("js.object.define-data"),
+      irIntrinsicFuncRef(home.define),
       [
-        prototype,
+        home.target,
         b.emitCoerceToExternref(b.emitStringConst(propertyKeyFunctionName(member.name)!)),
         b.emitCoerceToExternref(method),
         b.emitConst({ kind: "f64", value: METHOD_DESCRIPTOR }, irVal({ kind: "f64" })),
       ],
-      null,
+      home.result,
     );
   }
   return classValue;
