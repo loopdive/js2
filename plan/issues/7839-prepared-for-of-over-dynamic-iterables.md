@@ -1,7 +1,8 @@
 ---
 id: 7839
-title: "#7354: for-of over a dynamic iterable on the Prepared path (arrays and strings)"
-status: in-progress
+title: "#7354: for-of over a dynamic iterable on the Prepared path (arrays)"
+status: done
+completed: 2026-12-06
 sprint: current
 created: 2026-12-06
 updated: 2026-12-06
@@ -160,3 +161,41 @@ Checks:
 - No runtime contract, no host import, nothing in `select.ts`.
 - from-ast.ts growth limited to the arm; any grant argued in this frontmatter.
 - A fresh adversarial review before release.
+
+## Result (2026-12-06, head `9ed7e614` against main `256584da`)
+
+Measured locally on the Prepared path (`TEST262_COMPILER_PATH=ir TEST262_TARGET=standalone`), 1,490 tests: the 147
+the for-of refusal stopped plus every ES5 test that reads for-in (whose loop frame this PR shares).
+
+| | base `256584da` | head `9ed7e614` |
+|---|---|---|
+| pass | 886 | 1,011 |
+| pass → not-pass | | **0** |
+| not-pass → pass | | **125** |
+
+The 22 of the 147 still not passing stop at walls outside this issue (Temporal, unannotated closures, non-scalar
+globals), each named by its own refusal.
+
+Checks:
+- `tests/issue-7839-prepared-dynamic-for-of.test.ts`: 21/21, also on Node 25.9.0.
+- `scripts/prepared-byte-identity.mts`: 805 programs, identical.
+- gc byte-diff `--corpus sample`: running (filled in before the PR is released).
+- acorn M1 and M2: 865 checks, run completed, 0 abort bodies; binary sizes 3,674,526 and 5,143,065 bytes.
+
+Narrowings, recorded as planned: a string, any other primitive, a plain object or a user iterator ends at the named
+abort "for-of over a value whose iterator the realm does not run"; a `var` head and an iterable that reads the head
+name (its TDZ) are refused at lowering.
+
+## Review (two fresh adversarial reviews)
+
+1. First review: one wrong answer, an iterable reading the head name ran without its TDZ. Fixed by the `readsHead`
+   refusal, with two rows.
+2. Second review: PASS WITH NITS, no wrong answer; both extractions (`lowerCountedLoop`, the key-path walk) emit IR
+   identical to before. Fixed in `9ed7e614`: for-in binds its head like for-of, the two impossible void checks
+   dropped, one condition form in both siblings, a `var`-head row. Rebutted:
+   - `referencesNamed` also matches a property named like the head: it refuses more, never answers wrong.
+   - Three of the four realm-stop rows pin today's realm limits, not the helper: they still prove no wrong answer, and
+     they turn into helper tests when the realm holds those intrinsics.
+   - The identity-only branch has no test: no program on this path can build an identity-only object on an array's
+     chain yet.
+   - The `undefined`/`null` message differs from node's: the spec fixes only the TypeError, which the row checks.
