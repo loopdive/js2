@@ -87,7 +87,6 @@ const exclusionCases = [
     }`,
   ],
   ["aliased round", `const round = Math.round; export function f(x: number): number { return round(x); }`],
-  ["computed round", `export function f(x: number): number { return Math["round"](x); }`],
   ["optional invocation", `export function f(x: number): number { return Math.round?.(x); }`],
   ["optional receiver", `export function f(x: number): number { return Math?.round(x); }`],
   ["spread argument", `export function f(x: number): number { return Math.round(...([x] as [number])); }`],

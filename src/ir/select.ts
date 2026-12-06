@@ -126,7 +126,7 @@ import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imp
 import { programCallablePhase1Verdict, visitProgramCallableUse } from "./program-callable-selection.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { lowersAsPreparedComponent } from "./prepared-component-ownership.js";
-import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, type IrMathMethodPlan } from "./math-method-table.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, type IrMathMethodPlan } from "./math-method-table.js";
 import { admitAmbientGlobalFunctionCall } from "./ambient-global-function-call.js";
 import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "./builtin-proto-member.js";
 import * as objectStatics from "./object-statics.js";
@@ -8598,16 +8598,12 @@ function expressionIsProvenNumber(expr: ts.Expression, seen = new Set<ts.Variabl
   ) {
     return expressionIsProvenNumber(candidate.expression, seen);
   }
-  if (ts.isCallExpression(candidate) && ts.isPropertyAccessExpression(candidate.expression)) {
-    const recv = candidate.expression.expression;
-    const plan = IR_MATH_METHOD_TABLE[candidate.expression.name.text];
+  if (
+    ts.isCallExpression(candidate) &&
+    (ts.isPropertyAccessExpression(candidate.expression) || mathCallee(candidate.expression) !== undefined)
+  ) {
     return (
-      ts.isIdentifier(recv) &&
-      recv.text === "Math" &&
-      selectorSeesAmbientBinding(recv) &&
-      plan !== undefined &&
-      selectorSupportsMathPlan(plan, candidate) &&
-      mathCallArgumentsFit(plan, candidate.arguments.length) &&
+      selectorMathCallPlan(candidate) !== undefined &&
       candidate.arguments.every((arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg, seen))
     );
   }
@@ -8910,20 +8906,8 @@ function exactNumericExponentiationOperand(
     }
   }
   if (ts.isCallExpression(candidate)) {
-    if (ts.isPropertyAccessExpression(candidate.expression)) {
-      const receiver = candidate.expression.expression;
-      const plan = IR_MATH_METHOD_TABLE[candidate.expression.name.text];
-      if (
-        !ts.isIdentifier(receiver) ||
-        receiver.text !== "Math" ||
-        scope.has("Math") ||
-        !selectorSeesAmbientBinding(receiver) ||
-        plan === undefined ||
-        !selectorSupportsMathPlan(plan, candidate) ||
-        !mathCallArgumentsFit(plan, candidate.arguments.length)
-      ) {
-        return false;
-      }
+    if (ts.isPropertyAccessExpression(candidate.expression) || mathCallee(candidate.expression) !== undefined) {
+      if (selectorMathCallPlan(candidate, scope) === undefined) return false;
       return candidate.arguments.every(
         (argument) =>
           !ts.isSpreadElement(argument) && exactNumericExponentiationOperand(argument, scope, localClasses, seen),
@@ -9656,6 +9640,18 @@ function literalPatternLeaf(expression: ts.Expression): ts.BindingElement | unde
   return declaration && ts.isBindingElement(declaration) && literalLeafSource(declaration) !== undefined
     ? declaration
     : undefined;
+}
+
+/**
+ * (#7883) The plan of an ambient `Math.<m>(…)` or `Math["<m>"](…)` call whose argument count fits its method; `scope`
+ * holds the names a local binding shadows.
+ */
+function selectorMathCallPlan(call: ts.CallExpression, scope?: ReadonlySet<string>): IrMathMethodPlan | undefined {
+  const callee = mathCallee(call.expression);
+  if (callee === undefined || scope?.has("Math") || !selectorSeesAmbientBinding(callee.receiver)) return undefined;
+  const plan = IR_MATH_METHOD_TABLE[callee.method];
+  const fits = plan !== undefined && mathCallArgumentsFit(plan, call.arguments.length);
+  return fits && selectorSupportsMathPlan(plan, call) ? plan : undefined;
 }
 
 function selectorSupportsMathPlan(plan: IrMathMethodPlan, call: ts.CallExpression): boolean {
@@ -12786,6 +12782,13 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
     const functionObjectCall = functionObjectCallIsPhase1(expr, scope, localClasses);
     if (functionObjectCall !== undefined) return functionObjectCall;
     if (plannedClosureDynamicMethodCall(expr)) return shapeNo("closure-member-dynamic-method", expr);
+    // (#1371) An ambient Math call lowers to its intrinsic; the ambient receiver is not in scope, so the generic
+    // receiver check below would reject it.
+    if (selectorMathCallPlan(expr, scope) !== undefined) {
+      return expr.arguments.every(
+        (arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg) && isPhase1Expr(arg, scope, localClasses),
+      );
+    }
     // Slice 4 (#1169d): accept method calls — `<recv>.<methodName>(...)`.
     // The receiver must itself be a Phase-1 expression; the lowerer
     // enforces that the receiver is a class instance whose shape carries
@@ -12943,24 +12946,6 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
       if (arrayBorrow !== null) {
         return [arrayBorrow.receiver, ...arrayBorrow.args].every((operand) =>
           isPhase1Expr(operand, scope, localClasses),
-        );
-      }
-      // (#1371) Whitelist f64 Math ops; the ambient receiver is not in scope, so the
-      // generic receiver check below would reject these. Recognise the shape
-      // here and accept it; the lowerer in from-ast.ts emits a plain unary
-      // f64 op for the call.
-      const mathPlan = IR_MATH_METHOD_TABLE[expr.expression.name.text];
-      if (
-        ts.isIdentifier(expr.expression.expression) &&
-        expr.expression.expression.text === "Math" &&
-        selectorSeesAmbientBinding(expr.expression.expression) &&
-        !scope.has(expr.expression.expression.text) &&
-        mathPlan !== undefined &&
-        selectorSupportsMathPlan(mathPlan, expr) &&
-        mathCallArgumentsFit(mathPlan, expr.arguments.length)
-      ) {
-        return expr.arguments.every(
-          (arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg) && isPhase1Expr(arg, scope, localClasses),
         );
       }
       if (
@@ -14330,6 +14315,11 @@ export function buildLocalCallGraph(
             // function from the IR path.
             markExternal(callerName, node);
           }
+        } else if (selectorMathCallPlan(node) !== undefined) {
+          // (#1371) An ambient Math call lowers to its intrinsic, so `Math`, a host global the receiver walk would
+          // mark external, is not walked; its arguments are, to catch nested external calls.
+          for (const a of node.arguments) visit(a);
+          return;
         } else if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.name)) {
           // Slice 4 (#1169d): `<recv>.<methodName>(...)`. The lowerer
           // will validate that the receiver is a known class instance
@@ -14356,23 +14346,6 @@ export function buildLocalCallGraph(
           const arrayBorrow = ambientArrayPrototypeBorrowCall(node, NO_LOCALS);
           if (arrayBorrow !== null) {
             for (const operand of [arrayBorrow.receiver, ...arrayBorrow.args]) visit(operand);
-            return;
-          }
-          // (#1371) Special case: `Math.<whitelisted>(arg)` lowers to a
-          // pure Wasm op (no host import), so we DO NOT walk into the
-          // receiver — `Math` is a host global that the receiver-walk
-          // would otherwise mark as external. We still walk args to
-          // catch nested external calls.
-          const mathPlan = IR_MATH_METHOD_TABLE[node.expression.name.text];
-          if (
-            ts.isIdentifier(node.expression.expression) &&
-            node.expression.expression.text === "Math" &&
-            selectorSeesAmbientBinding(node.expression.expression) &&
-            mathPlan !== undefined &&
-            selectorSupportsMathPlan(mathPlan, node) &&
-            node.arguments.length === mathPlan.arity
-          ) {
-            for (const a of node.arguments) visit(a);
             return;
           }
           if (objectStatics.admittedValues(objectStaticSelector.plan(node))) {

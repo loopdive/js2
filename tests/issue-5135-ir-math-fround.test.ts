@@ -160,7 +160,6 @@ const exclusionCases = [
     }`,
   ],
   ["aliased fround", `const fround = Math.fround; export function f(x: number): number { return fround(x); }`],
-  ["computed fround", `export function f(x: number): number { return Math["fround"](x); }`],
   ["optional invocation", `export function f(x: number): number { return Math.fround?.(x); }`],
   ["optional receiver", `export function f(x: number): number { return Math?.fround(x); }`],
   ["spread argument", `export function f(x: number): number { return Math.fround(...([x] as [number])); }`],

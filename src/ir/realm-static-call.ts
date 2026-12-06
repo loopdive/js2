@@ -23,7 +23,7 @@ import {
   type FunctionObjectLoweringHost,
 } from "./function-object-lowering.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import { IR_MATH_METHOD_TABLE, mathParameters, mathPlanIsVariadic } from "./math-method-table.js";
+import { IR_MATH_METHOD_TABLE, mathCallee, mathParameters, mathPlanIsVariadic } from "./math-method-table.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
@@ -223,21 +223,21 @@ const DESCRIPTOR_DEPTH: Readonly<Record<NativeObjectStatic, readonly number[]>> 
   keys: [0],
 };
 
-/** (#7564) `Math.<method>(…)` off the unchanged global `Math`, whose intrinsic converts each argument (ToNumber). */
+/**
+ * (#7564) `Math.<method>(…)` or (#7883) `Math["<method>"](…)` off the unchanged global `Math`, whose intrinsic converts
+ * each argument (ToNumber).
+ */
 function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier: ts.Identifier) => boolean) {
-  const callee = call.expression;
+  const callee = mathCallee(call.expression);
   if (
-    !ts.isPropertyAccessExpression(callee) ||
-    !ts.isIdentifier(callee.expression) ||
-    callee.expression.text !== "Math" ||
-    !foldsBuiltinMember(callee.expression) ||
+    callee === undefined ||
+    !foldsBuiltinMember(callee.receiver) ||
     call.questionDotToken ||
-    callee.questionDotToken ||
     call.arguments.some(ts.isSpreadElement) ||
-    !Object.hasOwn(IR_MATH_METHOD_TABLE, callee.name.text)
+    !Object.hasOwn(IR_MATH_METHOD_TABLE, callee.method)
   )
     return undefined;
-  return IR_MATH_METHOD_TABLE[callee.name.text]!;
+  return IR_MATH_METHOD_TABLE[callee.method]!;
 }
 
 /**

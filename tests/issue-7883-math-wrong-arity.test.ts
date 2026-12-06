@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7883 — a Math call fits its method whatever its argument count (§21.3.2): a missing argument is `undefined`, whose
-// ToNumber is NaN, and an extra one is evaluated and dropped. The IR claims such calls on the JS target and standalone.
+// ToNumber is NaN, and an extra one is evaluated and dropped. The IR claims such calls on the JS target and standalone,
+// and a string-literal computed key (`Math["sin"](x)`) like the dot form.
 import { describe, expect, it } from "vitest";
 import { compile } from "../src/index.js";
+import { IR_MATH_METHOD_TABLE } from "../src/ir/math-method-table.js";
 import { buildImports, instantiateWasm, wrapCompiledExports } from "../src/runtime.js";
 
 const SOURCE = `
@@ -41,6 +43,19 @@ describe("#7883 Math calls with a missing or extra argument", () => {
     const result = await compile(SOURCE, { fileName: "issue-7883.ts", skipSemanticDiagnostics: true, ...options });
     expect(result.success, result.errors[0]?.message).toBe(true);
     expect(result.irCompiledFuncs).toEqual(expect.arrayContaining(NAMES));
+  });
+
+  it("claims a string-literal computed key for every method, as the dot form", async () => {
+    const methods = Object.entries(IR_MATH_METHOD_TABLE);
+    const source = methods
+      .map(([method, plan]) => {
+        const args = ["x", "y"].slice(0, plan.arity).join(", ");
+        return `export function key_${method}(x: number, y: number): number { return Math["${method}"](${args}); }`;
+      })
+      .join("\n");
+    const result = await compile(source, { fileName: "issue-7883-key.ts" });
+    expect(result.success, result.errors[0]?.message).toBe(true);
+    expect(result.irCompiledFuncs).toEqual(expect.arrayContaining(methods.map(([method]) => `key_${method}`)));
   });
 
   it("answers as node does on the JS target", async () => {

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** The ambient `Math` methods the IR lowers to semantic intrinsics, shared by selection, call-graph closure and the AST→IR builder. */
+import { ts } from "../ts-api.js";
 import type { IntrinsicId } from "./intrinsics.js";
 import type { IrIntrinsicBackendComposite, IrIntrinsicBackendSequence } from "./nodes.js";
 
@@ -83,4 +84,22 @@ export function mathPlanIsVariadic(plan: IrMathMethodPlan): boolean {
 /** A call's argument values as its method's parameters: a missing one is `undefined`, read as `nan()`; an extra one is dropped. */
 export function mathParameters<T>(plan: IrMathMethodPlan, values: readonly T[], nan: () => T): T[] {
   return Array.from({ length: plan.arity }, (_, i) => values[i] ?? nan());
+}
+
+/**
+ * The `Math` receiver and method name of a `Math.<m>` or `Math["<m>"]` callee, whatever `Math` binds; `undefined` for
+ * any other callee, an optional one included.
+ */
+export function mathCallee(
+  callee: ts.Expression,
+): { readonly receiver: ts.Identifier; readonly method: string } | undefined {
+  if (!(ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee)) || callee.questionDotToken)
+    return undefined;
+  const receiver = callee.expression;
+  if (!ts.isIdentifier(receiver) || receiver.text !== "Math") return undefined;
+  if (ts.isPropertyAccessExpression(callee))
+    return ts.isIdentifier(callee.name) ? { receiver, method: callee.name.text } : undefined;
+  return ts.isStringLiteralLike(callee.argumentExpression)
+    ? { receiver, method: callee.argumentExpression.text }
+    : undefined;
 }

@@ -1,6 +1,6 @@
 ---
 id: 7883
-title: "Math calls with a missing or extra argument compile natively; the late-import refusal no longer names standalone"
+title: "Math calls with a missing or extra argument, or a literal computed key, compile natively; the late-import refusal no longer names standalone"
 status: in-progress
 created: 2026-12-06
 updated: 2026-12-06
@@ -16,13 +16,16 @@ parent: 7882
 related: [7882, 6708, 6979, 1472, 7564, 2856]
 assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7882 diagnosis (c), scoped by the lead"
-# 2026-12-06: src/ir/from-ast.ts and its lowerMethodCall +2 each: the Math arm's NaN thunk and its operand list,
-# the two lines that pad a missing parameter (the padding itself is the shared mathParameters). The table and its
-# helpers moved out of select.ts (-90 lines there), so the IR grows by none overall.
+# 2026-12-06: src/ir/from-ast.ts +20. The Math arm leaves lowerMethodCall (-18 there) for its own
+# lowerAmbientMathCall, which serves both callee forms and is reached from the element-access call path too. It needs
+# from-ast's private lowering (LowerCtx, lowerExpr, demoteToLegacy, isAmbientReceiver), the same reason #7839's arm
+# stayed. The Math table and its helpers left select.ts (-90 there).
 loc-budget-allow:
   - src/ir/from-ast.ts
+# lowerCall 300 -> 304: the element-access dispatch to lowerAmbientMathCall (the dot form reaches it through
+# lowerMethodCall). lowerCall has no other element-access callee arm to share, and splitting it is its own refactor.
 func-budget-allow:
-  - src/ir/from-ast.ts::lowerMethodCall
+  - src/ir/from-ast.ts::lowerCall
 ---
 
 # Math calls with a missing or extra argument compile natively
@@ -43,42 +46,61 @@ was never called.
 ## Implementation Plan
 
 - **Module:** the IR's Math surface.
-  - The Math table moves from `select.ts` into its own `src/ir/math-method-table.ts` (classified like `select.ts`), with
-    three helpers: `mathCallArgumentsFit(plan, count)`, `mathPlanIsVariadic(plan)` and `mathParameters(plan, values,
-    nan)`. The two exports nothing on main used are dropped: `IR_MATH_UNARY_WHITELIST` and `mathUnaryToIrOp`.
-  - `mathCallArgumentsFit` replaces the three `arguments.length === plan.arity` checks in `select.ts` (`expressionIsProvenNumber`,
-    `exactNumericExponentiationOperand`, `isPhase1Expr`).
-  - `src/ir/from-ast.ts`: the Math arm uses the same predicate and `mathParameters` with an f64 NaN.
-  - `src/ir/realm-static-call.ts`: `realmMathPlan` takes any count. `lowerRealmMathCall` evaluates every argument,
-    applies ToNumber to the parameters only, pads a missing one with NaN, and drops an extra one once evaluated.
+  - The Math table moves from `select.ts` into its own module, `src/ir/math-method-table.ts`, classified like
+    `select.ts`. The module holds four helpers:
+    - `mathCallee` recognises `Math.<m>` and `Math["<m>"]` (a string-literal key, the lead's scope);
+    - `mathCallArgumentsFit` checks the argument count;
+    - `mathPlanIsVariadic` names `min` and `max`;
+    - `mathParameters` pads a missing argument and drops an extra one.
+  - The two exports nothing on main used are dropped: `IR_MATH_UNARY_WHITELIST` and `mathUnaryToIrOp`.
+  - `src/ir/select.ts`: one `selectorMathCallPlan(call, scope?)` replaces the four inline copies of the ambient-Math
+    check. Those copies were in `expressionIsProvenNumber`, `exactNumericExponentiationOperand`, `isPhase1Expr`
+    (now before the member-call branch, so both callee forms reach it) and the call-graph walk. The last one still
+    compared the count exactly.
+  - `src/ir/from-ast.ts`: one `lowerAmbientMathCall` is called from `lowerMethodCall` (the dot form) and from the
+    element-access call path (the computed form). It pads through `mathParameters`. `lowerMethodCall` shrinks by the
+    arm.
+  - `src/ir/realm-static-call.ts`: `realmMathPlan` uses `mathCallee` and takes any count. `lowerRealmMathCall`
+    evaluates every argument, applies ToNumber to the parameters only, pads a missing one with NaN, and drops an
+    extra one once evaluated.
 - **Unchanged:** `min` and `max` are variadic, so they keep their rule. The realm path converts every argument; the
   ordinary path takes them with exactly two.
-- **Reuses** the one Math table. Removes the three copies of the exact-arity check.
+- **Out of scope:** a spread argument, filed as #7890. The Prepared `<module-init>` legacy pass, filed as #7884.
 - **Diagnostic:** `refuseStandaloneObjectImport` (`src/codegen/expressions/late-imports.ts`) says "has no native
   lowering yet (#1472 Phase B)". Every native-first environment reaches it, not only standalone. Only the message
   text changes.
 
 **Acceptance — correctness:**
-- `tests/issue-7883-math-wrong-arity.test.ts`: every call compiles and is IR-claimed on the JS target and standalone,
-  and answers as node does, including the evaluated extra argument.
+- `tests/issue-7883-math-wrong-arity.test.ts`:
+  - every call compiles and is IR-claimed on the JS target and standalone;
+  - calls answer as node does, including the evaluated extra argument;
+  - a computed literal key is claimed for every table method.
 - gc byte-diff `--corpus sample` IDENTICAL; if any sampled binary changes, stop and report.
 - `scripts/prepared-byte-identity.mts` identical.
 - acorn M1 and M2: 865 checks, 0 abort bodies.
 - Node 25.9.0.
 
 **Acceptance — code quality:**
-- one argument-count predicate shared by the selector, the builder and the realm path;
-- no new lowering arm.
+- one callee recogniser and one argument-count rule, shared by the selector, the builder and the realm path;
+- one lowering for both callee forms.
 
 ## Tests the rule changes
 
-Twelve tests pinned the exact-arity rule this issue removes. Each asserted that a call with a wrong argument count
-stays unclaimed and goes to legacy:
+These tests pinned the exact-arity rule, or the refusal of a computed key, that this issue removes. Each asserted
+that such a call stays unclaimed and goes to legacy.
 
 | file | change |
 |---|---|
 | `tests/issue-3518-ir-math-switch-retirement.test.ts` | "keeps all 42 exact-arity misses pre-claim" becomes "claims all 42 arity misses except the variadic min and max". `min` and `max` still assert pre-claim; the other 19 methods × too few / too many assert the claim. |
-| `tests/issue-51{01,05,06,10,26,33,34,35}-*.test.ts` | The "wrong arity" row is removed from each exclusion table: sign, atan, asin, acos, sinh, cosh, tanh, log10, log1p, imul, round and fround. Each of these 12 methods is among the 21 the #3518 test now asserts claimed, with both too few and too many arguments. |
+| `tests/issue-51{01,03,05,06,10,11,14,25,32,33,34,35}-*.test.ts` | The "wrong arity" row is removed from each exclusion table. Every one of these methods is among those the #3518 test now asserts claimed with too few and too many arguments. |
+| `tests/issue-51{06,10,11,14,30,32,33,34,35}-*.test.ts` | The "computed" `Math["<m>"]` row is removed. `tests/issue-7883-math-wrong-arity.test.ts` asserts the computed key claimed for every table method. |
+| `tests/issue-3526-*`, `tests/issue-4787-*` | Only the import moves to `math-method-table.js`. |
 
-On main `dc853e88`, these eight files already fail in hyperbolic (3), derived-log (2) and imul (1). They fail
-identically with this change; it adds no new failure.
+Two of these files already failed on main `dc853e88`, only through their computed-key rows: derived-log (2) and
+hyperbolic (3). They pass now.
+
+`tests/issue-5126-ir-math-imul.test.ts` is not touched, as the lead decided. It is red on main for its spread row, and
+its wrong-arity row is now red as well. Both rows are re-baselined in #7890.
+
+A main-versus-branch run over 24 related files (every `issue-5*-ir-math-*` file and 10 others that mention arity) left
+only stale rows as new failures. They are all removed above, apart from 5126.
