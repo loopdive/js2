@@ -564,6 +564,10 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
   },
+  "js.object.has-resolved": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle, requireResolved: true }),
+  },
   "js.object.computed-known": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: ROOT_KEYS,
