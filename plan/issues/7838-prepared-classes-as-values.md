@@ -190,8 +190,9 @@ Per the foundations-first rule, the IR chooses its own representation here.
    `export default class` and `export { C }` follow #7829/#7833's carrier export with no new export code. The
    `class-export-unsupported` arm of `classRefusal` (`prepared-select-refusals.ts`) is deleted; the
    `class-definition-evaluation` arm stays.
-6. **Evaluation order**: the class definition is a module-init evaluation, recorded in the plan as a new
-   `class-definition` evaluation entry (`module-init-plan.ts`); the Prepared producer's population includes it.
+6. **Evaluation order**: the class definition is a module-init evaluation of the Prepared path only, through a
+   Prepared-only population (project-lead decision 3 below). It is not a shared evaluation entry, so the ordinary
+   pipeline's plan readers (`reconcileIrModuleInitPlan` and others) see no new kind and need no new branches.
    `collectModuleInitPopulation` itself does not change (the ordinary pipeline shares it; gc output stays
    byte-identical).
 7. **Presentation**: `src/compiler/ir-program-presentation.ts`. A class member unit joins as a `slots: "none"`
@@ -222,6 +223,21 @@ Per the foundations-first rule, the IR chooses its own representation here.
    its enumerable statics). That is a realm change, sized when step 1 lands.
 3. Literal computed keys, the class's inner name binding, TDZ of the outer binding, class declarations inside
    functions, `export class`.
+
+### Project-lead decisions (2026-12-06)
+
+1. **#7838 goes first**, as the enabler in front of ~4,500 rows (foundations before slices). Another lane takes the
+   census and plan of the generator foundation on function-generator rows in parallel. This design **must not rule
+   generators out**: a generator or async member must be able to take the same value path once that foundation lands.
+2. **Static members on function objects** are part of step 2. The realm change has one user and is gated so that
+   nothing else changes.
+3. **No shared evaluation entry.** The class definition goes through a Prepared-only population, so the
+   ordinary-pipeline readers and gc output stay untouched with no new branches. If a reviewer shows that sharing the
+   entry removes a real duplicate, it goes back to the project lead.
+4. The direct-call test (Risks, "Receiver flow") stays.
+
+Delivery: one held PR per step, one child issue each, with #7838 as the parent that lists them. Each PR gets a fresh
+adversarial review against the IR quality rule, gc A/B, `check:prepared-bytes`, Node 25, and acorn M1 and M2.
 
 ### Related walls, named and not owned
 
