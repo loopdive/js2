@@ -50,6 +50,7 @@ import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
+import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /**
  * (#7715) A literal's pattern that may hold a named group `(?<name>…)`: every one does, and a lookbehind `(?<=` /
@@ -190,6 +191,7 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
+      isObjectLiteralMethod(node) ||
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node);
     namesSymbol ||=

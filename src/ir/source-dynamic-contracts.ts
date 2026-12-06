@@ -60,7 +60,7 @@ import { numberFormatRadixSupportDeclarations } from "./program/formatter-suppor
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
 import type { ValType } from "../wasm/model/instructions.js";
-import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue } from "./select.js";
+import { functionBodyAlwaysTerminates, irFunctionBodyReturnsValue, referencesSuper } from "./select.js";
 import { someReturnedValue } from "./function-returns.js";
 import {
   sourceDynamicProvenance,
@@ -68,7 +68,7 @@ import {
   type SourceDynamicProvenance,
 } from "./source-dynamic-provenance.js";
 import { syntacticAnnotation } from "./select-expression-structure.js";
-import { ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
+import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "./ordinary-object-closure-signatures.js";
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
@@ -252,22 +252,22 @@ function sourceBooleanResult(
  * with P's all-dynamic signature on the native lane: every parameter and the result are the dynamic value. Its
  * callers include calls through values (`js.closure.call:N` passes and returns the carrier), so, as for an
  * unannotated declaration's parameters, no call site types it. A parameter list with a default, a rest element or
- * a pattern, and a generator or async literal, have no such contract. (#7354 O2) An object literal's `get` / `set`
- * accessor is such a value too (the realm calls it through the dispatcher, a program reads it through
- * `Object.getOwnPropertyDescriptor`), and so is a function expression inside such a literal, both on the lane of
- * their enclosing function declaration: in an exported one (a typed #3518 program) they keep the checker's
- * signature ({@link ownedByDescriptorLiteral}).
+ * a pattern, and a generator or async literal, have no such contract. (#7354 O2) Object methods and accessors use
+ * the realm's receiver-aware dispatcher. They and function expressions in descriptor literals follow the lane
+ * of their enclosing declaration. In an exported function they keep the checker's signature
+ * ({@link ownedByDescriptorLiteral}).
  */
 function sourceDynamicClosureSignature(
   policy: LanePolicy,
   expression: ts.FunctionLikeDeclaration,
 ): { readonly params: readonly IrType[]; readonly returnType: IrType } | undefined {
-  const descriptorLiteral = ts.isAccessor(expression) || ownedByDescriptorLiteral(expression);
+  const method = isObjectLiteralMethod(expression);
+  const objectMember = method || ts.isAccessor(expression);
+  const objectClosure = objectMember || ownedByDescriptorLiteral(expression);
   if (
     !nativeDynamicLane(policy) ||
-    !(ts.isFunctionExpression(expression) || ts.isFunctionDeclaration(expression) || ts.isAccessor(expression)) ||
-    (descriptorLiteral &&
-      dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
+    !(ts.isFunctionExpression(expression) || ts.isFunctionDeclaration(expression) || objectMember) ||
+    (objectClosure && dynamicLane(policy, ts.findAncestor(expression.parent, ts.isFunctionDeclaration)) !== "native") ||
     expression.type !== undefined ||
     expression.asteriskToken !== undefined ||
     hasModifier(expression, ts.SyntaxKind.AsyncKeyword) ||
@@ -281,6 +281,8 @@ function sourceDynamicClosureSignature(
     )
   )
     return undefined;
+  if (method && referencesSuper(expression))
+    throw new IrUnsupportedError("body-shape-rejected", "build", "object literal super needs a home-object plan");
   return { params: expression.parameters.map(() => DYNAMIC), returnType: DYNAMIC };
 }
 
