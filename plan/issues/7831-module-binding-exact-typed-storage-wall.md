@@ -1,9 +1,10 @@
 ---
 id: 7831
 title: "Module-binding storage wall: object-valued top-level let/const get no typed storage on the Prepared path"
-status: ready
+status: done
+completed: 2026-12-06
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -18,7 +19,7 @@ related: [7829, 7685, 5289, 7354]
 
 # Module-binding storage wall: object-valued top-level `let`/`const` get no typed storage
 
-Plan-only issue. It measures the wall, names its causes and orders the slices. It contains no code.
+It measures the wall, names its causes and orders the slices; slice 1 (the lexical home) is built below.
 
 ## The wall
 
@@ -152,3 +153,68 @@ are milestone mechanisms with their own issues; this issue reports their measure
 
 Measurement artifacts (not committed): the representative list, both result files and the classification are in
 the T-main-red session scratchpad; the commands above reproduce them.
+
+## Slice 1 (as built)
+
+- `src/ir/module-binding-script-var-home.ts`: `irOwnedScriptVarHome` answers `dynamic` for an owned, unannotated
+  top-level `let`/`const` on the carrier lane whose checker type has no number, boolean or string part and is not
+  `any`/`unknown` (`holdsUntypedValue`: an object, symbol, bigint, `null`/`undefined`, or a union of them). The
+  measurement's first cut (object types only) left `temporalHelpers.js`' `SKIP_SYMBOL` (1,479 tests) walled.
+- `src/ir/module-bindings.ts`: a `lexicalHome` resolver option, asked only in the #5289 `any`/`unknown` arm, after
+  every typed kind, so a native-Map or capability binding keeps its storage. One question (`ownsDynamicHome`) answers
+  both that arm and the write check, so a write into the owned home accepts what the home takes.
+- `src/ir/source-dynamic-provenance.ts`, `src/ir/program-source.ts`: provenance's one classifier is both
+  `scriptVarHome` and `lexicalHome` (`bindingHomes`, typed as those resolver options), spread into the Prepared
+  resolver options (`program-source.ts` may not grow). Provenance now sees a
+  read of such a binding as possibly dynamic, as it is.
+
+**Change from the plan.** The plan had the resolver ask the existing `scriptVarHome` option for a lexical binding.
+Codegen's classifier (`scriptVarHome`, `src/codegen/index.ts`) does not check for `var`: a script `const o = {}` has a
+legacy externref slot, so it would answer `dynamic` and the ordinary pipeline would change. A separate option that only
+the Prepared pipeline supplies keeps the ordinary pipeline unchanged by input, without touching the legacy file.
+
+
+## Slice 1 results
+
+Measured locally (`TEST262_TARGET=standalone TEST262_COMPILER_PATH=ir`), base main `4811c330` against the slice head,
+2026-12-06.
+
+The 5,363 tests at the wall on base:
+
+| | pass | fail | compile_error | still at this wall |
+|---|---|---|---|---|
+| base `4811c330` | 0 | 0 | 5,363 | 5,355 |
+| slice | 13 | 176 | 5,174 | 142 |
+
+Every one of the 176 fails is an honest stop, not a wrong answer: 153 are named aborts ("aborted in unlowerable
+unit"), 18 the `__js_value_unsupported_at` trap, 5 a trap in an unmodelled built-in prototype (`%Date.prototype%`,
+`%RegExp.prototype%`). No assertion failure. The remaining wall is led by `print` (63, not-direct), `arg` (26, a number
+part), `binding` (20).
+
+ES5 (the current edition, 9,029 tests): base 5,959 pass, slice 5,960; 0 pass → not-pass, 1 fail → pass
+(`annexB/built-ins/RegExp/RegExp-invalid-control-escape-character-class-range.js`).
+
+Bytes: `scripts/prepared-byte-identity.mts` 805/805 identical; gc `scripts/byte-diff-corpus.mts --corpus sample`
+IDENTICAL (2,226 binaries, 0 rows differ).
+
+Tests: `tests/issue-7831-lexical-object-home.test.ts` (10) and `tests/prepared-module-literal-storage.test.ts` (5)
+pass on Node 25.9.0.
+
+## Review
+
+Fresh adversarial review of `d555b642`: **PASS WITH NITS**, no wrong answer found (TDZ reads at top level, from
+functions, IIFEs, closures and static fields; `const` writes; mixed unions; `null`-first; bigint, symbol, enum,
+`declare`, annotated, exported and restricted-name bindings all refuse or abort). Findings and their disposition:
+
+1. Write check ignored the new home: fixed, one `ownsDynamicHome` question answers the arm and the write check.
+2. `bindingHomes` record: kept (one spread keeps `program-source.ts` within its budget), now typed as the resolver's
+   own `Pick` of options.
+3. Stale naming and JSDoc: JSDoc and the provenance local (`bindingHome`) fixed; the exported
+   `irOwnedScriptVarHome` keeps its name, since renaming it touches files open PR #7890 edits. Follow-up rename after
+   that lands.
+4. Lexical arm shape: kept as an early arm, with a comment saying why the `var` rules do not apply.
+5. `holdsUntypedValue`: mask renamed, doc corrected (branded intersections); `any`/`unknown` stay excluded on purpose
+   (documented); the raw checker is kept, as the enclosing classifier already takes it.
+6. Comment narrating `reachableScriptVarHome`: removed.
+7. `lexicalHome`'s return: doc says only `dynamic` is read.
+8. Missing evidence: this section.
