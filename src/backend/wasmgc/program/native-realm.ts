@@ -487,7 +487,11 @@ function reserveKernelResources(
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
   // (#7715) A RegExp match Array's elements are keyed by index like an own-names list's.
   const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(tx, key, nativeSourceObjectsFormatIndexKeys(features))
+    ? reserveNativeRealmArrays(
+        tx,
+        key,
+        nativeSourceObjectsFormatIndexKeys(features) ? strings.layout.nativeStrTypeIdx : undefined,
+      )
     : undefined;
   const layoutRequirements = {
       key: key + ":objects",
@@ -699,6 +703,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   const bigints = nativeBigIntReservationInventory(tx, k.bigints, k.bigintPlan);
   const symbols = nativeSymbolCarrierReservationInventory(tx, k.symbols);
   const kernel = nativeBuiltinFunctionReservationInventory(tx, k.kernel);
+  const arrays = k.arrays && nativeRealmArrayInventory(k.arrays);
   const functions: FunctionReservation[] = [
     ...substrate.functions,
     nativeStringEqualityReservationInventory(tx, k.equality).equals,
@@ -712,7 +717,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.functions,
     ...nativeSourceObjectReservationInventory(tx, k.sourceObjects),
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).functions : []),
-    ...(k.arrays ? nativeRealmArrayInventory(k.arrays) : []),
+    ...(arrays?.functions ?? []),
     ...(k.regexp ? [k.regexp.create, k.regexp.isRegExp] : []),
     ...(k.regexp?.construct ? [k.regexp.construct] : []),
     ...(k.regexpMatch?.functions ?? []),
@@ -733,12 +738,14 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.types,
     ...(k.date ? [k.date] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
+    ...(arrays?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
   ];
   const globals: GlobalReservation[] = [
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "global" ? [row.reservation] : [])),
     ...kernel.globals,
+    ...(arrays?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
   ];
   requireNativeBooleanReservations(
