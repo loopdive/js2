@@ -92,16 +92,20 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
 4. **Shards: 8 → 12**, still round-robin (`shardSlice`). 602+ minutes over 12 is about 50 minutes per shard, against
    the 85-minute deadline.
 5. **issue-6915 leaves the root-suite population** (`ROOT_EXCLUDE`). It runs only under its trusted parent
-   `scripts/hooks/run-linear-append-provenance.mjs` (frozen, pinned), which `issue-tests-changed` and the pre-push hook
-   invoke; plain vitest refuses it ("JS2WASM_APPEND_EXPECTED_PROVENANCE is required"), so in this gate it was a
-   permanent false red.
-6. **`workflow_dispatch`** on ci.yml, so the shards can be measured on a branch before a change to them lands.
+   `scripts/hooks/run-linear-append-provenance.mjs` (frozen, pinned), which `scripts/hooks/changed-root-tests.sh`
+   invokes when a change touches the file (the pre-push hook, and `quality`'s root-tests lane in the merge queue).
+   Plain vitest refuses it ("JS2WASM_APPEND_EXPECTED_PROVENANCE is required"), so in this gate it was a permanent
+   false red. No run on main covers it, as before: the parent is change-scoped.
+6. **`workflow_dispatch`** on ci.yml, so the shards can be measured on a branch before a change to them lands. Its
+   checks land on the dispatched commit, so dispatch on a scratch branch or push to an open PR again afterwards.
 
-- **Tests:** `tests/issue-7860-known-failures-incomplete-shard.test.ts`, 4 rows:
+- **Tests:** `tests/issue-7860-known-failures-incomplete-shard.test.ts`, 6 rows:
   - seed mode fails a merged run that lost a partial;
   - seed mode still exits 0 for a complete run;
   - an incomplete partial is a run failure;
-  - a shard whose step timeout leaves no time before the deadline writes an incomplete partial and fails.
+  - a shard whose step timeout leaves no time before the deadline writes an incomplete partial and fails;
+  - ci.yml's shard step reads its `timeout-minutes` from the job's `KNOWN_FAILURES_STEP_TIMEOUT_MIN`;
+  - issue-6915 is outside the root-suite population.
   On main's script the three refusal rows fail. Existing gate tests stay green: `known-failures-gate` 17/17,
   `issue-7014` 5/5, `issue-7014-integrity` 28/28, `issue-3340` 3/3, `issue-1897` 5/5, `issue-3934` 63/63.
 - **Code-quality criterion:** one partial writer, and no second coverage check: an incomplete partial joins the

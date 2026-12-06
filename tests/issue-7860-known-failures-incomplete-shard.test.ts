@@ -12,9 +12,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { mergeKnownPartials, scoreKnownFailures } from "../scripts/known-failures-gate.mjs";
+import { ROOT_EXCLUDE, mergeKnownPartials, scoreKnownFailures } from "../scripts/known-failures-gate.mjs";
 
-const GATE = join(dirname(fileURLToPath(import.meta.url)), "..", "scripts", "known-failures-gate.mjs");
+const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
+const GATE = join(REPO, "scripts", "known-failures-gate.mjs");
 const SHA = "b".repeat(40);
 const A = "tests/issue-1-a.test.ts";
 const B = "tests/issue-2-b.test.ts";
@@ -99,5 +100,22 @@ describe("#7860 incomplete root-suite shards", () => {
     expect(written).toMatchObject({ shard: "1/1", complete: false, files: [], expected: [A, B] });
     expect(r.out).toContain(`RUN FAILURE: ${A} — expected by its shard but absent from the report`);
     expect(r.status).toBe(1);
+  });
+
+  it("ci.yml's shard step takes its timeout from the variable the gate derives its deadline from", () => {
+    const ci = readFileSync(join(REPO, ".github", "workflows", "ci.yml"), "utf8");
+    const job = ci.slice(ci.indexOf("\n  issue-tests-shard:\n"), ci.indexOf("\n  issue-tests-gate:\n"));
+    expect(job).toMatch(/\n {6}KNOWN_FAILURES_STEP_TIMEOUT_MIN: "\d+"\n/);
+    const step = job.slice(
+      job.indexOf("- name: Run and gate root-suite shard"),
+      job.indexOf("- name: Upload shard partial"),
+    );
+    expect(step).toContain("timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}");
+    expect(step).not.toMatch(/KNOWN_FAILURES_(DEADLINE|STEP_TIMEOUT)_MIN:/);
+  });
+
+  it("leaves issue-6915, which only its provenance parent can run, out of the root suite", () => {
+    expect(ROOT_EXCLUDE.test("issue-6915-linear-owned-ascii-append-copy-kernel.test.ts")).toBe(true);
+    expect(ROOT_EXCLUDE.test("issue-6915-other.test.ts")).toBe(false);
   });
 });

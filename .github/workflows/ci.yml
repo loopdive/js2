@@ -8,8 +8,10 @@ on:
   merge_group:
     branches: [main]
     types: [checks_requested]
-  # (#7860) Runs the push-to-main job set on any branch, e.g. to measure the root-suite shards before a change to
-  # them lands. Nothing in this workflow writes or publishes on a non-push event.
+  # (#7860) Runs the non-PR job set (without its push-only steps) on a branch, e.g. to measure the root-suite shards
+  # before a change to them lands. No step writes to the repo on a non-push event, but the run's checks land on the
+  # commit: dispatch on a scratch branch, or push to an open PR again afterwards, since a red check there makes the PR
+  # UNSTABLE and auto-enqueue skips it.
   workflow_dispatch:
 
 env:
@@ -1071,6 +1073,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    # Must exceed KNOWN_FAILURES_STEP_TIMEOUT_MIN plus setup; a job-level timeout cannot read `env`.
     timeout-minutes: 120
     strategy:
       fail-fast: false

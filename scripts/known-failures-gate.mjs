@@ -114,8 +114,9 @@ const ALLOW_KEY = "known-failures-allow";
 // the test262 chunk / local-shard / vitest entry points run the conformance
 // corpus itself (test262-sharded.yml), not a unit suite. (#7860) issue-6915 runs
 // only under its trusted parent, scripts/hooks/run-linear-append-provenance.mjs,
-// which ci.yml's `issue-tests-changed` job and the pre-push hook invoke; plain
-// vitest refuses it for want of that parent's provenance env.
+// which scripts/hooks/changed-root-tests.sh invokes when a change touches the
+// file (pre-push hook; `quality`'s root-tests lane in the merge queue); plain
+// vitest refuses it for want of that parent's provenance env. No main run covers it.
 export const ROOT_EXCLUDE =
   /^(linear-|c-abi\.|simd|test262-(chunk|local-shard|vitest\.)|issue-6915-linear-owned-ascii-append-copy-kernel\.test\.ts$)/;
 
