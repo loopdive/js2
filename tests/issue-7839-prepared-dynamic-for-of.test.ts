@@ -169,6 +169,14 @@ it(
 it.each([
   ["the head name", "function g(x) { var c = 0; for (let x of x) c = c + 1; return c; }"],
   ["the head name inside the iterable", "function g(x) { var c = 0; for (const x of [x]) c = c + 1; return c; }"],
+  [
+    "the head name beside a property of that name",
+    "function g(x, o) { var c = 0; for (const x of [o.x, x]) c = c + 1; return c; }",
+  ],
+  [
+    "the head name beside a parameter that shadows it",
+    "function g(x) { var c = 0; for (const x of [(function (x) { return x; })(1), x]) c = c + 1; return c; }",
+  ],
 ])(
   "refuses an iterable that reads %s (its TDZ), never a wrong answer",
   async (_, fn) => {
