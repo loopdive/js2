@@ -1,7 +1,8 @@
 ---
 id: 7878
 title: "shared: isNonReferenceName and isBindingSiteName share one list of local-declaration kinds"
-status: in-progress
+status: done
+completed: 2026-12-06
 assignee: "ttraenkler/T-main-red"
 created: 2026-12-06
 updated: 2026-12-06
@@ -56,6 +57,9 @@ gain no caller has shown it needs.
 ## Result (2026-12-06, on main `f3facb47`)
 
 - `scripts/prepared-byte-identity.mts`: 805 identical (main `f3facb47` vs this branch).
+- gc byte-diff `--corpus sample` (`2ba7f6cf`): IDENTICAL, 2,226 binaries.
+- acorn M1 and M2 (`2ba7f6cf`): 865 checks, 0 abort bodies, run completed.
+- Node 25.9.0 (`2ba7f6cf`): `tests/issue-7839-prepared-dynamic-for-of.test.ts` 24/24, as a smoke test (no test file changed).
 - **Equivalence, measured directly instead of through a census.** A scratch script (not committed) ran the old (main)
   and new predicates over every identifier in `src/`, `test262/test/language`, `test262/test/built-ins/Array` and
   `test262/harness`: 29,412 files and 2,436,306 identifiers, of which 32,932 are import names. It found **0
