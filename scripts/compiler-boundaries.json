@@ -511,6 +511,7 @@
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
+        "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
@@ -1954,6 +1955,7 @@
         "src/runtime/wasmgc/values/regexp-vm-arms.ts",
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
+        "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
@@ -18504,6 +18506,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/core.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -18515,6 +18522,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/construction.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-pattern-compiler/indexed-alternatives.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
