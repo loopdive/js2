@@ -135,3 +135,72 @@ new A();
     SLOW,
   );
 });
+
+// #7844 step B — `new.target` as a value. A function with [[Construct]] that reads it binds it at entry: a closure takes
+// [[Construct]]'s record of its own function object, and a top-level declaration's or a class constructor's unit
+// receives its trampoline's take as a leading parameter, which a direct call passes as `undefined`. Every other
+// function's `new.target` is `undefined`.
+describe("#7844 step B — new.target as a value (Prepared path)", () => {
+  it.each([
+    [
+      "a declaration under `new`, a call, `call` and `apply`",
+      `function f() { return new.target; }
+function g() { this.t = new.target; }
+out += typeof f() + "," + (new f() === f) + "," + (new g().t === g) + ",";
+var o = {};
+g.call(o); out += typeof o.t + ",";
+g.apply(o, []); out += typeof o.t;`,
+    ],
+    [
+      "a function expression under `new` and a call",
+      `var F = function () { this.t = new.target; };
+var x = new F(); out += (x.t === F) + ",";
+var y = {}; F.call(y); out += typeof y.t;`,
+    ],
+    [
+      "a class constructor, and a method (undefined)",
+      `class C { constructor() { this.t = new.target; } m() { return new.target; } }
+var c = new C(); out += (c.t === C) + "," + typeof c.m();`,
+    ],
+    [
+      "a direct call from another declaration (the call graph's plan)",
+      `function reader() { return new.target; }
+function caller() { return reader(); }
+out += typeof caller() + "," + (new caller() === reader);`,
+    ],
+    [
+      "a direct call from top-level code, a closure and a class member (`plan()`)",
+      `function reader() { return new.target; }
+var fromClosure = function () { return reader(); };
+class K { m() { return reader(); } }
+out += typeof reader() + "," + typeof fromClosure() + "," + typeof new K().m();`,
+    ],
+    [
+      "a nested declaration called by name and under `new`",
+      `function outer() { function inner() { return new.target; } return typeof inner() + "," + (new inner() === inner); }
+out += outer();`,
+    ],
+    [
+      "a nested `new` in an argument list, which does not leak its target",
+      `function A(x) { this.t = new.target; this.x = x; }
+function B() { this.t = new.target; }
+var a = new A(new B()); out += (a.t === A) + "," + (a.x.t === B) + ",";
+function reads() { return new.target; }
+function Outer() { this.inner = reads(); }
+out += typeof new Outer().inner;`,
+    ],
+  ])(
+    "reads new.target as node does: %s",
+    async (_label, body) => {
+      await agreesWithNode(`var out = "";\n${body}\n`, true, options());
+    },
+    SLOW,
+  );
+
+  // An arrow inherits its function's new.target; arrows inside functions meet "closure must have a return type
+  // annotation" first on this path, so this waits for the arrow foundation.
+  it.todo("an arrow inherits its enclosing function's new.target");
+  // A field initializer and a static block run as methods of the class (§15.7.10, §15.7.11): new.target is undefined
+  // there. Fields and static blocks are refused at select today.
+  it.todo("new.target is undefined in a class field initializer and in a static block");
+});

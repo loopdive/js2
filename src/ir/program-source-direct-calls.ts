@@ -25,6 +25,7 @@ import type { buildIrPlanningIdentityContext, IrPlanningDiagnosticOwner } from "
 import type { IrModuleInitPlan } from "./program/startup.js";
 import type { buildIrProgramCallableBindingGraph } from "./program-callable-bindings.js";
 import type { ProgramDynamicContracts } from "./source-dynamic-contracts.js";
+import { newTargetContract } from "./this-binding.js";
 
 export function sourceCallSignature(
   declaration: ts.FunctionDeclaration,
@@ -46,8 +47,8 @@ export function sourceCallSignature(
     declaration.body &&
     !someReturnedValue(declaration.body, () => true)
   )
-    return { params, returnType, returnsImplicitUndefined: true };
-  return { params, returnType };
+    return { params, returnType, returnsImplicitUndefined: true, ...newTargetContract(declaration) };
+  return { params, returnType, ...newTargetContract(declaration) };
 }
 
 function unsupported(detail: string): never {

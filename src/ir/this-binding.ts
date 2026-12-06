@@ -5,9 +5,18 @@
  * `this` binds the receiver its caller installed, once at entry (OrdinaryCallBindThis, `bindEntryThis`); a class
  * method's is its `__self` parameter, which the integration loop binds. (#7609) At script level, in strict and sloppy
  * code alike, it is the global Environment Record's [[GlobalThisValue]]. Module code binds it to undefined.
+ *
+ * (#7844) Beside it, the function Environment Record's other field (§9.1.1.3): [[NewTarget]], which only a function
+ * with [[Construct]] that reads it (`isNewTargetObserver`) binds. A function with a `__self` of its own (a function
+ * expression, a nested declaration) takes [[Construct]]'s record at entry (`enterClosure`); one without (a
+ * top-level declaration's unit, a class constructor's) receives its trampoline's take as a leading parameter
+ * (`newTargetParameter`), and a direct call passes `undefined`. Every other function's `new.target` is `undefined`.
  */
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
+import { isNewTargetMeta, isNewTargetObserver } from "../shared/new-target-reads.js";
+import { irIntrinsicFuncRef } from "./callable-bindings.js";
+import { IR_CLOSURE_TAKE_NEW_TARGET } from "./core/closure-invocation-callables.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { IrFromAstResolver } from "./from-ast.js";
@@ -28,6 +37,106 @@ export function bindEntryThis(
   strict: boolean,
 ): void {
   scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
+}
+
+/** (#7844) The scope binding of a function's `new.target`. */
+const NEW_TARGET = "new.target";
+
+type EntryScope = { set(name: string, binding: LocalThis): unknown };
+type LaneResolver = Pick<IrFromAstResolver, "createsFunctionObjects"> | undefined;
+/** The Prepared lane: closures are function objects (`function-object-lowering.ts`'s `createsFunctionObjects`). */
+const onPreparedLane = (resolver: LaneResolver): boolean => resolver?.createsFunctionObjects?.() === true;
+
+/**
+ * (#7844) Whether `fn`'s unit takes its `new.target` as a leading parameter: an observer without a `__self` of its own,
+ * a top-level function declaration or a class constructor. The one ABI rule its contract (`sourceCallSignature`,
+ * `classMemberContract`) and its lowering (`bindNewTargetParameter`) read.
+ */
+export function newTargetParameter(fn: ts.Node): boolean {
+  return isNewTargetObserver(fn) && (ts.isConstructorDeclaration(fn) || ts.isSourceFile(fn.parent));
+}
+
+/** (#7844) The part of `fn`'s unit contract {@link newTargetParameter} decides (`IrDirectCallSignature`). */
+export function newTargetContract(fn: ts.Node): { readonly leadingNewTarget?: true } {
+  return newTargetParameter(fn) ? { leadingNewTarget: true } : {};
+}
+
+/**
+ * (#7844) A unit's leading `new.target` parameter, where it has one on the Prepared lane: the scope entry that binds
+ * it, which a function's scope starts with (the parameter comes first).
+ */
+export function leadingNewTarget(
+  fn: ts.Node,
+  preparedLane: boolean,
+  builder: IrFunctionBuilder,
+): readonly (readonly [string, LocalThis])[] {
+  if (!preparedLane || !newTargetParameter(fn)) return [];
+  return [[NEW_TARGET, { kind: "local", value: builder.addParam("__new_target", irDynamic()), type: irDynamic() }]];
+}
+
+/**
+ * A closure's entry: OrdinaryCallBindThis where it reads its own `this` (`thisStrict`), and (#7844) on the Prepared
+ * lane, for an observer with no leading parameter, the take of [[Construct]]'s record of its own function object.
+ */
+export function enterClosure(
+  fn: ts.Node,
+  self: IrValueId,
+  thisStrict: boolean | undefined,
+  resolver: LaneResolver,
+  scope: EntryScope,
+  builder: IrFunctionBuilder,
+): void {
+  if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
+  if (onPreparedLane(resolver) && isNewTargetObserver(fn) && !newTargetParameter(fn))
+    scope.set(NEW_TARGET, { kind: "local", value: takeNewTarget(builder, self), type: irDynamic() });
+}
+
+/** (#7844) A direct call's arguments: `undefined` for a callee whose unit leads with `new.target`, then `args`. */
+export function leadDirect(
+  signature: { readonly leadingNewTarget?: true },
+  args: readonly IrValueId[],
+  cx: { readonly builder: IrFunctionBuilder },
+): IrValueId[] {
+  return signature.leadingNewTarget ? [cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined), ...args] : [...args];
+}
+
+/**
+ * (#7844) The take of [[Construct]]'s record (`js.closure.take-new-target`) by the function object `self` is: the
+ * callee where the record is this object, else `undefined`; the record is cleared either way.
+ */
+export function takeNewTarget(builder: IrFunctionBuilder, self: IrValueId): IrValueId {
+  const type = builder.typeOf(self);
+  // invariant (producer-promise): callers pass a lifted closure's own `__self` — #4502.
+  if (type.kind !== "closure") throw new Error("ir/this-binding: the take of new.target needs its own closure");
+  const own = builder.emitCoerceToExternref(builder.emitCallablePack(self, type.signature));
+  return builder.emitCall(irIntrinsicFuncRef(IR_CLOSURE_TAKE_NEW_TARGET), [own], irDynamic())!;
+}
+
+/**
+ * (#7844) The value of `new.target`: the binding its function's entry made, or `undefined` in a function without
+ * [[Construct]] (a method, an accessor, a generator, an async function, a class field initializer or static block).
+ * An observer whose code has no binding (an arrow that does not capture it) refuses by name.
+ */
+function lowerNewTarget(
+  expr: ts.Expression,
+  cx: {
+    readonly scope: ReadonlyMap<string, { readonly kind: string }>;
+    readonly builder: IrFunctionBuilder;
+    readonly funcName: string;
+  },
+): IrValueId {
+  const bound = cx.scope.get(NEW_TARGET);
+  if (bound?.kind === "local") return (bound as LocalThis).value;
+  const owner = ts.findAncestor(
+    expr.parent,
+    (node) =>
+      (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) ||
+      ts.isPropertyDeclaration(node) ||
+      ts.isClassStaticBlockDeclaration(node),
+  );
+  if (owner !== undefined && isNewTargetObserver(owner))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: new.target of a constructor has no binding in ${cx.funcName}`);
+  return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
 }
 
 /**
@@ -72,8 +181,26 @@ export function planTopLevelThis(sourceGoal: SourceGoalPlan = planSourceGoal()):
   };
 }
 
+/** A read of the function Environment Record's fields (§9.1.1.3): `this`, or (#7844) `new.target`. */
+export function isEnvironmentRead(expr: ts.Expression): boolean {
+  return expr.kind === ts.SyntaxKind.ThisKeyword || isNewTargetMeta(expr);
+}
+
+/** The value of a {@link isEnvironmentRead}: off the Prepared lane, `new.target` stays the legacy compiler's. */
+export function lowerEnvironmentRead(
+  expr: ts.Expression,
+  cx: Parameters<typeof lowerThis>[1] & {
+    readonly resolver?: Pick<IrFromAstResolver, "topLevelThis" | "createsFunctionObjects">;
+  },
+): IrValueId {
+  if (expr.kind === ts.SyntaxKind.ThisKeyword) return lowerThis(expr, cx);
+  if (!onPreparedLane(cx.resolver))
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: unsupported expression kind MetaProperty in ${cx.funcName}`);
+  return lowerNewTarget(expr, cx);
+}
+
 /** The value of the `this` expression `expr`, from the binding `scope` holds or the script's global object. */
-export function lowerThis(
+function lowerThis(
   expr: ts.Expression,
   cx: {
     readonly scope: ReadonlyMap<string, { readonly kind: string }>;
