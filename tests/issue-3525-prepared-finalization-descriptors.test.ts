@@ -7,6 +7,12 @@ import {
   prepareIrProgramPresentation,
 } from "../src/compiler/ir-program-presentation.js";
 import { widenNonDefaultableTypes } from "../src/compiler/output.js";
+import {
+  observeModuleData,
+  observedWideningMembership,
+  verifyDataObservation,
+} from "../src/compiler/prepared-finalization-observations.js";
+import { createEmptyModule, type ValType } from "../src/ir/types.js";
 
 function widenedToken() {
   const ast = analyzeMultiSource(
@@ -80,3 +86,39 @@ it("rejects property reorder and descriptor flag changes on detached output", ()
     /^prepared presentation finalization: output-changed$/,
   );
 });
+
+it.each(["original", "output", "late original", "duplicate"] as const)(
+  "rejects a valid nullable reference reused from %s",
+  (alias) => {
+    const original = createEmptyModule(),
+      output = createEmptyModule();
+    const nullable = (): ValType => ({ kind: "ref_null", typeIdx: 1 });
+    const firstType: ValType = { kind: "ref", typeIdx: 1 };
+    const secondType: ValType = { kind: "ref", typeIdx: 1 };
+    const originalRef = nullable(),
+      outputRef = nullable();
+    original.globals.push({ name: "original", mutable: true, type: originalRef, init: [] });
+    const first: (typeof output.globals)[number] = { name: "first", mutable: true, type: firstType, init: [] };
+    const second: (typeof output.globals)[number] = { name: "second", mutable: true, type: secondType, init: [] };
+    output.globals.push({ name: "output", mutable: true, type: outputRef, init: [] }, first, second);
+    const originalRows = observeModuleData(original),
+      outputRows = observeModuleData(output);
+    const widening = new Map<object, ReadonlyMap<PropertyKey, ValType>>([
+      [first, new Map<PropertyKey, ValType>([["type", firstType]])],
+      [second, new Map<PropertyKey, ValType>([["type", secondType]])],
+    ]);
+    const audit = (isObserved: ReturnType<typeof observedWideningMembership>) => {
+      const replacements = new Set<object>();
+      for (const row of outputRows) verifyDataObservation(row, widening.get(row.value), isObserved, replacements);
+    };
+    first.type = nullable();
+    second.type = nullable();
+    expect(() => audit(observedWideningMembership(originalRows, outputRows, widening))).not.toThrow();
+    if (alias === "original") first.type = originalRef;
+    else if (alias === "output") first.type = outputRef;
+    else if (alias === "duplicate") second.type = first.type;
+    const isObserved = observedWideningMembership(originalRows, outputRows, widening);
+    if (alias === "late original") first.type = originalRef;
+    expect(() => audit(isObserved)).toThrow(/^prepared presentation finalization: output-changed$/);
+  },
+);

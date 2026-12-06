@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { expect } from "vitest";
 import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
 import { analyzeMultiSource } from "../../src/checker/index.js";
 import { decodePreparedIrProgram, encodePreparedIrProgram } from "../../src/ir/program-codec.js";
@@ -58,6 +59,24 @@ import {
 } from "../../src/backend/wasmgc/resources/native-booleans.js";
 import { preparedCodeStrictness } from "../../src/compiler/prepared-code-strictness.js";
 
+/**
+ * (#7519, expected-limit pin until #7804) A Boolean getter read through a typed receiver: the premise of the native
+ * getter-result proofs. Since #7519 a getter-bearing literal is a dynamic value, so binding it to a typed receiver
+ * is the D1 refusal by name, and no other source shape reaches a typed getter read through the selector today
+ * (#7804 lists the shapes tried). `typedBooleanGetter` asserts that refusal and returns no program; a pinned row
+ * stops there. #7804 makes it return `prepareGetterProgram(...)` again.
+ */
+export const booleanGetterSource = (value: boolean) => `interface O { readonly value: boolean }
+export function run() { const object: O = { get value() { return ${value}; } }; return object.value; }`;
+const TYPED_READ_REFUSAL = "a dynamic value flows into O without a conversion (VariableDeclaration)";
+export function typedBooleanGetter(
+  source: string,
+  decoded = false,
+  nativeBooleanBox = true,
+): PreparedIrProgram | undefined {
+  expect(() => prepareGetterProgram(source, decoded, "./entry.ts", nativeBooleanBox)).toThrow(TYPED_READ_REFUSAL);
+  return undefined;
+}
 export const GETTER_SOURCE = `export function run(seed: number): number {
   const captured = seed;
   const object = { get value() { return captured + 4; } };

@@ -102,20 +102,23 @@ export function copyIrPreparationData<T>(value: T): T {
     const array = Array.isArray(value);
     if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null)
       invalid("unsupported object instance");
-    const descriptors = Object.getOwnPropertyDescriptors(value);
-    const copy = array ? new Array(descriptors.length!.value) : Object.create(prototype);
+    const length = array ? Object.getOwnPropertyDescriptor(value, "length") : undefined;
+    if (array && (!length || !Object.hasOwn(length, "value") || typeof length.value !== "number"))
+      invalid("invalid array length");
+    const copy = length ? new Array(length.value) : Object.create(prototype);
     copies.set(value, copy);
     for (const key of Reflect.ownKeys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
-      if (!("value" in descriptor)) invalid(`accessor ${String(key)}`);
-      if (array && key === "length") continue;
-      if (array && (typeof key !== "string" || !/^(0|[1-9]\d*)$/.test(key) || Number(key) >= descriptors.length!.value))
+      if (length && key === "length") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor) return invalid(`missing property ${String(key)}`);
+      if (!Object.hasOwn(descriptor, "value")) invalid(`accessor ${String(key)}`);
+      if (length && (typeof key !== "string" || !/^(0|[1-9]\d*)$/.test(key) || Number(key) >= length.value))
         invalid(`extra array property ${String(key)}`);
       if (typeof key === "symbol" && (key !== IR_CLASS_SHAPE_CELL || descriptor.value !== true))
         invalid("unsupported symbol property");
       Object.defineProperty(copy, key, { ...descriptor, value: visit(descriptor.value) });
     }
-    if (array) Object.defineProperty(copy, "length", descriptors.length!);
+    if (length) Object.defineProperty(copy, "length", length);
     if (!Object.isExtensible(value)) Object.preventExtensions(copy);
     return copy;
   };

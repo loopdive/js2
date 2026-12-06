@@ -1,8 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { Instr, ValType } from "../../../wasm/model/instructions.js";
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 
-/** Abbreviated heap type `eq` (`closure-props.ts` uses the same encoding). */
-const EQ_HEAP_TYPE = -19;
 const I32: ValType = { kind: "i32" };
 
 export interface CarrierBagMarkerLocals {

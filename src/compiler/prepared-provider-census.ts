@@ -30,7 +30,7 @@ import {
 } from "./prepared-formatter-census.js";
 import { preparedIrRuntimeAbiAnchor } from "../ir/program-runtime-abi.js";
 import { createIrBindingId } from "../shared/contracts/identity-values.js";
-import { canonicalProvider, preparedIrDataMismatch } from "../ir/program/data.js";
+import { canonicalProvider, isDeeplyFrozenPreparedIrValue, preparedIrDataMismatch } from "../ir/program/data.js";
 import type { PreparedIrProgramRuntimeProjection } from "../ir/program/prepared-contracts.js";
 import { collectNativeStringValueDemands } from "../ir/program/native-string-value-demands.js";
 import {
@@ -38,11 +38,13 @@ import {
   irStringConstDemand,
   irStringEqDemand,
   irStringLenDemand,
+  irStdoutAppendDemand,
 } from "../ir/program/runtime-demands.js";
 import type { IrFunction } from "../ir/core/nodes.js";
 import type { IrType } from "../ir/core/types.js";
 import type { RuntimeFeature } from "../ir/runtime/contracts/manifest.js";
 import {
+  NATIVE_STDOUT_APPEND_FEATURE,
   STRING_CONCAT_RUNTIME_FEATURES,
   STRING_CONST_RUNTIME_FEATURES,
   STRING_EQ_RUNTIME_FEATURES,
@@ -275,17 +277,21 @@ function nativeGlobalMatches(emission: EmittedPreparedIrProgram, slots: readonly
   const type = completedValType(slots, declaration.valueType);
   return global.mutable === declaration.mutable && preparedIrDataMismatch(type, global.type) === undefined;
 }
-/** (#7354 Str) The string feature families a Prepared presentation selects (`preparedPresentationPolicy`). */
-const STRING_FEATURES: ReadonlySet<string> = new Set([
+/**
+ * The features the native string setup implements: (#7354 Str) the string feature families a Prepared presentation
+ * selects (`preparedPresentationPolicy`) and (#7709) its output, the stdout sink.
+ */
+const STRING_SETUP_FEATURES: ReadonlySet<string> = new Set([
   ...STRING_CONST_RUNTIME_FEATURES,
   ...STRING_EQ_RUNTIME_FEATURES,
   ...STRING_LEN_RUNTIME_FEATURES,
   ...STRING_CONCAT_RUNTIME_FEATURES,
+  NATIVE_STDOUT_APPEND_FEATURE,
 ]);
 /**
  * The string features the executable projection demands, by the manifest's own demand scanners. (The scan-to-feature
  * table `demandFeatures` is private to `src/ir/program/runtime-manifest.ts`, whose bytes the #3518 validator
- * relocation receipts pin; these four rows restate its string rows with the family constants.)
+ * relocation receipts pin; these rows copy its string rows, written with the family constants.)
  */
 function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeature[] {
   const constant = irStringConstDemand(functions);
@@ -300,11 +306,61 @@ function demandedStringFeatures(functions: readonly IrFunction[]): RuntimeFeatur
   ];
   return demanded.flatMap(([present, feature]) => (present ? [feature] : []));
 }
+/**
+ * (#7709) The output the executable projection demands: the stdout sink, which the manifest selects by the callable
+ * declaration of a call of it, the call `irStdoutAppendDemand` scans for.
+ */
+const demandedOutputFeatures = (functions: readonly IrFunction[]): RuntimeFeature[] =>
+  irStdoutAppendDemand(functions) ? [NATIVE_STDOUT_APPEND_FEATURE] : [];
 /** The setup function that implements a string provider the IR reaches through its own instruction, by role. */
 const STRING_PROVIDER_ROLES: Readonly<Record<string, readonly string[]>> = {
   "js.string.eq": ["string-equality", "equals"],
   "js.string.concat": ["output", "concat"],
+  [NATIVE_STDOUT_APPEND_FEATURE]: ["output", "stdout-append"],
 };
+
+function ownDataValue(value: object, key: PropertyKey): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
+}
+
+/** Index only plain dense arrays of own strings. A length prefix keeps arbitrary literal keys distinct. */
+function denseStringRoleKey(role: unknown): string | undefined {
+  if (!Array.isArray(role) || Object.getPrototypeOf(role) !== Array.prototype) return undefined;
+  const keys = Reflect.ownKeys(role);
+  const length = ownDataValue(role, "length");
+  if (length !== keys.length - 1 || keys[length] !== "length") return undefined;
+  let encoded = "";
+  for (let index = 0; index < length; index++) {
+    const key = String(index);
+    if (keys[index] !== key) return undefined;
+    const part = ownDataValue(role, key);
+    if (typeof part !== "string") return undefined;
+    encoded += `${part.length}:${part}`;
+  }
+  return encoded;
+}
+
+function stringRoleLookup(slots: readonly NativeSlot[]): (role: readonly string[]) => readonly NativeSlot[] {
+  const compareRole = (rows: readonly NativeSlot[], role: readonly string[]) =>
+    rows.filter((slot) => preparedIrDataMismatch(slot.declaration.role, role) === undefined);
+  const byRole = new Map<string, NativeSlot[]>();
+  for (const slot of slots) {
+    const declaration = slot.declaration;
+    // Only data frozen bottom-up by its producer can be indexed across lookups; otherwise every lookup compares all
+    // slots, which selects the same rows in the same order.
+    if (!isDeeplyFrozenPreparedIrValue(declaration)) return (role) => compareRole(slots, role);
+    const key = denseStringRoleKey(ownDataValue(declaration, "role"));
+    if (key === undefined) return (role) => compareRole(slots, role);
+    const matches = byRole.get(key);
+    if (matches) matches.push(slot);
+    else byRole.set(key, [slot]);
+  }
+  return (role) => {
+    const key = denseStringRoleKey(role);
+    return compareRole(key === undefined ? slots : (byRole.get(key) ?? []), role);
+  };
+}
 /**
  * The literal storage joins the executable `string.const` occurrences one to one: each literal use is one of them
  * (none twice, none missing), its cache key is the one that occurrence's own value and encoding select, and that key
@@ -361,7 +417,10 @@ function stringProvidersJoin(
   providers: readonly RuntimeProviderDefinition[],
   utf8Storage: boolean,
 ): boolean {
-  const demanded = demandedStringFeatures(projection.prepared.functions);
+  const demanded = [
+    ...demandedStringFeatures(projection.prepared.functions),
+    ...demandedOutputFeatures(projection.prepared.functions),
+  ];
   if (
     !samePopulation(
       providers.map((row) => row.feature),
@@ -369,8 +428,7 @@ function stringProvidersJoin(
     )
   )
     return false;
-  const roled = (role: readonly string[]) =>
-    slots.filter((slot) => preparedIrDataMismatch(slot.declaration.role, role) === undefined);
+  const roled = stringRoleLookup(slots);
   const owners = providers.flatMap(({ feature }) => roled(STRING_PROVIDER_ROLES[feature] ?? []));
   if (!slots.every((slot) => slot.binding.reference.binding.kind !== "intrinsic" || owners.includes(slot)))
     return false;
@@ -416,7 +474,7 @@ function nativeRows(
     !slots.every((slot) => nativeGlobalMatches(emission, slots, slot))
   )
     return undefined;
-  const strings = providers.filter((row) => STRING_FEATURES.has(row.feature));
+  const strings = providers.filter((row) => STRING_SETUP_FEATURES.has(row.feature));
   const callables = providers.filter((row) => !strings.includes(row) && row.implementation.kind === "runtime-callable");
   const formatterCallables = formatterJoins(program, emission, formatted!);
   const answered: RuntimeProviderDefinition["implementation"][] = [...realmCallables, ...(formatterCallables ?? [])];

@@ -68,6 +68,7 @@ describe("typed allocation capture/restoration (not final metadata admission)", 
     const sparse = new Array(3);
     sparse[1] = undefined;
     sparse[2] = shape;
+    Object.defineProperty(sparse, "length", { writable: false });
     const value = {
       missing: {},
       present: { value: undefined },
@@ -87,6 +88,9 @@ describe("typed allocation capture/restoration (not final metadata admission)", 
     expect([...metadata.map.values()][0]!.has(metadata.shape)).toBe(true);
     expect(Object.hasOwn(metadata.sparse, 0)).toBe(false);
     expect(Object.hasOwn(metadata.sparse, 1)).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(metadata.sparse, "length")).toEqual(
+      Object.getOwnPropertyDescriptor(sparse, "length"),
+    );
     expect(Object.hasOwn(metadata.present, "value")).toBe(true);
     expect(Object.hasOwn(metadata.missing, "value")).toBe(false);
     expect(metadata.values).toEqual(value.values);

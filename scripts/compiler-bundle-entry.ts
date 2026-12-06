@@ -51,5 +51,6 @@ export {
 } from "../src/test262/test262-prepared-entry.ts";
 export {
   instantiatePreparedArtifact,
+  preparedRuntimeExecutionJobObservation,
   preparedRuntimeExecutionObservation,
 } from "../src/test262/test262-prepared-runtime.ts";

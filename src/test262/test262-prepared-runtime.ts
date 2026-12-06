@@ -176,26 +176,55 @@ export function instantiatePreparedArtifact(
   return execution;
 }
 
+function executionRecord(execution: unknown): ExecutionRecord | undefined {
+  return execution !== null && typeof execution === "object" ? executions.get(execution) : undefined;
+}
+
+function executionCurrent(record: ExecutionRecord, checkOriginalBinary: boolean): boolean {
+  if (!importsCurrent(record)) return false;
+  const current = requiredPreparedFinalArtifactObservation(record.result);
+  return (
+    !!current &&
+    current.base === record.artifact.base &&
+    sameBytes(current.binary, record.engineBytes) &&
+    (!checkOriginalBinary || sameBytes(record.originalBinary, record.engineBytes))
+  );
+}
+
+function executionEvidence(record: ExecutionRecord, binaryMatched: boolean, importsMatched: boolean) {
+  return {
+    base: record.artifact.base,
+    actualRuntimeContext: "GENUINE_FIXED_CONSTRUCTION_AND_INSTANCE" as const,
+    actualBinary: binaryMatched ? ("MATCHED_ACTUAL_ENGINE_OPERAND" as const) : ("NOT_CHECKED" as const),
+    actualImports: importsMatched ? ("MATCHED_ACTUAL_ENGINE_OPERAND" as const) : ("NOT_CHECKED" as const),
+  };
+}
+
 /** Read-only same-process observation; serialized/cloned packets carry no authority. */
 export function preparedRuntimeExecutionObservation(execution: unknown, binary?: Uint8Array, imports?: AdapterImports) {
-  if (execution === null || typeof execution !== "object") return undefined;
-  const record = executions.get(execution);
+  const record = executionRecord(execution);
   if (!record) return undefined;
   // Reject foreign operands by identity before reading any caller getters.
   if (binary !== undefined && binary !== record.originalBinary) return undefined;
   if (imports !== undefined && imports !== record.imports) return undefined;
-  if (!importsCurrent(record)) return undefined;
-  const current = requiredPreparedFinalArtifactObservation(record.result);
-  if (!current || current.base !== record.artifact.base || !sameBytes(current.binary, record.engineBytes)) {
-    return undefined;
-  }
-  if (binary !== undefined && !sameBytes(record.originalBinary, record.engineBytes)) {
-    return undefined;
-  }
+  if (!executionCurrent(record, binary !== undefined)) return undefined;
+  return Object.freeze(executionEvidence(record, binary !== undefined, imports !== undefined));
+}
+
+/** Worker-only conjunction of the exact result, instance and privately retained engine operands. */
+export function preparedRuntimeExecutionJobObservation(result: unknown, execution: unknown) {
+  const record = executionRecord(execution);
+  if (!record || record.result !== result || !executionCurrent(record, true)) return undefined;
+  // The result graph was just authenticated. Keep the worker away from caller properties.
+  const binary = Object.getOwnPropertyDescriptor(record.result, "binary");
+  if (!binary || !Object.hasOwn(binary, "value") || binary.value !== record.originalBinary) return undefined;
+  const success = Object.getOwnPropertyDescriptor(record.result, "success");
+  const errors = Object.getOwnPropertyDescriptor(record.result, "errors");
+  if (!success || !Object.hasOwn(success, "value") || !errors || !Object.hasOwn(errors, "value")) return undefined;
   return Object.freeze({
-    base: record.artifact.base,
-    actualRuntimeContext: "GENUINE_FIXED_CONSTRUCTION_AND_INSTANCE" as const,
-    actualBinary: binary === undefined ? "NOT_CHECKED" : ("MATCHED_ACTUAL_ENGINE_OPERAND" as const),
-    actualImports: imports === undefined ? "NOT_CHECKED" : ("MATCHED_ACTUAL_ENGINE_OPERAND" as const),
+    ...executionEvidence(record, true, true),
+    binaryBytes: record.engineBytes.byteLength,
+    success: success.value as CompileResult["success"],
+    errors: errors.value as CompileResult["errors"],
   });
 }

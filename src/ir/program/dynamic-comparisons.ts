@@ -27,10 +27,22 @@ const pair = (values: readonly IrValueId[]): Pair => [values[0]!, values[1]!];
 
 const NULLISH: readonly CarrierKind[] = ["undefined", "null"];
 const STRING: readonly CarrierKind[] = ["string"];
+const BIGINT: readonly CarrierKind[] = ["bigint"];
+const NUMBER: readonly CarrierKind[] = ["number"];
+
+const numberEqual = (lhs: IrValueId, rhs: IrValueId, result: IrValueId, resultType: IrType): IrInstr => ({
+  kind: "binary",
+  op: "f64.eq",
+  lhs,
+  rhs,
+  result,
+  resultType,
+});
 
 export function comparisonBuilders(
   builders: ChainBuilders,
   { toNumber, primitivesOf }: ReturnType<typeof conversionBuilders>,
+  boxedNumber: (value: IrValueId) => IrValueId | undefined,
 ) {
   const { admitted, intrinsic, fresh, holds, branch } = builders;
   /**
@@ -69,7 +81,7 @@ export function comparisonBuilders(
   };
   /** `then` where the test holds, `else_` where not: one arm when the kinds decide it, a branch otherwise. */
   const choose = (
-    test: ReturnType<typeof operandsHold>,
+    test: ReturnType<ChainBuilders["holds"]>,
     then: (r: IrValueId) => IrInstr[],
     else_: (r: IrValueId) => IrInstr[],
     result: IrValueId,
@@ -101,7 +113,7 @@ export function comparisonBuilders(
     );
 
   /** `l <op> r` of two once-evaluated carrier operands into `result` (IsLessThan with the operator's fold). */
-  const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
+  const generalRelational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId) => {
     const type = instr.resultType!;
     const { instrs, values: primitives } = primitivesOf(instr, operands);
     const values = pair(primitives);
@@ -121,13 +133,60 @@ export function comparisonBuilders(
     return [...instrs, ...textOrNumber(instr, values, compare, order, result, type)];
   };
 
+  /** Preserve an SSA Number operand through IsLessThan when the other operand is also a Number. */
+  const relational = (instr: IrInstr, operator: RelationalOperator, operands: Pair, result: IrValueId): IrInstr[] => {
+    const [left, right] = operands.map(boxedNumber);
+    if (left === undefined && right === undefined) return generalRelational(instr, operator, operands, result);
+    const type = instr.resultType!;
+    const order = (lhs: IrValueId, rhs: IrValueId, r: IrValueId): IrInstr => ({
+      kind: "binary",
+      op: operator.number,
+      lhs,
+      rhs,
+      result: r,
+      resultType: type,
+    });
+    if (left !== undefined && right !== undefined) return [order(left, right, result)];
+    const carrier = left === undefined ? operands[0] : operands[1];
+    return choose(
+      holds(instr, carrier, NUMBER),
+      (r) => {
+        const number = fresh();
+        return [intrinsic(instr, "js.number.unbox", [carrier], number), order(left ?? number, right ?? number, r)];
+      },
+      (r) => generalRelational(instr, operator, operands, r),
+      result,
+      type,
+    );
+  };
+  /** Compare a number box's original value, guarding any operand still on the carrier. */
+  const strictEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
+    const [left, right] = operands.map(boxedNumber);
+    if (left === undefined && right === undefined) return [intrinsic(instr, "js.value.strict_eq", operands, result)];
+    const type = instr.resultType!;
+    if (left !== undefined && right !== undefined) return [numberEqual(left, right, result, type)];
+    const number = left ?? right!;
+    const carrier = left === undefined ? operands[0] : operands[1];
+    return choose(
+      holds(instr, carrier, NUMBER),
+      (r) => {
+        const unboxed = fresh();
+        return [intrinsic(instr, "js.number.unbox", [carrier], unboxed), numberEqual(number, unboxed, r, type)];
+      },
+      (r) => [booleanConst(false, r)],
+      result,
+      type,
+    );
+  };
+
   /**
    * `l == r` of two once-evaluated carrier operands into `result`. `undefined` and `null` equal each other and nothing
    * else, without a conversion; two objects are equal only as the same object, without a conversion; otherwise the
    * object side (if any) is converted (§7.2.14 steps 11-12) and the primitives compared: a conversion that answers
    * `undefined` or `null` equals nothing here (the other side is neither), two strings compare as strings, and any
    * other pair as numbers (a Boolean's ToNumber first, steps 9-10, and a string's against a number, steps 5-6, are one
-   * rule).
+   * rule). (#7732) Two BigInts are equal as strict equality has them (step 1); a BigInt against a number or a string
+   * (steps 6-7, 12-13) reaches ToNumber's run-time abort.
    */
   const looseEquality = (instr: IrInstr, operands: Pair, result: IrValueId): IrInstr[] => {
     const type = instr.resultType!;
@@ -139,16 +198,24 @@ export function comparisonBuilders(
     const converted = (r: IrValueId): IrInstr[] => {
       const { instrs, values: primitives } = primitivesOf(instr, operands);
       const values = pair(primitives);
+      // Two strings, or (#7732) two BigInts.
       const equalStrings = (s: IrValueId): IrInstr[] => [intrinsic(instr, "js.value.strict_eq", values, s)];
       const equalNumbers = (numbers: readonly IrValueId[], s: IrValueId): IrInstr[] => [
-        { kind: "binary", op: "f64.eq", lhs: numbers[0]!, rhs: numbers[1]!, result: s, resultType: type },
+        numberEqual(numbers[0]!, numbers[1]!, s, type),
       ];
       return [
         ...instrs,
         ...choose(
           operandsHold(instr, "some", values, NULLISH),
           answer(false),
-          (s) => textOrNumber(instr, values, equalStrings, equalNumbers, s, type),
+          (s) =>
+            choose(
+              operandsHold(instr, "every", values, BIGINT),
+              equalStrings,
+              (t) => textOrNumber(instr, values, equalStrings, equalNumbers, t, type),
+              s,
+              type,
+            ),
           r,
           type,
         ),
@@ -162,5 +229,5 @@ export function comparisonBuilders(
       type,
     );
   };
-  return { relational, looseEquality };
+  return { relational, strictEquality, looseEquality };
 }

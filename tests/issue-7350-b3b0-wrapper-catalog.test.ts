@@ -90,10 +90,23 @@ describe("#7350 B3b-0 wrapper catalog rows", () => {
         members.filter((member) => member.callable?.implementation === "native").map((member) => member.id),
       ).toEqual([
         ...(name === "String" ? ["%String.fromCharCode%"] : []),
-        ...(name === "String" ? ["%String.prototype.charCodeAt%", "%String.prototype.indexOf%"] : []),
+        ...(name === "String"
+          ? [
+              "%String.prototype.charAt%",
+              "%String.prototype.charCodeAt%",
+              "%String.prototype.indexOf%",
+              "%String.prototype.lastIndexOf%",
+              "%String.prototype.replace%",
+              "%String.prototype.slice%",
+              "%String.prototype.split%",
+              "%String.prototype.substring%",
+            ]
+          : []),
         `%${name}.prototype.toString%`,
         ...(name === "String" ? ["%String.prototype.trim%"] : []),
         `%${name}.prototype.valueOf%`,
+        // Annex B's members follow the standard ones.
+        ...(name === "String" ? ["%String.prototype.substr%"] : []),
       ]);
       expect(modelledRow(prototype)).toBe(prototype);
       expect(modelledRow(ctor).properties.map(({ key }) => key.value)).toEqual(ctor.identityOnly);
