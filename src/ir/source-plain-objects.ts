@@ -43,16 +43,7 @@ import {
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
-import {
-  sourceCreatePrototypes,
-  sourceLetsIntrinsicEscape,
-  sourceMayPatchPrototype,
-  sourceMayWriteUnspelledMember,
-  sourceNamesReflectiveRoute,
-  sourceRunsDynamicCode,
-  sourceSpellsName,
-  sourceWritesMemberNamed,
-} from "../shared/intrinsic-prototype-writes.js";
+import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
@@ -251,8 +242,6 @@ export function programObjects(
     present: present || globalObject || realmFamilies.has("error"),
     functions,
     namesSymbol,
-    defaultRegExpSplit:
-      realmFamilies.has("regexp") && !globalObject && !escapes && sourceFiles.every(pristineRegExpSplit),
     prototypeMethodNames,
     methodValues,
     globalObject,
@@ -265,30 +254,4 @@ export function programObjects(
     createsFromPrototype,
     regexpUnbuiltMatchParts,
   };
-}
-
-/** Every write or reflective route that could alter GetMethod, SpeciesConstructor, flags or exec withholds this proof. */
-function pristineRegExpSplit(file: ts.SourceFile): boolean {
-  return (
-    !sourceRunsDynamicCode(file) &&
-    !sourceNamesReflectiveRoute(file, false) &&
-    !sourceMayPatchPrototype(file, "RegExp") &&
-    !sourceMayWriteUnspelledMember(file) &&
-    sourceCreatePrototypes(file).length === 0 &&
-    !sourceWritesMemberNamed(file, "prototype") &&
-    ![
-      "constructor",
-      "flags",
-      "exec",
-      "global",
-      "hasIndices",
-      "ignoreCase",
-      "multiline",
-      "dotAll",
-      "source",
-      "sticky",
-      "unicode",
-      "unicodeSets",
-    ].some((name) => sourceWritesMemberNamed(file, name) || sourceSpellsName(file, name))
-  );
 }

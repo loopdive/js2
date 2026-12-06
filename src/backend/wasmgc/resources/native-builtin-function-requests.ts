@@ -64,6 +64,8 @@ export interface NativeBuiltinObject {
   readonly properties: readonly NativeBuiltinProperty[];
   /** (#7609) An object the catalog models only as an identity (`NativeRealmIntrinsic.identityOnly`). */
   readonly identityOnly?: true;
+  /** (#7826) An object holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
+  readonly fixed?: true;
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
