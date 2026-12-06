@@ -77,13 +77,15 @@
       "roots": [
         "src/frontend/builtins/contracts.ts",
         "src/frontend/builtins/prepare-string-output.ts",
-        "src/frontend/typescript.ts"
+        "src/frontend/typescript.ts",
+        "src/frontend/function-export-signature.ts"
       ],
       "required": true,
       "entries": [
         "src/frontend/builtins/contracts.ts",
         "src/frontend/builtins/prepare-string-output.ts",
-        "src/frontend/typescript.ts"
+        "src/frontend/typescript.ts",
+        "src/frontend/function-export-signature.ts"
       ],
       "minModules": 3
     },
@@ -15517,6 +15519,11 @@
     },
     {
       "path": "src/frontend/typescript.ts",
+      "state": "clean",
+      "layer": "frontend-ts"
+    },
+    {
+      "path": "src/frontend/function-export-signature.ts",
       "state": "clean",
       "layer": "frontend-ts"
     },

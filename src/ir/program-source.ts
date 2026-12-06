@@ -1600,7 +1600,7 @@ export function prepareIrProgramSources(
           target: input.policy.target === "strict-no-host" ? "standalone" : input.policy.target,
           deferTopLevelInit: input.deferTopLevelInit,
           functionValues: dynamicContracts.functionDeclarationValues.filter(inSource),
-          exportCarrierProjection: input.exportCarrierProjection,
+          carrierExports: input,
           called: code.calledSources.has(sourceFile),
           scriptVarModel: "with-for-in-heads",
           blockFunctions: dynamicContracts.blockFunctions.filter((block) => inSource(block.declaration)),
