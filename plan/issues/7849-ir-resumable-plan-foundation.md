@@ -1,6 +1,6 @@
 ---
 id: 7849
-title: "IR resumable-plan foundation: one suspension contract for await and yield"
+title: "IR async-plan foundation: one liveness, verifier split by concern"
 status: in-progress
 sprint: current
 created: 2026-12-06
@@ -18,10 +18,10 @@ parent: 7848
 related: [1373b, 3527, 7850]
 ---
 
-# IR resumable-plan foundation: one suspension contract for await and yield
+# IR async-plan foundation: one liveness, verifier split by concern
 
-Child A of [#7848](./7848-ir-standalone-native-generators.md). #7850 (native generator body) builds the generator
-state machine on the contract this issue makes neutral. No behaviour change: async output stays byte-identical on
+Child A of [#7848](./7848-ir-standalone-native-generators.md). #7850 (native generator body) builds its state
+machine on this plan graph and liveness. No behaviour change: async output stays byte-identical on
 gc and on the Prepared path.
 
 ## Problem
@@ -39,72 +39,74 @@ The IR's suspension contract is named and shaped as async-only, although only it
 
 ## Implementation Plan
 
-### Commit 1: mechanical rename (no other change)
+### No type rename (lead decision, 2026-12-06)
 
-| Before | After |
-|---|---|
-| `src/ir/core/async-plan.ts` | `src/ir/core/resumable-plan.ts` |
-| `src/ir/analysis/async-plan.ts` | `src/ir/analysis/resumable-plan.ts` |
-| `IrAsyncPlan`, `IrAsyncState`, `IrAsyncStateId`, `IrAsyncHandler`, `IrAsyncHandlerId`, `IrAsyncSpill`, `IrAsyncSpillStorage`, `IrAsyncSpillUpdate`, `IrAsyncPlanValue`, `IrAsyncResumeValue`, `IrAsync*Terminator`, `IrAsyncPlanInvariantCode`, `IrAsyncPlanVerifyError`, `IrAsyncPlanInvariantError` | the same names with `IrResumable` |
-| `asAsyncStateId`, `asAsyncHandlerId`, `verifyIrAsyncPlan`, `assertIrAsyncPlan`, `createIrAsyncPlan`, `serializeIrAsyncPlan`, `hashIrAsyncPlan` | `asResumableStateId`, …, `hashIrResumablePlan` |
-| terminator kinds `resolve` / `reject`, `rejected: { kind: "reject" }` | `return` / `throw`, `rejected: { kind: "throw" }` |
+The approved plan renamed `IrAsync*` to `IrResumable*`. It was measured and dropped:
+- Types only, it touches 21 src and 29 test files. Six of those test files already fail on main:
+  - `issue-3518-native-clock-projection` (12 tests);
+  - `issue-3527-prepared-async-any-carrier` (8);
+  - `issue-4110-ir-fetch-all-parallel` (7);
+  - `issue-3518-provider-verification-ownership` (1);
+  - `issue-4104-ir-async-plan-runtime-consumer` (1);
+  - `tests/ir/issue-1373b-async-plan` (1).
+- The pre-push hook runs each changed root test file alone, so the rename cannot land before those are fixed. The
+  main-red tests go to another lane.
+- Module paths would also move layer entries of `scripts/compiler-boundaries.json`, which
+  `check-compiler-boundaries --mode inventory` reports as `activation-demoted`.
 
-Unchanged on purpose:
-- The Promise-only names stay async: `IrCanonicalPromiseAbi`, `canonicalPromiseAbi`, `IrAsyncRuntimeIntent`,
-  `irAsyncPlanNeedsNumberBridge`. The runtime frame operation `resolve` (`runtime/wasmgc/async/…`) is a Promise
-  settlement, not a plan terminator, and is also unchanged.
-- **The `IrFunction.asyncPlan` field is not renamed.** It has 451 uses in 119 files, and 15 open PRs touch those
-  files (mostly `src/ir/program/validation.ts`, the eval/Script lanes). The type-and-module rename touches 22 files,
-  and only #7836 overlaps (`core/nodes.ts` re-exports). Agreed order: [#7526 comment](https://github.com/loopdive/js2/pull/7526#issuecomment-7454666898).
-  The field rename is a later follow-up, once those PRs land.
-- `scripts/compiler-boundaries.json` follows the module move.
+Generator code uses the `IrAsync*` names. If it reads badly, the rename is proposed again once those tests are green.
 
-### Commit 2: split the verifier by concern, one liveness
+### Split the verifier by concern, one liveness
 
-- `analysis/resumable-plan.ts` keeps the generic graph verifier and exports one liveness:
-  `resumablePlanLiveIn({ entry, params, states, handlers })`. It returns each state's live-in set, from the existing
-  `stateLiveness` and `stateEdges` and the fixpoint now inlined in `verifyIrResumablePlan`
-  (`analysis/async-plan.ts:677-702`). The verifier calls it.
-- New `analysis/promise-plan-abi.ts` holds the Promise-only checks moved verbatim: `verifyCanonicalPromiseAbi`,
-  `requiredRuntimeIntents`, `irAsyncPlanNeedsNumberBridge`. `verifyIrResumablePlan` calls them for
-  `kind: "async-function"`, the only kind today.
-- `async-linear-prepare.ts` deletes `stateLiveness`, `sameValueSet` and `computeLiveSets` (L339-395). It builds its
-  plan states with an empty `live` list, asks `resumablePlanLiveIn`, then fills `live` from the target state's
-  live-in minus the resume value, as it does today.
+- New `analysis/async-plan-graph.ts` holds the plan's control and data flow, moved verbatim from the verifier:
+  `stateEdges`, `terminatorUses`, `stateUpdates`, `updateMap`, `stateLiveness` and `sameValueSet`. It also adds one
+  export, `asyncPlanLiveIn({ entry, params, states, handlers })`: the fixpoint that was inlined in
+  `verifyIrAsyncPlan` (`analysis/async-plan.ts:677-702`), which the verifier now calls.
+
+  A separate module keeps the export list of `analysis/async-plan.ts` unchanged.
+  `issue-3518-semantic-verification-ownership` pins that list.
+- New `analysis/promise-plan-abi.ts` holds the Promise-only checks moved verbatim:
+  - `canonicalPromiseAbi`, `verifyCanonicalPromiseAbi` and `irAsyncPlanNeedsNumberBridge`;
+  - `verifyPromiseSettlement`: the `resolve`-terminator fulfillment check, from the verifier's state loop;
+  - `verifyPromiseRuntimeIntents` (with `requiredRuntimeIntents`) and `sortPromiseRuntimeIntents`.
+
+  The verifier calls each at its old position, so the error order is unchanged. `analysis/async-plan.ts`
+  re-exports `canonicalPromiseAbi` and `irAsyncPlanNeedsNumberBridge`, so no importer changes.
+- `async-linear-prepare.ts` deletes `stateLiveness`, `sameValueSet` and `computeLiveSets` (L339-395) and the
+  `terminalValue` field. It builds its plan states with an empty `live` list, asks `asyncPlanLiveIn`, then fills
+  `live` from the target state's live-in minus the resume value, as it does today.
 
   Equivalence argument: the producer's state bodies are flat (`const` plus helper `call`, no nested result-defining
   instructions), so deep and shallow definitions agree. It has no handlers and no updates. Its terminal value is the
-  `return` terminator's operand, which `terminatorUses` already counts. `check:prepared-bytes` confirms it.
+  `resolve` terminator's operand, which `terminatorUses` already counts. `check:prepared-bytes` confirms it.
 
 ### Not in this issue (moved to #7850, where their first user lands)
 
-The approved #7848 plan put two more things in A. Both would have no production user in A, and async must stay
-byte-identical, so neither lands here:
+Two more items from the approved #7848 plan move to #7850, where their first user lands:
 - the generator kind, its ABI, the `cause: "await" | "yield"` suspend field and the `finally` handler kind;
-- the structured-control splitter (`passes/resumable-split.ts`). Adopting it for async functions would change their
-  output, so that is a separate async follow-up.
+- the structured-control splitter.
+
+In #7849 neither would have a production user, and async output must stay byte-identical. Adopting the splitter
+for async functions would change their output, so that is a separate async follow-up.
 
 ### Acceptance criteria
 
 Correctness:
 - `check:prepared-bytes` identical to main.
 - gc `byte-diff-corpus --corpus sample` IDENTICAL.
-- Async plan tests pass unchanged apart from names: `tests/ir/issue-1373b-async-plan.test.ts`,
-  `tests/issue-4104-ir-async-plan-runtime-consumer.test.ts`, `tests/issue-3518-prepared-async-frame-plan.test.ts`
-  and the other 19 files that import the renamed names.
+- No test file changes. The async plan tests keep the results they have on main.
 - Node 25, and acorn M1 and M2 unchanged.
 
 Code quality:
-- One liveness implementation in `src/ir/` (grep for `stateLiveness` finds only `analysis/resumable-plan.ts`).
+- One liveness implementation in `src/ir/`: grep for `stateLiveness` finds only `analysis/async-plan-graph.ts`.
 - The generic verifier has no Promise vocabulary. Every `promise.*` intent and the canonical Promise ABI live in
   `promise-plan-abi.ts`.
-- Commit 1 is reviewable as a pure rename (`git diff -M` shows renames plus identifier substitutions only).
-- No loc or func budget grant: `analysis/resumable-plan.ts` shrinks, and `async-linear-prepare.ts` shrinks.
+- Moved code is verbatim; the only new logic is `asyncPlanLiveIn`'s handler map, which is first-wins like the verifier's.
+- No loc or func budget grant: `analysis/async-plan.ts` goes from 855 to 629 lines and `async-linear-prepare.ts` from 610 to 534.
 
 ## Overlap
 
 | Issue or PR | Boundary |
 |---|---|
 | #1373b, #3527 | Own the async producers. Neither has a live claim. The order is posted on #7526. |
-| PR #7836 | Edits `core/nodes.ts`. #7849 changes only its async-plan re-export lines. |
 | #7850 | Consumes the neutral contract. Depends on this issue. |

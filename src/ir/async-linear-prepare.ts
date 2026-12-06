@@ -12,6 +12,7 @@
 
 import { ASYNC_RUNTIME_FEATURES } from "./async-runtime-providers.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./async-plan.js";
+import { asyncPlanLiveIn } from "./analysis/async-plan-graph.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
 import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
@@ -55,8 +56,6 @@ interface BuiltState {
     readonly resumeState: number;
     readonly resumeValue: IrValueId;
   };
-  /** Value consumed by the terminal resolve edge, when the owner is non-void. */
-  readonly terminalValue?: IrValueId;
 }
 
 function isUnsupportedControl(instr: IrInstr): boolean {
@@ -336,64 +335,6 @@ function makeHelper(
   };
 }
 
-function stateLiveness(
-  state: BuiltState,
-  isEntry: boolean,
-  params: readonly { readonly value: IrValueId }[],
-): { readonly defs: ReadonlySet<IrValueId>; readonly usesBeforeDef: ReadonlySet<IrValueId> } {
-  const defs = new Set<IrValueId>();
-  if (isEntry) for (const param of params) defs.add(param.value);
-  if (state.resume) defs.add(state.resume.value);
-  for (const instr of state.body) if (instr.result !== null) defs.add(instr.result);
-
-  const usesBeforeDef = new Set<IrValueId>();
-  for (const instr of state.body) {
-    for (const value of collectUses(instr, { deep: true })) if (!defs.has(value)) usesBeforeDef.add(value);
-  }
-  if (state.suspension && !defs.has(state.suspension.awaited)) usesBeforeDef.add(state.suspension.awaited);
-  if (state.terminalValue !== undefined && !defs.has(state.terminalValue)) {
-    usesBeforeDef.add(state.terminalValue);
-  }
-  return { defs, usesBeforeDef };
-}
-
-function sameValueSet(left: ReadonlySet<IrValueId>, right: ReadonlySet<IrValueId>): boolean {
-  if (left.size !== right.size) return false;
-  for (const value of left) if (!right.has(value)) return false;
-  return true;
-}
-
-function computeLiveSets(
-  states: readonly BuiltState[],
-  params: readonly { readonly value: IrValueId }[],
-): ReadonlyMap<number, ReadonlySet<IrValueId>> {
-  const local = states.map((state) => stateLiveness(state, state.id === 0, params));
-  const liveIn = states.map((state, index) => {
-    void state;
-    return new Set<IrValueId>(local[index]!.usesBeforeDef);
-  });
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (let index = states.length - 1; index >= 0; index--) {
-      const state = states[index]!;
-      const info = local[index]!;
-      const liveOut = new Set<IrValueId>();
-      if (state.suspension) {
-        const target = liveIn[state.suspension.resumeState]!;
-        for (const value of target) if (value !== state.suspension.resumeValue) liveOut.add(value);
-      }
-      const next = new Set<IrValueId>(info.usesBeforeDef);
-      for (const value of liveOut) if (!info.defs.has(value)) next.add(value);
-      if (!sameValueSet(next, liveIn[index]!)) {
-        liveIn[index] = next;
-        changed = true;
-      }
-    }
-  }
-  return new Map(states.map((state, index) => [state.id, liveIn[index]!] as const));
-}
-
 function sortedValues(values: Iterable<IrValueId>): IrValueId[] {
   return [...new Set(values)].sort((left, right) => Number(left) - Number(right));
 }
@@ -515,49 +456,32 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
     const returnType = valueTypes.get(resolvedReturn);
     if (!returnType || !irTypeEquals(returnType, fn.resultTypes[0]!)) return null;
   }
-  // The terminal resolve operand is a real use.  Record it before the
-  // backwards pass so a value produced before the final await (including a
-  // parameter, an earlier resume value, or a computed live value) is carried
-  // through every intervening state instead of disappearing from `live` and
-  // `spills` merely because the final state body is empty.
-  if (resolvedReturn !== undefined) {
-    const finalState = states[states.length - 1]!;
-    states[states.length - 1] = { ...finalState, terminalValue: resolvedReturn };
-  }
 
   const params = fn.params.map((param) => ({ value: param.value, type: param.type }));
-  const liveIn = computeLiveSets(states, params);
+  const graphStates = states.map((state) => ({
+    id: asAsyncStateId(state.id),
+    ...(state.resume ? { resume: { ...state.resume, source: "fulfilled" as const } } : {}),
+    body: state.body,
+    terminator: state.suspension
+      ? {
+          kind: "suspend" as const,
+          awaited: state.suspension.awaited,
+          resume: { state: asAsyncStateId(state.suspension.resumeState), value: state.suspension.resumeValue },
+          rejected: { kind: "reject" as const },
+          live: [],
+        }
+      : resolvedReturn === undefined
+        ? { kind: "resolve" as const }
+        : { kind: "resolve" as const, value: resolvedReturn },
+  }));
+  const liveIn = asyncPlanLiveIn({ entry: asAsyncStateId(0), params, states: graphStates, handlers: [] });
   const requiredSpills = new Set<IrValueId>();
-  const planStates = states.map((state) => {
-    if (!state.suspension) {
-      return {
-        id: asAsyncStateId(state.id),
-        ...(state.resume ? { resume: { ...state.resume, source: "fulfilled" as const } } : {}),
-        body: state.body,
-        terminator:
-          fn.resultTypes.length === 0
-            ? ({ kind: "resolve" as const } as const)
-            : ({ kind: "resolve" as const, value: resolvedReturn! } as const),
-      };
-    }
-    const targetLive = liveIn.get(state.suspension.resumeState) ?? new Set<IrValueId>();
-    const live = sortedValues([...targetLive].filter((value) => value !== state.suspension!.resumeValue));
+  const planStates = graphStates.map((state) => {
+    if (state.terminator.kind !== "suspend") return state;
+    const { resume } = state.terminator;
+    const live = sortedValues([...liveIn.get(resume.state)!].filter((value) => value !== resume.value));
     for (const value of live) requiredSpills.add(value);
-    return {
-      id: asAsyncStateId(state.id),
-      ...(state.resume ? { resume: { ...state.resume, source: "fulfilled" as const } } : {}),
-      body: state.body,
-      terminator: {
-        kind: "suspend" as const,
-        awaited: state.suspension.awaited,
-        resume: {
-          state: asAsyncStateId(state.suspension.resumeState),
-          value: state.suspension.resumeValue,
-        },
-        rejected: { kind: "reject" as const },
-        live,
-      },
-    };
+    return { ...state, terminator: { ...state.terminator, live } };
   });
   const spills = sortedValues(requiredSpills).map((value) => {
     const type = valueTypes.get(value);
