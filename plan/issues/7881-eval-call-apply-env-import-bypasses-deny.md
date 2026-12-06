@@ -118,7 +118,7 @@ Fixes A and B (JS host) were not done; they wait on the owner, per the plan.
   immediate and partial `bind`) links only `js2wasm:runtime-eval`. With `runtimeEvalProvider: false` it imports
   nothing.
 - **gc.** Unchanged: `env::eval`.
-- **wasi.** Imports unchanged (none).
+- **wasi.** Imports and behaviour unchanged (none). Bytes are not: see Byte identity.
 - **Deny.** Under `buildImports(…, globalThis)` with the default `deny`, all five forms throw the deny `EvalError`,
   and `globalThis` is untouched. On gc, the same forms still return 42 and set the global: fixes A and B.
 - **Semantics.** Run against the interpreter provider (`TEST262_FULL_RUNTIME_EVAL=1`), `eval.call` / `eval.apply` /
@@ -137,8 +137,15 @@ Fixes A and B (JS host) were not done; they wait on the owner, per the plan.
 - Related eval tests, head vs main (`JS2WASM_EVAL_ENGINE=interpreter`): 12 vs 16 failures, and every head failure
   also fails on main. `issue-6779-eval-policy` fails 10/11 on both; `es5-function-call-apply-null` fails 2 on head
   vs 6 on main.
-- **Byte identity.** The gc and wasi sample byte-diff against `daf83eec` is IDENTICAL (2226/2226), and
-  `prepared-byte-identity` is identical.
+- **Byte identity.**
+  - **gc** cannot change: the skip is gated on `hostFreeEnvironment`. The sample byte-diff against `daf83eec` is
+    IDENTICAL (2226/2226), and the review found 27 eval probes byte-identical on gc.
+  - **wasi and standalone** change for a module that names `eval`. The slot no longer registers its
+    `(func (param externref) (result externref))` type first, so the same types are emitted in a different order and
+    indices shift. Type count and module size are unchanged (`typeof eval`: 77 types and the same size on base and
+    head, for both targets), and imports and behaviour are unchanged on wasi. This is corrected by #7893: the
+    original text claimed wasi was identical.
+  - **Prepared:** `prepared-byte-identity` is identical (no sample program names `eval`).
 - **Gates.** `loc` passes with the grant above; `func`, coercion, oracle-ratchet, dead-exports, import-cycles,
   flat-dir, typecheck, lint and compiler-boundaries (no new module) all pass.
 
