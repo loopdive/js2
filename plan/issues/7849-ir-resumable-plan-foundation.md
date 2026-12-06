@@ -98,10 +98,11 @@ Correctness:
 - gc `byte-diff-corpus --corpus sample` IDENTICAL.
 - The async plan tests keep the results they have on main. A new test, `tests/issue-7849-async-plan-liveness.test.ts`,
   pins that local liveness is keyed by state id. A first draft keyed it by array index and never settled on two
-  states that share an id but have no successors but different uses; review round 1 found it.
+  states that share an id, have no successors, and differ in their uses; review round 1 found it.
 - Known and unchanged: on main, too, the fixpoint never settles when duplicate state ids differ in their edges
   (round 2 repro: states `0: goto 1`, `1: goto 2`, `1: complete`, `2: reject p0`). Fixing it changes the verdict for
-  duplicate ids, so it is a follow-up issue, not part of this zero-behaviour-change refactor.
+  duplicate ids, so it is a follow-up,
+  [#7855](./7855-async-plan-liveness-duplicate-state-hang.md), not part of this zero-behaviour-change refactor.
 - Node 25, and acorn M1 and M2 unchanged.
 
 Code quality:
