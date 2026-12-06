@@ -53,11 +53,12 @@ out += "," + (re === null) + (re !== null) + typeof re + typeof /y/;`,
   ],
 ])("a RegExp literal %s agrees with node", async (_, body) => agreesWithNode(body), SLOW);
 
-// The realm's RegExp.prototype has no `source` or ToPrimitive yet: its `unavailable` row traps, unnamed.
-it.each([
-  ['"" + /a/', 'var s = "" + /a/;'],
-  ["/a/.source", "var s = /a/.source;"],
-])("%s builds and traps in the realm's unavailable row", async (_, source) => abortsAtRunTime(source), SLOW);
+// The realm's RegExp.prototype has no ToPrimitive yet: its `unavailable` row traps, unnamed. ((#7739) It has `source`.)
+it.each([['"" + /a/', 'var s = "" + /a/;']])(
+  "%s builds and traps in the realm's unavailable row",
+  async (_, source) => abortsAtRunTime(source),
+  SLOW,
+);
 
 // The middle end inlines `k` into the top level and so copies its `create-regexp` call: the literal table must
 // survive a copied occurrence (#7722 threw "stale constructor occurrences" here until its validator repair).

@@ -31,7 +31,7 @@ import {
   type RuntimeProviderDefinition,
   type RuntimeTarget,
 } from "../src/ir/runtime-manifest.js";
-import { IR_MATH_METHOD_TABLE } from "../src/ir/select.js";
+import { IR_MATH_METHOD_TABLE } from "../src/ir/math-method-table.js";
 
 const F64 = irVal({ kind: "f64" });
 

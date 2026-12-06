@@ -73,6 +73,10 @@ export interface NativeInvocationRequirements {
   readonly argumentExtra: boolean;
   readonly extrasVector: boolean;
   readonly publishExtrasArities: readonly number[];
+  /** (#7844) Some [[Construct]] records its callee (`js.closure.publish-construct`). */
+  readonly publishConstruct: boolean;
+  /** (#7844) Some entry takes that record (`js.closure.take-new-target`). */
+  readonly takeNewTarget: boolean;
   /**
    * (#7354 O2) The realm may call a source closure stored as an accessor half (`definesAccessors`): through method 0
    * (a getter) and method 1 (a setter), whose arms are the dispatchable source closures. A closure that is not
@@ -382,6 +386,8 @@ function calculate(
     publishArgc: uses.some((use) => use.kind === "publish-argc"),
     argumentExtra: uses.some((use) => use.kind === "argument-extra"),
     extrasVector: uses.some((use) => use.kind === "extras-vector"),
+    publishConstruct: uses.some((use) => use.kind === "publish-construct"),
+    takeNewTarget: uses.some((use) => use.kind === "take-new-target"),
     publishExtrasArities: [...new Set(uses.flatMap((use) => (use.kind === "publish-extras" ? [use.arity!] : [])))].sort(
       (a, b) => a - b,
     ),
