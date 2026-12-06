@@ -1,9 +1,10 @@
 ---
 id: 7844
 title: "Prepared whole-program path: the new.target protocol (class [[Call]] throws, new.target as a value)"
-status: in-progress
+status: done
 created: 2026-12-06
 updated: 2026-12-06
+completed: 2026-12-06
 priority: high
 feasibility: medium
 reasoning_effort: max
@@ -583,13 +584,13 @@ Commit `5b7079ceae`, then two merges, recorded as `29e0997297`: step A's final h
 | The unit's leading parameter | `leadingNewTarget` (`this-binding.ts:68`) builds the scope a unit's lowering starts with (`from-ast.ts:1998`), so the parameter comes first |
 | A closure's take | `enterClosure` (`this-binding.ts:81`) binds `this` at entry and, for an observer closure, takes [[Construct]]'s record through `takeNewTarget` (`:107`) of its own `__self` (`from-ast.ts:16546`) |
 | The trampoline | `liftTrampoline` (`function-declaration-values.ts:409`): a class or an observer declaration takes the record first. A class throws if there is none; a unit that leads with `new.target` receives the take |
-| Direct calls | `leadDirect` (`this-binding.ts:95`) puts `undefined` before the arguments (`from-ast.ts:7894`). It covers every plan, the call graph's and `plan()`'s, since both carry the signature |
-| The read | `isEnvironmentRead` / `lowerEnvironmentRead` (`this-binding.ts:185`, `:190`; called at `from-ast.ts:5230`) handle both `this` and `new.target`. `new.target` reads its binding, or is `undefined` in a function without [[Construct]]. Off the Prepared lane it keeps its old demote |
+| Direct calls | `callArgs` (`this-binding.ts`; `leadDirect` before the review) puts `undefined` before the arguments (`from-ast.ts:7894`). It covers every plan, the call graph's and `plan()`'s, since both carry the signature |
+| The read | `isEnvironmentRead` / `lowerEnvironmentRead` (`this-binding.ts:185`, `:190`; called at `from-ast.ts:5230`) handle both `this` and `new.target`. `new.target` reads its binding, or is `undefined` in a function without [[Construct]]. Off the Prepared lane it is not claimed (review finding 6) |
 | Gate | `observesNewTarget` also holds for an observer function (`source-dynamic-contracts.ts:723`) |
 | Presentation | A unit that leads with `new.target` presents no primitive slot (`ir-program-presentation.ts:386`) |
 | Deleted | `newTargetRead` and its select refusal (`prepared-class-refusals.ts`) |
 
-`from-ast.ts` does not grow: every hook replaces a line, through one `import * as environment`. No budget grant is
+`from-ast.ts` does not grow: every hook replaces a line, through one `import * as fnEnv`. No budget grant is
 used.
 
 **Deviations from the plan**
@@ -598,8 +599,8 @@ used.
 - **Arrows do not capture `new.target` yet.**
   - On this path an arrow inside a function first stops at "closure must have a return type annotation", so a capture
     would have no caller and no test.
-  - An arrow that would read `new.target` refuses by name (`lowerNewTarget`).
-  - The arrow test is an `it.todo`, next to the field and static-block one.
+  - After review finding 3 there is no arrow branch: a test pins the arrow wall and fails once arrows lower.
+  - Fields and static blocks stay an `it.todo`.
 
 ### Measurements
 
@@ -616,3 +617,36 @@ Base: upstream main `df158185fa` (a `git archive` tree, which holds step A). Hea
 | Acorn M2 | 2,974,701 B, 0 abort bodies, 4,621 abort sites | identical |
 | `tests/issue-7840-prepared-class-values.test.ts`, `tests/issue-7844-prepared-new-target.test.ts` | — | 54 passed, 2 todo |
 | Gates (`LOC_GATE_BASE=df158185fa`): the chained ratchets, `check:ir-fallbacks`, import-cycles, ir-layering, typecheck, lint, prettier | — | pass, no grant |
+
+### Step B review (2026-12-06)
+
+Adversarial review of `29e0997297`: REQUEST_CHANGES, 9 findings. Fixed in `b17a826985`, on a merge of upstream main
+`3208f6d927` (`3b47ce1d65`).
+
+| # | Finding | Verdict |
+|---|---|---|
+| 1 | The leading `new.target` parameter changed the gc/wasi Prepared contract too | **Fixed.** `newTargetParameter(fn, lane)` is true only on the Prepared dynamic lane. The unit contract (`sourceCallSignature`, `classMemberContract`), the lowering (`leadingNewTarget`) and the presentation (`createsFunctionObjects`) read the same predicate, so gc and wasi keep their old shape. Test: a typed caller compiles on both |
+| 2 | An exported observer with a primitive signature lost its export slot silently | **Fixed.** Refused by name: "an exported function that reads new.target has no slot for it in its export's signature (#7844)". Test added |
+| 3 | The arrow demote branch in `lowerEnvironmentRead` had no caller and no test | **Fixed.** Branch removed. The arrow wall ("closure must have a return type annotation") is pinned by a test that fails once arrows lower |
+| 4 | Two lane predicates of different shape | **Fixed.** Every hook uses `onPreparedDynamicLane(resolver)`; the presentation uses its policy twin `createsFunctionObjects` |
+| 5 | `new.target`'s `target` identifier counted as a value read of the declaration, so a typed observer lost its direct call | **Fixed.** Shared `isMetaPropertyName`, used by `readsValue` and the class refusals. Test: a typed observer called by name stays a direct call |
+| 6 | `isEnvironmentRead` claimed `new.target` off the lane, copying the generic fallthrough's message | **Fixed.** Claimed on the lane only; the generic fallthrough keeps the rest |
+| 7 | Stale docs (`bindNewTargetParameter`, the `__self`-first comment) | **Fixed** |
+| 8 | Naming and shape: rename `this-binding.ts`; `environment` namespace; `leadDirect` copies; `SourceCallableUnit` loose fields | Namespace is `fnEnv`, `callArgs` takes the builder and does not copy, `SourceCallableUnit` carries its `contract`. **Rename rebutted**: `this-binding.ts` is named in generated bundles and `compiler-boundaries.json`; the rename is churn with no behaviour, left for a cleanup that regenerates them |
+| 9 | `referencesOwnNewTarget` re-walks the body on each query | **Fixed.** Cached per node (`WeakMap`) |
+
+**Re-measured after the fixes.** Base: upstream main `3208f6d927` (a `git archive` tree). Head: `b17a826985`.
+Outputs are in the session scratchpad, not in `benchmarks/results`.
+
+| Check | Base | Head |
+|---|---|---|
+| The `new.target` files (62 run) | 13 pass | **19 pass**, the same 6 rows as before the review. 0 pass → not-pass |
+| The 4,538 class rows | 102 pass | 102 pass, no status change |
+| The 5,185 other `class` files | 1,559 pass | 1,559 pass, no status change |
+| gc byte-diff, sample corpus | — | IDENTICAL, 2,226 binaries |
+| Prepared front door on gc and wasi: 4 `new.target` probes, the `new.target` list and a class sample (321 sources per target) | — | 642 of 642 rows identical (binary hash and errors) |
+| `check:prepared-bytes` | — | 0 of 805 programs differ |
+| Acorn M1 | 3,676,230 B, 0 abort bodies, 5,579 abort sites | identical |
+| Acorn M2 | 2,974,701 B, 0 abort bodies, 4,621 abort sites | identical |
+| `tests/issue-7840-prepared-class-values.test.ts`, `tests/issue-7844-prepared-new-target.test.ts` | — | 37 passed; 22 passed, 1 todo |
+| Gates (`LOC_GATE_BASE=3208f6d927`, current upstream main): loc, func, coercion-sites, oracle-ratchet, dead-exports | — | pass, no grant |
