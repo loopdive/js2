@@ -114,3 +114,70 @@ Parameterless functions with a dynamic result block **no** test (0), so they are
 - Acorn M1 (`pnpm dogfood:acorn-prepared --self-parse`) and M2 (`… --form module`) still compile with 0 abort
   bodies and their runs complete.
 - A fresh adversarial review, with the verdict recorded in the PR.
+
+## As built
+
+One mechanism, #7829's, now serves both export spellings:
+
+- **Predicate.** `exportsAsValue(checker, fn, program)` (`src/ir/function-declaration-values.ts:69`) is "an entry
+  declaration without a primitive signature, under the carrier-export projection". It replaces #7829's "≥1
+  parameter" test, so generators (never primitive) qualify and a typed numeric function (`add(a: number, b:
+  number)`) keeps its direct export.
+- **Shared classification.** `primitiveSignature` (`src/ir/function-export-signature.ts:39`, new) is the
+  presentation capture's old inline slot computation, moved so the capture and the predicate ask the same function.
+  `promiseFulfillment` there also replaces the identical `hostPromiseFulfillment` copy in
+  `src/ir/source-dynamic-contracts.ts` (duplicate removed).
+- **Producer.** `functionDeclarationsReadAsValues` (`function-declaration-values.ts:113`) counts an
+  export-modifier declaration as exported, next to the `export { … }` names. The export arm (`:135`) no longer
+  requires `supportsModuleHome` in a sole source: such an export has no other presentation, so a home its
+  contract cannot have refuses by name in `functionDeclarationValues` (for example "is in a module that runs no
+  top-level code") instead of at the export join.
+- **Lane.** `dynamicLane` (`source-dynamic-contracts.ts:160`) keeps an export-modifier declaration whose export is
+  its value on the native lane (no host calls it). The predicate reaches the lane through the producer's policy
+  (`:492`), the same closure the producer passes to `functionDeclarationsReadAsValues`.
+- **Home targeting.** `buildIrModuleInitPlan` keeps `valueHomes` (`module-init-plan.ts:275`) and targets the
+  export-modifier intent at the home (`:408`). Its input now carries the program (`carrierExports`,
+  `program-source.ts:1603`) instead of the bare projection, since the predicate needs the entry.
+- **Default export.** An anonymous `export default function` binds `*default*` (`functionBindingName`,
+  `function-declaration-values.ts:82`), used by the home binding, the trampoline name, the presentation witness
+  and one refusal message. Its export name stays `default`, joined to the home by the plan's own export intent
+  (the `export-alias` row is skipped, as for #7829). No new ABI or emitter code was needed.
+- **Presentation.** The capture (`ir-program-presentation.ts:383`) records an export-modifier declaration whose
+  export is its value as an internal (`slots: "none"`) declaration; its `"value"` witness (`:355`) now also
+  covers the anonymous default. The refusal branch is unchanged for `--wit` and off the projection.
+
+Not done:
+
+- **Async generators.** `export async function* g()` becomes a function value, but its trampoline cannot box the
+  unit's AsyncGenerator result ("dynamic operation box of a non-primitive value has no Prepared intrinsic"). This
+  is the Generator/AsyncGenerator result-contract wall the plan lists; still refused at preparation, not claimed.
+- Calling or iterating an exported generator (other walls, as planned).
+
+## Result
+
+Measured 2026-12-06, head `2f600360f7` (main `aabc9132` + this change), base tree `git archive aabc9132`.
+
+| Check | Result |
+|---|---|
+| 4 target tests (standalone, IR path) | 4 pass (all compile_error on main) |
+| #7829's 68-test set | base 0 pass / 67 CE / 1 fail → head 4 pass / 63 CE / 1 fail (same fail, `instn-named-bndng-dflt-named.js`); no pass → not-pass |
+| `tests/issue-3518-*` (226 files, 9,091 tests) | base 167 failed, head 159 failed; no test passes on base and fails on head |
+| `check:prepared-bytes` (805 rows) | every compiled row identical; 4 refusal rows change message (below) |
+| gc sample byte-diff | IDENTICAL: 0 rows differ, 2,226 identical binaries |
+| Acorn M1 (`--self-parse`) | compiled, 0 abort bodies, run completed, 0 imports |
+| Acorn M2 (`--self-parse --form module`) | compiled, 0 abort bodies, run completed, 0 imports |
+| Gates (loc, func vs main, coercion, oracle, dead-exports, import-cycles, boundaries inventory, typecheck, ir-fallbacks) | all pass |
+
+`check:prepared-bytes` rows that changed, each still refused:
+
+- 183 `function f(x) {…} export { f };`, 184 `… export { f as g };`, 185 `export default function f(x) {…}`, 245
+  `export function f(v: any): any {…}`: these were refused at the export join or the declaration capture; they are
+  now refused by name ("function declaration 'f' read as a value is in a module that runs no top-level code"),
+  because their export is their function value and a module without top-level code has no module-init to make it.
+  The same message change updates `tests/issue-7354-p-parameter-contracts.test.ts` (3 rows) and
+  `tests/issue-7354-d1-dynamic-carrier.test.ts` (1 row).
+
+The 8 #3518 tests that fail on base and pass on head are all in
+`issue-3518-promise-settlement-source-preservation.test.ts` ("executes … using exactly the recorded instantiated
+bytes"). The base tree is a `git archive` without `.git`, which those tests likely depend on; they are not
+attributed to this change.
