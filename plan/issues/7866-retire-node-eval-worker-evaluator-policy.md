@@ -40,6 +40,9 @@ retirement and waits for the JS-host owner's go-ahead (`status: blocked`).
 - Delete `src/runtime-node-eval-worker.ts`, `tests/fixtures/node-eval-worker.mjs`, the `evaluator` policy and
   `dynamicCodeEvaluator`. Keep `deny` and settle the rest with #7865, which decides what the remaining policy values mean.
 - Rewrite or drop the `issue-6790` rows that test Worker handle release.
+- Fix the `directEval` doc comment in `src/index.ts` (it still describes `env::__extern_direct_eval`). Decide
+  whether `"reified-host"` keeps a reason to exist: #7864 runs the isolation rows under it, and it still emits a
+  different binary.
 - Keep gc output byte-identical. This is runtime-only, with no codegen change.
 
 Acceptance:
