@@ -327,31 +327,41 @@ the compiler-boundaries inventory: `evidence-symbol-missing` for those five symb
 into the dispatch (A′) adds a value-import cycle (`sccCountOver1` 4 → 5), so the lead chose to let the checker
 follow move chains:
 
-- `scripts/check-compiler-boundaries.mjs`: `movedPaths` follows `moves` from the original path. A repeated path
-  reports `move-cycle`, and more than 8 hops report `move-chain-too-long`; both fail the inventory.
+- `scripts/check-compiler-boundaries.mjs`: `movedPaths` follows `moves` from the original path, one symbol at a
+  time. A move may list `symbols`; it then carries only those, and every other symbol stays at its `from`. A
+  repeated path reports `move-cycle`, and more than 8 hops report `move-chain-too-long`; both fail the inventory. An
+  empty or malformed `symbols` list is an `invalid-move`.
 - `scripts/compiler-boundaries.json`: one new move, `runtime/wasmgc/async/prepared-async-frame-engine.ts` →
-  `runtime/wasmgc/frame/prepared-frame-dispatch.ts`. The record is unchanged: `expectedCount` 10, all ten
-  `bound-unresolved`, no new record, and no `evidence-denominator-changed` against main.
-- `tests/issue-3518-compiler-boundaries.test.ts`: a chain A → B → C, a symbol deleted at the chain's end, a cycle,
-  and a chain over the bound.
+  `runtime/wasmgc/frame/prepared-frame-dispatch.ts`, with `symbols: [get, set, constant, physicalIndex, sameType]`.
+  `resources`, `preflightPreparedFrame` and `emitPreparedFrame` are still searched only in the async engine. The
+  record is unchanged: `expectedCount` 10, all ten `bound-unresolved`, no new record, and no
+  `evidence-denominator-changed` against main.
+- `tests/issue-3518-compiler-boundaries.test.ts`: a chain A → B → C; a symbol deleted at the chain's end; a cycle;
+  exactly 8 hops (bound) and exactly 9 (`move-chain-too-long`); a symbol outside a move's `symbols`, deleted at the
+  origin, is missing even though its target declares the same name; an empty `symbols` list.
 
 ### Departures from the plan (implementation)
 
 - **Prologue order.** The `return` check runs before the `completed` check: `return(v)` sets `COMPLETED` and
   returns `(v, 1)` from any state, so the completed branch handles only `throw` and `next`. Same observable result,
-  one branch fewer.
+  one branch fewer. The re-entrancy check stays first; the tests resume a running generator with each mode.
 - **Generator preflight.** `preflightGeneratorFrame` returns the canonical undefined helper, which the prologue calls
-  for a completed `next()`. It does not check that every resumed state has a `resume` operation; without one, a
-  `throw(e)` would not be delivered. The #7850 producer always emits one.
-- **Extra dispatch exports.** Besides the plan's list, the dispatch exports `frameAccess(frame)` (the frame's
-  `struct.get`/`struct.set`), `callFor` and the `BoundFrame` type, which both engines use. `promiseFrameKind` takes
-  the Promise type as a parameter.
-- **Size.** `prepared-frame-dispatch.ts` is 308 lines, over this plan's 300-line target for a new module (no budget
-  is near: the file budget is 1,500).
-- **Test helpers.** `kernel-type-error.ts` also exports `kernelText`, shared with the resolution kernel. The async
-  kernel reserves its `async.value.undefined` stub only when the source plan needs it, so the other source kernels
-  keep their bytes. The generator fixtures `generator-yield` and `generator-control` live in
-  `prepared-frame-emission-fixtures.ts` and are pinned on head.
+  for a completed `next()`, and refuses a plan whose resumed state has no `resume` operation: that state's
+  rejected-resume check would never run, so a `throw(e)` would be dropped.
+- **Seam shape.** There is no `FrameDispatchInput`: `emitFrameDispatch(plan, r, bound, resumeParams, kind)` reads
+  the common resources and one binding. `bindFrame` returns that binding with `call`, `field` and `store` bound once
+  for both engines. The dispatch also exports `whenEquals` (every state and mode test), `THROW_MODE`, `empty` and
+  `ext`. `promiseFrameKind` takes the Promise type as a parameter.
+- **Layering debt.** `frame/` imports `defaultSpillInstr` (`async/frame-defaults.ts`) and the frame types
+  (`async/prepared-async-frame-types.ts`) from `async/`. Moving them is left out of this PR: the types that `frame/`
+  uses are about 110 of that file's 167 lines, plus re-exports for its 12 importers, well over the 80-line limit set
+  for it, and `async/frame-defaults.ts` is an activated native-runtime entry whose path cannot leave the active
+  layer's list (`activation-demoted`).
+- **Test helpers.** `kernel-type-error.ts` also exports `kernelText`, shared with the resolution kernel.
+  `frame-kernel-ledger.ts` holds the module, ledger, `fn`, `get` and the fixed frame fields both frame kernels use,
+  and the allocator over the ledger. The async kernel reserves its `async.value.undefined` stub only when the source
+  plan needs it, so the other source kernels keep their bytes. The generator fixtures `generator-yield` and
+  `generator-control` live in `prepared-frame-emission-fixtures.ts` and are pinned on head.
 
 ## Design for #7886 (B2c-2)
 

@@ -23,6 +23,8 @@ interface Kernel {
   count(): number;
   observed(): number;
   isTypeError(value: unknown): number;
+  messageLength(error: unknown): number;
+  messageChar(error: unknown, index: number): number;
   undefined(): unknown;
   tag: WebAssembly.Tag;
 }
@@ -100,11 +102,30 @@ describe("#7873 native generator frame engine", () => {
     expect(k.count()).toBe(work);
   });
 
-  it("throws a TypeError on re-entrancy and completes the outer generator", async () => {
-    const k = await counter((ops) => (e) => e.body.push({ op: "local.get", index: 0 }, e.call(ops.reenter)));
+  // A running generator rejects next, return and throw alike (GeneratorValidate), before any mode is honoured.
+  it.each([
+    ["next", NEXT],
+    ["return", RETURN],
+    ["throw", THROW],
+  ])("throws a TypeError on a re-entrant %s and completes the outer generator", async (_, mode) => {
+    const k = await counter(
+      (ops) => (e) => e.body.push({ op: "local.get", index: 0 }, { op: "i32.const", value: mode }, e.call(ops.reenter)),
+    );
     const g = k.run("x");
-    expect(k.isTypeError(thrown(k, () => k.step(g, NEXT)))).toBe(1);
+    const error = thrown(k, () => k.step(g, NEXT));
+    expect(k.isTypeError(error)).toBe(1);
+    const message = Array.from({ length: k.messageLength(error) }, (_, i) => k.messageChar(error, i));
+    expect(String.fromCharCode(...message)).toBe("Generator is already running");
     expectStep(k.step(g, NEXT), k.undefined(), 1);
+  });
+
+  it("refuses a plan whose resumed state cannot receive a throw", () => {
+    const shape = counterShape(bumping);
+    const states: typeof shape.states = (ops) =>
+      shape.states(ops).map((state) => (state.id === 2 ? { ...state, resume: undefined } : state));
+    expect(() => nativeGeneratorFrameKernel({ ...shape, states })).toThrow(
+      "prepared generator frame resumes a state without a resume operation",
+    );
   });
 
   it("throws a parameter-initialiser error from the factory", async () => {

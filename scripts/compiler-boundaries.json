@@ -2060,7 +2060,8 @@
     },
     {
       "from": "src/runtime/wasmgc/async/prepared-async-frame-engine.ts",
-      "to": "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts"
+      "to": "src/runtime/wasmgc/frame/prepared-frame-dispatch.ts",
+      "symbols": ["get", "set", "constant", "physicalIndex", "sameType"]
     },
     {
       "from": "src/codegen/prepared-async-frame-types.ts",

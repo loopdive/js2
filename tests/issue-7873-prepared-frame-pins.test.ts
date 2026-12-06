@@ -16,8 +16,8 @@ const PINNED: Readonly<Record<string, string>> = {
   "host-source-two": "c8c16fcea3d9e7359ee76fc23101649084e05b7fa4644047ffafa024cb6b5750",
   "host-source-call": "3b0a4c0a6816fb0fb0e181b01de6876ea4cd0c34a79d9a1149e7f3c53038747e",
   "host-source-void": "b48f191540f4cb120103b5459e13414d8f8803b9bcd6ed197d93b47188f837e5",
-  "generator-yield": "72336b5d7337392752326a360cfbed050e3a72cb4a307231ec3c912597a825d8",
-  "generator-control": "b2c77dc73fe77b8ff8e9b8d95c1ef3ffd965bfa42acad845d16b16acd0cf96ac",
+  "generator-yield": "ca763c600be9d7330f5b23fe186e1a4617b9c17845766f9f91944216b9726110",
+  "generator-control": "20e61933a4b781d7bb4c8f280ebf92569626166e248c10f419f2936d7d0a2019",
 };
 
 describe("#7873 prepared frame engine output", () => {

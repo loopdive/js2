@@ -1,8 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { createEmptyModule } from "../../src/ir/types.js";
 import type { IrUnitId } from "../../src/ir/identity.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import { PhysicalModuleReservations } from "../../src/wasm/physical/module-reservations.js";
 import { emitBinary } from "../../src/emit/binary.js";
 import { emitPreparedGeneratorFrame } from "../../src/runtime/wasmgc/frame/prepared-generator-frame-engine.js";
 import type {
@@ -13,11 +11,7 @@ import type {
   PreparedFrameYield,
 } from "../../src/runtime/wasmgc/async/prepared-async-frame-types.js";
 import { fillKernelTypeError, kernelText, kernelTypeErrorFields } from "./kernel-type-error.js";
-import { preparedFrameAllocator } from "./prepared-frame-allocator.js";
-
-const ext = { kind: "externref" } as const;
-const i32 = { kind: "i32" } as const;
-const get = (index: number): Instr => ({ op: "local.get", index });
+import { ext, frameFixedFields, frameKernelLedger, get, i32, preparedFrameAllocator } from "./frame-kernel-ledger.js";
 
 /** Test-only state operations. `reenter` and `observe` take the running frame (resume local 0). */
 export interface GeneratorKernelOperations {
@@ -25,7 +19,7 @@ export interface GeneratorKernelOperations {
   readonly bump: PreparedFrameFunction;
   /** `(externref) → ()`: throws its argument on the frame tag. */
   readonly boom: PreparedFrameFunction;
-  /** `(ref $frame) → ()`: resumes the frame that is running. */
+  /** `(ref $frame, i32 mode) → ()`: resumes the frame that is running, in that mode. */
   readonly reenter: PreparedFrameFunction;
   /** `(ref $frame) → ()`: records frame field 0, read back through the `observed` export. */
   readonly observe: PreparedFrameFunction;
@@ -120,8 +114,7 @@ export const controlShape: GeneratorShape = {
  * constructor, with zero imports. `step(generator, mode, sent)` drives the resume from JS.
  */
 export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): Uint8Array {
-  const module = createEmptyModule(),
-    tx = new PhysicalModuleReservations(module);
+  const { module, tx, fn } = frameKernelLedger();
   const fields = values
     .filter((v) => v.param !== undefined || v.spill !== undefined)
     .map((v) => ({
@@ -134,11 +127,7 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
     kind: "struct",
     name: "frame",
     fields: [
-      ...["state", "sent", "mode", "abrupt", "error"].map((name, index) => ({
-        name,
-        type: index === 0 || index === 2 ? i32 : ext,
-        mutable: true,
-      })),
+      ...frameFixedFields(),
       ...fields.map((field) => ({ name: `field${field.index}`, type: field.type, mutable: field.mutable })),
     ],
   });
@@ -148,8 +137,6 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
   const frameRef: ValType = { kind: "ref", typeIdx: frame.typeIndex };
   const tag = tx.reserveTag("exception", { params: [ext], results: [] }, { kind: "defined", name: "exception" });
   if (tag.kind !== "tag") throw Error("kernel requires a defined tag");
-  const fn = (name: string, params: readonly ValType[], results: readonly ValType[]) =>
-    tx.reserveFunction(name, name, { params, results });
   const params = values.filter((v) => v.param !== undefined).sort((a, b) => a.param! - b.param!);
   const entry = fn(
     "run",
@@ -162,11 +149,13 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
   const undefinedValue = fn("undefined", [], [ext]);
   const bump = fn("bump", [], []);
   const boom = fn("boom", [ext], []);
-  const reenter = fn("reenter", [frameRef], []);
+  const reenter = fn("reenter", [frameRef, i32], []);
   const observe = fn("observe", [frameRef], []);
   const step = fn("step", [ext, i32, ext], [ext, i32]);
   const count = fn("count", [], [i32]);
   const observed = fn("observed", [], [i32]);
+  const messageLength = fn("messageLength", [ext], [i32]);
+  const messageChar = fn("messageChar", [ext, i32], [i32]);
   const globals = {
     errorName: tx.reserveGlobal("global:error-name", "errorName", ext, false),
     message: tx.reserveGlobal("global:message", "message", ext, false),
@@ -212,6 +201,14 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
   tx.fillGlobal(globals.undefined, [{ op: "struct.new", typeIdx: unit.typeIndex }, { op: "extern.convert_any" }]);
   tx.fillGlobal(globals.count, [{ op: "i32.const", value: 0 }]);
   tx.fillGlobal(globals.observed, [{ op: "i32.const", value: 0 }]);
+  const message: Instr[] = [
+    get(0),
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: error.typeIndex },
+    { op: "struct.get", typeIdx: error.typeIndex, fieldIdx: 1 },
+    { op: "any.convert_extern" },
+    { op: "ref.cast", typeIdx: stringArray.typeIndex },
+  ];
   const bodies: [typeof entry, Instr[]][] = [
     [undefinedValue, [{ op: "global.get", index: global(globals.undefined) }]],
     [
@@ -228,7 +225,7 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
       reenter,
       [
         get(0),
-        { op: "i32.const", value: 0 },
+        get(1),
         { op: "ref.null.extern" },
         { op: "call", funcIdx: resume.handle },
         { op: "drop" },
@@ -255,6 +252,8 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
       ],
     ],
     [count, [{ op: "global.get", index: global(globals.count) }]],
+    [messageLength, [...message, { op: "array.len" }]],
+    [messageChar, [...message, get(1), { op: "array.get", typeIdx: stringArray.typeIndex }]],
     [observed, [{ op: "global.get", index: global(globals.observed) }]],
   ];
   for (const [token, body] of bodies) tx.fillFunction(token, { locals: [], body });
@@ -264,6 +263,8 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
     count,
     observed,
     isTypeError,
+    messageLength,
+    messageChar,
     undefined: undefinedValue,
   }))
     tx.defineExport("export:" + name, name, token);

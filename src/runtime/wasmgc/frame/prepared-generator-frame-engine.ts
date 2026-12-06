@@ -11,23 +11,22 @@ import type {
 import {
   assertSameBinding,
   bindFrame,
-  callFor,
   constant,
   emitFrameDispatch,
-  frameAccess,
   get,
   newFrame,
   preflightFrameLayout,
   preflightFramePlan,
   set,
+  THROW_MODE,
+  whenEquals,
   type BoundFrame,
   type FrameKind,
 } from "./prepared-frame-dispatch.js";
 
-/** Resume modes, the second resume parameter; THROW is also the frame's rejected-resume mode. */
+/** Resume modes, the second resume parameter, next to the shared THROW_MODE. */
 const NEXT = 0;
 const RETURN = 1;
-const THROW = 2;
 /** Frame field 0 outside the plan's state ids. */
 const EXECUTING = -1;
 const COMPLETED = -2;
@@ -42,6 +41,10 @@ function preflightGeneratorFrame(
   if (r.entry.target === r.resume.target)
     throw new Error("prepared frame machinery aliases another allocated function");
   if (!r.typeError.message.length) throw new Error("prepared generator frame has no re-entrancy message");
+  const resumed = new Set(plan.states.flatMap((s) => (s.terminator.kind === "suspend" ? [s.terminator.next] : [])));
+  // A throw is delivered by the resumed state's rejected-resume check, which exists only with a resume operation.
+  if (plan.states.some((s) => resumed.has(s.id) && !s.resume))
+    throw new Error("prepared generator frame resumes a state without a resume operation");
   preflightFrameLayout(plan, r, []);
   return r.undefinedSource.target;
 }
@@ -59,16 +62,10 @@ function generatorFrameKind(
   bound: BoundFrame,
   undefinedValue: PreparedFrameFunction,
 ): FrameKind<PreparedFrameYield> {
-  const call = callFor(bound);
-  const { field, store } = frameAccess(bound.frame);
+  const { call, field, store } = bound;
   const throwTag: Instr = { op: "throw", tagIdx: bound.tag };
   const enter = (state: number): Instr[] => [get(0), constant(state), store(0)];
-  const when = (local: number, value: number, then: Instr[]): Instr[] => [
-    get(local),
-    constant(value),
-    { op: "i32.eq" },
-    { op: "if", blockType: { kind: "empty" }, then },
-  ];
+  const when = (local: number, value: number, then: Instr[]): Instr[] => whenEquals([get(local)], value, then);
   const done = (value: Instr): Instr[] => [value, constant(1), { op: "return" }];
   return {
     scratch: [{ name: "at", type: { kind: "i32" } }],
@@ -82,7 +79,7 @@ function generatorFrameKind(
           ...when(at, EXECUTING, [...r.typeError.message, call(r.typeError.construct), throwTag]),
           // `return(v)` completes from any state; B2 plans have no `finally` to run first.
           ...when(1, RETURN, [...enter(COMPLETED), ...done(get(2))]),
-          ...when(at, COMPLETED, [...when(1, THROW, [get(2), throwTag]), ...done(call(undefinedValue))]),
+          ...when(at, COMPLETED, [...when(1, THROW_MODE, [get(2), throwTag]), ...done(call(undefinedValue))]),
           get(0),
           get(2),
           store(1),
@@ -90,7 +87,7 @@ function generatorFrameKind(
           get(1),
           store(2),
           // A throw is delivered at the resumed state, through the shared rejected-resume check.
-          ...when(1, THROW, [get(0), get(2), store(4)]),
+          ...when(1, THROW_MODE, [get(0), get(2), store(4)]),
           ...enter(EXECUTING),
         ],
         reject: [...enter(COMPLETED), get(reason), throwTag],
@@ -120,13 +117,8 @@ export function emitPreparedGeneratorFrame(
 ): PreparedGeneratorFrameOutput {
   const undefinedValue = preflightGeneratorFrame(plan, r);
   const bound = bindGenerator(r);
-  const call = callFor(bound);
-  const { operations, conversions, undefinedSource } = r;
-  const resume = emitFrameDispatch(
-    plan,
-    { operations, conversions, undefinedSource, frame: bound.frame, tag: bound.tag, call, resumeParams: 3 },
-    generatorFrameKind(r, bound, undefinedValue),
-  );
+  const { call } = bound;
+  const resume = emitFrameDispatch(plan, r, bound, 3, generatorFrameKind(r, bound, undefinedValue));
   const frame = plan.values.filter((v) => v.param !== undefined).length;
   const output: PreparedGeneratorFrameOutput = {
     entry: {

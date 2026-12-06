@@ -13,18 +13,17 @@ import type {
   PreparedFrameSuspendEdge,
 } from "../async/prepared-async-frame-types.js";
 
-const empty = { kind: "empty" } as const;
-const ext = { kind: "externref" } as const;
+export const empty = { kind: "empty" } as const;
+export const ext = { kind: "externref" } as const;
+/** The resume mode that delivers an abrupt throw; the frame's mode field (2) holds it. */
+export const THROW_MODE = 2;
 export const get = (index: number): Instr => ({ op: "local.get", index });
 export const set = (index: number): Instr => ({ op: "local.set", index });
 export const constant = (value: number): Instr => ({ op: "i32.const", value });
 
-/** `struct.get`/`struct.set` of the bound frame type. */
-export function frameAccess(frame: number) {
-  return {
-    field: (index: number): Instr => ({ op: "struct.get", typeIdx: frame, fieldIdx: index }),
-    store: (index: number): Instr => ({ op: "struct.set", typeIdx: frame, fieldIdx: index }),
-  };
+/** `if (read == value) then`, the shape of every state and mode test. */
+export function whenEquals(read: readonly Instr[], value: number, then: Instr[]): Instr[] {
+  return [...read, constant(value), { op: "i32.eq" }, { op: "if", blockType: empty, then }];
 }
 
 export function physicalIndex<T extends object>(target: T, resolved: { index: number; target: T }): number {
@@ -44,22 +43,22 @@ export function bindFrame(r: PreparedFrameCommonResources, functions: readonly P
   const frame = physicalIndex(r.frame.target, r.allocator.type(r.frame));
   const tag = physicalIndex(r.exceptionTag.target, r.allocator.tag(r.exceptionTag));
   const indices = new Map(functions.map((fn) => [fn, functionIndex(fn)] as const));
+  const checkedIndex = (h: PreparedFrameFunction): number => {
+    const index = functionIndex(h);
+    if (indices.get(h) !== index) throw new Error("prepared frame allocator changed during emission");
+    return index;
+  };
   return {
     frame,
     tag,
-    functionIndex(h: PreparedFrameFunction) {
-      const index = functionIndex(h);
-      if (indices.get(h) !== index) throw new Error("prepared frame allocator changed during emission");
-      return index;
-    },
+    functionIndex: checkedIndex,
     functions: functions.map((fn) => [fn.target, indices.get(fn)!] as const),
+    call: (h: PreparedFrameFunction): Instr => ({ op: "call", funcIdx: checkedIndex(h) }),
+    field: (index: number): Instr => ({ op: "struct.get", typeIdx: frame, fieldIdx: index }),
+    store: (index: number): Instr => ({ op: "struct.set", typeIdx: frame, fieldIdx: index }),
   };
 }
 export type BoundFrame = ReturnType<typeof bindFrame>;
-
-export function callFor(bound: BoundFrame) {
-  return (h: PreparedFrameFunction): Instr => ({ op: "call", funcIdx: bound.functionIndex(h) });
-}
 
 export function assertSameBinding(before: BoundFrame, after: BoundFrame): void {
   if (
@@ -173,18 +172,6 @@ export function newFrame(
   ];
 }
 
-/** What the dispatch reads from a kind's bound resources. */
-export interface FrameDispatchInput extends Pick<
-  PreparedFrameCommonResources,
-  "operations" | "conversions" | "undefinedSource"
-> {
-  readonly frame: number;
-  readonly tag: number;
-  readonly call: (h: PreparedFrameFunction) => Instr;
-  /** The resume function's parameters: the frame, then the kind's own. */
-  readonly resumeParams: 1 | 3;
-}
-
 export interface FrameScope {
   readonly scratch: readonly number[];
   readonly reason: number;
@@ -212,14 +199,17 @@ export interface FrameKind<S extends PreparedFrameSuspendEdge> {
 /** The resume function's state machine, shared by every frame kind. */
 export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
   plan: PreparedFramePlan<S>,
-  input: FrameDispatchInput,
+  r: PreparedFrameCommonResources,
+  bound: BoundFrame,
+  /** The resume function's parameters: the frame, then the kind's own. */
+  resumeParams: 1 | 3,
   kind: FrameKind<S>,
 ): Pick<WasmFunction, "locals" | "body"> {
-  const { field, store } = frameAccess(input.frame);
+  const { field, store } = bound;
   const locals: LocalDef[] = [];
   const alloc = (local: LocalDef): number => {
     locals.push(local);
-    return locals.length + input.resumeParams - 1;
+    return locals.length + resumeParams - 1;
   };
   const values = new Map(plan.values.map((v) => [v.id, alloc({ name: `value_${v.id}`, type: v.type })]));
   const scratch = kind.scratch.map(alloc);
@@ -231,8 +221,8 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
     return index;
   };
   const operationCall = (h: PreparedFrameFunction): Instr => {
-    if (!input.operations.includes(h)) throw new Error("prepared frame operation uses an unaccepted callable");
-    return input.call(h);
+    if (!r.operations.includes(h)) throw new Error("prepared frame operation uses an unaccepted callable");
+    return bound.call(h);
   };
   const operation = (body: Instr[]): PreparedFrameEmission => ({
     body,
@@ -242,16 +232,15 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
       body.push(get(0), field(1));
     },
     convert(from, to) {
-      const conversion = input.conversions.find((c) => sameType(c.from, from) && sameType(c.to, to));
+      const conversion = r.conversions.find((c) => sameType(c.from, from) && sameType(c.to, to));
       if (!conversion) throw new Error("prepared frame has no accepted value conversion");
       const op = conversion.operation;
       if (op.kind === "helper") body.push(operationCall(op.target));
       else if (op.kind === "numeric") body.push({ op: op.op });
     },
     undefinedValue() {
-      if (input.undefinedSource.kind !== "helper")
-        throw new Error("prepared frame has no accepted canonical undefined");
-      body.push(operationCall(input.undefinedSource.target));
+      if (r.undefinedSource.kind !== "helper") throw new Error("prepared frame has no accepted canonical undefined");
+      body.push(operationCall(r.undefinedSource.target));
     },
   });
   const hydrate = (id: number): Instr[] => {
@@ -266,13 +255,7 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
   const arms = plan.states.map((state) => {
     const body: Instr[] = state.restore.flatMap(hydrate);
     if (state.resume) {
-      body.push(
-        get(0),
-        field(2),
-        constant(2),
-        { op: "i32.eq" },
-        { op: "if", blockType: empty, then: [get(0), field(4), set(reason), ...k.reject] },
-      );
+      body.push(...whenEquals([get(0), field(2)], THROW_MODE, [get(0), field(4), set(reason), ...k.reject]));
       state.resume(operation(body));
     }
     state.body(operation(body));
@@ -286,12 +269,7 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
         { op: "br", depth: 1 },
       );
     } else k.suspend(term, operation(body), [get(0), constant(term.next), store(0), ...spill(term.live)]);
-    return [
-      ...k.cell.read,
-      constant(state.id),
-      { op: "i32.eq" },
-      { op: "if", blockType: empty, then: body },
-    ] satisfies Instr[];
+    return whenEquals(k.cell.read, state.id, body);
   });
   const dispatch: Instr[] = [{ op: "loop", blockType: empty, body: [...arms.flat(), { op: "unreachable" }] }];
   return {
@@ -300,7 +278,7 @@ export function emitFrameDispatch<S extends PreparedFrameSuspendEdge>(
       ...plan.values.filter((v) => v.param !== undefined).flatMap((v) => hydrate(v.id)),
       ...k.prologue,
       buildStandardTryTable(empty, dispatch, [
-        { kind: "catch", tagIdx: input.tag, payloadType: ext, body: [set(reason), ...k.reject] },
+        { kind: "catch", tagIdx: bound.tag, payloadType: ext, body: [set(reason), ...k.reject] },
         ...k.catches,
       ]),
     ],

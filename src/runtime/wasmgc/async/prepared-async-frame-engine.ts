@@ -5,16 +5,17 @@ import { assertNativePromiseShape, createNativePromiseShape } from "../promise/p
 import {
   assertSameBinding,
   bindFrame,
-  callFor,
   constant,
   emitFrameDispatch,
-  frameAccess,
+  ext,
   get,
   newFrame,
   physicalIndex,
   preflightFrameLayout,
   preflightFramePlan,
   set,
+  THROW_MODE,
+  whenEquals,
   type FrameKind,
 } from "../frame/prepared-frame-dispatch.js";
 import { defaultSpillInstr } from "./frame-defaults.js";
@@ -27,9 +28,6 @@ import type {
   PreparedFrameResources,
   PreparedFrameRuntime,
 } from "./prepared-async-frame-types.js";
-
-const empty = { kind: "empty" } as const;
-const ext = { kind: "externref" } as const;
 
 function resources(r: PreparedFrameResources) {
   const rt = r.runtime;
@@ -85,8 +83,7 @@ function promiseFrameKind(
   promiseType: ValType,
 ): FrameKind<PreparedFrameAwait> {
   const rt = r.runtime;
-  const call = callFor(bound);
-  const { field, store } = frameAccess(bound.frame);
+  const { call, field, store } = bound;
   return {
     scratch: [
       { name: "result", type: promiseType },
@@ -138,9 +135,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   const bound = resources(r);
   const frameType: ValType = { kind: "ref", typeIdx: bound.frame };
   const promiseType: ValType = r.runtime.kind === "host" ? ext : { kind: "ref", typeIdx: bound.promise };
-  const call = callFor(bound);
-  const { store } = frameAccess(bound.frame);
-  const { operations, conversions, undefinedSource } = r;
+  const { call, store } = bound;
   const step = (rejected: boolean): PreparedFrameOutput["fulfillStep"] => ({
     locals: [{ name: "frame", type: frameType }],
     body: [
@@ -151,7 +146,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
       get(2),
       get(1),
       store(1),
-      ...(rejected ? [get(2), get(1), store(4), get(2), constant(2), store(2)] : []),
+      ...(rejected ? [get(2), get(1), store(4), get(2), constant(THROW_MODE), store(2)] : []),
       get(2),
       call(r.resume),
       { op: "ref.null.extern" },
@@ -165,11 +160,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
       ],
       body: entryBody(plan, r, bound),
     },
-    resume: emitFrameDispatch(
-      plan,
-      { operations, conversions, undefinedSource, frame: bound.frame, tag: bound.tag, call, resumeParams: 1 },
-      promiseFrameKind(r, bound, promiseType),
-    ),
+    resume: emitFrameDispatch(plan, r, bound, 1, promiseFrameKind(r, bound, promiseType)),
     fulfillStep: step(false),
     rejectStep: step(true),
   };
@@ -180,7 +171,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
 }
 
 function entryBody(plan: PreparedFramePlan, r: PreparedFrameResources, bound: BoundPromiseFrame): Instr[] {
-  const call = callFor(bound);
+  const { call } = bound;
   const paramCount = plan.values.filter((v) => v.param !== undefined).length;
   const entryBody: Instr[] =
     r.runtime.kind === "host"
@@ -269,30 +260,23 @@ function suspendNative(
       fulfillStepFuncIdx: bound.functionIndex(r.fulfillStep),
       rejectStepFuncIdx: bound.functionIndex(r.rejectStep),
       markRejectionHandledFuncIdx: rt.markHandled.kind === "function" ? bound.functionIndex(rt.markHandled.target) : -1,
-      setThrowMode: [get(0), constant(2), { op: "struct.set", typeIdx: bound.frame, fieldIdx: 2 }],
+      setThrowMode: [get(0), constant(THROW_MODE), bound.store(2)],
     }),
     ...park,
-    get(suspended),
-    constant(1),
-    { op: "i32.eq" },
-    {
-      op: "if",
-      blockType: empty,
-      then: [
-        get(pending),
-        { op: "ref.func", funcIdx: bound.functionIndex(r.fulfillStep) },
-        get(0),
-        { op: "extern.convert_any" },
-        { op: "ref.func", funcIdx: bound.functionIndex(r.rejectStep) },
-        get(0),
-        { op: "extern.convert_any" },
-        get(pending),
-        { op: "struct.get", typeIdx: bound.promise, fieldIdx: 2 },
-        { op: "struct.new", typeIdx: bound.reaction },
-        { op: "extern.convert_any" },
-        { op: "struct.set", typeIdx: bound.promise, fieldIdx: 2 },
-      ],
-    },
+    ...whenEquals([get(suspended)], 1, [
+      get(pending),
+      { op: "ref.func", funcIdx: bound.functionIndex(r.fulfillStep) },
+      get(0),
+      { op: "extern.convert_any" },
+      { op: "ref.func", funcIdx: bound.functionIndex(r.rejectStep) },
+      get(0),
+      { op: "extern.convert_any" },
+      get(pending),
+      { op: "struct.get", typeIdx: bound.promise, fieldIdx: 2 },
+      { op: "struct.new", typeIdx: bound.reaction },
+      { op: "extern.convert_any" },
+      { op: "struct.set", typeIdx: bound.promise, fieldIdx: 2 },
+    ]),
     { op: "return" },
   ];
 }

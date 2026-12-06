@@ -253,13 +253,16 @@ function inventory(root, policy, error) {
 const MAX_MOVE_HOPS = 8;
 
 /**
- * The original path and every later home of its declarations. A move chain follows a symbol that moved again after
- * its file moved (#7873: the frame primitives left the async engine for `frame/prepared-frame-dispatch.ts`).
+ * The original path and every later home of one symbol. A move chain follows a symbol that moved again after its
+ * file moved (#7873: the frame primitives left the async engine for `frame/prepared-frame-dispatch.ts`). A move with
+ * `symbols` carries only those symbols; the others stay at its `from`.
  */
-function movedPaths(moves, originalPath, error) {
+function movedPaths(moves, originalPath, symbol, error) {
   const paths = [originalPath];
   while (moves.has(paths.at(-1))) {
-    const next = moves.get(paths.at(-1));
+    const move = moves.get(paths.at(-1));
+    if (move.symbols && !move.symbols.includes(symbol)) break;
+    const next = move.to;
     if (paths.includes(next)) {
       error("move-cycle", [...paths, next].join(" -> "));
       break;
@@ -276,8 +279,17 @@ function movedPaths(moves, originalPath, error) {
 function evidenceReport(policy, modules, error) {
   const moves = new Map();
   for (const move of policy.moves) {
-    if (!safePath(move.from) || !safePath(move.to) || moves.has(move.from)) error("invalid-move", move.from);
-    moves.set(move.from, move.to);
+    if (
+      !safePath(move.from) ||
+      !safePath(move.to) ||
+      moves.has(move.from) ||
+      (move.symbols !== undefined &&
+        (!Array.isArray(move.symbols) ||
+          !move.symbols.length ||
+          move.symbols.some((name) => typeof name !== "string" || !name)))
+    )
+      error("invalid-move", move.from);
+    moves.set(move.from, move);
   }
   return policy.evidence.map((record) => {
     if (
@@ -294,7 +306,7 @@ function evidenceReport(policy, modules, error) {
       const key = item.originalPath + "#" + item.symbol;
       if (!safePath(item.originalPath) || !item.symbol || keys.has(key)) error("evidence-symbol", key);
       keys.add(key);
-      const paths = movedPaths(moves, item.originalPath, error);
+      const paths = movedPaths(moves, item.originalPath, item.symbol, error);
       const present = paths.filter((path) => modules.has(path));
       const found = present.filter((path) => {
         const tree = ts.createSourceFile(path, modules.get(path).text, ts.ScriptTarget.Latest, true);

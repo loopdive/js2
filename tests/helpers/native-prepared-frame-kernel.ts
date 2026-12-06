@@ -1,10 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { reserveFrameResolutionKernel } from "./native-frame-resolution-kernel.js";
-import { preparedFrameAllocator } from "./prepared-frame-allocator.js";
-import { createEmptyModule } from "../../src/ir/types.js";
+import { ext, frameFixedFields, frameKernelLedger, get, i32, preparedFrameAllocator } from "./frame-kernel-ledger.js";
 import type { IrUnitId } from "../../src/ir/identity.js";
-import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import { PhysicalModuleReservations, type FunctionReservation } from "../../src/wasm/physical/module-reservations.js";
+import type { ValType } from "../../src/wasm/model/instructions.js";
+import type { FunctionReservation } from "../../src/wasm/physical/module-reservations.js";
 import { createNativePromiseShape } from "../../src/runtime/wasmgc/promise/promise-layout.js";
 import { emitPreparedFrame } from "../../src/runtime/wasmgc/async/prepared-async-frame-engine.js";
 import type {
@@ -40,10 +39,6 @@ import {
   buildUnboxNumberLocals,
 } from "../../src/runtime/wasmgc/values/number-bodies.js";
 
-const ext = { kind: "externref" } as const;
-const i32 = { kind: "i32" } as const;
-const get = (index: number): Instr => ({ op: "local.get", index });
-
 /** Runtime-kernel harness: actual builders and ledger, no source-admission claim or substitute helpers. */
 export function nativePreparedFrameKernel(
   promiseShape = createNativePromiseShape(),
@@ -51,8 +46,7 @@ export function nativePreparedFrameKernel(
   completion: "await" | "return" = "await",
   rejectionTracking = false,
 ) {
-  const module = createEmptyModule(),
-    tx = new PhysicalModuleReservations(module);
+  const { module, tx, fn } = frameKernelLedger();
   const promise = tx.reserveType("promise", promiseShape);
   const reaction = tx.reserveType("reaction", {
     kind: "struct",
@@ -73,8 +67,6 @@ export function nativePreparedFrameKernel(
     mutable: true,
   });
   const promiseRef: ValType = { kind: "ref", typeIdx: promise.typeIndex };
-  const fn = (name: string, params: readonly ValType[], results: readonly ValType[]) =>
-    tx.reserveFunction(name, name, { params, results });
   const sourcePlan = source ? planPreparedNativeAsyncFrame(source) : undefined;
   if (sourcePlan && sourcePlan.kind !== "planned") throw Error(sourcePlan.detail);
   const sourceEntry = sourcePlan
@@ -88,11 +80,7 @@ export function nativePreparedFrameKernel(
       kind: "struct",
       name: "frame",
       fields: [
-        ...["state", "sent", "mode", "abrupt", "error"].map((name, index) => ({
-          name,
-          type: index === 0 || index === 2 ? i32 : ext,
-          mutable: true,
-        })),
+        ...frameFixedFields(),
         { name: "seed", type: ext, mutable: false },
         { name: "result", type: promiseRef, mutable: true },
       ],
