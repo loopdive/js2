@@ -14,12 +14,12 @@
  */
 import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
-import { isNewTargetMeta, isNewTargetObserver } from "../shared/new-target-reads.js";
+import { isFunctionConstructor, isNewTargetMeta, isNewTargetObserver } from "../shared/new-target-reads.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
 import { IR_CLOSURE_TAKE_NEW_TARGET } from "./core/closure-invocation-callables.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
-import type { IrFromAstResolver } from "./from-ast.js";
+import type { IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { irDynamic, type IrType, type IrValueId } from "./nodes.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
@@ -75,6 +75,7 @@ export function leadingNewTarget(
 /**
  * A closure's entry: OrdinaryCallBindThis where it reads its own `this` (`thisStrict`), and (#7844) on the Prepared
  * lane, for an observer, the take of [[Construct]]'s record of its own function object (a closure has its `__self`).
+ * `at` places the entry's code (its source-map site); a closure that binds neither emits none.
  */
 export function enterClosure(
   fn: ts.Node,
@@ -83,10 +84,14 @@ export function enterClosure(
   resolver: LaneResolver,
   scope: EntryScope,
   builder: IrFunctionBuilder,
+  at: (emit: () => void) => void,
 ): void {
-  if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
-  if (onPreparedDynamicLane(resolver) && isNewTargetObserver(fn))
-    scope.set(NEW_TARGET, { kind: "local", value: takeNewTarget(builder, self), type: irDynamic() });
+  const takes = onPreparedDynamicLane(resolver) && isNewTargetObserver(fn);
+  if (thisStrict === undefined && !takes) return;
+  at(() => {
+    if (thisStrict !== undefined) bindEntryThis(scope, builder, thisStrict);
+    if (takes) scope.set(NEW_TARGET, { kind: "local", value: takeNewTarget(builder, self), type: irDynamic() });
+  });
 }
 
 /** (#7844) A direct call's arguments: `undefined` first for a callee whose unit leads with `new.target`. */
@@ -153,30 +158,46 @@ export function planTopLevelThis(sourceGoal: SourceGoalPlan = planSourceGoal()):
 }
 
 /**
- * A read of the function Environment Record's fields (§9.1.1.3): `this`, or (#7844) on the Prepared lane `new.target`
- * (elsewhere the generic expression fallthrough keeps it the legacy compiler's).
+ * The value of a read of the function Environment Record's fields (§9.1.1.3): `this`, or (#7844) on the Prepared lane
+ * `new.target`; `undefined` for any other expression (off the lane the generic fallthrough keeps `new.target` the
+ * legacy compiler's). `new.target` is the binding its function's entry made, or `undefined` where its activation has
+ * no [[Construct]] (a method, an accessor, a generator, an async function, a class field initializer or static block).
+ * A constructor's read without its binding is refused: an arrow inherits its function's, and arrows inside functions
+ * do not lower on this path yet ("closure must have a return type annotation", pinned by a test).
  */
-export function isEnvironmentRead(expr: ts.Expression, resolver: LaneResolver): boolean {
-  return expr.kind === ts.SyntaxKind.ThisKeyword || (isNewTargetMeta(expr) && onPreparedDynamicLane(resolver));
+export function environmentRead(
+  expr: ts.Expression,
+  cx: Parameters<typeof lowerThis>[1] & { readonly resolver?: LaneResolver },
+): IrValueId | undefined {
+  if (expr.kind === ts.SyntaxKind.ThisKeyword) return lowerThis(expr, cx);
+  if (!isNewTargetMeta(expr) || !onPreparedDynamicLane(cx.resolver)) return undefined;
+  const bound = cx.scope.get(NEW_TARGET);
+  if (bound?.kind === "local") return bound.value;
+  const owner = newTargetOwner(expr);
+  if (owner !== undefined && !isFunctionConstructor(owner) && !ts.isConstructorDeclaration(owner))
+    return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+  demoteToLegacy(
+    "body-shape-rejected",
+    `ir/from-ast: new.target read without its constructor's binding (${cx.funcName})`,
+  );
 }
 
-/**
- * The value of an {@link isEnvironmentRead}. (#7844) `new.target` is the binding its function's entry made, or
- * `undefined` in a function without [[Construct]] (a method, an accessor, a generator, an async function, a class
- * field initializer or static block). An arrow inherits its function's: arrows inside functions do not lower on this
- * path yet ("closure must have a return type annotation", pinned by a test), and their capture comes with them.
- */
-export function lowerEnvironmentRead(expr: ts.Expression, cx: Parameters<typeof lowerThis>[1]): IrValueId {
-  if (expr.kind === ts.SyntaxKind.ThisKeyword) return lowerThis(expr, cx);
-  const bound = cx.scope.get(NEW_TARGET);
-  return bound?.kind === "local" ? (bound as LocalThis).value : cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
+/** The activation whose [[NewTarget]] a `new.target` reads: the nearest function, field or static block, not an arrow. */
+function newTargetOwner(expr: ts.Expression): ts.Node | undefined {
+  return ts.findAncestor(
+    expr.parent,
+    (node) =>
+      (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) ||
+      ts.isPropertyDeclaration(node) ||
+      ts.isClassStaticBlockDeclaration(node),
+  );
 }
 
 /** The value of the `this` expression `expr`, from the binding `scope` holds or the script's global object. */
 function lowerThis(
   expr: ts.Expression,
   cx: {
-    readonly scope: ReadonlyMap<string, { readonly kind: string }>;
+    readonly scope: ReadonlyMap<string, ScopeBinding>;
     readonly builder: IrFunctionBuilder;
     readonly resolver?: Pick<IrFromAstResolver, "topLevelThis">;
     readonly funcName: string;
@@ -199,5 +220,5 @@ function lowerThis(
       "body-shape-rejected",
       `ir/from-ast: unexpected 'this' binding kind ${bound.kind} in ${cx.funcName}`,
     );
-  return (bound as LocalThis).value;
+  return bound.value;
 }
