@@ -356,7 +356,7 @@ follow move chains:
   (`async/prepared-async-frame-types.ts`) from `async/`. Moving them is left out of this PR: the types that `frame/`
   uses are about 110 of that file's 167 lines, plus re-exports for its 12 importers, well over the 80-line limit set
   for it, and `async/frame-defaults.ts` is an activated native-runtime entry whose path cannot leave the active
-  layer's list (`activation-demoted`).
+  layer's list (`activation-demoted`). Filed as [#7891](./7891-ir-frame-kind-neutral-types.md) (lead, 2026-12-06).
 - **Test helpers.** `kernel-type-error.ts` also exports `kernelText`, shared with the resolution kernel.
   `frame-kernel-ledger.ts` holds the module, ledger, `fn`, `get` and the fixed frame fields both frame kernels use,
   and the allocator over the ledger. The async kernel reserves its `async.value.undefined` stub only when the source
