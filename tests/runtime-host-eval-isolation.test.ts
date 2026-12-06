@@ -95,12 +95,18 @@ const providerBinary = readCachedRuntimeEvalProvider(
   defaultRuntimeEvalProviderCacheDir(),
   runtimeEvalProviderCacheKey(buildRuntimeEvalProviderSource(), computeCompilerBundleHash()),
 );
+const provider = providerBinary ? new WebAssembly.Module(providerBinary) : undefined;
 
-let compiled: CompileResult;
+/** Both direct-eval lowerings: the default (`legacy`) and `reified-host`, which promotes caller locals to cells. */
+const LOWERINGS = [{ directEval: "legacy" }, { directEval: "reified-host" }] as const;
+const compiled = new Map<string, CompileResult>();
 
 beforeAll(async () => {
-  compiled = await compile(SOURCE, { skipSemanticDiagnostics: true });
-  expect(compiled.success, compiled.errors.map((error) => error.message).join("\n")).toBe(true);
+  for (const options of LOWERINGS) {
+    const result = await compile(SOURCE, { skipSemanticDiagnostics: true, ...options });
+    expect(result.success, result.errors.map((error) => error.message).join("\n")).toBe(true);
+    compiled.set(options.directEval, result);
+  }
 });
 
 afterEach(() => {
@@ -108,23 +114,26 @@ afterEach(() => {
   delete (globalThis as Record<string, unknown>)[EVAL_ONLY];
 });
 
-async function instantiate(): Promise<Record<string, Function>> {
-  const imports = buildImports(compiled.imports, undefined, compiled.stringPool);
-  const { instance } = await WebAssembly.instantiate(compiled.binary, {
+async function instantiate(result: CompileResult): Promise<Record<string, Function>> {
+  const imports = buildImports(result.imports, undefined, result.stringPool);
+  const { instance } = await WebAssembly.instantiate(result.binary, {
     ...imports,
-    [RUNTIME_EVAL_IMPORT_MODULE]: instantiateRuntimeEvalNamespace(new WebAssembly.Module(providerBinary!)),
+    [RUNTIME_EVAL_IMPORT_MODULE]: instantiateRuntimeEvalNamespace(provider!),
   } as WebAssembly.Imports);
   imports.setInstance?.(instance);
-  return wrapExports(instance, { signatures: compiled.exportSignatures });
+  return wrapExports(instance, { signatures: result.exportSignatures });
 }
 
 describe("compiled eval call sites", () => {
-  it("import the native runtime-eval provider, not the removed host-eval imports", () => {
-    const names = compiled.imports.map((descriptor) => descriptor.name);
-    for (const removed of REMOVED_HOST_EVAL_IMPORTS) expect(names).not.toContain(removed);
-    const modules = WebAssembly.Module.imports(new WebAssembly.Module(compiled.binary)).map((entry) => entry.module);
-    expect(modules).toContain(RUNTIME_EVAL_IMPORT_MODULE);
-  });
+  it.each(LOWERINGS)(
+    "import the native runtime-eval provider, not the removed host-eval imports ($directEval)",
+    ({ directEval }) => {
+      const imports = WebAssembly.Module.imports(new WebAssembly.Module(compiled.get(directEval)!.binary));
+      for (const removed of REMOVED_HOST_EVAL_IMPORTS)
+        expect(imports.map((entry) => entry.name)).not.toContain(removed);
+      expect(imports.map((entry) => entry.module)).toContain(RUNTIME_EVAL_IMPORT_MODULE);
+    },
+  );
 
   it("keeps the default direct-eval lowering identical to the explicit legacy one", async () => {
     const source = `export function run(source: any): any { let value: any = 1; return eval(source); }`;
@@ -137,46 +146,51 @@ describe("compiled eval call sites", () => {
   });
 });
 
-describe.skipIf(!providerBinary)("eval in compiled code stays out of the host realm", () => {
-  it("does not see host globals, and its own globals do not reach the host", async () => {
-    (globalThis as Record<string, unknown>)[MAIN_ONLY] = 91;
-    const exports = await instantiate();
+describe.skipIf(!provider).each(LOWERINGS)(
+  "eval in compiled code stays out of the host realm ($directEval)",
+  ({ directEval }) => {
+    const instantiateLowering = () => instantiate(compiled.get(directEval)!);
 
-    expect(exports.evalSource(`typeof globalThis.${MAIN_ONLY}`)).toBe("undefined");
-    expect(exports.evalSource(`globalThis.${EVAL_ONLY} = 41; globalThis.${EVAL_ONLY}`)).toBe(41);
-    expect(exports.evalSource(`globalThis.${EVAL_ONLY} + 1`)).toBe(42);
-    expect((globalThis as Record<string, unknown>)[MAIN_ONLY]).toBe(91);
-    expect((globalThis as Record<string, unknown>)[EVAL_ONLY]).toBeUndefined();
-  });
+    it("does not see host globals, and its own globals do not reach the host", async () => {
+      (globalThis as Record<string, unknown>)[MAIN_ONLY] = 91;
+      const exports = await instantiateLowering();
 
-  it("hands eval-made objects and functions back to compiled code synchronously", async () => {
-    const exports = await instantiate();
+      expect(exports.evalSource(`typeof globalThis.${MAIN_ONLY}`)).toBe("undefined");
+      expect(exports.evalSource(`globalThis.${EVAL_ONLY} = 41; globalThis.${EVAL_ONLY}`)).toBe(41);
+      expect(exports.evalSource(`globalThis.${EVAL_ONLY} + 1`)).toBe(42);
+      expect((globalThis as Record<string, unknown>)[MAIN_ONLY]).toBe(91);
+      expect((globalThis as Record<string, unknown>)[EVAL_ONLY]).toBeUndefined();
+    });
 
-    expect(exports.evalObjectProperty("({ answer: 42 })")).toBe(42);
-    expect(exports.evalAndCall("(value) => value + 1", 41)).toBe(42);
-    exports.evalSource(`globalThis.${EVAL_ONLY} = 1`);
-    expect(exports.makeFunction(`return value + globalThis.${EVAL_ONLY}`)).toBe(42);
-  });
+    it("hands eval-made objects and functions back to compiled code synchronously", async () => {
+      const exports = await instantiateLowering();
 
-  it("keeps direct-eval cells live in the compiled instance", async () => {
-    const exports = await instantiate();
+      expect(exports.evalObjectProperty("({ answer: 42 })")).toBe(42);
+      expect(exports.evalAndCall("(value) => value + 1", 41)).toBe(42);
+      exports.evalSource(`globalThis.${EVAL_ONLY} = 1`);
+      expect(exports.makeFunction(`return value + globalThis.${EVAL_ONLY}`)).toBe(42);
+      expect(exports.evalSource(41)).toBe(41);
+    });
 
-    expect(exports.directEvalLocal("value = value + 2; value")).toBe(4242);
-    expect(exports.directEvalClosure("() => ++value")).toBe(42);
-    expect(exports.directEvalWriteBeforeThrow("value = 42; throw new Error('after write')")).toBe(42);
-    expect(exports.directEvalFunctionReassignment("fn = function(){ return 9; }")).toBe(9);
-    expect(() => exports.directEvalMissing("missingDirectEvalName")).toThrowError(
-      expect.objectContaining({ name: "ReferenceError" }),
-    );
-  });
+    it("keeps direct-eval cells live in the compiled instance", async () => {
+      const exports = await instantiateLowering();
 
-  it("reports standard errors to compiled catch and to the host", async () => {
-    const exports = await instantiate();
+      expect(exports.directEvalLocal("value = value + 2; value")).toBe(4242);
+      expect(exports.directEvalClosure("() => ++value")).toBe(42);
+      expect(exports.directEvalWriteBeforeThrow("value = 42; throw new Error('after write')")).toBe(42);
+      expect(exports.directEvalFunctionReassignment("fn = function(){ return 9; }")).toBe(9);
+      expect(() => exports.directEvalMissing("missingDirectEvalName")).toThrowError(
+        expect.objectContaining({ name: "ReferenceError" }),
+      );
+    });
 
-    expect(exports.catchesSyntaxError("@")).toBe(1);
-    expect(() => exports.evalSource("throw new RangeError('isolated boom')")).toThrowError(
-      expect.objectContaining({ name: "RangeError", message: "isolated boom" }),
-    );
-    expect(exports.evalSource(41)).toBe(41);
-  });
-});
+    it("reports standard errors to compiled catch and to the host", async () => {
+      const exports = await instantiateLowering();
+
+      expect(exports.catchesSyntaxError("@")).toBe(1);
+      expect(() => exports.evalSource("throw new RangeError('isolated boom')")).toThrowError(
+        expect.objectContaining({ name: "RangeError", message: "isolated boom" }),
+      );
+    });
+  },
+);

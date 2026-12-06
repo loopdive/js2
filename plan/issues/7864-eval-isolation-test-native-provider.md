@@ -13,7 +13,7 @@ task_type: test
 area: tests
 goal: ir-full-coverage
 sprint: current
-related: [6979, 7860, 7861]
+related: [6979, 7860, 7861, 7865, 7866, 7867, 7868]
 ---
 
 # #7864 — Rewrite the eval-isolation test against the native eval path
@@ -32,11 +32,13 @@ now runs in the native runtime-eval provider (`js2wasm:runtime-eval`), which is 
 
 Test-only, in that file. The project lead decided: rewrite it, do not retire it.
 
-- **Same compiled source.** No `directEval: "reified-host"` option.
+- **Same compiled source, under both direct-eval lowerings:** the default (`legacy`) and `reified-host`. The original
+  ran its direct-eval rows on `reified-host`, and the option still emits a different binary.
 - **Link the interpreter provider** with `instantiateRuntimeEvalNamespace` (`scripts/runtime-eval-provider.mjs`).
   Read it from the `.test262-cache` that `node scripts/build-runtime-eval-provider.mjs` writes.
 - **Compile-shape rows, which always run:**
-  - none of the three removed imports is present, and the module imports `js2wasm:runtime-eval`;
+  - under each lowering, the binary's imports include none of the three removed names, and they include
+    `js2wasm:runtime-eval`;
   - the existing "default direct-eval lowering equals `legacy`" row stays.
 - **Behaviour rows, kept from the original:**
   - host globals are invisible to eval, and eval globals do not reach the host;
@@ -52,19 +54,28 @@ Test-only, in that file. The project lead decided: rewrite it, do not retire it.
   - the Worker fixture build.
 
 Acceptance:
-- 6/6 with the provider built;
-- 2 passed / 4 skipped without it;
+- 11/11 with the provider built;
+- 3 passed / 8 skipped without it;
 - no row asserts a removed mechanism.
 
 ## Result
 
-Both acceptance cases hold locally (Node 22).
+Both acceptance cases hold locally (Node 22). Review round 1 (REQUEST-CHANGES on 96ed58de) asked for three changes,
+all made:
+- run the behaviour rows over both lowerings;
+- read import names and modules from the binary;
+- build the provider module once.
 
-Observations for the lead (not changed here):
+Follow-ups, each filed as a plan on the docs PR:
 
-- `eval("missingDirectEvalName")` throws a `ReferenceError` whose message is "intrinsicErrorConstructor is not
-  defined", not the missing name. The provider seems to report its own internal error. The row checks only `name`.
-- `buildImports(..., { dynamicCode: "deny" })` no longer stops eval in a compiled module, because no host import is
-  involved. `src/runtime-node-eval-worker.ts` and the `evaluator` policy have no caller left on that path.
-- CI's root-suite shards build only the refusal provider (`--refusal-only`), so the behaviour rows skip there. Running
-  them in CI would need the full provider in the shard's preparation step.
+- [#7865](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7865-native-eval-ignores-dynamiccode-deny):
+  `buildImports(..., { dynamicCode: "deny" })` no longer stops eval in a compiled module, because no host import is
+  involved any more.
+- [#7866](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7866-retire-node-eval-worker-evaluator-policy): the
+  Node eval Worker and the `evaluator` policy have no caller left. The `directEval` doc comment in `src/index.ts`
+  still describes `env::__extern_direct_eval`.
+- [#7867](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7867-runtime-eval-provider-missing-call-helpers):
+  `eval("missingDirectEvalName")` throws "intrinsicErrorConstructor is not defined", because `call-helpers.ts` is
+  missing from the provider.
+- [#7868](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7868-root-suite-full-runtime-eval-provider): CI's
+  root-suite shards build only the refusal provider, so these behaviour rows never run in CI.
