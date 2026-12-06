@@ -163,13 +163,6 @@ const exclusionCases = [
   ["computed fround", `export function f(x: number): number { return Math["fround"](x); }`],
   ["optional invocation", `export function f(x: number): number { return Math.fround?.(x); }`],
   ["optional receiver", `export function f(x: number): number { return Math?.fround(x); }`],
-  [
-    "wrong arity",
-    `export function f(x: number): number {
-      // @ts-expect-error #5135 intentionally exercises extra arity.
-      return Math.fround(x, x);
-    }`,
-  ],
   ["spread argument", `export function f(x: number): number { return Math.fround(...([x] as [number])); }`],
   [
     "non-number argument",

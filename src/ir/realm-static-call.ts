@@ -23,7 +23,7 @@ import {
   type FunctionObjectLoweringHost,
 } from "./function-object-lowering.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import { IR_MATH_METHOD_TABLE } from "./select.js";
+import { IR_MATH_METHOD_TABLE, mathParameters, mathPlanIsVariadic } from "./math-method-table.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
@@ -237,28 +237,29 @@ function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier:
     !Object.hasOwn(IR_MATH_METHOD_TABLE, callee.name.text)
   )
     return undefined;
-  const plan = IR_MATH_METHOD_TABLE[callee.name.text]!;
-  return call.arguments.length === plan.arity || plan.intrinsic === "math.min" || plan.intrinsic === "math.max"
-    ? plan
-    : undefined;
+  return IR_MATH_METHOD_TABLE[callee.name.text]!;
 }
 
-/** Evaluate all arguments before ToNumber, including arguments after a NaN. */
+/**
+ * Evaluate all arguments before ToNumber, including arguments after a NaN. `min` and `max` convert every argument;
+ * any other method converts its parameters only, reading a missing one as `undefined` (NaN) and dropping an extra one
+ * once evaluated (§21.3.2).
+ */
 export function lowerRealmMathCall(call: ts.CallExpression, host: FunctionObjectLoweringHost): IrValueId | undefined {
   const plan = realmMathPlan(call, host.foldsBuiltinMember);
   if (!plan) return undefined;
-  const args = call.arguments
-    .map((arg) => host.lowerExpression(arg))
-    .map((v, i) => realmToNumber(v, call.arguments[i]!, host));
+  const values = call.arguments.map((arg) => host.lowerExpression(arg));
   const position = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart());
-  const emit = (values: IrValueId[]) =>
-    host.builder.emitIntrinsic(plan.intrinsic, values, { line: position.line + 1, column: position.character });
-  if (args.length === plan.arity) return emit(args);
+  const emit = (operands: IrValueId[]) =>
+    host.builder.emitIntrinsic(plan.intrinsic, operands, { line: position.line + 1, column: position.character });
+  const f64 = (value: number) => host.builder.emitConst({ kind: "f64", value }, irVal({ kind: "f64" }));
+  const toNumber = (v: IrValueId, i: number) => realmToNumber(v, call.arguments[i]!, host);
+  if (!mathPlanIsVariadic(plan)) {
+    return emit(mathParameters(plan, values.slice(0, plan.arity).map(toNumber), () => f64(NaN)));
+  }
+  const args = values.map(toNumber);
   if (args.length) return args.reduce((a, b) => emit([a, b]));
-  return host.builder.emitConst(
-    { kind: "f64", value: plan.intrinsic === "math.min" ? Infinity : -Infinity },
-    irVal({ kind: "f64" }),
-  );
+  return f64(plan.intrinsic === "math.min" ? Infinity : -Infinity);
 }
 
 /**

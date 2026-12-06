@@ -18203,6 +18203,14 @@
       "nextBoundary": "Source scan of the keys a program may write on a realm object (#7350, the write half of builtin-global-binding.ts's member rule); moves with builtin-global-binding.ts under frontend/ts."
     },
     {
+      "path": "src/ir/math-method-table.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The Math method table names its intrinsics through nodes.ts and intrinsics.ts types; it becomes clean ir-core with them."
+    },
+    {
       "path": "src/ir/realm-static-call.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

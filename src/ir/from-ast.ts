@@ -135,6 +135,7 @@ import {
   type RealmParseName,
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathParameters } from "./math-method-table.js";
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
 import { referencesNamed } from "./dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
@@ -413,7 +414,6 @@ import {
   expressionStatementMutatesAtTopLevel,
   irClosureSignatureFromFunctionTypeNode,
   peelAssignmentChain,
-  IR_MATH_METHOD_TABLE,
   admittedOpenCarrierHome,
   admittedOwnPropertyCallMethod,
 } from "./select.js";
@@ -9494,7 +9494,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     if (host.createsFunctionObjects()) {
       const value = lowerRealmMathCall(expr, host);
       if (value !== undefined) return value;
-    } else if (plan !== undefined && expr.arguments.length === plan.arity) {
+    } else if (plan !== undefined && mathCallArgumentsFit(plan, expr.arguments.length)) {
       const args = expr.arguments.map((argExpr) => {
         const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
         const argType = cx.builder.typeOf(arg);
@@ -9502,8 +9502,10 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         const detail = `Math.${methodName} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`;
         return demoteToLegacy("method-call-unsupported", `ir/from-ast: ${detail}`);
       });
-      const position = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
-      return cx.builder.emitIntrinsic(plan.intrinsic, args, { line: position.line + 1, column: position.character });
+      const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
+      const nan = () => cx.builder.emitConst({ kind: "f64", value: NaN }, irVal({ kind: "f64" }));
+      const operands = mathParameters(plan, args, nan);
+      return cx.builder.emitIntrinsic(plan.intrinsic, operands, { line: line + 1, column: character });
     }
     if (!host.createsFunctionObjects() || methodName !== "pow")
       demoteToLegacy("method-call-unsupported", `ir/from-ast: Math.${methodName} not in IR whitelist (${cx.funcName})`);

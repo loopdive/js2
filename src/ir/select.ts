@@ -121,18 +121,12 @@ import { selectWithEnvironmentClosures } from "./with-environment.js";
 // (#1373b C-1) Pure-syntactic async helpers from the LEAF module (safe for
 // ir/* — async-static.ts imports only ts-api, so no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async-static.js";
-import {
-  closureSignatureEquals,
-  type IrClassShape,
-  type IrClosureSignature,
-  type IrIntrinsicBackendComposite,
-  type IrIntrinsicBackendSequence,
-  type IrType,
-} from "./nodes.js";
+import { closureSignatureEquals, type IrClassShape, type IrClosureSignature, type IrType } from "./nodes.js";
 import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imported-functions.js";
 import { programCallablePhase1Verdict, visitProgramCallableUse } from "./program-callable-selection.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { lowersAsPreparedComponent } from "./prepared-component-ownership.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, type IrMathMethodPlan } from "./math-method-table.js";
 import { admitAmbientGlobalFunctionCall } from "./ambient-global-function-call.js";
 import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "./builtin-proto-member.js";
 import * as objectStatics from "./object-statics.js";
@@ -206,7 +200,6 @@ import type {
 } from "./module-bindings.js";
 import type { IrFnctorAdmission, IrFnctorSelectionAdmissionResolver, LatticeType, TypeMap } from "./propagate.js";
 import type { RecursiveTypeEvidence } from "./type-evidence.js";
-import type { IntrinsicId } from "./intrinsics.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./ambient-typeof.js";
 import { matchRegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
 import { regExpMatchReadValueAdmitted, regExpMatchUseAdmitted } from "./regexp-match-uses.js";
@@ -381,86 +374,6 @@ function takeShapeRejectDetail(): string | undefined {
   const d = shapeRejectDetail ?? undefined;
   shapeRejectDetail = null;
   return d;
-}
-
-export type IrMathMethodPlan =
-  | {
-      readonly arity: 1;
-      readonly intrinsic: IntrinsicId;
-      readonly op: "f64.abs" | "f64.sqrt" | "f64.floor" | "f64.ceil" | "f64.trunc";
-    }
-  | {
-      readonly arity: 1;
-      readonly intrinsic: IntrinsicId;
-      readonly sequence: IrIntrinsicBackendSequence;
-    }
-  | {
-      readonly arity: 1 | 2;
-      readonly intrinsic: IntrinsicId;
-      readonly composite: IrIntrinsicBackendComposite;
-    }
-  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId };
-
-/**
- * Exact-arity Math surface shared by selection, call-graph closure, and the
- * AST→IR builder. Every accepted method becomes a versioned semantic
- * intrinsic. `op` remains the selector compatibility signal for the five
- * single-op methods, while `sequence` and `composite` mark closed native
- * multi-op paths; provider selection is performed after middle-end transforms.
- * Keeping arity here prevents selector/builder drift and preserves ambient-
- * Math identity checks.
- */
-export const IR_MATH_METHOD_TABLE: Readonly<Record<string, IrMathMethodPlan>> = {
-  abs: { arity: 1, intrinsic: "math.abs", op: "f64.abs" },
-  sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
-  floor: { arity: 1, intrinsic: "math.floor", op: "f64.floor" },
-  fround: { arity: 1, intrinsic: "math.fround", sequence: "f64.fround" },
-  ceil: { arity: 1, intrinsic: "math.ceil", op: "f64.ceil" },
-  clz32: { arity: 1, intrinsic: "math.clz32", composite: "math.clz32" },
-  imul: { arity: 2, intrinsic: "math.imul", composite: "math.imul" },
-  max: { arity: 2, intrinsic: "math.max", composite: "math.max" },
-  min: { arity: 2, intrinsic: "math.min", composite: "math.min" },
-  trunc: { arity: 1, intrinsic: "math.trunc", op: "f64.trunc" },
-  asin: { arity: 1, intrinsic: "math.asin" },
-  acos: { arity: 1, intrinsic: "math.acos" },
-  asinh: { arity: 1, intrinsic: "math.asinh" },
-  acosh: { arity: 1, intrinsic: "math.acosh" },
-  atan: { arity: 1, intrinsic: "math.atan" },
-  atanh: { arity: 1, intrinsic: "math.atanh" },
-  cbrt: { arity: 1, intrinsic: "math.cbrt" },
-  round: { arity: 1, intrinsic: "math.round" },
-  sign: { arity: 1, intrinsic: "math.sign" },
-  sin: { arity: 1, intrinsic: "math.sin" },
-  cos: { arity: 1, intrinsic: "math.cos" },
-  tan: { arity: 1, intrinsic: "math.tan" },
-  sinh: { arity: 1, intrinsic: "math.sinh" },
-  cosh: { arity: 1, intrinsic: "math.cosh" },
-  tanh: { arity: 1, intrinsic: "math.tanh" },
-  exp: { arity: 1, intrinsic: "math.exp" },
-  expm1: { arity: 1, intrinsic: "math.expm1" },
-  log: { arity: 1, intrinsic: "math.log" },
-  log10: { arity: 1, intrinsic: "math.log10" },
-  log1p: { arity: 1, intrinsic: "math.log1p" },
-  log2: { arity: 1, intrinsic: "math.log2" },
-  pow: { arity: 2, intrinsic: "math.pow" },
-  atan2: { arity: 2, intrinsic: "math.atan2" },
-};
-
-/** Compatibility view for callers/tests that only need the method names. */
-export const IR_MATH_UNARY_WHITELIST: ReadonlySet<string> = new Set(
-  Object.entries(IR_MATH_METHOD_TABLE)
-    .filter(([, plan]) => plan.arity === 1)
-    .map(([name]) => name),
-);
-
-/**
- * Map a whitelisted `Math.<name>` to its corresponding IR `f64.<op>` tag.
- * Lives next to the whitelist so callers (selector + lowerer) share one
- * source of truth.
- */
-export function mathUnaryToIrOp(name: string): "f64.abs" | "f64.sqrt" | "f64.floor" | "f64.ceil" | "f64.trunc" | null {
-  const plan = IR_MATH_METHOD_TABLE[name];
-  return plan && "op" in plan ? plan.op : null;
 }
 
 export interface IrSelection {
@@ -8694,7 +8607,7 @@ function expressionIsProvenNumber(expr: ts.Expression, seen = new Set<ts.Variabl
       selectorSeesAmbientBinding(recv) &&
       plan !== undefined &&
       selectorSupportsMathPlan(plan, candidate) &&
-      candidate.arguments.length === plan.arity &&
+      mathCallArgumentsFit(plan, candidate.arguments.length) &&
       candidate.arguments.every((arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg, seen))
     );
   }
@@ -9007,7 +8920,7 @@ function exactNumericExponentiationOperand(
         !selectorSeesAmbientBinding(receiver) ||
         plan === undefined ||
         !selectorSupportsMathPlan(plan, candidate) ||
-        candidate.arguments.length !== plan.arity
+        !mathCallArgumentsFit(plan, candidate.arguments.length)
       ) {
         return false;
       }
@@ -13044,7 +12957,7 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
         !scope.has(expr.expression.expression.text) &&
         mathPlan !== undefined &&
         selectorSupportsMathPlan(mathPlan, expr) &&
-        expr.arguments.length === mathPlan.arity
+        mathCallArgumentsFit(mathPlan, expr.arguments.length)
       ) {
         return expr.arguments.every(
           (arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg) && isPhase1Expr(arg, scope, localClasses),
