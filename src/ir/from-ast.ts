@@ -66,6 +66,7 @@ import { isPlannedScriptVarClosure } from "./function-member-closure-plan.js";
 import {
   isCommaExpression,
   isLexicalBindingWrite,
+  isNonReferenceName,
   skipOuterExpressions,
   stripParens as peelParensExpr,
 } from "../shared/binding-writes.js";
@@ -4862,10 +4863,6 @@ function lowerResolvedModuleBindingTdzCheck(name: string, binding: ModuleBinding
         [nullExt],
         irVal({ kind: "externref" }),
       );
-      if (referenceError === null) {
-        // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-        throw new Error(`ir/from-ast: ReferenceError constructor returned no value (${cx.funcName})`);
-      }
       cx.builder.emitThrow(referenceError);
     });
     cx.builder.emitIfStmt({ cond, then: thenBody, else: [] });
@@ -4884,10 +4881,7 @@ function lowerHostDateSnapshotExpression(expr: ts.NewExpression, cx: LowerCtx): 
   const plan = cx.hostDateSnapshots?.get(expr);
   if (!plan) return undefined;
   requireMatchingLoweringPlanOwner("host Date snapshot", plan.ownerUnitId, cx.ownerUnitId, cx.funcName);
-  const snapshot = cx.builder.emitCall(plan.target, [], irVal({ kind: "f64" }));
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (snapshot === null) throw new Error(`ir/from-ast: host Date snapshot produced no value (${cx.funcName})`);
-  return snapshot;
+  return cx.builder.emitCall(plan.target, [], irVal({ kind: "f64" }));
 }
 
 function lowerHostDateGetterCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
@@ -4909,14 +4903,11 @@ function lowerHostDateGetterCall(expr: ts.CallExpression, cx: LowerCtx): IrValue
     // invariant (producer-promise): the carrier the producer promised was dropped — #4502.
     throw new Error(`ir/from-ast: host Date snapshot lost its f64 timestamp carrier (${cx.funcName})`);
   }
-  const result = cx.builder.emitCall(
+  return cx.builder.emitCall(
     irIntrinsicFuncRef(irDateSnapshotGetterSymbol(plan.getter)),
     [receiver],
     irVal({ kind: "f64" }),
   );
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (result === null) throw new Error(`ir/from-ast: host Date getter produced no value (${cx.funcName})`);
-  return result;
 }
 
 function logicalVectorMismatch(funcName: string, detail: string): never {
@@ -5195,13 +5186,10 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
           `host global "${expr.text}"`,
           cx,
         );
-        const r = cx.builder.emitCall(irImportFuncRef("env", global.importName), [], {
+        return cx.builder.emitCall(irImportFuncRef("env", global.importName), [], {
           kind: "extern",
           className: global.className,
         });
-        // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-        if (r === null) throw new Error(`ir/from-ast: host global "${expr.text}" produced no result in ${cx.funcName}`);
-        return r;
       }
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);
@@ -5485,16 +5473,7 @@ function lowerArrayLiteral(expr: ts.ArrayLiteralExpression, cx: LowerCtx, hint: 
     const denseFill = denseFillPlanForLiteral(expr);
     if (denseFill && vecValueType.kind !== "i32") {
       const bound = lowerExpr(denseFill.bound, cx, irVal({ kind: "f64" }));
-      const allocated = cx.builder.emitCall(
-        irIntrinsicFuncRef(vecNewSizedProviderSymbol(hint, vec)),
-        [bound],
-        vecResultType,
-      );
-      if (allocated === null) {
-        // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-        throw new Error(`ir/from-ast: sized vec allocation produced no result (${cx.funcName})`);
-      }
-      return allocated;
+      return cx.builder.emitCall(irIntrinsicFuncRef(vecNewSizedProviderSymbol(hint, vec)), [bound], vecResultType);
     }
     return cx.builder.emitVecNewFixed([], hintElemIr, vecResultType);
   }
@@ -7198,12 +7177,7 @@ function lowerElementAccess(expr: ts.ElementAccessExpression, cx: LowerCtx, hint
             `ir/from-ast: inferred linear vector read is not proven in bounds (${cx.funcName})`,
           );
         }
-        const value = cx.builder.emitCall(irIntrinsicFuncRef("__arr_get"), [recv, idxI32], elemIr);
-        if (value === null) {
-          // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-          throw new Error(`ir/from-ast: forwarding-aware vec read produced no value (${cx.funcName})`);
-        }
-        return value;
+        return cx.builder.emitCall(irIntrinsicFuncRef("__arr_get"), [recv, idxI32], elemIr);
       }
       // (#3734) Invariant R — a narrowed i32 vector widens back to the f64
       // every consumer of an element read expects. `scalarVecReceiver` (the
@@ -7388,12 +7362,7 @@ function importedMissingArgument(
     val?.kind === "externref" ||
     val?.kind === "ref_extern";
   if (hostExternCarrier) {
-    const undefinedValue = cx.builder.emitCall(irImportFuncRef("env", "__get_undefined"), [], expected);
-    if (undefinedValue === null) {
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      throw new Error(`ir/from-ast: __get_undefined unexpectedly returned void (${cx.funcName})`);
-    }
-    return undefinedValue;
+    return cx.builder.emitCall(irImportFuncRef("env", "__get_undefined"), [], expected);
   }
   demoteToLegacy(
     "imported-call-planning-unsupported",
@@ -7996,12 +7965,7 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: LowerCtx): IrValueId 
     keyName !== undefined
       ? cx.builder.emitBox(cx.builder.emitStringConst(keyName), irDynamic(JS_TAG_IDS.String))
       : lowerCarrierOperand(keyExpr!, "delete", cx);
-  const result = cx.builder.emitCall(irRuntimeFuncRef(symbol), [receiver, key], irVal({ kind: "i32", boolean: true }));
-  if (result === null) {
-    // invariant (producer-promise): a runtime helper declared non-void returned no SSA value — #4502.
-    throw new Error(`ir/from-ast: dynamic delete produced no value in ${cx.funcName}`);
-  }
-  return result;
+  return cx.builder.emitCall(irRuntimeFuncRef(symbol), [receiver, key], irVal({ kind: "i32", boolean: true }));
 }
 
 /**
@@ -8240,14 +8204,11 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
       lengthType?.kind === "i32"
         ? lengthRaw
         : cx.builder.emitUnary("i32.trunc_sat_f64_s", lengthRaw, irVal({ kind: "i32" }));
-    const result = cx.builder.emitCall(
+    return cx.builder.emitCall(
       irIntrinsicFuncRef(IR_HOLEY_ARRAY_NEW),
       [lengthI32],
       irVec(irVal({ kind: "externref" }), true),
     );
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    if (result === null) throw new Error(`ir/from-ast: sparse Array allocator returned void (${cx.funcName})`);
-    return result;
   }
 
   // Slice 10 (#1169i): host extern class (RegExp, Uint8Array, …) normally
@@ -8709,16 +8670,11 @@ function lowerRegExpCarrierCall(
     );
   }
   const { helper, result: resultKind } = REGEXP_CARRIER_METHODS[method];
-  const result = cx.builder.emitCall(
+  return cx.builder.emitCall(
     irRuntimeFuncRef(helper),
     [receiver, cx.builder.emitCoerceToExternref(subject)],
     resultKind === "boolean" ? irVal({ kind: "i32", boolean: true }) : irDynamic(),
   );
-  if (result === null) {
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    throw new Error(`ir/from-ast: standalone RegExp helper returned void (${cx.funcName})`);
-  }
-  return result;
 }
 
 /** (#7106 lever R) `expr` is a carrier call the host-free lanes lower in-module (`lowerRegExpCarrierCall`). */
@@ -8779,12 +8735,7 @@ function tryLowerNumberToStringCall(
     cx.resolver?.hasHostNumberToString?.() === true
   ) {
     const target = cx.resolver.preparedAsyncNumberToStringTarget?.(expr) ?? irImportFuncRef("env", "number_toString");
-    const r = cx.builder.emitCall(target, [recv], { kind: "string" });
-    if (r === null) {
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      throw new Error(`ir/from-ast: number_toString produced no result in ${cx.funcName}`);
-    }
-    return r;
+    return cx.builder.emitCall(target, [recv], { kind: "string" });
   }
 
   // (#4462) The same call in a HOST-FREE lane — see `lowerNativeNumberToString`.
@@ -8815,10 +8766,7 @@ function lowerPreparedAsyncDateNow(
     // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
     throw new Error(`ir/from-ast: prepared Date.now proof diverged in ${cx.funcName}`);
   }
-  const result = cx.builder.emitCall(target, [], irVal({ kind: "f64" }));
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (result === null) throw new Error(`ir/from-ast: prepared Date.now returned void in ${cx.funcName}`);
-  return result;
+  return cx.builder.emitCall(target, [], irVal({ kind: "f64" }));
 }
 
 function lowerReceiverFirstDynamicMethod(
@@ -8853,10 +8801,7 @@ function lowerReceiverFirstDynamicMethod(
     }
     args.push(cx.builder.typeOf(carrier).kind === "dynamic" ? carrier : cx.builder.emitCoerceToExternref(carrier));
   }
-  const result = cx.builder.emitCall(irRuntimeFuncRef(plan.funcName), args, irDynamic());
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (result === null) throw new Error(`ir/from-ast: ${description} returned void (${cx.funcName})`);
-  return result;
+  return cx.builder.emitCall(irRuntimeFuncRef(plan.funcName), args, irDynamic());
 }
 
 /**
@@ -8935,16 +8880,11 @@ function tryLowerNativeMapMethodCall(
     }
     args.push(value);
   }
-  const result = cx.builder.emitCall(
+  return cx.builder.emitCall(
     irRuntimeFuncRef(methodName === "get" ? IR_NATIVE_MAP_GET_NUM_FN : IR_NATIVE_MAP_SET_NUM_FN),
     args,
     irVal({ kind: "externref" }),
   );
-  if (result === null) {
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    throw new Error(`ir/from-ast: native Map .${methodName} adapter returned void (${cx.funcName})`);
-  }
-  return result;
 }
 
 /** ES5 `Object.defineProperty` the `Object` statics table (#7338) did not admit: the selector refuses it. */
@@ -9069,10 +9009,7 @@ function tryLowerNativeMapConstruction(expr: ts.NewExpression, cx: LowerCtx): Ir
   if (cx.resolver?.isAmbientBinding?.(expr.expression) === false) return null;
   const storageType = cx.resolver?.ensureNativeMapStorageType?.();
   if (!storageType) return null;
-  const result = cx.builder.emitCall(irRuntimeFuncRef(IR_NATIVE_MAP_NEW_FN), [], storageType);
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (result === null) throw new Error(`ir/from-ast: native Map allocator returned void (${cx.funcName})`);
-  return result;
+  return cx.builder.emitCall(irRuntimeFuncRef(IR_NATIVE_MAP_NEW_FN), [], storageType);
 }
 
 function lowerMethodCallWithSourcePlan(
@@ -9137,12 +9074,7 @@ function lowerDynamicOperands(operands: readonly ts.Expression[], cx: LowerCtx, 
 function lowerArrayPrototypeBorrowCall(borrow: PrototypeBorrowCall, cx: LowerCtx): IrValueId {
   const target = irArrayPrototypeBorrowHelperName(borrow.method, borrow.args.length);
   const operands = lowerDynamicOperands([borrow.receiver, ...borrow.args], cx, `${target} operand`);
-  const result = cx.builder.emitCall(irRuntimeFuncRef(target), operands, irDynamic());
-  if (result === null) {
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    throw new Error(`ir/from-ast: ${target} produced no result in ${cx.funcName}`);
-  }
-  return result;
+  return cx.builder.emitCall(irRuntimeFuncRef(target), operands, irDynamic());
 }
 
 /**
@@ -9229,10 +9161,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       );
     }
     for (const argument of expr.arguments) lowerDiscardedExpression(argument, cx);
-    const result = cx.builder.emitCall(target, [], irVal({ kind: "externref" }));
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    if (result === null) throw new Error(`ir/from-ast: Function.prototype helper returned void (${cx.funcName})`);
-    return result;
+    return cx.builder.emitCall(target, [], irVal({ kind: "externref" }));
   }
 
   // (#4461) `<moduleMap>.get(k)` / `.set(k, v)` where the binding's storage is
@@ -9352,10 +9281,6 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       }
 
       const part = cx.builder.emitCall(irRuntimeFuncRef(plan.funcName), [code], { kind: "string" });
-      if (part === null) {
-        // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-        throw new Error(`ir/from-ast: String.fromCharCode helper produced no result (${cx.funcName})`);
-      }
       result = result === null ? part : cx.builder.emitStringConcat(result, part);
     }
     return result!;
@@ -9611,14 +9536,11 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         `ir/from-ast: sparse filter callback is not a callable carrier (${cx.funcName})`,
       );
     }
-    const result = cx.builder.emitCall(
+    return cx.builder.emitCall(
       irRuntimeFuncRef("__hof_holey_array_filter"),
       [cx.builder.emitCoerceToExternref(recv), callbackExtern, emitDefaultExternArg(cx, { kind: "externref" })],
       irVal({ kind: "externref" }),
     );
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    if (result === null) throw new Error(`ir/from-ast: sparse filter provider returned void (${cx.funcName})`);
-    return result;
   }
 
   if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType.kind === "dynamic"))
@@ -9648,16 +9570,11 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
         );
       }
       const key = cx.builder.emitBox(cx.builder.emitStringConst(methodName), irDynamic(JS_TAG_IDS.String));
-      const result = cx.builder.emitCall(
+      return cx.builder.emitCall(
         irRuntimeFuncRef(IR_DYN_STRING_REPLACE_FN),
         [recv, key, dynamicReplacement],
         irDynamic(),
       );
-      if (result === null) {
-        // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-        throw new Error(`ir/from-ast: dynamic string replace produced no result in ${cx.funcName}`);
-      }
-      return result;
     }
     if (expr.arguments.some(ts.isSpreadElement)) {
       throw new IrUnsupportedError(
@@ -9690,12 +9607,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       : arity === 0
         ? IR_DYN_METHOD_CALL_0_FN
         : IR_DYN_METHOD_CALL_1_FN;
-    const result = cx.builder.emitCall(irRuntimeFuncRef(target), dynamicArgs, irDynamic());
-    if (result === null) {
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      throw new Error(`ir/from-ast: dynamic method .${methodName}(...) produced no result in ${cx.funcName}`);
-    }
-    return result;
+    return cx.builder.emitCall(irRuntimeFuncRef(target), dynamicArgs, irDynamic());
   }
 
   // #3522 parameterized object-method ownership. A selector-certified
@@ -9740,10 +9652,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       );
     }
     const digitValue = cx.builder.emitConst({ kind: "f64", value: digits }, irVal({ kind: "f64" }));
-    const r = cx.builder.emitCall(irImportFuncRef("env", "number_toFixed"), [recv, digitValue], { kind: "string" });
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    if (r === null) throw new Error(`ir/from-ast: number_toFixed produced no result in ${cx.funcName}`);
-    return r;
+    return cx.builder.emitCall(irImportFuncRef("env", "number_toFixed"), [recv, digitValue], { kind: "string" });
   }
 
   // #4576 — native-string lanes expose the same bounded literal-digits slice
@@ -9892,12 +9801,6 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
           [sentinel, packed],
           irVal({ kind: "externref" }),
         );
-        if (wrapped === null) {
-          // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-          throw new Error(
-            `ir/from-ast: ${HOST_CALLBACK_WRAP_CAPABILITY_RECORD.field} produced no value in ${cx.funcName}`,
-          );
-        }
         args.push(wrapped);
         continue;
       }
@@ -10116,10 +10019,6 @@ function lowerStringMethodCall(
     operands.push(omittedStringMethodArgument(parameter.omitted!, recv, receiverExpr, cx));
   }
   const r = cx.builder.emitCall(irIntrinsicFuncRef(plan.helper), operands, STRING_METHOD_RESULT_TYPES[plan.result]);
-  if (r === null) {
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    throw new Error(`ir/from-ast: String.${methodName} produced void result (${cx.funcName})`);
-  }
   return plan.result === "index" ? cx.builder.emitUnary("f64.convert_i32_s", r, irVal({ kind: "f64" })) : r;
 }
 
@@ -11120,11 +11019,7 @@ function lowerForInStatement(stmt: ts.ForInStatement, cx: LowerCtx): void {
   const externref = irVal({ kind: "externref" });
   const i32 = irVal({ kind: "i32" });
   const keys = cx.builder.emitCall(plan.keys, [receiver], externref);
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (keys === null) throw new Error(`ir/from-ast: for-in keys helper returned void in ${cx.funcName}`);
   const length = cx.builder.emitCall(plan.len, [keys], i32);
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (length === null) throw new Error(`ir/from-ast: for-in length helper returned void in ${cx.funcName}`);
 
   const counterSlot = cx.builder.declareSlot("__forin_i", { kind: "i32" });
   // The loop keeps the key in a slot of its own only where the head names no binding (`forInHead`).
@@ -11570,17 +11465,11 @@ function emitProvenCharReadI32(call: ts.CallExpression, proof: CharReadProof, cx
   if (proof.hoist) {
     const flat = cx.builder.emitSlotReadAs(proof.hoist.flatSlot, { kind: "string" });
     const index = lowerCharReadIndexI32(indexExpr, cx);
-    const read = cx.builder.emitCall(irIntrinsicFuncRef(proof.hoist.readFuncName), [flat, index], IR_I32);
-    // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-    if (read === null) throw new Error(`ir/from-ast: hoisted char read produced void (${cx.funcName})`);
-    return read;
+    return cx.builder.emitCall(irIntrinsicFuncRef(proof.hoist.readFuncName), [flat, index], IR_I32);
   }
   const recv = lowerExpr(receiverExpr, cx, { kind: "string" });
   const index = lowerCharReadIndexI32(indexExpr, cx);
-  const read = cx.builder.emitCall(irIntrinsicFuncRef(proof.trustedFuncName!), [recv, index], IR_I32);
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (read === null) throw new Error(`ir/from-ast: trusted char read produced void (${cx.funcName})`);
-  return read;
+  return cx.builder.emitCall(irIntrinsicFuncRef(proof.trustedFuncName!), [recv, index], IR_I32);
 }
 
 /**
@@ -12074,7 +11963,7 @@ function lowerForOfDynamic(
   // reads is in its TDZ there (§14.7.5.6 step 2), a ReferenceError this lowering does not raise.
   const readsHead = ts.isIdentifier(stmt.expression)
     ? stmt.expression.text === name.text
-    : referencesNamed(name, stmt.expression).length > 0;
+    : referencesNamed(name, stmt.expression).some((id) => !isNonReferenceName(id));
   if ((flags & ts.NodeFlags.BlockScoped) === 0 || readsHead)
     throw new IrUnsupportedError(
       "body-shape-rejected",
@@ -13937,12 +13826,7 @@ function emitUnaryToNumber(
   // not silently widen every host-class externref unary expression.
   if (randType.kind === "extern" && randType.className === "Object") {
     const primitive = emitToPrimitive(cx.builder, rand, "default");
-    const number = cx.builder.emitCall(irRuntimeFuncRef("__unbox_number"), [primitive], irVal({ kind: "f64" }));
-    if (number === null) {
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      throw new Error(`ir/from-ast: __unbox_number produced no value in ${cx.funcName}`);
-    }
-    return number;
+    return cx.builder.emitCall(irRuntimeFuncRef("__unbox_number"), [primitive], irVal({ kind: "f64" }));
   }
   // #3522 — selector-certified closed OrdinaryToPrimitive literals contain
   // only zero-arity valueOf/toString closures with primitive returns and no
@@ -13967,16 +13851,11 @@ function emitUnaryToNumber(
         return cx.builder.emitUnary("f64.convert_i32_s", primitive, irVal({ kind: "f64" }));
       }
       if (primitiveType.kind === "string") {
-        const number = cx.builder.emitCall(
+        return cx.builder.emitCall(
           irRuntimeFuncRef("__unbox_number"),
           [cx.builder.emitCoerceToExternref(primitive)],
           irVal({ kind: "f64" }),
         );
-        if (number === null) {
-          // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-          throw new Error(`ir/from-ast: string OrdinaryToPrimitive result produced no number in ${cx.funcName}`);
-        }
-        return number;
       }
     }
   }
@@ -14517,12 +14396,7 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
         cx.builder.emitTagTest(lhs, JS_TAG_IDS.Object),
         () => {
           const payload = cx.builder.emitUnbox(lhs, JS_TAG_IDS.Object);
-          const result = cx.builder.emitCall(irRuntimeFuncRef(wrapperPlan.funcName), [payload], resultType);
-          if (result === null) {
-            // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-            throw new Error(`ir/from-ast: ${wrapperPlan.funcName} produced no result in ${cx.funcName}`);
-          }
-          return result;
+          return cx.builder.emitCall(irRuntimeFuncRef(wrapperPlan.funcName), [payload], resultType);
         },
         () => cx.builder.emitConst({ kind: "i32", value: 0 }, resultType),
         resultType,
@@ -14530,16 +14404,10 @@ function lowerInstanceOf(expr: ts.BinaryExpression, cx: LowerCtx): IrValueId {
     }
     const lv = asVal(lt);
     if (lt.kind === "string" || lt.kind === "object" || lt.kind === "closure" || lt.kind === "class") {
-      const result = cx.builder.emitCall(irRuntimeFuncRef(wrapperPlan.funcName), [lhs], resultType);
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      if (result === null) throw new Error(`ir/from-ast: ${wrapperPlan.funcName} produced no result in ${cx.funcName}`);
-      return result;
+      return cx.builder.emitCall(irRuntimeFuncRef(wrapperPlan.funcName), [lhs], resultType);
     }
     if (lv?.kind === "anyref" || lv?.kind === "eqref" || lv?.kind === "ref" || lv?.kind === "ref_null") {
-      const result = cx.builder.emitCall(irRuntimeFuncRef(wrapperPlan.funcName), [lhs], resultType);
-      // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-      if (result === null) throw new Error(`ir/from-ast: ${wrapperPlan.funcName} produced no result in ${cx.funcName}`);
-      return result;
+      return cx.builder.emitCall(irRuntimeFuncRef(wrapperPlan.funcName), [lhs], resultType);
     }
     if (lv?.kind === "f64" || lv?.kind === "i32" || lv?.kind === "i64") {
       return cx.builder.emitConst({ kind: "i32", value: 0 }, resultType);
@@ -14694,10 +14562,7 @@ function lowerPreparedAsyncConcat(expr: ts.BinaryExpression, cx: LowerCtx): IrVa
     }
     return value;
   });
-  const result = cx.builder.emitCall(target, values, { kind: "string" });
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (result === null) throw new Error(`ir/from-ast: prepared five-part concat returned void in ${cx.funcName}`);
-  return result;
+  return cx.builder.emitCall(target, values, { kind: "string" });
 }
 
 /** `x op= v` as a value, and (#7690) on the Prepared lane `o.x op= v`; `null` for any other binary expression. */
@@ -15715,10 +15580,7 @@ function isValueVoid(operand: ts.Expression): boolean {
 
 /** The dynamic `+` (`IR_DYN_ADD_FN`) over two carrier operands: the binary `+` and both `+=` arms. */
 function emitDynamicAdd(left: IrValueId, right: IrValueId, cx: LowerCtx): IrValueId {
-  const added = cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ADD_FN), [left, right], irDynamic());
-  // invariant (producer-promise): a compiler-support/runtime helper declared non-void returned no SSA value — #4502.
-  if (added === null) throw new Error(`ir/from-ast: dynamic '+' produced no result in ${cx.funcName}`);
-  return added;
+  return cx.builder.emitCall(irRuntimeFuncRef(IR_DYN_ADD_FN), [left, right], irDynamic());
 }
 
 /**
