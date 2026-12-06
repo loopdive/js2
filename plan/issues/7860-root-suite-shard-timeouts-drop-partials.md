@@ -69,7 +69,8 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
    the partial of everything that finished, marked `complete: false`.
 2. **In-gate deadline.** `KNOWN_FAILURES_STEP_TIMEOUT_MIN` is set once, at job level, and ci.yml derives the step's
    `timeout-minutes` from it (100). The gate's deadline is 15 minutes before it, so the two cannot drift. After the
-   deadline no new vitest invocation starts, and each one's timeout is capped at the time left. The partial is
+   deadline no new vitest invocation starts, and each one's timeout is capped at the time left. A serial re-run the
+   deadline cuts off leaves its files unscored, as the batch phase does, rather than recording them as timed-out reds. The partial is
    written to a temp file and renamed, so a kill mid-write leaves the previous partial, not truncated JSON. The files the
    shard never ran stay out of its report. They are already in its `expected` list, so the merge names them
    ("expected by its shard but absent from the report"); no separate `notRun` list is needed.
@@ -106,7 +107,7 @@ Changes in `scripts/known-failures-gate.mjs`, `.github/workflows/ci.yml` and `do
   - a shard whose step timeout leaves no time before the deadline writes an incomplete partial and fails;
   - ci.yml's shard step reads its `timeout-minutes` from the job's `KNOWN_FAILURES_STEP_TIMEOUT_MIN`;
   - issue-6915 is outside the root-suite population.
-  On main's script the three refusal rows fail. Existing gate tests stay green: `known-failures-gate` 17/17,
+  On main's script and ci.yml the three refusal rows and both invariant rows fail. Existing gate tests stay green: `known-failures-gate` 17/17,
   `issue-7014` 5/5, `issue-7014-integrity` 28/28, `issue-3340` 3/3, `issue-1897` 5/5, `issue-3934` 63/63.
 - **Code-quality criterion:** one partial writer, and no second coverage check: an incomplete partial joins the
   existing integrity list.

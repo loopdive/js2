@@ -607,6 +607,13 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
     });
     if (onRunIntegrity) for (const error of unaccountedRunErrors(r, queue)) onRunIntegrity(error);
     for (const [rel, entry] of r.ended) if (want.has(rel)) results.set(rel, { entry });
+    // A re-run cut off by the deadline proves nothing about the files it was running: leave them unscored, as the
+    // batch phase does, so the merged gate reports them absent instead of banking them red.
+    if (r.timedOut && untilDeadlineMs() <= 0) {
+      onProgress?.(results);
+      queue = queue.filter((f) => !results.has(f));
+      continue;
+    }
     const died = queue.filter((f) => !results.has(f) && r.started.has(f));
     for (const f of died) {
       results.set(f, {
