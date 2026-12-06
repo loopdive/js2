@@ -11,6 +11,8 @@ task_type: bugfix
 area: runtime
 goal: ir-full-coverage
 sprint: current
+depends_on: []
+# 2026-12-06: needs #7865 (PR #7915) on main first; `runtimeEvalImports` and `DYNAMIC_CODE_DENIED_MESSAGE` land with it. Promote to depends_on then.
 related: [6779, 6979, 7865]
 ---
 
@@ -42,26 +44,38 @@ Measure first, on current main:
    Record which rows reach the host and what import each binary links (`r.imports`).
 2. Grep the codegen for every other path that emits an `env` import named `eval` or `Function`.
 
-Fix, in the shape the measurement supports (preferred first):
+Fix, standalone first. This is the plan:
 
-- **A (codegen).** Route `eval.call` / `eval.apply` (and the `Function` forms that step 1 shows leaking) to the same
-  runtime-eval lowering as `(0, eval)(s)`: indirect eval with the receiver ignored. This puts them under the namespace
-  `deny` already guards. This change is in the IR / shared lowering, not the frozen direct-AST path, wherever that seam
-  allows it; if only legacy lowers these calls, the plan records why.
-- **B (runtime backstop, always).** `resolveDeclaredFunctionImport` must never bind the ambient names `eval` or
-  `Function` to the embedder's realm. Under `deny` the import throws `EvalError(DYNAMIC_CODE_DENIED_MESSAGE)`, by the
-  same `withModuleTagThrow` route #7865 uses. Under the other policies it uses the linked `runtimeEvalProvider`.
-  Without one it throws instead of returning `undefined`.
+- **Standalone (codegen).** On `--target standalone` / `wasi`, lower `eval.call` / `eval.apply` (and the `Function`
+  forms that step 1 shows leaking) as `(0, eval)(s)` is lowered: indirect eval with the receiver ignored, through the
+  `js2wasm:runtime-eval` namespace. That puts them under the policy the embedder links, and no ambient `env::eval`
+  import is emitted. The change goes in the IR / shared lowering, not the frozen direct-AST path, wherever that seam
+  allows it; if only legacy lowers these calls, the PR records why. The gate is the target, so JS-host (gc) output
+  stays byte-identical.
+
+**Needs the JS-host owner's OK (not the plan).** These close the hole on the JS host too. It is a `deny` hole in
+existing code, a security fix rather than new host work, but each changes the JS-host lane:
+
+- **A (gc codegen).** The same lowering on the JS-host targets. It changes gc bytes, limited to binaries containing
+  these call forms, and the PR lists them.
+- **B (JS-host runtime backstop).** `resolveDeclaredFunctionImport` (`src/runtime.ts`) never binds the ambient names
+  `eval` or `Function` to the embedder's realm:
+  - under `deny` the import throws `EvalError(DYNAMIC_CODE_DENIED_MESSAGE)`, by the same `withModuleTagThrow` route
+    #7865 uses;
+  - under the other policies it uses the linked `runtimeEvalProvider`;
+  - without one it throws instead of returning `undefined`.
+
+  No gc bytes change.
 
 Constraints:
-- JS-host (gc) output stays byte-identical unless the change is A. If it is A, the gc diff is limited to the binaries
-  that contain these call forms, and the PR lists them.
-- The fix reuses `runtimeEvalImports` / `DYNAMIC_CODE_DENIED_MESSAGE` (`src/runtime/dynamic-code-policy.ts`) and adds
-  no second deny message or stub.
+- Without the owner's OK, JS-host (gc) output stays byte-identical, and `src/runtime.ts` is not changed.
+- Any deny path reuses `runtimeEvalImports` / `DYNAMIC_CODE_DENIED_MESSAGE` (`src/runtime/dynamic-code-policy.ts`) and
+  adds no second deny message or stub.
 
 ## Acceptance criteria
 
-- Every row of step 1 throws the deny `EvalError` under the default policy, and no host global is touched.
-- Under `hostEval` with a provider, the same rows evaluate through the provider.
+- Standalone: every row of step 1 goes through the runtime-eval namespace. Under `deny` it throws the deny
+  `EvalError`; under an allowing policy with a provider, it evaluates through the provider.
+- JS host: unchanged (gc byte-diff identical) unless the owner approves A or B, after which the same rows hold there.
 - Code quality: one deny path, shared with #7865. No per-name special case in `resolveDeclaredFunctionImport`
   beyond one set of reserved dynamic-code names.

@@ -13,8 +13,7 @@ task_type: refactor
 area: ir, compiler
 goal: ir-full-coverage
 parent: 7684
-depends_on: []
-# 2026-12-03: needs #7715 (PR #7761) on main first; not a depends_on until its issue file lands there.
+depends_on: [7715]
 related: [7369, 7689, 7715, 7699]
 ---
 
@@ -33,7 +32,7 @@ intended: every item keeps gc and Prepared bytes identical unless noted.
 | 2 | structure | `src/ir/program-prepare-ir.ts` `realizeRegExpLiteralCalls` | A lowering pass in the prepare driver, not beside its validator in `program/regexp-literal-support.ts`. It repeats the validator's instruction scan, and the two scans disagree: realize walks only `fn.blocks`, the validator also walks `asyncPlan.states`. Latent today (generator and async bodies are refused before this pass); it becomes real once async plans admit literals. |
 | 3 | structure | `assertIrRuntimeSupport`, `assertRegExpLiteralSupport` | `phase` defaults to `"source"`, so a caller that omits it silently gets the strict source check. Authentication goes through a module-level `WeakMap` (`verifiedTables`), a hidden side channel between preparation and validation. |
 | 4 | nit | `src/backend/wasmgc/resources/native-regexp-literals.ts` `__regexp_create_matcher`; `src/regexp-compiler/literal-table.ts` | A linear `if` chain dispatches the literal selector (O(literals) per creation; a `br_table` would do). The 8192-word chunk limit is checked both in `literal-table.ts` and in the reservation step. |
-| 5 | nit | `src/backend/wasmgc/resources/native-source-objects.ts` `nativeSourceObjectLiterals` | Still reads `const row: Row = ROWS[feature]` beside the new `rowOf` helper (#7715 merge). |
+| 5 | nit | `src/backend/wasmgc/resources/native-source-objects.ts` `nativeSourceObjectLiterals` and `reserveNativeSourceObjectResources` | Both still read `ROWS[feature]` beside the new `rowOf` helper (#7715 merge). |
 | 6 | info | `src/runtime/wasmgc/values/regexp-vm-arms.ts`, `regexp-vm-bodies.ts` | `typedLocalJoins` keeps two forms of two VM arms so legacy gc bytes stay identical. Unifying them is a gc-bytes change and needs the owner's decision. |
 | 7 | process | `plan/issues/7369-prepared-regexp.md` | #7369 is still `in-progress` with no R1 result recorded, although R1 (#7722) landed through this stack. |
 
@@ -54,7 +53,8 @@ Measure first, on current main once #7761 has landed: `npm run -s check:prepared
 4. **Selector dispatch**: emit `br_table` over the literal selector in `__regexp_create_matcher`. Check the chunk limit
    once, in `literal-table.ts`. This changes Prepared bytes for programs with RegExp literals (standalone only); list
    the changed `check:prepared-bytes` rows. gc bytes must stay identical.
-5. **`rowOf`**: use `rowOf` in `nativeSourceObjectLiterals`.
+5. **`rowOf`**: use `rowOf` at both `ROWS[feature]` sites, `nativeSourceObjectLiterals` and
+   `reserveNativeSourceObjectResources`.
 6. **`typedLocalJoins`**: no code change here. Ask the owner whether legacy gc may take the typed-join form (a gc byte
    change on every RegExp program). If yes, it is its own issue. Record the decision in this file.
 7. **#7369 R1 result**: add the R1 result (what #7722 delivered, landed via #7761) to

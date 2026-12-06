@@ -11,6 +11,8 @@ reasoning_effort: high
 task_type: bugfix
 area: codegen
 goal: ir-full-coverage
+depends_on: []
+# 2026-12-06: needs #7862 (PR #7908) on main first; the symbols cited below land with it. Promote to depends_on then.
 related: [7862, 1599, 7871]
 ---
 
@@ -22,7 +24,8 @@ related: [7862, 1599, 7871]
 tuple. A value that is not tuple-typed at the top but holds a tuple further in goes to the generic codec, which has no
 arm for the closed `__tuple_N` struct. It prints `null` or drops the content.
 
-This was found by #7862's review round 2 and is already wrong on main `a4ad900ac`, on both standalone and gc:
+This was found by #7862's review round 2 and is already wrong on main `a4ad900ac`, on both standalone and gc. This
+issue fixes standalone only:
 
 | source | Node | js2 |
 | --- | --- | --- |
@@ -39,8 +42,13 @@ This was found by #7862's review round 2 and is already wrong on main `a4ad900ac
    - (a) teach the codec a tuple arm, keyed by a finalize-time list of tuple struct types like
      `collectTupleArrayCarrierTypeIdxs` (#7020), with the same canonical-aliasing guard; or
    - (b) refuse at compile time whenever the value's type fact holds a tuple anywhere the operand path does not open
-     itself, using #7862's `mayHoldTuple`.
+     itself, extending #7862's `tupleArmReads` / `codecReadsExactly` (`src/codegen/expressions/json-stringify-operand.ts`,
+     landing with PR #7908).
 
    (a) fixes the output. (b) only trades a wrong answer for a refusal, and needs object shapes in the TS oracle's
    facts to be precise.
-3. **Tests:** the four rows above, on standalone and gc, compared with Node in Wasm.
+   Either approach is scoped to `--target standalone` / native strings. JS-host (gc) output stays byte-identical.
+3. **Tests:** the four rows above on standalone, compared with Node. The gc rows assert unchanged output only.
+
+**Needs the JS-host owner's OK (not the plan):** extending (a) to gc. That changes the bytes of gc programs that
+stringify such containers, so it is offered as an option only after the standalone fix lands.

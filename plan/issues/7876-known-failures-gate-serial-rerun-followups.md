@@ -11,6 +11,8 @@ reasoning_effort: medium
 task_type: refactor
 area: ci
 goal: ir-full-coverage
+depends_on: []
+# 2026-12-06: needs #7860 (PR #7904) on main first; the symbols cited below land with it. Promote to depends_on then.
 related: [7860]
 ---
 
