@@ -1,7 +1,8 @@
 ---
 id: 7840
 title: "Prepared whole-program path: classes as values, step 1 (methods, constructor, implicit constructor; declarations and expressions)"
-status: in-progress
+status: done
+completed: 2026-12-06
 created: 2026-12-06
 updated: 2026-12-06
 priority: high
