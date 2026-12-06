@@ -1,7 +1,8 @@
 ---
 id: 7856
 title: "ir: reuse isNonReferenceName for #7839's readsHead and fold its private copies"
-status: in-progress
+status: done
+completed: 2026-12-06
 assignee: "ttraenkler/T-main-red"
 created: 2026-12-06
 updated: 2026-12-06
@@ -86,7 +87,10 @@ The yield is not measured yet; measure it before claiming any.
 
 - ES5 Prepared census, all 9,029 positive ES5 files with the real harness (`scripts/ir-census/prepared-census.mts`):
   main and `7182ea73` agree on every file, 0 verdicts changed. Pass 5,557, fail 1,239, compile_error 1,776, skip 457.
-- `scripts/prepared-byte-identity.mts`: 805 programs, identical (`7182ea73`).
+- `scripts/prepared-byte-identity.mts`: 805 programs, identical (`7182ea73` and `16ee1b6a`).
+- gc byte-diff `--corpus sample` (`16ee1b6a`): IDENTICAL, 2,226 binaries, 0 rows differ.
+- The `dom-capability.ts` fold (`16ee1b6a`) came after the census. It is the same identifier set by construction (see
+  Decisions), and both byte checks ran on it.
 - `tests/issue-7839-prepared-dynamic-for-of.test.ts`: 24/24. The new rows are:
   - the `o.x` row, which iterates like node;
   - two TDZ refusals that exercise the filter: a property named like the head listed before a real read of the head,
