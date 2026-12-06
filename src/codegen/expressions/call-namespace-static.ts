@@ -86,7 +86,13 @@ import { emitClassReceiverSettle, tryEmitClassReceiverSettleCall } from "../prom
 import { isOrdinaryFunctionCtorArg } from "../promise-class-receiver-drive.js"; // (#5197 r3)
 import { emitStandalonePromiseCombinatorDrive } from "../promise-combinator-drive.js";
 import type { InnerResult } from "../shared.js";
-import { brandExternMethodResult, coerceType, compileExpression, VOID_RESULT } from "../shared.js";
+import {
+  brandExternMethodResult,
+  coerceType,
+  compileExpression,
+  skipTransparentExpressions,
+  VOID_RESULT,
+} from "../shared.js";
 import { compileSpreadCallArgs } from "./extern.js";
 import { emitKnownRestMethodArguments, knownStaticMethodRestInfo } from "./object-method-rest-abi.js";
 import { compileSpreadCallArgsWithArguments } from "./spread-arguments-call.js";
@@ -136,19 +142,6 @@ import {
   isPlainJsonCodecObjectLiteral,
 } from "./json-stringify-operand.js";
 import { sourceHasMethodOverride } from "./member-override-scan.js";
-
-function unwrapReflectConstructExpr(value: ts.Expression): ts.Expression {
-  let current = value;
-  while (
-    ts.isParenthesizedExpression(current) ||
-    ts.isAsExpression(current) ||
-    ts.isNonNullExpression(current) ||
-    ts.isTypeAssertionExpression(current)
-  ) {
-    current = current.expression;
-  }
-  return current;
-}
 
 /**
  * (#6651 SN1) Is `value` provably the result of §7.1.18 ToObject, i.e. a call to
@@ -270,7 +263,7 @@ function compilePristineIntrinsicPrototypeCapture(
   fctx: FunctionContext,
   argument: ts.Expression,
 ): ValType | undefined {
-  const value = unwrapReflectConstructExpr(argument);
+  const value = skipTransparentExpressions(argument);
 
   if (
     ts.isIdentifier(value) &&
@@ -370,7 +363,7 @@ function jsonValueIsProxyShaped(ctx: CodegenContext, value: ts.Expression): bool
   const seen = new Set<ts.Node>();
   const walk = (node: ts.Expression | undefined, depth: number): boolean => {
     if (node === undefined || depth > 4) return false;
-    const expr = unwrapReflectConstructExpr(node);
+    const expr = skipTransparentExpressions(node);
     if (seen.has(expr)) return false;
     seen.add(expr);
     // `new Proxy(target, handler)`
@@ -405,7 +398,7 @@ function isOrdinaryFunctionLike(node: ts.Node | undefined): boolean {
 }
 
 function isStaticallyConstructible(ctx: CodegenContext, value: ts.Expression): boolean {
-  const expr = unwrapReflectConstructExpr(value);
+  const expr = skipTransparentExpressions(value);
   if (isOrdinaryFunctionLike(expr) || ts.isClassExpression(expr)) return true;
   if (!ts.isIdentifier(expr)) return false;
   // (#5158) An ambient global function the spec gives no [[Construct]]
@@ -448,7 +441,7 @@ function isStaticallyConstructible(ctx: CodegenContext, value: ts.Expression): b
     return true;
   }
   if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer) {
-    const init = unwrapReflectConstructExpr(declaration.initializer);
+    const init = skipTransparentExpressions(declaration.initializer);
     // The original Test262 realm shim returns the current global. Its
     // `new other.Function()` constructor value is still statically known to
     // implement [[Construct]], even though its native value carrier is opaque.
@@ -464,8 +457,8 @@ function isStaticallyConstructible(ctx: CodegenContext, value: ts.Expression): b
 }
 
 function sameReflectConstructTarget(a: ts.Expression, b: ts.Expression): boolean {
-  const left = unwrapReflectConstructExpr(a);
-  const right = unwrapReflectConstructExpr(b);
+  const left = skipTransparentExpressions(a);
+  const right = skipTransparentExpressions(b);
   return ts.isIdentifier(left) && ts.isIdentifier(right) && left.text === right.text;
 }
 
@@ -475,7 +468,7 @@ function assignedNewTargetPrototype(
   value: ts.Expression,
   before: number,
 ): ts.Expression | undefined {
-  const target = unwrapReflectConstructExpr(value);
+  const target = skipTransparentExpressions(value);
   if (!ts.isIdentifier(target)) return undefined;
   const targetSymbol = ctx.checker.getSymbolAtLocation(target);
   let found: ts.Expression | undefined;
@@ -498,12 +491,12 @@ function assignedNewTargetPrototype(
 }
 
 function isEmptyOrdinaryFunction(value: ts.Expression): boolean {
-  const target = unwrapReflectConstructExpr(value);
+  const target = skipTransparentExpressions(value);
   return ts.isFunctionExpression(target) && target.body.statements.length === 0 && isOrdinaryFunctionLike(target);
 }
 
 function isDefinitelyPrimitivePrototype(ctx: CodegenContext, value: ts.Expression): boolean {
-  const expr = unwrapReflectConstructExpr(value);
+  const expr = skipTransparentExpressions(value);
   if (
     expr.kind === ts.SyntaxKind.NullKeyword ||
     expr.kind === ts.SyntaxKind.UndefinedKeyword ||
@@ -2080,7 +2073,7 @@ export function compileNamespaceStaticCall(
       const targetArg = expr.arguments[0];
       const listArg = expr.arguments[1];
       const newTargetArg = expr.arguments[2];
-      const unwrappedList = listArg === undefined ? undefined : unwrapReflectConstructExpr(listArg);
+      const unwrappedList = listArg === undefined ? undefined : skipTransparentExpressions(listArg);
       // (#6651 cluster F, slice F2) §28.1.2 step 1 — `IsConstructor(target)`.
       // The arm below checks IsConstructor on the NEWTARGET (`Reflect.construct
       // newTarget is not a constructor`) and never on the TARGET, so
@@ -2154,7 +2147,7 @@ export function compileNamespaceStaticCall(
         distinctNewTarget && staticNewTargetProto === undefined
           ? classifyRuntimeNewTargetSite(
               ctx,
-              unwrapReflectConstructExpr(targetArg),
+              skipTransparentExpressions(targetArg),
               unwrappedList.elements as readonly ts.Expression[],
               newTargetArg!,
             )
@@ -2164,7 +2157,7 @@ export function compileNamespaceStaticCall(
       const objectProtoDefault =
         staticNewTargetProto !== undefined &&
         isDefinitelyPrimitivePrototype(ctx, staticNewTargetProto) &&
-        preparePrimitiveNewTargetDefault(ctx, fctx, unwrapReflectConstructExpr(targetArg));
+        preparePrimitiveNewTargetDefault(ctx, fctx, skipTransparentExpressions(targetArg));
       const refuseDistinctNewTarget = distinctNewTarget && staticNewTargetProto === undefined && !runtimeNewTargetProto;
       let ntValueLocal: number | undefined;
       if (runtimeNewTargetProto) {
@@ -2234,7 +2227,7 @@ export function compileNamespaceStaticCall(
         tryEmitOrdinaryConstructWithNewTarget(
           ctx,
           fctx,
-          unwrapReflectConstructExpr(targetArg),
+          skipTransparentExpressions(targetArg),
           unwrappedList.elements as readonly ts.Expression[],
           ntValueLocal!,
         )
@@ -2243,7 +2236,7 @@ export function compileNamespaceStaticCall(
       }
 
       // (#6775 S6) ArrayBuffer reads NewTarget.prototype BEFORE allocating.
-      const abTarget = unwrapReflectConstructExpr(targetArg);
+      const abTarget = skipTransparentExpressions(targetArg);
       const abPreRead =
         runtimeNewTargetProto &&
         ts.isIdentifier(abTarget) &&
@@ -2337,7 +2330,7 @@ export function compileNamespaceStaticCall(
         { op: "struct.set", typeIdx, fieldIdx },
       ];
       const carrierArms: Instr[] = [];
-      const unwrappedTarget = unwrapReflectConstructExpr(targetArg);
+      const unwrappedTarget = skipTransparentExpressions(targetArg);
       const isStaticDataView = ts.isIdentifier(unwrappedTarget) && unwrappedTarget.text === "DataView";
       if (isStaticDataView && ctx.dvWindowTypeIdx >= 0) {
         carrierArms.push(...setCarrierProto(ctx.dvWindowTypeIdx, 3));
@@ -2741,7 +2734,7 @@ export function compileNamespaceStaticCall(
     expr.arguments.length <= 2
   ) {
     const settleKind = propAccess.expression.name.text === "reject" ? "reject" : "resolve";
-    const ctorArg = unwrapReflectConstructExpr(expr.arguments[0]!);
+    const ctorArg = skipTransparentExpressions(expr.arguments[0]!);
     const isOrdinaryCtorDecl = isOrdinaryFunctionCtorArg(ctx, expr.arguments[0]!); // (#5197 r3) shared with the drive
     if (isOrdinaryCtorDecl) {
       const snap = snapshotSpeculative(ctx, fctx);
@@ -3168,7 +3161,7 @@ export function compileNamespaceStaticCall(
               // undefined` puts it back on the refusal path until the
               // materializer can recurse.
               {
-                const arg0 = unwrapReflectConstructExpr(expr.arguments[0]!);
+                const arg0 = skipTransparentExpressions(expr.arguments[0]!);
                 const init = ts.isIdentifier(arg0) ? ctx.oracle.variableInitializerOf(arg0) : undefined;
                 if (
                   init !== undefined &&

@@ -56,7 +56,8 @@ export type TypeFact =
   | { kind: "null" }
   | { kind: "void" }
   | { kind: "array"; element: TypeFact }
-  | { kind: "tuple"; elements: TypeFact[] }
+  /** `fixedLength`: no optional or rest element, so every value has exactly `elements.length` slots (#7862). */
+  | { kind: "tuple"; elements: TypeFact[]; fixedLength: boolean }
   | { kind: "function"; signature?: SignatureFact }
   | { kind: "class"; name: string }
   | { kind: "builtin"; name: string }
@@ -672,7 +673,12 @@ export class TsCheckerOracle implements TypeOracle {
         (t as ts.TypeReference).typeArguments ??
         [];
       if (checkerWithCollectionPredicates.isTupleType?.(t) === true) {
-        return { kind: "tuple", elements: typeArguments.map((element) => this.factOfType(element, depth + 1)) };
+        const target = (t as ts.TypeReference).target as unknown as { minLength: number; hasRestElement: boolean };
+        return {
+          kind: "tuple",
+          elements: typeArguments.map((element) => this.factOfType(element, depth + 1)),
+          fixedLength: !target.hasRestElement && target.minLength === typeArguments.length,
+        };
       }
       if (checkerWithCollectionPredicates.isArrayType?.(t) === true) {
         const element = typeArguments[0];

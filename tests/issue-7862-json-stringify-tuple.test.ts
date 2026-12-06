@@ -54,15 +54,47 @@ describe.each<Target>(["standalone", "gc"])("#7862 JSON.stringify of a tuple (%s
     expect(await stringifiesTo(target, body, want)).toBe(1);
   });
 
-  it("compiles a tuple-typed parameter and an awaited Promise.all of a literal list", async () => {
+  it("serialises a tuple-typed parameter", async () => {
     const r = await compile(
-      `export function p(t: [number, string]): string { return JSON.stringify(t); }
-       export async function pa(): Promise<string> {
+      `function p(t: [number, string]): string { return JSON.stringify(t); }
+       export function test(): number { return p([1, "a"]) === '[1,"a"]' ? 1 : 0; }`,
+      { fileName: "t.ts", target, skipSemanticDiagnostics: true },
+    );
+    expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
+    const imports = target === "standalone" ? {} : buildImports(r.imports, undefined, r.stringPool);
+    const { instance } = await WebAssembly.instantiate(r.binary, imports as WebAssembly.Imports);
+    (imports as { setInstance?: (i: WebAssembly.Instance) => void }).setInstance?.(instance);
+    expect((instance.exports.test as () => number)()).toBe(1);
+  });
+
+  // The awaited value is #7869's (null today), so this row pins only that the tuple-typed result compiles.
+  it("compiles JSON.stringify of an awaited Promise.all of a literal list", async () => {
+    const r = await compile(
+      `export async function pa(): Promise<string> {
          const r = await Promise.all([Promise.resolve(1), Promise.resolve(2)]);
          return JSON.stringify(r);
        }`,
       { fileName: "t.ts", target, skipSemanticDiagnostics: true },
     );
     expect(r.success, r.errors.map((e) => e.message).join("; ")).toBe(true);
+  });
+
+  // A refusal, not a wrong answer: these tuple-typed values are not a closed tuple of their static length.
+  it.each([
+    ["an optional element", `const t: [number, string?] = [1]; return JSON.stringify(t);`],
+    ["a rest element", `const t: [number, ...string[]] = [1, "a", "b"]; return JSON.stringify(t);`],
+    ["a nested optional element", `const t: [[number, string?], number] = [[1], 2]; return JSON.stringify(t);`],
+    [
+      "a tuple-typed value not stored as a tuple",
+      `const o: any = { a: 1 }; return JSON.stringify(Object.entries(o)[0] as [string, number]);`,
+    ],
+  ])("refuses %s", async (_name, body) => {
+    const r = await compile(`export function test(): string { ${body} }`, {
+      fileName: "t.ts",
+      target,
+      skipSemanticDiagnostics: true,
+    });
+    expect(r.success).toBe(false);
+    expect(r.errors.map((e) => e.message).join(" ")).toContain("#7862");
   });
 });

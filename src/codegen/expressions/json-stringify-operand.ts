@@ -6,8 +6,10 @@
  * (`call-namespace-static.ts`) only chooses a route.
  */
 import { ts } from "../../ts-api.js";
+import type { TypeFact } from "../../checker/oracle.js";
 import type { ValType } from "../../ir/types.js";
 import { tupleStructFields } from "../array/tuple-array-carrier.js";
+import { reportError } from "../context/errors.js";
 import { allocLocal } from "../context/locals.js";
 import type { CodegenContext, FunctionContext } from "../context/types.js";
 import { jsonIsPrimitive } from "../json-stringify-carriers.js";
@@ -58,13 +60,10 @@ function emitJsonArrayLiteralAsObjVec(
  * (#7862) A TS tuple lowers to a closed `__tuple_N` struct, which the codec's value ladder has no arm for: open it
  * into the same `$ObjVec` an array literal becomes. Takes the tuple ref from the stack, leaves an externref.
  */
-function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, tupleType: ValType & { typeIdx: number }) {
-  const fields = tupleStructFields(ctx, tupleType.typeIdx)!;
+function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, typeIdx: number): void {
+  const fields = tupleStructFields(ctx, typeIdx) ?? [];
   const { newIdx, pushIdx } = ensureObjVecBuilders(ctx);
-  const tupleLocal = allocLocal(fctx, `__json_tuple_${fctx.locals.length}`, {
-    kind: "ref_null",
-    typeIdx: tupleType.typeIdx,
-  });
+  const tupleLocal = allocLocal(fctx, `__json_tuple_${fctx.locals.length}`, { kind: "ref_null", typeIdx });
   const vecLocal = allocLocal(fctx, `__json_vec_${fctx.locals.length}`, { kind: "externref" });
   fctx.body.push({ op: "local.set", index: tupleLocal });
   const build = collectInstrs(fctx, () => {
@@ -73,7 +72,7 @@ function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, tup
       fctx.body.push(
         { op: "local.get", index: vecLocal },
         { op: "local.get", index: tupleLocal },
-        { op: "struct.get", typeIdx: tupleType.typeIdx, fieldIdx },
+        { op: "struct.get", typeIdx, fieldIdx },
       );
       coerceJsonCodecElement(ctx, fctx, field.type);
       fctx.body.push({ op: "call", funcIdx: pushIdx });
@@ -93,8 +92,11 @@ function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, tup
 }
 
 /**
- * Compile a value for the codec. A tuple-typed operand is compiled without `hint`, which would widen its closed
- * `__tuple_N` struct to an opaque ref before `emitTupleStructAsObjVec` could open it.
+ * Compile a value for the codec. A tuple-typed operand takes the tuple arm only when its value really is a closed
+ * `__tuple_N` struct of exactly its static length: the type says how many slots the value has (an optional or rest
+ * element breaks that), the compiled representation says whether the arm can read them. It is compiled without
+ * `hint`, which would widen the struct to an opaque ref, and into a detached body, so a refusal leaves no operand on
+ * the stack (#3725).
  */
 function compileJsonCodecOperand(
   ctx: CodegenContext,
@@ -102,9 +104,33 @@ function compileJsonCodecOperand(
   operand: ts.Expression,
   hint: ValType,
 ): ValType | null {
-  return ctx.oracle.typeFactOf(operand).kind === "tuple"
-    ? compileExpression(ctx, fctx, operand)
-    : compileExpression(ctx, fctx, operand, hint);
+  const fact = ctx.oracle.typeFactOf(operand);
+  if (fact.kind !== "tuple") return compileExpression(ctx, fctx, operand, hint);
+  let type: ValType | null = null;
+  const instrs = collectInstrs(fctx, () => {
+    type = compileExpression(ctx, fctx, operand);
+  });
+  const compiled = type as ValType | null;
+  if (!isFixedLengthTupleFact(fact) || compiled === null || !isTupleStructRef(ctx, compiled)) {
+    reportError(
+      ctx,
+      operand,
+      "Codegen error: JSON.stringify of this value is not yet supported by the native JSON provider (#1599). " +
+        "A tuple is serialised only when it has no optional or rest element and is stored as a closed tuple (#7862).",
+      "error",
+      { sticky: true },
+    );
+    return null;
+  }
+  fctx.body.push(...instrs);
+  emitTupleStructAsObjVec(ctx, fctx, compiled.typeIdx);
+  return { kind: "externref" };
+}
+
+function isFixedLengthTupleFact(fact: TypeFact & { kind: "tuple" }): boolean {
+  return (
+    fact.fixedLength && fact.elements.every((element) => element.kind !== "tuple" || isFixedLengthTupleFact(element))
+  );
 }
 
 function isTupleStructRef(ctx: CodegenContext, type: ValType): type is ValType & { typeIdx: number } {
@@ -116,7 +142,7 @@ function coerceJsonCodecElement(ctx: CodegenContext, fctx: FunctionContext, type
   if (type === null) {
     fctx.body.push({ op: "ref.null.extern" });
   } else if (isTupleStructRef(ctx, type)) {
-    emitTupleStructAsObjVec(ctx, fctx, type);
+    emitTupleStructAsObjVec(ctx, fctx, type.typeIdx);
   } else if (type.kind !== "externref") {
     coerceType(ctx, fctx, type, { kind: "externref" });
   }
@@ -165,16 +191,7 @@ export function isFlatClosedCodecLiteral(ctx: CodegenContext, literal: ts.Object
     // Bounded: a resolution chain this long is pathological, and refusing is
     // the safe answer anyway.
     if (depth > 4) return false;
-    let value: ts.Expression = expr;
-    while (
-      ts.isParenthesizedExpression(value) ||
-      ts.isAsExpression(value) ||
-      ts.isTypeAssertionExpression(value) ||
-      ts.isNonNullExpression(value) ||
-      ts.isSatisfiesExpression(value)
-    ) {
-      value = value.expression;
-    }
+    const value = skipTransparentExpressions(expr);
     // A literal of either kind is the original defect.
     if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value)) return false;
     // An identifier is flat only if what it is BOUND to is flat. An identifier
@@ -259,10 +276,6 @@ export function emitJsonCodecValueAsAnyref(
       }
     } else {
       valueType = compileJsonCodecOperand(ctx, fctx, value, { kind: "anyref" });
-      if (valueType !== null && isTupleStructRef(ctx, valueType)) {
-        emitTupleStructAsObjVec(ctx, fctx, valueType);
-        valueType = { kind: "externref" };
-      }
     }
   }
   if (valueType === null) return false;

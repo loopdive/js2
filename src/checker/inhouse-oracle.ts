@@ -599,6 +599,11 @@ export class InHouseOracle implements TypeOracle {
         elements: node.elements.map((el) =>
           this.factOfTypeNode(ts.isNamedTupleMember(el) ? el.type : (el as ts.TypeNode), depth + 1),
         ),
+        fixedLength: node.elements.every((el) =>
+          ts.isNamedTupleMember(el)
+            ? el.questionToken === undefined && el.dotDotDotToken === undefined
+            : !ts.isOptionalTypeNode(el) && !ts.isRestTypeNode(el),
+        ),
       };
     }
     if (ts.isFunctionTypeNode(node)) {

@@ -13,7 +13,7 @@ task_type: bugfix
 area: codegen
 goal: ir-full-coverage
 sprint: current
-related: [1599, 5269, 5367, 7020, 6651]
+related: [1599, 5269, 5367, 7020, 6651, 7869, 7871]
 import-cycles-allow:
   - largestSccSize: 704 # 2026-12-06 (#7862): json-stringify-operand.ts is split out of call-namespace-static.ts, which is already in the SCC; it adds no edge between existing files.
 ---
@@ -140,7 +140,7 @@ real programs that `Promise.all` a literal list.
 
 ## Result
 
-Implemented as planned, with three deviations:
+Implemented as planned, with four deviations:
 
 1. **Where the predicate lives.** `tupleStructFields` moved to `src/codegen/array/tuple-array-carrier.ts`, the
    tuple-struct module, instead of `src/codegen/index.ts`. That module imports only types, so the move adds no import
@@ -158,18 +158,39 @@ Implemented as planned, with three deviations:
    - the codec literal predicates;
    - `emitJsonCodecValueAsAnyref`.
 
-   It unwraps with the shared `skipTransparentExpressions` instead of the dispatcher's local
-   `unwrapReflectConstructExpr`; the shared helper also unwraps `satisfies`.
+   The dispatcher's local `unwrapReflectConstructExpr` (17 uses) and the moved code's hand-written unwrap loop are
+   folded onto the shared `skipTransparentExpressions`, which also unwraps `satisfies`.
+4. **Refuse what the arm cannot read** (review round 1, REQUEST-CHANGES on `4338ec65`). Deleting the guard outright
+   turned three former refusals into silently wrong output:
+   - `Object.entries(o)[0]` gave `null`, because its compiled value is not a tuple struct;
+   - `[number, string?] = [1]` gave `[1,null]`;
+   - `[number, ...string[]]` gave `[1,null]`.
 
-**Tests.** `tests/issue-7862-json-stringify-tuple.test.ts` passes 20/20 on both targets:
+   An optional or rest element compiles to a struct of fixed width, so the representation alone cannot tell.
+   The fix:
+   - The oracle's tuple fact gains `fixedLength`. `oracle.ts` reads it from TypeScript's tuple target (`minLength`,
+     `hasRestElement`); `inhouse-oracle.ts` reads it from the tuple type node.
+   - `compileJsonCodecOperand` compiles a tuple-typed operand into a detached body. It takes the arm only when the
+     fact is fixed-length all the way down and the compiled value is a tuple struct.
+   - Anything else gets a sticky #1599 refusal naming #7862, with nothing left on the stack (#3725).
+   - The type says how many slots a value has; the representation says whether the arm can read them. Both are
+     required.
+
+**Tests.** `tests/issue-7862-json-stringify-tuple.test.ts` passes 30/30 on both targets:
 
 - mixed, nested, undefined, boolean/null and object elements;
 - the empty tuple;
 - a tuple inside an array literal;
 - indent and function-replacer routes;
-- a parameter and `await Promise.all([...])`.
+- a tuple parameter, checked against Node's output;
+- `await Promise.all([...])`, checked for compiling only, because its value is #7869's;
+- four refusals: an optional element, a rest element, a nested optional element, and a tuple-typed value not stored
+  as a tuple.
 
-All 20 fail with main's `call-namespace-static.ts`.
+The 20 value rows fail with main's `call-namespace-static.ts`.
+
+The six remaining hand-written tuple-shape checks are filed as
+[#7871](https://js2wasm.loopdive.com/dashboard/issue.html?slug=7871-fold-remaining-tuple-shape-checks).
 
 Two existing rows asserted the refusal and now assert the output:
 
