@@ -37,17 +37,36 @@ next to the shared helper. Found on 2026-12-06 with
 | `src/codegen/declarations/dynamic-with-shape.ts` | 176 | codegen |
 | `src/codegen/closures/proxy-trap-closure-return.ts` | 44 | codegen |
 
+RV's review of docs PR #7765 (2026-12-06) found 8 more with a wider grep,
+`while ((… && )?ts.isParenthesizedExpression(<name>.parent))`, on main `e4855be1`. Seven of them guard `parent` for a
+parentless node (`parent !== undefined &&` or `parent &&`); `outermostParenthesized` does not:
+
+| File | Line | Layer | Guard |
+|---|---|---|---|
+| `src/ir/with-environment.ts` | 228 | IR | none |
+| `src/ir/analysis/i32-slots.ts` | 133 | IR | `!== undefined` |
+| `src/ir/fnctor-method-edges.ts` | 646 | IR | `!== undefined` |
+| `src/shared/ambient-intrinsics.ts` | 419 | shared | `&&` |
+| `src/shared/named-evaluation.ts` | 147 | shared | `!== undefined` |
+| `src/codegen/literals.ts` | 5210 | codegen | `&&` |
+| `src/codegen/property-access-dispatch.ts` | 2746 | codegen | `&&` |
+| `src/codegen/expressions/reflect-construct-newtarget.ts` | 1141 | codegen | `!== undefined` |
+
 ## Implementation Plan
 
+- **The guard (decided here):** the helper gains it: `while (node.parent !== undefined &&
+  ts.isParenthesizedExpression(node.parent))`. Without it a parentless node makes `isParenthesizedExpression` read
+  `kind` of `undefined` and throw, so the guard changes no result for any node the helper accepts today. All 18 sites
+  can then fold; none keeps its own shape for the guard alone.
 - **Module:** no new module. Each site imports `outermostParenthesized` from `src/shared/binding-writes.ts`, which
   every layer may import, and its loop is deleted. A site whose loop walks a variable that is not an expression (for
   example a `ts.Node`), or that does more than climb (it reads `parent` inside the loop), keeps its own shape. Record
   each such site in this file with its reason, instead of widening the helper's signature.
-- **Reuses:** `outermostParenthesized`. **Removes:** up to 10 copies of one loop.
+- **Reuses:** `outermostParenthesized`. **Removes:** up to 18 copies of one loop.
 - **gc output:** a pure refactor, so the gc output must stay byte-identical. Check it with a gc A/B on the sample
   corpus, plus `check:prepared-bytes`.
 - **Acceptance:**
-  - the grep above finds no hand-spelled copy, except the sites recorded with a reason;
+  - neither grep above finds a hand-spelled copy, except the sites recorded with a reason;
   - typecheck, lint and the chained ratchet gates pass;
   - the gc A/B is IDENTICAL and prepared-bytes shows no difference;
   - the code-quality criterion: no new helper, no widened signature, and one import per site.

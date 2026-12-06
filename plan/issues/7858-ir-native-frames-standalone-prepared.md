@@ -24,7 +24,8 @@ Child of [#7848](./7848-ir-standalone-native-generators.md). **Blocked** by lead
 
 ## Decision
 
-The frame wiring this issue was opened for moves into [#7850](./7850-ir-native-generator-body.md). Generators are its
+The frame wiring this issue was opened for moves into #7850 (child B of [#7848](./7848-ir-standalone-native-generators.md), now split into #7850 and
+#7872–#7874). Generators are its
 only user today; a separate kind-neutral issue would be a one-user abstraction. #7850 builds the wiring in the
 module where it will be shared, with no speculative async hooks. This issue stays open for the async side and is
 unblocked when #3527 lands the pieces below.

@@ -2,6 +2,7 @@
 id: 7869
 title: "standalone/gc: `await Promise.all([p, q])` of promise elements yields null (likely the #6996 settled-await elision)"
 status: ready
+sprint: current
 created: 2026-12-06
 updated: 2026-12-06
 priority: high
