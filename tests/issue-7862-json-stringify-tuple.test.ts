@@ -36,11 +36,6 @@ const ROWS: [string, string, string][] = [
   ["boolean and null elements", `const t: [boolean, null] = [true, null]; return JSON.stringify(t);`, `[true,null]`],
   ["a nullable string element", `const t: [string | null, number] = [null, 2]; return JSON.stringify(t);`, `[null,2]`],
   ["a number-or-string element", `const t: [number | string, number] = ["a", 2]; return JSON.stringify(t);`, `["a",2]`],
-  [
-    "an array-of-primitives element",
-    `const t: [number[], string[]] = [[1, 2], ["a"]]; return JSON.stringify(t);`,
-    `[[1,2],["a"]]`,
-  ],
   ["the empty tuple", `const t: [] = []; return JSON.stringify(t);`, `[]`],
   [
     "a tuple inside an array literal",
@@ -113,6 +108,18 @@ describe.each<Target>(["standalone", "gc"])("#7862 JSON.stringify of a tuple (%s
     ],
     ["a void element", `const t: [void, number] = [undefined, 2]; return JSON.stringify(t);`],
     ["an array of symbols", `const t: [symbol[], number] = [[Symbol()], 2]; return JSON.stringify(t);`],
+    // An array element's holes read back as 0 / false, and a tuple stored as an array element reads as null.
+    ["an array of primitives", `const t: [number[], string[]] = [[1, 2], ["a"]]; return JSON.stringify(t);`],
+    ["a holey number array", `const t: [number[], number] = [new Array<number>(2), 1]; return JSON.stringify(t);`],
+    ["a holey boolean array", `const t: [boolean[], number] = [[true, , false], 2]; return JSON.stringify(t);`],
+    [
+      "a tuple held as a number array",
+      `const p: [number, number] = [1, 2]; const t: [number[], number] = [p, 3]; return JSON.stringify(t);`,
+    ],
+    [
+      "a tuple held as a string array",
+      `const p: [string, string] = ["a", "b"]; const t: [string[], number] = [p, 3]; return JSON.stringify(t);`,
+    ],
     // Builtins, boxed primitives and bigint the generic codec misserialises; bigint must throw.
     ["a Date element", `const t: [Date, number] = [new Date(0), 2]; return JSON.stringify(t);`],
     ["a Map element", `const t: [Map<string, number>, number] = [new Map(), 2]; return JSON.stringify(t);`],

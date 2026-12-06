@@ -192,7 +192,6 @@ Implemented as planned, with five deviations:
        - `symbol[]` printed ids.
      - The allowlist, `codecReadsExactly`, now admits only what was shown to match Node:
        - `number`, `string`, `boolean`, `null`, `undefined`;
-       - arrays of `number`, `string` or `boolean`;
        - `number`/`string` unions, optionally with `null`;
        - a direct tuple element that passes the same rule.
 
@@ -205,24 +204,34 @@ Implemented as planned, with five deviations:
      - the in-house oracle's `factKey` includes `fixedLength`;
      - `oracle.ts` reads the public `ts.TupleType` element flags;
      - the #1599 refusal message, which had three copies, is one helper, `reportJsonProviderRefusal`.
+   - **Round 5 (REQUEST-CHANGES on `09935d30`): array elements are refused.** Round 4's allowlist admitted
+     `number[]`, `string[]` and `boolean[]` elements by type alone. Two storage bugs that already exist on main then
+     became reachable from shapes main refused:
+     - holes read back as `0` / `false`: `[new Array<number>(2), 1]` printed `[[0,0],1]`, and
+       `[[true, , false], 2]` printed `[[true,false,false],2]`;
+     - a `[number, number]` tuple held as a `number[]` element printed `null`.
+     An array element is now refused, as on main.
+   - **The Proxy exemption is gone on purpose.** Main ran the codec for a tuple-typed value when
+     `jsonValueIsProxyShaped` held, and a tuple-typed Proxy printed `{}`. The operand check above replaces the guard,
+     so that value is now refused.
 
-**Tests.** `tests/issue-7862-json-stringify-tuple.test.ts` passes 70/70 on both targets:
+**Tests.** `tests/issue-7862-json-stringify-tuple.test.ts` passes 78/78 on both targets:
 
-- mixed, nested, undefined and boolean/null elements; a nullable string, a number-or-string union, and arrays of
-  primitives;
+- mixed, nested, undefined and boolean/null elements; a nullable string, a number-or-string union;
 - the empty tuple;
 - a tuple inside an array literal;
 - indent and function-replacer routes;
 - a tuple parameter, checked against Node's output;
 - `await Promise.all([...])`, checked for compiling only, because its value is #7869's;
-- twenty-two refusals:
+- twenty-seven refusals:
   - an optional element, a rest element, a nested optional element;
   - a tuple-typed value not stored as a tuple;
   - an optional or rest tuple inside a union;
   - an object element; a tuple, optional tuple or entries pair inside an object element;
   - an array of tuples as an element;
   - a Date, Map, typed-array, boxed-string or bigint element, and an `Iterable` of tuples;
-  - a `boolean | undefined` element or array, a `void` element, an array of symbols.
+  - a `boolean | undefined` element or array, a `void` element, an array of symbols;
+  - an array of primitives, a holey number or boolean array, a tuple held as a number or string array.
 
 The value rows fail with main's `call-namespace-static.ts`.
 

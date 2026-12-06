@@ -123,7 +123,7 @@ function refuseTupleOperand(ctx: CodegenContext, operand: ts.Expression): null {
     operand,
     "stringify",
     "A tuple is serialised only when it is stored as a closed tuple with no optional or rest element, and its " +
-      "elements are numbers, strings, booleans, null, undefined, arrays of the first three, number/string unions, or such " +
+      "elements are numbers, strings, booleans, null, undefined, number/string unions (optionally with null), or such " +
       "tuples (#7862).",
   );
   return null;
@@ -136,11 +136,10 @@ function tupleArmReads(fact: TypeFact & { kind: "tuple" }): boolean {
 
 /**
  * The element values the tuple arm reads exactly as JSON.stringify does: a `number`, `string`, `boolean`, `null` or
- * `undefined`, an
- * array of the first three, or a `number`/`string` union, optionally with `null`. Everything else is refused, as #1599
- * refused every tuple: the struct stores some kinds lossily (`boolean | undefined` and `void` read back as `false`
- * and `0`, a `symbol[]` element as its id), the codec misreads builtins and nested tuples, `bigint` must throw, and an
- * object or untyped value could hold a tuple.
+ * `undefined`, or a `number`/`string` union, optionally with `null`. Everything else is refused, as #1599 refused every
+ * tuple: the struct stores some kinds lossily (`boolean | undefined` and `void` read back as `false` and `0`, a
+ * `symbol[]` element as its id), an array element's holes read back as `0`/`false` and a tuple stored as `T[]` reads
+ * as null, `bigint` must throw, and an object or untyped value could hold a tuple.
  */
 function codecReadsExactly(fact: TypeFact): boolean {
   switch (fact.kind) {
@@ -150,8 +149,6 @@ function codecReadsExactly(fact: TypeFact): boolean {
     case "null":
     case "undefined":
       return true;
-    case "array":
-      return fact.element.kind === "number" || fact.element.kind === "string" || fact.element.kind === "boolean";
     case "union":
       return !fact.undefinable && fact.parts.every((part) => part.kind === "number" || part.kind === "string");
     default:
