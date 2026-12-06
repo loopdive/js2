@@ -455,3 +455,74 @@ A fresh-context plan review found no sequence that breaks the protocol. All find
 | Field initializers and static blocks | Protocol step 6, a pending test |
 | Nits: the symbol filter, `staticValue`, `ClosureInvocationState`, `isFunctionConstructor`, one deletion figure, line numbers | Fixed in place |
 | The single-site invariant | Risks |
+
+## Step A delivered (2026-12-06)
+
+Commits `3cacd42890` (step A) and `fec5fa5144` (a direct-eval member refusal the measurement asked for), on the merge
+of upstream main `e4855be1e5` (`e9a8c9ffd3`, the base of every measurement below).
+
+### As built
+
+| Concern | Where |
+|---|---|
+| Gate | `observesNewTarget`: `receiverBindings`' walk (`source-dynamic-contracts.ts:721`, any class definition), into the legalization program (`:583`, `dynamic-value-kinds.ts:291`) |
+| Publish | `dynamicConstruct`: `js.closure.publish-construct(callee)` right before `call:N`, under the gate (`dynamic-function-operations.ts:141`) |
+| Callables | `IR_CLOSURE_PUBLISH_CONSTRUCT` / `IR_CLOSURE_TAKE_NEW_TARGET` in `FIXED_KINDS` (`core/closure-invocation-callables.ts:25-26`), their signatures (`runtime/closure-invocation-callables.ts`), requirement flags `publishConstruct` / `takeNewTarget` (`native-invocation-requirements.ts`) |
+| Record and bodies | `__construct_callee` (`eqref`) with `reserveNewTarget` / `fillNewTarget` (`native-invocation.ts:422`, `:700`); `buildPublishConstructBody` / `buildTakeNewTargetBody` (`closure-invocation-bodies.ts:363`, `:371`): `ref.eq` with the entry's own object, reset to null either way |
+| Catch-only reset | `forgetConstruct` in the boundary's catch body, before the rethrow, not in `restore()` (`closure-method-body.ts:119`, `:133`) |
+| Class [[Call]] | `liftTrampoline` → `throwUnlessConstructed` (`function-declaration-values.ts:400`, `:418`): the take is the trampoline's first instruction; `undefined` throws `js.object.create-type-error`; `liftFunction` hands `fill` its `__self` (`lifted-helper-function.ts:53`) |
+| `C()` | A called class gets its home at the symbol filter (`function-declaration-values.ts:157`, `isCallee` `:180`); the call lowers through the value |
+| Refusals | #7840's use, `constructor`-key and destructuring rules deleted; `bodyRefusal` (`prepared-class-refusals.ts:234`) refuses a non-simple parameter list, `super`, `arguments` beyond `.length` and a direct `eval`, through one walker (`holds`, `:243`). The module goes from 392 to 306 lines |
+
+**Deviations from the plan, each for a simpler result:**
+
+- **No `dyn.new_target` instruction.** The trampoline calls `js.closure.take-new-target` directly, as
+  `nativeClosureCall` calls `js.closure.call:N`. A new instruction kind would have touched about ten tables for one
+  call site.
+- **The TypeError is `js.object.create-type-error`**, the realm error contract the legalization's own `realmErrorOf`
+  throws, typed dynamic so a `catch` reads it. The plan's `lowerRealmIntrinsicRead("TypeError")` path would have made
+  every class program hold the Error family.
+- **The simple-parameter rule reuses `isSimpleParameterList`** (§15.1.3, `src/shared/is-strict-function.ts:142`). The
+  test inside `sourceDynamicClosureSignature` also checks TypeScript annotations, so it is not the same predicate.
+- **A fourth member refusal, a direct `eval`.** The first head run showed
+  `privatename-not-valid-eval-earlyerr-{2,4}.js` reaching from-ast's "eval statement has no eval provider" in a member
+  at build time. A program with a literal eval site is refused earlier, so any direct eval left in a member has no
+  provider.
+- **The catch-clears test is structural.** It checks the boundary's instruction lists: the clear sits only in the catch
+  body, right before the throw. No program can reach the dispatcher's failure arm after a publish
+  (`js.object.is-constructor` admits only source closures).
+- **Two rows of the planned run-time table are left out.** `C.valueOf()()` meets "Function.prototype's properties", and
+  a top-level destructuring meets the binding-pattern producer. A plain function meets the same walls.
+
+### Measurements
+
+Standalone, Prepared path: `TEST262_TARGET=standalone TEST262_COMPILER_PATH=ir TEST262_PATH_FILTER_FILE=<list>`.
+Base is `e9a8c9ffd3` (a `git archive` tree). Head is `3cacd42890` for the four lists. Every row that holds a direct
+`eval(` call (284 listed, 242 run) was re-run at `fec5fa5144`: no status changed against either run.
+
+| List | Rows | Base pass | Head pass | pass → not-pass | Yield |
+|---|---|---|---|---|---|
+| #7838's sample | 243 | 6 | 6 | 0 | 0 |
+| The `new.target` files (74 listed) | 62 | 13 | 13 | 0 | 0 (step B's) |
+| The 4,538 class rows | 4,538 | 99 | **102** | 0 | +3 |
+| Every other `class` file | 5,185 | 1,554 | **1,559** | 0 | +5, including `built-ins/Function/internals/Call/class-ctor.js` |
+
+- The 8 new passes are the plan's estimate: the unlock's 7, plus `class-ctor.js`.
+- The rows #7840 refused with a #7844 detail now stop at:
+  - a select refusal: the 64 heritage rows at extends (#7488), 30 at a static method (#7841), and 9 at the new
+    member refusals;
+  - or the general module-init walls the phase table names: the logical-assignment statement shape, `Symbol`,
+    native-map storage, `let` without an initializer, `Object.getPrototypeOf`.
+- No class member or class value fails at build.
+
+| Check | Result |
+|---|---|
+| gc byte-diff, sample corpus (`byte-diff-corpus.mts`, default + wasi) | IDENTICAL: 2,226 identical binaries, 0 differ, 0 crash, 0 order-dependent |
+| `check:prepared-bytes` (805 programs) | 0 differ, at `3cacd42890` and again at `fec5fa5144` |
+| Acorn M1 (`--self-parse --json`) | base and head both 3,676,230 B, 0 abort bodies, 5,579 abort sites, run completed |
+| Acorn M2 (`--form module --json`) | base and head both 2,974,701 B, 0 abort bodies, 4,621 abort sites, run completed |
+| `tests/issue-7840-prepared-class-values.test.ts`, `tests/issue-7844-prepared-new-target.test.ts` | 39 / 39, 8 / 8 |
+| #7840 round 1's related vitest set (#7833, #7829, `issue-7354-*`, `issue-3518-*`, #7363, #7372, #7446, #7488, #7500, #7499, #7688, #7713, `test262-prepared-entry`): 322 files, run in batches of 25 | 321 files reported, 11,734 tests. Base 11,531 pass / 203 not pass; head 11,539 pass / 195 not pass. 0 pass → not-pass. 8 not-pass → pass, all in `issue-3518-promise-settlement-source-preservation` (timing, as in #7840's run). `issue-3518-program-abi-seam.test.ts` runs out of its fork's heap on base and on head, so it has no report |
+| Gates | `check-loc-budget` and `check-func-budget` (`LOC_GATE_BASE=e4855be1e5`), `check-coercion-sites`, `check:oracle-ratchet`, `check:dead-exports`, `check:ir-fallbacks`, `check:import-cycles`, `check:ir-layering`, typecheck, lint and prettier all pass, with no grant |
+
+Next: step B (`new.target` as a value).
