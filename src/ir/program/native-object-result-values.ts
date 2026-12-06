@@ -3,7 +3,11 @@
 import { closureSignatureEquals, type IrType, type IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
-import type { NativeStringValueDemands, NativeStringValueView } from "./native-string-value-demands.js";
+import type {
+  NativeStringValueDemands,
+  NativeStringValueOwnerIndex,
+  NativeStringValueView,
+} from "./native-string-value-demands.js";
 
 import {
   indexNativeValueDefinitions,
@@ -14,10 +18,11 @@ import {
 export type ObjectResultDefinition = NativeValueOccurrence;
 export function objectResultDefinitions(
   demands: NativeStringValueDemands,
+  index: NativeStringValueOwnerIndex,
   unitId: IrUnitId,
   view: NativeStringValueView,
 ) {
-  return indexNativeValueDefinitions(demands, unitId, view, () => {
+  return indexNativeValueDefinitions(demands, index, unitId, view, () => {
     throw new Error("ordinary Get result proof: ambiguous SSA definition");
   }).definitions;
 }
@@ -33,13 +38,14 @@ export function objectResultIsBoolean(type: IrType | null | undefined): boolean 
 /** Prove producers, never the erasable i32 brand or a callable annotation alone. */
 export function proveObjectResultValue(
   source: NativeSourceClosureRequirements,
+  index: NativeStringValueOwnerIndex,
   ownerUnitId: IrUnitId,
   view: NativeStringValueView,
   value: IrValueId,
   expected: IrType,
   external: boolean,
 ): readonly number[] | undefined {
-  const definitions = objectResultDefinitions(source.demands, ownerUnitId, view);
+  const definitions = objectResultDefinitions(source.demands, index, ownerUnitId, view);
   const active = new Set<IrValueId>();
   const prove = (id: IrValueId, boxed: boolean): readonly number[] | undefined => {
     if (active.has(id)) return undefined;
@@ -110,26 +116,27 @@ export function proveObjectResultValue(
 /** Every normal return is checked; throws retain their original behavior and identity. */
 export function proveObjectGetterReturns(
   source: NativeSourceClosureRequirements,
+  index: NativeStringValueOwnerIndex,
   unitId: IrUnitId,
   expected: IrType,
 ): readonly number[] | undefined {
-  const owner = source.demands.owners.find((row) => row.unitId === unitId);
+  const owner = index.owners.get(unitId);
   if (!owner) return undefined;
   const allocations: number[] = [];
   for (const view of ["program", "projection"] as const) {
     const fn = view === "program" ? owner.programFunction : owner.projectedFunction;
     const returns = fn.blocks.flatMap((block) => (block.terminator.kind === "return" ? [block.terminator.values] : []));
-    for (const row of source.demands.occurrences) {
+    for (const occurrence of index.occurrences.get(unitId)!) {
+      const row = source.demands.occurrences[occurrence]!;
       const buffer = source.demands.buffers[row.bufferIndex]!;
-      if (buffer.ownerUnitId !== unitId || buffer.view !== view || !nativeValueBufferSelected(source.demands, buffer))
-        continue;
+      if (buffer.view !== view || !nativeValueBufferSelected(index, buffer)) continue;
       if (row.instruction.kind === "early.return")
         returns.push(row.instruction.value === null ? [] : [row.instruction.value]);
     }
     if (!returns.length) return undefined;
     for (const values of returns) {
       if (values.length !== 1) return undefined;
-      const proof = proveObjectResultValue(source, unitId, view, values[0]!, expected, false);
+      const proof = proveObjectResultValue(source, index, unitId, view, values[0]!, expected, false);
       if (!proof) return undefined;
       if (view === "projection") allocations.push(...proof);
     }

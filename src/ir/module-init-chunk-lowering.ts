@@ -14,22 +14,15 @@
  * without legacy storage), and a statement's own temporaries stay inside it.
  */
 import type { ts } from "../ts-api.js";
-import type { AllocSiteRegistry } from "./alloc-registry.js";
 import { IrFunctionBuilder } from "./builder.js";
-import { irUnitFuncRef } from "./callable-bindings.js";
 import {
   emitFunctionDeclarationValues,
   type FunctionDeclarationValue,
   type FunctionValueHost,
 } from "./function-declaration-values.js";
 import { emitRealmBuiltinCaller } from "./realm-builtin-caller.js";
-import {
-  allocateLiftedFunctionArtifact,
-  recordLiftedUnitProvenance,
-  type IrDerivedUnitProvenance,
-  type IrUnitId,
-} from "./identity.js";
-import type { IrFuncRef, IrFunction } from "./nodes.js";
+import { liftFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
+import type { IrFuncRef } from "./nodes.js";
 import {
   MODULE_INIT_CHUNK_FUNCTION_PREFIX,
   planModuleInitChunkDispatch,
@@ -47,13 +40,8 @@ export interface ModuleInitResolver {
 }
 
 /** The slice of the `<module-init>` lowering context this module reads and extends. */
-export interface ModuleInitChunkHost {
+export interface ModuleInitChunkHost extends LiftedFunctionHost {
   readonly builder: IrFunctionBuilder;
-  readonly ownerUnitId: IrUnitId;
-  readonly liftedCounter: { value: number };
-  readonly lifted: IrFunction[];
-  readonly liftedUnitProvenance: IrDerivedUnitProvenance[];
-  readonly allocRegistry?: AllocSiteRegistry;
   /** (#7489) With the function values' code strictness (`FunctionValueHost`). */
   readonly resolver?: NonNullable<FunctionValueHost["resolver"]> & ModuleInitResolver;
 }
@@ -100,12 +88,8 @@ function liftChunkFunction(
   fill: (builder: IrFunctionBuilder) => void,
 ): IrFuncRef {
   const name = cx.resolver?.moduleInitChunkName?.(preferredName) ?? preferredName;
-  const identity = allocateLiftedFunctionArtifact(cx, () => name);
-  recordLiftedUnitProvenance(identity, cx);
-  const builder = new IrFunctionBuilder(identity, [], false, cx.allocRegistry);
-  builder.openBlock();
-  fill(builder);
-  builder.terminate({ kind: "return", values: [] });
-  cx.lifted.push(builder.finish());
-  return irUnitFuncRef(identity);
+  return liftFunction(cx, name, [], [], (builder) => {
+    fill(builder);
+    return [];
+  });
 }
