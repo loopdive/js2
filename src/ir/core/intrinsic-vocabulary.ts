@@ -4,7 +4,7 @@
  * Closed semantic vocabulary for the first R6 runtime-contract slice.
  *
  * These identifiers name meaning, never a concrete helper, import, or module
- * index. The initial vocabulary deliberately matches the exact deterministic,
+ * index. The initial vocabulary deliberately matches the deterministic
  * f64 Math surface certified by `IR_MATH_METHOD_TABLE`. Widening
  * `PURE_MATH_INTRINSIC_IDS` remains the exact source-Math catalogue; other
  * reviewed semantic families are composed into `INTRINSIC_IDS` separately.

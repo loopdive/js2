@@ -16,16 +16,12 @@ parent: 7882
 related: [7882, 6708, 6979, 1472, 7564, 2856]
 assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7882 diagnosis (c), scoped by the lead"
-# 2026-12-06: src/ir/from-ast.ts +17 (16866 -> 16883). The Math arm leaves lowerMethodCall for its own
+# 2026-12-06: src/ir/from-ast.ts +16 (16866 -> 16882). The Math arm leaves lowerMethodCall for its own
 # lowerAmbientMathCall, which serves both callee forms and is reached from the element-access call path too. It needs
 # from-ast's private lowering (LowerCtx, lowerExpr, demoteToLegacy, isAmbientReceiver), the same reason #7839's arm
 # stayed. The Math table and its helpers left select.ts (-122 net there).
 loc-budget-allow:
   - src/ir/from-ast.ts
-# lowerCall 300 -> 303: the element-access dispatch to lowerAmbientMathCall (the dot form reaches it through
-# lowerMethodCall). lowerCall has no other element-access callee arm to share, and splitting it is its own refactor.
-func-budget-allow:
-  - src/ir/from-ast.ts::lowerCall
 ---
 
 # Math calls with a missing or extra argument compile natively
@@ -159,3 +155,13 @@ inherited name. Fixed:
 | gc byte-diff `--corpus sample` | 2,226 binaries identical; 6 rows differ only in the reworded diagnostic, all compile errors on both sides |
 | acorn M1 / M2 | 865 checks, 0 abort bodies, run completed |
 | Node 25.9.0 | all 18 changed test files pass |
+
+## RV delta review (on `74b724fa`)
+
+REQUEST_CHANGES on the `lowerCall` grant only. Fixed:
+- The redundant `isElementAccessExpression` wrapper is collapsed: `lowerAmbientMathCall` already filters through
+  `mathCallee`.
+- The inline `Object.create(null)` arm becomes `lowerPreparedObjectCreateNull`, shaped like its siblings. Its dead
+  `result === null` check goes, because the typed `emitCall` overload answers `IrValueId`.
+- `lowerCall` is back within its budget, and the `func-budget-allow` grant is gone.
+- The wording in `intrinsic-vocabulary.ts` is corrected.

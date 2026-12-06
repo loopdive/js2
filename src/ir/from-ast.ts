@@ -7599,22 +7599,23 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
   return null;
 }
 
+/** `Object.create(null)` the selection prepared as one: the realm's null-prototype object. */
+function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): IrValueId {
+  if (!isDirectObjectCreateNullCall(expr))
+    throw new IrInvariantError(
+      "selection-preparation-mismatch",
+      "build",
+      `ir/from-ast: Object.create(null) plan has unsupported call syntax (${cx.funcName})`,
+    );
+  return cx.builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }));
+}
+
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerCall(expr, cx, statementPosition));
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
-  if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") {
-    if (!isDirectObjectCreateNullCall(expr))
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: Object.create(null) plan has unsupported call syntax (${cx.funcName})`,
-      );
-    const result = cx.builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }));
-    if (result === null) throw new Error("Object.create(null) contract returned no value");
-    return result;
-  }
+  if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") return lowerPreparedObjectCreateNull(expr, cx);
   const promiseDelay = tryLowerPromiseDelayCall(expr, statementPosition, cx.promiseDelays, () =>
     makePromiseDelayLoweringHost(cx),
   );
@@ -7717,10 +7718,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     }
     return r;
   }
-  if (ts.isElementAccessExpression(expr.expression)) {
-    const math = lowerAmbientMathCall(expr, cx);
-    if (math !== undefined) return math;
-  }
+  const math = lowerAmbientMathCall(expr, cx); // `Math["m"](…)`: the dot form took the member arm above
+  if (math !== undefined) return math;
   const valueCall = functionObjects.lowerPreparedValueCallee(expr, cx.resolver, () => functionObjectLoweringHost(cx));
   if (valueCall !== undefined) return valueCall;
   if (!ts.isIdentifier(expr.expression)) {
