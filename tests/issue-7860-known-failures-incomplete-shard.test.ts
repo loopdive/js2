@@ -1,0 +1,153 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+//
+// #7860: a root-suite shard that hit its CI step timeout uploaded no partial and the job still passed, so its files
+// went unscored without a red check. The gate now writes the partial as it goes, stops at a deadline below the step
+// timeout, marks a partial that did not score its whole slice incomplete, and fails a run that cannot be scored even
+// in seed mode.
+
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  ROOT_EXCLUDE,
+  makeToRel,
+  mergeKnownPartials,
+  runFiles,
+  scoreKnownFailures,
+} from "../scripts/known-failures-gate.mjs";
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
+const GATE = join(REPO, "scripts", "known-failures-gate.mjs");
+const SHA = "b".repeat(40);
+const A = "tests/issue-1-a.test.ts";
+const B = "tests/issue-2-b.test.ts";
+
+function partial(shard: string, files: string[], extra: { complete?: boolean; expected?: string[] } = {}) {
+  return {
+    format: "known-failures/1",
+    suite: "issue-tests",
+    sha: SHA,
+    shard,
+    failing: [],
+    passing: files.map((f) => `${f} :: passes`),
+    files,
+    fileFailures: [],
+    unexplained: [],
+    ...(extra.complete === undefined ? {} : { complete: extra.complete }),
+    expected: extra.expected ?? files,
+    unexpectedPasses: [],
+    flakes: [],
+  };
+}
+
+const tmpDirs: string[] = [];
+afterEach(() => {
+  while (tmpDirs.length) rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+});
+
+function fakeRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), "kf-7860-"));
+  tmpDirs.push(root);
+  for (const f of [A, B]) {
+    mkdirSync(dirname(join(root, f)), { recursive: true });
+    writeFileSync(join(root, f), "// fixture\n");
+  }
+  return root;
+}
+
+function gate(root: string, env: Record<string, string>) {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env))
+    if (!k.startsWith("GIT_") && !["SHARD", "KNOWN_FAILURES_BASELINE", "KNOWN_FAILURES_ONLY"].includes(k)) clean[k] = v;
+  const r = spawnSync(process.execPath, [GATE, "--suite", "issue-tests"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...clean, KNOWN_FAILURES_ROOT: root, GITHUB_SHA: SHA, ...env },
+  });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+describe("#7860 incomplete root-suite shards", () => {
+  it("seed mode fails a merged run that lost a shard partial, instead of passing it silently", () => {
+    const root = fakeRepo();
+    const dir = join(root, "partials");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(partial("1/2", [A])));
+    const r = gate(root, { MERGE_PARTIALS_DIR: dir });
+    expect(r.out).toContain("SEED MODE");
+    expect(r.out).toContain(`RUN FAILURE: ${B} — on disk but absent from the report (never run)`);
+    expect(r.status).toBe(1);
+  });
+
+  it("seed mode still passes a complete run", () => {
+    const m = mergeKnownPartials([partial("1/2", [A]), partial("2/2", [B])], "issue-tests");
+    expect(scoreKnownFailures(m.summary, { known: null, expected: m.expected, diskFiles: [A, B] }).ok).toBe(true);
+  });
+
+  it("reports a partial written before its shard finished as a run failure", () => {
+    const m = mergeKnownPartials(
+      [partial("1/2", [A], { complete: false, expected: [A] }), partial("2/2", [B])],
+      "issue-tests",
+    );
+    expect(m.summary.unexplained).toContain("partial for shard 1/2 is incomplete: the shard stopped early");
+    expect(scoreKnownFailures(m.summary, { known: null, expected: m.expected, diskFiles: [A, B] }).ok).toBe(false);
+  });
+
+  it("a shard whose step timeout leaves no time before the deadline runs nothing, still writes its partial, and marks it incomplete", () => {
+    const root = fakeRepo();
+    const out = join(root, "partial.json");
+    const r = gate(root, { SHARD: "1/1", PARTIAL_OUT: out, KNOWN_FAILURES_STEP_TIMEOUT_MIN: "1" });
+    expect(r.out).toContain("passed its deadline; 2 file(s) not run");
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    expect(written).toMatchObject({ shard: "1/1", complete: false, files: [], expected: [A, B] });
+    expect(r.out).toContain(`RUN FAILURE: ${A} — expected by its shard but absent from the report`);
+    expect(r.status).toBe(1);
+  });
+
+  it("ci.yml's shard step takes its timeout from the variable the gate derives its deadline from", () => {
+    const ci = readFileSync(join(REPO, ".github", "workflows", "ci.yml"), "utf8");
+    const job = ci.slice(ci.indexOf("\n  issue-tests-shard:\n"), ci.indexOf("\n  issue-tests-gate:\n"));
+    expect(job).toMatch(/\n {6}KNOWN_FAILURES_STEP_TIMEOUT_MIN: "\d+"\n/);
+    const step = job.slice(
+      job.indexOf("- name: Run and gate root-suite shard"),
+      job.indexOf("- name: Upload shard partial"),
+    );
+    expect(step).toContain("timeout-minutes: ${{ fromJSON(env.KNOWN_FAILURES_STEP_TIMEOUT_MIN) }}");
+    expect(step).not.toMatch(/KNOWN_FAILURES_(DEADLINE|STEP_TIMEOUT)_MIN:/);
+  });
+
+  it("leaves issue-6915, which only its provenance parent can run, out of the root suite", () => {
+    expect(ROOT_EXCLUDE.test("issue-6915-linear-owned-ascii-append-copy-kernel.test.ts")).toBe(true);
+    expect(ROOT_EXCLUDE.test("issue-6915-other.test.ts")).toBe(false);
+  });
+
+  it("scores a file that hangs when run alone red with reason timeout, and still runs the rest", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kf-7860-hang-"));
+    tmpDirs.push(root);
+    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"), "dir");
+    writeFileSync(
+      join(root, "vitest.config.mjs"),
+      'export default { test: { include: ["*.test.js"], pool: "forks" } };\n',
+    );
+    writeFileSync(
+      join(root, "hang.test.js"),
+      'import {it} from "vitest";\nit("hangs", () => { for (;;) {} }, 600_000);\n',
+    );
+    writeFileSync(join(root, "ok.test.js"), 'import {it,expect} from "vitest";\nit("ok", () => expect(1).toBe(1));\n');
+    vi.stubEnv("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", "8");
+    try {
+      const results = await runFiles(root, makeToRel(root), ["hang.test.js", "ok.test.js"], {
+        label: "hang",
+        serial: true,
+      });
+      expect(results.get("hang.test.js")?.crash).toMatch(/^timeout: did not finish within 8 s when run alone$/);
+      expect(results.get("ok.test.js")?.entry?.status).toBe("passed");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 120_000);
+});
