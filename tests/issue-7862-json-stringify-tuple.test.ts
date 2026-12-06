@@ -34,6 +34,13 @@ const ROWS: [string, string, string][] = [
     `[1,null]`,
   ],
   ["boolean and null elements", `const t: [boolean, null] = [true, null]; return JSON.stringify(t);`, `[true,null]`],
+  ["a nullable string element", `const t: [string | null, number] = [null, 2]; return JSON.stringify(t);`, `[null,2]`],
+  ["a number-or-string element", `const t: [number | string, number] = ["a", 2]; return JSON.stringify(t);`, `["a",2]`],
+  [
+    "an array-of-primitives element",
+    `const t: [number[], string[]] = [[1, 2], ["a"]]; return JSON.stringify(t);`,
+    `[[1,2],["a"]]`,
+  ],
   ["the empty tuple", `const t: [] = []; return JSON.stringify(t);`, `[]`],
   [
     "a tuple inside an array literal",
@@ -95,6 +102,17 @@ describe.each<Target>(["standalone", "gc"])("#7862 JSON.stringify of a tuple (%s
       "an optional tuple or undefined",
       `const t: [[number, string?] | undefined, number] = [[1], 2]; return JSON.stringify(t);`,
     ],
+    // Stored lossily by the tuple struct: undefined reads back as false / 0, a symbol in an array as its id.
+    [
+      "a boolean-or-undefined element",
+      `const t: [boolean | undefined, number] = [undefined, 2]; return JSON.stringify(t);`,
+    ],
+    [
+      "an array of boolean-or-undefined",
+      `const t: [(boolean | undefined)[], number] = [[undefined], 2]; return JSON.stringify(t);`,
+    ],
+    ["a void element", `const t: [void, number] = [undefined, 2]; return JSON.stringify(t);`],
+    ["an array of symbols", `const t: [symbol[], number] = [[Symbol()], 2]; return JSON.stringify(t);`],
     // Builtins, boxed primitives and bigint the generic codec misserialises; bigint must throw.
     ["a Date element", `const t: [Date, number] = [new Date(0), 2]; return JSON.stringify(t);`],
     ["a Map element", `const t: [Map<string, number>, number] = [new Map(), 2]; return JSON.stringify(t);`],

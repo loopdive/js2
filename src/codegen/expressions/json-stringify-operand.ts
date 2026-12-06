@@ -7,7 +7,7 @@
  */
 import { ts } from "../../ts-api.js";
 import type { TypeFact } from "../../checker/oracle.js";
-import type { ValType } from "../../ir/types.js";
+import type { FieldDef, ValType } from "../../ir/types.js";
 import { tupleStructFields } from "../array/tuple-array-carrier.js";
 import { reportError } from "../context/errors.js";
 import { allocLocal } from "../context/locals.js";
@@ -60,8 +60,7 @@ function emitJsonArrayLiteralAsObjVec(
  * (#7862) A TS tuple lowers to a closed `__tuple_N` struct, which the codec's value ladder has no arm for: open it
  * into the same `$ObjVec` an array literal becomes. Takes the tuple ref from the stack, leaves an externref.
  */
-function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, typeIdx: number): void {
-  const fields = tupleStructFields(ctx, typeIdx) ?? [];
+function emitTupleStructAsObjVec(ctx: CodegenContext, fctx: FunctionContext, { typeIdx, fields }: TupleStruct): void {
   const { newIdx, pushIdx } = ensureObjVecBuilders(ctx);
   const tupleLocal = allocLocal(fctx, `__json_tuple_${fctx.locals.length}`, { kind: "ref_null", typeIdx });
   const vecLocal = allocLocal(fctx, `__json_vec_${fctx.locals.length}`, { kind: "externref" });
@@ -107,14 +106,14 @@ function compileJsonCodecOperand(
   const fact = ctx.oracle.typeFactOf(operand);
   if (fact.kind !== "tuple") return compileExpression(ctx, fctx, operand, hint);
   if (!tupleArmReads(fact)) return refuseTupleOperand(ctx, operand);
-  let type: ValType | null = null;
+  let compiled = null as ValType | null;
   const instrs = collectInstrs(fctx, () => {
-    type = compileExpression(ctx, fctx, operand);
+    compiled = compileExpression(ctx, fctx, operand);
   });
-  const compiled = type as ValType | null;
-  if (compiled === null || !isTupleStructRef(ctx, compiled)) return refuseTupleOperand(ctx, operand);
+  const tuple = compiled === null ? null : tupleStructOf(ctx, compiled);
+  if (tuple === null) return refuseTupleOperand(ctx, operand);
   fctx.body.push(...instrs);
-  emitTupleStructAsObjVec(ctx, fctx, compiled.typeIdx);
+  emitTupleStructAsObjVec(ctx, fctx, tuple);
   return { kind: "externref" };
 }
 
@@ -124,7 +123,8 @@ function refuseTupleOperand(ctx: CodegenContext, operand: ts.Expression): null {
     operand,
     "stringify",
     "A tuple is serialised only when it is stored as a closed tuple with no optional or rest element, and its " +
-      "elements are primitives, functions, or arrays, unions and tuples of those (#7862).",
+      "elements are numbers, strings, booleans, null, undefined, arrays of the first three, number/string unions, or such " +
+      "tuples (#7862).",
   );
   return null;
 }
@@ -135,9 +135,12 @@ function tupleArmReads(fact: TypeFact & { kind: "tuple" }): boolean {
 }
 
 /**
- * An allowlist of the values the generic codec serialises exactly as JSON.stringify does. Every other kind is
- * refused: a tuple outside the arm's own elements (in an array or a union) and a class or builtin (`Date`, `Map`, a
- * typed array, `Iterable<tuple>`) are misread, `bigint` must throw, and an object or untyped value could hold a tuple.
+ * The element values the tuple arm reads exactly as JSON.stringify does: a `number`, `string`, `boolean`, `null` or
+ * `undefined`, an
+ * array of the first three, or a `number`/`string` union, optionally with `null`. Everything else is refused, as #1599
+ * refused every tuple: the struct stores some kinds lossily (`boolean | undefined` and `void` read back as `false`
+ * and `0`, a `symbol[]` element as its id), the codec misreads builtins and nested tuples, `bigint` must throw, and an
+ * object or untyped value could hold a tuple.
  */
 function codecReadsExactly(fact: TypeFact): boolean {
   switch (fact.kind) {
@@ -146,14 +149,11 @@ function codecReadsExactly(fact: TypeFact): boolean {
     case "boolean":
     case "null":
     case "undefined":
-    case "void":
-    case "symbol":
-    case "function":
       return true;
     case "array":
-      return codecReadsExactly(fact.element);
+      return fact.element.kind === "number" || fact.element.kind === "string" || fact.element.kind === "boolean";
     case "union":
-      return fact.parts.every(codecReadsExactly);
+      return !fact.undefinable && fact.parts.every((part) => part.kind === "number" || part.kind === "string");
     default:
       return false;
   }
@@ -174,19 +174,26 @@ export function reportJsonProviderRefusal(ctx: CodegenContext, node: ts.Node, me
   );
 }
 
-function isTupleStructRef(ctx: CodegenContext, type: ValType): type is ValType & { typeIdx: number } {
-  return (type.kind === "ref" || type.kind === "ref_null") && tupleStructFields(ctx, type.typeIdx) !== null;
+interface TupleStruct {
+  readonly typeIdx: number;
+  readonly fields: readonly FieldDef[];
+}
+
+function tupleStructOf(ctx: CodegenContext, type: ValType): TupleStruct | null {
+  if (type.kind !== "ref" && type.kind !== "ref_null") return null;
+  const fields = tupleStructFields(ctx, type.typeIdx);
+  return fields === null ? null : { typeIdx: type.typeIdx, fields };
 }
 
 /** Convert the element of `type` on the stack to the codec's externref element ABI; a failed compile pushes null. */
 function coerceJsonCodecElement(ctx: CodegenContext, fctx: FunctionContext, type: ValType | null): void {
   if (type === null) {
     fctx.body.push({ op: "ref.null.extern" });
-  } else if (isTupleStructRef(ctx, type)) {
-    emitTupleStructAsObjVec(ctx, fctx, type.typeIdx);
-  } else if (type.kind !== "externref") {
-    coerceType(ctx, fctx, type, { kind: "externref" });
+    return;
   }
+  const tuple = tupleStructOf(ctx, type);
+  if (tuple !== null) emitTupleStructAsObjVec(ctx, fctx, tuple);
+  else if (type.kind !== "externref") coerceType(ctx, fctx, type, { kind: "externref" });
 }
 
 export function isPlainJsonCodecObjectLiteral(literal: ts.ObjectLiteralExpression): boolean {
