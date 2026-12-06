@@ -160,6 +160,7 @@ export function builtinFunctionFixture(
   reserveKernel = true,
   selectedSource = descriptorSource(),
   extensibleOrdinary = false,
+  requirements = builtinRequirements(),
 ) {
   const { program, projection } = selectedSource;
   const access = deriveNativeObjectAccessRequirements(program, projection);
@@ -254,7 +255,6 @@ export function builtinFunctionFixture(
   const vectorBase = vectors.base ?? tx.reserveType("arguments:base", createVectorBaseType());
   const argumentPlan = declareNativeArgumentVectorResources({ key: "arguments" }, { vectorBaseKey: vectorBase.key });
   const argumentsPack = reserveNativeArgumentVectorResources(tx, { key: "arguments" }, { vectorBase }, argumentPlan);
-  const requirements = builtinRequirements();
   const requestDependencies = { arguments: argumentsPack, argumentPlan, strings };
   const requests = declareNativeBuiltinFunctionResources(tx, requirements, requestDependencies);
   const sourceRequirements = planNativeSourceClosureRequirements(program, projection);
