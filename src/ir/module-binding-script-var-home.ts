@@ -42,7 +42,8 @@ import { IrUnsupportedError } from "./outcomes.js";
 import { moduleDeclares } from "./select-planned-closure-operands.js";
 
 /**
- * The `scriptVarHome` resolver option of a pipeline whose IR owns every top-level `var`'s storage, over the
+ * The `scriptVarHome` and (#7831) `lexicalHome` resolver options of a pipeline whose IR owns every top-level
+ * binding's storage, over the
  * program's `startupSources`: every source but its literal dynamic-code sources (#7363 A3, #7487). Every script of a
  * program shares one global scope, and the reads proof walks only the declaration's file, so a typed home needs that
  * file to be the program's only startup source: a read in another script or module that runs first would otherwise
@@ -84,6 +85,7 @@ export function irOwnedScriptVarHome(
   };
   return (declaration) => {
     if (!isNamedVariableDeclaration(declaration)) return undefined;
+    // (#7831) A `let`/`const` stores no hoisted `undefined` and has one declarator: only the startup and value rules.
     if ((declaration.parent.flags & ts.NodeFlags.BlockScoped) !== 0)
       return storesDynamic &&
         declaration.type === undefined &&
@@ -142,18 +144,20 @@ function entryExportsOnlyLocalBindings(checker: ts.TypeChecker, entry: ts.Source
 }
 
 /**
- * No part of the binding's checker type is one the resolver stores typed (a number, boolean or string), and it is not
- * `any`/`unknown` (#5289 stores those already): an object, symbol, bigint, `null` or `undefined`, or a union of them.
+ * No part of the binding's checker type is a number, boolean or string (the resolver's typed kinds), `any` or
+ * `unknown`: an object, symbol, bigint, `null` or `undefined`, a union of them, or an intersection with an object (a
+ * branded string). `any`/`unknown` keep their pre-#7831 answer: #5289 already stores them, and naming them a dynamic
+ * home here would change what the provenance reports for bindings this slice does not reach.
  */
 function holdsUntypedValue(checker: ts.TypeChecker, declaration: NamedVariableDeclaration): boolean {
   const type = checker.getTypeAtLocation(declaration.name);
-  const typed =
+  const excluded =
     ts.TypeFlags.NumberLike |
     ts.TypeFlags.BooleanLike |
     ts.TypeFlags.StringLike |
     ts.TypeFlags.Any |
     ts.TypeFlags.Unknown;
-  return (type.isUnion() ? type.types : [type]).every((part) => (part.flags & typed) === 0);
+  return (type.isUnion() ? type.types : [type]).every((part) => (part.flags & excluded) === 0);
 }
 
 function isNamedVariableDeclaration(declaration: IrModuleBindingDeclaration): declaration is NamedVariableDeclaration {

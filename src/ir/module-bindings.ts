@@ -968,7 +968,7 @@ export interface IrModuleBindingResolverOptions {
    * `var` has a home: scripts stay excluded (the pre-#7105 rule).
    */
   readonly scriptVarHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
-  /** (#7831) A `let`/`const`'s home, where the pipeline allocates its own globals (`irOwnedScriptVarHome`). */
+  /** (#7831) A `let`/`const`'s home where the pipeline allocates its own globals; only `dynamic` is read. */
   readonly lexicalHome?: (declaration: IrModuleBindingDeclaration) => IrScriptVarHome | undefined;
   /** (#7377) Which `var` lists declare script vars (`isModuleInitVarList`): the pipeline's own model. */
   readonly scriptVarModel: ScriptVarModel;
@@ -1187,6 +1187,12 @@ function scriptVarHomeOf(
   if (lexicalFlags(declaration) !== 0) return undefined;
   // (#7106 lever L2) Every home passes the one rule for a declaration that may never run.
   return bindingValue.reachableScriptVarHome(declaration, options?.scriptVarHome?.(declaration));
+}
+
+/** The storage the pipeline owns as the dynamic carrier: a `var`'s dynamic home, or (#7831) a `let`/`const`'s. */
+function ownsDynamicHome(declaration: IrModuleBindingDeclaration, options: IrModuleBindingResolverOptions): boolean {
+  if (lexicalFlags(declaration) === 0) return scriptVarHomeOf(declaration, options) === "dynamic";
+  return options.lexicalHome?.(declaration) === "dynamic";
 }
 
 /**
@@ -1728,12 +1734,12 @@ function writeValueMatches(
   resolve: (node: ts.Identifier) => IrLegacyModuleBindingIdentity | undefined,
 ): boolean {
   const valueExpr = unwrapParens(value);
-  // (#7106) The script dynamic home accepts any value: the IR lowers it to the
+  // (#7106, #7831) An owned dynamic home accepts any value: the IR lowers it to the
   // dynamic carrier or refuses the unit when it has no boxing producer. A bare
   // `null` is the exception the builder refuses at the write (from-ast's `null`
   // arm: `nullValueAdmissible` has no dynamic carrier for it). #7127 lowers it;
   // when that lands, this refusal goes.
-  if (targetKind.kind === "dynamic" && scriptVarHomeOf(declaration, options) === "dynamic")
+  if (targetKind.kind === "dynamic" && ownsDynamicHome(declaration, options))
     return valueExpr.kind !== ts.SyntaxKind.NullKeyword;
   if (targetKind.kind === "dynamic") {
     // The current IR boxing producer accepts exactly the three primitive
@@ -2481,16 +2487,10 @@ export function makeIrLegacyModuleBindingResolver(
     // carrier is `externref`, which in FAST mode is not the dynamic carrier; that disagreement is only reportable as
     // a hard Program-ABI invariant, so the arm excludes it by construction.
     //
-    // (#7831) A pipeline that allocates its own globals gives an object-valued `let`/`const` the same carrier: its
-    // `lexicalHome`, asked only here, after every typed kind. The ordinary pipeline shares legacy's slots and names
-    // none, so it is unchanged. A `dynamic` home is never narrowed by `reachableScriptVarHome`.
-    if (
-      !valueKind &&
-      lexical &&
-      (isModuleDynamicStorageType(declaredType) || options.lexicalHome?.(lexical) === "dynamic")
-    ) {
+    // (#7831) A pipeline that allocates its own globals gives an untyped `let`/`const` the same carrier, asked after
+    // every typed kind. The ordinary pipeline shares legacy's slots and names no `lexicalHome`, so it is unchanged.
+    if (!valueKind && lexical && (isModuleDynamicStorageType(declaredType) || ownsDynamicHome(lexical, options)))
       valueKind = { kind: "dynamic" } as const;
-    }
     if (!valueKind) return { kind: "unsupported", declaration, arm: "no-value-kind" };
     const capabilityCertified = scriptVarCapability !== undefined;
     if (!certifiedScriptVarUse(valueKind, capabilityCertified, node, declaration, classifyPrimitiveExpression))
