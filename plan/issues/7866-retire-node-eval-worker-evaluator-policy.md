@@ -38,8 +38,19 @@ retirement and waits for the JS-host owner's go-ahead (`status: blocked`).
 
 - Confirm no other caller: the npm-compat and dogfood harnesses, and embedder docs.
 - Delete `src/runtime-node-eval-worker.ts`, `tests/fixtures/node-eval-worker.mjs`, the `evaluator` policy and
-  `dynamicCodeEvaluator`. Keep `deny` and settle the rest with #7865, which decides what the remaining policy values mean.
+  `dynamicCodeEvaluator`. Keep `deny`. This issue decides what the remaining policy values (`hostEval`, `native`, `compat`) mean: #7865
+  only enforces `deny` and links `runtimeEvalProvider` for the others, and defers their names here.
 - Rewrite or drop the `issue-6790` rows that test Worker handle release.
+- Rewrite `tests/issue-6779-eval-policy.test.ts`. On main it fails 10 of 11 rows (checked on `98e072f2`, 2026-12-06):
+  - Blocks (b) to (d) test `hostEval`'s and `compat`'s fallback to the host realm's `eval` / `Function`. #6979 S7
+    removed that fallback, and with no `runtimeEvalProvider` those policies leave `js2wasm:runtime-eval` unlinked
+    (`LinkError` at instantiate). They test whatever this issue decides the policies mean.
+  - On main all 10 failures share one cause: `js2wasm:runtime-eval` is unlinked
+    (`Import #21 ... module is not an object or function`), block (a) included. After #7865 (PR #7915) links the
+    namespace under `deny`, block (a) instead fails because it reads raw `instance.exports`, so it sees the
+    `WebAssembly.Exception` that carries the `EvalError`. Instantiating through `wrapExports(instance, { signatures: compiled.exportSignatures })` makes it pass
+    (review of PR #7915, M2). The same `deny` behaviour is covered by `tests/issue-7865-dynamic-code-deny.test.ts`.
+  - The pre-push hook runs a changed test file in full, so this file can only change once all its blocks pass.
 - Fix the `directEval` doc comment in `src/index.ts` (it still describes `env::__extern_direct_eval`). Decide
   whether `"reified-host"` keeps a reason to exist: #7864 runs the isolation rows under it, and it still emits a
   different binary.
