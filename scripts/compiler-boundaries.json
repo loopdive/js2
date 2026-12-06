@@ -33,7 +33,8 @@
         "src/shared/contracts/linear-memory-layout.ts",
         "src/shared/contracts/f64-value-markers.ts",
         "src/shared/contracts/prepared-validation.ts",
-        "src/shared/contracts/descriptor-word.ts"
+        "src/shared/contracts/descriptor-word.ts",
+        "src/shared/contracts/function-constructor-kind.ts"
       ],
       "minModules": 12
     },
@@ -2250,6 +2251,14 @@
       "destination": "ir-core",
       "owner": "7354-prepared-path",
       "nextBoundary": "Frontend function declarations read as values (the walk, their startup homes and module-init trampolines); moves with from-ast's frontend half."
+    },
+    {
+      "path": "src/ir/class-values.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Frontend class values (#7840): ClassDefinitionEvaluation over the class's member units and their function objects; moves with function-declaration-values.ts."
     },
     {
       "path": "src/ir/annexb-block-function-values.ts",
@@ -12513,6 +12522,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/generator-selection.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7857",
+      "nextBoundary": "Pure: no TypeScript or codegen import. It moves to ir-core with the selector's other option modules."
+    },
+    {
       "path": "src/ir/async-semantic-runtime.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -12743,6 +12760,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "AST-only test for an ambient (declare / .d.ts) declaration, shared by the unit inventory, the Prepared select refusals (#7500) and the restricted-global-lexical predicate (#7519); moves with the AST inventory to frontend/ts."
+    },
+    {
+      "path": "src/shared/class-syntax.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST-only class classifiers (a class definition with code, its executable constructor), shared by the codegen front end (ast-modifiers re-export) and the IR's class values (#7840); moves with the AST inventory to frontend/ts."
     },
     {
       "path": "src/ir/ambient-global-function-call.ts",
@@ -14033,6 +14058,14 @@
       "nextBoundary": "Prepared producer select-stage refusals over the AST and the unit inventory (#7446/#7488); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/prepared-class-refusals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Prepared producer select-stage class refusals over the AST and the unit inventory (#7488/#7500/#7840); moves with program-source.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/prepared-vector-support.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14231,6 +14264,14 @@
       "destination": "frontend-ts",
       "owner": "3518-coordinator",
       "nextBoundary": "Place source preparation under frontend/ts with explicit typed IR output contracts; separate AST/checker inventory and source carriers from pure prepared-program data. Preserve pending P edits; no whole-file move is authorized by this inventory entry."
+    },
+    {
+      "path": "src/ir/program-source-signatures.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "The per-kind unit contracts split out of prepareIrProgramSources (#7840); moves with program-source.ts under frontend/ts."
     },
     {
       "path": "src/ir/program-startup-proof.ts",
@@ -18027,6 +18068,11 @@
     },
     {
       "path": "src/shared/contracts/descriptor-word.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/function-constructor-kind.ts",
       "state": "clean",
       "layer": "foundation"
     },

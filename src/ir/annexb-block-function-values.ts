@@ -26,9 +26,10 @@ import { irModuleGlobalBindingId } from "./abi-bindings.js";
 import { annexBBlockFunctions, scopeBindsName, type AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import {
-  functionValueBindings,
+  declarationValueBindings,
   moduleInitDynamicHome,
   type FunctionValueGlobal,
+  type ValueDeclaration,
 } from "./function-declaration-values.js";
 import { moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import type { ScriptVarModel } from "../shared/var-declaration-lists.js";
@@ -81,10 +82,10 @@ function refuse(name: string, why: string): never {
 /** The first ordinal of the homes: after the script's declarations and F1b's function values. */
 export function blockFunctionFirstOrdinal(
   sourceFile: ts.SourceFile,
-  functionValues: readonly ts.FunctionDeclaration[],
+  declarationValues: readonly ValueDeclaration[],
   model: ScriptVarModel,
 ): number {
-  return moduleBindingDeclarationOrder(sourceFile, model).length + functionValues.length;
+  return moduleBindingDeclarationOrder(sourceFile, model).length + declarationValues.length;
 }
 
 /** The names whose var binding is new, one per name some declaration writes and nothing else declares. */
@@ -103,18 +104,17 @@ export function blockFunctionBindings(
   functions: readonly AnnexBBlockFunction[],
   firstOrdinal: number,
 ): IrModuleInitBindingIntent[] {
-  const id = (ordinal: number) => irModuleGlobalBindingId(sourceId, ordinal);
   const firstOfEach = varNames(functions).map(
     (name) => functions.find((entry) => entry.declaration.name.text === name)!.declaration,
   );
   return [
-    ...functionValueBindings(
+    ...declarationValueBindings(
       sourceFile,
+      sourceId,
       functions.map((entry) => entry.declaration),
       firstOrdinal,
-      id,
     ),
-    ...functionValueBindings(sourceFile, firstOfEach, firstOrdinal + functions.length, id),
+    ...declarationValueBindings(sourceFile, sourceId, firstOfEach, firstOrdinal + functions.length),
   ];
 }
 
@@ -217,7 +217,7 @@ export function scriptBlockFunctionHomes(
   identity: Pick<IrPlanningIdentityContext, "sourceIdBySourceFile" | "moduleInitUnitIdBySourceFile">,
   contracts: {
     readonly blockFunctions: readonly AnnexBBlockFunction[];
-    readonly functionDeclarationValues: readonly ts.FunctionDeclaration[];
+    readonly declarationValues: readonly ValueDeclaration[];
     readonly resolver: { readonly dynamicClosureSignature?: (expression: ts.FunctionLikeDeclaration) => unknown };
   },
   globals: ReadonlyMap<ts.Declaration, FunctionValueGlobal>,
@@ -248,7 +248,7 @@ export function scriptBlockFunctionHomes(
     blockFunctions,
     identity.sourceIdBySourceFile.get(source)!,
     identity.moduleInitUnitIdBySourceFile.get(source)!,
-    blockFunctionFirstOrdinal(source, contracts.functionDeclarationValues, "with-for-in-heads"),
+    blockFunctionFirstOrdinal(source, contracts.declarationValues, "with-for-in-heads"),
     existing,
   );
 }

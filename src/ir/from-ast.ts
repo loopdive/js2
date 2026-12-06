@@ -71,7 +71,7 @@ import {
 } from "../shared/binding-writes.js";
 import { refuseImmutableWrite } from "./const-binding-writes.js";
 import { lowerLiteralDynamicCodeSite } from "./literal-dynamic-code-lowering.js";
-import type { FunctionDeclarationUnit } from "./function-declaration-values.js";
+import type { SourceCallableUnit } from "./function-declaration-values.js";
 import { isLogicalAssignmentFunctionTarget } from "./logical-assignment-name-targets.js";
 import {
   additiveOperandsProvable,
@@ -507,6 +507,7 @@ import { numericCaseTestValue } from "./switch-case-tests.js";
 import { switchDiscriminant } from "./switch-dispatch.js";
 import { directCallArityPlan, expandStaticSpreadArgs, publishDirectArguments } from "./direct-call-arity.js";
 import { bindEntryThis, lowerThis, type TopLevelThisPlan } from "./this-binding.js";
+import { emitClassValue, lowerClassDeclaration, type ClassValueResolver } from "./class-values.js";
 
 interface ResolvedIrVecType {
   readonly lowering: IrVecLowering;
@@ -654,7 +655,7 @@ export type CodeStrictness = (code: ts.FunctionLikeDeclaration | ts.SourceFile) 
   readonly ambientThisStrict?: boolean;
 };
 
-export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleInitResolver {
+export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleInitResolver, ClassValueResolver {
   /** Exact complete-source proof of a local closure's primordial call/apply member. */
   sourceClosureInvocation?(expression: ts.CallExpression): SourceClosureInvocationPlan | undefined;
   /** Exact higher-order parameter certified by the complete source invocation proof. */
@@ -667,7 +668,7 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
    */
   literalEvalCalledInit?(call: ts.CallExpression): IrFuncRef | null | undefined;
   /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
-  literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): FunctionDeclarationUnit | undefined;
+  literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): SourceCallableUnit | undefined;
   /** Exact pre-scanned sparse constructor sites. */
   isHoleyArrayConstructor?(expr: ts.NewExpression): boolean;
   /** Exact direct filter consumers of those sparse constructors. */
@@ -1499,7 +1500,7 @@ export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPla
    */
   readonly returnTypeOverride?: IrType | null;
   /** Exact source candidate; caller audits every lowered return. Omission preserves legacy lowering. */
-  readonly booleanReturnBoundary?: ts.FunctionDeclaration;
+  readonly booleanReturnBoundary?: ts.FunctionLikeDeclaration;
   /**
    * Map from callee function name to that callee's IR types (param +
    * return). Consulted when lowering a CallExpression whose callee is a
@@ -1702,13 +1703,13 @@ function lowerMutableParameterStorage(
 }
 
 function refuseIrGenerator(name: string): never {
-  // (#3565 contract, #6979) The IR generator lowering needs the host-only import
-  // `env.__gen_create_buffer`, which the native regime never registers — the
-  // legacy path lowers generators to the native `__GenState` state machine
-  // (see tests/issue-680). Claiming such a function would emit a reference to
-  // an import that does not exist, which the exact import resolver reports as a
-  // HARD `unknown-function-ref` invariant at the `lower` stage. So refuse at
-  // BUILD stage, which demotes the function to legacy.
+  // (#3565, #6979) IR generators need the host-only `env.__gen_create_buffer`, which
+  // the native regime never registers (legacy lowers them to `__GenState`, see
+  // tests/issue-680); claiming one would leave an unknown-function-ref invariant at
+  // `lower`, so it is refused at BUILD and demoted. (#7857) Host-free lanes refuse
+  // sync generators at select, so only the JavaScript-environment lane still claims
+  // and then withdraws here: a known defect, left to the owner while that lane is
+  // frozen.
   throw new IrUnsupportedError(
     "imported-call-planning-unsupported",
     "build",
@@ -1849,17 +1850,15 @@ export function lowerFunctionAstToIr(
   validateLogicalVectorFacts(fn, options.logicalVectorTypes, name);
   const logicalVectorConsumed = options.logicalVectorTypes === undefined ? undefined : new Set<ts.Node>();
 
-  // #1370 Phase B: ConstructorDeclaration has no `asteriskToken` field,
-  // and a method/function may have one. Type-narrow before access.
+  // #1370 Phase B: only a function or a method can be a generator.
   const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
 
-  // ConstructorDeclaration has no `.type`; the integration walk supplies the
-  // exact init shape and the caller-provided receiver is returned implicitly.
-  const isCtor = ts.isConstructorDeclaration(fn);
-  if (isCtor && (!options.constructorInitClassShape || options.selfParam)) {
-    // invariant (producer-promise): the integration walk supplies the exact init shape (comment at the site) — #4502.
-    throw new Error(`ir/from-ast: constructor lowering requires the exact init shape (${name})`);
-  }
+  const isCtor = options.constructorInitClassShape !== undefined; // the `_init` ABI
+  const preparedLane = functionObjects.onPreparedDynamicLane(options.resolver); // (#7840) a plain-body constructor
+  const misplacedShape = isCtor && (!ts.isConstructorDeclaration(fn) || options.selfParam !== undefined);
+  const missingShape = !isCtor && ts.isConstructorDeclaration(fn) && !preparedLane;
+  // invariant (producer-promise): the integration walk supplies the exact init shape (comment at the site) — #4502.
+  if (misplacedShape || missingShape) throw new Error(`ir/from-ast: constructor needs its exact init shape (${name})`);
 
   // Slice 7a (#1169f): `function*` produces a Generator-like externref
   // regardless of the source-level return type annotation
@@ -2180,10 +2179,8 @@ export function lowerFunctionAstToIr(
 
   // (#7106 S1e) The count is read at entry, before a nested call can replace it (legacy's prologue).
   if (cx.argumentsFrame) cx.argumentsFrame.count = builder.emitDynArgumentsLength(fn.parameters.length);
-  // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry.
-  if (options.ambientThisStrict !== undefined && ts.isFunctionDeclaration(fn) && !options.moduleInitUnit) {
-    bindEntryThis(scope, builder, options.ambientThisStrict);
-  }
+  // (#7106 S3c) OrdinaryCallBindThis binds `this` once, at entry; (#7840) a class member's too.
+  if (options.ambientThisStrict !== undefined) bindEntryThis(scope, builder, options.ambientThisStrict);
   if (stmts.length === 0 && emptyVoidBody) terminateImplicitSourceReturn(cx, []);
   else lowerStatementList(stmts, cx);
   checkLogicalVectorConsumption(cx);
@@ -5207,6 +5204,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   if (ts.isObjectLiteralExpression(expr)) {
     return lowerObjectLiteral(expr, cx, hint);
   }
+  if (ts.isClassExpression(expr) && functionObjects.onPreparedDynamicLane(cx.resolver)) return emitClassValue(cx, expr);
   // #3522 returned-closure ownership. A literal produced in expression
   // position retains the internal closure carrier until an exact callable
   // boundary requests it. Function results use that boundary, so pack the
@@ -12516,6 +12514,7 @@ function lowerStmt(stmt: ts.Statement, cx: LowerCtx): void {
     return;
   }
   if (ts.isEmptyStatement(stmt) && functionObjects.onPreparedDynamicLane(cx.resolver)) return;
+  if (ts.isClassDeclaration(stmt) && lowerClassDeclaration(stmt, cx)) return;
   if (ts.isBlock(stmt)) {
     const childCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
     annexB.instantiateBlockFunctions(stmt, annexBHost(childCx));
