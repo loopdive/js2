@@ -1,9 +1,10 @@
 ---
 id: 7829
 title: "M2 wall census: acorn's module form on the Prepared path (standalone)"
-status: in-progress
+status: done
 created: 2026-12-05
-updated: 2026-12-05
+updated: 2026-12-06
+completed: 2026-12-06
 priority: high
 feasibility: medium
 reasoning_effort: high
@@ -283,3 +284,11 @@ walls this issue predicted:
 **Tests.** `tests/issue-7829-prepared-carrier-exports.test.ts` passes (2 tests). `tests/issue-7685-…` (19) and
 `tests/issue-7354-vg-…` (44) pass with the updated expectations. `tests/issue-3525-prepared-pipeline-…`
 (boolean/presentation) have 11 failures that also fail on base `c35939c1`, so they are not caused by this change.
+
+### Acceptance run (2026-12-06, head `1bcc24f8` = this branch merged with main `99a3bdbf`)
+
+- `pnpm dogfood:acorn-prepared --self-parse --form module --json`: compiled in 218.6 s, 5,143,065 bytes, 0 imports,
+  **0 abort bodies, run completed** (865 checks). M2 holds on main with nothing else stacked.
+- Script form (`--self-parse`): compiled in 151 s, 3,674,526 bytes, 0 abort bodies, run completed (865 checks).
+- gc sample byte-diff against main `99a3bdbf`: IDENTICAL, 2,226 binaries, 0 rows differ.
+- CI on `1bcc24f8`: 10 success, 34 skipped, 0 failed.
