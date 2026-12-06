@@ -150,15 +150,37 @@ All findings of the adversarial review are fixed; none rebutted.
   (IDENTICAL), prepared bytes (the same 6 programs, identical to the first head) and acorn M1 / M2 (unchanged) all
   match the first head.
 
+### Review round 2 (2026-12-06)
+
+All findings fixed; none rebutted.
+
+| Finding | Fix |
+|---|---|
+| B1: a parenthesised, comma-wrapped or array-held `"constructor"` ran the constructor | Every `"constructor"` string in expression position is refused unless it is the key (`stripParens`) of an element read that is strictly compared or read; a `constructor` destructuring (binding, parameter, assignment pattern) is refused too. Tests for the four forms and the three patterns. |
+| B2: `==` reaches [[Call]] through ToPrimitive | Only `===` / `!==` admit a `constructor` read (`isStrictEqualityOperator`). Test. |
+| Four copies of "non-ambient class" | One `isClassDefinition` in `src/shared/class-syntax.ts` (renamed from `class-constructor.ts`), used by class values, homes, the Prepared population and the refusals. |
+| `emitClassValue` re-derived "method with body" | `isClassMemberDeclaration` and not a constructor. |
+| A class binding declared `let`, mutable, while its home is immutable | Declared as the home is built: `const`-like (not mutable), initialized at its statement, no TDZ slot; #7842 makes it `let` when it admits a write. |
+| A class expression with an explicit constructor and no method: "a member without a unit of its own" | Intended for step 1: the shared unit inventory makes a nested class's members units only in its bounded shape, and changing it touches the ordinary pipeline. Precise detail and a test. |
+| Nits | `alone` passed in; `from-ast.ts` names its two invariants (`misplacedShape`, `missingShape`), file 1 line shorter; `KIND_PROTOTYPE_WRITABLE` names the kind's bit (the descriptor word's `writable`); the long doc lines wrapped. |
+
+Re-measured after round 2, against a base of the merged main (`dc32f5a4`, `git archive`): the sample 0 → 6 pass,
+the 4,538 class rows 0 → 99, the 5,185 other `class` files 1,552 → 1,554, 0 pass → not-pass in each; gc byte-diff
+IDENTICAL (2,226 binaries); prepared bytes: the same 6 of 805 programs differ, byte-identical to round 1's head; acorn
+M1 3,676,229 → 3,676,230 B and M2 5,144,775 → 5,144,776 B (the init-function body), 0 abort bodies, the same abort
+sites, runs completed; the #7840 tests 48 / 48.
+
 ### Known holes (#7844)
 
 A class constructor can run without `new` only through a computed `constructor` key or a reflective read; those
 programs can give a wrong result instead of a TypeError until #7844 lands. Those rows go from CE to at worst fail, never
 from pass to fail, so no verdict regresses.
 
-- The forms: `C.prototype[k]()`, `new C()[k]()` with `k = "constructor"`, and
-  `Object.getOwnPropertyDescriptor(C.prototype, k).value()`. Select cannot follow a computed key's value. A literal
-  `"constructor"` argument (`getOwnPropertyDescriptor(C.prototype, "constructor")`) is refused.
+- The forms: `C.prototype[k]()`, `new C()[k]()` and `Object.getOwnPropertyDescriptor(C.prototype, k).value()`, where
+  `k` is built at run time (`"constr" + "uctor"`). Select cannot follow a computed key's value. Every `"constructor"`
+  string in expression position (parenthesised, in a comma, an argument, an array element, a variable's initializer)
+  is refused, except the key of an element read that is strictly compared or read; so is a `constructor` destructuring
+  and a `constructor` read compared with `==` / `!=`.
 - `tests/issue-7840-prepared-class-values.test.ts` pins all three as current behaviour (the constructor body runs);
   #7844 flips each to a TypeError.
 - Cost of closing them at select instead (option A of the review, measured 2026-12-06 on this branch): refusing every

@@ -695,9 +695,10 @@ function programIsolatesSymbol(
 /**
  * One pass over every non-arrow function-like. (#7354 C2) `closuresBindReceivers`: some function expression or (#7840)
  * class member, which only the dispatcher calls, binds its own `this` from the dispatcher's receiver
- * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some function that is not known strict reads its ambient `this` and lets it escape.
- * That one is judged from the code's own strictness, whether or not functions are values: a sloppy plain call gives
- * the global object too, and only the run-time trap in sloppy `dyn.current_this` stops it today (#7503).
+ * (`ambientThisStrict`, defined only where functions are values). (#7363 A4) `ambientThisMayBeGlobal`: some
+ * function that is not known strict reads its ambient `this` and lets it escape. That one is judged from the code's
+ * own strictness, whether or not functions are values: a sloppy plain call gives the global object too, and only the
+ * run-time trap in sloppy `dyn.current_this` stops it today (#7503).
  */
 function receiverBindings(
   sourceFiles: readonly ts.SourceFile[],

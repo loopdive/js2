@@ -1848,16 +1848,15 @@ export function lowerFunctionAstToIr(
   validateLogicalVectorFacts(fn, options.logicalVectorTypes, name);
   const logicalVectorConsumed = options.logicalVectorTypes === undefined ? undefined : new Set<ts.Node>();
 
-  // #1370 Phase B: ConstructorDeclaration has no `asteriskToken` field,
-  // and a method/function may have one. Type-narrow before access.
+  // #1370 Phase B: only a function or a method can be a generator.
   const isGenerator = (ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn)) && !!fn.asteriskToken;
 
   const isCtor = options.constructorInitClassShape !== undefined; // the `_init` ABI
-  const laneBody = functionObjects.onPreparedDynamicLane(options.resolver); // (#7840) a Prepared class's constructor
-  if (isCtor ? !ts.isConstructorDeclaration(fn) || options.selfParam : ts.isConstructorDeclaration(fn) && !laneBody) {
-    // invariant (producer-promise): the integration walk supplies the exact init shape (comment at the site) — #4502.
-    throw new Error(`ir/from-ast: constructor lowering requires the exact init shape (${name})`);
-  }
+  const preparedLane = functionObjects.onPreparedDynamicLane(options.resolver); // (#7840) a plain-body constructor
+  const misplacedShape = isCtor && (!ts.isConstructorDeclaration(fn) || options.selfParam !== undefined);
+  const missingShape = !isCtor && ts.isConstructorDeclaration(fn) && !preparedLane;
+  // invariant (producer-promise): the integration walk supplies the exact init shape (comment at the site) — #4502.
+  if (misplacedShape || missingShape) throw new Error(`ir/from-ast: constructor needs its exact init shape (${name})`);
 
   // Slice 7a (#1169f): `function*` produces a Generator-like externref
   // regardless of the source-level return type annotation

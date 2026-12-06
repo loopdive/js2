@@ -68,7 +68,7 @@ export function isGeneratorFunction(node: ts.FunctionDeclaration): boolean {
   return node.asteriskToken !== undefined;
 }
 
-export { findConstructorImplementation, isStaticCtorMethod } from "../shared/class-constructor.js";
+export { findConstructorImplementation, isStaticCtorMethod } from "../shared/class-syntax.js";
 
 /**
  * (#7215) The constructor's TypeScript parameter properties

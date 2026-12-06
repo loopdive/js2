@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
-import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
+import { isClassDefinition } from "../shared/class-syntax.js";
 
 /** (#3142) The synthetic claim-unit name for the module-level statement list. */
 export const MODULE_INIT_UNIT_NAME = "<module-init>";
@@ -40,7 +40,7 @@ export function preparedModuleInitPopulation(
 ): readonly ts.Statement[] {
   const shared = new Set(population);
   return sourceFile.statements.filter(
-    (statement) => shared.has(statement) || (ts.isClassDeclaration(statement) && !isAmbientDeclaration(statement)),
+    (statement) => shared.has(statement) || (isClassDefinition(statement) && ts.isClassDeclaration(statement)),
   );
 }
 

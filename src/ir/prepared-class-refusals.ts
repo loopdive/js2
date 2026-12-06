@@ -3,7 +3,8 @@
  * The select-stage refusals of a class on the Prepared whole-program path: what its value path (`class-values.ts`)
  * does not take yet, refused by name before any body is lowered, so no unit is claimed and then withdrawn.
  *
- * - (#7488) A definition that runs code (an `extends` clause, a computed key, a decorator) or (#7500) an exported class.
+ * - (#7488) A definition that runs code (an `extends` clause, a computed key, a decorator) or (#7500) an exported
+ *   class.
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or an expression in top-level code of a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: an accessor or a
@@ -15,16 +16,18 @@
  *   gives Function.prototype or Object.prototype (`Object.prototype.k = function () { return this; }`), whose value
  *   is the class again. A member that reads `new.target` is refused by name. In a program that holds a class value, a
  *   `constructor` key read, through which an instance or a prototype reaches the class, is held to the same rule or
- *   compared. A computed `"constructor"` key (`C.prototype[k]`) and a reflective read
- *   (`Object.getOwnPropertyDescriptor(C.prototype, "constructor").value`) stay holes until #7844.
+ *   strictly compared, and so is every `"constructor"` string in expression position. A computed key whose value is
+ *   `"constructor"` (`C.prototype[k]`, `Object.getOwnPropertyDescriptor(C.prototype, k).value`) stays a hole until
+ *   #7844.
  */
 import { ts } from "../ts-api.js";
 import { isNonReferenceName, occurrenceIsWriteTarget, stripParens } from "../shared/binding-writes.js";
-import { isEqualityOperator } from "./analysis/operand-admissibility.js";
+import { isStrictEqualityOperator } from "./analysis/operand-admissibility.js";
 import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
-import { isClassDefinition, isClassMemberDeclaration } from "./class-values.js";
+import { isClassMemberDeclaration } from "./class-values.js";
+import { isClassDefinition } from "../shared/class-syntax.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
@@ -126,7 +129,7 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
     const reads = bindingReads(program.checker, node);
     if (reads === undefined && alone) continue;
     value ??= node;
-    const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false });
+    const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false }, alone);
     if (refusal) return { node, refusal };
   }
   if (!value) return undefined;
@@ -139,6 +142,7 @@ function classRefusal(
   file: ts.SourceFile,
   node: ts.ClassLikeDeclaration,
   reads: ClassBindingReads,
+  alone: boolean,
 ): ClassRefusal | undefined {
   const name = className(node);
   const unsupported = (detail: string): ClassRefusal => ({
@@ -148,8 +152,7 @@ function classRefusal(
   const definition = classDefinitionRefusal(node);
   if (definition) return definition;
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
-  if (program.identity.sourceFileBySourceId.size > 1)
-    return unsupported("is in a program of more than one source, where another source may read it (#7842)");
+  if (!alone) return unsupported("is in a program of more than one source, where another source may read it (#7842)");
   const placement = misplaced(node);
   if (placement) return unsupported(`is ${placement}, where the Prepared path makes no class value yet (#7842)`);
   if (reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
@@ -250,7 +253,9 @@ function memberRefusal(identity: IrPlanningIdentityContext, member: ts.ClassElem
 
 const unitless = (identity: IrPlanningIdentityContext, member: ts.ClassElement): string | undefined => {
   const unitId = identity.unitIdByDeclaration.get(member);
-  return unitId && identity.terminalByUnitId.has(unitId) ? undefined : "a member without a unit of its own";
+  return unitId && identity.terminalByUnitId.has(unitId)
+    ? undefined
+    : "a member the unit inventory gives no unit of its own (a nested class's members are units only in its bounded shape, `isBoundedPreparedNestedOrdinaryClass`; #7842)";
 };
 
 /**
@@ -320,36 +325,69 @@ function isConstructOrMemberRead(read: ts.Node): boolean {
 }
 
 /**
- * (#7844) In a program that holds a class value, the first key read that may reach a class: a `constructor` read
- * (`o.constructor`, `o["constructor"]`) whose value goes anywhere but an equality operand, a `new` callee or a read of
- * one of the class's own keys ({@link isConstructOrMemberRead}), or a `"constructor"` argument (`Reflect.get(o,
- * "constructor")`), whose value no rule follows. The harness's `thrown.constructor !== E` and `thrown.constructor.name`
- * reach none. A class binding itself as an equality operand is refused before this ({@link classRefusal}). A computed
- * key that is `"constructor"` (`o[k]`) is a known hole until #7844: refusing every computed element read costs every
- * class row, through the harness's `b[i]`.
+ * (#7844) In a program that holds a class value, the first key read that may reach a class: an `o.constructor` read
+ * whose value goes anywhere but a strict equality operand (`==` converts, and ToPrimitive may call it), a `new` callee
+ * or a read of one of the class's own keys ({@link isConstructOrMemberRead}); or any `"constructor"` string in
+ * expression position, parentheses and commas aside, but the key of such an element read (`o["constructor"]`): as an
+ * argument (`Reflect.get(o, "constructor")`, `.apply(null, [o, "constructor"])`) its value goes where no rule follows.
+ * The harness's `thrown.constructor !== E` and `thrown.constructor.name` reach none. A class binding itself as an
+ * equality operand is refused before this ({@link classRefusal}). A computed key that is `"constructor"` (`o[k]`) is
+ * a known hole until #7844: refusing every computed element read costs every class row, through the harness's `b[i]`.
  */
 function programKeyRefusal(file: ts.SourceFile): ClassRefusal | undefined {
   let found: ClassRefusal | undefined;
   const visit = (node: ts.Node): void => {
     if (found) return;
-    const constructorRead =
-      (ts.isPropertyAccessExpression(node) && node.name.text === "constructor") ||
-      (ts.isElementAccessExpression(node) &&
-        ts.isStringLiteralLike(node.argumentExpression) &&
-        node.argumentExpression.text === "constructor");
-    if (constructorRead && !isComparedOrRead(node))
+    if (ts.isPropertyAccessExpression(node) && node.name.text === "constructor" && !isComparedOrRead(node))
       found = valueUse(`a \`constructor\` key read (\`${node.getText()}\`)`);
-    else if (ts.isStringLiteralLike(node) && node.text === "constructor" && ts.isCallOrNewExpression(node.parent))
-      found = valueUse(`a \`constructor\` key read (\`${node.parent.getText()}\`)`);
+    else if (isConstructorKeyLiteral(node) && !isAdmittedElementKey(node))
+      found = valueUse(`a \`"constructor"\` key (\`${outermost(node).parent.getText()}\`)`);
+    else if (destructuresConstructor(node)) found = valueUse(`a \`constructor\` destructuring (\`${node.getText()}\`)`);
     else ts.forEachChild(node, visit);
   };
   visit(file);
   return found;
 }
 
+/** A `"constructor"` string in expression position: not a declared name (`{ "constructor": v }`) nor a type. */
+function isConstructorKeyLiteral(node: ts.Node): node is ts.StringLiteralLike {
+  if (!ts.isStringLiteralLike(node) || node.text !== "constructor") return false;
+  const { parent } = node;
+  return (
+    (parent as { readonly name?: ts.Node }).name !== node &&
+    !ts.isLiteralTypeNode(parent) &&
+    !ts.isImportDeclaration(parent) &&
+    !ts.isExportDeclaration(parent) &&
+    !ts.isExternalModuleReference(parent)
+  );
+}
+
+/** A pattern element that reads a `constructor` key: `var { constructor: K } = o`, `({ constructor } = o)`. */
+function destructuresConstructor(node: ts.Node): boolean {
+  const key = (element: ts.PropertyName | ts.BindingName | undefined) =>
+    element !== undefined &&
+    (ts.isIdentifier(element) || ts.isStringLiteralLike(element)) &&
+    element.text === "constructor";
+  if (ts.isBindingElement(node)) return key(node.propertyName ?? node.name);
+  return (
+    (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) &&
+    key(node.name) &&
+    occurrenceIsWriteTarget(node.parent)
+  );
+}
+
+/** The key of an element read `o["constructor"]`, parentheses aside, whose value is compared or read. */
+function isAdmittedElementKey(key: ts.Expression): boolean {
+  const access = outermost(key).parent;
+  return (
+    ts.isElementAccessExpression(access) && stripParens(access.argumentExpression) === key && isComparedOrRead(access)
+  );
+}
+
 function isComparedOrRead(read: ts.Node): boolean {
   const { parent } = read;
   return (
-    (ts.isBinaryExpression(parent) && isEqualityOperator(parent.operatorToken.kind)) || isConstructOrMemberRead(read)
+    (ts.isBinaryExpression(parent) && isStrictEqualityOperator(parent.operatorToken.kind)) ||
+    isConstructOrMemberRead(read)
   );
 }

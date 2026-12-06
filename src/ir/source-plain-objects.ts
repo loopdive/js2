@@ -47,7 +47,7 @@ import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.
 import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
-import { isClassDefinition } from "./class-values.js";
+import { isClassDefinition } from "../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 /**

@@ -6,7 +6,7 @@
  * source function as for a builtin one.
  */
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { DESCRIPTOR_WORD } from "../../../shared/contracts/descriptor-word.js";
+import { KIND_PROTOTYPE_WRITABLE } from "../../../shared/contracts/function-constructor-kind.js";
 import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 import { buildFunctionLengthNameSeed } from "./builtin-function-bodies.js";
 import type { BuiltinFunctionPrototypeOperands } from "./builtin-function-prototype-bodies.js";
@@ -19,15 +19,15 @@ import {
 const get = (index: number): Instr => ({ op: "local.get", index });
 /**
  * Descriptor words: `constructor` writable and configurable (0xbd); (#7489) `caller` none of the three (0xb8); (#7840)
- * `prototype` the same plus bit 0 of the constructor kind, its [[Writable]] (`FUNCTION_CONSTRUCTOR_KIND`): writable
- * only (0xb9) for a function, none of the three for a class.
+ * `prototype` the same plus the constructor kind's `KIND_PROTOTYPE_WRITABLE` bit, which is the word's own `writable`
+ * bit: writable only (0xb9) for a function, none of the three for a class.
  */
 const CONSTRUCTOR_DESCRIPTOR = 0xbd;
 const CALLER_DESCRIPTOR = 0xb8;
 const word = (descriptor: number): Instr[] => [{ op: "f64.const", value: descriptor }];
 const prototypeDescriptor = (kind: Instr): Instr[] => [
   kind,
-  { op: "i32.const", value: DESCRIPTOR_WORD.writable },
+  { op: "i32.const", value: KIND_PROTOTYPE_WRITABLE },
   { op: "i32.and" },
   { op: "i32.const", value: CALLER_DESCRIPTOR },
   { op: "i32.or" },

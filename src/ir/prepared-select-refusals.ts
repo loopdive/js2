@@ -6,7 +6,7 @@
 import { ts } from "../ts-api.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import { restrictedGlobalLexicalName } from "../shared/script-lexical-names.js";
-import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
+import { isClassDefinition } from "../shared/class-syntax.js";
 import type { IrSourceId } from "./identity.js";
 import { localExportSpecifiers, localExportTargets } from "./module-init-plan.js";
 import { failureAt, locatedFailure, ownerAt } from "./program/owner.js";
@@ -58,7 +58,7 @@ export function preparedSelectRefusal(
       );
     const targets = localExportTargets(file, sourceId, identity);
     for (const statement of file.statements) {
-      if (ts.isClassDeclaration(statement) && !isAmbientDeclaration(statement)) {
+      if (isClassDefinition(statement) && ts.isClassDeclaration(statement)) {
         const refusal = classDefinitionRefusal(statement);
         if (!refusal) continue;
         return classFailure(statement, refusal);

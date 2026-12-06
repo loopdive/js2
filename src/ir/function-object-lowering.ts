@@ -16,7 +16,7 @@ import {
   FUNCTION_CONSTRUCTOR_KIND,
   type FunctionConstructorKind,
 } from "../shared/contracts/function-constructor-kind.js";
-import { findConstructorImplementation } from "../shared/class-constructor.js";
+import { findConstructorImplementation } from "../shared/class-syntax.js";
 import type { IrUnitId } from "./identity.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { asVal, irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";

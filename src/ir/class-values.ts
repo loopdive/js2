@@ -13,7 +13,6 @@
  */
 import { ts } from "../ts-api.js";
 import { DESCRIPTOR_WORD, FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
-import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 import { propertyKeyFunctionName } from "../shared/named-evaluation.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
 import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
@@ -31,11 +30,6 @@ const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 
 /** §10.2.8 DefineMethodProperty's descriptor: writable and configurable, not enumerable. */
 const METHOD_DESCRIPTOR = FULL_DATA_DESCRIPTOR & ~DESCRIPTOR_WORD.enumerable;
-
-/** A class definition with code: a class declaration or expression that is not ambient. */
-export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaration {
-  return ts.isClassLike(node) && !isAmbientDeclaration(node);
-}
 
 /**
  * A class member whose code is a unit of its own here: a method or the constructor, with a body. The other members
@@ -94,7 +88,7 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
     b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
   );
   for (const member of node.members) {
-    if (!ts.isMethodDeclaration(member) || !member.body) continue;
+    if (!isClassMemberDeclaration(member) || ts.isConstructorDeclaration(member)) continue;
     const method = emitSourceCallableObject(cx, unitOf(member));
     b.emitCall(
       irIntrinsicFuncRef("js.object.define-data"),

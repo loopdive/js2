@@ -37,8 +37,7 @@ import { irTypeIsBoolean } from "./boolean-brand.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../frontend/function-export-signature.js";
-import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
-import { findConstructorImplementation } from "../shared/class-constructor.js";
+import { findConstructorImplementation, isClassDefinition } from "../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 
@@ -90,7 +89,7 @@ export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration;
 
 /** (#7840) A named top-level class declaration with code: its binding holds its constructor's function object. */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
-  return ts.isClassDeclaration(node) && node.name !== undefined && !isAmbientDeclaration(node);
+  return isClassDefinition(node) && ts.isClassDeclaration(node) && node.name !== undefined;
 }
 
 /**
@@ -178,8 +177,10 @@ function readsValue(identifier: ts.Identifier): boolean {
 /**
  * The startup bindings of the homes, numbered after the script's declarations (`firstOrdinal`). A function
  * declaration's is `var`-like: mutable and set at instantiation (the module-init stores the value before any other
- * code). (#7840) A class's is `let`-like (§15.7.15 InitializeBoundName at the class statement), initialized where its
- * statement runs. It has no TDZ slot: select admits no read of it that may precede that (`prepared-class-refusals.ts`).
+ * code). (#7840) A class's is declared as its home is built: initialized where its statement runs (§15.7.15
+ * InitializeBoundName), with no TDZ slot since select admits no read that may precede that, and not mutable since
+ * select admits no write either (`prepared-class-refusals.ts`). The source binding is `let`-like; #7842, which admits
+ * a write and an earlier read, gives it both.
  */
 export function declarationValueBindings(
   sourceFile: ts.SourceFile,
@@ -193,8 +194,8 @@ export function declarationValueBindings(
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
-      declarationKind: lexical ? ("let" as const) : ("var" as const),
-      mutable: true,
+      declarationKind: lexical ? ("const" as const) : ("var" as const),
+      mutable: !lexical,
       initialization: lexical ? ("tdz" as const) : ("undefined-at-instantiation" as const),
       globalBindingId: irModuleGlobalBindingId(sourceId, ordinal),
       tdzBindingId: null,
@@ -243,8 +244,8 @@ export function isFunctionDeclarationValue(
 type UnitContracts = ReadonlyMap<IrUnitId, { readonly params: readonly IrType[]; readonly returnType: IrType | null }>;
 
 /**
- * The callable's unit: a declaration's or a method's own, a class's its constructor's. A function declaration's contract
- * the trampoline cannot carry (a typed parameter) refuses by name; a class member's is all-dynamic.
+ * The callable's unit: a declaration's or a method's own, a class's its constructor's. A function declaration's
+ * contract the trampoline cannot carry (a typed parameter) refuses by name; a class member's is all-dynamic.
  */
 export function sourceCallableUnit(
   identity: Pick<IrPlanningIdentityContext, "unitIdByDeclaration" | "terminalByUnitId">,

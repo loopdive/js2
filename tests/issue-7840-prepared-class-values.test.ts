@@ -140,8 +140,78 @@ if (helper(1) !== 2) throw 2;
     SLOW,
   );
 
+  // A literal `"constructor"`, parentheses and commas aside, is admitted only as the key of an element read whose value
+  // is strictly compared or read: anywhere else its value may reach a call of the class.
+  it.each([
+    [
+      "a parenthesised element key (an implicit constructor: node throws, the class would return)",
+      'class C { m() {} }\nC.prototype[("constructor")]();',
+      '`C.prototype[("constructor")]`',
+    ],
+    [
+      "a parenthesised argument",
+      'class C { m() {} }\nObject.getOwnPropertyDescriptor(C.prototype, ("constructor")).value();',
+      '`Object.getOwnPropertyDescriptor(C.prototype, ("constructor"))`',
+    ],
+    [
+      "a comma argument",
+      'class C { m() {} }\nObject.getOwnPropertyDescriptor(C.prototype, (0, "constructor")).value();',
+      '`0, "constructor"`',
+    ],
+    [
+      "an array element passed to apply",
+      'class C { m() {} }\nObject.getOwnPropertyDescriptor.apply(null, [C.prototype, "constructor"]).value();',
+      '`[C.prototype, "constructor"]`',
+    ],
+  ])(
+    'refuses a `"constructor"` literal as %s',
+    async (_label, source, where) => {
+      expect(await refusal(source)).toContain(`a \`"constructor"\` key (${where}`);
+    },
+    SLOW,
+  );
+
+  it.each([
+    ["a binding pattern", "class C { m() {} }\nvar { constructor: K } = C.prototype;", "`constructor: K`"],
+    [
+      "a parameter pattern",
+      "class C { m() {} }\nfunction f({ constructor: K }) { K(); }\nf(C.prototype);",
+      "`constructor: K`",
+    ],
+    ["an assignment pattern", "class C { m() {} }\nvar K;\n({ constructor: K } = C.prototype);", "`constructor: K`"],
+  ])(
+    "refuses a `constructor` key read by %s",
+    async (_label, source, where) => {
+      expect(await refusal(source)).toContain(`a \`constructor\` destructuring (${where})`);
+    },
+    SLOW,
+  );
+
+  // `==` converts its operand, and ToPrimitive may call a method the program gives Function.prototype.
+  it(
+    "refuses a `constructor` read compared with `==`",
+    async () => {
+      const source =
+        "Function.prototype.valueOf = function () { this(); return 1; };\nclass C { m() {} }\nvar same = C.prototype.constructor == 1;";
+      expect(await refusal(source)).toContain(
+        "a `constructor` key read (`C.prototype.constructor`) may call a class constructor without `new`",
+      );
+    },
+    SLOW,
+  );
+
+  it(
+    "refuses a nested class expression whose constructor the unit inventory gives no unit",
+    async () => {
+      expect(await refusal("var D = class { constructor(a) { this.a = a; } };\nnew D(1);")).toContain(
+        "has a member the unit inventory gives no unit of its own",
+      );
+    },
+    SLOW,
+  );
+
   // (#7844) Known holes: a class constructor can run without `new` only through a computed `constructor` key or a
-  // reflective read. Each program below throws in node (the TypeError), so `r === 7` never holds; here the constructor
+  // reflective read, whose key is built at run time (a literal `"constructor"` is refused above). Each program below throws in node (the TypeError), so `r === 7` never holds; here the constructor
   // body runs, `r` is 7 and the program throws its `1`. #7844's new.target protocol flips each to a TypeError, and this
   // test to "returned". Refusing every computed element read instead would cost every class row (the harness's `b[i]`).
   it.each([
@@ -151,7 +221,7 @@ if (helper(1) !== 2) throw 2;
   ])(
     "pins the hole through %s: the constructor runs without `new` (#7844)",
     async (_label, call, setup) => {
-      const source = `var k = "constructor";
+      const source = `var k = "constr" + "uctor";
 var made = 0;
 class C { constructor() { made += 1; if (made > ${setup ? 1 : 0}) throw 7; } m() {} }
 ${setup}var r = 0;

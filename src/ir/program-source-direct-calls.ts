@@ -56,8 +56,8 @@ function unsupported(detail: string): never {
 
 /**
  * Every direct call of the program: the call graph's `uses`, then every call of a top-level function by name in
- * top-level code, in the closures of every unit and (#7840) in a class member's body, under the terminal unit that lowers it (`diagnostic.active` names
- * the unit being planned).
+ * top-level code, in the closures of every unit and (#7840) in a class member's body, under the terminal unit that
+ * lowers it (`diagnostic.active` names the unit being planned).
  */
 export function prepareSourceDirectCalls(
   checker: ts.TypeChecker,
