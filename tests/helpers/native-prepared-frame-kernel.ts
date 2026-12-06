@@ -377,10 +377,10 @@ export function nativePreparedFrameKernel(
     resources,
     sourceFrame,
     dependencies,
-    publish() {
+    publish(framePlan: PreparedFramePlan = plan) {
       if (sourceFrame) fillPreparedNativeAsyncFrame(tx, sourceFrame, dependencies);
       else {
-        const out = emitPreparedFrame(plan, resources);
+        const out = emitPreparedFrame(framePlan, resources);
         for (const [name, token] of Object.entries({ entry, resume, fulfillStep, rejectStep }))
           tx.fillFunction(token, out[name as keyof typeof out]);
       }

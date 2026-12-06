@@ -88,3 +88,31 @@ together with their second user, the generator engine.
   The PR body shows `git diff --color-moved=dimmed-zebra` evidence for each moved block.
 - No new import edge from `runtime/` into `ir/` or `backend/` (`check:import-cycles`).
 - No `loc-budget-allow` or `func-budget-allow`.
+
+## Progress (2026-12-06)
+
+Done on this branch, byte-identical (engine-output A/B on base `e327ab41` and head, every fixture):
+
+- Step 3: `tests/helpers/prepared-frame-emission-fixtures.ts` holds the host module builder moved out of
+  `tests/issue-3527-prepared-frame-runtime.test.ts` (`make` and `publish`, which `make`'s items need to reach a
+  module) and five fixtures: `host-await`, `host-control`, `native-await`, `native-return`, `native-control`. The
+  control plans reach `goto`, `branch`, `suspend` and `resolve`. `nativePreparedFrameKernel().publish` takes an
+  optional plan so a native fixture can use the kernel's resources with its own states.
+  `tests/issue-7872-prepared-frame-emission.test.ts` pins the SHA-256 of each module, taken on base.
+- Step 2: `entryBody(plan, r, bound, call)` and `assertAllocatorUnchanged(plan, r, bound)`, moved verbatim.
+  `emitPreparedFrame` is 222 lines (from 263); `entryBody` 36, `assertAllocatorUnchanged` 20.
+
+### Blocked: step 1 signature
+
+`suspendNative(r, bound, awaited, pending, suspended, store, park)` cannot type-check with a verbatim body. The block
+reads `rt.resolveValue`, `rt.enqueue` and `rt.markHandled` through `const rt = r.runtime`, which is narrowed only by
+the caller's `r.runtime.kind` test. TypeScript does not narrow `r` itself through a nested discriminant
+(`PreparedFrameResources` is not a union), so inside the new function `rt` is the whole `PreparedFrameRuntime` union:
+TS2339 on all four reads. Making it compile needs a cast or a `kind` check that cannot fail, which the plan's
+constraints exclude.
+
+Measured candidate, not committed: `suspendNative(rt, r, bound, awaited, pending, suspended, store, park)` with `rt`
+the narrowed native runtime, mirroring `suspendHost(rt, ...)`. It is byte-identical on every fixture and type-checks.
+It brings `emitPreparedFrame` to 160 lines, `suspendHost` to 15 and `suspendNative` to 63: prettier puts the eight
+parameters on their own lines, so the 52-line moved body cannot meet the "under 60 lines" criterion with any
+signature of this width. Needs a lead decision.

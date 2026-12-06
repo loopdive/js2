@@ -359,6 +359,30 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
       { op: "ref.null.extern" },
     ],
   });
+  const output: PreparedFrameOutput = {
+    entry: {
+      locals: [
+        { name: "promise", type: promiseType },
+        { name: "frame", type: frameType },
+      ],
+      body: entryBody(plan, r, bound, call),
+    },
+    resume: { locals, body: resumeBody },
+    fulfillStep: step(false),
+    rejectStep: step(true),
+  };
+  // Include both step builders in the detached-emission interval. No resolver
+  // or operation is called after the final authority check.
+  assertAllocatorUnchanged(plan, r, bound);
+  return output;
+}
+
+function entryBody(
+  plan: PreparedFramePlan,
+  r: PreparedFrameResources,
+  bound: ReturnType<typeof resources>,
+  call: (h: PreparedFrameFunction) => Instr,
+): Instr[] {
   const paramCount = plan.values.filter((v) => v.param !== undefined).length;
   const entryBody: Instr[] =
     r.runtime.kind === "host"
@@ -387,20 +411,14 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   );
   if (r.runtime.kind === "native") entryBody.push({ op: "extern.convert_any" });
   entryBody.push({ op: "return" });
-  const output: PreparedFrameOutput = {
-    entry: {
-      locals: [
-        { name: "promise", type: promiseType },
-        { name: "frame", type: frameType },
-      ],
-      body: entryBody,
-    },
-    resume: { locals, body: resumeBody },
-    fulfillStep: step(false),
-    rejectStep: step(true),
-  };
-  // Include both step builders in the detached-emission interval. No resolver
-  // or operation is called after the final authority check.
+  return entryBody;
+}
+
+function assertAllocatorUnchanged(
+  plan: PreparedFramePlan,
+  r: PreparedFrameResources,
+  bound: ReturnType<typeof resources>,
+): void {
   preflightPreparedFrame(plan, r);
   const after = resources(r);
   if (
@@ -415,5 +433,4 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   )
     throw new Error("prepared frame allocator changed during emission");
   r.assertCurrent();
-  return output;
 }
