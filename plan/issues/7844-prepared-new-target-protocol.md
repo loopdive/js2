@@ -568,3 +568,51 @@ these changes at `7e496f6461`:
 | 3. `fillNewTarget` recomputed the callee's physical index | Fixed: it takes the invocation state `fillNativeInvocationResources` already built |
 | 4. The extern → `eq` cast pair in `asEq` and `identity` | Moved to #7888 (project-lead decision) |
 | 5. `hasDynamicScope` widened to `(eval)(s)` in shared code, which gc reaches | Taken back: `binding-writes.ts` is unchanged from main, so this PR cannot change JS-environment output. The widening is right per §13.3.6.1. It moves to #7889, blocked on the owner's OK. Before reverting, it was measured on gc (default and wasi) with all 59 test262 files that contain `(eval)` plus 4 synthetic parenthesised direct-eval programs, base `94cd14a25c` vs head: 126 compiles, byte-identical |
+
+## Step B delivered (2026-12-06)
+
+Commit `5b7079ceae`, then two merges, recorded as `29e0997297`: step A's final head (`af5c98e291`), and upstream main
+`df158185fa`, which holds step A (#7918).
+
+### As built
+
+| Concern | Where |
+|---|---|
+| Who observes `new.target` | `src/shared/new-target-reads.ts` (new). `referencesOwnNewTarget` moved from the legacy `new-target-value.ts`, which now imports it, and it replaces `early-errors.ts`'s copy of the meta-property test. `isFunctionConstructor` moved from `function-object-lowering.ts`. `isNewTargetObserver`: has [[Construct]] and reads `new.target` |
+| The ABI rule, defined once | `newTargetParameter` (`this-binding.ts:55`): true for an observer without a `__self`, i.e. a top-level declaration or a class constructor. `newTargetContract` (`:60`) is its one projection onto `IrDirectCallSignature.leadingNewTarget`. It is read by `sourceCallSignature` (`program-source-direct-calls.ts:50-51`) and by `classMemberContract` (`class-values.ts`) |
+| The unit's leading parameter | `leadingNewTarget` (`this-binding.ts:68`) builds the scope a unit's lowering starts with (`from-ast.ts:1998`), so the parameter comes first |
+| A closure's take | `enterClosure` (`this-binding.ts:81`) binds `this` at entry and, for an observer closure, takes [[Construct]]'s record through `takeNewTarget` (`:107`) of its own `__self` (`from-ast.ts:16546`) |
+| The trampoline | `liftTrampoline` (`function-declaration-values.ts:409`): a class or an observer declaration takes the record first. A class throws if there is none; a unit that leads with `new.target` receives the take |
+| Direct calls | `leadDirect` (`this-binding.ts:95`) puts `undefined` before the arguments (`from-ast.ts:7894`). It covers every plan, the call graph's and `plan()`'s, since both carry the signature |
+| The read | `isEnvironmentRead` / `lowerEnvironmentRead` (`this-binding.ts:185`, `:190`; called at `from-ast.ts:5230`) handle both `this` and `new.target`. `new.target` reads its binding, or is `undefined` in a function without [[Construct]]. Off the Prepared lane it keeps its old demote |
+| Gate | `observesNewTarget` also holds for an observer function (`source-dynamic-contracts.ts:723`) |
+| Presentation | A unit that leads with `new.target` presents no primitive slot (`ir-program-presentation.ts:386`) |
+| Deleted | `newTargetRead` and its select refusal (`prepared-class-refusals.ts`) |
+
+`from-ast.ts` does not grow: every hook replaces a line, through one `import * as environment`. No budget grant is
+used.
+
+**Deviations from the plan**
+- **`lowerNestedFuncCall` needs no change.** On this lane a nested declaration is a closure value, so it takes through
+  its own `__self`. The test "a nested declaration called by name and under `new`" covers it.
+- **Arrows do not capture `new.target` yet.**
+  - On this path an arrow inside a function first stops at "closure must have a return type annotation", so a capture
+    would have no caller and no test.
+  - An arrow that would read `new.target` refuses by name (`lowerNewTarget`).
+  - The arrow test is an `it.todo`, next to the field and static-block one.
+
+### Measurements
+
+Base: upstream main `df158185fa` (a `git archive` tree, which holds step A). Head: `29e0997297`.
+
+| Check | Base | Head |
+|---|---|---|
+| The `new.target` files (62 of 74 run) | 13 pass | **19 pass**: `new.target/value-via-{call,new,fpcall,fpapply,member}.js` and `asi.js`. 0 pass → not-pass |
+| The 4,538 class rows | 102 pass | 102 pass, no status change |
+| The 5,185 other `class` files | 1,559 pass | 1,559 pass, no status change |
+| gc byte-diff, sample corpus | — | IDENTICAL, 2,226 binaries |
+| `check:prepared-bytes` | — | 0 of 805 programs differ |
+| Acorn M1 | 3,676,230 B, 0 abort bodies, 5,579 abort sites | identical |
+| Acorn M2 | 2,974,701 B, 0 abort bodies, 4,621 abort sites | identical |
+| `tests/issue-7840-prepared-class-values.test.ts`, `tests/issue-7844-prepared-new-target.test.ts` | — | 54 passed, 2 todo |
+| Gates (`LOC_GATE_BASE=df158185fa`): the chained ratchets, `check:ir-fallbacks`, import-cycles, ir-layering, typecheck, lint, prettier | — | pass, no grant |
