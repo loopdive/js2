@@ -22,9 +22,11 @@ new arm in each of three functions that answer the same question, "which values 
 
 | Function | File (main `1f130249`) |
 |---|---|
-| `directUses` (exported) | `src/ir/core/nodes.ts:2388` |
-| `collectIrUses` | `src/ir/lower-generic.ts:3970` |
+| `directUses` (exported) | `src/ir/core/nodes.ts:2378` |
+| `collectIrUses` | `src/ir/lower-generic.ts:3966` |
 | `collectUses` | `src/ir/runtime/verify.ts:1452` |
+
+Line numbers are on main `e327ab41`.
 
 Every new IR kind pays this three times, and the copies can drift.
 
@@ -32,7 +34,8 @@ Every new IR kind pays this three times, and the copies can drift.
 
 To be detailed when picked up (measure first):
 - Diff the three switches arm by arm. Record every arm where they disagree, with the reason, if there is one.
-- Keep one collector, `directUses` in `core/nodes.ts` (core is the layer both others may import). The other two call
+- Keep the shared walk `core/nodes.ts` already has: `collectUses(instr, { deep })` (`nodes.ts:2588`), which wraps
+  `directUses` and adds the deep arm interiors. Core is the layer both other callers may import. The other two call
   it, plus any layer-specific extra uses they truly need, with the reason recorded.
 - **Removes:** two copies of the per-kind use switch.
 - **Acceptance:**
