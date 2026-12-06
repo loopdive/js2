@@ -2,26 +2,31 @@
 /**
  * The canonical Promise ABI of an async plan: its shape, how `resolve`
  * terminators must match it, and which semantic runtime intents it requires.
- * The plan graph itself is verified in `async-plan.ts`; this module holds only
- * what is specific to an async function's Promise.
+ * The plan graph itself is verified in `async-plan.ts`; this module holds
+ * what is specific to an async function's Promise, plus the resolve and
+ * runtime-intent checks the generator ABI (`generator-plan-abi.ts`) shares.
  */
 
 import { ASYNC_RUNTIME_FEATURES, isAsyncRuntimeFeature } from "../core/async-intents.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
-import type {
-  IrAsyncPlan,
-  IrAsyncPlanInvariantCode,
-  IrAsyncRuntimeIntent,
-  IrAsyncState,
-  IrAsyncStateId,
-  IrCanonicalPromiseAbi,
+import {
+  suspendOperand,
+  type IrAsyncFunctionPlan,
+  type IrAsyncPlan,
+  type IrAsyncPlanInvariantCode,
+  type IrAsyncRuntimeIntent,
+  type IrAsyncState,
+  type IrAsyncStateId,
+  type IrAsyncTerminator,
+  type IrCanonicalPromiseAbi,
 } from "../core/async-plan.js";
 
-export type PromisePlanReport = (
+export type PlanAbiReport = (
   code: Extract<
     IrAsyncPlanInvariantCode,
     | "invalid-abi"
+    | "invalid-suspend"
     | "value-type-mismatch"
     | "unknown-runtime-intent"
     | "duplicate-runtime-intent"
@@ -30,6 +35,13 @@ export type PromisePlanReport = (
   message: string,
   state?: IrAsyncStateId,
 ) => void;
+
+/** The checks one plan kind's ABI adds to the kind-neutral graph verifier, bound to the plan once. */
+export interface PlanAbiChecks {
+  readonly abi: () => void;
+  readonly resolve: (state: IrAsyncState, values: ReadonlyMap<IrValueId, IrType>) => void;
+  readonly runtimeIntents: () => void;
+}
 
 const runtimeIntentOrder: readonly IrAsyncRuntimeIntent[] = ASYNC_RUNTIME_FEATURES;
 const runtimeIntentRank = new Map(runtimeIntentOrder.map((intent, index) => [intent, index] as const));
@@ -45,7 +57,7 @@ export function canonicalPromiseAbi(fulfillmentType: IrType | null): IrCanonical
   });
 }
 
-export function verifyCanonicalPromiseAbi(plan: IrAsyncPlan, report: PromisePlanReport): void {
+function verifyCanonicalPromiseAbi(plan: IrAsyncFunctionPlan, report: PlanAbiReport): void {
   const abi = plan.abi;
   if (
     abi.kind !== "canonical-promise" ||
@@ -58,54 +70,70 @@ export function verifyCanonicalPromiseAbi(plan: IrAsyncPlan, report: PromisePlan
   }
 }
 
-/** A `resolve` terminator settles the Promise, so its operand must match the ABI's fulfillment type. */
-export function verifyPromiseSettlement(
-  plan: IrAsyncPlan,
+/** A `resolve` operand is absent exactly when the ABI completes with `undefined`, and otherwise has its type. */
+export function verifyResolveOperand(
+  completionType: IrType | null,
+  abiName: string,
   state: IrAsyncState,
   values: ReadonlyMap<IrValueId, IrType>,
-  report: PromisePlanReport,
+  report: PlanAbiReport,
 ): void {
   const terminator = state.terminator;
   if (terminator.kind !== "resolve") return;
-  const fulfillmentType = plan.abi.fulfillmentType;
-  if (terminator.value === undefined ? fulfillmentType !== null : fulfillmentType === null) {
-    report("value-type-mismatch", `state ${state.id} resolve arity does not match its Promise ABI`, state.id);
-  } else if (terminator.value !== undefined && fulfillmentType !== null) {
+  if (terminator.value === undefined ? completionType !== null : completionType === null) {
+    report("value-type-mismatch", `state ${state.id} resolve arity does not match its ${abiName} ABI`, state.id);
+  } else if (terminator.value !== undefined && completionType !== null) {
     const valueType = values.get(terminator.value);
-    if (valueType && !irTypeEquals(valueType, fulfillmentType)) {
-      report("value-type-mismatch", `state ${state.id} resolve type does not match its Promise ABI`, state.id);
+    if (valueType && !irTypeEquals(valueType, completionType)) {
+      report("value-type-mismatch", `state ${state.id} resolve type does not match its ${abiName} ABI`, state.id);
     }
   }
 }
 
-/** Typed primitive crossings need number boxing/unboxing at the Promise runtime boundary. */
-export function irAsyncPlanNeedsNumberBridge(plan: IrAsyncPlan): boolean {
-  const types = new Map(plan.values.map(({ value, type }) => [value, type] as const));
-  const number = (type: IrType | undefined): boolean => type?.kind === "val" && type.val.kind === "f64";
+/** The part of a plan that decides its number crossings; a producer asks before the plan is sealed. */
+export type PlanCrossings = Pick<IrAsyncPlan, "values" | "states">;
+
+/** Whether the value table types a value as f64. */
+function numberValues(plan: PlanCrossings): (value: IrValueId | undefined) => boolean {
+  const numbers = new Set(
+    plan.values.filter(({ type }) => type.kind === "val" && type.val.kind === "f64").map(({ value }) => value),
+  );
+  return (value) => value !== undefined && numbers.has(value);
+}
+
+/** Whether a terminator is an await that hands an f64 to the Promise runtime. */
+function awaitsNumber(plan: PlanCrossings): (terminator: IrAsyncTerminator) => boolean {
+  const isNumber = numberValues(plan);
+  return (terminator) =>
+    terminator.kind === "suspend" && terminator.cause === undefined && isNumber(terminator.awaited);
+}
+
+/** Some await of the plan hands an f64 to the Promise runtime. */
+export function irAsyncPlanAwaitsNumber(plan: PlanCrossings): boolean {
+  const awaitedNumber = awaitsNumber(plan);
+  return plan.states.some(({ terminator }) => awaitedNumber(terminator));
+}
+
+/** Typed primitive crossings need number boxing/unboxing at the runtime boundary. */
+export function irAsyncPlanNeedsNumberBridge(plan: PlanCrossings): boolean {
+  const isNumber = numberValues(plan);
   return plan.states.some(
     (state) =>
-      number(state.resume?.type) ||
-      (state.terminator.kind === "suspend" && number(types.get(state.terminator.awaited))) ||
-      (state.terminator.kind === "resolve" &&
-        state.terminator.value !== undefined &&
-        number(types.get(state.terminator.value))),
+      (state.resume?.type.kind === "val" && state.resume.type.val.kind === "f64") ||
+      (state.terminator.kind === "suspend" && isNumber(suspendOperand(state.terminator))) ||
+      (state.terminator.kind === "resolve" && isNumber(state.terminator.value)),
   );
 }
 
-function requiredRuntimeIntents(plan: IrAsyncPlan): ReadonlySet<IrAsyncRuntimeIntent> {
+function requiredRuntimeIntents(plan: IrAsyncFunctionPlan): ReadonlySet<IrAsyncRuntimeIntent> {
   const required = new Set<IrAsyncRuntimeIntent>(["promise.capability.create"]);
   if (plan.abi.fulfillmentType === null) required.add("value.undefined");
+  const awaitedNumber = awaitsNumber(plan);
   for (const state of plan.states) {
     const terminator = state.terminator;
     switch (terminator.kind) {
       case "suspend":
-        if (
-          plan.values.some(
-            ({ value, type }) => value === terminator.awaited && type.kind === "val" && type.val.kind === "f64",
-          )
-        ) {
-          required.add("promise.number.bridge");
-        }
+        if (awaitedNumber(terminator)) required.add("promise.number.bridge");
         required.add("promise.resolve");
         required.add("promise.react");
         required.add("scheduler.enqueue");
@@ -127,20 +155,43 @@ function requiredRuntimeIntents(plan: IrAsyncPlan): ReadonlySet<IrAsyncRuntimeIn
   return required;
 }
 
-/** The declared runtime intents are known, unique, and cover what the plan's Promise needs. */
-export function verifyPromiseRuntimeIntents(plan: IrAsyncPlan, report: PromisePlanReport): void {
+/** The declared runtime intents are in `vocabulary`, unique, and cover `required`. */
+export function verifyRuntimeIntentSet(
+  plan: IrAsyncPlan,
+  vocabulary: { readonly name: string; readonly admits: (intent: string) => boolean },
+  required: ReadonlySet<IrAsyncRuntimeIntent>,
+  report: PlanAbiReport,
+): void {
   const intents = new Set<IrAsyncRuntimeIntent>();
   for (const intent of plan.runtimeIntents) {
-    if (!isAsyncRuntimeFeature(intent)) {
-      report("unknown-runtime-intent", `runtime intent ${String(intent)} is not semantic async vocabulary`);
+    if (!vocabulary.admits(intent)) {
+      report("unknown-runtime-intent", `runtime intent ${String(intent)} is not ${vocabulary.name} vocabulary`);
       continue;
     }
     if (intents.has(intent)) report("duplicate-runtime-intent", `runtime intent ${intent} is duplicated`);
     intents.add(intent);
   }
-  for (const intent of requiredRuntimeIntents(plan)) {
+  for (const intent of required) {
     if (!intents.has(intent)) report("missing-runtime-intent", `runtime intent ${intent} is required`);
   }
+}
+
+/**
+ * The Promise ABI's checks: its literal shape; a `resolve` settles the Promise, so its operand matches the
+ * fulfillment type; the declared intents are known, unique, and cover what the plan's Promise needs.
+ */
+export function promisePlanAbiChecks(plan: IrAsyncFunctionPlan, report: PlanAbiReport): PlanAbiChecks {
+  return {
+    abi: () => verifyCanonicalPromiseAbi(plan, report),
+    resolve: (state, values) => verifyResolveOperand(plan.abi.fulfillmentType, "Promise", state, values, report),
+    runtimeIntents: () =>
+      verifyRuntimeIntentSet(
+        plan,
+        { name: "semantic async", admits: isAsyncRuntimeFeature },
+        requiredRuntimeIntents(plan),
+        report,
+      ),
+  };
 }
 
 export function sortPromiseRuntimeIntents(intents: readonly IrAsyncRuntimeIntent[]): IrAsyncRuntimeIntent[] {
