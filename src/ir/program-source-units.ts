@@ -29,7 +29,7 @@ import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapC
 import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import type { buildIrPlanningIdentityContext } from "./planning-identity.js";
-import { makeModuleInitSynthetic } from "./module-init.js";
+import { makeModuleInitSynthetic, preparedModuleInitPopulation } from "./module-init.js";
 import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
@@ -39,7 +39,8 @@ import { irUnitFuncRef } from "./core/callable-bindings.js";
 import type { AbortBodies } from "./abort-bodies.js";
 import { PreparedIrProgramInvariantError } from "./program/errors.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
-import { functionDeclarationUnit, type FunctionValueGlobal } from "./function-declaration-values.js";
+import { sourceCallableUnit, type FunctionValueGlobal } from "./function-declaration-values.js";
+import { isClassMemberDeclaration } from "./class-values.js";
 import { literalFunctionDeclaration, type LiteralDynamicCodeReceipt } from "./literal-dynamic-code.js";
 import type { SourceClosureInvocationPlan } from "./source-closure-invocation.js";
 import { prepareOrdinaryObjectAccessResolver } from "../frontend/builtins/prepare-ordinary-object-access.js";
@@ -160,8 +161,9 @@ function lowerUnitOnce(
     },
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
-      return source && functionDeclarationUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
+      return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
     },
+    sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
       const host = input.policy.backend === "wasmgc" && input.policy.target === "host";
@@ -180,12 +182,14 @@ function lowerUnitOnce(
     ...(abortBodies ? { abortedBody: (fn) => abortBodies.has(fn) } : {}),
   };
   const moduleInit = unit.kind === "module-init";
-  const declaration = moduleInit
-    ? makeModuleInitSynthetic(identity.moduleInitPopulationBySourceFile.get(source) ?? [])
+  // (#7840) The module-init also evaluates the class statements; their code is their members', each its own unit's.
+  const population = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : undefined;
+  const declaration = population
+    ? makeModuleInitSynthetic(preparedModuleInitPopulation(source, population))
     : identity.declarationByUnitId.get(unit.id)!;
-  if (!ts.isFunctionDeclaration(declaration))
+  if (!ts.isFunctionDeclaration(declaration) && !isClassMemberDeclaration(declaration))
     demoteToLegacy("type-resolution-unsupported", `missing declaration producer for ${unit.kind}`);
-  const sourceRoots = moduleInit ? (identity.moduleInitPopulationBySourceFile.get(source) ?? []) : declaration;
+  const sourceRoots = population ?? declaration;
   Object.assign(resolver, prepareSourceBuiltinResolvers(input, sourceRoots, dynamicContracts));
   const signature = lowering.signatures.get(unit.id);
   const lowered = lowerFunctionAstToIr(declaration, {
@@ -317,7 +321,7 @@ const PREPARED_LANE_CAPABILITIES: ReadonlySet<IrBackendTargetCapability> = new S
 /** Combine source-owned call/read plans; no physical provider is selected here. */
 function prepareSourceBuiltinResolvers(
   input: SourceUnitLowering["input"],
-  roots: ts.FunctionDeclaration | readonly ts.Statement[],
+  roots: ts.FunctionLikeDeclaration | readonly ts.Statement[],
   provenance: Pick<ProgramDynamicContracts, "carries" | "localNeedsDynamicCarrier">,
 ) {
   return {

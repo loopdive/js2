@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7685 (a) — an ES module's top-level `var` and function declarations on the Prepared whole-program path get the
-// home a script's get (`irOwnedScriptVarHome`, `functionDeclarationsReadAsValues`): bindings of the module
+// home a script's get (`irOwnedScriptVarHome`, `declarationsReadAsValues`): bindings of the module
 // environment, hoisted and `undefined` before their initializer. node runs each body as strict function code, which
 // shares those semantics (a `var` is no global-object property, top-level `this` is `undefined`).
 import { afterEach, describe, expect, it, vi } from "vitest";

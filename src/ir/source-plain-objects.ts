@@ -47,6 +47,7 @@ import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.
 import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { isClassDefinition } from "./class-values.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
 
 /**
@@ -84,8 +85,8 @@ const isCalledOrDefinedMember = (node: ts.Node): boolean => {
 /**
  * `readsDeclarationValue`: (#7354 F1b) a function declaration is read as a value (`function-declaration-values.ts`),
  * or (#7372 2a) an Annex B block function is made as one (`annexb-block-function-values.ts`).
- * Such a function, like a function expression, is a constructor whose `prototype` is an ordinary object the source
- * spells nowhere, so either one admits the object kind too.
+ * Such a function, like a function expression or (#7840) a class, is a constructor whose `prototype` is an ordinary
+ * object the source spells nowhere, so either one admits the object kind too.
  */
 export function programObjects(
   sourceFiles: readonly ts.SourceFile[],
@@ -179,6 +180,7 @@ export function programObjects(
       ts.isObjectLiteralExpression(node) ||
       ts.isFunctionExpression(node) ||
       isFunctionLocalDeclaration(node) ||
+      isClassDefinition(node) ||
       objectStatic !== undefined;
     if (isOwnKeyListStatic(objectStatic)) realmFamilies.add("array");
     deletes ||= ts.isDeleteExpression(node);
@@ -187,7 +189,8 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
-      isFunctionLocalDeclaration(node);
+      isFunctionLocalDeclaration(node) ||
+      isClassDefinition(node);
     namesSymbol ||=
       ts.isIdentifier(node) &&
       node.text === "Symbol" &&
