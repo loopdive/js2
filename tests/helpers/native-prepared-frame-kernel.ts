@@ -53,6 +53,7 @@ export function nativePreparedFrameKernel(
   promiseShape = createNativePromiseShape(),
   source?: PreparedNativeAsyncFrameInput,
   completion: "await" | "return" = "await",
+  rejectionTracking = false,
 ) {
   const module = createEmptyModule(),
     tx = new PhysicalModuleReservations(module);
@@ -131,6 +132,7 @@ export function nativePreparedFrameKernel(
     fulfill: fn("settleFulfill", [ext, ext], [ext]),
     reject: fn("settleReject", [ext, ext], [ext]),
   };
+  const markHandled = rejectionTracking ? fn("markHandled", [promiseRef], []) : undefined;
   const tokens = new Map<object, PhysicalReservation>();
   const handle = <T extends PhysicalReservation & { object: object }>(
     token: T,
@@ -159,7 +161,7 @@ export function nativePreparedFrameKernel(
       enqueue: handle(enqueue),
       resolveValue: handle(resolution.resolveValue),
       reject: handle(reject),
-      markHandled: { kind: "not-required" },
+      markHandled: markHandled ? { kind: "function", target: handle(markHandled) } : { kind: "not-required" },
     },
     operations: [],
     conversions: [],
@@ -263,7 +265,7 @@ export function nativePreparedFrameKernel(
     resolveValue: resolution.resolveValue,
     reject,
     tag,
-    markHandled: { kind: "not-required" },
+    markHandled: markHandled ? { kind: "function", target: markHandled } : { kind: "not-required" },
     bridges: new Map(
       number
         ? [
@@ -300,6 +302,11 @@ export function nativePreparedFrameKernel(
     ]);
   function fillSupport() {
     resolution.fill();
+    if (markHandled)
+      tx.fillFunction(markHandled, {
+        locals: [],
+        body: [get(0), { op: "i32.const", value: 1 }, { op: "struct.set", typeIdx: promise.typeIndex, fieldIdx: 4 }],
+      });
     if (number) {
       tx.fillFunction(number.box, {
         locals: buildBoxNumberLocals(),
@@ -377,10 +384,11 @@ export function nativePreparedFrameKernel(
     resources,
     sourceFrame,
     dependencies,
-    publish(framePlan: PreparedFramePlan = plan) {
+    publish(framePlan?: PreparedFramePlan) {
+      if (sourceFrame && framePlan) throw Error("a source frame emits its own plan");
       if (sourceFrame) fillPreparedNativeAsyncFrame(tx, sourceFrame, dependencies);
       else {
-        const out = emitPreparedFrame(framePlan, resources);
+        const out = emitPreparedFrame(framePlan ?? plan, resources);
         for (const [name, token] of Object.entries({ entry, resume, fulfillStep, rejectStep }))
           tx.fillFunction(token, out[name as keyof typeof out]);
       }

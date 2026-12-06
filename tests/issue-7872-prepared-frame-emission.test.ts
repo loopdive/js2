@@ -11,6 +11,8 @@ const PINNED: Readonly<Record<string, string>> = {
   "native-await": "4cc2beffad67d9067dd600365e7c6018d111f5240595aa82af59672ed6c06952",
   "native-return": "cc5f93472ac8d9c26678edccbf78273cf6e33bfb5fa6b26f348750b7825f8d3f",
   "native-control": "40a9a7fa5ab096881983170bf8663c1b82437765510b92eaca3b2e7fb871bd15",
+  // Taken on main b5158cde, before the split, with this harness on a copy of that src.
+  "native-mark-handled": "bef538d4371a7bc956dd8187ecf59328c2a78494bf7abe8064b12544dd629114",
 };
 
 describe("#7872 prepared frame engine output", () => {

@@ -52,13 +52,15 @@ together with their second user, the generator engine.
    pure `park = [...stateTo(term.next), ...spill(term.live)]`, computed before the call. The output stays identical.
    Two module-level functions take the rest, moved verbatim:
    - `suspendHost(rt, call, awaited, pending, park)` (L251-262);
-   - `suspendNative(rt, r, bound, awaited, pending, suspended, store, park)` (L264-318), where `store` serves only
-     `setThrowMode`. `rt` is passed narrowed because `PreparedFrameResources` is not a union, so the caller's
-     `r.runtime.kind` test does not narrow `r`.
+   - `suspendNative(rt, r, bound, awaited, pending, suspended, park)` (L264-318). `rt` is passed narrowed because
+     `PreparedFrameResources` is not a union, so the caller's `r.runtime.kind` test does not narrow `r`.
+     `setThrowMode` is built inline from `bound.frame`: `buildNativeAwaitClassification` reads it only when
+     `alwaysAsync` is false, and this call passes `true`, so a `store` parameter would be dead.
 
-   The two signatures differ on purpose. No shared locals record is used, so neither function has a dead parameter.
-2. **Extract the entry builder** (L362-389) as `entryBody(plan, r, bound, call)`, and **the post-emission allocator
-   check** (L404-417) as `assertAllocatorUnchanged(plan, r, bound)`. Each takes only what it reads.
+   The two signatures differ on purpose. No shared locals record is used, and neither function has a dead parameter.
+2. **Extract the entry builder** (L362-389) as `entryBody(plan, r, bound)`, and **the post-emission allocator
+   check** (L404-417) as `assertAllocatorUnchanged(plan, r, bound)`. Each takes only what it reads; `entryBody` derives
+   `call` from `bound` with the same `callFor(bound)` builder `emitPreparedFrame` uses.
 3. **Engine-output A/B harness and pinning test.**
    - New `tests/helpers/prepared-frame-emission-fixtures.ts` holds synthetic plans covering every terminator kind
      (`resolve`, `goto`, `branch`, `suspend`), host and native. Existing fixtures do not reach `goto`/`branch`.
@@ -69,6 +71,8 @@ together with their second user, the generator engine.
      Hashing the binary, not the JSON of the `Instr` objects, makes property order irrelevant.
    - The scratch A/B compares the hashes on base and head. The committed test pins them, with the hashes taken on
      base, and B2c reuses it.
+   - `assertAllocatorUnchanged` emits nothing, so the hash harness cannot pin it. The existing `allocator changed
+     during emission` test in `tests/issue-3527-prepared-frame-runtime.test.ts` guards it.
 
 ### Byte identity
 
@@ -85,8 +89,8 @@ together with their second user, the generator engine.
 ### Acceptance (code quality)
 
 - Measured line counts (the plan estimated about 155 for `emitPreparedFrame`): `emitPreparedFrame` 263 → 160,
-  `suspendHost` 15, `suspendNative` 63 (52-line verbatim body plus prettier-split parameters), `entryBody` 36,
-  `assertAllocatorUnchanged` 20.
+  `suspendHost` 24, `suspendNative` 60 (50-line body plus prettier-split parameters), `entryBody` 32,
+  `assertAllocatorUnchanged` 20, `callFor` 3.
 - No new interface, factory or seam. Every moved block is verbatim apart from its indentation and argument passing.
   The PR body shows `git diff --color-moved=dimmed-zebra` evidence for each moved block.
 - No new import edge from `runtime/` into `ir/` or `backend/` (`check:import-cycles`).
@@ -98,15 +102,17 @@ Done on this branch, byte-identical (engine-output A/B on base `e327ab41` and he
 
 - Step 3: `tests/helpers/prepared-frame-emission-fixtures.ts` holds the host module builder moved out of
   `tests/issue-3527-prepared-frame-runtime.test.ts` (`make` and `publish`, which `make`'s items need to reach a
-  module) and five fixtures: `host-await`, `host-control`, `native-await`, `native-return`, `native-control`. The
-  control plans reach `goto`, `branch`, `suspend` and `resolve`. `nativePreparedFrameKernel().publish` takes an
-  optional plan so a native fixture can use the kernel's resources with its own states.
-  `tests/issue-7872-prepared-frame-emission.test.ts` pins the SHA-256 of each module, taken on base.
-- Step 2: `entryBody(plan, r, bound, call)` and `assertAllocatorUnchanged(plan, r, bound)`, moved verbatim.
-  `entryBody` 36 lines, `assertAllocatorUnchanged` 20.
+  module) and six fixtures: `host-await`, `host-control`, `native-await`, `native-return`, `native-control`,
+  `native-mark-handled`. The control plans reach `goto`, `branch`, `suspend` and `resolve`; `native-mark-handled`
+  gives the runtime a `markHandled` function, so `markRejectionHandledFuncIdx` is pinned (forcing it to -1 flips that
+  hash). `nativePreparedFrameKernel().publish` takes an optional plan so a native fixture can use the kernel's
+  resources with its own states; it throws if a source frame is also set. `tests/issue-7872-prepared-frame-emission.test.ts`
+  pins the SHA-256 of each module, taken on base (the first five on `e327ab41`, `native-mark-handled` on `b5158cde`).
+- Step 2: `entryBody(plan, r, bound)` and `assertAllocatorUnchanged(plan, r, bound)`, moved verbatim.
+  `entryBody` 32 lines, `assertAllocatorUnchanged` 20.
 - Step 1 landed: `suspendHost(rt, call, awaited, pending, park)` and
-  `suspendNative(rt, r, bound, awaited, pending, suspended, store, park)`, moved verbatim. `emitPreparedFrame` is 160
-  lines (from 263); `suspendHost` 15, `suspendNative` 63.
+  `suspendNative(rt, r, bound, awaited, pending, suspended, park)`. Both return their sequence directly instead of
+  pushing into a local. `emitPreparedFrame` is 160 lines (from 263); `suspendHost` 24, `suspendNative` 60.
 
 ### Step 1 signature (lead decision, 2026-12-06)
 
@@ -115,5 +121,4 @@ The first plan's `suspendNative(r, bound, ...)` cannot type-check with a verbati
 caller's `r.runtime.kind` test. TypeScript does not narrow `r` itself through a nested discriminant
 (`PreparedFrameResources` is not a union), so inside the new function `rt` is the whole `PreparedFrameRuntime` union:
 TS2339 on all four reads. A cast or a `kind` check that cannot fail was excluded, so the narrowed `rt` is passed,
-mirroring `suspendHost(rt, ...)`. Prettier puts the eight parameters on their own lines, so `suspendNative` (52-line
-moved body) is 63 lines; the lead accepted that over the original "under 60 lines" target.
+mirroring `suspendHost(rt, ...)`. The lead accepted the measured sizes over the original "under 60 lines" target.

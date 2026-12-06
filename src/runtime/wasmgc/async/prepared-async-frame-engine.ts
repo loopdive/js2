@@ -53,6 +53,10 @@ function resources(r: PreparedFrameResources) {
   };
 }
 
+function callFor(bound: ReturnType<typeof resources>) {
+  return (h: PreparedFrameFunction): Instr => ({ op: "call", funcIdx: bound.functionIndex(h) });
+}
+
 function sameType(a: ValType, b: ValType): boolean {
   return a.kind === b.kind && (!("typeIdx" in a) || ("typeIdx" in b && a.typeIdx === b.typeIdx));
 }
@@ -160,7 +164,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   const bound = resources(r);
   const frameType: ValType = { kind: "ref", typeIdx: bound.frame };
   const promiseType: ValType = r.runtime.kind === "host" ? ext : { kind: "ref", typeIdx: bound.promise };
-  const call = (h: PreparedFrameFunction): Instr => ({ op: "call", funcIdx: bound.functionIndex(h) });
+  const call = callFor(bound);
   const field = (index: number): Instr => ({ op: "struct.get", typeIdx: bound.frame, fieldIdx: index });
   const store = (index: number): Instr => ({ op: "struct.set", typeIdx: bound.frame, fieldIdx: index });
   const stateTo = (id: number): Instr[] => [get(0), constant(id), store(0)];
@@ -254,7 +258,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
       body.push(
         ...(rt.kind === "host"
           ? suspendHost(rt, call, awaited, pending, park)
-          : suspendNative(rt, r, bound, awaited, pending, suspended, store, park)),
+          : suspendNative(rt, r, bound, awaited, pending, suspended, park)),
       );
     }
     return [
@@ -304,7 +308,7 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
         { name: "promise", type: promiseType },
         { name: "frame", type: frameType },
       ],
-      body: entryBody(plan, r, bound, call),
+      body: entryBody(plan, r, bound),
     },
     resume: { locals, body: resumeBody },
     fulfillStep: step(false),
@@ -316,12 +320,8 @@ export function emitPreparedFrame(plan: PreparedFramePlan, r: PreparedFrameResou
   return output;
 }
 
-function entryBody(
-  plan: PreparedFramePlan,
-  r: PreparedFrameResources,
-  bound: ReturnType<typeof resources>,
-  call: (h: PreparedFrameFunction) => Instr,
-): Instr[] {
+function entryBody(plan: PreparedFramePlan, r: PreparedFrameResources, bound: ReturnType<typeof resources>): Instr[] {
+  const call = callFor(bound);
   const paramCount = plan.values.filter((v) => v.param !== undefined).length;
   const entryBody: Instr[] =
     r.runtime.kind === "host"
@@ -381,13 +381,22 @@ function suspendHost(
   pending: number,
   park: readonly Instr[],
 ): Instr[] {
-  const body: Instr[] = [];
-  body.push(get(awaited), call(rt.resolve), set(pending), ...park, get(pending));
-  for (const id of [rt.fulfillCallback.id, rt.rejectCallback.id]) {
-    body.push(constant(id), get(0), { op: "extern.convert_any" }, call(rt.wrap));
-  }
-  body.push(call(rt.react), { op: "drop" }, { op: "return" });
-  return body;
+  return [
+    get(awaited),
+    call(rt.resolve),
+    set(pending),
+    ...park,
+    get(pending),
+    ...[rt.fulfillCallback.id, rt.rejectCallback.id].flatMap((id): Instr[] => [
+      constant(id),
+      get(0),
+      { op: "extern.convert_any" },
+      call(rt.wrap),
+    ]),
+    call(rt.react),
+    { op: "drop" },
+    { op: "return" },
+  ];
 }
 
 function suspendNative(
@@ -397,11 +406,9 @@ function suspendNative(
   awaited: number,
   pending: number,
   suspended: number,
-  store: (index: number) => Instr,
   park: readonly Instr[],
 ): Instr[] {
-  const body: Instr[] = [];
-  body.push(
+  return [
     ...buildNativeAwaitClassification({
       alwaysAsync: true,
       thenableAdoption: {
@@ -425,7 +432,7 @@ function suspendNative(
       fulfillStepFuncIdx: bound.functionIndex(r.fulfillStep),
       rejectStepFuncIdx: bound.functionIndex(r.rejectStep),
       markRejectionHandledFuncIdx: rt.markHandled.kind === "function" ? bound.functionIndex(rt.markHandled.target) : -1,
-      setThrowMode: [get(0), constant(2), store(2)],
+      setThrowMode: [get(0), constant(2), { op: "struct.set", typeIdx: bound.frame, fieldIdx: 2 }],
     }),
     ...park,
     get(suspended),
@@ -450,6 +457,5 @@ function suspendNative(
       ],
     },
     { op: "return" },
-  );
-  return body;
+  ];
 }

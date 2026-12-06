@@ -252,8 +252,13 @@ function hostFixture(control: boolean): Uint8Array {
   return emitBinary(host.mod);
 }
 
-function nativeFixture(shape: "await" | "return" | "control"): Uint8Array {
-  const kernel = nativePreparedFrameKernel(undefined, undefined, shape === "return" ? "return" : "await");
+function nativeFixture(shape: "await" | "return" | "control" | "mark-handled"): Uint8Array {
+  const kernel = nativePreparedFrameKernel(
+    undefined,
+    undefined,
+    shape === "return" ? "return" : "await",
+    shape === "mark-handled",
+  );
   kernel.publish(
     shape === "control"
       ? {
@@ -263,7 +268,7 @@ function nativeFixture(shape: "await" | "return" | "control"): Uint8Array {
             (e) => e.body.push(get(e.local(0))),
           ),
         }
-      : kernel.plan,
+      : undefined,
   );
   return emitBinary(kernel.module);
 }
@@ -275,6 +280,7 @@ export const preparedFrameEmissionFixtures: Readonly<Record<string, () => Uint8A
   "native-await": () => nativeFixture("await"),
   "native-return": () => nativeFixture("return"),
   "native-control": () => nativeFixture("control"),
+  "native-mark-handled": () => nativeFixture("mark-handled"),
 };
 
 export function sha256(bytes: Uint8Array): string {
