@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
-// (exp, log, pow, round, sign) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
+// (exp, log, pow, round, sign, atan, atan2, asin, acos; #7895) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
 // in #7564's call arm. A member still on a legacy formula, another arity and a program-replaced member are refused.
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
@@ -17,7 +17,7 @@ const SLOW = 300_000;
 const ADD = `var out = "";
 function add(v) { var s = "" + v; if (v !== v) s = "NaN"; else if (v === 0) { if (1 / v > 0) s = "+0"; else s = "-0"; } out = out + s + ","; }`;
 
-const MEMBERS = ["exp", "log", "round", "sign"];
+const MEMBERS = ["exp", "log", "round", "sign", "atan", "asin", "acos"];
 const INPUTS = [
   "0|-0|1|-1|0.5|-0.5|1.5|2.5|-2.5|0.49999999999999994|709.782712893384|-745.2|1e-300",
   "1e300|1/0|-1/0|0/0|2.718281828459045|10|0.1|123.456|4503599627370495.5|5e-324|0.3795886692168704|37.26419|-3.999999",
@@ -29,20 +29,26 @@ const calls = (inputs: string) =>
     .map((value) => `x = ${value}; ${MEMBERS.map((member) => `add(Math.${member}(x));`).join(" ")}`)
     .join("\n");
 
+/** Input pairs for the binary members: special values, both signs of zero and infinity, and the reference's limits. */
+const PAIRS =
+  "2,0.5|10,-2|1.5,2.5|-2,3|-2,0.5|0,0|0/0,0|2,1024|2,-1075|0.1,3|1/0,-1|-1/0,2|-0,-1|1,0/0|-1,1/0|3,40|0.5,1074|7,-0";
+
 const PROGRAMS: readonly (readonly [string, string])[] = [
   ...INPUTS.map(
     (inputs, index) => [`the members on inputs, part ${index + 1}`, `${ADD}\nvar x;\n${calls(inputs)}`] as const,
   ),
-  [
-    "pow on input pairs",
-    `${ADD}
+  ...(["pow", "atan2"] as const).map(
+    (member) =>
+      [
+        `${member} on input pairs`,
+        `${ADD}
 var a, b;
-${"2,0.5|10,-2|1.5,2.5|-2,3|-2,0.5|0,0|0/0,0|2,1024|2,-1075|0.1,3|1/0,-1|-1/0,2|-0,-1|1,0/0|-1,1/0|3,40|0.5,1074|7,-0"
-  .split("|")
-  .map((pair) => `a = ${pair.split(",")[0]}; b = ${pair.split(",")[1]}; add(Math.pow(a, b));`)
+${PAIRS.split("|")
+  .map((pair) => `a = ${pair.split(",")[0]}; b = ${pair.split(",")[1]}; add(Math.${member}(a, b));`)
   .join("\n")}
-add(Math.pow("3", { valueOf: function () { return 2; } })); add(Math.pow(null, true));`,
-  ],
+add(Math.${member}("3", { valueOf: function () { return 2; } })); add(Math.${member}(null, true));`,
+      ] as const,
+  ),
   [
     "non-number arguments convert",
     `${ADD}
@@ -120,9 +126,7 @@ describe("#7666 — what the library does not answer exactly is refused", () => 
     ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
     ["Math.cos", "var r = Math.cos(1);"],
     ["Math.tan", "var r = Math.tan(1);"],
-    ["Math.atan", "var r = Math.atan(1);"],
-    ["Math.asin and Math.acos", "var r = Math.asin(0.5) + Math.acos(0.5);"],
-    ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.atan2(1, 2);"],
+    ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.cos(1);"],
     ["Math.exp without an argument", "var r = Math.exp();"],
     ["Math.exp with an extra argument", "var r = Math.exp(1, 2);"],
     ["a replaced member", "Math.exp = function () { return 7; }; var r = Math.exp(1);"],

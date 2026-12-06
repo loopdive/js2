@@ -101,7 +101,7 @@ describe("#7564 — Math calls on the Prepared path agree with node", () => {
 describe("#7564 — Math members without a node-exact Prepared lowering refuse", () => {
   it.each([
     ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
-    ["Math.atan2 (a legacy formula)", "var r = Math.atan2(1, 2);"],
+    ["Math.tan (a legacy formula)", "var r = Math.tan(1);"],
     ["Math.random", "var r = Math.random();"],
     ["a constant", "var r = Math.PI;"],
     ["Math as a value", "var m = Math; var r = m.abs(-1);"],
