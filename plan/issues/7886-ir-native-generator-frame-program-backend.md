@@ -35,8 +35,9 @@ backend layers on top of it.
 - New siblings: the generator frame plan `program/prepared-native-generator-frame-plan.ts` and the backend resource.
   The native fill becomes one shared `bindNativeFrame`.
 - The async frame adapter splits into a shared IR-to-frame mapping plus one emitter per kind.
-- The native `dynamic` frame carrier moves here from #7874 (lead decision, 2026-12-06), so that the planner is tested
-  on real source plans. Today B2a types resume values `dynamic` and `frameLayout` refuses them.
+- ~~The native `dynamic` frame carrier moves here from #7874.~~ Dropped (lead, 2026-12-06): native standalone
+  legalizes `dynamic` to `externref` before the producer, so the generator profile accepts that carrier instead
+  (Implementation Plan, finding 1).
 
 The detailed design, the byte-identity pins (synthetic async plans for the adapter rewrite, plus source-owned host and
 native pins), the tests and the risks are in #7873's plan file, section "Design for #7886 (B2c-2)". They move here
@@ -59,10 +60,21 @@ when this issue is picked up.
 
 Head `700bb7c1` (#7850 B2a + #7873 B2c-1, main merged), 2026-12-06. Every line reference is on that head. **M** =
 measured (probed or run on this head), **R** = read in the source, **E** = estimate. Probes live in `.tmp/` (not
-committed): `probe-7886-a.test.ts`, `probe-7886-b.test.ts`, `probe-7886-c.test.ts`.
+committed): `probe-7886-a.test.ts` through `probe-7886-d.test.ts`.
 
-This plan supersedes #7873's section "Design for #7886 (B2c-2)" where the two differ. Finding 1 changes lead decision
-A2 and needs the lead's confirmation before code.
+This plan supersedes #7873's section "Design for #7886 (B2c-2)" where the two differ. **Lead decision, 2026-12-06
+(provisional until this revision is reviewed): the carrier is dropped (finding 1).**
+
+**Revision 2 (2026-12-06)** answers the review that returned NOT-READY:
+
+| Item | Resolution |
+|---|---|
+| B1 | Invariant stated and read (finding 8); the binder is #7874's. Test case added, synthetic because from-ast refuses `const x = yield a` (probe d) |
+| B2 | The source case is labelled "source plan, synthetic ABI" (Tests) |
+| B3 | The `control` fixture gains every constant arm and both void-call arms (Byte identity) |
+| B4 | One core table, read by the profiles and the planners |
+| B5 | Recorded as a #7874 dependency; no plan row (risk 8) |
+| B6 | Covered by finding 1's limit and risk 1 |
 
 ### Findings
 
@@ -87,6 +99,19 @@ A2 and needs the lead's confirmation before code.
    can build. **Replacement:** the generator suspension profile accepts the `externref` carrier as a resume and
    completion carrier (about +8 lines, E). The async profile does not change. No symbolic `native-dynamic` type, no
    `ext ↔ dynamic` conversion and no backend resolution: about −150 lines (E) against #7873's estimate.
+
+   **The limit (R, M).** The legalization runs only on the native dynamic lane: when `!nativeDynamicLane(policy)`,
+   `legalizeSourceDynamicValues` returns the functions unchanged (`source-dynamic-contracts.ts:901`). There, `dynamic`
+   survives, and the producer **plans** it, because `isResumeCarrier` accepts untagged `dynamic` (probe a: the
+   unlegalized plan has `dynamic` resume values). So the refusal on any other Prepared target is not at the producer.
+   It comes later:
+   - off the host target, at `planHostAsyncDynamicUnits` (`program/host-async-dynamic.ts:70-75`), which also reads
+     the plan's values (`:25`);
+   - at the native planner, `frameLayout` (`prepared-async-frame-layout.ts:121-124`, probe b);
+   - on the host target, at the planner kind check this plan adds to `authenticatedRuntime`. No host generator planner
+     exists.
+
+   A future JS-environment generator (#6708) would need a `dynamic` frame carrier again.
 2. **Risk 1 of #7873 is moot (M, R).** A sent value enters the resume as `externref`, and the resume value's type is
    `externref`. `FrameOperations.convert` plans no row when both kinds are the same
    (`prepared-async-frame-operations.ts:45`), and the adapter emits nothing then (`prepared-async-frame-adapter.ts:87`).
@@ -133,6 +158,34 @@ A2 and needs the lead's confirmation before code.
    to the Promise ref. The planner adds a third remap of the result field (`prepared-native-async-frame-plan.ts:46-48`).
 7. **Pins are green on this head (M).** `issue-7872-prepared-frame-emission` and `issue-7873-prepared-frame-pins`:
    16/16 pass, 2026-12-06.
+8. **Outbound values: the frame and the body code use two families that must agree (R, review B1).**
+   - The frame boxes and unboxes numbers and makes `undefined` through the async providers `promise.number.bridge`
+     and `value.undefined`, as native bridges `number.box`, `number.unbox` and `async.value.undefined`
+     (`prepared-native-async-frame-plan.ts:33`).
+   - Body code reads the same values through the lane intrinsics: `js.number.box` and `js.value.undefined`
+     (`dynamic-value-legalization.ts:312,479`), and `js.value.is_number` (`dynamic-value-kinds.ts:56`).
+
+   **Invariant:** each frame bridge is bound to the same function, or to the same type and global, as its lane
+   intrinsic:
+
+   | Frame bridge | Lane intrinsic | Shared function, type or global |
+   |---|---|---|
+   | `number.box` | `js.number.box` | `__box_number` (`native-values.ts:277-280`), which allocates the one `boxedNumber` struct |
+   | `number.unbox` | `js.number.unbox` | `__unbox_number` (`:281-284`) |
+   | (none) | `js.value.is_number` | `__typeof_number` (`:285`): `ref.test` of that same struct (`number-bodies.ts:163-164`) |
+   | `async.value.undefined` | `js.value.undefined` | `__js_undefined` (`native-dynamic-values.ts:126,341-345`), which reads `values.globals.undefined`, the global `native-values.ts:276` initialises |
+
+   On the lane side this holds by construction: one `fillNativeValueResources` call (`native-values.ts:237`) fills all three number functions from
+   one `boxedNumber` reservation.
+
+   On the frame side nothing binds the bridges in production today. The native async providers are `native-managed`
+   with no symbol (`async-providers.ts:234-235`). The caller passes `d.bridges` (`prepared-native-async-frame.ts:96-100`),
+   and only the test kernels do so (`native-prepared-frame-kernel.ts:36-41`, with the same `number-bodies.ts`
+   builders).
+
+   So the invariant is an obligation on the binder, #7874's consumer: pass the lane's `__box_number`,
+   `__unbox_number` and `__js_undefined` reservations as the bridges. It is recorded in #7874's file. #7886 pins it in
+   the kernel (Tests, "outbound").
 
 ### Target structure
 
@@ -143,14 +196,14 @@ Each new module gets a `clean` row in `scripts/compiler-boundaries.json`: layer 
 
 | Module | Change | Reuses / removes |
 |---|---|---|
-| `ir/core/async-plan.ts` | `FRAME_FUNC_KIND = { "async-function": "async", generator: "generator" } as const`, next to the plan kinds. `planSuspendOperand(kind, term, refuse)` next to `awaitedOperand` (`:153-158`): for `async-function` it is `awaitedOperand`; for `generator` it refuses an await and otherwise returns `suspendOperand` (`:138-147`), which is `undefined` for a start suspend | `awaitedOperand` stays: `codegen/ir-async-frame.ts:342` (gc) still uses it. The `funcKind !== "async"` literals at layout `:73` and adapter `:47` read the table (#7874 then uses it at `intrinsic-preparation.ts:812`) |
-| `ir/async-linear-prepare.ts` (`SuspensionProfile` `:80-87`) | New member `resumeCarrier(type)`, read at `:423` and `:477` instead of `isResumeCarrier`. `ASYNC_SUSPENSION` passes `isResumeCarrier` (async bytes unchanged). `GENERATOR_SUSPENSION` (`:103-116`) also accepts the lane's `externref` carrier | Replaces the whole `dynamic` carrier (finding 1) |
+| `ir/core/async-plan.ts` | `PLAN_FUNC_KIND = { "async-function": "async", generator: "generator" } as const`, next to the plan kinds: the one pairing of plan kind and `funcKind`. `planSuspendOperand(kind, term, refuse)` next to `awaitedOperand` (`:153-158`): for `async-function` it is `awaitedOperand`; for `generator` it refuses an await and otherwise returns `suspendOperand` (`:138-147`), which is `undefined` for a start suspend | `awaitedOperand` stays: `codegen/ir-async-frame.ts:342` (gc) still uses it. The table is read by the producer profiles (next row), by layout `:73` and by adapter `:47`. #7874 then uses it at `intrinsic-preparation.ts:812` |
+| `ir/async-linear-prepare.ts` (`SuspensionProfile` `:80-87`) | Review B4: the profile's `funcKind` member is replaced by `kind: IrAsyncPlan["kind"]`. The entry check (`:410`) reads `PLAN_FUNC_KIND[profile.kind]`. Each `contract` returns `kind: profile.kind` instead of its own literal (`:93`, `:112`), so the profiles (`:89-116`) no longer pair the two kinds a second time. New member `resumeCarrier(type)`, read at `:423` and `:477` instead of `isResumeCarrier`: `ASYNC_SUSPENSION` passes `isResumeCarrier` (async bytes unchanged), and `GENERATOR_SUSPENSION` (`:103-116`) also accepts the lane's `externref` carrier | One kind table instead of two. Replaces the whole `dynamic` carrier (finding 1) |
 
 **Program layer (`src/ir/program/`)**
 
 | Module | Change | Reuses / removes |
 |---|---|---|
-| `prepared-async-frame-layout.ts` (159) | `authenticatedRuntime(input, mode, kind = "async-function")`: `:73` becomes `runtime.plan.kind !== kind \|\| fn.funcKind !== FRAME_FUNC_KIND[kind]`, so the async planners also refuse a generator plan. `primary(input, runtime, mode)` `:147`: for an async plan it compares `contract.promise` with the ABI, as today. For a generator it requires `contract.promise === undefined`, an absence check only: #7874 adds the authenticated generator ABI. Async gap texts unchanged. `frameLayout` (`:93-130`) returns `{fields, values}`. New `withResultField(layout, type)` (`:127-128`, moved) appends the result field with the type each async planner passes: `ext` for host, `{kind: "native-promise"}` for native | Removes the native result-field remap (`prepared-native-async-frame-plan.ts:46-48`) |
+| `prepared-async-frame-layout.ts` (159) | `authenticatedRuntime(input, mode, kind = "async-function")`: `:73` becomes `runtime.plan.kind !== kind \|\| fn.funcKind !== PLAN_FUNC_KIND[kind]`, so the async planners also refuse a generator plan. `primary(input, runtime, mode)` `:147`: for an async plan it compares `contract.promise` with the ABI, as today. For a generator it requires `contract.promise === undefined`, an absence check only: #7874 adds the authenticated generator ABI. Async gap texts unchanged. `frameLayout` (`:93-130`) returns `{fields, values}`. New `withResultField(layout, type)` (`:127-128`, moved) appends the result field with the type each async planner passes: `ext` for host, `{kind: "native-promise"}` for native | Removes the native result-field remap (`prepared-native-async-frame-plan.ts:46-48`) |
 | `prepared-async-frame-declarations.ts` (174) | `FRAME_AUXILIARIES`: an ordered row table per plan kind, `{key, role, params, results}`, with a `"frame"` marker for the frame ref. Async: `resume [frame]→[]`, `fulfillStep "fulfill" [ext, ext]→[ext]`, `rejectStep "reject" [ext, ext]→[ext]`. Generator: `resume [frame, i32, ext]→[ext, i32]`. `frameMachinery(declarations, fields, kind)` builds `auxiliaries` from the rows in array order (`:124-133`). The callbacks branch (`:134-173`) is untouched | One role table instead of three hard-coded lists (finding 5). Async declaration order is unchanged |
 | `prepared-async-frame-operations.ts` (208) | `:184-190` calls `planSuspendOperand(this.runtime.plan.kind, …)`. A start suspend converts nothing; a yield converts its operand to `ext` like an await | One suspend arm for both kinds. `convert` (`:44-55`) unchanged |
 | **new** `prepared-native-frame-bridges.ts` | `nativeFrameBridges(runtime)` → `{bridge, bridges}`: the provider-checked closure from `prepared-native-async-frame-plan.ts:31-43`, moved verbatim | The generator plan would otherwise copy it |
@@ -179,7 +232,17 @@ state-body call.
 - Move `adapterFixture` (`tests/issue-3527-prepared-frame-runtime.test.ts:317-460`) into
   `tests/helpers/prepared-frame-emission-fixtures.ts`, unchanged, and import it back. Add a `control` mode: the
   five-state shape of `async-prepare-ir.ts:254-320`, with scalar parameters. It has a `goto`, a `branch` on an `i32`
-  value, a loop-carried `updates` row, a state-body `call`, an `await` and an undefined `resolve`.
+  value, a loop-carried `updates` row, an `await` and an undefined `resolve`.
+
+  Review B3: the split moves the instruction lowering (`prepared-async-frame-adapter.ts:110-176`), so the mode also
+  reaches every arm there, each with its own result value:
+  - one constant of each kind: `f64`, `f32`, `i64`, `i32`, `bool`, `null` and `undefined` (`:113-157`);
+  - a call whose result is kept (`:170-173`);
+  - a discarded call to a one-result target, which emits `drop` (`:174`);
+  - a call to a zero-result target with `result: null`.
+
+  No existing pin reaches all of these (R). The `adapterFixture` modes `f32`, `i64`, `undefined` and `discard` reach
+  four of them, but only in executed tests, not in pins.
 - `adapter-host-control`: that plan through `emitPreparedIrAsyncFrame` on the host harness.
 - `adapter-native-control`: the same IR plan through `emitPreparedIrAsyncFrame` with the native kernel's synthetic
   resources (`native-prepared-frame-kernel.ts:126-191`) plus the call map.
@@ -192,36 +255,49 @@ not touch. The PR body shows `git diff --color-moved=dimmed-zebra` for every mov
 
 ### Tests
 
-- `tests/helpers/native-generator-frame-input.ts` builds the planner input from real source, in the lane's order:
+- `tests/helpers/native-generator-frame-input.ts` builds the planner input from a source **plan** with a **synthetic
+  ABI** (review B2). The plan is real; the ABI and the call into the legalization are not the Prepared path's:
   1. `lowerFunctionAstToIr` with `generatorLoweringOption(true)`;
-  2. `legalizeDynamicValues` (the step #7873's design skipped);
+  2. `legalizeDynamicValues`, the function the lane calls (`source-dynamic-contracts.ts:954`), called directly;
   3. `prepareLinearSuspendingIrFunction(…, GENERATOR_SUSPENSION)`;
   4. the attachment from `RuntimeManifestBuilder` + `createPreparedIrAsyncRuntime` (M, probe b).
 
   The ABI entries come from the standalone program `export async function run(seed:number)…`, with the owner taken
-  from it and `promise` dropped from its entry (M, probe b: `primary` then passes the absence check). #7874 replaces
-  the helper with `prepareWholeIrProgram`.
+  from it and `promise` dropped from its entry (M, probe b: `primary` then passes the absence check). It is not
+  `generatorAbi`.
+
+  The helper cannot be built on `lowerSourceUnit` and `legalize` (`program-source-units.ts:242`) in #7886: that path
+  sets no generator lowering option, so from-ast refuses every generator first (M, probe c). #7874 sets the option
+  and replaces the helper with `prepareWholeIrProgram`, which also supplies the real ABI.
 - The generator kernel (`tests/helpers/native-generator-frame-kernel.ts`) gains a source mode: planner →
-  `reserve`/`fillPreparedNativeGeneratorFrame`. It reuses the number-box bodies the async kernel imports
-  (`native-prepared-frame-kernel.ts:40`) and exports a `number` unbox for reading a yielded value.
+  `reserve`/`fillPreparedNativeGeneratorFrame`. Its bridges and its lane operations share one set of functions, as
+  finding 8 requires:
+  - one `$box_number_struct` reservation, filled with the `number-bodies.ts` builders that `native-values.ts:277-285`
+    uses: `box`, `unbox` and `typeof-number`;
+  - one undefined global, read by both the `async.value.undefined` bridge and the kernel's `js.value.undefined` body,
+    as `__js_undefined` does.
+
+  It exports `box`, `unbox`, `isNumber` and `undefined`.
 - `tests/issue-7886-native-generator-frame.test.ts`, zero imports in every executed case:
 
 | Case | Expected |
 |---|---|
-| source-owned | `function* g(a: number) { yield a; return a; }` through the planner and the resource. `run(7)`, then `next()` → `(7, 0)`, then `next(v)` → `(7, 1)`, where `v` is a kernel-made value; then `next()` → `(undefined, 1)`. The plan's values are `f64, externref, externref` |
+| source plan, synthetic ABI | `function* g(a: number) { yield a; return a; }` through the planner and the resource. `run(7)`, then `next()` → `(v₁, 0)` with `unbox(v₁) = 7`, then `next(box(3))` → `(v₂, 1)` with `unbox(v₂) = 7`, then `next()` → `(undefined, 1)`. The plan's values are `f64, externref, externref` |
+| outbound (review B1), synthetic | The source `const x = yield a; return typeof x === "number" ? x + 1 : 0` is refused by from-ast today: `unsupported expression kind YieldExpression` (M, probe d). So it is an `IrGeneratorPlan` of the shape the producer would emit. State 2 calls a kernel helper built from the lane's `typeof-number` and `unbox` bodies on the resume value. Checks: `isNumber(v₁) = 1` for the frame-boxed yield; `next(box(5))` → `6`; `next(undefined())` → `0`. That proves frame-boxed and lane-boxed numbers are one representation, and frame `undefined` and lane `undefined` are one value |
 | synthetic | A generator `IrGeneratorPlan` with a `branch` and a live spill of `f64`, `i32` and `externref`, through the planner and the resource |
 | refusals | An async planner given a generator plan gaps at `authenticatedRuntime`. The generator planner given an async plan gaps there too. A generator primary entry that carries a `promise` gaps |
-| producer | In `issue-7850-generator-producer.test.ts`: a legalized generator plans with `externref` resume values; the async profile still refuses an `externref` await result |
+| other targets (finding 1's limit) | An unlegalized generator plan (`dynamic` resume values, the shape every target except native standalone keeps) still plans at the producer. `planPreparedNativeGeneratorFrame` refuses it with `value 1 requires an unsupported scalar/domain mapping`, and `planPreparedHostAsyncFrame` refuses it at `authenticatedRuntime` |
+| producer (A1 pin) | In `issue-7850-generator-producer.test.ts`: `function* g(a: number) { yield a; return a; }`, legalized by `legalizeDynamicValues`, plans with `externref` resume values. The same source without legalization plans with `dynamic`. The async profile still refuses an `externref` await result. #7874 turns the first into a `prepareWholeIrProgram` test once the option is set |
 
 ### Size (all E; budgets: 300 lines per function, 1,500 per file)
 
 | Unit | `src` net |
 |---|---|
-| core and producer (`FRAME_FUNC_KIND`, `planSuspendOperand`, profile member) | about +20 |
+| core and producer (`PLAN_FUNC_KIND`, `planSuspendOperand`, profile member) | about +20 |
 | program layer (layout, declarations table, operations, bridges, generator plan, contracts) | about +105 |
 | backend layer (frame layout, `native-frame-resources.ts`, two resource siblings, adapter split, mapping type) | about +85 |
 | native `dynamic` carrier | **0: dropped** (finding 1; #7873's estimate was about +150) |
-| **#7886 `src`** | **about +210 net** (about 450 changed, with moves); **tests about +450** |
+| **#7886 `src`** | **about +210 net** (about 450 changed, with moves); **tests about +520** (revision 2 adds the outbound, other-target and constant-arm cases) |
 
 That is well under ~600, so nothing splits off. No function or file comes near a budget, so no grant is expected.
 
@@ -229,7 +305,8 @@ That is well under ~600, so nothing splits off. No function or file comes near a
 
 Correctness:
 
-- The source-owned generator case executes from real source through the planner and the resource, with zero imports.
+- The source-plan case (synthetic ABI) and the outbound case execute through the planner and the resource, with zero
+  imports.
 - Async byte identity:
   - #7872's 6 pins, unchanged;
   - #7873's 8 pins, unchanged;
@@ -262,10 +339,12 @@ Code quality:
 
 | # | Item | Status |
 |---|---|---|
-| 1 | **Lead decision needed.** Finding 1 drops the carrier that decision A2 put here and changes the B2a producer profile instead. #7874's note "Dynamic frame values: moved to #7886" then becomes: none needed; #7874 wires the producer after legalization | Measured (probes a, b) |
+| 1 | **Carrier dropped** (lead, 2026-12-06, provisional). The limit: only native standalone legalizes. When `!nativeDynamicLane(policy)` (`source-dynamic-contracts.ts:901`), `dynamic` survives. A generator on any other Prepared target plans at the producer and then refuses at `host-async-dynamic.ts:70-75` or at the frame planner; the "other targets" test pins the planner refusals. A future JS-environment generator (#6708) needs the carrier again. #7874's file is updated: no dynamic frame values are needed | Measured (probes a, b); limit read |
 | 2 | Sent-value soundness rests on the carrier invariant (finding 2). Kernel tests send only kernel-made values | Read |
 | 3 | The binding order in `bindNativeFrame` could change type interning (`native-frame-bindings.ts:46`, #7873 risk 2). Every signature bound in the fill is already interned by its reservation, so no new type is expected. The `native-source-*` pins catch a drift | Read |
 | 4 | The adapter must keep `sameType` and `emitPreparedIrAsyncFrame` in its file (finding 4) | Read |
 | 5 | `async-linear-prepare.ts`, the frame planners and the adapter belong to the #1373b/#3527 lanes. Post the profile member and the role table on #7526 before the PR | Not done |
-| 6 | Layering debt: a generator emitter in `backend/wasmgc/async/`, and one more neutral type in `runtime/wasmgc/async/`. Moving them needs a reviewed `moves` entry (#7892). Add both to #7891's scope rather than file a new issue | Open: lead to confirm |
+| 6 | Layering debt: a generator emitter in `backend/wasmgc/async/`, and `PreparedIrFrameMapping` in `runtime/wasmgc/async/`. Both are added to #7891's scope, ordered after #7892 so the moves get the pinned-moves review (lead, 2026-12-06) | Recorded in #7891 |
 | 7 | `primary` checks only that the generator entry has no Promise; the generator ABI is authenticated in #7874 (its "Corrections" list) | Recorded |
+| 8 | Review B5: no plan row or runtime intent declares the re-entrancy `TypeError`, while async declares its Promise dependencies. No `TypeError` runtime provider exists to declare it against. The precedent, closure invocation, demands its `TypeError` and its literal at program level (`native-string-values.ts:436`), not as an intent. So #7886 adds no plan row. The resource checks only the signature `(externref) → externref` (`NativeFrameBindings.function`, `native-frame-bindings.ts:44-48`). #7874 authenticates the identity: it demands the literal and `newTypeError` per admitted generator owner and passes those reservations | Recorded in #7874 |
+| 9 | Finding 8's invariant has no production binder until #7874. Until then only the kernel test holds it | Recorded in #7874 |

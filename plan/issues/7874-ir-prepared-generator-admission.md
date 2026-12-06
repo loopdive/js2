@@ -31,8 +31,8 @@ so this issue deletes nothing.
   generator frame plan. A standalone async owner keeps its current refusal, with no async hook.
 - The runtime attachment accepts generator owners: `runtime/intrinsic-preparation.ts` (it now throws for a plan
   owner that is not `funcKind=async`) and `runtime/async-attachment.ts`.
-- Dynamic frame values: moved to #7886 (lead decision, 2026-12-06), so that the frame planner is tested on real source
-  plans there.
+- Dynamic frame values: none needed. On native standalone the Prepared path legalizes `dynamic` to `externref` before
+  the producer (#7886's plan), and #7874 wires the producer after legalization.
 - The re-entrancy `TypeError` message: demand the literal "Generator is already running" next to "Value is not
   callable" (`backend/wasmgc/program/native-string-values.ts:436`). Bind it with `requireNativeStringLiteral`, as
   `native-invocation.ts:588` does, and pass it with the native-errors `newTypeError` to the generator frame resource
@@ -67,7 +67,7 @@ list.
 - **The callable results.** `program/callable-results.ts:11` maps only `funcKind === "async"` to the Promise
   results. A generator factory returns `externref`.
 - **The runtime attachment.** `runtime/intrinsic-preparation.ts:812` throws for a plan owner that is not
-  `funcKind=async`. Use #7886's `FRAME_FUNC_KIND` table there.
+  `funcKind=async`. Use #7886's `PLAN_FUNC_KIND` table there.
 - **The adapter split is #7886's.** `backend/wasmgc/async/prepared-async-frame-adapter.ts` takes the Promise-specific
   resources (`:53`) and calls `emitPreparedFrame` (`:293`). #7886 splits it into a shared IR → frame-plan mapping
   and one emitter per kind; B2d calls `emitPreparedIrGeneratorFrame` through the generator resource.
@@ -76,3 +76,27 @@ list.
   identity.
 - Real async sources with `if` or a loop around `await` are refused by the producer today (probe in #7873's plan); this
   is a yield gap, to be measured once B2d lands.
+
+## Obligations from #7886's plan (2026-12-06)
+
+- **One value representation across the frame and the body (#7886 finding 8).** When the consumer fills a native
+  generator frame, it passes the lane's own reservations as the frame bridges:
+  - `number.box` → `__box_number`;
+  - `number.unbox` → `__unbox_number`;
+  - `async.value.undefined` → `__js_undefined`.
+
+  These are the reservations `native-values.ts` and `native-dynamic-values.ts` fill for `js.number.box`,
+  `js.number.unbox` and `js.value.undefined`. Body code tests a value with `js.value.is_number` (`ref.test` of the one
+  `boxedNumber` struct) and compares against the one undefined global. A second box or undefined source would break
+  both. Add a test where a frame-yielded number reaches `typeof … === "number"` in compiled code.
+- **The re-entrancy `TypeError` is authenticated here (#7886 risk 8).** #7886 adds no plan row for it and checks only
+  the signature. Per admitted generator owner, B2d:
+  - demands the literal and the native-errors `newTypeError`, as closure invocation does
+    (`native-string-values.ts:436`);
+  - passes exactly those reservations as `typeError: {construct, message}`.
+- **The producer runs after legalization.** On native standalone the generator profile sees `externref` resume values,
+  which #7886's profile accepts. A real-source producer test that #7886 pins by calling `legalizeDynamicValues`
+  directly becomes a `prepareWholeIrProgram` test here.
+- **The generator ABI.** #7886's planner input uses a synthetic ABI: an async `run` entry with `promise` dropped. B2d
+  supplies `generatorAbi` through the callable contract, and `primary` authenticates it (first item of the corrections
+  above).
