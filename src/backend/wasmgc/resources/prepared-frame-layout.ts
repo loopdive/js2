@@ -4,11 +4,8 @@ import type {
   PreparedHostAsyncFramePlan,
   PreparedAsyncFrameSignatureType,
 } from "../../../ir/program/prepared-async-frame-plan.js";
-import {
-  FRAME_AUXILIARIES,
-  type FrameAuxiliaries,
-  type FrameAuxiliaryKey,
-} from "../../../ir/program/prepared-async-frame-declarations.js";
+import type { FrameAuxiliaries, FrameAuxiliaryKey } from "../../../ir/program/prepared-async-frame-declarations.js";
+import { FRAME_AUXILIARIES } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
 import type {
   PhysicalModuleReservations,

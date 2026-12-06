@@ -18,7 +18,7 @@ parent: 7848
 depends_on: [7873]
 related: [7850, 7873, 7874, 7858, 3527]
 import-cycles-allow:
-  - backend->ir: 121 # 2026-12-06 (#7886): the generator resource calls its planner (the sibling of the async resource's edge) and the frame reservation reads the one FRAME_AUXILIARIES role table; the shared binder takes over the async resource's plan-comparison and attachment edges and the adapter reaches the new core helpers through async-attachment, so nothing else grows.
+  - backend->ir: 120 # 2026-12-06 (#7886): the one new edge is the generator resource -> its planner, which is real: like the async resource (precedent #3527's grant), it re-runs the plan check before publishing. FRAME_AUXILIARIES lives in src/shared/contracts, the shared binder takes over the async resource's plan-comparison and attachment edges, and the adapter reaches the new core helpers through async-attachment. Approved by the lead 2026-12-06.
 ---
 
 # Native generator frame: program and backend layers (B2c-2)
@@ -381,19 +381,25 @@ adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepar
 
 **What changed against the plan, and why:**
 
-- **Import cycles grow by 2** (`twoWayDirEdges[backend->ir]` 119 → 121, granted above). The plan's "does not grow"
-  is not reachable with its own structure: the new generator resource must call its new planner, and
-  `reservePreparedFrameLayout` must read `FRAME_AUXILIARIES` (finding 5). Two other new edges were cut: the adapter
+- **Import cycles grow by 1** (`twoWayDirEdges[backend->ir]` 119 → 120, granted above; the largest SCC and the
+  two-way directory pairs do not change). The plan's "does not grow" is not reachable: the new generator resource
+  must call its new planner to re-check the plan before publishing, as the async resource does. Everything else is
+  cut: `FRAME_AUXILIARIES`, a plain wasm-signature table, lives in `src/shared/contracts/frame-auxiliaries.ts`
+  (the `FrameAuxiliaries`/`FrameAuxiliaryKey` types stay in `prepared-async-frame-declarations.ts`); the adapter
   reaches `PLAN_FUNC_KIND` and `planSuspendOperand` through `ir/runtime/async-attachment.ts`, which already
-  re-exports `awaitedOperand` for it, and `bindNativeFrame` takes over the async resource's `data.ts` and
+  re-exports `awaitedOperand` for it; and `bindNativeFrame` takes over the async resource's `data.ts` and
   `async-attachment.ts` edges.
-- **`bindNativeFrame(tx, reserved, owner, d, { replan, fields })`.** `replan` and `fields` (a function of the plan)
-  are the kind's two inputs, grouped. It returns the bound common resources plus `functions` (entry and auxiliaries)
-  and a `publish(output)` that re-checks and fills every frame function, so neither resource repeats the fill loop.
-  It iterates `plan.auxiliaries` rather than the role table: binding and filling order does not reach the bytes (each
-  slot is already reserved in table order), and reading the table there would add a third import edge. The async
-  resource checks its Promise tokens through a wrapped `assertAccepted`; the shared check covers the tag, the bridges
-  and the calls. `fail` is shared by both resources.
+- **`bindNativeFrame(tx, reserved, owner, d, { kind, replan, fields })`.** The kind's three inputs are grouped:
+  the plan kind (it iterates `FRAME_AUXILIARIES[kind]`, as `reservePreparedFrameLayout` does), its planner and its
+  reserved fields (a function of the plan). It returns the bound common resources plus `functions` (entry and
+  auxiliaries) and a `publish(output)` that re-checks and fills every frame function, so neither resource repeats
+  the fill loop. The async resource checks its Promise tokens through a wrapped `assertAccepted`; the shared check
+  covers the tag, the bridges and the calls. `fail` is shared by both resources.
+- **One native planner core.** `planNativeFrame(input, kind, layout)` (`program/prepared-native-frame-plan.ts`,
+  which also holds the bridge closure the plan put in `prepared-native-frame-bridges.ts`) runs the callbacks refusal,
+  `authenticatedRuntime`, `primary`, the layout, the declarations, the bridges, `FrameOperations.states()` and
+  `frameMachinery`, and returns the ten shared plan rows through `fields()`. The async planner adds only the result
+  field, the generator planner only the forced undefined.
 - **One planner envelope.** `frameOutcome(input, feature, plan)` (layout module) turns a `FrameGap` into the
   `unsupported` outcome for all three planners; the host planner's copy is folded in. The outcome types are one
   generic `PreparedFrameOutcome<P, F>` in the contracts.
@@ -403,21 +409,23 @@ adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepar
   payload, so no cast is needed. The async emitter keeps `awaitedOperand` (the async arm of `planSuspendOperand`).
 - **`primary`** labels its gap by kind: async texts are unchanged; a generator gets "primary callable ABI is not the
   exact generator signature".
-- **Operations' foreign-cause gap** now reads `<cause> suspend in a <plan kind> frame`. It is unreachable (the
-  verifier in `authenticatedRuntime` refuses a foreign cause first) and no test asserts it.
+- **Operations' foreign-cause gap** now reads `<cause> suspend in a frame of plan kind <kind>`. It is unreachable
+  (the verifier in `authenticatedRuntime` refuses a foreign cause first) and no test asserts it.
 - **Tests.** The control fixture is its own function over the shared `adapterRuntime`/`adapterFunction` builders
   (extracted from `adapterFixture`), since it shares no plan with the other modes. It needs a native kernel frame with
   scalar fields and callees: `nativePreparedFrameKernel` gained an optional synthetic layout and a pre-emitted
   `publish` output; without them its output is unchanged (#7872 pins). The outbound case's callee is the donor
   program's `helper` row, retyped to `(externref) → f64` in the synthetic ABI. The async-profile pin checks
   `ASYNC_SUSPENSION.resumeCarrier(externref)` directly. The host "other targets" case attaches a `host-wasmgc`
-  runtime, so the planner's kind check is what refuses.
+  runtime, so the planner's kind check is what refuses. Two cases pin the plan-kind check itself: a generator owner
+  carrying an async plan, and an async owner carrying a generator plan. Deleting `runtime.plan.kind !== kind` from
+  `authenticatedRuntime` fails both (measured).
 
-**Size (measured, `src`).** Modified files +457 / −424; new files 332 lines (`native-frame-resources.ts` 201,
-`prepared-native-generator-frame.ts` 58, `prepared-native-generator-frame-plan.ts` 45,
-`prepared-native-frame-bridges.ts` 28): **+365 net**, against the +270 estimate. `native-frame-resources.ts` is over
-the 150-line estimate (its function, `bindNativeFrame`, is 74 lines); the adapter is 368 lines with no function over
-90. No LOC or function budget grant. Tests: about +710 net.
+**Size (measured against `24ed2677`, `src`, main's merged files excluded).** +805 / −411: **+394 net**, against the
++270 estimate. New files are 370 lines: `native-frame-resources.ts` 202, `prepared-native-frame-plan.ts` 68,
+`prepared-native-generator-frame.ts` 59, `prepared-native-generator-frame-plan.ts` 23 and `frame-auxiliaries.ts` 18.
+`native-frame-resources.ts` is over the 150-line estimate (its function, `bindNativeFrame`, is 74 lines); the adapter
+is 368 lines with no function over 90. No LOC or function budget grant. Tests: +953 / −199, +754 net.
 
 **Not run:** gc `byte-diff-corpus --corpus sample` and acorn M1/M2 (they need a second compiler tree and the
 test262 inputs). gc never sets the generator lowering option; the shared async producer and planners keep their

@@ -58,7 +58,7 @@ import {
   fillPreparedAsyncFrame,
   type PreparedAsyncFrameReservations,
 } from "../backend/wasmgc/resources/prepared-async-frame.js";
-import { FRAME_AUXILIARIES } from "./program/prepared-async-frame-declarations.js";
+import { FRAME_AUXILIARIES } from "../shared/contracts/frame-auxiliaries.js";
 import { sameValTypes } from "../wasm/physical/function-types.js";
 import { fillF64Leaves } from "./program-f64-leaves.js";
 import {

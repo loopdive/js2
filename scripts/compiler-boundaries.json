@@ -15162,6 +15162,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/frame-auxiliaries.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/source-origin.ts",
       "state": "clean",
       "layer": "foundation"
@@ -18551,7 +18556,7 @@
       "layer": "ir-program"
     },
     {
-      "path": "src/ir/program/prepared-native-frame-bridges.ts",
+      "path": "src/ir/program/prepared-native-frame-plan.ts",
       "state": "clean",
       "layer": "ir-program"
     },

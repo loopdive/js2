@@ -42,7 +42,8 @@ export function fillPreparedNativeGeneratorFrame(
   d: NativeGeneratorFrameDependencies,
 ): void {
   const owner = owners.get(reserved);
-  const bound = bindNativeFrame<"generator", PreparedNativeGeneratorFramePlan>(tx, reserved, owner, d, {
+  const bound = bindNativeFrame(tx, reserved, owner, d, {
+    kind: "generator",
     replan: planPreparedNativeGeneratorFrame,
     fields: (plan) => plan.frame.fields,
   });

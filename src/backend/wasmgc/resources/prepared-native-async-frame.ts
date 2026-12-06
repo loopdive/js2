@@ -123,7 +123,8 @@ export function fillPreparedNativeAsyncFrame(
       assertPromiseAssociations();
     },
   };
-  const bound = bindNativeFrame<"async-function", PreparedNativeAsyncFramePlan>(tx, reserved, owner, accepted, {
+  const bound = bindNativeFrame(tx, reserved, owner, accepted, {
+    kind: "async-function",
     replan: planPreparedNativeAsyncFrame,
     fields: (plan) => promiseFields(plan, d.promise),
   });

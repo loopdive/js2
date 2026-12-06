@@ -8,6 +8,7 @@ import type {
 } from "../../../ir/program/prepared-async-frame-contracts.js";
 import type { PreparedNativeAsyncFrameInput } from "../../../ir/program/prepared-native-async-frame-plan.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
+import { FRAME_AUXILIARIES } from "../../../shared/contracts/frame-auxiliaries.js";
 import { assertPreparedIrAsyncRuntimeCurrent } from "../../../ir/runtime/async-attachment.js";
 import type { CurrentPreparedIrAsyncRuntime, PreparedIrFunction } from "../../../ir/runtime/contracts/prepared.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -55,8 +56,9 @@ export interface NativeFrameOwner<P> {
   readonly plan: P;
 }
 
-/** The kind-specific inputs of the binding: the kind's planner and the frame fields its plan reserved. */
-export interface NativeFrameKind<P> {
+/** The kind-specific inputs of the binding: the plan kind, its planner and the frame fields its plan reserved. */
+export interface NativeFrameKind<K extends IrAsyncPlan["kind"], P> {
+  readonly kind: K;
   readonly replan: (input: PreparedNativeAsyncFrameInput) => PreparedFrameOutcome<P, string>;
   readonly fields: (plan: P) => readonly { readonly name: string; readonly type: ValType; readonly mutable: boolean }[];
 }
@@ -130,7 +132,7 @@ export function bindNativeFrame<K extends IrAsyncPlan["kind"], P extends NativeF
   reserved: PreparedFrameReservations<K>,
   owner: NativeFrameOwner<P> | undefined,
   d: NativeFrameCommonDependencies,
-  frameKind: NativeFrameKind<P>,
+  frameKind: NativeFrameKind<K, P>,
 ): BoundNativeFrame<K> {
   if (!owner || owner.tx !== tx) fail("foreign frame reservations");
   const { input, plan } = owner;
@@ -157,8 +159,7 @@ export function bindNativeFrame<K extends IrAsyncPlan["kind"], P extends NativeF
     type.kind === "support-ref"
       ? { kind: type.nullable ? "ref_null" : "ref", typeIdx: reserved.frame.typeIndex }
       : type;
-  // Binding and filling order is free: every slot is already reserved, in `FRAME_AUXILIARIES` order.
-  const roles = ["entry", ...Object.keys(plan.auxiliaries)] as readonly FrameRole<K>[];
+  const roles: readonly FrameRole<K>[] = ["entry", ...FRAME_AUXILIARIES[frameKind.kind].map((row) => row.key)];
   const functions = Object.fromEntries(
     roles.map((role) => {
       const row = role === "entry" ? plan.primary : plan.auxiliaries[role];

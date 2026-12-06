@@ -13,6 +13,7 @@ import { planPreparedHostImport } from "./host-import-plan.js";
 import type { ProgramAbiPlanEntry } from "./abi.js";
 import type { ValType } from "../../wasm/model/instructions.js";
 import type { IrAsyncPlan } from "../core/async-plan.js";
+import { FRAME_AUXILIARIES } from "../../shared/contracts/frame-auxiliaries.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import type {
   PreparedFrameInput,
@@ -23,24 +24,8 @@ import type {
 } from "./prepared-async-frame-contracts.js";
 import { gap } from "./prepared-async-frame-layout.js";
 type PlannedImport = PreparedHostAsyncFramePlan["imports"][number];
-const ext = { kind: "externref" } as const;
-const i32 = { kind: "i32" } as const;
 
-/**
- * The support functions of a frame, per plan kind, in declaration and reservation order. `"frame"` stands for the
- * frame's own ref. The planner, the frame reservation and the program consumer all read this one table.
- */
-export const FRAME_AUXILIARIES = {
-  "async-function": [
-    { key: "resume", role: "resume", params: ["frame"], results: [] },
-    { key: "fulfillStep", role: "fulfill", params: [ext, ext], results: [ext] },
-    { key: "rejectStep", role: "reject", params: [ext, ext], results: [ext] },
-  ],
-  generator: [{ key: "resume", role: "resume", params: ["frame", i32, ext], results: [ext, i32] }],
-} as const satisfies Record<
-  IrAsyncPlan["kind"],
-  readonly { key: string; role: string; params: readonly (ValType | "frame")[]; results: readonly ValType[] }[]
->;
+/** Indexing the shared table by every plan kind also checks that it has a row list for each. */
 export type FrameAuxiliaryKey<K extends IrAsyncPlan["kind"]> = (typeof FRAME_AUXILIARIES)[K][number]["key"];
 export type FrameAuxiliaries<K extends IrAsyncPlan["kind"]> = Readonly<
   Record<FrameAuxiliaryKey<K>, PreparedAsyncFrameCallable>

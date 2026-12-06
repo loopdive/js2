@@ -183,7 +183,9 @@ export class FrameOperations<B extends FrameBridge> {
       switch (term.kind) {
         case "suspend": {
           const kind = this.runtime.plan.kind;
-          const operand = planSuspendOperand(kind, term, (cause) => gap(`${cause} suspend in a ${kind} frame`, index));
+          const operand = planSuspendOperand(kind, term, (cause) =>
+            gap(`${cause} suspend in a frame of plan kind ${kind}`, index),
+          );
           if (operand !== undefined) this.convert(this.type(Number(operand), index), ext, index);
           break;
         }

@@ -229,6 +229,23 @@ describe("#7886 native generator frame", () => {
     });
   });
 
+  // The owner's funcKind matches the planner in both cases; only the plan kind check refuses them.
+  const kindRefusal = { kind: "unsupported", detail: "unsupported async state graph or handlers" };
+  it("refuses a generator owner that carries an async plan", () => {
+    const generatorOwner = { ...abi.base, fn: { ...abi.run, funcKind: "generator" as const } };
+    expect(abi.run.asyncPlan!.kind).toBe("async-function");
+    expect(planPreparedNativeGeneratorFrame(generatorOwner)).toMatchObject(kindRefusal);
+  });
+
+  it("refuses an async owner that carries a generator plan", () => {
+    const asyncOwner = generatorFrameInput(abi, synthPlan(), {
+      ...abi.run,
+      funcKind: "async",
+      params: [{ value: value(0), type: F64, name: "seed" }],
+    });
+    expect(planPreparedNativeAsyncFrame(asyncOwner)).toMatchObject(kindRefusal);
+  });
+
   it("refuses an unlegalized plan, the shape every other target keeps, at the frame planners", () => {
     const { main, plan } = sourcePlan(false);
     expect(kinds(plan)).toEqual(["f64", "dynamic", "dynamic"]);
