@@ -37,7 +37,7 @@ The fresh-context review of PR #7924 (#7881) approved it with four Low findings,
 
 Docs and tests only, plus one comment; no code path changes.
 
-- `plan/issues/7881-*.md`: state the byte facts per target.
+- `plan/issues/7881-eval-call-apply-env-import-bypasses-deny.md`: state the byte facts per target.
   - gc is identical, because the skip is gated on `hostFreeEnvironment`.
   - On wasi and standalone, a module that names `eval` loses the dead func type, while its imports and behaviour are
     unchanged.
