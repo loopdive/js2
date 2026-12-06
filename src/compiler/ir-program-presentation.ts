@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
 import { exportsAsValue, functionBindingName } from "../ir/function-declaration-values.js";
-import { primitiveKind, primitiveSignature } from "../ir/function-export-signature.js";
+import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
 import { absoluteFuncIndex } from "../emit/resolve-layout.js";
 import { ts } from "../ts-api.js";
 import { checkPreparedPresentationProfile } from "./prepared-pipeline-boundary.js";
@@ -377,10 +377,10 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
         const exported = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
         const presented = primitiveSignature(input.checker, node);
         const loc = { sourceFile: source.fileName, start: node.getStart(source), end: node.end, name: node.name?.text };
-        const synchronous =
+        const ordinary =
           !node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword) && !node.asteriskToken;
         // (#7833) An export of a function value presents no slot of its own: the export is its home (`exportsAsValue`).
-        if (!presented && (exported ? exportsAsValue(input.checker, node, input) : synchronous))
+        if (!presented && (exported ? exportsAsValue(input.checker, node, input) : ordinary))
           declarations.push(Object.freeze({ ...loc, slots: "none" }));
         else if (!presented)
           gap(

@@ -36,7 +36,7 @@ import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { irTypeIsBoolean } from "./boolean-brand.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
-import { primitiveSignature } from "./function-export-signature.js";
+import { primitiveSignature } from "../frontend/function-export-signature.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 
@@ -62,25 +62,35 @@ export interface CarrierExportProgram {
 
 /**
  * (#7829, #7833) Whether the program's export of a function declaration is its function value: under the
- * carrier-export projection, an entry declaration without a primitive signature (`primitiveSignature`), which no
- * function export presents. Its export is its home, a global of the dynamic carrier. A declaration with one keeps
- * its direct function export.
+ * carrier-export projection, a synchronous entry declaration without a primitive signature (`primitiveSignature`),
+ * which no function export presents. Its export is its home, a global of the dynamic carrier. A declaration with one
+ * keeps its direct function export. An async one keeps the presentation's Promise branch: a home carries no async
+ * function's value (its trampoline would box an AsyncGenerator or a Promise of a dynamic fulfillment).
  */
 export function exportsAsValue(
   checker: ts.TypeChecker,
   declaration: ts.FunctionDeclaration,
-  program: CarrierExportProgram,
+  program: CarrierExportProgram | undefined,
 ): boolean {
   return (
-    program.exportCarrierProjection === "standalone-native" &&
+    program?.exportCarrierProjection === "standalone-native" &&
     declaration.getSourceFile() === program.entrySource &&
+    (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0 &&
     primitiveSignature(checker, declaration) === undefined
   );
 }
 
-/** (#7833) A declaration's binding: its name, or an anonymous `export default function`'s `*default*` (§16.2.1.6.4). */
+/**
+ * (#7833) A declaration's binding: its name, or for an anonymous `export default function` the module's
+ * `*default*` binding (§16.2.1.6.4), which no source name can spell.
+ */
 export function functionBindingName(declaration: ts.FunctionDeclaration): string {
   return declaration.name?.text ?? "*default*";
+}
+
+/** A declaration's function name, which a refusal shows: an anonymous `export default function`'s is `default`. */
+export function functionName(declaration: ts.FunctionDeclaration): string {
+  return declaration.name?.text ?? "default";
 }
 
 /**
@@ -198,7 +208,7 @@ export function functionDeclarationUnit(
 ): FunctionDeclarationUnit {
   const unitId = identity.unitIdByDeclaration.get(declaration)!;
   const { params, returnType } = signatures.get(unitId)!;
-  if (params.some((type) => type.kind !== "dynamic")) refuse(functionBindingName(declaration), "has a typed parameter");
+  if (params.some((type) => type.kind !== "dynamic")) refuse(declaration, "has a typed parameter");
   return { declaration, unitId, unitName: identity.terminalByUnitId.get(unitId)!.displayName, params, returnType };
 }
 
@@ -239,7 +249,7 @@ export function functionDeclarationValues(
       ? checker.getSymbolAtLocation(own)!.declarations!.filter(ts.isFunctionDeclaration)
       : [declaration];
     if (declarations.filter((other) => annexBDeclaringRange(other) === null).length > 1)
-      refuse(name, "has a second declaration");
+      refuse(declaration, "has a second declaration");
     const rewritten = own !== undefined && preparedBindingRewritten(checker, own);
     const unit = functionDeclarationUnit(identity, signatures, declaration);
     const start = declaration.getStart();
@@ -250,7 +260,7 @@ export function functionDeclarationValues(
     const moduleInit =
       plan.unitId ??
       refuse(
-        name,
+        declaration,
         `is in a ${ts.isExternalModule(declaration.getSourceFile()) ? "module" : "script"} that runs no top-level code`,
       );
     const global = moduleInitDynamicHome(moduleInit, plan.sourceId, binding.globalBindingId!, name, {
@@ -283,11 +293,11 @@ export function moduleInitDynamicHome(
   return { binding, identity: { ownerUnitId: moduleInit, storageOwnerUnitId: moduleInit, sourceId, mutable } };
 }
 
-function refuse(name: string, why: string): never {
+function refuse(declaration: ts.FunctionDeclaration, why: string): never {
   throw new IrUnsupportedError(
     "type-resolution-unsupported",
     "build",
-    `function declaration '${name}' read as a value ${why}`,
+    `function declaration '${functionName(declaration)}' read as a value ${why}`,
   );
 }
 

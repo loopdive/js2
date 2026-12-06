@@ -274,7 +274,7 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   // (#7833) So is one the `export` modifier exports, an anonymous `export default function` included.
   const valueHomes = new Map<ts.FunctionDeclaration, IrBindingId>();
   functionValues.forEach((declaration, index) => {
-    if (!exportsAsValue(checker, declaration, input.carrierExports ?? {})) return;
+    if (!exportsAsValue(checker, declaration, input.carrierExports)) return;
     const home = valueBindings[index]!.globalBindingId!;
     valueHomes.set(declaration, home);
     if (declaration.name) targetBindingByName.set(declaration.name.text, home);

@@ -6,7 +6,7 @@
 // direct function export, and a `--wit` program keeps refusing a non-primitive one.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { instantiatePreparedArtifact } from "../src/test262/test262-prepared-runtime.js";
-import { compile } from "../src/test262/test262-prepared-entry.js";
+import { compile, requiredPreparedAbortBodies } from "../src/test262/test262-prepared-entry.js";
 import { preparedOptions, refusal, runPrepared, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -31,7 +31,7 @@ async function compiled(source: string, options = moduleOptions()) {
   expect(WebAssembly.Module.imports(new WebAssembly.Module(result.binary))).toEqual([]);
   const exports = instantiatePreparedArtifact(result).instance.exports;
   (exports.__module_init as (() => void) | undefined)?.();
-  return { types: exportTypes(result.wat!), exports };
+  return { types: exportTypes(result.wat!), exports, aborts: requiredPreparedAbortBodies(result) ?? [] };
 }
 
 const BODY = `export function wrap(o) { return { inner: o, kind: typeof o }; }
@@ -67,12 +67,19 @@ export default function* () {}
 g.tag = "t";
 if (count !== 1 || g.tag !== "t" || typeof g !== "function") throw 1;
 `;
-      const { types, exports } = await compiled(source);
+      const { types, exports, aborts } = await compiled(source);
       expect(types).toMatchObject({ g: "(mut externref)", default: "(mut externref)" });
       for (const name of ["g", "default"]) expect((exports[name] as WebAssembly.Global).value).not.toBeNull();
+      // Calling a generator is a separate wall: each generator's own body is an abort body on purpose (the program
+      // makes and exports the function objects, and never runs the bodies). Nothing else aborts.
+      expect(aborts.map((row) => [row.name, row.detail])).toEqual([
+        ["g", expect.stringContaining("generator g needs host-only")],
+        ["<unnamed:0>", expect.stringContaining("generator <unnamed:0> needs host-only")],
+      ]);
       const named = await compiled("export default function* G() {}\nG.foo = '';\n");
       expect(named.types.default).toBe("(mut externref)");
       expect((named.exports.default as WebAssembly.Global).value).not.toBeNull();
+      expect(named.aborts.map((row) => row.name)).toEqual(["G"]);
     },
     SLOW,
   );
@@ -90,12 +97,19 @@ if (count !== 1 || g.tag !== "t" || typeof g !== "function") throw 1;
     SLOW,
   );
 
-  // A `--wit` program has no carrier-export projection: an `export function` keeps its direct export and its refusal.
-  it(
-    "keeps refusing under --wit",
-    async () => {
-      const witOptions = { ...moduleOptions(), wit: true } as ReturnType<typeof moduleOptions>;
-      expect(await refusal("export function f(x) { return x; } var out = f(1);", witOptions)).toContain(
+  // An async declaration keeps the presentation's Promise branch (`exportsAsValue`): with a non-primitive signature,
+  // async functions and async generators keep their refusal at the declaration capture. A `--wit` program has no
+  // carrier-export projection: an `export function` keeps its direct export and its refusal.
+  const witOptions = () => ({ ...moduleOptions(), wit: true }) as ReturnType<typeof moduleOptions>;
+  it.each([
+    ["an async function", "export async function f(x) { return x; }", moduleOptions],
+    ["an async generator", "export async function* g() {}", moduleOptions],
+    ["an anonymous default async generator", "export default async function* () {}", moduleOptions],
+    ["a function under --wit", "export function f(x) { return x; }", witOptions],
+  ])(
+    "keeps refusing %s at the declaration capture",
+    async (_label, declaration, options) => {
+      expect(await refusal(`${declaration}\nvar c = 0;\nif (true) c += 1;\n`, options())).toContain(
         "complete synchronous numeric or Boolean function declarations are required",
       );
     },

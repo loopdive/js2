@@ -5,7 +5,7 @@
  * presentation captures it, and the carrier-export projection asks whether a declaration has one
  * (`exportsAsValue`): an export of a declaration without it is the declaration's function value.
  */
-import { ts } from "../ts-api.js";
+import { ts } from "./typescript.js";
 
 /** A source type a primitive slot holds: a number, a Boolean, or (as a result) nothing. */
 export type PrimitiveKind = "number" | "boolean" | "void";
