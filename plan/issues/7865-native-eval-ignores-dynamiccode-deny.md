@@ -1,7 +1,9 @@
 ---
 id: 7865
 title: "dynamicCode: \"deny\" is not enforced: native runtime eval runs whatever policy buildImports is given"
-status: ready
+status: done
+completed: 2026-12-06
+assignee: ttraenkler/T-main-red2
 created: 2026-12-06
 updated: 2026-12-06
 priority: critical
@@ -49,7 +51,7 @@ naming a policy. The enforcement point has to move into `buildImports`.
 
 ## Implementation Plan
 
-**Proposed. Needs the lead's go-ahead, because it changes the runtime API and touches other lanes' harnesses.**
+**Approved by the lead (2026-12-06): the runtime layer only. The compile-time extension to gc is not taken (new JS-environment work).**
 
 1. **`RuntimeOptions.runtimeEvalProvider`** (`WebAssembly.Module`, or the QuickJS bundle descriptor). `buildImports`
    always returns a `js2wasm:runtime-eval` namespace:
@@ -75,3 +77,44 @@ Acceptance:
 - no accepted policy is silently ignored;
 - the migrated callers keep their verdicts (test262 standalone lane unchanged);
 - gc output byte-identical, since this is runtime only.
+
+## Result
+
+- **Shared ABI.** `src/shared/contracts/runtime-eval-abi.ts` holds the module name and the five provider export names.
+  - The IR boundary plan's `PROVIDER_NAMES` and codegen's `RUNTIME_EVAL_IMPORT_MODULE` now read from it.
+  - A test pins `instantiateRuntimeEvalNamespace`'s keys (in `scripts/`) to it. Scripts are plain `.mjs` and cannot
+    import `src/*.ts`, so the plan's "re-export" is a pin test instead.
+- **`runtimeEvalImports`** in `src/runtime/dynamic-code-policy.ts` builds the namespace, and `buildImports` spreads it
+  into its result.
+  - **`deny`:** stubs that throw `EvalError("dynamic code generation is disabled by the host")`, the wording #6779
+    used. They go through `withModuleTagThrow`, so the program's own `catch` sees the error rather than letting it
+    escape to the host.
+    - The caught value has the right `name` and `message`.
+    - It is not `instanceof` the module's `EvalError`, because host errors crossing into the module behave that way
+      in general; the provider's own errors do the same.
+  - **Any other policy:** `runtimeEvalProvider` when given; otherwise no namespace, as before.
+- **`src/runtime.ts`** gains the `runtimeEvalProvider` option. `buildImports`' result type, which was written out
+  twice, is now one `BuildImportsResult` type; that keeps the file within its LOC budget.
+- **Tests.** `tests/issue-7865-dynamic-code-deny.test.ts`, 6/6:
+  - the ABI pin;
+  - under the default policy, and under an explicit `deny` even when a provider is given: indirect eval, direct eval
+    and `new Function` each throw the deny `EvalError`, and the program can catch it;
+  - an allowing policy links the given provider (the refusal provider, compiled in the test);
+  - an allowing policy with no provider adds no namespace;
+  - an unknown policy throws.
+- **Migration.**
+  - `tests/issue-2960.test.ts` passes its refusal provider through `runtimeEvalProvider` under `dynamicCode: "native"`
+    instead of assigning the namespace after `buildImports`.
+  - `tests/issue-4162.test.ts`'s row "host-lane binaries are untouched — no namespace is invented" asserted that
+    `buildImports` adds no runtime-eval namespace. Under `deny` it now always supplies the stubs, so the row asserts
+    the seam's actual contract: `instantiateTest262Module` leaves those deny stubs in place and attaches no provider
+    to a binary that does not import one.
+  - The test262 import object runs under `hostEval` and assigns its provider after `buildImports`. That is an allowing
+    policy, so it needs no change.
+- **Other files.** Every root test file that mentions the runtime-eval module or `dynamicCode` was run: 74 files.
+  - 23 of them, the ones that differed from main's red list or that the first pass did not reach, were run on main
+    `98e072f2` and on head with `JS2WASM_EVAL_ENGINE=interpreter` (CI's engine). None fails more on head.
+  - The rest match main's red-list counts, or fail identically on main in this container (QuickJS not built,
+    test262-fyi data not checked out).
+- **gc A/B against main `98e072f2`:** sample byte-diff IDENTICAL (2226 binaries), and `check:prepared-bytes`
+  identical (805 programs).

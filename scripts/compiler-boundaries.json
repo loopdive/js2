@@ -2652,6 +2652,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/shared/contracts/runtime-eval-abi.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/function-source-text.ts",
       "state": "clean",
       "layer": "foundation"

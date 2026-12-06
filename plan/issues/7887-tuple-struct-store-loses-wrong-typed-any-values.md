@@ -11,8 +11,7 @@ task_type: bugfix
 area: codegen
 goal: ir-full-coverage
 sprint: current
-depends_on: []
-# 2026-12-06: needs #7862 (PR #7908) on main first; the symbols cited below land with it. Promote to depends_on then.
+depends_on: [7862]
 related: [7862, 7871, 7877]
 ---
 
@@ -54,9 +53,8 @@ Fix, the smallest that keeps the representation:
 - When the source value is `any` / externref and the struct field is a primitive or a narrower ref, check it at the
   store. Where it does not fit, either keep the tuple in its generic array form for this value (the struct is not
   chosen), or trap with a `TypeError`.
-- Choosing that per site is the #7871 shape-check family's job: reuse its single predicate, `tupleStructFields`. It is in
-  `src/codegen/expressions/spread-arguments-call.ts` on main and moves to `src/codegen/array/tuple-array-carrier.ts` with
-  PR #7908. Do not add a seventh hand-written shape check.
+- Choosing that per site is the #7871 shape-check family's job: reuse its single predicate, `tupleStructFields` in
+  `src/codegen/array/tuple-array-carrier.ts`. Do not add a seventh hand-written shape check.
 
 Constraints:
 
