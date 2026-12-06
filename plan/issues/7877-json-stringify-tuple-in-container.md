@@ -11,8 +11,7 @@ reasoning_effort: high
 task_type: bugfix
 area: codegen
 goal: ir-full-coverage
-depends_on: []
-# 2026-12-06: needs #7862 (PR #7908) on main first; the symbols cited below land with it. Promote to depends_on then.
+depends_on: [7862]
 related: [7862, 1599, 7871]
 ---
 
@@ -42,8 +41,7 @@ issue fixes standalone only:
    - (a) teach the codec a tuple arm, keyed by a finalize-time list of tuple struct types like
      `collectTupleArrayCarrierTypeIdxs` (#7020), with the same canonical-aliasing guard; or
    - (b) refuse at compile time whenever the value's type fact holds a tuple anywhere the operand path does not open
-     itself, extending #7862's `tupleArmReads` / `codecReadsExactly` (`src/codegen/expressions/json-stringify-operand.ts`,
-     landing with PR #7908).
+     itself, extending #7862's `tupleArmReads` / `codecReadsExactly` (`src/codegen/expressions/json-stringify-operand.ts`).
 
    (a) fixes the output. (b) only trades a wrong answer for a refusal, and needs object shapes in the TS oracle's
    facts to be precise.
