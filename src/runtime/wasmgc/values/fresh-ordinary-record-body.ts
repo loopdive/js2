@@ -1,0 +1,184 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import {
+  FRESH_ORDINARY_RECORD_WIDTH,
+  FRESH_RECORD_SLOT_BITS,
+  NATIVE_OBJECT_INITIAL_CAPACITY,
+} from "../../../shared/contracts/ordinary-record-layout.js";
+import type { FuncHandle, Instr, TypeHandle } from "../../../wasm/model/instructions.js";
+import { OBJECT_FIELD } from "./object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import type { SourceObjectDefinition } from "./source-object-bodies.js";
+
+type Bindings = {
+  readonly objectType: TypeHandle;
+  readonly mapType: TypeHandle;
+  readonly entryType: TypeHandle;
+  readonly findOwn: FuncHandle;
+  readonly stringWrapperType?: TypeHandle;
+};
+
+const value = FRESH_ORDINARY_RECORD_WIDTH + 1;
+const slots = value + 1;
+const [object, table, cursor, next, depth] = [slots + 1, slots + 2, slots + 3, slots + 4, slots + 5];
+const keys = Array.from({ length: FRESH_ORDINARY_RECORD_WIDTH }, (_, index) => index + 1);
+const empty = { kind: "empty" } as const;
+const get = (index: number): Instr => ({ op: "local.get", index });
+const set = (index: number): Instr => ({ op: "local.set", index });
+const num = (value: number): Instr => ({ op: "i32.const", value });
+const failIf: Instr = { op: "if", blockType: empty, then: [num(0), { op: "return" }] };
+const field = (d: Bindings, receiver: number, fieldIdx: number): Instr[] => [
+  get(receiver),
+  { op: "struct.get", typeIdx: d.objectType, fieldIdx },
+];
+
+function guardOrdinaryObject(d: Bindings, receiver: number): Instr[] {
+  return [
+    ...(d.stringWrapperType === undefined
+      ? []
+      : [get(receiver), { op: "ref.test", typeIdx: d.stringWrapperType } as const, failIf]),
+    ...field(d, receiver, OBJECT_FIELD.flags),
+    num(~flags.nullPrototype),
+    { op: "i32.and" },
+    failIf,
+  ];
+}
+
+/** Every prototype must explicitly hold none of the keys. A partial/exotic walk declines before changing the receiver. */
+function guardPrototypes(d: Bindings): Instr[] {
+  return [
+    get(object),
+    set(cursor),
+    {
+      op: "block",
+      blockType: empty,
+      body: [
+        {
+          op: "loop",
+          blockType: empty,
+          body: [
+            ...field(d, cursor, OBJECT_FIELD.proto),
+            { op: "local.tee", index: next },
+            { op: "ref.is_null" },
+            {
+              op: "if",
+              blockType: empty,
+              then: [
+                ...field(d, cursor, OBJECT_FIELD.flags),
+                num(flags.nullPrototype),
+                { op: "i32.and" },
+                { op: "i32.eqz" },
+                failIf,
+                { op: "br", depth: 2 },
+              ],
+            },
+            get(next),
+            set(cursor),
+            ...guardOrdinaryObject(d, cursor),
+            get(depth),
+            num(4),
+            { op: "i32.ge_u" },
+            failIf,
+            get(depth),
+            num(1),
+            { op: "i32.add" },
+            set(depth),
+            ...field(d, cursor, OBJECT_FIELD.count),
+            {
+              op: "if",
+              blockType: empty,
+              then: [
+                ...field(d, cursor, OBJECT_FIELD.props),
+                { op: "ref.is_null" },
+                failIf,
+                ...keys.flatMap((key): Instr[] => [
+                  get(cursor),
+                  { op: "ref.as_non_null" },
+                  get(key),
+                  { op: "call", funcIdx: d.findOwn },
+                  { op: "ref.is_null" },
+                  { op: "i32.eqz" },
+                  failIf,
+                ]),
+              ],
+            },
+            { op: "br", depth: 0 },
+          ],
+        },
+      ],
+    },
+  ];
+}
+
+function initializeTable(d: Bindings): Instr[] {
+  const mask = NATIVE_OBJECT_INITIAL_CAPACITY - 1;
+  const count = (fieldIdx: number): Instr[] => [
+    get(object),
+    num(FRESH_ORDINARY_RECORD_WIDTH),
+    { op: "struct.set", typeIdx: d.objectType, fieldIdx },
+  ];
+  return [
+    ...keys.flatMap((key, sequence): Instr[] => [
+      get(table),
+      get(slots),
+      ...(sequence === 0 ? [] : [num(sequence * FRESH_RECORD_SLOT_BITS), { op: "i32.shr_u" } as const]),
+      num(mask),
+      { op: "i32.and" },
+      get(key),
+      { op: "any.convert_extern" },
+      get(value),
+      { op: "any.convert_extern" },
+      num(flags.writable | flags.enumerable | flags.configurable),
+      num(sequence),
+      { op: "ref.null", typeIdx: flags.noneHeap },
+      { op: "ref.null", typeIdx: flags.noneHeap },
+      { op: "struct.new", typeIdx: d.entryType },
+      { op: "array.set", typeIdx: d.mapType },
+    ]),
+    ...count(OBJECT_FIELD.count),
+    ...count(OBJECT_FIELD.nextSeq),
+  ];
+}
+
+/** The Prepared selection has authenticated the distinct literal keys and the packed collision-resolving slots. */
+export function buildFreshOrdinaryRecordDefinition(d: Bindings): SourceObjectDefinition {
+  const objectRef = { kind: "ref_null", typeIdx: d.objectType } as const;
+  return {
+    locals: [
+      { name: "object", type: objectRef },
+      { name: "table", type: { kind: "ref_null", typeIdx: d.mapType } },
+      { name: "cursor", type: objectRef },
+      { name: "next", type: objectRef },
+      { name: "depth", type: { kind: "i32" } },
+    ],
+    body: [
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.test", typeIdx: d.objectType },
+      { op: "i32.eqz" },
+      failIf,
+      get(0),
+      { op: "any.convert_extern" },
+      { op: "ref.cast", typeIdx: d.objectType },
+      set(object),
+      ...guardOrdinaryObject(d, object),
+      ...field(d, object, OBJECT_FIELD.count),
+      ...field(d, object, OBJECT_FIELD.tombstones),
+      { op: "i32.or" },
+      ...field(d, object, OBJECT_FIELD.nextSeq),
+      { op: "i32.or" },
+      failIf,
+      ...field(d, object, OBJECT_FIELD.props),
+      { op: "local.tee", index: table },
+      { op: "ref.is_null" },
+      failIf,
+      get(table),
+      { op: "array.len" },
+      num(NATIVE_OBJECT_INITIAL_CAPACITY),
+      { op: "i32.ne" },
+      failIf,
+      ...guardPrototypes(d),
+      ...initializeTable(d),
+      num(1),
+    ],
+  };
+}
