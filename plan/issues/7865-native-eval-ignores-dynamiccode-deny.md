@@ -111,7 +111,10 @@ Acceptance:
     to a binary that does not import one.
   - The test262 import object runs under `hostEval` and assigns its provider after `buildImports`. That is an allowing
     policy, so it needs no change.
-- **Other files.** Every root test file that mentions the runtime-eval module or `dynamicCode` (74 files) was run.
-  Failures match main's red-list counts, or reproduce identically on main in this container: QuickJS not built,
-  test262-fyi data not checked out.
-
+- **Other files.** Every root test file that mentions the runtime-eval module or `dynamicCode` was run: 74 files.
+  - 23 of them, the ones that differed from main's red list or that the first pass did not reach, were run on main
+    `98e072f2` and on head with `JS2WASM_EVAL_ENGINE=interpreter` (CI's engine). None fails more on head.
+  - The rest match main's red-list counts, or fail identically on main in this container (QuickJS not built,
+    test262-fyi data not checked out).
+- **gc A/B against main `98e072f2`:** sample byte-diff IDENTICAL (2226 binaries), and `check:prepared-bytes`
+  identical (805 programs).
