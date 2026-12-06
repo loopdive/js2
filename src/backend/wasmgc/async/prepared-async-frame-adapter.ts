@@ -228,7 +228,7 @@ export function emitPreparedIrAsyncFrame(
           kind: "suspend",
           next: Number(term.resume.state),
           live: term.live.map(Number),
-          awaited: get(Number(term.awaited), ext),
+          awaited: get(Number(term.cause === undefined ? term.awaited : fail(`${term.cause} suspend`)), ext),
         };
         break;
       case "resolve": {

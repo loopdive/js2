@@ -181,6 +181,7 @@ export class FrameOperations<B extends FrameBridge> {
       const term = state.terminator;
       switch (term.kind) {
         case "suspend":
+          if (term.cause !== undefined) gap(`${term.cause} suspend in an async frame`, index);
           this.convert(this.type(Number(term.awaited), index), ext, index);
           break;
         case "resolve":

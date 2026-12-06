@@ -2,14 +2,16 @@
 /**
  * The canonical Promise ABI of an async plan: its shape, how `resolve`
  * terminators must match it, and which semantic runtime intents it requires.
- * The plan graph itself is verified in `async-plan.ts`; this module holds only
- * what is specific to an async function's Promise.
+ * The plan graph itself is verified in `async-plan.ts`; this module holds
+ * what is specific to an async function's Promise, plus the resolve and
+ * runtime-intent checks the generator ABI (`generator-plan-abi.ts`) shares.
  */
 
 import { ASYNC_RUNTIME_FEATURES, isAsyncRuntimeFeature } from "../core/async-intents.js";
 import type { IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import type {
+  IrAsyncFunctionPlan,
   IrAsyncPlan,
   IrAsyncPlanInvariantCode,
   IrAsyncRuntimeIntent,
@@ -18,10 +20,11 @@ import type {
   IrCanonicalPromiseAbi,
 } from "../core/async-plan.js";
 
-export type PromisePlanReport = (
+export type PlanAbiReport = (
   code: Extract<
     IrAsyncPlanInvariantCode,
     | "invalid-abi"
+    | "invalid-suspend"
     | "value-type-mismatch"
     | "unknown-runtime-intent"
     | "duplicate-runtime-intent"
@@ -45,7 +48,7 @@ export function canonicalPromiseAbi(fulfillmentType: IrType | null): IrCanonical
   });
 }
 
-export function verifyCanonicalPromiseAbi(plan: IrAsyncPlan, report: PromisePlanReport): void {
+export function verifyCanonicalPromiseAbi(plan: IrAsyncFunctionPlan, report: PlanAbiReport): void {
   const abi = plan.abi;
   if (
     abi.kind !== "canonical-promise" ||
@@ -58,24 +61,34 @@ export function verifyCanonicalPromiseAbi(plan: IrAsyncPlan, report: PromisePlan
   }
 }
 
-/** A `resolve` terminator settles the Promise, so its operand must match the ABI's fulfillment type. */
-export function verifyPromiseSettlement(
-  plan: IrAsyncPlan,
+/** A `resolve` operand is absent exactly when the ABI completes with `undefined`, and otherwise has its type. */
+export function verifyResolveOperand(
+  completionType: IrType | null,
+  abiName: string,
   state: IrAsyncState,
   values: ReadonlyMap<IrValueId, IrType>,
-  report: PromisePlanReport,
+  report: PlanAbiReport,
 ): void {
   const terminator = state.terminator;
   if (terminator.kind !== "resolve") return;
-  const fulfillmentType = plan.abi.fulfillmentType;
-  if (terminator.value === undefined ? fulfillmentType !== null : fulfillmentType === null) {
-    report("value-type-mismatch", `state ${state.id} resolve arity does not match its Promise ABI`, state.id);
-  } else if (terminator.value !== undefined && fulfillmentType !== null) {
+  if (terminator.value === undefined ? completionType !== null : completionType === null) {
+    report("value-type-mismatch", `state ${state.id} resolve arity does not match its ${abiName} ABI`, state.id);
+  } else if (terminator.value !== undefined && completionType !== null) {
     const valueType = values.get(terminator.value);
-    if (valueType && !irTypeEquals(valueType, fulfillmentType)) {
-      report("value-type-mismatch", `state ${state.id} resolve type does not match its Promise ABI`, state.id);
+    if (valueType && !irTypeEquals(valueType, completionType)) {
+      report("value-type-mismatch", `state ${state.id} resolve type does not match its ${abiName} ABI`, state.id);
     }
   }
+}
+
+/** A `resolve` terminator settles the Promise, so its operand must match the ABI's fulfillment type. */
+export function verifyPromiseSettlement(
+  plan: IrAsyncFunctionPlan,
+  state: IrAsyncState,
+  values: ReadonlyMap<IrValueId, IrType>,
+  report: PlanAbiReport,
+): void {
+  verifyResolveOperand(plan.abi.fulfillmentType, "Promise", state, values, report);
 }
 
 /** Typed primitive crossings need number boxing/unboxing at the Promise runtime boundary. */
@@ -85,14 +98,16 @@ export function irAsyncPlanNeedsNumberBridge(plan: IrAsyncPlan): boolean {
   return plan.states.some(
     (state) =>
       number(state.resume?.type) ||
-      (state.terminator.kind === "suspend" && number(types.get(state.terminator.awaited))) ||
+      (state.terminator.kind === "suspend" &&
+        state.terminator.cause === undefined &&
+        number(types.get(state.terminator.awaited))) ||
       (state.terminator.kind === "resolve" &&
         state.terminator.value !== undefined &&
         number(types.get(state.terminator.value))),
   );
 }
 
-function requiredRuntimeIntents(plan: IrAsyncPlan): ReadonlySet<IrAsyncRuntimeIntent> {
+function requiredRuntimeIntents(plan: IrAsyncFunctionPlan): ReadonlySet<IrAsyncRuntimeIntent> {
   const required = new Set<IrAsyncRuntimeIntent>(["promise.capability.create"]);
   if (plan.abi.fulfillmentType === null) required.add("value.undefined");
   for (const state of plan.states) {
@@ -100,6 +115,7 @@ function requiredRuntimeIntents(plan: IrAsyncPlan): ReadonlySet<IrAsyncRuntimeIn
     switch (terminator.kind) {
       case "suspend":
         if (
+          terminator.cause === undefined &&
           plan.values.some(
             ({ value, type }) => value === terminator.awaited && type.kind === "val" && type.val.kind === "f64",
           )
@@ -127,20 +143,35 @@ function requiredRuntimeIntents(plan: IrAsyncPlan): ReadonlySet<IrAsyncRuntimeIn
   return required;
 }
 
-/** The declared runtime intents are known, unique, and cover what the plan's Promise needs. */
-export function verifyPromiseRuntimeIntents(plan: IrAsyncPlan, report: PromisePlanReport): void {
+/** The declared runtime intents are in `vocabulary`, unique, and cover `required`. */
+export function verifyRuntimeIntentSet(
+  plan: IrAsyncPlan,
+  vocabulary: { readonly name: string; readonly admits: (intent: string) => boolean },
+  required: ReadonlySet<IrAsyncRuntimeIntent>,
+  report: PlanAbiReport,
+): void {
   const intents = new Set<IrAsyncRuntimeIntent>();
   for (const intent of plan.runtimeIntents) {
-    if (!isAsyncRuntimeFeature(intent)) {
-      report("unknown-runtime-intent", `runtime intent ${String(intent)} is not semantic async vocabulary`);
+    if (!vocabulary.admits(intent)) {
+      report("unknown-runtime-intent", `runtime intent ${String(intent)} is not ${vocabulary.name} vocabulary`);
       continue;
     }
     if (intents.has(intent)) report("duplicate-runtime-intent", `runtime intent ${intent} is duplicated`);
     intents.add(intent);
   }
-  for (const intent of requiredRuntimeIntents(plan)) {
+  for (const intent of required) {
     if (!intents.has(intent)) report("missing-runtime-intent", `runtime intent ${intent} is required`);
   }
+}
+
+/** The declared runtime intents are known, unique, and cover what the plan's Promise needs. */
+export function verifyPromiseRuntimeIntents(plan: IrAsyncFunctionPlan, report: PlanAbiReport): void {
+  verifyRuntimeIntentSet(
+    plan,
+    { name: "semantic async", admits: isAsyncRuntimeFeature },
+    requiredRuntimeIntents(plan),
+    report,
+  );
 }
 
 export function sortPromiseRuntimeIntents(intents: readonly IrAsyncRuntimeIntent[]): IrAsyncRuntimeIntent[] {

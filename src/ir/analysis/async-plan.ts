@@ -14,7 +14,7 @@
  * consume an IrAsyncPlan.
  */
 
-import { collectUses, forEachInstrDeep, type IrValueId } from "../core/nodes.js";
+import { collectUses, forEachInstrDeep, type IrInstr, type IrValueId } from "../core/nodes.js";
 import { irTypeEquals, type IrType } from "../core/types.js";
 import {
   asyncPlanLiveIn,
@@ -30,8 +30,14 @@ import {
   verifyCanonicalPromiseAbi,
   verifyPromiseRuntimeIntents,
   verifyPromiseSettlement,
-  type PromisePlanReport,
+  type PlanAbiReport,
 } from "./promise-plan-abi.js";
+import {
+  verifyGeneratorAbi,
+  verifyGeneratorReturn,
+  verifyGeneratorRuntimeIntents,
+  verifySuspendCauses,
+} from "./generator-plan-abi.js";
 export { canonicalPromiseAbi, irAsyncPlanNeedsNumberBridge } from "./promise-plan-abi.js";
 import type {
   IrAsyncStateId,
@@ -86,6 +92,15 @@ export class IrAsyncPlanInvariantError extends Error {
     this.name = "IrAsyncPlanInvariantError";
   }
 }
+
+/** Source-level suspending control a producer must turn into plan terminators. */
+const UNLOWERED_SUSPENDING_CONTROL: ReadonlySet<IrInstr["kind"]> = new Set([
+  "await",
+  "async.return",
+  "async.throw",
+  "gen.start",
+  "gen.yield",
+]);
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -318,15 +333,17 @@ function verifyLiveSpills(
  */
 export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerifyError[] {
   const errors: IrAsyncPlanVerifyError[] = [];
-  const report: PromisePlanReport = (code, message, state) => addError(errors, code, message, state);
+  const report: PlanAbiReport = (code, message, state) => addError(errors, code, message, state);
   verifyPureData(plan, errors);
-  if (plan.schemaVersion !== 1 || plan.kind !== "async-function") {
+  if (plan.schemaVersion !== 1 || (plan.kind !== "async-function" && plan.kind !== "generator")) {
     addError(errors, "invalid-abi", "unsupported async-plan schema or callable kind");
   }
   if (typeof plan.ownerUnitId !== "string" || !plan.ownerUnitId.startsWith("ir-unit:v1:")) {
     addError(errors, "invalid-owner", "ownerUnitId must be a structural IrUnitId");
   }
-  verifyCanonicalPromiseAbi(plan, report);
+  if (plan.kind === "generator") verifyGeneratorAbi(plan, report);
+  else verifyCanonicalPromiseAbi(plan, report);
+  verifySuspendCauses(plan, report);
 
   const values = new Map<IrValueId, IrType>();
   for (const entry of plan.values) {
@@ -394,7 +411,7 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
     for (const instr of state.body) {
       for (const use of collectUses(instr, { deep: true })) checkValue(use, `state ${state.id} body`, state.id);
       forEachInstrDeep(instr, (nested) => {
-        if (nested.kind === "await" || nested.kind === "async.return" || nested.kind === "async.throw") {
+        if (UNLOWERED_SUSPENDING_CONTROL.has(nested.kind)) {
           addError(
             errors,
             "unlowered-async-control",
@@ -446,7 +463,8 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
         );
       }
     }
-    verifyPromiseSettlement(plan, state, values, report);
+    if (plan.kind === "generator") verifyGeneratorReturn(plan, state, values, report);
+    else verifyPromiseSettlement(plan, state, values, report);
     for (const edge of stateEdges(state, handlers)) {
       if (!states.has(edge.target)) {
         addError(errors, "unknown-state", `state ${state.id} targets unknown state ${edge.target}`, state.id);
@@ -519,7 +537,8 @@ export function verifyIrAsyncPlan(plan: IrAsyncPlan): readonly IrAsyncPlanVerify
     }
   }
 
-  verifyPromiseRuntimeIntents(plan, report);
+  if (plan.kind === "generator") verifyGeneratorRuntimeIntents(plan, report);
+  else verifyPromiseRuntimeIntents(plan, report);
   return Object.freeze(errors);
 }
 

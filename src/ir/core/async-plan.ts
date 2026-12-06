@@ -33,6 +33,16 @@ export interface IrCanonicalPromiseAbi {
   readonly settlementTiming: "always-async";
 }
 
+/**
+ * The ABI of a sync generator plan: callers receive a generator object. `returnType` is the return completion's value
+ * type (`{value, done: true}`); null means an `undefined` completion value.
+ */
+export interface IrGeneratorAbi {
+  readonly kind: "generator-object";
+  readonly version: 1;
+  readonly returnType: IrType | null;
+}
+
 /** Semantic requirements. A backend selects providers only after preparation. */
 export type IrAsyncRuntimeIntent = AsyncRuntimeFeature;
 
@@ -88,10 +98,9 @@ export interface IrAsyncHandler {
   readonly parent: IrAsyncHandlerId | null;
 }
 
-export interface IrAsyncSuspendTerminator {
+interface IrSuspendBase {
   readonly site?: IrSiteId;
   readonly kind: "suspend";
-  readonly awaited: IrValueId;
   readonly resume: {
     readonly state: IrAsyncStateId;
     /** Must be the target state's fulfilled resume value. */
@@ -100,6 +109,40 @@ export interface IrAsyncSuspendTerminator {
   readonly rejected: { readonly kind: "handler"; readonly handler: IrAsyncHandlerId } | { readonly kind: "reject" };
   /** Exact values that must survive while the activation is suspended. */
   readonly live: readonly IrValueId[];
+}
+
+/** An `await`; async plans only. Its JSON has no `cause`. */
+export interface IrAwaitSuspend extends IrSuspendBase {
+  readonly cause?: never;
+  readonly awaited: IrValueId;
+}
+
+/** A `yield`; generator plans only. `next(v)` follows `resume`, `throw(e)` follows `rejected`. */
+export interface IrYieldSuspend extends IrSuspendBase {
+  readonly cause: "yield";
+  readonly yielded: IrValueId;
+}
+
+/**
+ * GeneratorStart (*suspendedStart*): the entry state runs the parameter prologue and ends in exactly one start
+ * suspend, whose target binds the ignored first `next` argument. Generator plans only.
+ */
+export interface IrStartSuspend extends IrSuspendBase {
+  readonly cause: "start";
+}
+
+export type IrAsyncSuspendTerminator = IrAwaitSuspend | IrYieldSuspend | IrStartSuspend;
+
+/** The value a suspend hands out: the awaited or the yielded value. A start suspend has none. */
+export function suspendOperand(terminator: IrAsyncSuspendTerminator): IrValueId | undefined {
+  switch (terminator.cause) {
+    case undefined:
+      return terminator.awaited;
+    case "yield":
+      return terminator.yielded;
+    case "start":
+      return undefined;
+  }
 }
 
 export interface IrAsyncGotoTerminator {
@@ -142,11 +185,9 @@ export type IrAsyncTerminator =
   | IrAsyncRejectTerminator
   | IrAsyncCompleteTerminator;
 
-export interface IrAsyncPlan {
+interface IrAsyncPlanCommon {
   readonly schemaVersion: 1;
   readonly ownerUnitId: IrUnitId;
-  readonly kind: "async-function";
-  readonly abi: IrCanonicalPromiseAbi;
   readonly entry: IrAsyncStateId;
   readonly params: readonly IrAsyncPlanValue[];
   /** Exhaustive value/type table, including params, resumes, and body defs. */
@@ -155,6 +196,24 @@ export interface IrAsyncPlan {
   readonly states: readonly IrAsyncState[];
   readonly handlers: readonly IrAsyncHandler[];
   readonly runtimeIntents: readonly IrAsyncRuntimeIntent[];
+}
+
+export interface IrAsyncFunctionPlan extends IrAsyncPlanCommon {
+  readonly kind: "async-function";
+  readonly abi: IrCanonicalPromiseAbi;
+}
+
+/** A sync generator: `resolve` is the return completion and `reject` the throw completion. */
+export interface IrGeneratorPlan extends IrAsyncPlanCommon {
+  readonly kind: "generator";
+  readonly abi: IrGeneratorAbi;
+}
+
+export type IrAsyncPlan = IrAsyncFunctionPlan | IrGeneratorPlan;
+
+/** The value type a plan completes with: the Promise fulfillment or the generator's return value. */
+export function irAsyncPlanCompletionType(plan: IrAsyncPlan): IrType | null {
+  return plan.kind === "async-function" ? plan.abi.fulfillmentType : plan.abi.returnType;
 }
 
 /** Invariant codes of the plan verifier (`analysis/async-plan.ts` and the Promise ABI checks it calls). */
@@ -178,6 +237,7 @@ export type IrAsyncPlanInvariantCode =
   | "unknown-state"
   | "unreachable-state"
   | "invalid-resume"
+  | "invalid-suspend"
   | "unlowered-async-control"
   | "duplicate-handler"
   | "unknown-handler"

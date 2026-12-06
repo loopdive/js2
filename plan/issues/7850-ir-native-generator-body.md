@@ -1,10 +1,11 @@
 ---
 id: 7850
 title: "IR generator plan contract and producer profile (B2a)"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-06
 updated: 2026-12-06
+completed: 2026-12-06
 priority: high
 horizon: l
 feasibility: hard
@@ -17,6 +18,18 @@ assignee: "ttraenkler/L7704"
 parent: 7848
 depends_on: [7857]
 related: [7849, 7851, 7852, 7855, 7858, 7859, 7872, 7873, 7874]
+# 2026-12-06 (#7850): never-checked switch arms for the two new IR kinds `gen.start`/`gen.yield`; an arm cannot live outside its switch
+loc-budget-allow:
+  - src/ir/core/nodes.ts
+  - src/ir/lower-generic.ts
+  - src/ir/prepared-component-dependencies.ts
+  - src/ir/runtime/verify.ts
+# 2026-12-06 (#7850): never-checked switch arms for the two new IR kinds `gen.start`/`gen.yield`; an arm cannot live outside its switch
+func-budget-allow:
+  - src/ir/lower-generic.ts::lowerIrFunctionBody
+  - src/ir/lower-generic.ts::emitInstrTree
+  - src/ir/passes/inline-small.ts::renameInstrOperands
+  - src/ir/prepared-component-dependencies.ts::collectFunctionEvidence
 ---
 
 # IR generator plan contract and producer profile (B2a)

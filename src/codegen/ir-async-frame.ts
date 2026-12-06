@@ -328,6 +328,8 @@ function preparedCfg(
       const terminator = (() => {
         switch (terminal.kind) {
           case "suspend":
+            if (terminal.cause !== undefined)
+              throw new Error(`IR async function ${fn.name} has a ${terminal.cause} suspend`);
             return {
               kind: "suspend" as const,
               resumeState: Number(terminal.resume.state),
