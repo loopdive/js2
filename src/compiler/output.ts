@@ -372,7 +372,6 @@ export function compileToObjectSource(source: string, options: CompileOptions = 
     8038, // "Decorators may not appear after 'export' or 'export default'"
     1184, // "Modifiers cannot appear here" (#537)
     1109, // "Expression expected" (#537)
-    1135, // "Argument expression expected" (#537)
     1262, // "Identifier expected. 'X' is a reserved word at the top-level of a module" (#537)
     1503, // "This regular expression flag is only available when targeting 'es2024'" (#654)
     1232, // "An import declaration can only be used at the top level of a namespace or module" (#654)
