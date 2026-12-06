@@ -45,6 +45,7 @@ import { describe, expect, it } from "vitest";
 
 import { compile } from "../src/index.js";
 import { buildImports } from "../src/runtime.js";
+import { DYNAMIC_CODE_DENIED_MESSAGE } from "../src/runtime/dynamic-code-policy.js";
 import {
   RUNTIME_EVAL_IMPORT_MODULE,
   buildRuntimeEvalRefusalProviderSource,
@@ -158,9 +159,13 @@ describe("#4162 the shared import object supplies js2wasm:runtime-eval", () => {
     const r = await compile(`export function probe(): number { return 7; }`, { fileName: "host.ts" });
     expect(r.success).toBe(true);
     const imports = buildImports(r.imports, undefined, r.stringPool) as unknown as Record<string, unknown>;
+    // (#7865) Under the default `deny`, buildImports supplies the namespace as throwing stubs; the seam must leave
+    // them in place rather than attach a provider to a binary that does not import one.
+    const denyStubs = imports[RUNTIME_EVAL_IMPORT_MODULE] as Record<string, () => unknown>;
+    expect(() => denyStubs.__runtime_indirect_eval()).toThrowError(DYNAMIC_CODE_DENIED_MESSAGE);
     const instance = await instantiateTest262Module(r.binary!, imports, { target: undefined });
     expect((instance.exports as Record<string, () => number>).probe()).toBe(7);
-    expect(Object.keys(imports)).not.toContain(RUNTIME_EVAL_IMPORT_MODULE);
+    expect(imports[RUNTIME_EVAL_IMPORT_MODULE]).toBe(denyStubs);
   });
 });
 

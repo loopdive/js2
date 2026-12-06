@@ -102,4 +102,16 @@ Acceptance:
   - an allowing policy links the given provider (the refusal provider, compiled in the test);
   - an allowing policy with no provider adds no namespace;
   - an unknown policy throws.
+- **Migration.**
+  - `tests/issue-2960.test.ts` passes its refusal provider through `runtimeEvalProvider` under `dynamicCode: "native"`
+    instead of assigning the namespace after `buildImports`.
+  - `tests/issue-4162.test.ts`'s row "host-lane binaries are untouched — no namespace is invented" asserted that
+    `buildImports` adds no runtime-eval namespace. Under `deny` it now always supplies the stubs, so the row asserts
+    the seam's actual contract: `instantiateTest262Module` leaves those deny stubs in place and attaches no provider
+    to a binary that does not import one.
+  - The test262 import object runs under `hostEval` and assigns its provider after `buildImports`. That is an allowing
+    policy, so it needs no change.
+- **Other files.** Every root test file that mentions the runtime-eval module or `dynamicCode` (74 files) was run.
+  Failures match main's red-list counts, or reproduce identically on main in this container: QuickJS not built,
+  test262-fyi data not checked out.
 
