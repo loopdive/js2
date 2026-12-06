@@ -16,6 +16,7 @@ import { ASYNC_RUNTIME_FEATURES } from "./async-runtime-providers.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./analysis/async-plan.js";
 import { asyncPlanLiveIn, suspendLiveValues } from "./analysis/async-plan-graph.js";
 import { generatorAbi, generatorRuntimeIntents } from "./analysis/generator-plan-abi.js";
+import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "./analysis/promise-plan-abi.js";
 import {
   suspendOperand,
   type IrAsyncHandler,
@@ -81,20 +82,20 @@ export interface SuspensionProfile {
   readonly funcKind: "async" | "generator";
   /** The suspend an instruction stands for, its operand already resolved; null for an ordinary instruction. */
   readonly suspension: (instr: IrInstr, resolve: (value: IrValueId) => IrValueId) => SuspendCause | null;
-  /** `numberOperand`: some suspend hands out an f64. */
-  readonly contract: (completionType: IrType | null, numberOperand: boolean) => PlanContract;
+  /** `crossings`: the built plan's values and states, which decide its number-bridge intent. */
+  readonly contract: (completionType: IrType | null, crossings: PlanCrossings) => PlanContract;
 }
 
 export const ASYNC_SUSPENSION: SuspensionProfile = {
   funcKind: "async",
   suspension: (instr, resolve) => (instr.kind === "await" ? { awaited: resolve(instr.operand) } : null),
-  contract: (completionType, numberOperand) => ({
+  contract: (completionType, crossings) => ({
     kind: "async-function",
     abi: canonicalPromiseAbi(completionType),
     runtimeIntents: [
       ...ASYNC_RUNTIME_FEATURES,
       ...(completionType === null ? ["value.undefined" as const] : []),
-      ...(numberOperand ? ["promise.number.bridge" as const] : []),
+      ...(irAsyncPlanAwaitsNumber(crossings) ? ["promise.number.bridge" as const] : []),
     ],
   }),
 };
@@ -107,10 +108,10 @@ export const GENERATOR_SUSPENSION: SuspensionProfile = {
       : instr.kind === "gen.yield"
         ? { cause: "yield", yielded: resolve(instr.operand) }
         : null,
-  contract: (completionType, numberOperand) => ({
+  contract: (completionType, crossings) => ({
     kind: "generator",
     abi: generatorAbi(completionType),
-    runtimeIntents: generatorRuntimeIntents(completionType, numberOperand),
+    runtimeIntents: generatorRuntimeIntents(crossings),
   }),
 };
 
@@ -550,14 +551,10 @@ export function prepareLinearSuspendingIrFunction(
     .filter(([value]) => !slotReadResults.has(value))
     .map(([value, type]) => ({ value, type }));
   const completionType = fn.resultTypes.length === 0 ? null : fn.resultTypes[0]!;
-  const numberOperand = states.some((state) => {
-    const operand = state.suspend && suspendOperand(state.suspend);
-    return operand !== undefined && irTypeEquals(valueTypes.get(operand)!, F64);
-  });
   const asyncPlan = createIrAsyncPlan({
     schemaVersion: 1,
     ownerUnitId: fn.unitId,
-    ...profile.contract(completionType, numberOperand),
+    ...profile.contract(completionType, { values, states: planStates }),
     entry: asAsyncStateId(0),
     params,
     values,

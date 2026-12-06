@@ -146,10 +146,15 @@ export function suspendOperand(terminator: IrAsyncSuspendTerminator): IrValueId 
   }
 }
 
-/** The awaited value of an async frame's suspend; the plan verifier admits no other cause in an async plan. */
-export function awaitedOperand(terminator: IrAsyncSuspendTerminator): IrValueId {
-  if (terminator.cause !== undefined) throw new Error(`a ${terminator.cause} suspend reached an async frame`);
-  return terminator.awaited;
+/**
+ * The awaited value of an async frame's suspend. The verifier admits no other cause in an async plan; a frame
+ * consumer still refuses one through `refuse`, its own failure path (a frame gap, or a hard error).
+ */
+export function awaitedOperand(
+  terminator: IrAsyncSuspendTerminator,
+  refuse: (cause: "yield" | "start") => never,
+): IrValueId {
+  return terminator.cause === undefined ? terminator.awaited : refuse(terminator.cause);
 }
 
 export interface IrAsyncGotoTerminator {

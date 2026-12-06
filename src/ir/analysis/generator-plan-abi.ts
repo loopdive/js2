@@ -7,13 +7,14 @@
  * `promise-plan-abi.ts`.
  */
 
-import { irTypeEquals, irVal, type IrType } from "../core/types.js";
+import type { IrType } from "../core/types.js";
 import type { IrAsyncPlan, IrAsyncRuntimeIntent, IrGeneratorAbi, IrGeneratorPlan } from "../core/async-plan.js";
 import {
   irAsyncPlanNeedsNumberBridge,
   verifyResolveOperand,
   verifyRuntimeIntentSet,
   type PlanAbiChecks,
+  type PlanCrossings,
   type PlanAbiReport,
 } from "./promise-plan-abi.js";
 
@@ -28,12 +29,11 @@ export function generatorAbi(returnType: IrType | null): IrGeneratorAbi {
 }
 
 /**
- * The runtime intents of a generator plan: `undefined` completes every generator, and an f64 yielded
- * (`numberOperand`) or returned value is boxed through the number bridge.
+ * The runtime intents of a generator plan: `undefined` completes every generator, and an f64 yielded or returned
+ * value is boxed through the number bridge.
  */
-export function generatorRuntimeIntents(completionType: IrType | null, numberOperand: boolean): IrAsyncRuntimeIntent[] {
-  const returnsNumber = completionType !== null && irTypeEquals(completionType, irVal({ kind: "f64" }));
-  return ["value.undefined", ...(numberOperand || returnsNumber ? ["promise.number.bridge" as const] : [])];
+export function generatorRuntimeIntents(plan: PlanCrossings): IrAsyncRuntimeIntent[] {
+  return ["value.undefined", ...(irAsyncPlanNeedsNumberBridge(plan) ? ["promise.number.bridge" as const] : [])];
 }
 
 /**
@@ -78,7 +78,7 @@ export function generatorPlanAbiChecks(plan: IrGeneratorPlan, report: PlanAbiRep
       verifyRuntimeIntentSet(
         plan,
         { name: "generator", admits: (intent) => GENERATOR_RUNTIME_INTENTS.has(intent) },
-        new Set(generatorRuntimeIntents(plan.abi.returnType, irAsyncPlanNeedsNumberBridge(plan))),
+        new Set(generatorRuntimeIntents(plan)),
         report,
       ),
   };

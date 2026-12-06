@@ -339,7 +339,10 @@ function preparedCfg(
               }),
               awaited: {
                 emit: (_ctx: CodegenContext, fctx: FunctionContext): ValType => {
-                  const type = emitGet(fctx, Number(awaitedOperand(terminal)));
+                  const awaited = awaitedOperand(terminal, (cause) => {
+                    throw new Error(`IR async function ${fn.name} has a ${cause} suspend`);
+                  });
+                  const type = emitGet(fctx, Number(awaited));
                   if (type.kind === "f64" && numberAdapter("number.box")) {
                     emitToExtern(fctx, type);
                     return { kind: "externref" };

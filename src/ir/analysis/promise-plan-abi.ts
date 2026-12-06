@@ -18,6 +18,7 @@ import {
   type IrAsyncRuntimeIntent,
   type IrAsyncState,
   type IrAsyncStateId,
+  type IrAsyncTerminator,
   type IrCanonicalPromiseAbi,
 } from "../core/async-plan.js";
 
@@ -89,36 +90,50 @@ export function verifyResolveOperand(
   }
 }
 
+/** The part of a plan that decides its number crossings; a producer asks before the plan is sealed. */
+export type PlanCrossings = Pick<IrAsyncPlan, "values" | "states">;
+
+/** Whether the value table types a value as f64. */
+function numberValues(plan: PlanCrossings): (value: IrValueId | undefined) => boolean {
+  const numbers = new Set(
+    plan.values.filter(({ type }) => type.kind === "val" && type.val.kind === "f64").map(({ value }) => value),
+  );
+  return (value) => value !== undefined && numbers.has(value);
+}
+
+/** Whether a terminator is an await that hands an f64 to the Promise runtime. */
+function awaitsNumber(plan: PlanCrossings): (terminator: IrAsyncTerminator) => boolean {
+  const isNumber = numberValues(plan);
+  return (terminator) =>
+    terminator.kind === "suspend" && terminator.cause === undefined && isNumber(terminator.awaited);
+}
+
+/** Some await of the plan hands an f64 to the Promise runtime. */
+export function irAsyncPlanAwaitsNumber(plan: PlanCrossings): boolean {
+  const awaitedNumber = awaitsNumber(plan);
+  return plan.states.some(({ terminator }) => awaitedNumber(terminator));
+}
+
 /** Typed primitive crossings need number boxing/unboxing at the runtime boundary. */
-export function irAsyncPlanNeedsNumberBridge(plan: IrAsyncPlan): boolean {
-  const types = new Map(plan.values.map(({ value, type }) => [value, type] as const));
-  const number = (value: IrValueId | undefined): boolean => {
-    const type = value === undefined ? undefined : types.get(value);
-    return type?.kind === "val" && type.val.kind === "f64";
-  };
+export function irAsyncPlanNeedsNumberBridge(plan: PlanCrossings): boolean {
+  const isNumber = numberValues(plan);
   return plan.states.some(
     (state) =>
       (state.resume?.type.kind === "val" && state.resume.type.val.kind === "f64") ||
-      (state.terminator.kind === "suspend" && number(suspendOperand(state.terminator))) ||
-      (state.terminator.kind === "resolve" && number(state.terminator.value)),
+      (state.terminator.kind === "suspend" && isNumber(suspendOperand(state.terminator))) ||
+      (state.terminator.kind === "resolve" && isNumber(state.terminator.value)),
   );
 }
 
 function requiredRuntimeIntents(plan: IrAsyncFunctionPlan): ReadonlySet<IrAsyncRuntimeIntent> {
   const required = new Set<IrAsyncRuntimeIntent>(["promise.capability.create"]);
   if (plan.abi.fulfillmentType === null) required.add("value.undefined");
+  const awaitedNumber = awaitsNumber(plan);
   for (const state of plan.states) {
     const terminator = state.terminator;
     switch (terminator.kind) {
       case "suspend":
-        if (
-          terminator.cause === undefined &&
-          plan.values.some(
-            ({ value, type }) => value === terminator.awaited && type.kind === "val" && type.val.kind === "f64",
-          )
-        ) {
-          required.add("promise.number.bridge");
-        }
+        if (awaitedNumber(terminator)) required.add("promise.number.bridge");
         required.add("promise.resolve");
         required.add("promise.react");
         required.add("scheduler.enqueue");
