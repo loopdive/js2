@@ -179,7 +179,7 @@ globals), each named by its own refusal.
 Checks:
 - `tests/issue-7839-prepared-dynamic-for-of.test.ts`: 21/21, also on Node 25.9.0.
 - `scripts/prepared-byte-identity.mts`: 805 programs, identical.
-- gc byte-diff `--corpus sample`: running (filled in before the PR is released).
+- gc byte-diff `--corpus sample`: IDENTICAL, 2,226 binaries (2,212 default + 14 wasi), 0 rows differ.
 - acorn M1 and M2: 865 checks, run completed, 0 abort bodies; binary sizes 3,674,526 and 5,143,065 bytes.
 
 Narrowings, recorded as planned: a string, any other primitive, a plain object or a user iterator ends at the named
