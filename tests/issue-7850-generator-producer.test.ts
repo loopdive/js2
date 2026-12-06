@@ -7,7 +7,13 @@ import ts from "typescript";
 import { analyzeSource } from "../src/checker/index.js";
 import { lowerFunctionAstToIr } from "../src/ir/from-ast.js";
 import { generatorLoweringOption } from "../src/ir/generator-selection.js";
-import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../src/ir/async-linear-prepare.js";
+import {
+  ASYNC_SUSPENSION,
+  GENERATOR_SUSPENSION,
+  prepareLinearSuspendingIrFunction,
+} from "../src/ir/async-linear-prepare.js";
+import { legalizeDynamicValues } from "../src/ir/program/dynamic-value-legalization.js";
+import { AllocSiteRegistry } from "../src/ir/analysis/alloc-registry.js";
 import { verifyIrAsyncPlan } from "../src/ir/analysis/async-plan.js";
 import { suspendOperand, type IrAsyncPlan } from "../src/ir/core/async-plan.js";
 import { irVal, type IrType } from "../src/ir/core/types.js";
@@ -129,6 +135,26 @@ describe("#7850 generator producer", () => {
   it("refuses a generator whose result type would come from its Generator<…> annotation", () => {
     const code = "function* annotated(n: number): Generator<number> { yield n; return; }";
     expect(produce({ code, params: [F64] })).toBe("type-resolution-unsupported");
+  });
+
+  // #7886: the native standalone lane legalizes `dynamic` to its `externref` carrier before the producer runs; the
+  // generator profile resumes with that carrier, every other target keeps `dynamic`. #7874 turns the first case into
+  // a `prepareWholeIrProgram` test once the Prepared path sets the lowering option.
+  it("plans a legalized generator with externref resume values, an unlegalized one with dynamic", () => {
+    const source: Source = { code: "function* g(a: number) { yield a; return a; }", params: [F64], returns: F64 };
+    const main = lower(source, true).main;
+    const resumeKinds = (fn: typeof main) =>
+      prepareLinearSuspendingIrFunction(fn, GENERATOR_SUSPENSION)!.main.asyncPlan!.values.map(({ type }) =>
+        type.kind === "val" ? type.val.kind : type.kind,
+      );
+    expect(resumeKinds(legalizeDynamicValues(main, new AllocSiteRegistry()))).toEqual([
+      "f64",
+      "externref",
+      "externref",
+    ]);
+    expect(resumeKinds(main)).toEqual(["f64", "dynamic", "dynamic"]);
+    expect(GENERATOR_SUSPENSION.resumeCarrier(EXTERNREF)).toBe(true);
+    expect(ASYNC_SUSPENSION.resumeCarrier(EXTERNREF)).toBe(false);
   });
 
   it("without the option still refuses the generator at build (the JS-host lane's behaviour)", () => {

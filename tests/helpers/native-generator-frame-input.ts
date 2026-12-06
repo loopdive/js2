@@ -1,0 +1,121 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// #7886: planner input for a native generator frame from a source plan with a synthetic ABI. #7874 sets the
+// generator lowering option on the Prepared path and replaces this with `prepareWholeIrProgram` and the real ABI.
+import ts from "typescript";
+import { analyzeSource } from "../../src/checker/index.js";
+import { lowerFunctionAstToIr } from "../../src/ir/from-ast.js";
+import { generatorLoweringOption } from "../../src/ir/generator-selection.js";
+import { GENERATOR_SUSPENSION, prepareLinearSuspendingIrFunction } from "../../src/ir/async-linear-prepare.js";
+import { legalizeDynamicValues } from "../../src/ir/program/dynamic-value-legalization.js";
+import { AllocSiteRegistry } from "../../src/ir/analysis/alloc-registry.js";
+import type { IrAsyncPlan } from "../../src/ir/core/async-plan.js";
+import { irVal } from "../../src/ir/core/types.js";
+import { asValueId } from "../../src/ir/nodes.js";
+import { preparedIrCallableSignature } from "../../src/ir/program/abi-signatures.js";
+import { prepareWholeIrProgram } from "../../src/ir/program-preparation.js";
+import type { PreparedIrProgram } from "../../src/ir/program.js";
+import type { PreparedNativeAsyncFrameInput } from "../../src/ir/program/prepared-native-async-frame-plan.js";
+import type { PreparedIrFunction } from "../../src/ir/runtime/contracts/prepared.js";
+import type { IrFuncRef } from "../../src/ir/core/value-references.js";
+import { requireProgram, sourceInput } from "./typed-program-fixtures.js";
+import { adapterRuntime } from "./prepared-frame-emission-fixtures.js";
+
+const policy = {
+  backend: "wasmgc",
+  target: "standalone",
+  stringConst: { storage: "native" },
+  stringConcat: { concat: "native" },
+  numberBoundary: { box: "native", unbox: "native" },
+} as const;
+const F64 = irVal({ kind: "f64" });
+const EXTERNREF = irVal({ kind: "externref" });
+
+/** The ABI donor: `run(seed: number)` owns the generator; `helper` lends a callable row, retyped to `(externref) → f64`. */
+const DONOR =
+  "function helper(x:number):number{return x*2;} export async function run(seed:number):Promise<number>{const a=await seed; return helper(a);}";
+
+function donorProgram(): PreparedIrProgram {
+  const saved = process.env.JS2WASM_IR_GVN;
+  process.env.JS2WASM_IR_GVN = "0";
+  try {
+    return requireProgram(prepareWholeIrProgram({ ...sourceInput({ "./entry.ts": DONOR }), policy }));
+  } finally {
+    if (saved === undefined) Reflect.deleteProperty(process.env, "JS2WASM_IR_GVN");
+    else process.env.JS2WASM_IR_GVN = saved;
+  }
+}
+
+/**
+ * The synthetic ABI and the owner. `run`'s entry drops its Promise (a generator's primary carries none); `helper`'s
+ * row becomes `(externref) → f64`, the callee a synthetic plan calls through `helper`.
+ */
+export function generatorFrameAbi() {
+  const program = donorProgram();
+  const run = program.runtime[0]!.prepared.functions.find((f) => f.name === "run")!;
+  const abiEntries = program.abi.entries.map((row) => {
+    if (row.contract.kind !== "callable") return row;
+    if (row.plan.displayName === "helper" && row.plan.intent.kind === "callable") {
+      const params = [EXTERNREF];
+      const signature = preparedIrCallableSignature(params, row.contract.results);
+      return {
+        ...row,
+        plan: { ...row.plan, intent: { ...row.plan.intent, signature } },
+        contract: { ...row.contract, params },
+      };
+    }
+    const { promise: _promise, ...contract } = row.contract;
+    return { ...row, contract };
+  });
+  const helper = abiEntries.find((row) => row.plan.displayName === "helper")!.contract;
+  if (helper.kind !== "callable") throw new Error("donor helper is not callable");
+  return {
+    run,
+    helper: helper.ref as IrFuncRef,
+    base: {
+      backend: "wasmgc" as const,
+      target: "standalone" as const,
+      abiEntries,
+      anchor: program.inventory.sources.find((s) => s.kind === "entry")!,
+      declarationOrderStart: Math.max(...program.abi.entries.map((row) => row.plan.order.declarationOrder)) + 1,
+    },
+  };
+}
+
+/**
+ * The planner input for `plan`, owned by `run` under the synthetic ABI and attached on `target`. `main` is the
+ * producer's function; a synthetic plan gets a generator `run(seed: number)` whose parameter is value 0.
+ */
+export function generatorFrameInput(
+  abi: ReturnType<typeof generatorFrameAbi>,
+  plan: IrAsyncPlan,
+  main: PreparedIrFunction = {
+    ...abi.run,
+    funcKind: "generator",
+    params: [{ value: asValueId(0), type: F64, name: "seed" }],
+  },
+  target: "standalone" | "host" = "standalone",
+): PreparedNativeAsyncFrameInput {
+  const fn = { ...abi.run, ...main, name: abi.run.name, unitId: abi.run.unitId, asyncPlan: plan };
+  return { ...abi.base, target, fn: { ...fn, asyncRuntime: adapterRuntime(plan, target) } };
+}
+
+/**
+ * A source generator's plan, from `lowerFunctionAstToIr` with the generator lowering option, legalized by the lane's
+ * `legalizeDynamicValues` unless `legalize` is false (every target but native standalone keeps `dynamic`).
+ */
+export function sourceGeneratorPlan(
+  abi: ReturnType<typeof generatorFrameAbi>,
+  source: string,
+  legalize = true,
+): { readonly main: PreparedIrFunction; readonly plan: IrAsyncPlan } | null {
+  const decl = analyzeSource(source).sourceFile.statements.find(ts.isFunctionDeclaration)!;
+  const lowered = lowerFunctionAstToIr(decl, {
+    ownerUnitId: abi.run.unitId,
+    paramTypeOverrides: [F64],
+    returnTypeOverride: F64,
+    ...generatorLoweringOption(true),
+  }).main;
+  const main = legalize ? legalizeDynamicValues(lowered, new AllocSiteRegistry()) : lowered;
+  const prepared = prepareLinearSuspendingIrFunction(main, GENERATOR_SUSPENSION);
+  return prepared ? { main: prepared.main, plan: prepared.main.asyncPlan! } : null;
+}

@@ -96,16 +96,22 @@ export interface PreparedHostAsyncFrameInput {
   };
 }
 
-export type PreparedHostAsyncFrameOutcome =
-  | { readonly kind: "planned"; readonly plan: PreparedHostAsyncFramePlan }
+/** A frame planner's result: its plan, or the gap that refused it, labelled with the planner's feature. */
+export type PreparedFrameOutcome<P, F extends string> =
+  | { readonly kind: "planned"; readonly plan: P }
   | {
       readonly kind: "unsupported";
       readonly unitId: IrUnitId;
-      readonly feature: "prepared-host-async-frame";
+      readonly feature: F;
       readonly detail: string;
       readonly stateId?: number;
       readonly valueId?: number;
     };
+
+export type PreparedHostAsyncFrameOutcome = PreparedFrameOutcome<
+  PreparedHostAsyncFramePlan,
+  "prepared-host-async-frame"
+>;
 
 export type PreparedFrameInput = Omit<PreparedHostAsyncFrameInput, "callbacks"> & {
   readonly callbacks?: PreparedHostAsyncFrameInput["callbacks"];
@@ -139,3 +145,18 @@ export interface PreparedNativeAsyncFramePlan extends Omit<
   readonly undefinedSource: { readonly kind: "not-required" } | NativeFrameBridge;
   readonly bridges: readonly NativeFrameBridge[];
 }
+
+/** A native generator frame: the async plan's shape without the Promise result field and the Promise steps. */
+export interface PreparedNativeGeneratorFramePlan extends Omit<
+  PreparedNativeAsyncFramePlan,
+  "kind" | "frame" | "resultField" | "auxiliaries"
+> {
+  readonly kind: "native-generator";
+  readonly frame: PreparedHostAsyncFramePlan["frame"];
+  readonly auxiliaries: { readonly resume: PreparedAsyncFrameCallable };
+}
+
+export type PreparedNativeGeneratorFrameOutcome = PreparedFrameOutcome<
+  PreparedNativeGeneratorFramePlan,
+  "prepared-native-generator-frame"
+>;

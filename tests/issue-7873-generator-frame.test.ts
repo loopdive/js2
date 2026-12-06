@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// #7873 — the native generator frame engine, driven synthetically: no source plan reaches it before #7886 adds the
-// native `dynamic` frame carrier. Every kernel module has zero imports.
+// #7873 — the native generator frame engine, driven synthetically; #7886 drives it from source plans through the
+// planner and the resource. Every kernel module has zero imports.
 import { describe, expect, it } from "vitest";
 import {
   controlShape,

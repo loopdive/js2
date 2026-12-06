@@ -1,10 +1,11 @@
 ---
 id: 7886
 title: "Native generator frame: program and backend layers (B2c-2)"
-status: in-progress
+status: done
 sprint: current
 created: 2026-12-06
 updated: 2026-12-06
+completed: 2026-12-06
 priority: high
 feasibility: hard
 reasoning_effort: high
@@ -16,6 +17,8 @@ assignee: "ttraenkler/L7704"
 parent: 7848
 depends_on: [7873]
 related: [7850, 7873, 7874, 7858, 3527]
+import-cycles-allow:
+  - backend->ir: 121 # 2026-12-06 (#7886): the generator resource calls its planner (the sibling of the async resource's edge) and the frame reservation reads the one FRAME_AUXILIARIES role table; the shared binder takes over the async resource's plan-comparison and attachment edges and the adapter reaches the new core helpers through async-attachment, so nothing else grows.
 ---
 
 # Native generator frame: program and backend layers (B2c-2)
@@ -365,3 +368,60 @@ Code quality:
 | 7 | `primary` checks only that the generator entry has no Promise; the generator ABI is authenticated in #7874 (its "Corrections" list) | Recorded |
 | 8 | Review B5: no plan row or runtime intent declares the re-entrancy `TypeError`, while async declares its Promise dependencies. No `TypeError` runtime provider exists to declare it against. The precedent, closure invocation, demands its `TypeError` and its literal at program level (`native-string-values.ts:436`), not as an intent. So #7886 adds no plan row. The resource checks only the signature `(externref) → externref` (`NativeFrameBindings.function`, `native-frame-bindings.ts:44-48`). #7874 authenticates the identity: it demands the literal and `newTypeError` per admitted generator owner and passes those reservations | Recorded in #7874 |
 | 9 | Finding 8's invariant has no production binder until #7874. Until then only the kernel test holds it | Recorded in #7874 |
+
+## Implementation notes (2026-12-06)
+
+Implemented on `24ed2677` (#7850 + #7873 + this plan). The adapter pins were taken on that head, before the first
+`src` edit (commit `test(#7886): adapter control pins taken on base 24ed2677`), not on `700bb7c1`: the src the plan
+measured is unchanged between the two.
+
+**Byte identity (measured).** All 16 frame pins are identical, base vs head: #7872's 6, #7873's 8 and the 2 new
+adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepared-byte-identity.mts` prints the same
+806 lines on base and head.
+
+**What changed against the plan, and why:**
+
+- **Import cycles grow by 2** (`twoWayDirEdges[backend->ir]` 119 → 121, granted above). The plan's "does not grow"
+  is not reachable with its own structure: the new generator resource must call its new planner, and
+  `reservePreparedFrameLayout` must read `FRAME_AUXILIARIES` (finding 5). Two other new edges were cut: the adapter
+  reaches `PLAN_FUNC_KIND` and `planSuspendOperand` through `ir/runtime/async-attachment.ts`, which already
+  re-exports `awaitedOperand` for it, and `bindNativeFrame` takes over the async resource's `data.ts` and
+  `async-attachment.ts` edges.
+- **`bindNativeFrame(tx, reserved, owner, d, { replan, fields })`.** `replan` and `fields` (a function of the plan)
+  are the kind's two inputs, grouped. It returns the bound common resources plus `functions` (entry and auxiliaries)
+  and a `publish(output)` that re-checks and fills every frame function, so neither resource repeats the fill loop.
+  It iterates `plan.auxiliaries` rather than the role table: binding and filling order does not reach the bytes (each
+  slot is already reserved in table order), and reading the table there would add a third import edge. The async
+  resource checks its Promise tokens through a wrapped `assertAccepted`; the shared check covers the tag, the bridges
+  and the calls. `fail` is shared by both resources.
+- **One planner envelope.** `frameOutcome(input, feature, plan)` (layout module) turns a `FrameGap` into the
+  `unsupported` outcome for all three planners; the host planner's copy is folded in. The outcome types are one
+  generic `PreparedFrameOutcome<P, F>` in the contracts.
+- **The producer profile** is generic, `SuspensionProfile<K>`, with `contract` a method that returns `kind: this.kind`.
+  A mapped `PlanContracts` type keeps the default profile's contract the union of both headers.
+- **The adapter's suspend parameter** is `suspend(term, edge)`: it completes the shared suspend edge with the kind's
+  payload, so no cast is needed. The async emitter keeps `awaitedOperand` (the async arm of `planSuspendOperand`).
+- **`primary`** labels its gap by kind: async texts are unchanged; a generator gets "primary callable ABI is not the
+  exact generator signature".
+- **Operations' foreign-cause gap** now reads `<cause> suspend in a <plan kind> frame`. It is unreachable (the
+  verifier in `authenticatedRuntime` refuses a foreign cause first) and no test asserts it.
+- **Tests.** The control fixture is its own function over the shared `adapterRuntime`/`adapterFunction` builders
+  (extracted from `adapterFixture`), since it shares no plan with the other modes. It needs a native kernel frame with
+  scalar fields and callees: `nativePreparedFrameKernel` gained an optional synthetic layout and a pre-emitted
+  `publish` output; without them its output is unchanged (#7872 pins). The outbound case's callee is the donor
+  program's `helper` row, retyped to `(externref) → f64` in the synthetic ABI. The async-profile pin checks
+  `ASYNC_SUSPENSION.resumeCarrier(externref)` directly. The host "other targets" case attaches a `host-wasmgc`
+  runtime, so the planner's kind check is what refuses.
+
+**Size (measured, `src`).** Modified files +457 / −424; new files 332 lines (`native-frame-resources.ts` 201,
+`prepared-native-generator-frame.ts` 58, `prepared-native-generator-frame-plan.ts` 45,
+`prepared-native-frame-bridges.ts` 28): **+365 net**, against the +270 estimate. `native-frame-resources.ts` is over
+the 150-line estimate (its function, `bindNativeFrame`, is 74 lines); the adapter is 368 lines with no function over
+90. No LOC or function budget grant. Tests: about +710 net.
+
+**Not run:** gc `byte-diff-corpus --corpus sample` and acorn M1/M2 (they need a second compiler tree and the
+test262 inputs). gc never sets the generator lowering option; the shared async producer and planners keep their
+outputs (the pins and `check:prepared-bytes` above). `issue-3518-program-codec-replay` fails the same 4 tests on base
+and head.
+
+**Open for the lead:** risk 5 (post the profile member and the role table on #7526 before the PR).

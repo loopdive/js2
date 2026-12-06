@@ -157,6 +157,20 @@ export function awaitedOperand(
   return terminator.cause === undefined ? terminator.awaited : refuse(terminator.cause);
 }
 
+/**
+ * The outbound value of a frame's suspend, by plan kind: an async plan's awaited value, or a generator's yielded value
+ * (undefined for its start suspend). The verifier admits no other cause; a frame consumer still refuses one through
+ * `refuse`, its own failure path.
+ */
+export function planSuspendOperand(
+  kind: IrAsyncPlan["kind"],
+  terminator: IrAsyncSuspendTerminator,
+  refuse: (cause: "await" | "yield" | "start") => never,
+): IrValueId | undefined {
+  if (kind === "async-function") return awaitedOperand(terminator, refuse);
+  return terminator.cause === undefined ? refuse("await") : suspendOperand(terminator);
+}
+
 export interface IrAsyncGotoTerminator {
   readonly site?: IrSiteId;
   readonly kind: "goto";
@@ -222,6 +236,9 @@ export interface IrGeneratorPlan extends IrAsyncPlanCommon {
 }
 
 export type IrAsyncPlan = IrAsyncFunctionPlan | IrGeneratorPlan;
+
+/** The `funcKind` of each plan kind's owner: the one pairing of the two. */
+export const PLAN_FUNC_KIND = { "async-function": "async", generator: "generator" } as const;
 
 /** The value type a plan completes with: the Promise fulfillment or the generator's return value. */
 export function irAsyncPlanCompletionType(plan: IrAsyncPlan): IrType | null {

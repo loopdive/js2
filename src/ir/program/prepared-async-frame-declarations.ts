@@ -12,6 +12,7 @@ import { preparedIrDataMismatch } from "./data.js";
 import { planPreparedHostImport } from "./host-import-plan.js";
 import type { ProgramAbiPlanEntry } from "./abi.js";
 import type { ValType } from "../../wasm/model/instructions.js";
+import type { IrAsyncPlan } from "../core/async-plan.js";
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import type {
   PreparedFrameInput,
@@ -22,7 +23,28 @@ import type {
 } from "./prepared-async-frame-contracts.js";
 import { gap } from "./prepared-async-frame-layout.js";
 type PlannedImport = PreparedHostAsyncFramePlan["imports"][number];
-const ext: ValType = { kind: "externref" };
+const ext = { kind: "externref" } as const;
+const i32 = { kind: "i32" } as const;
+
+/**
+ * The support functions of a frame, per plan kind, in declaration and reservation order. `"frame"` stands for the
+ * frame's own ref. The planner, the frame reservation and the program consumer all read this one table.
+ */
+export const FRAME_AUXILIARIES = {
+  "async-function": [
+    { key: "resume", role: "resume", params: ["frame"], results: [] },
+    { key: "fulfillStep", role: "fulfill", params: [ext, ext], results: [ext] },
+    { key: "rejectStep", role: "reject", params: [ext, ext], results: [ext] },
+  ],
+  generator: [{ key: "resume", role: "resume", params: ["frame", i32, ext], results: [ext, i32] }],
+} as const satisfies Record<
+  IrAsyncPlan["kind"],
+  readonly { key: string; role: string; params: readonly (ValType | "frame")[]; results: readonly ValType[] }[]
+>;
+export type FrameAuxiliaryKey<K extends IrAsyncPlan["kind"]> = (typeof FRAME_AUXILIARIES)[K][number]["key"];
+export type FrameAuxiliaries<K extends IrAsyncPlan["kind"]> = Readonly<
+  Record<FrameAuxiliaryKey<K>, PreparedAsyncFrameCallable>
+>;
 
 /** Supplementary declarations use the same canonical constructors as the main ABI. */
 export class FrameDeclarations {
@@ -102,7 +124,11 @@ export class FrameDeclarations {
   }
 }
 
-export function frameMachinery<F extends FrameField>(declarations: FrameDeclarations, fields: readonly F[]) {
+export function frameMachinery<F extends FrameField, K extends IrAsyncPlan["kind"]>(
+  declarations: FrameDeclarations,
+  fields: readonly F[],
+  kind: K,
+) {
   const { input } = declarations;
   const reference = irSupportTypeRef(input.fn.unitId, "prepared-async-frame", `${input.fn.name}__frame`);
   const frame = {
@@ -121,17 +147,15 @@ export function frameMachinery<F extends FrameField>(declarations: FrameDeclarat
       },
     }),
   };
-  const helper = (role: string, params: readonly PreparedAsyncFrameSignatureType[], results: readonly ValType[]) => {
+  const auxiliaries: Record<string, PreparedAsyncFrameCallable> = {};
+  for (const { key, role, params, results } of FRAME_AUXILIARIES[kind]) {
     const ref = irSupportFuncRef(input.fn.unitId, `prepared-async-frame:${role}`, `${input.fn.name}__${role}`);
     if (ref.binding.kind !== "support") return gap("support constructor lost its binding");
-    return declarations.callable(ref, ref.binding.bindingId, params, results, "support");
-  };
-  const auxiliaries = {
-    resume: helper("resume", [irSupportRef(reference, false)], []),
-    fulfillStep: helper("fulfill", [ext, ext], [ext]),
-    rejectStep: helper("reject", [ext, ext], [ext]),
-  };
-  if (!input.callbacks) return { frame, auxiliaries, callbacks: [] };
+    const signature = params.map((type) => (type === "frame" ? irSupportRef(reference, false) : type));
+    auxiliaries[key] = declarations.callable(ref, ref.binding.bindingId, signature, results, "support");
+  }
+  const machinery = { frame, auxiliaries: auxiliaries as FrameAuxiliaries<K> };
+  if (!input.callbacks) return { ...machinery, callbacks: [] };
   const callbacksInput = input.callbacks;
   const ids = [callbacksInput.fulfill, callbacksInput.reject];
   const existingNames = input.abiEntries.flatMap((row) =>
@@ -170,5 +194,5 @@ export function frameMachinery<F extends FrameField>(declarations: FrameDeclarat
       }),
     };
   });
-  return { frame, auxiliaries, callbacks };
+  return { ...machinery, callbacks };
 }

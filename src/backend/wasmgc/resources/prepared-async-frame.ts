@@ -11,7 +11,6 @@ import type {
   PhysicalModuleReservations,
   FunctionReservation,
   CallableReservation,
-  TypeReservation,
   TagReservation,
   TagImportReservation,
 } from "../../../wasm/physical/module-reservations.js";
@@ -20,16 +19,10 @@ import type {
   PreparedFrameFunction,
   PreparedIrAsyncFrameResources,
 } from "../../../runtime/wasmgc/async/prepared-async-frame-types.js";
-import { reservePreparedFrameLayout } from "./prepared-frame-layout.js";
+import { reservePreparedFrameLayout, type PreparedFrameReservations } from "./prepared-frame-layout.js";
 import { emitPreparedIrAsyncFrame } from "../async/prepared-async-frame-adapter.js";
 
-export interface PreparedAsyncFrameReservations {
-  readonly frame: TypeReservation;
-  readonly entry: FunctionReservation;
-  readonly resume: FunctionReservation;
-  readonly fulfillStep: FunctionReservation;
-  readonly rejectStep: FunctionReservation;
-}
+export type PreparedAsyncFrameReservations = PreparedFrameReservations<"async-function">;
 const owners = new WeakMap<
   PreparedAsyncFrameReservations,
   { transaction: PhysicalModuleReservations; plan: PreparedHostAsyncFramePlan }
@@ -44,7 +37,7 @@ export function reservePreparedAsyncFrame(
   plan: PreparedHostAsyncFramePlan,
   entry: FunctionReservation,
 ): PreparedAsyncFrameReservations {
-  const result = reservePreparedFrameLayout(transaction, plan, entry);
+  const result = reservePreparedFrameLayout(transaction, plan, entry, "async-function");
   owners.set(result, { transaction, plan });
   return result;
 }

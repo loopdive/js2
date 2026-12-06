@@ -372,7 +372,7 @@ export const preparedGeneratorFrameFixtures: Readonly<Record<string, () => Uint8
 type AdapterHost = Pick<ReturnType<typeof hostPreparedFrameModule>, "make" | "imported">;
 
 /** The plan's runtime attachment on the host or the native standalone lane. */
-function adapterRuntime(plan: IrAsyncPlan, target: "host" | "standalone"): CurrentPreparedIrAsyncRuntime {
+export function adapterRuntime(plan: IrAsyncPlan, target: "host" | "standalone"): CurrentPreparedIrAsyncRuntime {
   const builder = new RuntimeManifestBuilder({
     target,
     backend: "wasmgc",

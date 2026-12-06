@@ -154,12 +154,14 @@ export interface PreparedFrameOutput {
 }
 
 /** C's process-local, accepted IR-to-physical mapping; never serialized. */
-export interface PreparedIrAsyncFrameResources extends PreparedFrameResources {
+export interface PreparedIrFrameMapping {
   readonly values: PreparedFramePlan["values"];
   /** Canonical keys; C authenticates signatures against the reserved objects. */
   readonly callTargets: ReadonlyMap<string, PreparedFrameFunction>;
   readonly callSignatures: ReadonlyMap<string, PreparedIrAsyncCallSignature>;
 }
+export type PreparedIrAsyncFrameResources = PreparedFrameResources & PreparedIrFrameMapping;
+export type PreparedIrGeneratorFrameResources = PreparedGeneratorFrameResources & PreparedIrFrameMapping;
 
 export interface PreparedIrAsyncCallSignature {
   readonly params: readonly ValType[];
