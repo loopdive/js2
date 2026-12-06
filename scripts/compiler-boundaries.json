@@ -15925,6 +15925,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/fresh-ordinary-record-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/runtime/wasmgc/values/source-object-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
@@ -17839,6 +17844,16 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-fresh-ordinary-record.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/fresh-ordinary-record-plan.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-carrier-types.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18028,6 +18043,11 @@
     },
     {
       "path": "src/shared/contracts/function-constructor-kind.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/ordinary-record-layout.ts",
       "state": "clean",
       "layer": "foundation"
     },
