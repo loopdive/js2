@@ -43,23 +43,30 @@ Measured on main `e327ab41`, 2026-12-06.
 
 ### Change
 
-1. **Split by concern inside the engine.** The suspend arm becomes two functions, `suspendHost` and `suspendNative`.
-   Each is moved verbatim and takes the values it reads as arguments. The `reject` sequence (L214) stays one value,
-   shared by the resume-mode check and the catches, as now.
-2. **Move the emitter helpers verbatim** into a new `src/runtime/wasmgc/frame/prepared-frame-dispatch.ts`, with no
-   new parameters and no seam. The frame index, the field and state helpers, and the local allocator stay exactly as
-   they are, including field 0 as the state cell and local numbering from 1. B2c generalises them with its second
-   user.
-   - The module's name anticipates B2c's dispatch. If the review prefers it, the helpers stay in the engine file
-     instead, and B2b is the split from step 1 alone.
-   - Config: a `files` entry (`clean`, `native-runtime`) in `scripts/compiler-boundaries.json`, plus the layer
-     `entries` addition the native-runtime root (`src/runtime/wasmgc`) needs.
-3. **Engine-output A/B harness.** `tests/helpers/prepared-frame-emission-fixtures.ts` holds synthetic plans that
-   cover every terminator kind (`resolve`, `goto`, `branch`, `suspend`), host and native. Existing fixtures do not
-   reach `goto`/`branch`. A scratch script serialises `emitPreparedFrame`'s full output (`entry`, `resume`,
-   `fulfillStep`, `rejectStep`) on base and head, and the outputs must be identical.
-   - A committed test pins the same fixtures, with their output hashes taken on base. B2c reuses it for its own
-     refactor of the arm loop.
+The emitter helpers (L161-212) stay in the engine. They close over `bound`, `r`, `plan`, `locals` and `values`, and
+they call each other. Moving them would need a factory, which is a new interface with one user. B2c extracts them
+together with their second user, the generator engine.
+
+1. **Split the suspend arm by concern.** `term.awaited(...)` and `set(awaited)` stay in the caller, and so does the
+   pure `park = [...stateTo(term.next), ...spill(term.live)]`, computed before the call. The output stays identical.
+   Two module-level functions take the rest, moved verbatim:
+   - `suspendHost(rt, call, awaited, pending, park)` (L251-262);
+   - `suspendNative(r, bound, awaited, pending, suspended, store, park)` (L264-318), where `store` serves only
+     `setThrowMode`.
+
+   The two signatures differ on purpose. No shared locals record is used, so neither function has a dead parameter.
+2. **Extract the entry builder** (L362-389) as `entryBody(plan, r, bound, call)`, and **the post-emission allocator
+   check** (L404-417) as `assertAllocatorUnchanged(plan, r, bound)`. Each takes only what it reads.
+3. **Engine-output A/B harness and pinning test.**
+   - New `tests/helpers/prepared-frame-emission-fixtures.ts` holds synthetic plans covering every terminator kind
+     (`resolve`, `goto`, `branch`, `suspend`), host and native. Existing fixtures do not reach `goto`/`branch`.
+   - Host resources come from the private `harness().make` (`tests/issue-3527-prepared-frame-runtime.test.ts:34-215`).
+     That builder moves into the new helper, and that test imports it from there; nothing is copied. Native resources
+     come from `nativePreparedFrameKernel` (`tests/helpers/native-prepared-frame-kernel.ts:52`).
+   - Each fixture is published as a module, run through `WebAssembly.validate`, and its `emitBinary` bytes are hashed.
+     Hashing the binary, not the JSON of the `Instr` objects, makes property order irrelevant.
+   - The scratch A/B compares the hashes on base and head. The committed test pins them, with the hashes taken on
+     base, and B2c reuses it.
 
 ### Byte identity
 
@@ -75,8 +82,9 @@ Measured on main `e327ab41`, 2026-12-06.
 
 ### Acceptance (code quality)
 
-- `emitPreparedFrame` shrinks to about 140 lines (an estimate; the PR reports the measured number).
-  `suspendHost` and `suspendNative` are each under 60 lines.
-- No new parameter, interface or seam. Every moved line is verbatim apart from its indentation and argument passing.
+- `emitPreparedFrame` shrinks from 263 to about 155 lines. This is an estimate: about 66 lines from the suspend split
+  and about 40 from steps 2. The PR reports the measured number. Each extracted function is under 60 lines.
+- No new interface, factory or seam. Every moved block is verbatim apart from its indentation and argument passing.
+  The PR body shows `git diff --color-moved=dimmed-zebra` evidence for each moved block.
 - No new import edge from `runtime/` into `ir/` or `backend/` (`check:import-cycles`).
 - No `loc-budget-allow` or `func-budget-allow`.
