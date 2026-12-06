@@ -82,8 +82,9 @@ describe("#7881 reflective eval on standalone goes through js2wasm:runtime-eval"
   describe("an allowing policy", () => {
     const allow = () =>
       ({ dynamicCode: "native", runtimeEvalProvider: instantiateRuntimeEvalNamespace(refusal) }) as const;
-    // A thrown Wasm GC object is opaque, so each outcome is classified. The refusal provider throws its own error for
-    // every call; the deny stub would throw the deny EvalError, and a broken lowering would trap.
+    // A thrown Wasm GC object is opaque, so each outcome is classified. These rows prove the call is neither denied nor
+    // a trap: the refusal provider throws a module error for every call, as an in-module TypeError would. That the call
+    // reaches the provider at all is proven by the link and deny rows above (only `js2wasm:runtime-eval` is linked).
     const outcome = async (form: string) => {
       try {
         return `returned ${String((await run(form, allow()))())}`;
@@ -102,7 +103,8 @@ describe("#7881 reflective eval on standalone goes through js2wasm:runtime-eval"
     });
 
     it.each(FORMS)("lets %s reach the provider, as (0, eval)(s) does", async (_name, form) => {
-      expect(await outcome(form)).toBe(control);
+      expect(await outcome(form)).toBe("provider threw");
+      expect(control).toBe("provider threw");
     });
   });
 

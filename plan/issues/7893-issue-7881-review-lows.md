@@ -25,7 +25,8 @@ The fresh-context review of PR #7924 (#7881) approved it with four Low findings,
 (2026-12-06):
 
 1. The Result section of #7881 says wasi bytes are identical. That holds for the sample corpus only: any standalone or
-   wasi module that names `eval` drops the old `env.eval` slot's func type, which shifts later type indices.
+   wasi module that names `eval` emits its types in a different order, which shifts type indices. (The finding said the
+   type was dropped; the review of PR #7928 measured it as reordered, with the same count and size.)
 2. The comment on the skip (`src/codegen/extern-declarations.ts`) says "`%eval%` is the provider's", but wasi has no
    runtime-eval provider.
 3. `tests/issue-7881.test.ts` has no rows for forms the review found leaking `env::eval` on main as well:
@@ -39,8 +40,8 @@ Docs and tests only, plus one comment; no code path changes.
 
 - `plan/issues/7881-eval-call-apply-env-import-bypasses-deny.md`: state the byte facts per target.
   - gc is identical, because the skip is gated on `hostFreeEnvironment`.
-  - On wasi and standalone, a module that names `eval` loses the dead func type, while its imports and behaviour are
-    unchanged.
+  - On wasi and standalone, a module that names `eval` emits the same types in a different order, while its imports
+    and behaviour are unchanged.
   - Prepared is identical.
 - `extern-declarations.ts`: the trailing comment says what holds on every host-free target: "never an env.eval host
   slot". The line count is unchanged.
@@ -59,3 +60,11 @@ Done as planned.
   `extern-declarations.ts`, 32 rows fail and only the control passes.
 - **Imports of the three new forms**, measured: on standalone they link only
   `js2wasm:runtime-eval::__runtime_indirect_eval`; gc keeps `env::eval`.
+
+**Review of PR #7928 (`dde4a11c`): REQUEST-CHANGES**, one must-fix plus three Lows. All four are fixed:
+- **Must-fix:** the type is reordered, not dropped, so #7881's byte text and item 1 above now say so.
+- **Low:** the allow rows' comment says what they prove: neither denied nor a trap. The opaque error cannot tell the
+  provider's refusal from an in-module `TypeError`; the link and deny rows prove the provider is reached.
+- **Low:** each allow row compares with the literal `"provider threw"`, so a `-t`-filtered run still checks it.
+- **Nit:** the skip's comment says why the slot is skipped (`env.eval would bypass dynamicCode`).
+

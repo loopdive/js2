@@ -140,9 +140,11 @@ Fixes A and B (JS host) were not done; they wait on the owner, per the plan.
 - **Byte identity.**
   - **gc** cannot change: the skip is gated on `hostFreeEnvironment`. The sample byte-diff against `daf83eec` is
     IDENTICAL (2226/2226), and the review found 27 eval probes byte-identical on gc.
-  - **wasi and standalone** change for a module that names `eval`: the dropped slot's unused
-    `(func (param externref) (result externref))` type goes away and later type indices shift. Imports and
-    behaviour are unchanged on wasi. This is corrected by #7893; the original text claimed wasi was identical.
+  - **wasi and standalone** change for a module that names `eval`. The slot no longer registers its
+    `(func (param externref) (result externref))` type first, so the same types are emitted in a different order and
+    indices shift. Type count and module size are unchanged (`typeof eval`: 77 types and the same size on base and
+    head, for both targets), and imports and behaviour are unchanged on wasi. This is corrected by #7893: the
+    original text claimed wasi was identical.
   - **Prepared:** `prepared-byte-identity` is identical (no sample program names `eval`).
 - **Gates.** `loc` passes with the grant above; `func`, coercion, oracle-ratchet, dead-exports, import-cycles,
   flat-dir, typecheck, lint and compiler-boundaries (no new module) all pass.
