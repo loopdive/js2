@@ -126,13 +126,7 @@ import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imp
 import { programCallablePhase1Verdict, visitProgramCallableUse } from "./program-callable-selection.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { lowersAsPreparedComponent } from "./prepared-component-ownership.js";
-import {
-  IR_MATH_METHOD_TABLE,
-  mathCallArgumentsFit,
-  mathCallee,
-  mathMethodPlan,
-  type IrMathMethodPlan,
-} from "./math-method-table.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, type IrMathMethodPlan } from "./math-method-table.js";
 import { admitAmbientGlobalFunctionCall } from "./ambient-global-function-call.js";
 import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "./builtin-proto-member.js";
 import * as objectStatics from "./object-statics.js";
@@ -9657,7 +9651,7 @@ function literalPatternLeaf(expression: ts.Expression): ts.BindingElement | unde
 function selectorMathCallPlan(call: ts.CallExpression, scope?: ReadonlySet<string>): IrMathMethodPlan | undefined {
   const callee = mathCallee(call.expression);
   if (callee === undefined || scope?.has("Math") || !selectorSeesAmbientBinding(callee.receiver)) return undefined;
-  const plan = mathMethodPlan(callee.method);
+  const plan = IR_MATH_METHOD_TABLE[callee.method];
   const fits = plan !== undefined && mathCallArgumentsFit(plan, call.arguments.length);
   return fits && selectorSupportsMathPlan(plan, call) ? plan : undefined;
 }

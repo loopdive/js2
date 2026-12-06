@@ -31,7 +31,7 @@ export type IrMathMethodPlan =
  * Keeping arity here prevents selector/builder drift and preserves ambient-
  * Math identity checks.
  */
-export const IR_MATH_METHOD_TABLE: Readonly<Record<string, IrMathMethodPlan>> = {
+const MATH_METHODS = {
   abs: { arity: 1, intrinsic: "math.abs", op: "f64.abs" },
   sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
   floor: { arity: 1, intrinsic: "math.floor", op: "f64.floor" },
@@ -65,12 +65,12 @@ export const IR_MATH_METHOD_TABLE: Readonly<Record<string, IrMathMethodPlan>> = 
   log2: { arity: 1, intrinsic: "math.log2" },
   pow: { arity: 2, intrinsic: "math.pow" },
   atan2: { arity: 2, intrinsic: "math.atan2" },
-};
+} satisfies Record<string, IrMathMethodPlan>;
 
-/** The plan of Math method `name`: an own key of the table only, so an inherited name (`toString`) has none. */
-export function mathMethodPlan(name: string): IrMathMethodPlan | undefined {
-  return Object.hasOwn(IR_MATH_METHOD_TABLE, name) ? IR_MATH_METHOD_TABLE[name] : undefined;
-}
+/** The table with a null prototype, so an inherited name (`toString`, `constructor`) is no method of it. */
+export const IR_MATH_METHOD_TABLE: Readonly<Record<string, IrMathMethodPlan>> = Object.freeze(
+  Object.assign(Object.create(null), MATH_METHODS),
+);
 
 /**
  * A Math call fits its method whatever its argument count (§21.3.2): a missing argument is `undefined`, whose

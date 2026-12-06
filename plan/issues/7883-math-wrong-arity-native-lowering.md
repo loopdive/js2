@@ -53,6 +53,9 @@ was never called.
     - `mathPlanIsVariadic` names `min` and `max`;
     - `mathParameters` pads a missing argument and drops an extra one.
   - The two exports nothing on main used are dropped: `IR_MATH_UNARY_WHITELIST` and `mathUnaryToIrOp`.
+  - The table has a null prototype. Under main's exact-count rule an inherited name such as `toString` had no
+    `arity`, so it never matched. With any count admitted, `Math.toString()` would have reached `emitIntrinsic`;
+    the first review caught this.
   - `src/ir/select.ts`: one `selectorMathCallPlan(call, scope?)` replaces the four inline copies of the ambient-Math
     check. Those copies were in `expressionIsProvenNumber`, `exactNumericExponentiationOperand`, `isPhase1Expr`
     (now before the member-call branch, so both callee forms reach it) and the call-graph walk. The last one still
@@ -111,3 +114,25 @@ its wrong-arity row is now red as well. Both rows are re-baselined in #7890.
 
 A main-versus-branch run over 24 related files (every `issue-5*-ir-math-*` file and 10 others that mention arity) left
 only stale rows as new failures. They are all removed above, apart from 5126.
+
+## Review (fresh adversarial review, 2026-12-06, on `ea08e1a4`)
+
+**FAIL**, now fixed:
+1. **Regression:** `Math.toString()` and `Math.propertyIsEnumerable(1)`, which compile on main, failed with "IR path
+   failed … reading 'signature'". Table lookups saw inherited keys. Fix: the table has a null prototype, as the lead
+   asked. `tests/issue-7883-math-wrong-arity.test.ts` now has rows for `Math.toString()`,
+   `Math.hasOwnProperty("x")` and `Math["constructor"]()` on the JS target and standalone.
+2. **The computed key on the Prepared path:** it refuses as on main, and I verified that main fails the same way. It is
+   recorded as out of scope: it needs `foldsBuiltinMember` to fold a computed `Math` receiver.
+3. **An unclaimed extra argument is still dropped by legacy:** recorded as out of scope, the same on main.
+4. **`mathCallee` imports TypeScript inside an ir-core-destined module:** `nextBoundary` now names it.
+5. **Selector condition:** a comment now says why a member call stops there.
+6. **`lowerAmbientMathCall`:** the plan is read once and the host is asked once.
+
+Confirmed correct by the review:
+- ToNumber skips extra arguments.
+- Evaluation order.
+- `min` and `max` are unchanged for 0–3 arguments.
+- A shadowed `Math`, `(Math)["x"]`, a non-literal key and an optional call are refused.
+- The moved `isPhase1Expr` arm.
+- Coverage for every removed test row.

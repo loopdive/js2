@@ -23,7 +23,7 @@ import {
   type FunctionObjectLoweringHost,
 } from "./function-object-lowering.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import { mathCallee, mathMethodPlan, mathParameters, mathPlanIsVariadic } from "./math-method-table.js";
+import { IR_MATH_METHOD_TABLE, mathCallee, mathParameters, mathPlanIsVariadic } from "./math-method-table.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
@@ -236,7 +236,7 @@ function realmMathPlan(call: ts.CallExpression, foldsBuiltinMember: (identifier:
     call.arguments.some(ts.isSpreadElement)
   )
     return undefined;
-  return mathMethodPlan(callee.method);
+  return IR_MATH_METHOD_TABLE[callee.method];
 }
 
 /**

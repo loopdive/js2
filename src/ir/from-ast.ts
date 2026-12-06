@@ -135,13 +135,7 @@ import {
   type RealmParseName,
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
-import {
-  IR_MATH_METHOD_TABLE,
-  mathCallArgumentsFit,
-  mathCallee,
-  mathMethodPlan,
-  mathParameters,
-} from "./math-method-table.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters } from "./math-method-table.js";
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
 import { referencesNamed } from "./dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
@@ -9197,7 +9191,7 @@ function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId 
       );
     return value;
   }
-  const plan = mathMethodPlan(callee.method);
+  const plan = IR_MATH_METHOD_TABLE[callee.method];
   if (plan === undefined || !mathCallArgumentsFit(plan, expr.arguments.length))
     demoteToLegacy(
       "method-call-unsupported",
