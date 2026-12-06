@@ -18,16 +18,7 @@
 // Wasm VM bodies and the run-time pattern compiler, which sit below this
 // compiler in the layering, so they are defined in
 // `src/runtime/contracts/regexp-bytecode.ts`.
-import {
-  RE_FLAG_D,
-  RE_FLAG_G,
-  RE_FLAG_I,
-  RE_FLAG_M,
-  RE_FLAG_S,
-  RE_FLAG_U,
-  RE_FLAG_V,
-  RE_FLAG_Y,
-} from "../runtime/contracts/regexp-bytecode.js";
+import { RE_FLAGS } from "../runtime/contracts/regexp-bytecode.js";
 
 /** A fully compiled regex program ready to embed in a `$NativeRegExp`. */
 export interface CompiledRegex {
@@ -62,35 +53,8 @@ export interface CompiledRegex {
 export function parseFlags(flags: string): number {
   let bits = 0;
   for (const ch of flags) {
-    let bit: number;
-    switch (ch) {
-      case "g":
-        bit = RE_FLAG_G;
-        break;
-      case "i":
-        bit = RE_FLAG_I;
-        break;
-      case "m":
-        bit = RE_FLAG_M;
-        break;
-      case "s":
-        bit = RE_FLAG_S;
-        break;
-      case "u":
-        bit = RE_FLAG_U;
-        break;
-      case "y":
-        bit = RE_FLAG_Y;
-        break;
-      case "d":
-        bit = RE_FLAG_D;
-        break;
-      case "v":
-        bit = RE_FLAG_V;
-        break;
-      default:
-        throw new RegexUnsupportedError(`unknown flag '${ch}'`);
-    }
+    const bit = RE_FLAGS.find(([, char]) => char === ch)?.[2];
+    if (bit === undefined) throw new RegexUnsupportedError(`unknown flag '${ch}'`);
     if ((bits & bit) !== 0) throw new RegexUnsupportedError(`duplicate flag '${ch}'`);
     bits |= bit;
   }

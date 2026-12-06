@@ -48,6 +48,9 @@ export function dynamicObjectConstruction(
   const value = args[0];
   const empty = (r: IrValueId): IrInstr[] => [realmCall("js.object.create-default", [], r)];
   if (value === undefined) return empty(instr.result!);
-  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] => toObjectOf(b, value, kind, r)?.instrs ?? empty(r);
+  // (#7732) A BigInt has no wrapper object on this path.
+  const arm = (kind: CarrierKind, r: IrValueId): IrInstr[] =>
+    toObjectOf(b, value, kind, r)?.instrs ??
+    (kind === "bigint" ? b.abort(instr, "Object(v) of a BigInt: BigInt objects are not implemented", r) : empty(r));
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
 }

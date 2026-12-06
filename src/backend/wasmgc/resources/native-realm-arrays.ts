@@ -7,7 +7,7 @@
  */
 import type { FunctionReservation, PhysicalModuleReservations } from "../../../wasm/physical/module-reservations.js";
 import type { Instr } from "../../../wasm/model/instructions.js";
-import { NATIVE_ERROR_CONSTRUCTORS, NATIVE_REALM_CATALOG } from "../../../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_ERROR_CONSTRUCTORS } from "../../../runtime/contracts/native-realm-catalog.js";
 import type { OwnKeyListContract } from "../../../ir/runtime/contracts/manifest.js";
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
@@ -130,32 +130,26 @@ export function nativeRealmOwnPropertyNamesDefinition(
 ): ReturnType<typeof buildOwnPropertyNamesDefinition> {
   if (!arrays?.indexKey) throw new Error("native realm arrays: own property names requires the index formatter");
   const d = nativeBuiltinFunctionOperands(tx, kernel);
-  const hasUnheldNames = (id: string, held: readonly { readonly key: string }[], callable: boolean): boolean => {
-    const catalog = NATIVE_REALM_CATALOG.intrinsics.find(
-      (row) =>
-        row.id === id || (NATIVE_REALM_CATALOG.bootstrap.includes(row.id) && row.callable?.implementation === id),
-    );
-    if (!catalog) throw new Error("native realm arrays: unknown own names receiver " + id);
-    return catalog.properties.some(
-      ({ key }) =>
-        key.kind === "string" &&
-        !(callable && (key.value === "length" || key.value === "name")) &&
-        !held.some((row) => row.key === key.value),
-    );
-  };
-  // A partial intrinsic's property bag cannot answer a complete own-name query. It answers an enumerable one: every
-  // property it leaves out is a catalog row, and the catalog's are all non-enumerable (`NativeRealmProperty`).
+  // Omitted catalog keys are non-enumerable. Only a complete own-name query needs these refusals.
   const enumerableOnly = contract === "js.object.own-enumerable-names";
-  const partialReceivers: Instr[][] = enumerableOnly
-    ? []
-    : [
-        ...d.objects
-          .filter((row) => hasUnheldNames(row.id, row.properties, false))
-          .map(({ global }): Instr[] => [{ op: "global.get", index: global }]),
-        ...d.entries
-          .filter((row) => hasUnheldNames(row.id, row.properties, true))
-          .map(({ singleton }): Instr[] => [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }]),
-      ];
+  const partial = new Set(enumerableOnly ? [] : kernel.requests.partialOwnNames);
+  const partialReceivers = [
+    ...d.objects
+      .filter(({ id }) => partial.has(id))
+      .map(({ global, unmodelledAbort }) => ({
+        receiver: [{ op: "global.get", index: global }] as Instr[],
+        abort: unmodelledAbort,
+      })),
+    ...d.entries
+      .filter(({ id }) => partial.has(id))
+      .map(({ singleton, unmodelledAbort }) => ({
+        receiver: [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }] as Instr[],
+        abort: unmodelledAbort,
+      })),
+  ].map(({ receiver, abort }) => {
+    if (abort === undefined) throw new Error("native realm arrays: partial own names receiver lacks its named abort");
+    return { receiver, abort };
+  });
   return buildOwnPropertyNamesDefinition({
     ...d,
     partialReceivers,
