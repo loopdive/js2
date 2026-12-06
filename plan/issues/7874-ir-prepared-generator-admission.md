@@ -14,7 +14,7 @@ language_feature: generators
 goal: ir-full-coverage
 assignee: "ttraenkler/L7704"
 parent: 7848
-depends_on: [7873]
+depends_on: [7886]
 # #7852 (retire the IR eager buffer) lands first; it has no issue file yet, so it is listed here, not in depends_on.
 related: [7850, 7852, 7858, 7873, 7886]
 ---
