@@ -14,7 +14,7 @@ goal: ir-full-coverage
 task_type: bug
 area: ir
 parent: 7882
-related: [7883, 7882, 6708, 1472, 5126]
+related: [7883, 7882, 6708, 1472, 5126, 7904]
 assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7883 split, by the lead: the spread form of the native-first Math gap"
 ---
@@ -75,10 +75,7 @@ the backlog below.
 - `src/ir/core/intrinsic-vocabulary.ts`: the comment excepts the variadic `min` and `max` from "each method's spec
   arity" (RV's nit on #7925). `check:ir-kind-neutrality` passes; its cited phrase is unchanged.
 
-## Backlog: spread arguments into an ambient Math call
+## Backlog
 
-Not started. The plan above stands: spread enters the same Math arm (`selectorMathCallPlan` /
-`lowerAmbientMathCall`) through the IR's iterator lowering, takes the first `arity` values with ToNumber, reads a
-missing one as `undefined` and evaluates and drops extras; a spread the IR cannot iterate stays a refusal. Yield when
-measured: 1 test262 file (inside `eval`), 0 gc-sample programs. When it lands, the pinned refusal in
-`tests/issue-5126-ir-math-imul.test.ts` becomes a claim test.
+Moved to [#7904](7904-math-call-spread-and-imul-arity-backlog.md): spread arguments into an ambient Math call, and a run of
+`Math.imul` with too many arguments.
