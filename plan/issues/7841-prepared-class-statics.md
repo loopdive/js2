@@ -3,7 +3,7 @@ id: 7841
 title: "Prepared whole-program path: class static methods as properties of the class's function object"
 status: in-progress
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-07
 priority: high
 feasibility: medium
 reasoning_effort: max
@@ -203,3 +203,59 @@ Rejected alternatives:
 - `prepared-class-refusals.ts` shrinks or stays the same size: one refusal deleted, one widened in place.
 - The new contract is one row in each of the three tables that list contracts, beside its siblings.
 - No budget grant.
+
+## Delivered (2026-12-07, in progress until #7929 lands)
+
+### As built
+
+- `emitClassValue` (`src/ir/class-values.ts`) picks each method's home inside the existing loop: a static method is
+  defined on the class's function object through `js.object.define-function-data`, any other on `prototype` through
+  `js.object.define-data`. Same unit, contract, trampoline and function object for both.
+- `js.object.define-function-data(target, key, value, word) -> target`: one declaration
+  (`ordinary-object-callables.ts`), one feature and provider id (`contracts/manifest.ts`), one `binds` row to the
+  kernel's `defineData` (`native-source-objects.ts`). No runtime body.
+- `memberRefusal`: the static-method line is deleted. `bodyRefusal`: any `arguments` use in a member is refused
+  ("an `arguments` use"), replacing "an `arguments` use beyond `arguments.length`".
+- Static fields and static blocks keep a select refusal, but it is not the class rule's "a field" / "a static block":
+  the module-init of a script holding one is refused first (`identity.ts`, "a class static block or static field
+  initializer has no IR module-init lowering"). The test pins that refusal.
+
+Deviation from the plan: `prepared-class-refusals.ts` grows by one line net (comment); its code shrinks by one line.
+
+### Measurements
+
+Base: #7844 step B `3b5d094414`; head: this branch `168912a0c6` (same base). Runs 2026-12-06/07, UTC.
+
+| Check | Base | Head |
+|---|---|---|
+| `cls-all` (4,538 rows; head run 2026-12-06 23:49) | 102 pass, 1 fail, 4,435 CE | **116 pass** (+14), 2 fail (+1), 4,420 CE; 0 pass → not-pass |
+| `class-other` (5,185 rows; head run 2026-12-06 23:56) | 1,559 pass, 34 fail, 3,579 CE, 13 skip | identical, row for row |
+| The 2,694 static-wall rows | refused "a static method (#7841)" | 14 pass, 1 fail, the rest at the next walls of the census table; none at a build-time error in a class member that the base lacks |
+| gc byte-diff, sample corpus (default + wasi) | — | IDENTICAL: 2,226 binaries, 0 differ, 0 crash, 0 order-dependent |
+| Prepared gc / wasi A/B (`cls-sample` 243 + every 10th static-wall row 270 + 4 probes, both targets: 1,034 rows) | — | identical hashes and errors |
+| `check:prepared-bytes` (805 programs) | — | 0 differ |
+| Acorn M1 (`--self-parse`) | 3,676,230 B, 0 abort bodies, 5,579 abort sites | identical |
+| Acorn M2 (`--form module`) | 2,974,701 B, 0 abort bodies, 4,621 abort sites | identical |
+| `check:ir-fallbacks` | — | OK |
+| typecheck, biome lint | — | clean |
+
+The new fail is `language/statements/class/definition/methods.js`: `'prototype' in desc.value` aborts at run time
+(`__js_value_unsupported_at`). The base aborts the same way for a prototype method's function object, so it is the
+`in` operator on a function object, not this change.
+
+### Pre-existing gaps found (not fixed here)
+
+- `arguments.length` in any class member withdrew at build ("arguments.length outside its function's entry
+  prologue"); now refused at select. Taking it needs the member unit to receive the dispatcher's argument count.
+- An object-literal accessor inside a member body withdraws at build ("closure must have a return type annotation"),
+  for static and prototype methods alike (1 row).
+- `C.constructor` of a class value is a build-time gap ("member read 'constructor' of a function needs
+  Function.prototype's properties"; 2 rows with a static `constructor` method).
+- `'prototype' in f` on a function object aborts at run time.
+
+### Follow-ups
+
+- Accessors, static and instance ("an accessor (#7841)"): accessor member units, get/set pairing, `get x` names, and
+  a define-accessor on a function object (the kernel's `defineAccessor`, the same binding as here).
+- Static fields and static blocks, with instance fields: the module-init refusal above, then the run of each
+  initializer with `this` bound to the class after the class binding is initialized.
