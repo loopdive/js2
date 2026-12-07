@@ -12,7 +12,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 depends_on: [7898]
-related: [7898]
+related: [7898, 7911]
 assignee: ttraenkler/T-main-red
 ---
 
@@ -120,7 +120,7 @@ CHANGES REQUESTED; all fixed in this PR:
    `isPossiblyDocumentValueBindingOrReference`, the function it describes.
 5. **Not done here.** Two hand-rolled value-reference checks remain in legacy codegen:
    `src/codegen/helpers/host-intl-classes.ts:145` and `src/codegen/closures.ts:491`. They are under the legacy freeze,
-   so they are filed as a separate cleanup issue rather than changed here (id requested from the lead).
+   so they are filed as backlog [#7911](7911-legacy-value-reference-checks.md) rather than changed here.
 
 Callers' tests: 4577-dom-interaction-bridge (1 failed) and 7363-eval-source-admission (2 failed) fail identically on
 base cf7255e6. Everything else listed in the plan passes.
