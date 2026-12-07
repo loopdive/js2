@@ -11,6 +11,7 @@ import {
 } from "../core/closure-invocation-callables.js";
 import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
+import { indexNativeStringValueOwners, type NativeStringValueOwner } from "./native-string-value-demands.js";
 import { collectNativePromiseSourceCensus, type NativePromiseSourceCensus } from "./native-promise-inventory.js";
 import { freezePreparedIrValue } from "./data.js";
 import { issuedPacks } from "./issued-packs.js";
@@ -72,6 +73,10 @@ export interface NativeInvocationRequirements {
   readonly argumentExtra: boolean;
   readonly extrasVector: boolean;
   readonly publishExtrasArities: readonly number[];
+  /** (#7844) Some [[Construct]] records its callee (`js.closure.publish-construct`). */
+  readonly publishConstruct: boolean;
+  /** (#7844) Some entry takes that record (`js.closure.take-new-target`). */
+  readonly takeNewTarget: boolean;
   /**
    * (#7354 O2) The realm may call a source closure stored as an accessor half (`definesAccessors`): through method 0
    * (a getter) and method 1 (a setter), whose arms are the dispatchable source closures. A closure that is not
@@ -134,13 +139,14 @@ function dispatchPartition(source: NativeSourceClosureRequirements): {
   readonly gaps: NativeInvocationRequirements["gaps"][number][];
 } {
   const result = { dispatchable: [] as IrUnitId[], gaps: [] as NativeInvocationRequirements["gaps"][number][] };
+  const index = indexNativeStringValueOwners(source.demands);
   for (const { unitId } of source.units)
-    if (dispatchable(source, unitId)) result.dispatchable.push(unitId);
+    if (dispatchable(index.owners.get(unitId))) result.dispatchable.push(unitId);
     else result.gaps.push({ unitId, detail: `callable ${unitId} is not dispatchable through a dynamic value` });
   return result;
 }
-function dispatchable(source: NativeSourceClosureRequirements, unitId: IrUnitId): boolean {
-  const closure = source.demands.owners.find((owner) => owner.unitId === unitId)?.projectedFunction.closureSubtype;
+function dispatchable(owner: NativeStringValueOwner | undefined): boolean {
+  const closure = owner?.projectedFunction.closureSubtype;
   const { signature, parameters } = closure ?? {};
   return (
     !!signature &&
@@ -241,7 +247,8 @@ function calculate(
       fail("detached keyed Get result proof");
     gaps.push(...objectResults.gaps.map((row) => ({ unitId: row.unitId, detail: row.detail })));
   }
-  const { demands } = source;
+  const { demands } = source,
+    index = indexNativeStringValueOwners(demands);
   const typeMaps = new Map<IrUnitId, ReturnType<typeof nativeAsyncCallableValueTypes>>();
   const definitions = new Map<IrUnitId, Map<IrValueId, IrInstr>>();
   let realmAccessors = false;
@@ -258,7 +265,7 @@ function calculate(
     const unitId = buffer.ownerUnitId;
     let types = typeMaps.get(unitId);
     if (!types) {
-      const fn = demands.owners.find((owner) => owner.unitId === unitId)?.projectedFunction;
+      const fn = index.owners.get(unitId)?.projectedFunction;
       if (!fn) fail("invocation occurrence has no actual selected owner");
       typeMaps.set(unitId, (types = nativeAsyncCallableValueTypes(fn)));
     }
@@ -292,9 +299,10 @@ function calculate(
     let defs = definitions.get(unitId);
     if (!defs) {
       defs = new Map();
-      for (const candidate of demands.occurrences) {
+      for (const candidateOccurrence of index.occurrences.get(unitId)!) {
+        const candidate = demands.occurrences[candidateOccurrence]!;
         const region = demands.buffers[candidate.bufferIndex]!;
-        if (region.view === "projection" && region.ownerUnitId === unitId && candidate.instruction.result !== null)
+        if (region.view === "projection" && candidate.instruction.result !== null)
           defs.set(candidate.instruction.result, candidate.instruction);
       }
       definitions.set(unitId, defs);
@@ -327,8 +335,7 @@ function calculate(
         unitId,
         detail: `callable ${liftedUnitId} argument ${argument} needs an undefined-preserving value carrier; non-default f64 omission/undefined is unsupported`,
       });
-    const fn = demands.owners.find((owner) => owner.unitId === liftedUnitId)?.projectedFunction;
-    const metadata = fn?.closureSubtype;
+    const metadata = index.owners.get(liftedUnitId)?.projectedFunction.closureSubtype;
     if (
       !metadata?.parameters ||
       metadata.parameters.kind !== "fixed" ||
@@ -379,6 +386,8 @@ function calculate(
     publishArgc: uses.some((use) => use.kind === "publish-argc"),
     argumentExtra: uses.some((use) => use.kind === "argument-extra"),
     extrasVector: uses.some((use) => use.kind === "extras-vector"),
+    publishConstruct: uses.some((use) => use.kind === "publish-construct"),
+    takeNewTarget: uses.some((use) => use.kind === "take-new-target"),
     publishExtrasArities: [...new Set(uses.flatMap((use) => (use.kind === "publish-extras" ? [use.arity!] : [])))].sort(
       (a, b) => a - b,
     ),
@@ -429,11 +438,12 @@ export function planNativeInvocationRequirements(
 }
 
 function needsObjectResultProof(source: NativeSourceClosureRequirements): boolean {
+  const index = indexNativeStringValueOwners(source.demands);
   for (const owner of source.demands.owners) {
     const types = nativeAsyncCallableValueTypes(owner.projectedFunction);
-    for (const row of source.demands.occurrences) {
-      const buffer = source.demands.buffers[row.bufferIndex]!;
-      if (buffer.ownerUnitId !== owner.unitId || buffer.view !== "projection") continue;
+    for (const occurrence of index.occurrences.get(owner.unitId)!) {
+      const row = source.demands.occurrences[occurrence]!;
+      if (source.demands.buffers[row.bufferIndex]!.view !== "projection") continue;
       const instruction = row.instruction;
       if (
         instruction.kind === "call" &&

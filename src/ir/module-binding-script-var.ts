@@ -22,7 +22,12 @@
  * `with` / direct `eval`.
  */
 import { ts } from "../ts-api.js";
-import { hasDynamicScope, outermostParenthesized, type IdentifierWrite } from "../shared/binding-writes.js";
+import {
+  hasDynamicScope,
+  identifierValueSymbol,
+  outermostParenthesized,
+  type IdentifierWrite,
+} from "../shared/binding-writes.js";
 import { bindingWrites } from "../shared/binding-write-index.js";
 import {
   isValueReference,
@@ -145,10 +150,7 @@ export function scriptVarReadsFollowInitializer(
     if (!isValueReference(node)) return false;
     const user = outermostParenthesized(node);
     if (ts.isBinaryExpression(user.parent) && user.parent.left === user && isPlainAssignment(user.parent)) return false;
-    // A shorthand property's name resolves to the property; the binding it reads is its value symbol.
-    const symbol = ts.isShorthandPropertyAssignment(node.parent)
-      ? checker.getShorthandAssignmentValueSymbol(node.parent)
-      : checker.getSymbolAtLocation(node);
+    const symbol = identifierValueSymbol(checker, node);
     // An unresolved name (inside `with`, the checker binds none) may be this binding.
     return symbol === binding || symbol === undefined;
   };

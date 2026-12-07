@@ -108,11 +108,14 @@ describe("#7354 O4 — a member read of the dynamic value", () => {
   // (#7579) A computed key is read now (tests/issue-7579-array-literals.test.ts).
 
   // (#7354 C2, C2-D1) A script var's home may also hold `undefined` or `null`, whose arm answers (the TypeError), so the
-  // kind the realm cannot answer for is the run-time abort; both refused at compile time before C2.
-  it.each([
-    ["a string's length", 'var s = "a"; var n = s.length;'],
-    ["an Object.prototype method", "var o = { a: 1 }; var t = o.toString;"],
-  ])("ends %s at the run-time abort", (_label, source) => abortsAtRunTime(source), 180_000);
+  // kind the realm cannot answer for is the run-time abort; it refused at compile time before C2. (#7693) A string's own
+  // `length`, the abort here before, answers.
+  it.each([["an Object.prototype method", "var o = { a: 1 }; var t = o.toString;"]])(
+    "ends %s at the run-time abort",
+    (_label, source) => abortsAtRunTime(source),
+    180_000,
+  );
+  it("reads a string's length", () => agreesWithNode('var s = "a"; var out = String(s.length);'), 180_000);
 
   // (#7354 M2) Node's catch reads the TypeError; here it is the realm's error, a kind of the dynamic value.
   it("catches reading a member of null in a program that reads a caught value", async () => {

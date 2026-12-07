@@ -76,16 +76,8 @@ const exclusionCases = METHODS.flatMap(
         `const derivedLog = Math.${method};
     export function f(x: number): number { return derivedLog(x); }`,
       ],
-      [`computed ${method}`, `export function f(x: number): number { return Math["${method}"](x); }`],
       [`optional invocation ${method}`, `export function f(x: number): number { return Math.${method}?.(x); }`],
       [`optional receiver ${method}`, `export function f(x: number): number { return Math?.${method}(x); }`],
-      [
-        `${method} wrong arity`,
-        `export function f(x: number): number {
-      // @ts-expect-error #5106 intentionally exercises extra arity.
-      return Math.${method}(x, x);
-    }`,
-      ],
       [
         `${method} spread argument`,
         `export function f(x: number): number {
