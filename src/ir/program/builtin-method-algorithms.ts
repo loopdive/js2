@@ -2,9 +2,9 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray`, `Math.pow`, `Math.min` and `Math.max`
- * (String.prototype's are `string-method-algorithms.ts`). Their steps (ToPropertyKey, ToString) can call the program's code, which only the
- * program can run (`stringOf`).
+ * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray`, `Math.pow`, `Math.min`, `Math.max`
+ * and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps (ToPropertyKey, ToString) can
+ * call the program's code, which only the program can run (`stringOf`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
@@ -99,6 +99,21 @@ export function mathExtrema(
     }),
     readSlot(accumulator, answer),
     box(answer),
+  ];
+}
+
+/** (#7771) JSON.parse: ToString of the text, then the realm's parser and reviver; an operand not passed is `undefined`. */
+export function jsonParse(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
+  const operands = [args[0], args[1]].map((value) => {
+    const id = value ?? b.fresh();
+    return { id, body: value === undefined ? [b.intrinsic(instr, "js.value.undefined", [], id)] : [] };
+  });
+  const [text, boxedText] = [b.fresh(), b.fresh()];
+  return [
+    ...operands.flatMap(({ body }) => body),
+    ...b.stringOf(instr, operands[0]!.id, text),
+    carried(text, boxedText),
+    realmCall("js.object.json-parse", [boxedText, operands[1]!.id], result),
   ];
 }
 
