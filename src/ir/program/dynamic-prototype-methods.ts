@@ -18,44 +18,52 @@ import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
  * (`dynamic-builtin-call.ts`). A built-in without a rung, or a program without a dispatcher, is the run-time abort.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { closureMethodArity } from "../core/closure-invocation-callables.js";
+import { closureMethodArity, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import {
+  BIGINT_ID,
   FUNCTION_PROTOTYPE_ID,
   IS_ARRAY_ID,
   BUILTIN_RUNG_NAMES,
+  REGEXP_EXEC_ID,
+  REGEXP_EXEC_METHOD,
+  REGEXP_TEST_ID,
+  REGEXP_TEST_METHOD,
   nativeObjectStatic,
   objectPrototypeMethodId,
   objectStaticId,
   realmMethodId,
+  REALM_OBJECT_ROWS,
   wrapperMethodId,
 } from "./builtin-prototype-keys.js";
 import {
   isArray,
-  indexOf,
-  charCodeAt,
   mathPow,
   ownProperty,
   prototypeOf,
-  trim,
   type BuiltinCall,
   type Call,
 } from "./builtin-method-algorithms.js";
+import { stringMethod } from "./string-method-algorithms.js";
 import {
   builtinMethodChain,
   conversionMethods,
+  functionMethodTest,
   identityTest,
   type BuiltinMethodTest,
 } from "./dynamic-builtin-methods.js";
-import { MATH_POW_ID } from "../../runtime/contracts/native-realm-catalog.js";
+import { bigintOf } from "./dynamic-bigint.js";
+import { consoleWrite } from "./dynamic-console.js";
+import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
-import { holdsFamily, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
+import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
 
@@ -72,6 +80,14 @@ export interface BuiltinRung {
   readonly test: (b: ObjectStaticBuilders, call: BuiltinCall) => BuiltinMethodTest;
 }
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
+/**
+ * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow` and (#7709) the console's
+ * output methods. A method without one has no rung: a call of it is the run-time abort.
+ */
+const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
+  [realmMethodId("Math", "pow"), mathPow],
+  ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
+]);
 
 /** The rung of the one function object `id`, answering `algorithm` where the callee is it. */
 const identityRung = (
@@ -102,7 +118,6 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const STRING_ALGORITHMS = { trim, indexOf, charCodeAt };
 const ARRAY_ALGORITHMS = {
   concat: arrayConcat,
   pop: arrayPop,
@@ -132,7 +147,7 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ),
     ...(objects.wrappers.has("String")
       ? BUILTIN_RUNG_NAMES.string.map((name) =>
-          identityRung(wrapperMethodId("String", name), STRING_ALGORITHMS[name], { name }),
+          identityRung(wrapperMethodId("String", name), (b, call, r) => stringMethod(b, call, name, r), { name }),
         )
       : []),
     ...(holdsFamily(program, "date")
@@ -145,8 +160,21 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ),
         ]
       : []),
-    ...(holdsFamily(program, "math")
-      ? [identityRung(MATH_POW_ID, mathPow, { name: BUILTIN_RUNG_NAMES.math, thisless: true })]
+    ...REALM_OBJECT_ROWS.filter((object) => holdsFamily(program, object.family)).flatMap((object) =>
+      object.methods.flatMap((name) => {
+        const id = realmMethodId(object.name, name);
+        const algorithm = REALM_OBJECT_ALGORITHMS.get(id);
+        return algorithm === undefined ? [] : [identityRung(id, algorithm, { name, thisless: true })];
+      }),
+    ),
+    // (#7732) `BigInt` called through a value (`var f = BigInt; f(s)`).
+    ...(holdsFamily(program, "bigint")
+      ? [
+          identityRung(BIGINT_ID, (b, call, r) => bigintOf(b, call.instr, call.args[0], r), {
+            name: BUILTIN_RUNG_NAMES.bigint,
+            thisless: true,
+          }),
+        ]
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(
@@ -164,6 +192,12 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
           ...BUILTIN_RUNG_NAMES.array
             .filter((name) => name !== "concat" || !objects.namesSymbol)
             .map((name) => identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name })),
+        ]
+      : []),
+    ...(holdsFamily(program, "regexp")
+      ? [
+          identityRung(REGEXP_TEST_ID, regexpTest, { name: REGEXP_TEST_METHOD }),
+          ...(holdsRegExpExec(objects) ? [identityRung(REGEXP_EXEC_ID, regexpExec, { name: REGEXP_EXEC_METHOD })] : []),
         ]
       : []),
     ...[...objects.staticValues].flatMap((value): BuiltinRung[] => {
@@ -214,6 +248,22 @@ export function dynamicPrototypeMethodCall(
   const tests = heldBuiltinRungs(b.program)
     .filter(atSite)
     .map((rung) => () => rung.test(b, call));
+  // Function.prototype.call uses its first argument as this and forwards the remaining fixed operands.
+  // The lookup and argument effects have already run; a replacement method uses the original call.
+  if (name === "call" && args.length > 0 && b.program.sharedBuiltinCaller && b.program.objects.functions) {
+    const [thisArg, ...forwarded] = args;
+    tests.push(() =>
+      functionMethodTest(b, instr, "call", callee, (result) => [
+        {
+          ...instr,
+          target: irClosureMethodReference(forwarded.length),
+          args: [thisArg!, receiver, ...forwarded],
+          result,
+          resultType: CARRIER,
+        },
+      ]),
+    );
+  }
   if (tests.length === 0) return undefined;
   const otherwise = (r: IrValueId): IrInstr[] => {
     if (b.program.objects.functions) return [{ ...instr, result: r, resultType: CARRIER }];

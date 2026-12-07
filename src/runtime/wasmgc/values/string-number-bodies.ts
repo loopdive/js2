@@ -3,7 +3,7 @@
 import type { FuncHandle, Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import { flattenStringParam } from "./string-flatten-bodies.js";
 import { trimStringBounds } from "./string-whitespace.js";
-import type { NativeStringLayout } from "./string-layouts.js";
+import { type NativeStringLayout, nativeStringBoundsInstrs } from "./string-layouts.js";
 import { buildApplyDecimalExp, type DecimalPowerResources } from "./decimal-scale-bodies.js";
 import {
   C_MINUS,
@@ -48,7 +48,6 @@ const L_INTDROP = 18; // i32: integer digits dropped past the ~18-digit cap (man
 const L_SAWSIGN = 19;
 /** Complete scanner through exponent/full-match rejection; no power allocation. */
 export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHandle: FuncHandle): Instr[] {
-  const strTypeIdx = layout.nativeStrTypeIdx;
   const strDataTypeIdx = layout.nativeStrDataTypeIdx;
   const getC: Instr[] = [
     { op: "local.get", index: L_DATA },
@@ -60,17 +59,7 @@ export function buildStringToNumberPrelude(layout: NativeStringLayout, flattenHa
     // flat = flatten(s); data = flat.data; i = flat.off; end = off + len
     ...flattenStringParam(layout.anyStrTypeIdx, flattenHandle),
     { op: "local.set", index: L_FLAT },
-    { op: "local.get", index: L_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 2 },
-    { op: "local.set", index: L_DATA },
-    { op: "local.get", index: L_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 1 },
-    { op: "local.set", index: L_I }, // i = off
-    { op: "local.get", index: L_FLAT },
-    { op: "struct.get", typeIdx: strTypeIdx, fieldIdx: 0 },
-    { op: "local.get", index: L_I },
-    { op: "i32.add" },
-    { op: "local.set", index: L_END }, // end = off + len
+    ...nativeStringBoundsInstrs(layout.nativeStrTypeIdx, L_FLAT, L_DATA, L_I, L_END),
 
     ...trimStringBounds(strDataTypeIdx, L_DATA, L_I, L_END, L_C),
 

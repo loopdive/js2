@@ -14,9 +14,17 @@ import {
   nativeAsyncCallablePolicyMismatch,
 } from "../runtime/native-async-callables.js";
 import type { IrRuntimeCallableDeclaration } from "../runtime/callable-declarations.js";
-import { STRING_CONCAT_MANY_NATIVE_ARITY, type RuntimeProviderDefinition } from "../runtime/contracts/manifest.js";
+import {
+  NATIVE_STDOUT_APPEND_FEATURE,
+  STRING_CONCAT_MANY_NATIVE_ARITY,
+  type RuntimeProviderDefinition,
+} from "../runtime/contracts/manifest.js";
 import type { PreparedIrProgramFailure } from "./prepared-contracts.js";
-import { collectNativeStringValueDemands, type NativeStringValueDemands } from "./native-string-value-demands.js";
+import {
+  collectNativeStringValueDemands,
+  indexNativeStringValueOwners,
+  type NativeStringValueDemands,
+} from "./native-string-value-demands.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { PreparedIrProgramInvariantError } from "./errors.js";
 import { assertPreparedIrProgramPopulation } from "./population.js";
@@ -59,7 +67,7 @@ function declaration(feature: IrRuntimeCallableDeclaration["feature"]): IrRuntim
   return rows[0]!;
 }
 const batchDeclaration = declaration("js.string.concat.many");
-const stdoutDeclaration = declaration("async.native.console-append");
+const stdoutDeclaration = declaration(NATIVE_STDOUT_APPEND_FEATURE);
 
 function locate(demands: NativeStringValueDemands, occurrence: number, detail: string): PreparedIrProgramFailure {
   const row = demands.occurrences[occurrence];
@@ -349,11 +357,12 @@ function calculate(
   authenticateCensus(demands);
   const selections = new Map<number, NativeStringOutputUse>();
   const types = new Map<IrFunction, ReadonlyMap<IrValueId, IrType>>();
-  for (const [index, occurrence] of demands.occurrences.entries()) {
+  const index = indexNativeStringValueOwners(demands);
+  for (const [position, occurrence] of demands.occurrences.entries()) {
     const buffer = demands.buffers[occurrence.bufferIndex]!;
-    const owner = demands.owners.find((candidate) => candidate.unitId === buffer.ownerUnitId)!;
+    const owner = index.owners.get(buffer.ownerUnitId)!;
     const fn = buffer.view === "program" ? owner.programFunction : owner.projectedFunction;
-    const selected = selectUse(demands, index, () => {
+    const selected = selectUse(demands, position, () => {
       let found = types.get(fn);
       if (!found) {
         found = nativeAsyncCallableValueTypes(fn);
@@ -362,7 +371,7 @@ function calculate(
       return found;
     });
     if (selected?.kind === "unsupported" || selected?.kind === "invariant") return selected;
-    if (selected) selections.set(index, selected);
+    if (selected) selections.set(position, selected);
   }
   reconcileViews(demands, selections);
   const uses = [...selections.values()].filter((use) => {

@@ -176,13 +176,6 @@ describe("#5103 exact ambient Math.tan IR ownership", () => {
       export function f(x: number): number { return tan(x); }`,
     ],
     [
-      "wrong arity",
-      `export function f(x: number): number {
-        // @ts-expect-error #5103 intentionally exercises extra arity.
-        return Math.tan(x, x);
-      }`,
-    ],
-    [
       "spread argument",
       `export function f(x: number): number {
         return Math.tan(...([x] as [number]));

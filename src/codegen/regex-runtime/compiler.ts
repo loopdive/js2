@@ -41,10 +41,11 @@ import { nativeStringType } from "../native-strings.js";
 import { RE_FLAG_I, RE_FLAG_U } from "../../runtime/contracts/regexp-bytecode.js";
 import { addFuncType, registerStructType } from "../registry/types.js";
 import { ensureExnTag } from "../registry/physical-imports.js";
-import { defineCoreHelpers } from "../../runtime/wasmgc/values/regexp-pattern-compiler/core.js";
-import { buildRegExpPatternCompilerDriverBody } from "../../runtime/wasmgc/values/regexp-pattern-compiler/driver.js";
+import {
+  buildRegExpPatternCompilerDriverBody,
+  defineRegExpPatternCompilerHelpers,
+} from "../../runtime/wasmgc/values/regexp-pattern-compiler/driver.js";
 import { I32 } from "../../runtime/wasmgc/values/regexp-pattern-compiler/dsl.js";
-import { defineEmitter } from "../../runtime/wasmgc/values/regexp-pattern-compiler/emit.js";
 import {
   buildRxStateType,
   RX_FN_NAMES,
@@ -52,8 +53,6 @@ import {
   type RxEnv,
   type RxFnName,
 } from "../../runtime/wasmgc/values/regexp-pattern-compiler/env.js";
-import { defineParser } from "../../runtime/wasmgc/values/regexp-pattern-compiler/parse.js";
-import { defineUnicodeProperties } from "../../runtime/wasmgc/values/regexp-pattern-compiler/unicode.js";
 import { regexPropertySpans } from "./property-table.js";
 
 const FULL_COMPILER = "__regex_compile_dynamic_full";
@@ -77,14 +76,16 @@ function makeRxEnv(ctx: CodegenContext): RxEnv {
     tag: ensureExnTag(ctx),
     fn,
     propertySpans: regexPropertySpans(ctx),
-    define: (name, definition) =>
+    define: (name, signature, build) => {
+      const { locals, body } = build();
       pushDefinedFunc(ctx, fn[name], {
-        name: definition.name,
-        typeIdx: addFuncType(ctx, definition.params, definition.results),
-        locals: definition.locals,
-        body: definition.body,
+        name: signature.name,
+        typeIdx: addFuncType(ctx, signature.params, signature.results),
+        locals,
+        body,
         exported: false,
-      }),
+      });
+    },
   };
 }
 
@@ -105,10 +106,7 @@ function ensureFullDynamicRegExpCompiler(
   const fnIdx = mintDefinedFunc(ctx);
   ctx.nativeRegexHelpers.set(FULL_COMPILER, fnIdx);
   ctx.funcMap.set(FULL_COMPILER, fnIdx);
-  defineCoreHelpers(E);
-  defineParser(E);
-  defineUnicodeProperties(E);
-  defineEmitter(E);
+  defineRegExpPatternCompilerHelpers(E);
   const { locals, body } = buildRegExpPatternCompilerDriverBody(E, {
     flatStringTypeIdx: ctx.nativeStrTypeIdx,
     regexpTypeIdx: regexpStruct,

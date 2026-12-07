@@ -5,6 +5,7 @@
 // and lowering must consume one node-identity plan without importing either
 // codegen or the JavaScript runtime.
 
+import { isBindingSiteName, isNonReferenceName } from "../shared/binding-writes.js";
 import { ts, forEachChild } from "../ts-api.js";
 import { buildIrUnitInventory, terminalIrUnitsForSource } from "./identity.js";
 
@@ -210,23 +211,11 @@ function typeContainsLibraryDomSurface(type: ts.Type, seen: Set<ts.Type> = new S
   );
 }
 
+/** A member name or label, never a binding: `isNonReferenceName` without the declared names, plus a binding element's key. */
 function isNonBindingPropertyName(identifier: ts.Identifier): boolean {
   const parent = identifier.parent;
-  return (
-    (ts.isPropertyAccessExpression(parent) && parent.name === identifier) ||
-    (ts.isPropertyAssignment(parent) && parent.name === identifier) ||
-    (ts.isPropertyDeclaration(parent) && parent.name === identifier) ||
-    (ts.isPropertySignature(parent) && parent.name === identifier) ||
-    (ts.isMethodDeclaration(parent) && parent.name === identifier) ||
-    (ts.isMethodSignature(parent) && parent.name === identifier) ||
-    (ts.isGetAccessorDeclaration(parent) && parent.name === identifier) ||
-    (ts.isSetAccessorDeclaration(parent) && parent.name === identifier) ||
-    (ts.isEnumMember(parent) && parent.name === identifier) ||
-    (ts.isBindingElement(parent) && parent.propertyName === identifier) ||
-    (ts.isQualifiedName(parent) && parent.right === identifier) ||
-    (ts.isLabeledStatement(parent) && parent.label === identifier) ||
-    ((ts.isBreakStatement(parent) || ts.isContinueStatement(parent)) && parent.label === identifier)
-  );
+  if (ts.isBindingElement(parent) && parent.propertyName === identifier) return true;
+  return isNonReferenceName(identifier) && !isBindingSiteName(identifier);
 }
 
 /**

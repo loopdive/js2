@@ -21,6 +21,7 @@
  * (t262ViewState.selectIr); the comparison itself is the same in both views.
  */
 import { T262_EDITION_SCOPE_RANK, t262NormalizeEditionLabel } from "./t262-charts.js";
+import { es5IrCheckpoints } from "./t262-es5-checkpoints.js";
 
 const T262_COMPILER_PATHS = [
   { ir: true, label: "IR path" },
@@ -309,11 +310,23 @@ class T262PathComparison extends HTMLElement {
       !this.hasAttribute("without-annex-b")
     ) {
       const checkpoint = element("p", "note");
-      const results = element("a", "", "7,919 of 9,029 files passed (87.71%)");
-      results.download = "es5-standalone-ir-2026-12-03.tsv.gz";
+      const { timestamp, pass, total, ledger } = es5IrCheckpoints.at(-1);
+      const rate = ((100 * pass) / total).toFixed(2);
+      const date = new Date(timestamp).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+      const results = element(
+        "a",
+        "",
+        `${pass.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} files passed (${rate}%)`,
+      );
+      results.download = ledger;
       results.href = base + "/../checkpoints/" + results.download;
       results.title = "Download per-file Test262 results (compressed TSV)";
-      checkpoint.append("Development build · Standalone IR (WasmGC) · ES5 and earlier · 3 Dec 2026 · ", results);
+      checkpoint.append(`Development build · Standalone IR (WasmGC) · ES5 and earlier · ${date} · `, results);
       this.shadowRoot.append(checkpoint);
     }
   }
