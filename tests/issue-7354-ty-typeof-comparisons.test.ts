@@ -352,8 +352,9 @@ describe("#7354 Ty — typeof of an absent global on the Prepared path", () => {
   // name rather than answer "undefined" (node answers its real type).
   // (#7354 G1) but a realm constructor, which the realm holds as a value (tests/issue-7354-t2-typeof-standard-globals):
   // an Error constructor, (#7350 B3a) `String`, `Number`, `Boolean`.
-  // (#7771) the realm's JSON object, and (#7773, #7713) the primordial `Symbol` no source of the program can replace.
-  const ANSWERED = { JSON: "object", Symbol: "function" } as const;
+  // (#7771) the realm's JSON object, (#7816) its ordinary Math object, and (#7773, #7713) the primordial `Symbol` no
+  // source of the program can replace.
+  const ANSWERED = { JSON: "object", Math: "object", Symbol: "function" } as const;
   const unprovided = Object.keys(AMBIENT_TYPEOF_TAGS).filter(
     (name) => realmConstructorId(name) === undefined && !(name in ANSWERED),
   );
