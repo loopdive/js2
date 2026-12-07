@@ -37,9 +37,15 @@ follow-up instead of growing the PR. This issue holds them.
    against the derived `FrameKeptOperation["kind"]` instead, so the check stays a plain comparison. The reviewer rated
    this optional; keep the lookup if the plain form loses the guarantee.
 
+4. **`sharedFrameRows` takes five arguments** (`src/ir/program/prepared-frame-planning.ts`, approval review of
+   `880abe42`). All five are locals of `planFrame`, and two type parameters (`F`, `A`) exist only to carry
+   `machinery`'s types. Pass `machinery` and `layout` whole.
+5. **`ResolverRows`'s `?: never` admits an explicit `undefined`.** A resolver row written `owner: undefined` compiles.
+   It is harmless, because the shared rows win the spread. Tighten the type if a cheap form exists (same review).
+
 ## Acceptance
 
-- All three applied, or item 3 rebutted in the PR.
+- All five applied, or items 3 and 5 rebutted in the PR.
 - Output byte-identical: the 16 frame pins (`issue-7872-prepared-frame-emission`, `issue-7873-*-pins`,
   `issue-7886-prepared-frame-pins`) and `check:prepared-bytes` unchanged; gc output unchanged.
 - No net `src` growth.
