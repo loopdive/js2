@@ -291,7 +291,7 @@ export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 /**
  * §21.4.4: Date.prototype's methods besides the time value's own ({@link DATE_TIME_METHODS}), and Annex B.2.3's in
- * `legacy`. Every row is a realm value the family pins by key (#7915); one without an algorithm aborts when called.
+ * `legacy` (B.2.3.3's `toGMTString` is `toUTCString` itself, a property of the prototype, not a row). Every row is a realm value the family pins by key (#7915); one without an algorithm aborts when called.
  */
 const DATE_PROTOTYPE_MEMBERS: { readonly methods: readonly Method[]; readonly legacy: readonly Method[] } = {
   methods: [
@@ -321,7 +321,6 @@ const DATE_PROTOTYPE_MEMBERS: { readonly methods: readonly Method[]; readonly le
       "toString",
       "toTimeString",
       "toUTCString",
-      "toTemporalInstant",
     ].map((name): Method => [name, 0, ["ThisTimeValue"]]),
     ...["setDate", "setMilliseconds", "setUTCDate", "setUTCMilliseconds"].map(
       (name): Method => [name, 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
@@ -339,7 +338,6 @@ const DATE_PROTOTYPE_MEMBERS: { readonly methods: readonly Method[]; readonly le
   legacy: [
     ["getYear", 0, ["ThisTimeValue"]],
     ["setYear", 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ["toGMTString", 0, ["ThisTimeValue"]],
   ],
 };
 export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
@@ -411,13 +409,19 @@ const functionMethods: readonly Method[] = [
 export const realmMethodId = (parent: string, name: string) => `%${parent}.${name}%`;
 export const REGEXP_TEST_ID = realmMethodId("RegExp.prototype", REGEXP_TEST_METHOD);
 export const REGEXP_EXEC_ID = realmMethodId("RegExp.prototype", REGEXP_EXEC_METHOD);
+/**
+ * §22.2.6: RegExp.prototype's methods besides the matcher's own (`exec`, `test`), and Annex B.2.4's `compile` in
+ * `legacy`, in {@link DATE_PROTOTYPE_MEMBERS}' shape: every row is a realm value the family pins by key (#7916).
+ */
+const REGEXP_PROTOTYPE_MEMBERS: { readonly methods: readonly Method[]; readonly legacy: readonly Method[] } = {
+  methods: [["toString", 0, ["ToString"]]],
+  legacy: [["compile", 2, ["RegExpInitialize"]]],
+};
 const regexpMethods: readonly Method[] = [
   [REGEXP_EXEC_METHOD, 1, ["ToString", "RegExpBuiltinExec"]],
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
-  ["toString", 0, ["ToString"]],
+  ...REGEXP_PROTOTYPE_MEMBERS.methods,
 ];
-/** Annex B.2.4: RegExp.prototype.compile, so the complete prototype (#7915) names every string key it has. */
-const regexpLegacy: readonly Method[] = [["compile", 2, ["RegExpInitialize"]]];
 
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
@@ -842,8 +846,9 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...[...DATE_PROTOTYPE_MEMBERS.methods, ...DATE_PROTOTYPE_MEMBERS.legacy].map(([name]) =>
     realmMethodId("Date.prototype", name),
   ),
-  realmMethodId("RegExp.prototype", "toString"),
-  ...regexpLegacy.map(([name]) => realmMethodId("RegExp.prototype", name)),
+  ...[...REGEXP_PROTOTYPE_MEMBERS.methods, ...REGEXP_PROTOTYPE_MEMBERS.legacy].map(([name]) =>
+    realmMethodId("RegExp.prototype", name),
+  ),
 ]);
 /** A read of the same Math singleton with its ordinary property contract. Identity-only reads keep their selector. */
 export const MATH_OWN_PROPERTIES_SELECTOR = NATIVE_VALUE_INTRINSICS.length;
@@ -1006,6 +1011,7 @@ function dateRows(): NativeRealmIntrinsic[] {
         ...methodProperties("Date.prototype", time),
         ...methodProperties("Date.prototype", other),
         ...methodProperties("Date.prototype", legacy).map(legacyProperty),
+        legacyProperty(reference("toGMTString", realmMethodId("Date.prototype", "toUTCString"))),
       ]),
       knownStringShape: true as const,
     },
@@ -1073,13 +1079,13 @@ function regexpRows(): NativeRealmIntrinsic[] {
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
-        ...methodProperties("RegExp.prototype", regexpLegacy).map(legacyProperty),
+        ...methodProperties("RegExp.prototype", REGEXP_PROTOTYPE_MEMBERS.legacy).map(legacyProperty),
       ]),
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
-    ...members("RegExp.prototype", regexpLegacy, true),
+    ...members("RegExp.prototype", REGEXP_PROTOTYPE_MEMBERS.legacy, true),
     ...REGEXP_ACCESSORS.map((name) =>
       callable(
         regexpGetterId(name),

@@ -5,6 +5,7 @@
 // named properties, and any other key, own-name query or prototype walk trapped in
 // `…:builtins:unmodelled:%Date.prototype%` / `%RegExp.prototype%`. A member without an algorithm is still a function
 // value; only its call aborts.
+import { runInNewContext } from "node:vm";
 import { describe, it } from "vitest";
 import { abortsAtRunTime, agreesWithNode, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
@@ -39,7 +40,37 @@ var out = [t.hasOwnProperty("length"), t.propertyIsEnumerable("length"), n].join
       `var d = Object.getOwnPropertyDescriptor(RegExp.prototype, "toString");
 var out = [d.value === RegExp.prototype.toString, d.writable, d.enumerable, d.configurable].join();`,
     ],
+    [
+      "a Date.prototype member through a constructor value",
+      `function f(C) { return C.prototype.toISOString; } var out = typeof f(Date);`,
+    ],
+    [
+      "RegExp.prototype.compile through a constructor value",
+      `function f(C) { return C.prototype.compile; } var out = typeof f(RegExp);`,
+    ],
+    [
+      "Annex B toGMTString is toUTCString",
+      `var out = String(Date.prototype.toGMTString === Date.prototype.toUTCString);`,
+    ],
+    ["a key no ES2026 Date.prototype has", `var out = String(Date.prototype.hasOwnProperty("toTemporalInstant"));`],
   ])("%s agrees with node", (_, body) => agreesWithNode(body), SLOW);
+
+  // RegExp.prototype's `fixed` members stay fixed: the IR answers them without reading them, so a write aborts.
+  it.each([
+    ["a write to RegExp.prototype.exec", "RegExp.prototype.exec = function () { return null; };"],
+    [
+      "a redefinition of a flag accessor",
+      'Object.defineProperty(RegExp.prototype, "global", { get: function () { return 1; } });',
+    ],
+  ])(
+    "%s still aborts",
+    // A fresh realm for node: the write must not reach this worker's RegExp.prototype.
+    (_, source) =>
+      abortsAtRunTime(`${source}\nvar k = function () { return 1; }; k();`, runnerOptions(), undefined, (body) =>
+        runInNewContext(body, {}),
+      ),
+    SLOW,
+  );
 
   it(
     "a call of a member without an algorithm still aborts at run time",

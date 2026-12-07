@@ -459,7 +459,9 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     used.flatMap((family) => [
       ...family.base,
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
-      ...(family.pinned?.(uses, named) ?? []),
+      // (#7916) What a family always holds is named for its pins: a prototype in `base` is reachable through any
+      // value of its constructor, so the keys the program spells must reach its members.
+      ...(family.pinned?.(uses, new Set([...named, ...family.base])) ?? []),
     ]),
   );
 }

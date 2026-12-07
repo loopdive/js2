@@ -34,12 +34,29 @@ See #7915, "Shared representation" (pieces 1 and 2), "Yield" (experiments 1–3)
   - The new member values are appended to the positional `NATIVE_VALUE_INTRINSICS`.
   - Annex B `RegExp.prototype.compile` joins the RegExp row as a legacy member. Once the row is complete, an absent
     key reads as absent rather than trapping, so the row must name every string key it has.
-- **Pinning** (`src/ir/program/native-realm-requirements.ts`):
+- **Pinning** (`src/ir/program/native-realm-requirements.ts`, `native-object-access-requirements.ts`):
   - The Date family's fixed `DATE_TIME_METHODS` pin becomes a `pinnedMembers` entry (`DATE_PROTOTYPE`, in
     `ARRAY_PROTOTYPE`'s shape: every Date contract holds the prototype, with `DATE_TIME_METHODS` always held).
-  - `pinnedMembers` no longer returns early for a program that reads a constructor's `prototype` without creating an
-    object of it (`RegExp.prototype.toString` with no RegExp in the program). Before, such a read held the prototype
-    but none of its members, so a member read aborted.
+  - **A family's `base` counts as named for its pins.** Date's and RegExp's `base` always hold their prototype, so the
+    prototype is reachable through any value of the constructor: `function f(C) { return C.prototype.toISOString }
+    f(Date)`. Before, `pinnedMembers` held no member in that case, and with the row now complete the key read as
+    absent, `undefined` where main aborts (adversarial review, finding 1).
+  - **A constant `prototype` get or descriptor query on a realm intrinsic records its receiver**
+    (`receiverIntrinsicSelector`, before only on writes and deletes). `pinnedMembers` then asks whether that
+    constructor's own prototype is addressed (`addressesPrototype`, formerly `mutatesPrototype`).
+    `RegExp.prototype.toString` with no RegExp created otherwise held no member and aborted.
+- **Effect on the other pinned families (wrappers, Array, Object).** Both pinning changes are in the shared table, so
+  they reach these families too:
+  - `var S = String; S.prototype`, and its descriptor, are now answered as node does, where main aborted (#7350's
+    test moves those two rows to an agreement table).
+  - `({}) instanceof S` still aborts: `instanceof` reaches the prototype without a constant `prototype` get.
+  - Writes stay fixed: `S.prototype = 1` and `Object.defineProperty(S, "prototype", …)` still abort, as do writes to
+    RegExp.prototype's `fixed` members (`exec`, the flag accessors), which have tests.
+  - gc output: byte-identical (`byte-diff-corpus --corpus sample`), since the codegen does not read the catalog.
+- **Catalog soundness** (adversarial review, findings 2 and 3):
+  - Annex B.2.3.3's `toGMTString` is `toUTCString` itself, a property of the prototype rather than its own row.
+  - `toTemporalInstant` (Temporal, not ES2026) leaves the row.
+  - RegExp's members take Date's `{ methods, legacy }` shape (`REGEXP_PROTOTYPE_MEMBERS`).
 
 **Acceptance:** #7915's S1 criteria. They are:
 - gc byte-diff IDENTICAL;
