@@ -73,7 +73,8 @@ arithmetic, using the existing word helpers (`src/stdlib/math/words.ts`); no new
 - `0xffffff − j`, `0x1000000 − j`: plain subtraction.
 - The exponent `e0` reads `ix = |hx|`, the high word of |x|: `e0 = Math.floor(__f64_hi(Math.abs(x)) / 2^20) − 1046`.
   `SET_HIGH_WORD(z, ix − (e0 << 20))` lowers the exponent of |x| by `e0` and keeps its significand, so it is
-  `__f64_scale(Math.abs(x), −e0)`, exact because `e0 ≥ 0` and the result stays normal.
+  `__f64_scale(Math.abs(x), −e0)`, exact because it scales by a power of two to a normal result within
+  `__f64_scale`'s single-multiply range (`e0` spans −3 to 1000).
 - `scalbn`: `__f64_scale`.
 - `rem_pio2`'s `tx[i] = (double)(int)(z)`, `z = (z − tx[i])·2^24`: `Math.trunc` and a multiplication.
 
