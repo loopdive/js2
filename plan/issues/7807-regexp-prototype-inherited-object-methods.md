@@ -45,3 +45,7 @@ replaced inherited methods, and installation and deletion of an own getter.
 - Keep the receiver test on the marked-object branch. The ordinary object
   path must acquire no extra identity checks. Test inherited reads, method
   replacement and own accessor precedence against a fresh Node realm.
+
+## Tests
+
+- `tests/issue-7739-identity-only-named-abort.test.ts`: "inherits Object methods across RegExp.prototype and observes an inherited replacement" (node agreement), plus the named-abort rows for the unmodelled RegExp.prototype names.
