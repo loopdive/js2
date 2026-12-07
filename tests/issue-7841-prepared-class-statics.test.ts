@@ -5,6 +5,8 @@
 // defines it on the class's function object, through the kernel's own define (`js.object.define-function-data`).
 // Its `this` is its receiver, its `new.target` is `undefined`, and it has no [[Construct]].
 import { describe, expect, it } from "vitest";
+import { ORDINARY_OBJECT_RUNTIME_FEATURES } from "../src/ir/runtime/contracts/manifest.js";
+import { descriptorDefineKind } from "../src/ir/runtime/ordinary-object-callables.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { agreesWithNode, preparedOptions, refusal } from "./helpers/prepared-node-agreement.js";
 
@@ -70,6 +72,11 @@ out += (D.m() === D) + "," + new E().k;`,
     ["a static block", "class C { static { this.x = 1; } static m() {} }\nC.m();", STATIC_INITIALIZATION],
     ["a static private method", "class C { static #m() {} }\nnew C();", "has a private name"],
     [
+      "a static method named `constructor` (TypeScript parses it as a constructor)",
+      "class C { static constructor() { return 1; } }\nC.constructor();",
+      "has a static method named `constructor`",
+    ],
+    [
       "an `arguments.length` read in a static method",
       "class C { static m(a) { return arguments.length; } }\nC.m(1);",
       "has an `arguments` use",
@@ -86,6 +93,18 @@ out += (D.m() === D) + "," + new E().k;`,
     },
     SLOW,
   );
+
+  // The object-result analyses select descriptor defines by this table, not by a name prefix: the static home's define
+  // writes a data property, like `define-data`.
+  it("classifies every descriptor define by the kind of property it writes", () => {
+    const defines = ORDINARY_OBJECT_RUNTIME_FEATURES.filter((feature) => descriptorDefineKind(feature) !== undefined);
+    expect(Object.fromEntries(defines.map((feature) => [feature, descriptorDefineKind(feature)]))).toEqual({
+      "js.object.define-data": "data",
+      "js.object.define-accessor": "accessor",
+      "js.object.define-attributes": "attributes",
+      "js.object.define-function-data": "data",
+    });
+  });
 
   // Off the standalone native lane a class is no value: the gc and wasi Prepared lanes keep that refusal, whatever
   // the class's members are.

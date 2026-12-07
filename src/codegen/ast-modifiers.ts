@@ -30,10 +30,6 @@ export function hasAbstractModifier(node: ts.Node): boolean {
   return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Abstract) !== 0;
 }
 
-export function hasStaticModifier(node: ts.Node): boolean {
-  return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Static) !== 0;
-}
-
 /**
  * (#3419) The last declaration with a body of each function name among `statements`: of duplicate declarations only
  * the last is instantiated (§16.1.7), an overload set's bodyless signatures are type-only, and a `declare` stub has
@@ -68,7 +64,7 @@ export function isGeneratorFunction(node: ts.FunctionDeclaration): boolean {
   return node.asteriskToken !== undefined;
 }
 
-export { findConstructorImplementation, isStaticCtorMethod } from "../shared/class-syntax.js";
+export { findConstructorImplementation, hasStaticModifier, isStaticCtorMethod } from "../shared/class-syntax.js";
 
 /**
  * (#7215) The constructor's TypeScript parameter properties

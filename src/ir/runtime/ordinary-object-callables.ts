@@ -62,9 +62,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [],
   ),
   "js.object.define-attributes": declaration("js.object.define-attributes", [EXTERNAL, EXTERNAL, FLAGS], []),
-  // (#7841) `define-data` on a function object as well as an ordinary one, through the kernel's own define (a
-  // function's properties live in its bag): the home of a class's static method (§10.2.8 DefineMethodProperty). It
-  // answers its target.
+  // (#7841) Bound to the kernel's own define, which answers its target as every kernel role over `bag` does.
   "js.object.define-function-data": declaration(
     "js.object.define-function-data",
     [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS],
@@ -192,6 +190,19 @@ const ACCESSOR_DEFINING: ReadonlySet<string> = new Set<OrdinaryObjectRuntimeFeat
   "js.object.descriptors-define",
 ]);
 export const definesAccessors = (symbol: string): boolean => ACCESSOR_DEFINING.has(symbol);
+
+/**
+ * (#7841) The descriptor defines (a key, a value or halves, and a descriptor word as the last operand), by the kind of
+ * property each writes; `define-attributes` keeps the existing property's kind.
+ */
+const DESCRIPTOR_DEFINES: Readonly<Partial<Record<string, "data" | "accessor" | "attributes">>> = Object.freeze({
+  "js.object.define-data": "data",
+  "js.object.define-function-data": "data",
+  "js.object.define-accessor": "accessor",
+  "js.object.define-attributes": "attributes",
+});
+export const descriptorDefineKind = (feature: string | undefined): "data" | "accessor" | "attributes" | undefined =>
+  feature === undefined ? undefined : DESCRIPTOR_DEFINES[feature];
 
 /** Exact semantic binding only; neither display names nor runtime aliases qualify. */
 export function irOrdinaryObjectCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {

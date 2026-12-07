@@ -77,7 +77,7 @@ The next walls of the 2,694 rows, first error after the unlock:
 | a computed key / `super` / `arguments` beyond length | 20 | 0 | existing refusals |
 | module-init walls, not class-specific (nested `var`, binding patterns, `Symbol`, `for-of` shapes, catch patterns) | 42 | 0 | — |
 | an accessor (#7841) | 1 | 0 | this issue's follow-up |
-| `C.constructor` read of a class with a static `constructor` method ("member read 'constructor' of a function needs Function.prototype's properties") | 2 | 0 | Function.prototype properties |
+| a static method named `constructor` (`grammar-static-ctor-{meth,async-meth}-valid.js`; the scratch run reached a build-time `C.constructor` read gap, see review finding 1) | 2 | 0 | refused at select since review round 1 |
 | an object-literal accessor inside a static method ("closure must have a return type annotation") | 1 | 0 | pre-existing: the instance twin fails the same way on the base |
 | **pass** | **14** | 0 | |
 | fail: `class/definition/methods.js` (`'prototype' in fn` aborts; also for a prototype method on the base) | 1 | 0 | `in` on a function object |
@@ -251,8 +251,9 @@ The new fail is `language/statements/class/definition/methods.js`: `'prototype' 
   prologue"); now refused at select. Taking it needs the member unit to receive the dispatcher's argument count.
 - An object-literal accessor inside a member body withdraws at build ("closure must have a return type annotation"),
   for static and prototype methods alike (1 row).
-- `C.constructor` of a class value is a build-time gap ("member read 'constructor' of a function needs
-  Function.prototype's properties"; 2 rows with a static `constructor` method).
+- `(() => this)()` or an object-literal accessor inside a member body withdraws at build ("closure must have a return
+  type annotation"), in static and prototype methods alike. Not a trivial select refusal: the condition is from-ast's
+  closure-annotation rule (a typed TypeScript closure lowers), which a select rule would have to copy. Follow-up.
 - `'prototype' in f` on a function object aborts at run time.
 
 ### Follow-ups
@@ -261,3 +262,14 @@ The new fail is `language/statements/class/definition/methods.js`: `'prototype' 
   a define-accessor on a function object (the kernel's `defineAccessor`, the same binding as here).
 - Static fields and static blocks, with instance fields: the module-init refusal above, then the run of each
   initializer with `this` bound to the class after the class binding is initialized.
+
+### Review round 1 (adversarial, at `4620e474dd`: REQUEST_CHANGES)
+
+| Finding | Fix |
+|---|---|
+| 1 (blocker). `static constructor() {}` is a `ConstructorDeclaration` to TypeScript: with the static refusal gone it took the constructor branch and was never defined, a miscompile | Refused at select by name ("a static method named `constructor`") through the existing `isStaticCtorMethod` (`shared/class-syntax.ts`), before the constructor branch of `memberRefusal`. Lowering it as a method would need a key for a node without a name and a unit the inventory files as a constructor: not clean. Test row added. The 2 test262 rows the census put at a `C.constructor` read gap are these (`grammar-static-ctor-{meth,async-meth}-valid.js`); they are now refused at select |
+| 2. The object-result analyses selected descriptor defines by `startsWith("js.object.define-")`, and `native-object-result-requirements.ts` read every define but `define-data` as an accessor | One table, `descriptorDefineKind` (`ordinary-object-callables.ts`), maps each define to the kind of property it writes (`define-function-data` → data); the five prefix tests in `native-object-result-requirements.ts` and `native-object-access-requirements.ts` read it. A test pins the table against the manifest |
+| 3. The class object's externref was coerced inside the loop; a narrating comment on the contract | Hoisted beside `prototype` (`classObject`); the comment is one line on why the binding answers its target |
+| 4. A third inline static predicate | `hasStaticModifier` moves from `codegen/ast-modifiers.ts` to `shared/class-syntax.ts` (re-exported, as its siblings are); `isStaticCtorMethod`, `emitClassValue`, and the IR's three private copies (`identity.ts`, `class-instance-initializers.ts`, `class-overrides.ts`) use it. The codegen's four private copies (`ir-plain-implicit-constructors.ts`, `builtin-subclass-new-site.ts`, `class-field-layout.ts`, `program-abi-class-callable-planning.ts`) stay: legacy code, follow-up cleanup |
+| 5. A history line in the refusals header | Dropped |
+| 6. `(() => this)()` in a method fails at build | Not trivial at select (see "Pre-existing gaps"); follow-up |

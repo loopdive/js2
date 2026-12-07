@@ -23,6 +23,7 @@
  * bound to one — is exempt: its static binding is the member that runs.
  */
 import { forEachChild, ts } from "../ts-api.js";
+import { hasStaticModifier } from "../shared/class-syntax.js";
 
 type ClassLike = ts.ClassDeclaration | ts.ClassExpression;
 
@@ -74,13 +75,6 @@ function subclassIndex(sourceFile: ts.SourceFile): SubclassIndex {
   return index;
 }
 
-function isStaticMember(member: ts.ClassElement): boolean {
-  return (
-    ts.canHaveModifiers(member) &&
-    (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false)
-  );
-}
-
 function declaresInstanceMember(cls: ClassLike, memberName: string): boolean {
   for (const member of cls.members) {
     if (ts.isConstructorDeclaration(member)) {
@@ -93,7 +87,7 @@ function declaresInstanceMember(cls: ClassLike, memberName: string): boolean {
       if (ownField) return true;
       continue;
     }
-    if (isStaticMember(member) || !member.name || ts.isPrivateIdentifier(member.name)) continue;
+    if (hasStaticModifier(member) || !member.name || ts.isPrivateIdentifier(member.name)) continue;
     if (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name) || ts.isNumericLiteral(member.name)) {
       if (member.name.text === memberName) return true;
       continue;

@@ -8,9 +8,8 @@
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or an expression in top-level code of a program's
  *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: an accessor
- *   (#7841), a computed key (#7842), a field, a static block, a private name, or a generator or async method. (#7841) A
- *   static method is a method like any other. A read of its binding must follow the class statement (its TDZ, #7842),
- *   and nothing may write it.
+ *   (#7841), a computed key (#7842), a field, a static block, a private name, or a generator or async method. A read of
+ *   its binding must follow the class statement (its TDZ, #7842), and nothing may write it.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
@@ -27,7 +26,7 @@ import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failu
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration } from "./class-values.js";
-import { isClassDefinition } from "../shared/class-syntax.js";
+import { isClassDefinition, isStaticCtorMethod } from "../shared/class-syntax.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
@@ -211,6 +210,8 @@ function memberRefusal(identity: IrPlanningIdentityContext, member: ts.ClassElem
   if (ts.isClassStaticBlockDeclaration(member)) return "a static block";
   if (!ts.isMethodDeclaration(member) && !ts.isConstructorDeclaration(member)) return `a ${ts.SyntaxKind[member.kind]}`;
   if (!member.body) return undefined;
+  // (#7841) TypeScript parses `static constructor() {}` as a constructor; it is a static method named "constructor".
+  if (isStaticCtorMethod(member)) return "a static method named `constructor`";
   if (ts.isConstructorDeclaration(member))
     return member.parameters.some(
       (parameter) => ts.getCombinedModifierFlags(parameter) & ts.ModifierFlags.ParameterPropertyModifier,

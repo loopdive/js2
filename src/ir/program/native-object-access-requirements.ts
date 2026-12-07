@@ -9,7 +9,7 @@ import {
   type FreshRecordInitializer,
 } from "../../shared/contracts/ordinary-record-layout.js";
 import { freshOrdinaryRecordSlots } from "./fresh-ordinary-record-plan.js";
-import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { descriptorDefineKind, irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 import { nativeAsyncCallableValueTypes, nativeAsyncCallMismatch } from "../runtime/native-async-callables.js";
 import {
@@ -206,7 +206,7 @@ function pairOperations(
         "fresh record initializer keys changed across projection",
       );
     }
-    if (row.feature.startsWith("js.object.define-")) {
+    if (descriptorDefineKind(row.feature)) {
       const originalMask = mask(original.call, semanticDefs),
         projectedMask = mask(row.call, projectedDefs);
       if (originalMask !== projectedMask) fail("descriptor presence/attribute mask changed across projection");
@@ -326,7 +326,7 @@ function calculate(demands: NativeStringValueDemands) {
     if (feature === "js.object.create-with-prototype" && !createFeature(original(call.args[0]!, definitions)))
       gap("explicit prototype needs its actual ordinary/null receiver provenance");
     let descriptorMask: number | undefined;
-    if (feature.startsWith("js.object.define-")) {
+    if (descriptorDefineKind(feature)) {
       descriptorMask = mask(call, definitions);
       if (descriptorMask === undefined) gap("descriptor mask needs its actual exact-integer producer");
       else if (feature === "js.object.define-accessor" && !(descriptorMask & 768))

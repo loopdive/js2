@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // Pure syntactic classifiers of classes, shared by the codegen front end and (#7840) the IR's class values: a class
-// definition with code, and its executable constructor (moved here from `codegen/ast-modifiers.ts`, which re-exports
-// it).
+// definition with code, its executable constructor and (#7841) a static member (moved here from
+// `codegen/ast-modifiers.ts`, which re-exports them).
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
@@ -12,6 +12,11 @@ export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaratio
   return ts.isClassLike(node) && !isAmbientDeclaration(node);
 }
 
+/** A member, or any declaration, with a `static` modifier. */
+export function hasStaticModifier(node: ts.Node): boolean {
+  return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Static) !== 0;
+}
+
 /**
  * (#5195 r3-4) `static constructor(){}` — TS parses it as a
  * ConstructorDeclaration carrying a `static` modifier, but per §15.7 it is an
@@ -19,11 +24,7 @@ export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaratio
  * [[Construct]] body. A class may legally carry both it and a real constructor.
  */
 export function isStaticCtorMethod(member: ts.ClassElement): boolean {
-  return (
-    ts.isConstructorDeclaration(member) &&
-    (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0 &&
-    member.body !== undefined
-  );
+  return ts.isConstructorDeclaration(member) && hasStaticModifier(member) && member.body !== undefined;
 }
 
 /** Return the one executable constructor, ignoring TypeScript overload signatures. */

@@ -27,6 +27,7 @@ import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowe
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { JS_TAG_IDS } from "./runtime/js-tag-domain.js";
 import { irFunctionBodyReturnsValue } from "./select.js";
+import { hasStaticModifier } from "../shared/class-syntax.js";
 
 const DYNAMIC: IrType = Object.freeze({ kind: "dynamic" });
 const EXTERNREF: IrType = irVal({ kind: "externref" });
@@ -88,13 +89,13 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
   const prototype = b.emitCoerceToExternref(
     b.emitDynMemberGet(classValue, b.emitBox(b.emitStringConst("prototype"), irDynamic(JS_TAG_IDS.String))),
   );
+  const classObject = b.emitCoerceToExternref(classValue);
   for (const member of node.members) {
     if (!isClassMemberDeclaration(member) || ts.isConstructorDeclaration(member)) continue;
     const method = emitSourceCallableObject(cx, unitOf(member));
-    const home =
-      ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static
-        ? { define: "js.object.define-function-data", target: b.emitCoerceToExternref(classValue), result: EXTERNREF }
-        : { define: "js.object.define-data", target: prototype, result: null };
+    const home = hasStaticModifier(member)
+      ? { define: "js.object.define-function-data", target: classObject, result: EXTERNREF }
+      : { define: "js.object.define-data", target: prototype, result: null };
     b.emitCall(
       irIntrinsicFuncRef(home.define),
       [

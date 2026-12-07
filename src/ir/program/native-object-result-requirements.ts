@@ -4,7 +4,7 @@ import { nativeValueBufferSelected } from "./native-value-definitions.js";
 import { closureSignatureEquals, type IrInstr, type IrInstrCall, type IrType, type IrValueId } from "../core/nodes.js";
 import type { IrUnitId } from "../../shared/contracts/ir-identity.js";
 import { nativeAsyncCallableValueTypes } from "../runtime/native-async-callables.js";
-import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
+import { descriptorDefineKind, irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
 import {
   assertNativeObjectAccessRequirementsCurrent,
   type NativeObjectAccessRequirements,
@@ -66,7 +66,7 @@ function prefixGap(access: NativeObjectAccessRequirements, creation: number, get
   if (buffer.root.kind !== "block" || buffer.path.length) return "nested ordinary Get needs its control/effect join";
   for (const instruction of buffer.instructions.slice(start.instructionIndex + 1, end.instructionIndex)) {
     const ordinary = feature(instruction);
-    if (ordinary?.startsWith("js.object.define-") || ordinary?.startsWith("js.object.create-")) continue;
+    if (descriptorDefineKind(ordinary) || ordinary?.startsWith("js.object.create-")) continue;
     if (instruction.kind === "intrinsic" && ["js.number.box", "js.boolean.box"].includes(instruction.id)) continue;
     if (
       [
@@ -115,7 +115,8 @@ function selectDescriptor(
   if (prefix) return prefix;
   let selected: SelectedDescriptor | undefined;
   for (const use of access.uses) {
-    if (use.ownerUnitId !== get.ownerUnitId || !use.feature.startsWith("js.object.define-")) continue;
+    const kind = descriptorDefineKind(use.feature);
+    if (use.ownerUnitId !== get.ownerUnitId || !kind) continue;
     const occurrence = coordinate(use);
     if (!sameBuffer(access, occurrence, getOccurrence))
       return "descriptor/Get needs its authenticated control-flow order";
@@ -130,8 +131,7 @@ function selectDescriptor(
     if (definedKey !== key) continue;
     const mask = use.descriptorMask;
     if (mask === undefined) return "selected descriptor lacks its actual presence mask";
-    if (use.feature === "js.object.define-attributes") continue;
-    const kind = use.feature === "js.object.define-data" ? "data" : "accessor";
+    if (kind === "attributes") continue;
     const supplied = !!(mask & (kind === "data" ? 128 : 256));
     selected = supplied
       ? { kind, occurrence, value: definition.args[2] }

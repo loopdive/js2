@@ -25,6 +25,7 @@ export type {
 } from "../shared/contracts/ir-identity.js";
 
 import { ts } from "../ts-api.js";
+import { hasStaticModifier } from "../shared/class-syntax.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 import {
   createDerivedIrUnitId,
@@ -465,10 +466,6 @@ function orderSourceKeys<T extends { sourceFile: ts.SourceFile; sourceKey: strin
   };
   for (const source of lexical) if (!indices.has(source)) connect(source);
   return components.flat();
-}
-
-function hasStaticModifier(node: ts.Node): boolean {
-  return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Static) !== 0;
 }
 
 /**

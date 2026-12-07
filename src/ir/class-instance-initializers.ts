@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
+import { hasStaticModifier } from "../shared/class-syntax.js";
 
 /** Source-ordered field work owned by one class constructor `_init`. */
 export interface IrClassInstanceInitializer {
@@ -8,13 +9,6 @@ export interface IrClassInstanceInitializer {
   readonly expression: ts.Expression;
   readonly fieldName: string;
   readonly sourceOrdinal: number;
-}
-
-function hasStaticModifier(node: ts.Node): boolean {
-  return (
-    ts.canHaveModifiers(node) &&
-    (ts.getModifiers(node)?.some(({ kind }) => kind === ts.SyntaxKind.StaticKeyword) ?? false)
-  );
 }
 
 /**
