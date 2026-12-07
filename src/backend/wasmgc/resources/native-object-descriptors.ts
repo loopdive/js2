@@ -331,6 +331,14 @@ export function nativeObjectDescriptorReservationInventory(
   });
 }
 
+/** The wrapper layout tested by this descriptor owner's virtual-first define path. */
+export function nativeDescriptorStringWrapperType(
+  tx: PhysicalModuleReservations,
+  pack: NativeObjectDescriptorReservations,
+): number | undefined {
+  return requireOwner(tx, pack).stringOwn?.dependencies.layouts.types.String.typeIndex;
+}
+
 /** A completed ordinary-only owner cannot attest String virtual compatibility. */
 export function requireCompletedNativeStringDefinitions(
   tx: PhysicalModuleReservations,

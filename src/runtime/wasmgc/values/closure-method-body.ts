@@ -33,6 +33,8 @@ export interface ClosureInvocationState extends ClosureArgumentState {
   readonly undefinedGlobal: number;
   /** Native strict boundaries retain undefined and null as distinct receivers. */
   readonly receiverPolicy?: "exact" | "legacy-undefined-sentinel";
+  /** (#7844) `__construct_callee`, where the program records [[Construct]]'s callee for new.target. */
+  readonly constructCallee?: number;
 }
 export interface ClosureInvocationFailure {
   readonly message:
@@ -114,13 +116,24 @@ export function buildClosureInvocationBoundary(
           kind: "catch",
           tagIdx: exceptionTag,
           payloadType: { kind: "externref" },
-          body: [...restore(), { op: "throw", tagIdx: exceptionTag }],
+          body: [...restore(), ...forgetConstruct(state), { op: "throw", tagIdx: exceptionTag }],
         },
       ],
     ),
     ...restore(),
     { op: "local.get", index: slots.result },
   ];
+}
+
+/**
+ * (#7844) A throw between [[Construct]]'s record of its callee and that callee's first instruction, which takes it,
+ * unwinds through this catch: clear the record, so a later [[Call]] of the same callee cannot read it as its
+ * new.target. Only the catch path clears it; a normal return has already been taken.
+ */
+function forgetConstruct(state: ClosureInvocationState): Instr[] {
+  return state.constructCallee === undefined
+    ? []
+    : [{ op: "ref.null.eq" }, { op: "global.set", index: state.constructCallee }];
 }
 
 export function buildNativeClosureMethodMatch(
@@ -177,7 +190,13 @@ export function buildNativeClosureMethodDefinition(
       undefinedGlobal: state.undefinedGlobal,
     },
   );
-  for (const entry of [...entries].reverse()) {
+  // Different formal counts have disjoint lifted Wasm signatures. Try the matching
+  // count first, preserving the precedence of overlapping carriers within each count.
+  const ordered = [
+    ...entries.filter((entry) => entry.closureArity === arity),
+    ...entries.filter((entry) => entry.closureArity !== arity),
+  ];
+  for (const entry of ordered.reverse()) {
     const argumentLocals = entry.params.map((_, index) => (index < arity ? index + 2 : omittedLocal));
     const argumentsBody = entry.params.flatMap((type, index) =>
       buildClosureMethodArgument(argumentLocals[index]!, index, type, state.argc, entry.arguments),
