@@ -19,7 +19,7 @@ assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7883 split, by the lead: the spread form of the native-first Math gap"
 ---
 
-# Spread arguments into an ambient Math call compile natively
+# issue-5126 re-baselined after #7883; spread into a Math call stays a pinned refusal
 
 ## Problem
 

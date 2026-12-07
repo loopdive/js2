@@ -317,10 +317,13 @@ describe("#5126 exact ambient Math.imul IR ownership", () => {
       { fileName: "issue-5126-spread-arguments.ts", experimentalIR: true, trackIrOutcomes: true },
     );
     expect(result.success).toBe(false);
-    expect(result.errors.map((error) => error.message).join("\n")).toContain(
-      "'__get_builtin' (dynamic-shape object/property operation) has no native lowering yet",
-    );
-    expect(result.irCompiledFuncs ?? []).not.toContain("f");
+    expect(result.errors.map((error) => error.message).join("\n")).toContain("__get_builtin");
+    expect(outcomeFor(result, "f")).toMatchObject({
+      kind: "unsupported",
+      stage: "select",
+      legacyBodyEmitted: true,
+      irBodyEmitted: false,
+    });
   });
 
   it.each(exclusionCases)("rejects %s before claim", async (label, source) => {
