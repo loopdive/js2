@@ -66,6 +66,7 @@ import { radixArgument } from "./number-to-string-radix.js";
 import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
+import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
@@ -129,6 +130,7 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
 }
 
 const ARRAY_ALGORITHMS = {
+  concat: arrayConcat,
   pop: arrayPop,
   push: arrayPush,
   indexOf: arrayIndexOf,
@@ -209,9 +211,9 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
     ...(holdsFamily(program, "array")
       ? [
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
-          ...BUILTIN_RUNG_NAMES.array.map((name) =>
-            identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name }),
-          ),
+          ...BUILTIN_RUNG_NAMES.array
+            .filter((name) => name !== "concat" || !objects.namesSymbol)
+            .map((name) => identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name })),
         ]
       : []),
     ...(holdsFamily(program, "regexp")

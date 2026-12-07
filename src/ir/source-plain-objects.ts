@@ -258,6 +258,8 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
+  // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
+  if (namesSymbol) methodValues.delete("concat");
   if (mathOwnProperties) realmFamilies.add("math");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
@@ -290,6 +292,7 @@ export function programObjects(
   if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
+    if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);
   }
   // (#7661) A String method the realm runs needs String.prototype held, but makes no String object.
   const mayHoldStringObjects = wrappers.has("String");

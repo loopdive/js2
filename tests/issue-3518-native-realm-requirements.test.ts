@@ -122,6 +122,7 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.valueOf%",
       "%Array%",
       "%Array.isArray%",
+      "%Array.prototype.concat%",
       "%Array.prototype.every%",
       "%Array.prototype.forEach%",
       "%Array.prototype.indexOf%",
