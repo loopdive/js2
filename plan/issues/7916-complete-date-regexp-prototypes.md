@@ -70,3 +70,32 @@ See #7915, "Shared representation" (pieces 1 and 2), "Yield" (experiments 1–3)
 - Prepared size reported (median and max);
 - before/after test rows (`tests/issue-7916-complete-date-regexp-prototypes.test.ts`);
 - a fresh adversarial review recorded in the PR.
+
+## WIP: paused 2026-12-07 (owner's decision; no PR opened)
+
+Stopped at branch head `4c257912` on `claude/inspiring-gates-0vbz2g-7915-s1`.
+
+- **Done:**
+  - The S1 code, and both adversarial review rounds: round 1 CHANGES, all fixed; the delta review found no wrong
+    answers, and its quality finding is fixed.
+- **Merge with PR #7955 (#7807):**
+  - The lead chose option A, so S1's complete row supersedes #7807's `initialStringKeys` for RegExp.prototype.
+  - The codebase conflict is resolved in merge `4c257912` by a senior-developer agent, against main `9eccd0b6`. The
+    #7739 test keeps every row, and its tests and gates passed.
+  - Not yet verified: that every test262 file #7807 recovered still passes on this head. The lead's condition 3 is open.
+- **Not run on the merged head:**
+  - census and size;
+  - `prepared-byte-identity`;
+  - gc `byte-diff-corpus`;
+  - acorn M1/M2;
+  - the broad realm test set;
+  - RV's code review.
+- **Last measured (head `0a54c325`, on main `2958a098`, census of the 322-file bucket):**
+  - 136 newly passing files, 125 of them ES5: Date.prototype 69, RegExp.prototype 51, small rows 5;
+  - no regression inside the bucket;
+  - S1 files: median +1.1 KB (+1.16 %), max +35.7 KB.
+- **To resume:**
+  1. Merge current main.
+  2. Rerun the items above against main.
+  3. List #7807's recovered files.
+  4. Open the PR with `hold`.
