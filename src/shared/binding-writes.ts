@@ -197,7 +197,6 @@ export function isNonReferenceName(id: ts.Identifier): boolean {
   return isDeclaredLocalName(id) || ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent);
 }
 
-/** A comma expression `a, b`: its value is its right side's. */
 /**
  * An identifier in a type position (an annotation, a type alias or interface body, a type-level `typeof`), which the
  * emitted program erases: it reads no binding at run time. A heritage `extends` / `implements` expression is not one.
@@ -211,6 +210,7 @@ export function isTypePosition(id: ts.Identifier): boolean {
   return false;
 }
 
+/** A comma expression `a, b`: its value is its right side's. */
 export function isCommaExpression(expr: ts.Expression): expr is ts.BinaryExpression {
   return ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.CommaToken;
 }

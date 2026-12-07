@@ -34,6 +34,15 @@ describe("#7898 a class named only in a type position reads no class value", () 
     });
 
     it.each([
+      ["an `as` cast", `${CLASS}export function g(v: any): number { const c = v as C; return 1; }\n`],
+      ["a `satisfies` check", `${CLASS}export function g(): number { const o = {} satisfies Partial<C>; return 1; }\n`],
+      ["a type argument", `${CLASS}export function g(): number { const a: Array<C> = []; return a.length; }\n`],
+      ["a type predicate", `${CLASS}export function g(v: any): v is C { return false; }\n`],
+    ])("does not refuse %s naming the class as a class read", (_name, source) => {
+      expect(prepare(source, target)).not.toMatchObject({ code: "class-value-unsupported" });
+    });
+
+    it.each([
       ["new C()", `${CLASS}export function g(): number { const c = new C(); return 1; }\n`],
       ["a run-time typeof C", `${CLASS}export function g(): string { return typeof C; }\n`],
     ])("still counts %s as a read of the class value", (_name, source) => {

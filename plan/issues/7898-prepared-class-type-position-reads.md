@@ -14,7 +14,7 @@ area: ir
 goal: ir-full-coverage
 sprint: current
 depends_on: [7840]
-related: [7853, 7443, 3527, 7929]
+related: [7853, 7443, 3527, 7929, 7899]
 ---
 
 # #7898 — Type-position names are not class reads
@@ -77,3 +77,15 @@ Done as planned.
 - **Class tests:** `issue-7840-prepared-class-values`, `issue-7446`, `issue-7488` and the closure-signature test pass.
   `issue-4584-standalone-prepared-class-cutover` "keeps the WasmGC host lane on its established class walker" fails on
   this branch, on main and at `3751db78` alike. It predates #7905 and is unrelated.
+
+**Review of PR #7935 (`45d00680`): REQUEST-CHANGES**, two Mediums and three Lows:
+- **M1, orphaned doc comment:** `isTypePosition` was inserted between `isCommaExpression` and its doc comment. Fixed.
+- **M2, near-duplicate predicates:** `isValueReference` (`intrinsic-prototype-writes.ts`) and
+  `isTypeOnlyDomSurfaceSyntax` (`dom-capability.ts`). Filed as #7899, because folding them changes those callers and
+  needs its own measurement.
+- **L3, placement:** kept beside its sibling `isNonReferenceName`.
+- **L4, conservative false reads remain:** `implements C`, `interface I extends C`, a computed key in a type literal.
+  These are sound; #7899's probe set covers them.
+- **L5, test breadth:** added rows on both policies. An `as` cast, a `satisfies` check, a type argument and a type
+  predicate are no longer refused as class reads; each prepares or reaches its own build-stage type refusal.
+
