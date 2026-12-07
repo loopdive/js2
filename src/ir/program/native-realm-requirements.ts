@@ -299,7 +299,7 @@ const pinnedMembers =
       (use) =>
         use.feature === "js.object.has-own" && (use.constantKey === "prototype" || use.constantKey === undefined),
     );
-    const mutatesPrototype = (ctor: string) =>
+    const addressesPrototype = (ctor: string) =>
       uses.some(
         ({ receiverIntrinsicSelector }) =>
           receiverIntrinsicSelector !== undefined && NATIVE_VALUE_INTRINSICS[receiverIntrinsicSelector] === ctor,
@@ -312,8 +312,7 @@ const pinnedMembers =
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
       if (!uses.some(creates) && !named.has(prototype)) {
-        // (#7915) A read of the constructor's `prototype` reaches its members as a created object's would.
-        if (!named.has(ctor) || (!queriesPrototype && !readsPrototype && !mutatesPrototype(ctor))) return [];
+        if (!named.has(ctor) || (!queriesPrototype && !addressesPrototype(ctor))) return [];
         // Presence and mutation only need the descriptor. Another read can expose its value through an alias.
         if (!readsPrototype) return [prototype];
       }

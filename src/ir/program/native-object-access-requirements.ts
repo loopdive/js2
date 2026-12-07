@@ -42,7 +42,7 @@ export interface NativeObjectAccessUse {
   readonly constantKey?: string;
   /** (#7354 G1) A selector contract's constant selector, its last argument (`js.object.intrinsic`'s id). */
   readonly selector?: number;
-  /** Direct realm intrinsic receiver of a constant `prototype` write or delete. */
+  /** Direct realm intrinsic receiver of a constant `prototype` read, descriptor query, write or delete. */
   readonly receiverIntrinsicSelector?: number;
 }
 export interface NativeObjectGetterDemand {
@@ -76,6 +76,13 @@ interface Issued {
   readonly authentication: PreparedIrSettlement;
 }
 const issued = new WeakMap<NativeObjectAccessRequirements, Issued>();
+/** The accesses of a constructor's `prototype` that tie the use to that constructor (`receiverIntrinsicSelector`). */
+const PROTOTYPE_ADDRESSING: ReadonlySet<string> = new Set([
+  "js.object.get",
+  "js.object.own-descriptor",
+  "js.object.set",
+  "js.object.delete",
+]);
 function fail(detail: string): never {
   throw new Error("native object access requirements: " + detail);
 }
@@ -359,7 +366,7 @@ function calculate(demands: NativeStringValueDemands) {
     const receiver = creation?.instruction;
     const receiverIntrinsicSelector =
       constantKey === "prototype" &&
-      (feature === "js.object.set" || feature === "js.object.delete") &&
+      PROTOTYPE_ADDRESSING.has(feature) &&
       receiver?.kind === "call" &&
       irOrdinaryObjectCallableDeclaration(receiver.target)?.feature === "js.object.intrinsic"
         ? selectorOf(receiver, definitions)
