@@ -241,15 +241,27 @@ var out = String(present && owns.call(p, "valueOf") && owns.call(described, "val
     SLOW,
   );
 
+  // (#7916) A read of the constructor's `prototype` through a variable holds the prototype, so the realm answers it.
+  it.each([
+    ["S.prototype", "var out = String(S.prototype === String.prototype);"],
+    [
+      "Object.getOwnPropertyDescriptor(S, 'prototype')",
+      `var d = Object.getOwnPropertyDescriptor(S, "prototype");
+var out = [d.value === String.prototype, d.writable, d.enumerable, d.configurable].join();`,
+    ],
+    ["({}) instanceof S", "var out = String(({}) instanceof S);"],
+  ])(
+    "answers %s as node",
+    (_label, body) => agreesWithNode(`var S = String;\n${body}${CALLS}`, true, runnerOptions()),
+    SLOW,
+  );
+
   // A dynamic query of a key the realm lacks (through a variable) aborts, inside `try` / `catch` and inside an
   // `assert.throws`-shaped function alike: never caught, never `undefined`.
   const CHECK = `function check(f) { try { f(); } catch (e) { return "caught"; } return "none"; }\nvar S = String;\n`;
   it.each([
-    ["S.prototype", "return S.prototype;"],
-    ["Object.getOwnPropertyDescriptor(S, 'prototype')", 'return Object.getOwnPropertyDescriptor(S, "prototype");'],
     ["S.prototype = 1", "S.prototype = 1;"],
     ["Object.defineProperty(S, 'prototype', …)", 'Object.defineProperty(S, "prototype", {value: 1});'],
-    ["({}) instanceof S", "return ({}) instanceof S;"],
     ["a static of Number through a variable", "var N = Number; return N.isNaN;"],
   ])(
     "aborts %s",
