@@ -418,6 +418,7 @@
         "src/runtime/wasmgc/values/string-char-code-at-body.ts",
         "src/runtime/wasmgc/values/string-substring-body.ts",
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
+        "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
         "src/runtime/wasmgc/values/string-whitespace.ts",
         "src/runtime/wasmgc/values/string-flatten-bodies.ts",
         "src/runtime/wasmgc/values/string-utf8-decode-bodies.ts",
@@ -15737,6 +15738,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-string-equality.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -18038,6 +18044,11 @@
     },
     {
       "path": "src/ir/program/dynamic-array-push.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/program/dynamic-number-format-methods.ts",
       "state": "clean",
       "layer": "ir-program"
     },

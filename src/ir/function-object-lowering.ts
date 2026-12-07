@@ -2,7 +2,7 @@
 
 // Canonical prepared function values and ordered property calls. The AST driver
 // supplies its current recursive/coercion operations; this module never imports it.
-import { NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
+import { isNativeNumberDecimalFormatMethod, NATIVE_REALM_CATALOG } from "../runtime/contracts/native-realm-catalog.js";
 import { NATIVE_STRING_METHOD_NAMES } from "./program/builtin-prototype-keys.js";
 import { ts } from "../ts-api.js";
 import type { IrFunctionBuilder } from "./builder.js";
@@ -250,12 +250,20 @@ export function onPreparedDynamicLane(resolver: LaneResolver): boolean {
   return createsFunctionObjects(resolver);
 }
 
-/** A primitive method call that reads a mutable String.prototype method through the realm. */
-export function primitiveRealmStringMethodCall(
+/** Reads a held primitive method through its mutable realm prototype. */
+export function primitiveRealmMethodCall(
   access: ts.PropertyAccessExpression,
   checker: ts.TypeChecker | undefined,
+  receiverType?: IrType,
 ): boolean {
-  if (!NATIVE_STRING_METHOD_NAMES.has(access.name.text) || !checker) return false;
+  const method = access.name.text;
+  if (isNativeNumberDecimalFormatMethod(method)) {
+    if (receiverType) return asVal(receiverType)?.kind === "f64";
+    return (
+      checker !== undefined && (checker.getTypeAtLocation(access.expression).flags & ts.TypeFlags.NumberLike) !== 0
+    );
+  }
+  if (!NATIVE_STRING_METHOD_NAMES.has(method) || !checker) return false;
   const flags = checker.getTypeAtLocation(access.expression).flags;
   return (flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) !== 0;
 }
@@ -264,9 +272,12 @@ export function primitiveRealmStringMethodCall(
 export function usesCarrierMethodCall(
   access: ts.PropertyAccessExpression,
   cx: { readonly checker?: ts.TypeChecker; readonly resolver?: Parameters<typeof createsFunctionObjects>[0] },
-  dynamicReceiver = false,
+  receiverType?: IrType,
 ): boolean {
-  return createsFunctionObjects(cx.resolver) && (dynamicReceiver || primitiveRealmStringMethodCall(access, cx.checker));
+  return (
+    createsFunctionObjects(cx.resolver) &&
+    (receiverType?.kind === "dynamic" || primitiveRealmMethodCall(access, cx.checker, receiverType))
+  );
 }
 
 /**

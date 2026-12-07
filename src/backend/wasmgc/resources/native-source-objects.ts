@@ -122,6 +122,7 @@ import {
 import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
+import { buildNumberExactDecimalBody } from "../../../runtime/wasmgc/values/number-exact-decimal-body.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
   nativeDescriptorStringWrapperType,
@@ -717,6 +718,11 @@ const ROWS = {
         lengthKey: d.lengthKey,
       });
     },
+  },
+  "js.object.number-format-exact": {
+    signature: { params: [F64, I32, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildNumberExactDecimalBody(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
   },
   "js.object.wrapper-data": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
