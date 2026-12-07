@@ -98,8 +98,9 @@ describe("keyed native ordinary Get result proof", () => {
   // (#7382, expected-limit pin until #7463) A returned callable is a function value whose `name` is a native string
   // and whose creation calls the realm's `js.object.init-function`. With the program's native string values
   // reserved and passed (as the resource-join fixture does), filling the getter bodies stops there by name. The
-  // behaviour runs end to end against node in tests/issue-7354-o2-accessors.test.ts; when #7463 serves the realm
-  // here, the fill passes and the dispatch run below executes (each evaluation a fresh closure that returns 7).
+  // behaviour runs end to end against node in tests/issue-7354-o2-accessors.test.ts. When #7463 serves the realm
+  // here the fill stops throwing and this row fails at the pin; un-pin it by replacing the `toThrow` expectation with
+  // a plain fill call, and the dispatch proof below runs (each evaluation a fresh closure that returns 7).
   it.each([false, true])(
     "preserves the returned capturing callable through actual C2 dispatch, decoded=%s (pinned until #7463)",
     (decoded) => {

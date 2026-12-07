@@ -252,15 +252,23 @@ describe("#7354 D1 — the dynamic value on the Prepared standalone path", () =>
     expect(await refusal(`${ID}export function main(): number {\n  ${body}\n}\n`)).toContain(expected);
   });
 
-  it.each([
-    [
-      "an exported `any` contract (a host boundary)",
-      "export function f(v: any): any { return v; }\n",
-      "complete synchronous",
-    ],
-  ])("keeps %s refused", async (_label, source, expected) => {
-    expect(await refusal(source + "export function main(): number { return f(1) === 1 ? 1 : 0; }\n")).toContain(
-      expected,
+  // (#7833) On the standalone carrier-export projection no host calls an exported `any` contract: its export is its
+  // function value, a global, while a numeric `main` keeps its direct export and calls `f` directly.
+  it("exports an `any` contract as its function value", async () => {
+    const source =
+      "export function f(v: any): any { return v; }\n" +
+      "export function main(): number { return f(1) === 1 ? 1 : 0; }\n" +
+      "var c = 0;\nif (c !== 0) throw 1;\n";
+    expect(await run(source)).toBe(1);
+    await yieldToRpc();
+    const exports = WebAssembly.Module.exports(
+      new WebAssembly.Module((await compile(source, options("standalone"))).binary),
+    );
+    expect(exports).toEqual(
+      expect.arrayContaining([
+        { name: "f", kind: "global" },
+        { name: "main", kind: "function" },
+      ]),
     );
   });
 
@@ -439,10 +447,11 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
       },
     }) as unknown as IrInstrIntrinsic;
 
+  const NO_REALM_DEMAND = { toBoolean: false, bigInts: false };
   it("reserves the `undefined` probe only when the manifest bound it to the native function", () => {
     // (#7354 Str) A carried string selects strict equality's string arm only together with strict equality.
-    expect(selectNativeDynamicValues([probe("host")], true)).toBeUndefined();
-    expect(selectNativeDynamicValues([probe("runtime")], true)).toEqual({
+    expect(selectNativeDynamicValues([probe("host")], true, NO_REALM_DEMAND)).toBeUndefined();
+    expect(selectNativeDynamicValues([probe("runtime")], true, NO_REALM_DEMAND)).toEqual({
       strictEq: false,
       strictEqStrings: false,
       stringCompare: false,
@@ -454,6 +463,7 @@ describe("#7354 D1 — the native dynamic-value resources", () => {
       isFunction: false,
       unsupported: false,
       unsupportedAt: false,
+      bigInts: false,
     });
   });
 

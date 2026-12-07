@@ -6,7 +6,10 @@ import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservat
 import { buildObjectSameValueBody } from "../src/runtime/wasmgc/values/object-same-value-body.js";
 import { buildBoxNumberType } from "../src/runtime/wasmgc/values/primitive-layouts.js";
 import type { ValType, Instr } from "../src/wasm/model/instructions.js";
-it("SameValue treats different NaN payloads as equal and signed zeros as distinct", () => {
+it.each([
+  ["SameValue", undefined, Object.is],
+  ["strict equality", "number-equal", (a: number, b: number) => a === b],
+] as const)("%s follows the numeric NaN and signed-zero rule", (_label, numberEquality, equal) => {
   const module = createEmptyModule(),
     tx = new PhysicalModuleReservations(module);
   const ext: ValType = { kind: "externref" },
@@ -47,6 +50,7 @@ it("SameValue treats different NaN payloads as equal and signed zeros as distinc
       typeofBigIdx: no.handle,
       unboxNumIdx: unbox.handle,
       unboxBoolIdx: no.handle,
+      ...(numberEquality ? { numberEquality } : {}),
       bigint: { kind: "carrier", equalIdx: bigEq.handle },
       anyStrTypeIdx: -1,
       strFlattenIdx: undefined,
@@ -85,18 +89,30 @@ it("SameValue treats different NaN payloads as equal and signed zeros as distinc
   };
   for (const a of bits)
     for (const b of bits) {
-      expect(compare(a, b), `${a.toString(16)} vs ${b.toString(16)}`).toBe(Number(Object.is(asNumber(a), asNumber(b))));
+      expect(compare(a, b), `${a.toString(16)} vs ${b.toString(16)}`).toBe(Number(equal(asNumber(a), asNumber(b))));
     }
 });
 
 it("replays only the exact semantic correction before historical receipts", async () => {
   const { readFileSync } = await import("node:fs");
-  const { sameValueNaNPath, applySameValueNaNCorrection, beforeSameValueNaNCorrection, beforeStrictEqualityFold } =
-    await import("./helpers/same-value-nan-correction.js");
-  // #7354 D1: the strict-equality fold is a later reviewed edit; its inverse yields the NaN-corrected source.
-  const folded = readFileSync(new URL("../" + sameValueNaNPath, import.meta.url), "utf8");
+  const {
+    sameValueNaNPath,
+    applySameValueNaNCorrection,
+    beforeFirstOperandStrictEquality,
+    beforeSameValueNaNCorrection,
+    beforeStrictEqualityFold,
+  } = await import("./helpers/same-value-nan-correction.js");
+  const dispatched = readFileSync(new URL("../" + sameValueNaNPath, import.meta.url), "utf8");
+  const folded = beforeFirstOperandStrictEquality(dispatched);
   const current = beforeStrictEqualityFold(folded);
-  expect(beforeSameValueNaNCorrection(sameValueNaNPath, folded)).toBe(applySameValueNaNCorrection(current, true));
+  const restored = applySameValueNaNCorrection(current, true);
+  expect(beforeSameValueNaNCorrection(sameValueNaNPath, dispatched)).toBe(restored);
+  expect(beforeSameValueNaNCorrection(sameValueNaNPath, folded)).toBe(restored);
+  for (const altered of [dispatched + "\n// outside edit\n", dispatched.replace('op: "return"', 'op: "nop"')]) {
+    expect(altered).not.toBe(dispatched);
+    expect(() => beforeFirstOperandStrictEquality(altered)).toThrow("source mismatch");
+    expect(() => beforeSameValueNaNCorrection(sameValueNaNPath, altered)).toThrow("source mismatch");
+  }
   expect(() => beforeStrictEqualityFold(folded.replace('op: "f64.eq"', 'op: "f64.ne"'))).toThrow("source mismatch");
   const before = applySameValueNaNCorrection(current, true);
   expect(before).not.toBe(current);

@@ -1,4 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { BIGINT_ID } from "../../../runtime/contracts/native-realm-catalog.js";
+import type { NativeBigIntReservations } from "../resources/native-bigint.js";
 import type { AllocSiteId } from "../../../ir/core/nodes.js";
 import { closureInvocationKind } from "../../../ir/core/closure-invocation-callables.js";
 import type { IrStringEncoding } from "../../../ir/core/string-types.js";
@@ -18,6 +20,7 @@ import { nativeStringInvocationRequirements } from "./native-invocation-abi.js";
 import { selectNativeBooleans, type NativeBooleanSelection } from "./native-primitive-boundary-abi.js";
 import type { PreparedIrProgramFailure } from "../../../ir/program/prepared-contracts.js";
 import { REGEXP_MATCH_CONTRACTS } from "../../../runtime/contracts/native-realm-catalog.js";
+import { nativeRealmNeedsToBoolean } from "../resources/native-source-objects.js";
 import {
   collectNativeStringValueDemands,
   nativeStringsReachCarrier,
@@ -280,8 +283,16 @@ export function selectNativeLiteralDemand(
   }
 }
 
-/** The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives. */
-const REGEXP_MATCHING: ReadonlySet<string> = new Set(["js.object.is-regexp", ...REGEXP_MATCH_CONTRACTS]);
+/**
+ * The realm contracts that read a RegExp object's matcher, so need the VM even where no literal survives, and (#7699)
+ * the construction, whose matcher is the literal table's carrier.
+ */
+const REGEXP_MATCHING: ReadonlySet<string> = new Set([
+  "js.object.is-regexp",
+  "js.object.construct-regexp",
+  "js.object.regexp-global",
+  ...REGEXP_MATCH_CONTRACTS,
+]);
 
 /** Descriptive selection only; coordinator acceptance remains mandatory. */
 export function planNativeStringValuePhysical(
@@ -336,6 +347,13 @@ export function planNativeStringValuePhysical(
   const dynamicValues = selectNativeDynamicValues(
     demands.intrinsics.filter((row) => executable(row.occurrence)).map((row) => row.instruction),
     nativeStringsReachCarrier(demands),
+    {
+      toBoolean: nativeRealmNeedsToBoolean(
+        realmRequirements?.description.intrinsics ?? [],
+        objectUses.map(({ feature }) => feature),
+      ),
+      bigInts: realmRequirements?.description.intrinsics.includes(BIGINT_ID) === true,
+    },
   );
   const numeric =
     invocation ||
@@ -739,11 +757,16 @@ export function nativeStringValueReservationInventory(
 ): readonly NativeStringValueResourceRow[] {
   return ownerFor(pack).rows;
 }
-/** `closureRoot`: the realm's closure wrapper root (the source closures', if any), which the function test reads. */
+/**
+ * `realm`, where the program has one: its closure wrapper root (the source closures', if any), which the function test
+ * reads, and (#7732) its BigInt carriers, which the dynamic value's BigInt arms read.
+ */
 export function fillNativeStringValueResources(
   tx: PhysicalModuleReservations,
   pack: NativeStringValueReservations,
-  closureRoot: TypeReservation | undefined,
+  realm:
+    | { readonly closures: { readonly root: TypeReservation }; readonly bigints: NativeBigIntReservations }
+    | undefined,
 ): void {
   const owner = ownerFor(pack);
   if (owner.filled) fail("duplicate native string value fill");
@@ -757,7 +780,8 @@ export function fillNativeStringValueResources(
     });
     if (pack.number.booleanBoxes) fillNativeBooleanBoxResources(tx, pack.number.booleanBoxes);
     if (pack.number.booleans) fillNativeBooleanResources(tx, pack.number.booleans);
-    if (pack.number.dynamicValues) fillNativeDynamicValueResources(tx, pack.number.dynamicValues, closureRoot);
+    if (pack.number.dynamicValues)
+      fillNativeDynamicValueResources(tx, pack.number.dynamicValues, realm?.closures.root, realm?.bigints);
   }
   if (pack.equality) fillNativeStringEqualityResources(tx, pack.equality);
   if (pack.output) fillNativeStringOutputResources(tx, pack.output);

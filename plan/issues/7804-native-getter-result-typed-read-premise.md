@@ -36,7 +36,8 @@ tried on 1a5c3c3f (2026-12-05), each with `nativeBooleanBox: true`:
 | 8 | typed parameter `function read(o: O): boolean` | ir/from-ast: unsupported type in Phase 1 (read) |
 | 9 | typed factory `function make(): O` | unsupported type in Phase 1 (make) |
 
-Until then the Boolean rows of both files are pinned (PR #7864): each asserts shape 1's refusal
+Until then the Boolean rows of both files, and the getter-invocation row "reports unsupported getter result
+conversion" (#7813), are pinned (PR #7864): each asserts shape 1's refusal
 (`typedBooleanGetter`, `tests/helpers/native-getter-invocation-fixture.ts`) and stops; the rows' bodies stay intact
 and their titles say "pinned until #7804". Scope: the Boolean rows only. The callable rows are pinned at the
 `js.object.init-function` fixture limit and belong to #7463.

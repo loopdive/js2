@@ -14,6 +14,7 @@ import {
   storeOwnDataValue,
 } from "./ordinary-object-descriptor-common.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
+import { CLOSURE_BAG_FIELD_IDX } from "./closure-layouts.js";
 
 export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOperands {
   readonly entryTypeIdx: number;
@@ -26,6 +27,8 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly defineAccessor: FuncHandle;
   readonly keyBefore: FuncHandle;
   readonly writeOwn: FuncHandle;
+  /** (#7739) Where the realm holds an identity-only or fixed row: the dispatch to its named abort. */
+  readonly unmodelled?: FuncHandle;
 }
 const get = (index: number): Instr => ({ op: "local.get", index });
 const set = (index: number): Instr => ({ op: "local.set", index });
@@ -42,11 +45,15 @@ export function entryField(d: BuiltinFunctionPropertyOperands, local: number, fi
 /** (#7609) Whether the realm holds an ordinary object the catalog models only as an identity (the global object). */
 export const holdsIdentityOnlyObject = (d: Pick<BuiltinFunctionPropertyOperands, "objects">): boolean =>
   d.objects.some((object) => object.identityOnly);
+/** Whether the realm holds an entry or (#7609, #7826) an object carrying the catalog mark `mark`. */
+const holdsMarked = (
+  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects">,
+  mark: "identityOnly" | "fixed",
+): boolean => [...d.entries, ...d.objects].some((row) => row[mark]);
 /** (#7350 B3a) Whether the realm holds an entry or (#7609) an object the catalog models only as an identity. */
-const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean =>
-  d.entries.some((entry) => entry.identityOnly) || holdsIdentityOnlyObject(d);
+const holdsIdentityOnly = (d: BuiltinFunctionPropertyOperands): boolean => holdsMarked(d, "identityOnly");
 /** The run-time abort where the object `storage` pushes (a `$Object`) carries the mark `flag`. */
-const abortWhereMarked = (
+export const abortWhereMarked = (
   objectTypeIdx: number,
   storage: readonly Instr[],
   flag: number,
@@ -59,27 +66,30 @@ const abortWhereMarked = (
   { op: "if", blockType: empty, then: onMarked },
 ];
 /**
- * (#7580) The abort of a write about to take effect on a fixed bag (`BUILTIN_FIXED_FLAG`), which `storage` pushes: the
- * IR answers its statics without reading them, so no define, [[Set]] or delete may change one, whatever route reached
- * the object. Emitted only where the realm holds such an entry.
+ * (#7580) The abort of a write about to take effect on fixed storage (`BUILTIN_FIXED_FLAG`), which `storage` pushes:
+ * a function's bag or (#7826) a plain object. The Prepared path answers its fixed properties without reading them, so
+ * no define, [[Set]] or delete may change one, whatever route reached the object. Emitted only where the realm holds a
+ * fixed entry or object.
  */
 export const abortWhereFixed = (
-  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objectTypeIdx">,
+  d: Pick<BuiltinFunctionPropertyOperands, "entries" | "objects" | "objectTypeIdx" | "unmodelled">,
   storage: readonly Instr[],
 ): Instr[] =>
-  d.entries.some((entry) => entry.fixed) ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG) : [];
+  holdsMarked(d, "fixed")
+    ? abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG, abortUnmodelledRow(d, storage))
+    : [];
 /** The run-time abort where the object `object` leaves is identity-only (`BUILTIN_IDENTITY_ONLY_FLAG`). */
 const abortIfIdentityOnly = (
-  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx">,
+  d: Pick<BuiltinFunctionPropertyOperands, "objectTypeIdx" | "unmodelled">,
   object: readonly Instr[],
-): Instr[] => abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG);
+): Instr[] => abortWhereMarked(d.objectTypeIdx, object, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, object));
 /**
  * (#7609) The seal of what the realm does not model of the ordinary object `object` leaves, beyond its own
  * properties: its own keys, its extensibility and its [[Prototype]] link. Emitted only where the realm holds an
  * identity-only object.
  */
 export function abortIfUnmodelled(
-  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx">,
+  d: Pick<BuiltinFunctionPropertyOperands, "objects" | "objectTypeIdx" | "unmodelled">,
   object: readonly Instr[],
 ): Instr[] {
   return holdsIdentityOnlyObject(d) ? abortIfIdentityOnly(d, object) : [];
@@ -106,9 +116,54 @@ export function findInStorage(
     },
   ];
 }
+/**
+ * (#7739) The abort of what the realm does not model of the identity-only or fixed storage (an `$Object`) `storage`
+ * leaves: the kernel's dispatch to the named abort of the row it is (`buildUnmodelledDispatch`).
+ */
+function abortUnmodelledRow(
+  d: Pick<BuiltinFunctionPropertyOperands, "unmodelled">,
+  storage: readonly Instr[],
+): Instr[] {
+  return [...storage, { op: "extern.convert_any" }, call(d.unmodelled!), { op: "unreachable" }];
+}
+/**
+ * (#7739) `(storage) -> never`: the call of the named abort of the identity-only entry or object whose storage (its
+ * bag, or itself) `storage` is, so a trap's innermost frame names the catalog row (`<realm>:builtins:unmodelled:<id>`).
+ * The marks it serves are set on those rows alone; a realm with one row calls its abort directly.
+ */
+export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
+  const asObject: Instr[] = [{ op: "any.convert_extern" }, { op: "ref.cast", typeIdx: d.objectTypeIdx }];
+  const rows = [
+    ...d.entries.map(({ unmodelledAbort, singleton, typeIdx }) => ({
+      abort: unmodelledAbort,
+      storage: [
+        { op: "global.get", index: singleton },
+        { op: "ref.as_non_null" },
+        { op: "struct.get", typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+      ] as Instr[],
+    })),
+    ...d.objects.map(({ unmodelledAbort, global }) => ({
+      abort: unmodelledAbort,
+      storage: [{ op: "global.get", index: global }] as Instr[],
+    })),
+  ].flatMap(({ abort, storage }) => (abort === undefined ? [] : [{ abort, storage }]));
+  const dispatch: Instr[] =
+    rows.length === 1
+      ? [call(rows[0]!.abort)]
+      : rows.flatMap(({ abort, storage }): Instr[] => [
+          get(0),
+          ...asObject,
+          ...storage,
+          ...asObject,
+          { op: "ref.eq" },
+          { op: "if", blockType: empty, then: [call(abort)] },
+        ]);
+  return { locals: [], body: [...dispatch, { op: "unreachable" }] };
+}
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
-  if (!d.provenOwnMisses.length) return abortIfIdentityOnly(d, storage);
+  if (!d.provenOwnMisses.length)
+    return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
     { op: "global.get", index: singleton },
@@ -126,7 +181,7 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
     },
   ]);
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
-    { op: "block", blockType: empty, body: [...proven, { op: "unreachable" }] },
+    { op: "block", blockType: empty, body: [...proven, ...abortUnmodelledRow(d, storage)] },
   ]);
 }
 
