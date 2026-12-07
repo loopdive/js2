@@ -40,6 +40,8 @@ export interface NativeRealmIntrinsic {
    * constructor row proves its absence (see {@link provesConstructorOwnMiss}).
    */
   readonly identityOnly?: readonly string[];
+  /** Complete initial string-key set for ordinary reads of a partially materialized singleton. */
+  readonly initialStringKeys?: readonly string[];
   /**
    * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
    * `src/ir/realm-static-call.ts`; (#7826) a RegExp's flags, which the realm's RegExp VM reads from its matcher), which
@@ -388,13 +390,35 @@ interface PlainObject {
   readonly name: string;
   readonly methods: readonly Method[];
   readonly identityOnly?: readonly string[];
+  readonly constants?: readonly NativeRealmProperty[];
+  readonly initialStringKeys?: readonly string[];
   /** Its methods are enumerable (the console's are; Math's, like every ECMAScript built-in's, are not). */
   readonly enumerable?: true;
 }
+export const MATH_ID = intrinsicId("Math");
+const MATH_CONSTANTS = ["E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"] as const;
+/** ECMA-262 2026 §21.3.2, including functions the Prepared evaluator does not implement. */
+const mathMethodKeys =
+  "abs acos acosh asin asinh atan atan2 atanh cbrt ceil clz32 cos cosh exp expm1 floor fround f16round hypot imul log log1p log10 log2 max min pow random round sign sin sinh sqrt sumPrecise tan tanh trunc".split(
+    " ",
+  );
+/** Complete initial string-key set; symbol keys remain unknown on a partial object. */
+const mathInitialKeys = Object.freeze([...mathMethodKeys, ...MATH_CONSTANTS]);
+export const initialObjectStringKeys = (id: string): readonly string[] | undefined =>
+  MODELLED_ROWS.get(id)?.initialStringKeys;
+export function unmodelledMathMethod(name: string): boolean {
+  return (
+    mathMethodKeys.includes(name) &&
+    !MODELLED_ROWS.get(MATH_ID)?.properties.some(({ key }) => key.kind === "string" && key.value === name)
+  );
+}
+
 const MATH: PlainObject = {
   name: "Math",
   methods: [["pow", 2, ["ToNumber", "Number::exponentiate"]]],
-  identityOnly: ["pow"],
+  identityOnly: ["pow", ...MATH_CONSTANTS],
+  constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
+  initialStringKeys: mathInitialKeys,
 };
 /** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
 const CONSOLE: PlainObject = {
@@ -424,7 +448,8 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
     normativeOptional: false,
     legacy: false,
     ...(identityOnly ? { identityOnly } : {}),
-    properties: methodProperties(name, methods, enumerable),
+    ...(plain.initialStringKeys ? { initialStringKeys: plain.initialStringKeys } : {}),
+    properties: [...methodProperties(name, methods, enumerable), ...(plain.constants ?? [])],
   };
   const callables = methods.map(([method, length, requires], index): NativeRealmIntrinsic => {
     const methodId = methodIds[index]!;
@@ -714,6 +739,8 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
 ]);
+/** A read of the same Math singleton with its ordinary property contract. Identity-only reads keep their selector. */
+export const MATH_OWN_PROPERTIES_SELECTOR = NATIVE_VALUE_INTRINSICS.length;
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
   String: "",
