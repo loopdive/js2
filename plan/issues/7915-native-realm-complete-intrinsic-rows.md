@@ -14,13 +14,15 @@ goal: ir-full-coverage
 horizon: m
 assignee: "ttraenkler/L7704"
 parent: 7350
-related: [7350, 7739, 7897, 7609, 7561, 7816]
+related: [7350, 7739, 7897, 7609, 7561, 7816, 7566]
 # 2026-12-07: id reserved for ttraenkler/L7704 by the lead (plan-only first; code after the lead accepts the plan).
 ---
 
 # #7915: complete intrinsic rows in the native realm
 
 Plan only. The lead reviews it before any code is written.
+
+**Line references** are against main `2958a098` (2026-12-07). Measurements name their own base.
 
 ## Problem (measured)
 
@@ -50,7 +52,7 @@ catalog lists them completely.
 
 When a kernel operation reaches such a row for any other key, the outcome cannot be proven, so it calls the row's
 named abort, `<realm>:builtins:unmodelled:<id>` (`buildUnmodelledDispatch`,
-`builtin-function-property-bodies.ts:134`). The operations that reach it are:
+`builtin-function-property-bodies.ts:137`). The operations that reach it are:
 
 - [[Get]] and [[GetOwnProperty]];
 - `hasOwnProperty` and `propertyIsEnumerable`;
@@ -85,9 +87,9 @@ What the files do, from a source scan:
 The realm already has the mechanism; it is not used for these rows. The wrapper families (String, Number, Boolean)
 hold their prototype rows whole, with no `identityOnly`. Every member is a catalog row and a
 `NATIVE_VALUE_INTRINSICS` value. It is pinned by the family table `pinnedMembers`
-(`src/ir/program/native-realm-requirements.ts:279`), which holds the members a constant key names, or all of them
+(`src/ir/program/native-realm-requirements.ts:280`), which holds the members a constant key names, or all of them
 where a key is computed. A call of a member without an algorithm is the dispatcher's run-time abort
-(`src/backend/wasmgc/program/native-realm.ts:341`). So shape queries pass, and only a call traps.
+(`src/backend/wasmgc/program/native-realm.ts:342`). So shape queries pass, and only a call traps.
 
 #7915 extends that one mechanism instead of adding per-intrinsic code:
 
@@ -102,9 +104,42 @@ where a key is computed. A call of a member without an algorithm is the dispatch
      and with no new predicate.
    - The NATIVE_VALUE_INTRINSICS rows are appended, since the list is positional. `MATH_OWN_PROPERTIES_SELECTOR` is
      `length`, so it moves with them; the plan keeps it last.
-3. **Math's missing members become catalog rows.** Today Math has callable rows only for `pow` and the extrema; the
-   other ES methods are a name list, `mathMethodKeys`. They become `members("Math", …)` rows marked "unavailable",
-   built like Date's.
+3. **Math's members become catalog rows, from one source shared with #7566.**
+   - Today Math has callable rows only for `pow` and the extrema. The other ES methods are a name list,
+     `mathMethodKeys`, beside a separate registry: `MATH_METHODS` / `IR_MATH_METHOD_TABLE`
+     (`src/ir/math-method-table.ts:34`). That registry is #7566's library surface; it holds each member's arity and
+     intrinsic.
+   - **One member table.** The names and arities move to `src/shared/contracts/` beside `math-extrema.ts`, below
+     both the catalog and the IR. `MATH_METHODS` keys its plans by that table, and the catalog builds Math's rows from
+     it: `length` is the arity.
+   - **No blanket "unavailable".** A row is `"native"` exactly when the realm holds a Prepared callable body for its
+     intrinsic, and "unavailable" otherwise. Today that is `pow` and the extrema. #7566's Prepared callable resource
+     (its slice 12) is the one predicate that turns more members on.
+   - **Sequencing:** S2 follows #7566's Prepared-callable slice, or ships the shared table with that predicate
+     returning today's answer, so the provider slice flips a row without editing it. Before S2's code I agree which
+     of the two with #7566's lane on #7526. #7566's slice 10 ("Math as a value", `prop-desc`, `length`/`name`) is
+     the same goal for Math, so S2 is that slice's realm half, not a second implementation.
+
+   **Behaviour change S2 makes (review finding 1).** Two IR decisions read `unmodelledMathMethod`; with every member
+   a row, both answer as for a modelled member:
+   - `identifier-read.ts:94` refuses at build time a dynamic call of a Math member without a row ("Math.<m> has no
+     materialized function for a dynamic call"). After S2 it no longer refuses: `var f = Math.sin; f(1)` compiles,
+     and the call is the dispatcher's run-time abort (named by S5), or #7566's body where one exists. Today's refusal
+     is a claim and then a withdrawal, which the IR rule forbids, so the run-time abort is the intended answer.
+   - `source-plain-objects.ts:200` lets the plain-object model own a Math read unless the member is unmodelled. After
+     S2 it owns every member read, so `mathOwnProperties` decides as for any modelled member.
+   - **Lane:** both are reached only through `realmIntrinsicRead` (`identifier-read.ts:136`). That returns a row only
+     where `resolver.createsFunctionObjects()` holds, which is `nativeDynamicLane(policy)` with native strings
+     (`source-dynamic-contracts.ts:331`). The ordinary gc IR lane never reaches them, so gc output is unaffected.
+
+   | Program (Prepared, standalone) | Before (measured, `83fcea00`) | After S2 (expected) |
+   |---|---|---|
+   | `var f = Math.sin; f(1)` | compile error: `identifier "Math" is not in scope` | compiles; the call is the named run-time abort `builtins:unavailable:%Math.sin%` |
+   | `var f = Math.exp; f(0) === 1` | compile error, as above | the same, until #7566's provider makes `exp` `"native"`; then pass |
+   | `var f = Math.max; f(1, 2) === 2` | pass | pass, unchanged |
+   | `Object.getOwnPropertyDescriptor(Math, "sin")` | trap `builtins:unmodelled:%Math%` | pass |
+
+   S2 adds these four rows as tests.
 4. **The global object** is a different shape and is a separate slice (see below). Its own properties are:
    - the ES global value properties `NaN`, `Infinity` and `undefined` ({!w, !e, !c});
    - the global functions and constructors ({w, !e, c});
@@ -141,7 +176,7 @@ those 40 descriptor probes. So `heldWith` is not the gap.
 
 **Experiment 3 (measured, main `83fcea00`, 2026-12-07): the Date-pinning hypothesis is confirmed.**
 - **Why Date lagged:** the Date family in `HELD_FAMILIES` pins a fixed list, `pinned: () => DATE_TIME_METHODS…`
-  (`native-realm-requirements.ts:364`). RegExp uses `pinnedMembers`, which holds the members a constant key names.
+  (`native-realm-requirements.ts:371`). RegExp uses `pinnedMembers`, which holds the members a constant key names.
 - **Change:** experiment 1, plus the Date family's `pinned` replaced by
   `pinnedMembers([{ name: "Date", creates: create-date, always: DATE_TIME_METHODS }])`, in RegExp's shape.
 - **Result:** `%Date.prototype%` rises from 25 to **69 of 93** ES5 files (79 of 112 files in all).
@@ -149,13 +184,23 @@ those 40 descriptor probes. So `heldWith` is not the gap.
   `toGMTString` values, `defineProperty` tests that call the member, and `assertRelativeDateMs`. All of them trap at
   the unnamed `__js_value_unsupported_at`, which is S5's target.
 
-| Slice | Rows | Single-blocker files (ES5) | Yield |
-|---|---|---|---|
-| S1: Date.prototype + RegExp.prototype complete and in the pinning table | 2 | 177 (156) | **110 ES5 measured** (Date.prototype 69, RegExp.prototype 41; experiments 1 and 3) |
-| S2: Math + Object statics complete (Math members as catalog rows) | 2 | 52 (42) | estimate ~35 ES5: almost all are shape tests |
-| S3: the small rows (Array, Number, String, RegExp, Date, Boolean, Function) | 7 | 12 (9) | estimate ~8 ES5 |
-| S4: global object: catalog value properties and global functions, then #7609-backed dynamic keys | 1 | 64 (61) | estimate: ~15 from catalog data alone (`NaN`/`Infinity`/descriptor tests); the rest need dynamic global keys |
-| S5: named abort for calls of unavailable members | all | 0 directly | re-buckets the call failures by member |
+**Binary size, S1 (measured, `83fcea00`):**
+- **Method:** experiments 1 and 3 on the 180 files of the two rows, with the census recording each Prepared binary's
+  length. The census edit was local and not committed.
+- **Result, against the same files on base:** median **+495 B (+0.42 %)** on a 96 KB median binary; minimum −292 B;
+  maximum **+35,702 B (+20.6 %)**.
+- **The cost is concentrated:** 18 of the 180 files grow by more than 10 KB. These are the computed-key programs,
+  for example `defineProperty/15.2.3.6-3-171-1.js` (270 KB → 306 KB), which pin every Date.prototype member: about
+  45 function objects with their descriptors and no bodies.
+- **The other 162** grow by under 10 KB, a median of a few hundred bytes.
+
+| Slice | Rows | Single-blocker files (ES5) | Yield | Size |
+|---|---|---|---|---|
+| S1: Date.prototype + RegExp.prototype complete and in the pinning table | 2 | 177 (156) | **110 ES5 measured** (Date.prototype 69, RegExp.prototype 41; experiments 1 and 3) | **measured:** median +495 B (+0.42 %), max +35.7 KB (+20.6 %) |
+| S2: Math + Object statics complete (Math rows from the shared member table) | 2 | 52 (42) | estimate ~35 ES5: almost all are shape tests | to be measured; a computed key on Math pins about 40 members (estimate) |
+| S3: the small rows (Array, Number, String, RegExp, Date, Boolean, Function) | 7 | 12 (9) | estimate ~8 ES5 | to be measured |
+| S4: global object: catalog value properties and global functions, then #7609-backed dynamic keys | 1 | 64 (61) | estimate: ~15 from catalog data alone (`NaN`/`Infinity`/descriptor tests); the rest need dynamic global keys | to be measured |
+| S5: named abort for calls of unavailable members | all | 0 directly | re-buckets the call failures by member | one abort function per realm that holds an unavailable member |
 
 **Order, by yield per unit of new code:** S1, then S2, then S3, then S4. This differs from the guess of "GlobalObject
 and Math first":
@@ -178,12 +223,17 @@ and Math first":
   **Coordination:** before S1's code, I ask the #7739 lane (L7699o) on #7526 whether any #7739 follow-up is in flight
   on that row. If one is, S1 merges main after it lands; it never takes an unmerged branch.
 - **#7897 (Math namespace embeds every library body):** that is the legacy codegen's global object
-  (`standalone-global-object-carriers.ts`), not the Prepared realm. No shared code. S2's new Math rows are
-  "unavailable", so they carry no library bodies; the S2 acceptance criteria pin that.
+  (`standalone-global-object-carriers.ts`), not the Prepared realm. No shared code. S2's Math rows add no
+  library body: a row is `"native"` only where its body already exists. The S2 acceptance criteria pin that.
 - **#7609 (the global object as a realm identity, in progress):** S4 builds on its row. Open PR #7961 ("share one
   Script global object with verified eval", #7363/#7609, branch `codex/global-eval-annexb-main-dec05`) changes the
   same global object. S4 starts only after #7961 lands, or after its lane agrees on #7526. The dynamic-key part needs
   #7609's storage decision, so S4 asks the lead before going past the catalog data.
+- **#7566 (correct Math library; #7895, #7896) and its slices 10 and 12:**
+  - #7566 owns which Math members have a Prepared body. S2 reads that answer from the shared member table and never
+    writes it, so there are no blanket "unavailable" rows for members #7566 implements.
+  - #7566's slice 10 ("Math as a value", `prop-desc`, `length`/`name`) is S2's goal for Math; S2 is its realm half.
+  - S2 starts only after agreeing with #7566's lane which lands first.
 - **#7816 (the ordinary Math object):** on main; its issue file still says `in-review`. Its `initialStringKeys` miss
   proof for Math is the precedent S2 extends: a complete Math row makes that list derived rather than hand-kept.
 
@@ -202,8 +252,12 @@ All changes stay inside the existing layering:
 - The wrapper families' complete-row path, reused as is.
 - Math's `mathMethodKeys` name list and `unmodelledMathMethod` disappear once Math's members are catalog rows; the
   rows become the one source of Math's key set.
-- `provesConstructorOwnMiss` is the one-off precursor of "a complete row proves a miss". S1 checks whether the
-  complete rows make it redundant, and removes it if so.
+- `provesConstructorOwnMiss` is the one-off precursor of "a complete row proves a miss". It has two Prepared consumers:
+  - `dynamic-member-access.ts:188`, a constructor's own miss on `dyn.member_get`;
+  - `native-builtin-functions.ts:623`, the inherited Object.prototype method on a partial constructor.
+
+  The PR that removes it shows that both sites give the same answer through the complete row, with a test for each
+  of the three Object.prototype method names on each partial constructor. If either site differs, it stays.
 
 ### Acceptance criteria
 
@@ -219,8 +273,11 @@ All changes stay inside the existing layering:
 - The new rows join existing tables in the existing row shape: no per-intrinsic predicate and no second pinning path.
 - Net code shrinks or stays flat outside the catalog data: `mathMethodKeys`, `unmodelledMathMethod` and, if
   redundant, `provesConstructorOwnMiss` go.
-- **Binary size:** no realm gains a member body. Every new row is "unavailable", and `mathOwnProperties` still
-  decides whether Math's keys are held.
+- **Binary size:**
+  - No realm gains a member body. A row is `"native"` only where its body already exists, and `mathOwnProperties`
+    still decides whether Math's keys are held.
+  - Each slice reports the Prepared size change on its files (median and max, with the base), as S1's measurement
+    does.
 
 ### Out of scope
 
