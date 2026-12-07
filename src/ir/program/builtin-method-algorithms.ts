@@ -2,15 +2,17 @@
 /**
  * (#7354 P1, #7352, #7557) The algorithms of the built-in methods a call answers by the callee's identity
  * (`dynamic-prototype-methods.ts` names them as rungs), each over a {@link BuiltinCall}: Object.prototype's
- * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray`, `Math.pow` and `JSON.parse`
- * (String.prototype's are `string-method-algorithms.ts`). Their steps (ToPropertyKey, ToString) can call the program's
- * code, which only the program can run (`stringOf`).
+ * `hasOwnProperty`, `propertyIsEnumerable` and `isPrototypeOf`, `Array.isArray`, `Math.pow`, `Math.min`, `Math.max`
+ * and `JSON.parse` (String.prototype's are `string-method-algorithms.ts`). Their steps (ToPropertyKey, ToString) can
+ * call the program's code, which only the program can run (`stringOf`).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
+import { foldMathExtrema, mathExtremaPlan, type MathExtrema } from "../../shared/contracts/math-extrema.js";
 import { REALM_BRAND } from "./builtin-prototype-keys.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { constantArgumentOf } from "./dynamic-member-access.js";
-import { TO_OBJECT, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { forEachArgument, readSlot, writeSlot } from "./dynamic-index-loop.js";
+import { TO_OBJECT, argumentCount, realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { BOOLEAN, CARRIER, booleanConst, boxedBoolean, carried } from "./dynamic-value-chains.js";
 import { numberConst } from "./dynamic-value-types.js";
 import { MEMBER_ACCESS_ARM, isOrdinaryObject, type CarrierKind } from "./dynamic-value-kinds.js";
@@ -53,6 +55,50 @@ export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, r
       power,
     ),
     b.intrinsic(instr, "js.number.box", [power], result),
+  ];
+}
+
+/** All arguments have been evaluated. Convert each in order, even after the result becomes NaN. */
+export function mathExtrema(
+  b: ObjectStaticBuilders,
+  { instr, args, argumentVector }: BuiltinCall,
+  name: MathExtrema,
+  result: IrValueId,
+): IrInstr[] {
+  const { empty, intrinsic } = mathExtremaPlan(name);
+  const box = (value: IrValueId) => b.intrinsic(instr, "js.number.box", [value], result);
+  if (argumentVector === undefined) {
+    const body: IrInstr[] = [];
+    const emitted = (instrs: (id: IrValueId) => IrInstr[]) => {
+      const id = b.fresh();
+      body.push(...instrs(id));
+      return id;
+    };
+    const answer = foldMathExtrema(
+      args.map((value) => emitted((numeric) => b.toNumber(instr, value, numeric))),
+      (left, right) => emitted((next) => [b.intrinsic(instr, intrinsic, [left, right], next)]),
+      () => emitted((initial) => [numberConst(empty, initial)]),
+    );
+    return [...body, box(answer)];
+  }
+  const [initial, count, zero, answer] = Array.from({ length: 4 }, b.fresh);
+  const accumulator = b.slot("mathExtremaResult", { kind: "f64" });
+  return [
+    argumentCount(argumentVector, count),
+    numberConst(empty, initial),
+    numberConst(0, zero),
+    writeSlot(accumulator, initial),
+    ...forEachArgument(b, "mathExtremaIndex", argumentVector, zero, count, (argument) => {
+      const [value, previous, next] = Array.from({ length: 3 }, b.fresh);
+      return [
+        ...b.toNumber(instr, argument, value),
+        readSlot(accumulator, previous),
+        b.intrinsic(instr, intrinsic, [previous, value], next),
+        writeSlot(accumulator, next),
+      ];
+    }),
+    readSlot(accumulator, answer),
+    box(answer),
   ];
 }
 

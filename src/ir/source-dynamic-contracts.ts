@@ -74,6 +74,7 @@ import { isObjectLiteralMethod, ownedByDescriptorLiteral } from "./ordinary-obje
 import { isTopLevelStatementDeclaration } from "../shared/var-declaration-lists.js";
 import { isNonReferenceName, stripParens } from "../shared/binding-writes.js";
 import { irDynamicDeleteHelperName } from "../shared/contracts/dynamic-delete-helper.js";
+import { scriptVarProperties } from "./script-var-properties.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { isClassMemberDeclaration } from "./class-values.js";
 import {
@@ -345,6 +346,7 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  readonly scriptVarProperties?: ReturnType<typeof scriptVarProperties>;
   /** An implementation is needed only if a retained lowered function actually called it. */
   readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
@@ -553,6 +555,10 @@ export function programDynamicContracts(
     globals.isPristineGlobal(node) &&
     (isolated ??= programIsolatesSymbol(checker, sourceFiles, sourceGoal));
   const topLevelThis = planTopLevelThis(sourceGoal);
+  const propertyVars =
+    nativeDynamicLane(policy) && startupSources.length === 1 && sourceFiles.length === 1
+      ? scriptVarProperties(checker, startupSources[0]!, sourceFiles, (node) => topLevelThis(node) === "script")
+      : undefined;
   const source = programObjects(
     sourceFiles,
     declarationValues.length > 0 ||
@@ -591,6 +597,7 @@ export function programDynamicContracts(
     nativeDynamicLane(policy),
     input.inventoryOptions?.resolvedDependencies,
     input.entrySource,
+    propertyVars?.resolves,
     (declaration, carries) => sourceDynamicResult(checker, policy, declaration, carries) !== undefined,
     (declaration, parameter) => sourceDynamicParameter(checker, policy, declaration, parameter)?.kind === "dynamic",
   );
@@ -607,6 +614,7 @@ export function programDynamicContracts(
     });
   return {
     ...provenance,
+    scriptVarProperties: propertyVars,
     declarationValues,
     blockFunctions,
     codeStrictness,
@@ -620,7 +628,9 @@ export function programDynamicContracts(
           unresolvedNameIsAbsent: absentProgramGlobal(checker, sourceFiles, literalDynamicCodeCallees(literalCode)),
           dynamicClosureSignature: (expression) => sourceDynamicClosureSignature(policy, expression),
           staticFunctionValue: (declaration) =>
-            !receivers.closuresBindReceivers && staticFunctionValue(checker, policy, startupSources, declaration),
+            !propertyVars?.owns(declaration) &&
+            !receivers.closuresBindReceivers &&
+            staticFunctionValue(checker, policy, startupSources, declaration),
           closuresBindReceivers: () => receivers.closuresBindReceivers,
           closuresReadArgumentsEntry: () => receivers.closuresReadArgumentsEntry,
           dynamicCompoundMemberWrites: () => true,

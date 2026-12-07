@@ -204,6 +204,7 @@ import {
   referencesPromotedI32Slot,
 } from "./analysis/i32-slots.js";
 import { IrFunctionBuilder } from "./builder.js";
+import { lowerDelete, lowerDeleteStatement } from "./delete-lowering.js";
 import {
   denseArrayReductionPlan,
   denseFillPlanForLiteral,
@@ -1019,6 +1020,8 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
    * module declarations return undefined.
    */
   resolveModuleBinding?(node: ts.Identifier, writeValue?: ts.Expression): ModuleBindingGlobal | undefined;
+  ownsScriptVarProperty?(node: ts.VariableDeclaration): boolean;
+  readsScriptVarProperty?(node: ts.Identifier): boolean;
   /** (#7372 2a) A script-level Annex B block function's homes (`annexb-block-function-values.ts`). */
   annexBBlockFunctionHomes?(declaration: ts.FunctionDeclaration): annexB.BlockFunctionHomeRefs | undefined;
   /**
@@ -4411,6 +4414,10 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     );
   }
   const name = d.name.text;
+  if (cx.resolver?.ownsScriptVarProperty?.(d)) {
+    if (d.initializer) lowerScriptPropertyAssignment(d.name, d.initializer, cx);
+    return;
+  }
   if (hoisting.matchingVarBinding(d, cx.scope)) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
@@ -5103,11 +5110,17 @@ function lowerExpr(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
   return value;
 }
 
+/** The reference of a property on the current realm's global object. */
+function scriptProperty(name: string, cx: LowerCtx) {
+  const target = cx.builder.emitDynGlobalObject();
+  const key = cx.builder.emitBox(cx.builder.emitStringConst(name), irDynamic(JS_TAG_IDS.String));
+  return { target, key, sloppy: cx.functionCodeStrict === false };
+}
+
 /** (#7106) `<Name>` read as a value: `dyn.member_get(dyn.global_object, "<Name>")`. */
 function lowerAmbientIntrinsicValue(expr: ts.Identifier, cx: LowerCtx): IrValueId {
-  const realm = cx.builder.emitDynGlobalObject();
-  const key = cx.builder.emitBox(cx.builder.emitStringConst(expr.text), irDynamic(JS_TAG_IDS.String));
-  return cx.builder.emitDynMemberGet(realm, key);
+  const { target, key } = scriptProperty(expr.text, cx);
+  return cx.builder.emitDynMemberGet(target, key);
 }
 
 function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): IrValueId {
@@ -5234,6 +5247,7 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
           className: global.className,
         });
       }
+      case "script-property":
       case "ambient-intrinsic":
         return lowerAmbientIntrinsicValue(expr, cx);
       case "unresolvable-read":
@@ -5345,7 +5359,17 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
   // receiver calls the resolver's delete helper (`lowerDynamicDelete`). Any
   // other form demotes.
   if (ts.isDeleteExpression(expr)) {
-    const deleted = lowerReferencelessDelete(expr, cx) ?? lowerDynamicDelete(expr, cx);
+    const deleted = lowerDelete(expr, {
+      builder: cx.builder,
+      resolver: cx.resolver,
+      funcName: cx.funcName,
+      lowerExpression: (operand) => lowerExpr(operand, cx, irDynamic()),
+      lowerDiscarded: (operand) => lowerDiscardedExpression(operand, cx),
+      lowerIndexedArgument: (operand) => lowerIndexedArgument(operand, cx, "delete"),
+      lowerKey: (operand) => lowerCarrierOperand(operand, "delete", cx),
+      isRawExternrefReceiver: (type) => isRawExternrefReceiver(type, cx),
+      classifyIdentifier: (name) => classifyIdentifierRead(name, cx),
+    });
     if (deleted !== null) return deleted;
     demoteToLegacy("body-shape-rejected", `ir/from-ast: delete has no IR lowering in ${cx.funcName}`);
   }
@@ -7577,6 +7601,23 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
   return null;
 }
 
+/** A mutable Script property always outranks a source callee plan for its initializer. */
+function readsDynamicModuleCallee(
+  call: ts.CallExpression,
+  name: ts.Identifier,
+  binding: ScopeBinding | undefined,
+  lane: boolean,
+  cx: LowerCtx,
+): boolean {
+  if (binding === undefined && cx.resolver?.readsScriptVarProperty?.(name)) return true;
+  const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
+  return (
+    (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
+    !cx.directCalls?.has(call) &&
+    (lane ? inHome(name) : isStatementDynamicModuleCall(call, inHome))
+  );
+}
+
 /** `Object.create(null)` the selection prepared as one: the realm's null-prototype object. */
 function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): IrValueId {
   if (!isDirectObjectCreateNullCall(expr))
@@ -7745,11 +7786,7 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
   const bindingLogicalType = binding && heldType(binding);
   // (#7287) …or a script `var` in its dynamic home (`print`); (#7354 F1b) a declaration's value home keeps its call;
   // (F2) on the Prepared lane in any position and also from module-init, whose scope binds the home.
-  const inHome = (callee: ts.Identifier) => cx.resolver?.resolveModuleBinding?.(callee)?.type.kind === "dynamic";
-  const dynamicModuleCallee =
-    (binding === undefined || (lane && binding.kind === "moduleGlobal")) &&
-    !cx.directCalls?.has(expr) &&
-    (lane ? inHome(expr.expression) : isStatementDynamicModuleCall(expr, inHome));
+  const dynamicModuleCallee = readsDynamicModuleCallee(expr, expr.expression, binding, lane, cx);
   if (bindingLogicalType?.kind === "dynamic" || dynamicModuleCallee) {
     const scriptVar =
       dynamicModuleCallee && cx.checker ? localValueDeclaration(expr.expression, cx.checker) : undefined;
@@ -7978,85 +8015,8 @@ function lowerClosureCall(
   return cx.builder.emitClosureCall(callee, args, signature.returnType);
 }
 
-/**
- * (#7106 propertyHelper) `delete <dyn>.name` / `delete <dyn>[key]` on a
- * dynamic receiver: the receiver and the (boxed) key as carriers, then the
- * site's runtime wrapper — legacy's generic externref delete arm
- * (`codegen/ir-dynamic-delete.ts`), or (#7471) on the Prepared path the
- * realm's [[Delete]] (`dynamic-member-access.ts`). Returns the delete's
- * boolean, or null when the operand is not that shape (the caller demotes).
- */
-function lowerDynamicDelete(expr: ts.DeleteExpression, cx: LowerCtx): IrValueId | null {
-  const operand = skipOuterExpressions(expr.expression);
-  let keyExpr: ts.Expression | undefined;
-  let keyName: string | undefined;
-  if (ts.isPropertyAccessExpression(operand) && ts.isIdentifier(operand.name) && !operand.questionDotToken) {
-    keyName = operand.name.text;
-  } else if (ts.isElementAccessExpression(operand) && !operand.questionDotToken) {
-    const indexed = lowerIndexedArgument(operand, cx, "delete");
-    if (indexed !== undefined) return indexed;
-    keyExpr = operand.argumentExpression;
-  } else {
-    return null;
-  }
-  const symbol = cx.resolver?.dynamicDeleteSymbol?.(expr);
-  if (symbol === undefined) return null;
-  const lowered = lowerExpr(operand.expression, cx, irDynamic());
-  const receiver =
-    cx.resolver?.dynamicDeleteBoxesExternref?.() === true && isRawExternrefReceiver(cx.builder.typeOf(lowered), cx)
-      ? cx.builder.emitBox(lowered, irDynamic())
-      : lowered;
-  if (cx.builder.typeOf(receiver).kind !== "dynamic") return null;
-  const key =
-    keyName !== undefined
-      ? cx.builder.emitBox(cx.builder.emitStringConst(keyName), irDynamic(JS_TAG_IDS.String))
-      : lowerCarrierOperand(keyExpr!, "delete", cx);
-  return cx.builder.emitCall(irRuntimeFuncRef(symbol), [receiver, key], irVal({ kind: "i32", boolean: true }));
-}
-
-/**
- * (#7471) `delete` of an operand that is no property reference (§13.5.1.2), reached only on the Prepared path (the
- * ordinary selector refuses it, `expr-delete-no-ir-lowering`). A name a function or the script declares is a
- * declarative binding, or a script `var` / function the global object holds non-configurable: `false`, the name
- * unevaluated (steps 3–4; strict code rejects the form early). Any other expression is evaluated and answers `true`
- * (step 2). A `with` binding (an object environment's, whose [[Delete]] can remove it) and a name only the global
- * object holds refuse by name. Returns null for a property reference.
- */
-function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: LowerCtx): IrValueId | null {
-  const operand = skipOuterExpressions(expr.expression);
-  if (ts.isPropertyAccessExpression(operand) || ts.isElementAccessExpression(operand)) return null;
-  if (!ts.isIdentifier(operand)) {
-    lowerDiscardedExpression(expr.expression, cx);
-    return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
-  }
-  const read = classifyIdentifierRead(operand, cx);
-  if (read.kind === "scope" && read.binding.kind === "withField")
-    demoteToLegacy("body-shape-rejected", `ir/from-ast: delete of a with-scope binding in ${cx.funcName}`);
-  // An unshadowed `arguments` inside a non-arrow function is that function's own binding.
-  const ownArguments =
-    operand.text === "arguments" &&
-    ts.findAncestor(operand, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node)) !== undefined;
-  if (read.kind !== "scope" && read.kind !== "module-binding" && read.kind !== "top-level-function" && !ownArguments)
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: delete of "${operand.text}", which names no binding this lowering resolves, in ${cx.funcName}`,
-    );
-  return cx.builder.emitConst({ kind: "bool", value: false }, IR_BOOL);
-}
-
-/**
- * (#7106 propertyHelper) A dropped `delete <dyn>[key];`. The selector admits
- * exactly `dynamicDeleteStatementOperand`, in top-level AND nested bodies, so
- * both statement dispatchers (`lowerStatementListPrefix` and `lowerStmt`) consult
- * this before demoting; `lowerExpr`'s delete arm does the lowering. Returns
- * false when the statement is not a delete.
- */
 function lowerDroppedDelete(expression: ts.Expression, cx: LowerCtx): boolean {
-  let dropped: ts.Expression = expression;
-  while (ts.isParenthesizedExpression(dropped)) dropped = dropped.expression;
-  if (!ts.isDeleteExpression(dropped)) return false;
-  lowerDiscardedExpression(expression, cx);
-  return true;
+  return lowerDeleteStatement(expression, (operand) => lowerDiscardedExpression(operand, cx));
 }
 
 /**
@@ -8211,7 +8171,11 @@ function lowerNewExpression(expr: ts.NewExpression, cx: LowerCtx): IrValueId {
   // (`bindingHoldsDynamic`), or a self-guarded constructor's function-object plan.
   const functionValueCallee =
     cx.scope.get(className) === undefined && cx.topLevelFunctionValues?.get(expr.expression) !== undefined;
-  if (bindingHoldsDynamic(expr.expression, cx) || functionValueCallee)
+  if (
+    bindingHoldsDynamic(expr.expression, cx) ||
+    functionValueCallee ||
+    (!cx.scope.has(className) && cx.resolver?.readsScriptVarProperty?.(expr.expression))
+  )
     return functionObjects.lowerDynamicConstruct(expr, functionObjectLoweringHost(cx));
   if (cx.resolver?.isDirectModuleBinding?.(expr.expression) === true) {
     demoteToLegacy(
@@ -10555,6 +10519,16 @@ function lowerDynamicMemberCompound(
   if (cx.resolver?.dynamicCompoundMemberWrites?.() !== true) return undefined;
   const member = dynamicMember(lhs, recv, cx);
   if (member === undefined) return undefined;
+  return lowerCarrierCompound(lhs, token, rhs, member, cx);
+}
+
+function lowerCarrierCompound(
+  lhs: ts.Expression,
+  token: ts.SyntaxKind,
+  rhs: ts.Expression | null,
+  member: NonNullable<ReturnType<typeof dynamicMember>>,
+  cx: LowerCtx,
+): UpdatedValues {
   refuseBigIntDynamicOperand(cx, lhs, ...(rhs === null ? [] : [rhs]));
   const old = cx.builder.emitDynMemberGet(member.target, member.key);
   const step =
@@ -13005,6 +12979,7 @@ function lowerIdentifierAssignment(id: ts.Identifier, rhs: ts.Expression, cx: Lo
 /** (#7377) Where an identifier write stores: a binding in scope, or a module binding the resolver proved writable. */
 type IdentifierWriteTarget =
   | { readonly kind: "scope"; readonly binding: ScopeBinding }
+  | { readonly kind: "script-property" }
   | { readonly kind: "module"; readonly binding: ModuleBindingGlobal };
 
 /**
@@ -13028,6 +13003,7 @@ function identifierWriteTarget(
 ): IdentifierWriteTarget | undefined {
   const binding = cx.scope.get(id.text);
   if (binding) return { kind: "scope", binding };
+  if (cx.resolver?.readsScriptVarProperty?.(id)) return { kind: "script-property" };
   const readable = cx.resolver?.resolveModuleBinding?.(id);
   if (!readable) return undefined;
   requireMatchingModuleBindingOwner(readable, cx.ownerUnitId, cx.funcName);
@@ -13049,6 +13025,16 @@ function refuseUndeclaredWrite(id: ts.Identifier, cx: LowerCtx): never {
   );
 }
 
+/** An ordinary property reference stores the initializer or assignment through the same live descriptor. */
+function lowerScriptPropertyAssignment(name: ts.Identifier, rhs: ts.Expression, cx: LowerCtx): IrValueId {
+  return storeIdentifierWrite(
+    name,
+    { kind: "script-property" },
+    { source: rhs, lower: (type) => lowerExpr(rhs, cx, type) },
+    cx,
+  );
+}
+
 /** (#7377) Store `value` into `target`, the binding `id` names; returns the value before any storage boxing. */
 function storeIdentifierWrite(
   id: ts.Identifier,
@@ -13057,6 +13043,12 @@ function storeIdentifierWrite(
   cx: LowerCtx,
 ): IrValueId {
   const rhs = value.source;
+  if (target.kind === "script-property") {
+    const { target, key, sloppy } = scriptProperty(id.text, cx);
+    const result = value.lower(irDynamic());
+    cx.builder.emitDynMemberSet(target, key, boxDynamicStoreOperand(result, rhs, cx), sloppy);
+    return result;
+  }
   if (target.kind === "module") {
     const writable = target.binding;
     const result = value.lower(writable.type);
@@ -13174,6 +13166,11 @@ function lowerCompoundAssignment(
     return withMutationSourceSite(cx, id, () => lowerCompoundAssignment(id, compoundOp, rhs, cx));
   }
   refuseImmutableWrite(id, "compound assignment to", cx);
+  if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id)) {
+    if (compoundOp === ts.SyntaxKind.AsteriskAsteriskEqualsToken)
+      demoteToLegacy("compound-assign-unsupported", "exponentiation assignment to a dynamic Script property");
+    return lowerCarrierCompound(id, compoundOp, rhs, scriptProperty(id.text, cx), cx).updated;
+  }
   const binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) return lowerUnboundUpdate(id, cx, "compound assign to undeclared identifier");
   const capturedCell = binding.kind === "local" && binding.type.kind === "boxed" ? binding : undefined;
@@ -13332,6 +13329,8 @@ function lowerIncrementDecrement(
     return withMutationSourceSite(cx, id, () => lowerIncrementDecrement(id, expr, cx));
   const op = expr.operator;
   refuseImmutableWrite(id, "increment/decrement of", cx);
+  if (!cx.scope.has(id.text) && cx.resolver?.readsScriptVarProperty?.(id))
+    return lowerCarrierCompound(id, op, null, scriptProperty(id.text, cx), cx);
   let binding = cx.scope.get(id.text) ?? laneModuleBinding(id, cx);
   if (!binding) {
     const writable = cx.resolver?.resolveModuleBinding?.(id, expr);
