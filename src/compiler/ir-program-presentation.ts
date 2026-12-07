@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { createsFunctionObjects, exportCarrierProjection, nativeDynamicLane } from "../ir/source-dynamic-contracts.js";
-import { exportsAsValue, isClassValueDeclaration, valueBindingName } from "../ir/function-declaration-values.js";
+import { exportsAsValue, exportsCarriers, valueBindingName } from "../ir/function-declaration-values.js";
+import { isClassValueDeclaration } from "../shared/class-syntax.js";
 import { isClassMemberDeclaration } from "../ir/class-values.js";
 import { newTargetParameter } from "../ir/this-binding.js";
 import { primitiveKind, primitiveSignature } from "../frontend/function-export-signature.js";
@@ -319,7 +320,7 @@ function capturePresentation(request: IrProgramPresentationRequest, gap: GapReco
       });
   }
   // (#7829) The preparation's carrier-export projection, which must be the one these options ask for.
-  const values = input.exportCarrierProjection !== undefined;
+  const values = exportsCarriers(input);
   checkPreparedPresentationProfile(options, backend, policy, gap);
   if (
     (options.target === "linear" ? "linear" : "wasmgc") !== backend.backend ||

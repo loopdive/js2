@@ -14095,6 +14095,22 @@
       "nextBoundary": "Prepared producer select-stage class refusals over the AST and the unit inventory (#7488/#7500/#7840); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/prepared-class-refusal-types.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "Types shared by the Prepared class value and class export refusals (#7840/#7842); moves with prepared-class-refusals.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/module-exports.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7838-prepared-classes",
+      "nextBoundary": "AST and checker reads of what a source exports by name (local export clauses, #7842 declarations exported as values), shared by the module-init plan and the Prepared select; moves with the AST inventory to frontend/ts."
+    },
+    {
       "path": "src/ir/prepared-class-export-refusals.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",

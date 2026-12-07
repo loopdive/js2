@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { ts } from "../ts-api.js";
+import { hasModifier } from "../shared/declaration-modifiers.js";
 import { exactKey, keyValues } from "./key-values.js";
 import type { IrClassMethodDescriptor } from "./nodes.js";
 import type { IrStructuralSelectorAccessorAbiEvidence } from "./select.js";
@@ -58,10 +59,6 @@ export function isBoundedPreparedAccessorClass(declaration: ts.ClassDeclaration 
       boundedPreparedAccessorBody(member.body)
     );
   });
-}
-
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some((modifier) => modifier.kind === kind) ?? false);
 }
 
 /**

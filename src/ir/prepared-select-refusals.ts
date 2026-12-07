@@ -10,17 +10,13 @@ import { isClassDefinition } from "../shared/class-syntax.js";
 import type { IrSourceId } from "./identity.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { createsFunctionObjects, type DynamicSourceInput } from "./source-dynamic-contracts.js";
-import { localExportSpecifiers, localExportTargets } from "./module-init-plan.js";
+import { localExportTargets } from "./module-init-plan.js";
+import { exportedDeclarations, localExportSpecifiers } from "./module-exports.js";
 import { failureAt, locatedFailure, ownerAt } from "./program/owner.js";
 import { exportsCarriers } from "./function-declaration-values.js";
-import { classExportRefusal, exportedClassNames } from "./prepared-class-export-refusals.js";
-import {
-  classDefinitionRefusal,
-  classValueRefusal,
-  constructorUnit,
-  type ClassRefusal,
-  type ClassValueProgram,
-} from "./prepared-class-refusals.js";
+import { classExportRefusal, exportsClassBinding } from "./prepared-class-export-refusals.js";
+import { classDefinitionRefusal, classValueRefusal, constructorUnit } from "./prepared-class-refusals.js";
+import type { ClassRefusal, ClassValueProgram } from "./prepared-class-refusal-types.js";
 import type { PreparedIrProgramFailure, PreparedIrSourceLocation } from "./program/prepared-contracts.js";
 
 /**
@@ -69,7 +65,7 @@ export function preparedSelectRefusal(
       );
     const targets = localExportTargets(file, sourceId, identity);
     // (#7842) A class binding's export is its home where a class's export is its value.
-    const classes = exportedClassNames(program, file);
+    const exported = exportedDeclarations(file, input.checker);
     for (const statement of file.statements) {
       if (isClassDefinition(statement) && ts.isClassDeclaration(statement)) {
         const refusal = classDefinitionRefusal(statement) ?? classExportRefusal(program, statement);
@@ -77,7 +73,7 @@ export function preparedSelectRefusal(
         return classFailure(statement, refusal);
       }
       const unresolved = localExportSpecifiers(statement)?.find(
-        ({ localName }) => !targets.has(localName) && !classes.has(localName),
+        ({ element, localName }) => !targets.has(localName) && !exportsClassBinding(program, exported, element),
       );
       if (unresolved)
         return failureAt(

@@ -6,24 +6,30 @@
  * refused by name, and `export default C`, the export of an expression's value, is refused everywhere.
  */
 import { ts } from "../ts-api.js";
-import { classDisplayName } from "../shared/class-syntax.js";
+import { classDisplayName, isClassValueDeclaration } from "../shared/class-syntax.js";
 import { hasExportModifier } from "../shared/declaration-modifiers.js";
-import { exportedDeclarations, isClassValueDeclaration } from "./function-declaration-values.js";
-import type { ClassRefusal, ClassValueProgram } from "./prepared-class-refusals.js";
+import { exportSpecifierDeclaration } from "./module-exports.js";
+import type { ClassRefusal, ClassValueProgram } from "./prepared-class-refusal-types.js";
 
 /**
  * Whether a class's export is its value: where classes are values, the exports are carrier globals, and the program
  * has one source (another may be a module whose export is not the entry's).
  */
-export function exportsClassValues(program: ClassValueProgram): boolean {
+function exportsClassValues(program: ClassValueProgram): boolean {
   return program.functionObjects && program.carrierExports && program.identity.sourceFileBySourceId.size === 1;
 }
 
-/** The local names of `file` whose `export { … }` is a class binding's home, where a class's export is its value. */
-export function exportedClassNames(program: ClassValueProgram, file: ts.SourceFile): ReadonlySet<string> {
-  if (!exportsClassValues(program)) return new Set();
-  const classes = [...exportedDeclarations(file, program.checker)].filter(isClassValueDeclaration);
-  return new Set(classes.flatMap((node) => node.name?.text ?? []));
+/**
+ * Whether a local export specifier exports a class binding's home: it names a class its source exports as a value
+ * (`exported`, `exportedDeclarations`), where a class's export is its value.
+ */
+export function exportsClassBinding(
+  program: ClassValueProgram,
+  exported: ReadonlySet<ts.Declaration>,
+  element: ts.ExportSpecifier,
+): boolean {
+  const declaration = exportsClassValues(program) ? exportSpecifierDeclaration(element, program.checker) : undefined;
+  return declaration !== undefined && exported.has(declaration) && isClassValueDeclaration(declaration);
 }
 
 /** A class declaration the `export` modifier exports, where its export is not its value. */

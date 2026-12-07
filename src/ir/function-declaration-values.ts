@@ -39,8 +39,8 @@ import { irTypeIsBoolean } from "./boolean-brand.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../frontend/function-export-signature.js";
-import { findConstructorImplementation, isClassDefinition } from "../shared/class-syntax.js";
-import { hasDefaultModifier, hasExportModifier } from "../shared/declaration-modifiers.js";
+import { findConstructorImplementation, isClassValueDeclaration } from "../shared/class-syntax.js";
+import { exportedDeclarations } from "./module-exports.js";
 import { functionInstanceName } from "../shared/named-evaluation.js";
 import { emitThrowTypeErrorIf } from "./throw-type-error.js";
 
@@ -67,8 +67,8 @@ export interface CarrierExportProgram {
 }
 
 /** (#7829, #7842) Whether the program's exports are carrier globals: the standalone-native projection. */
-export function exportsCarriers(program: Pick<CarrierExportProgram, "exportCarrierProjection"> | undefined): boolean {
-  return program?.exportCarrierProjection === "standalone-native";
+export function exportsCarriers(program: Pick<CarrierExportProgram, "exportCarrierProjection">): boolean {
+  return program.exportCarrierProjection === "standalone-native";
 }
 
 /**
@@ -85,8 +85,9 @@ export function exportsAsValue(
   program: CarrierExportProgram | undefined,
 ): boolean {
   return (
+    program !== undefined &&
     exportsCarriers(program) &&
-    declaration.getSourceFile() === program?.entrySource &&
+    declaration.getSourceFile() === program.entrySource &&
     (ts.isClassDeclaration(declaration) ||
       ((ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0 &&
         primitiveSignature(checker, declaration) === undefined))
@@ -98,43 +99,6 @@ export function exportsAsValue(
  * a class declaration.
  */
 export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration;
-
-/**
- * (#7840) A class declaration with code that has a binding: its binding holds its constructor's function object.
- * (#7842) An anonymous `export default class` has the module's `*default*` binding.
- */
-export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
-  return (
-    isClassDefinition(node) && ts.isClassDeclaration(node) && (node.name !== undefined || hasDefaultModifier(node))
-  );
-}
-
-/**
- * (#7842) The declarations `file` exports by name: a function with a body or a class with a binding that an `export`
- * modifier marks, and the local target of each `export { … }` specifier, as the checker resolves it (so a nested
- * declaration of the same name is none).
- */
-export function exportedDeclarations(file: ts.SourceFile, checker: ts.TypeChecker): ReadonlySet<ts.Declaration> {
-  const exported = new Set<ts.Declaration>();
-  for (const statement of file.statements) {
-    if (
-      ((ts.isFunctionDeclaration(statement) && statement.body) || isClassValueDeclaration(statement)) &&
-      hasExportModifier(statement)
-    )
-      exported.add(statement);
-    else if (
-      ts.isExportDeclaration(statement) &&
-      !statement.moduleSpecifier &&
-      statement.exportClause &&
-      ts.isNamedExports(statement.exportClause)
-    )
-      for (const element of statement.exportClause.elements) {
-        const declaration = checker.getExportSpecifierLocalTargetSymbol(element)?.valueDeclaration;
-        if (declaration) exported.add(declaration);
-      }
-  }
-  return exported;
-}
 
 /**
  * (#7833) A declaration's binding: its name, or for an anonymous `export default function` the module's

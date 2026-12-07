@@ -22,6 +22,7 @@
  * dispatches to its own override, which a static call would not.
  */
 import { ts } from "../ts-api.js";
+import { hasModifier } from "../shared/declaration-modifiers.js";
 
 export function staticPrivateThisCallClassName(
   expr: ts.CallExpression,
@@ -154,10 +155,6 @@ export function staticPrivateFieldOwner(expr: ts.PropertyAccessExpression): ts.C
     receiver.kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(receiver) && receiver.text === owner.name.text);
   if (!receiverIsOwner || classNameIsAmbiguous(owner, owner.name.text)) return undefined;
   return owner;
-}
-
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  return (ts.canHaveModifiers(node) && ts.getModifiers(node)?.some((modifier) => modifier.kind === kind)) ?? false;
 }
 
 function readsThis(node: ts.Node): boolean {

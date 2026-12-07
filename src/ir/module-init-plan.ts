@@ -16,6 +16,7 @@ import { moduleBindingDeclarations } from "./module-bindings.js";
 import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import type { ScriptVarModel } from "../shared/var-declaration-lists.js";
 import { hasDefaultModifier, hasExportModifier } from "../shared/declaration-modifiers.js";
+import { localExportSpecifiers } from "./module-exports.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 
 import type {
@@ -242,18 +243,6 @@ export function localExportTargets(
     }
   }
   return targets;
-}
-
-/** The specifiers of a local `export { … }` clause (no module specifier) with their local names; else undefined. */
-export function localExportSpecifiers(
-  statement: ts.Statement,
-): readonly { readonly element: ts.ExportSpecifier; readonly localName: string }[] | undefined {
-  if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) return undefined;
-  if (!ts.isNamedExports(statement.exportClause)) return [];
-  return statement.exportClause.elements.map((element) => ({
-    element,
-    localName: (element.propertyName ?? element.name).text,
-  }));
 }
 
 /** Build the semantic plan directly from source and structural R1 identities. */

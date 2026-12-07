@@ -6,10 +6,21 @@
 
 import { ts } from "../ts-api.js";
 import { isAmbientDeclaration } from "./ambient-declarations.js";
+import { hasDefaultModifier } from "./declaration-modifiers.js";
 
 /** (#7840) A class definition with code: a class declaration or expression that is not ambient. */
 export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaration {
   return ts.isClassLike(node) && !isAmbientDeclaration(node);
+}
+
+/**
+ * (#7840) A class declaration with code that has a binding: its binding holds its constructor's function object.
+ * (#7842) An anonymous `export default class` has the module's `*default*` binding.
+ */
+export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
+  return (
+    isClassDefinition(node) && ts.isClassDeclaration(node) && (node.name !== undefined || hasDefaultModifier(node))
+  );
 }
 
 /** (#7840) A class's name in a message: its own, or what stands for an anonymous one. */

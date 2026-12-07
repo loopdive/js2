@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
-// Pure syntactic predicates over a declaration's own `export` / `default` modifiers, shared by the codegen front end
-// (`codegen/ast-modifiers.ts` re-exports `hasExportModifier`), the module-init plan and (#7842) the Prepared path's
-// class exports.
+// Pure syntactic predicates over a declaration's own modifiers, shared by the codegen front end
+// (`codegen/ast-modifiers.ts` re-exports `hasExportModifier`), the module-init plan, (#7842) the Prepared path's class
+// exports and the IR's syntax predicates.
 
 import { ts } from "../ts-api.js";
 
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
+/** Whether `node` carries the modifier `kind` itself (not one combined from its parents). */
+export function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
   return ts.canHaveModifiers(node) && (ts.getModifiers(node)?.some((modifier) => modifier.kind === kind) ?? false);
 }
 

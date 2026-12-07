@@ -8,6 +8,7 @@
 // another.
 
 import { ts } from "../ts-api.js";
+import { hasModifier } from "../shared/declaration-modifiers.js";
 import { bindingWrites, deAliasedSymbol } from "../shared/binding-write-index.js";
 import type { IrSourceId, IrUnitId } from "./identity.js";
 import {
@@ -173,10 +174,6 @@ function validateIdentitySources(
       }
     },
   };
-}
-
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some((m) => m.kind === kind);
 }
 
 function canonicalTargetName(declaration: ts.FunctionDeclaration): string | undefined {

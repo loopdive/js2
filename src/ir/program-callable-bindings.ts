@@ -7,6 +7,7 @@
 // layers as an immutable projection.
 
 import { ts } from "../ts-api.js";
+import { hasModifier } from "../shared/declaration-modifiers.js";
 import { irUnitCallableBindingId } from "./callable-bindings.js";
 import { createIrBindingId, type IrBindingId, type IrSourceId, type IrUnitId } from "./identity.js";
 import type { IrTerminalUnitRecord } from "./identity.js";
@@ -101,10 +102,6 @@ interface NamespaceImportInfo {
 
 function invariant(code: IrProgramCallableBindingInvariantCode, message: string): never {
   throw new IrProgramCallableBindingInvariantError(code, message);
-}
-
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  return ts.canHaveModifiers(node) && !!ts.getModifiers(node)?.some((modifier) => modifier.kind === kind);
 }
 
 function symbolAt(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {

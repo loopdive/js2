@@ -120,6 +120,8 @@ if (true) probe = new A().m() * 10 + new E().k() * 1 + A.name.length * 100 + E.n
       expect(named.probe).toBe(8);
       expect(named.default).not.toBeNull();
       expect(named.default).toBe(named.alias);
+      // An anonymous default class has no binding any code of its one source can name (`*default*`), so neither `new`
+      // nor a read reaches it in the program; a host cannot construct a WasmGC value. Its export is checked made.
       const anonymous = await exportedValues("export default class {}\nvar n = 0;\nn += 1;\n");
       expect(anonymous.default).not.toBeNull();
     },
@@ -167,6 +169,21 @@ if (count !== 1 || new C().m() !== 7) throw 1;
     async (_label, source, detail) => {
       expect(await refusal(source, { ...moduleOptions(), wit: true } as ReturnType<typeof moduleOptions>)).toContain(
         detail,
+      );
+    },
+    SLOW,
+  );
+
+  // A type-only export exports no value (`exportedDeclarations`): the class gets no carrier global, and the specifier
+  // keeps the refusal of an export with no planned value target.
+  it.each([
+    ["`export type { C }`", "class C { m() { return 1; } }\nexport type { C };\nexport var n = 0;\nn += 1;\n"],
+    ["`export { type C }`", "class C { m() { return 1; } }\nexport { type C };\nexport var n = 0;\nn += 1;\n"],
+  ])(
+    "exports no value for %s",
+    async (_label, source) => {
+      expect(await refusal(source, { ...options(), fileName: "test.mts" })).toContain(
+        "export C has no local binding the Prepared path plans",
       );
     },
     SLOW,

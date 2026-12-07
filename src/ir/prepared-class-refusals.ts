@@ -23,7 +23,6 @@ import { ownArgumentsObjectUse } from "./analysis/ast-scope.js";
 import { isSimpleParameterList } from "../shared/is-strict-function.js";
 import { isDirectEvalCall } from "../shared/body-references-own-this.js";
 import { isMetaPropertyName } from "../shared/new-target-reads.js";
-import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failure.js";
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration } from "./class-values.js";
@@ -32,7 +31,8 @@ import { propertyKeyFunctionName } from "../shared/named-evaluation.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
-import { exportedDeclarations } from "./function-declaration-values.js";
+import { exportedDeclarations } from "./module-exports.js";
+import type { ClassRefusal, ClassValueProgram } from "./prepared-class-refusal-types.js";
 import { exportDefaultRefusal } from "./prepared-class-export-refusals.js";
 
 const EVALUATED = {
@@ -40,11 +40,6 @@ const EVALUATED = {
   extends: "its extends clause",
   "computed-key": "a computed key",
 } as const;
-
-export interface ClassRefusal {
-  readonly code: IrUnsupportedCode;
-  readonly detail: string;
-}
 
 /** A class refusal and the class it is located at (its constructor unit). */
 export interface LocatedClassRefusal {
@@ -87,16 +82,6 @@ export function constructorUnit(inventory: IrUnitInventory, classId: IrClassId |
       unit.lexicalOwnerId === classId &&
       (unit.kind === "class-constructor" || unit.kind === "class-implicit-constructor"),
   );
-}
-
-/** What the class value rules read of the program. */
-export interface ClassValueProgram {
-  readonly checker: ts.TypeChecker;
-  readonly identity: IrPlanningIdentityContext;
-  /** Closures are function objects: the standalone native lane (`source-dynamic-contracts.ts`). */
-  readonly functionObjects: boolean;
-  /** (#7842) The entry's exports are carrier globals (`exportCarrierProjection`). */
-  readonly carrierExports: boolean;
 }
 
 /** (#7840) The first class of `file`, in source order, whose value the path does not make yet. */
