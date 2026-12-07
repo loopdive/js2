@@ -1,9 +1,10 @@
 ---
 id: 7899
 title: "Fold the near-duplicate type-position predicates onto `isTypePosition` (shared/binding-writes.ts)"
-status: in-progress
+status: done
 created: 2026-12-07
 updated: 2026-12-07
+completed: 2026-12-07
 priority: low
 feasibility: easy
 reasoning_effort: medium
@@ -124,3 +125,12 @@ CHANGES REQUESTED; all fixed in this PR:
 
 Callers' tests: 4577-dom-interaction-bridge (1 failed) and 7363-eval-source-admission (2 failed) fail identically on
 base cf7255e6. Everything else listed in the plan passes.
+
+## Result (2026-12-07, on 63341f68, base main cf7255e6)
+
+- gc / wasi sample (`byte-diff-corpus`): IDENTICAL, 2226 binaries, 0 rows differ (493 + 12 compile failures, the
+  same on both sides).
+- `prepared-byte-identity`: identical, 805 programs.
+- acorn M1 / M2: 865 checks, run completed.
+- `tests/issue-7899-type-position.test.ts`: 80 / 80 on node 22 and 25.
+- Delta review on 63341f68: APPROVE.
