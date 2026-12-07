@@ -291,7 +291,8 @@ export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
 /**
  * §21.4.4: Date.prototype's methods besides the time value's own ({@link DATE_TIME_METHODS}), and Annex B.2.3's in
- * `legacy` (B.2.3.3's `toGMTString` is `toUTCString` itself, a property of the prototype, not a row). Every row is a realm value the family pins by key (#7915); one without an algorithm aborts when called.
+ * `legacy` (B.2.3.3's `toGMTString` is `toUTCString` itself, a property of the prototype, not a row). Every row is a
+ * realm value the family pins by key (#7916); one without an algorithm aborts when called.
  */
 const DATE_PROTOTYPE_MEMBERS: { readonly methods: readonly Method[]; readonly legacy: readonly Method[] } = {
   methods: [

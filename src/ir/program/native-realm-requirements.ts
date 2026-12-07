@@ -6,6 +6,7 @@ import {
   REGEXP_ID,
   REGEXP_PROTOTYPE_ID,
   REGEXP_GETTER_IDS,
+  REGEXP_EXEC_METHOD,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
   MATH_ID,
@@ -239,7 +240,8 @@ export const COMPUTED_KEY_CONTRACTS: ReadonlySet<string> = new Set([
  */
 interface PinnedPrototype {
   readonly name: string;
-  readonly creates: (use: Use) => boolean;
+  /** Absent where the family's `base` holds the prototype in any case (#7916): then any constructor value reaches it. */
+  readonly creates?: (use: Use) => boolean;
   readonly always: readonly string[];
 }
 const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTORS.map((name, selector) => ({
@@ -271,12 +273,10 @@ const DATE_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.set-date-time",
   "js.object.date-utc",
 ]);
-/** (#7915) Date.prototype's other members are held where a key names them, as the other families' are. */
-const DATE_PROTOTYPE: PinnedPrototype = {
-  name: "Date",
-  creates: (use) => DATE_CONTRACTS.has(use.feature),
-  always: DATE_TIME_METHODS,
-};
+/** (#7916) Date.prototype's other members are held where a key names them, as the other families' are. */
+const DATE_PROTOTYPE: PinnedPrototype = { name: "Date", always: DATE_TIME_METHODS };
+/** (#7916) RegExp.prototype's members, `exec` (which the matcher protocol reads) in any case. */
+const REGEXP_PROTOTYPE: PinnedPrototype = { name: "RegExp", always: [REGEXP_EXEC_METHOD] };
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
 const OBJECT_PROTOTYPE: PinnedPrototype = {
   name: "Object",
@@ -311,7 +311,7 @@ const pinnedMembers =
     );
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
-      if (!uses.some(creates) && !named.has(prototype)) {
+      if (creates !== undefined && !uses.some(creates) && !named.has(prototype)) {
         if (!named.has(ctor) || (!queriesPrototype && !addressesPrototype(ctor))) return [];
         // Presence and mutation only need the descriptor. Another read can expose its value through an alias.
         if (!readsPrototype) return [prototype];
@@ -388,13 +388,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...REGEXP_MATCH_CONTRACTS,
     ]),
     base: [REGEXP_ID, REGEXP_PROTOTYPE_ID, ...REGEXP_GETTER_IDS],
-    pinned: pinnedMembers([
-      {
-        name: "RegExp",
-        creates: (use) => REGEXP_CREATING.has(use.feature),
-        always: ["exec"],
-      },
-    ]),
+    pinned: pinnedMembers([REGEXP_PROTOTYPE]),
   },
   // The realm's plain objects (`Math`, (#7709) `console`): each with its methods, alone.
   ...REALM_OBJECT_ROWS.map(({ name }): HeldFamily => {
@@ -459,9 +453,7 @@ function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): Readonl
     used.flatMap((family) => [
       ...family.base,
       ...family.members.filter((id) => named.has(id) || thrown.includes(id)),
-      // (#7916) What a family always holds is named for its pins: a prototype in `base` is reachable through any
-      // value of its constructor, so the keys the program spells must reach its members.
-      ...(family.pinned?.(uses, new Set([...named, ...family.base])) ?? []),
+      ...(family.pinned?.(uses, named) ?? []),
     ]),
   );
 }

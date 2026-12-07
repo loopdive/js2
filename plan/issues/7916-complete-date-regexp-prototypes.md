@@ -37,10 +37,12 @@ See #7915, "Shared representation" (pieces 1 and 2), "Yield" (experiments 1–3)
 - **Pinning** (`src/ir/program/native-realm-requirements.ts`, `native-object-access-requirements.ts`):
   - The Date family's fixed `DATE_TIME_METHODS` pin becomes a `pinnedMembers` entry (`DATE_PROTOTYPE`, in
     `ARRAY_PROTOTYPE`'s shape: every Date contract holds the prototype, with `DATE_TIME_METHODS` always held).
-  - **A family's `base` counts as named for its pins.** Date's and RegExp's `base` always hold their prototype, so the
-    prototype is reachable through any value of the constructor: `function f(C) { return C.prototype.toISOString }
-    f(Date)`. Before, `pinnedMembers` held no member in that case, and with the row now complete the key read as
-    absent, `undefined` where main aborts (adversarial review, finding 1).
+  - **A prototype the family's `base` holds needs no `creates` test.** Date's and RegExp's `base` always hold their
+    prototype, so any value of the constructor reaches it: `function f(C) { return C.prototype.toISOString } f(Date)`.
+    Their `PinnedPrototype` entries (`DATE_PROTOTYPE`, `REGEXP_PROTOTYPE`) omit `creates`, and `pinnedMembers` then pins
+    the members the program's keys name in every case. Before, it held none there, and with the row now complete the
+    key read as absent, `undefined` where main aborts (adversarial review, finding 1). The Array, Object and wrapper
+    entries keep their `creates` test, unchanged (delta review).
   - **A constant `prototype` get or descriptor query on a realm intrinsic records its receiver**
     (`receiverIntrinsicSelector`, before only on writes and deletes). `pinnedMembers` then asks whether that
     constructor's own prototype is addressed (`addressesPrototype`, formerly `mutatesPrototype`).
@@ -53,6 +55,9 @@ See #7915, "Shared representation" (pieces 1 and 2), "Yield" (experiments 1–3)
   - Writes stay fixed: `S.prototype = 1` and `Object.defineProperty(S, "prototype", …)` still abort, as do writes to
     RegExp.prototype's `fixed` members (`exec`, the flag accessors), which have tests.
   - gc output: byte-identical (`byte-diff-corpus --corpus sample`), since the codegen does not read the catalog.
+- **Symbol keys (later).** The rows are complete for string keys only; `Symbol.toPrimitive` and the RegExp `@@` methods
+  are not catalog properties. No Prepared program can name a symbol key yet, so nothing reaches them; the slice that
+  admits `Symbol` must add them (recorded on #7915).
 - **Catalog soundness** (adversarial review, findings 2 and 3):
   - Annex B.2.3.3's `toGMTString` is `toUTCString` itself, a property of the prototype rather than its own row.
   - `toTemporalInstant` (Temporal, not ES2026) leaves the row.
