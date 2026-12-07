@@ -7,13 +7,26 @@
 // (`…:builtins:unmodelled:<catalog id>`), so a trap's innermost frame names it.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
-import { abortsAtRunTime, preparedOptions } from "./helpers/prepared-node-agreement.js";
+import { NATIVE_REALM_CATALOG, REGEXP_PROTOTYPE_ID } from "../src/runtime/contracts/native-realm-catalog.js";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  preparedOptions,
+  runnerOptions,
+} from "./helpers/prepared-node-agreement.js";
 
 afterEach(() => vi.restoreAllMocks());
 
 const SLOW = 180_000;
 
 it.each([
+  // (#7807) A write to the row is never proven: it stays fixed (#7826).
+  [
+    "a new key defined on RegExp.prototype",
+    'Object.defineProperty(RegExp.prototype, "probe", { configurable: true, value: 1 });',
+    "%RegExp.prototype%",
+  ],
   [
     "a partial String prototype's own names",
     "var n = Object.getOwnPropertyNames(String.prototype);",
@@ -42,5 +55,36 @@ it.each([
     expect(await abortsAtRunTime(source, preparedOptions(), undefined, (body) => runInNewContext(body, {}))).toMatch(
       new RegExp(`:builtins:unmodelled:${row}$`),
     ),
+  SLOW,
+);
+
+// (#7916) RegExp.prototype and Date.prototype are complete rows: a member without an algorithm is still a value.
+it.each([
+  ["the unmodelled RegExp.prototype toString", "var f = RegExp.prototype.toString;"],
+  ["an unmodelled RegExp.prototype key", "var f = /a/.compile;"],
+  ["an unmodelled Date.prototype key", "var f = new Date(0).toISOString;"],
+])("%s agrees with node", (_, source) => agreesWithNode(`${source}\nvar out = [typeof f, f.length].join();`), SLOW);
+
+it("lists every initial string own name of RegExp.prototype, including the legacy compile", () => {
+  const row = NATIVE_REALM_CATALOG.intrinsics.find((intrinsic) => intrinsic.id === REGEXP_PROTOTYPE_ID)!;
+  const names = row.properties.flatMap(({ key }) => (key.kind === "string" ? [key.value] : []));
+  expect(names.sort()).toEqual(Object.getOwnPropertyNames(RegExp.prototype).sort());
+});
+
+it(
+  "inherits Object methods across RegExp.prototype and observes an inherited replacement",
+  async () => {
+    await agreesWithNode(
+      `var p = RegExp.prototype;
+var out = String(p.hasOwnProperty === Object.prototype.hasOwnProperty);
+out += ":" + p.hasOwnProperty("multiline") + ":" + p.propertyIsEnumerable("multiline") + ":" + p.isPrototypeOf(/a/);
+var key = "hasOwn" + "Property";
+Object.prototype.hasOwnProperty = function () { return 7; };
+out += ":" + p[key]() + ":" + /a/[key]();`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  },
   SLOW,
 );
