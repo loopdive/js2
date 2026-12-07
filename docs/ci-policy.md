@@ -1198,16 +1198,29 @@ run on `pull_request` with their former `types:`:
     `.github/cla/**`.
   - **Open owner decision; the residual risk is accepted until it is decided.**
 - **`cla-check` runs for every PR, fork or not**, because a skipped required
-  check counts as passing.
-  - On a fork PR (a third of the queue comes from the team fork) the token is
-    read-only, so the run only verifies. Exempt or already-signed authors pass;
-    anyone else fails.
-  - The verdict is the job's own check run, named `cla-check` like the required
-    context, because a read-only token cannot post a commit status.
-  - The fork contributor accepts by commenting the agreement phrase. The
-    `issue_comment` path runs in the base-repository context, records the
-    signature, posts the status, and re-runs the fork's failed verify run, which
-    turns green.
+  check counts as passing. It has two jobs, each with least privilege; the
+  workflow default is `contents: read`.
+  - **Verify job (`cla-check`).** It runs on `pull_request` for same-repository
+    and fork PRs (a third of the queue comes from the team fork). It writes
+    nothing on `pull_request`. Exempt or already-signed authors pass; anyone
+    else fails with the instruction. The verdict is its own check run, named
+    `cla-check` like the required context.
+  - **Record job (`cla-record`).** It runs on `issue_comment` only and holds
+    `contents: write` and `actions: write`. When the PR author comments the
+    agreement phrase, it records the signature and re-runs the PR's failed
+    verify run, which turns green.
+  - **The PR-template checkbox alone no longer records acceptance.** A non-exempt
+    author also posts that line as a comment, and the template says so.
+- **External forks rest on a human.** A fork's `pull_request` run uses the
+  fork's YAML, so a fork can define its own passing `cla-check` job, and
+  `merge_group` runs the same YAML.
+  - What stands in the way today is the maintainer who approves the fork's run:
+    `approve-fork-runs.yml` auto-approves only `ttraenkler/js2`.
+  - Auto-enqueue's author-trust gate also keeps untrusted authors out of the
+    queue.
+  - The durable fix is an **open owner decision**: a `workflow_run`-triggered
+    verdict (default-branch YAML, posted by the ENQUEUE App), with the ruleset's
+    `cla-check` pinned to that App's `integration_id`.
 - `auto-arm-merge` and `passive-stack-retarget` need secrets, so their jobs
   carry the guard
   `github.event.pull_request.head.repo.full_name == github.repository`.

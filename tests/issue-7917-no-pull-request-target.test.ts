@@ -29,7 +29,7 @@ interface Moved {
   readonly forks: "verify" | "skip";
 }
 const MOVED: Record<string, Moved> = {
-  "cla-check.yml": { types: "[opened, synchronize, reopened, edited]", jobs: 1, forks: "verify" },
+  "cla-check.yml": { types: "[opened, synchronize, reopened, edited]", jobs: 2, forks: "verify" },
   // synchronize is new: the push that resolves a merge conflict re-enforces a hold the conflict hid.
   "auto-arm-merge.yml": {
     types: "[opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, synchronize]",
@@ -79,18 +79,19 @@ describe("#7917 no workflow depends on pull_request_target", () => {
     });
   });
 
-  it("cla-check verifies a fork PR read-only and reports through its own `cla-check` check run", () => {
-    const yaml = yamlOnly(read("cla-check.yml"));
-    // The job id is the check run's name, and the required context is `cla-check`.
-    expect(yaml).toMatch(/\njobs:\n {2}cla-check:\n/);
-    expect(yaml).toContain('const readOnly = context.eventName === "pull_request" &&');
-    expect(yaml).toContain("head.repo.full_name !== `${org}/${repo}`");
-    // No write on the read-only path: no commit status, no signature commit, no comment.
-    expect(yaml).toMatch(/async function setStatus\(state, description\) \{\n\s+if \(readOnly\) return;/);
-    expect(yaml).toContain('context.eventName === "pull_request" && !readOnly &&');
-    expect(yaml).toMatch(/if \(readOnly\) \{\n\s+core\.setFailed\(/);
-    // Recording stays on issue_comment, which re-runs the fork's failed verify run.
-    expect(yaml).toContain("actions: write");
-    expect(yaml).toContain("github.rest.actions.reRunWorkflow");
+  it("cla-check: read-only by default, a write-free `cla-check` verify job, recording only on issue_comment", () => {
+    const text = read("cla-check.yml");
+    expect(yamlOnly(text)).toContain("\npermissions:\n  contents: read\n\njobs:\n");
+    const [verify, record] = jobs(text);
+    // The verify job's id is its check run's name, and the required context is `cla-check`.
+    expect(verify).toMatch(/^cla-check:\n/);
+    expect(verify).toContain("if: github.event_name != 'issue_comment'");
+    expect(verify).not.toMatch(/(contents|actions|pull-requests|issues): write/);
+    expect(verify).not.toMatch(/createCommitStatus|createComment|"push"/);
+    expect(verify).toContain("core.setFailed(");
+    expect(record).toMatch(/^cla-record:\n/);
+    expect(record).toContain("if: github.event_name == 'issue_comment' && github.event.issue.pull_request != null");
+    expect(record).toContain("actions: write");
+    expect(record).toContain("github.rest.actions.reRunWorkflow");
   });
 });

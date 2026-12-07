@@ -65,19 +65,39 @@ the same token and secrets. The comments say this plainly.
 - That is the owner's decision; the lead has asked for it. **Residual risk accepted until decided.** Nothing is added
   for it in this PR.
 
+**Open decision: external forks rest on a human (RV delta review, comment 7491166376).**
+
+- A fork's `pull_request` run uses the fork's YAML, so a fork PR can define its own passing `cla-check` job.
+- `merge_group` runs the queued tree's YAML, so it does not catch that. Under `pull_request_target` the YAML came from
+  base, which is why this was safe before.
+- CLA for external forks therefore rests on two human checks, not a gate:
+  - the maintainer who approves the fork's run (`approve-fork-runs.yml` auto-approves only `ttraenkler/js2`, so any
+    other fork waits in `action_required`);
+  - auto-enqueue's author-trust gate.
+- **Durable fix, a follow-up for the owner to decide** (not implemented here, and no GitHub issue): a
+  `workflow_run`-triggered verdict that runs the default-branch YAML and is posted by the ENQUEUE App, with the
+  ruleset's `cla-check` entry pinned to that App's `integration_id`. A forked YAML has no secrets and only the Actions
+  token, so it could not produce that context.
+- **Residual risk accepted until decided.**
+
 **Fork PRs (review finding 1: 19 of 63 open PRs come from the team fork `ttraenkler/js2`).** On `pull_request` a fork
 gets a read-only token and no secrets.
 
-- `cla-check` **runs for forks, read-only**, because a skipped required check counts as passing.
-  - `readOnly` is a `pull_request` event whose head repository is not this one.
-  - On that path the gate verifies only: an exempt or already-signed author passes, and anyone else fails with
-    instructions.
-  - It posts no commit status, records no signature and posts no comment.
-  - The verdict is the job's own check run. Its name is the job id, `cla-check`, which is the required context; this
-    is verified on the PR head, where the run appears as `cla-check`.
-  - Recording stays on `issue_comment`, which runs in the base context with the write token. When that path reaches
-    success, it re-runs the PR's latest failed `pull_request` verify run (`actions: write`), which then finds the
-    signature and turns green.
+- `cla-check` **runs for every PR, forks included**, because a skipped required check counts as passing. After RV's
+  delta review it has two jobs with least privilege, and the workflow-level default is `contents: read`.
+  - **`cla-check` (verify).** It runs on `pull_request` and `merge_group`, with `contents: read` and `statuses: write`.
+    The status write is only for the merge_group status (#1668).
+    - On `pull_request` it writes nothing. An exempt or already-signed author passes; anyone else fails with the
+      instruction.
+    - Its own check run, named `cla-check` (the job id, which is the required context; verified live), is the verdict
+      for same-repository and fork PRs alike.
+  - **`cla-record`.** It runs on `issue_comment` only, with `contents: write`, `pull-requests: read` and
+    `actions: write`.
+    - When the PR author comments the agreement phrase, it appends the signature, pushes it to the default branch, and
+      re-runs the PR's latest failed `pull_request` verify run, which then passes.
+  - **Behaviour change.** The PR-template checkbox alone no longer records acceptance, because recording needs the
+    write job. A non-exempt author also posts the line as a comment. `.github/PULL_REQUEST_TEMPLATE.md` says so.
+    Org members and bots are exempt, as before.
 - `auto-arm-merge` and `passive-stack-retarget` need secrets, so their jobs carry the guard
   `github.event.pull_request.head.repo.full_name == github.repository`.
   - A fork PR is not armed. The auto-enqueue sweep, which honours hold labels, still enqueues it.
@@ -122,7 +142,9 @@ gets a read-only token and no secrets.
   - every checkout names a base ref;
   - cla-check's job never skips a fork;
   - the other jobs carry the guard;
-  - the read-only path writes nothing and the `issue_comment` path re-runs the verify run.
+  - the workflow default is `contents: read`;
+  - the `cla-check` verify job holds no write permission besides `statuses` and makes no write call;
+  - `cla-record` runs on `issue_comment` only and re-runs the verify run.
 - `retarget-stacked-pr-children.mjs --self-check`: a fork child is refused before it is labelled.
 
 **Acceptance.**
@@ -145,7 +167,8 @@ gets a read-only token and no secrets.
 
 Local runs on Node 22.23.5, main `9eccd0b6`:
 
-- `issue-7917`, `issue-7551` and `issue-3878` pass 81/81, and `issue-4130` passes.
+- At head (two-job `cla-check`): `issue-7917`, `issue-7551`, `issue-3878` and `issue-4130` pass, and
+  `.github/cla/cla-gate.test.mjs` passes.
 - The retarget self-check passes.
 - On main's three workflows, `issue-7917` fails 10 rows.
 - With the earlier fork-skipping `cla-check` (`4770a40a`), three rows fail: 7917's "runs every job for a fork PR" and
