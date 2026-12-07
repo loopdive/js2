@@ -385,7 +385,28 @@ export function buildBuiltinFunctionDeleteOwn(d: BuiltinFunctionPropertyOperands
     ],
   };
 }
-/** (#7609) An identity-only object's extensibility is unknown: the run-time abort. */
+/** An incomplete property table still owns [[Extensible]] when this realm allocated the exact receiver and its bag. */
+function requireOwnedExtensibility(d: BuiltinFunctionPropertyOperands): Instr[] {
+  const receivers: Instr[][] = [
+    ...d.entries
+      .filter((entry) => entry.identityOnly)
+      .map(({ singleton }): Instr[] => [{ op: "global.get", index: singleton }, { op: "extern.convert_any" }]),
+    // realmFamilyAllocation creates these ordinary objects directly. Wrapper allocation is delegated.
+    ...d.objects
+      .filter((object) => object.identityOnly && object.primitiveData === undefined)
+      .map(({ global }): Instr[] => [{ op: "global.get", index: global }]),
+  ];
+  const matches = receivers.flatMap((receiver): Instr[] => [
+    get(0),
+    ...receiver,
+    call(d.sameValue),
+    { op: "br_if", depth: 0 },
+  ]);
+  return abortWhereMarked(d.objectTypeIdx, bag(d), BUILTIN_IDENTITY_ONLY_FLAG, [
+    { op: "block", blockType: empty, body: [...matches, { op: "unreachable" }] },
+  ]);
+}
+
 export function buildBuiltinFunctionExtensibility(
   d: BuiltinFunctionPropertyOperands,
   prevent: boolean,
@@ -407,7 +428,8 @@ export function buildBuiltinFunctionExtensibility(
         { op: "i32.and" },
         { op: "i32.eqz" },
       ];
-  return { locals: [], body: [...abortIfUnmodelled(d, bag(d)), ...body] };
+  const guard = prevent ? abortIfUnmodelled(d, bag(d)) : requireOwnedExtensibility(d);
+  return { locals: [], body: [...guard, ...body] };
 }
 /** Own data assignment only: 2 needs prototype [[Set]], 3 needs accessor invocation. */
 export function buildBuiltinFunctionWriteOwn(d: BuiltinFunctionPropertyOperands): BuiltinFunctionDefinition {
