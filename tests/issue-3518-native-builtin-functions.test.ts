@@ -17,6 +17,7 @@ import {
   requireNativeBuiltinFunctionReservations,
   requireCompletedNativeBuiltinFunctionKernel,
   nativeBuiltinFunctionSingletonBinding,
+  nativeBuiltinFunctionSingletonBindings,
   nativeBuiltinFunctionReservationInventory,
 } from "../src/backend/wasmgc/resources/native-builtin-functions.js";
 import { requireNativeBuiltinFunctionRequests } from "../src/backend/wasmgc/resources/native-builtin-function-requests.js";
@@ -175,6 +176,12 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     const value = r.key(keyTexts.indexOf("value"));
     r.defineAccessor(fp, value, r.sourceValue(), r.undefinedValue(), 822);
     expect(() => r.get(fp, value, fp)).toThrow(WebAssembly.RuntimeError);
+    const binding = nativeBuiltinFunctionSingletonBindings(f.tx, kernel);
+    const physicalIndex = vi.spyOn(f.tx, "physicalIndex");
+    expect(binding("%Function.prototype%")).toBe(binding("functionPrototype"));
+    expect(() => binding("unknown")).toThrow(/unknown/);
+    expect(physicalIndex).not.toHaveBeenCalled();
+    physicalIndex.mockRestore();
     expect(nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "%Function.prototype%")).toBe(
       nativeBuiltinFunctionSingletonBinding(f.tx, kernel, "functionPrototype"),
     );
@@ -622,6 +629,7 @@ describe("native builtin issuer authentication", () => {
     );
     expect(() => requireNativeBuiltinFunctionRequests(f.tx, { ...f.requests })).toThrow(/copied/);
     expect(() => nativeBuiltinFunctionSingletonBinding(f.tx, p, "unknown")).toThrow(/unknown/);
+    expect(() => nativeBuiltinFunctionSingletonBindings(f.tx, { ...p })).toThrow(/copied/);
     expect(() => requireNativeSourceClosureTypes(f.tx, { ...f.source.types }, f.sourceRequirements)).toThrow(/copied/);
   });
   it("refuses a late resource collision before reserving a partial kernel", () => {
