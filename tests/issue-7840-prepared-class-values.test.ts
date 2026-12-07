@@ -3,9 +3,9 @@
 // #7840 (step 1 of #7838) — on the standalone Prepared path a class is a value: a function object over its
 // constructor unit with an ordinary prototype that holds its methods, made at the class statement (or where a class
 // expression is evaluated). Methods, constructors and implicit constructors compile through `lowerFunctionAstToIr` and
-// run as node runs them. What the step does not take is refused at select, by name: accessors (#7841), computed keys,
-// nesting, TDZ reads and the inner name (#7842). (#7844) A call without `new` throws. (#7841) Static methods: their
-// own test file.
+// run as node runs them. What the step does not take is refused at select, by name: accessors (#7841), nesting, TDZ
+// reads and the inner name (#7842). (#7844) A call without `new` throws. (#7841) Static methods, (#7842) literal
+// computed keys, written bindings and exports: their own test files.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as directCalls from "../src/ir/program-source-direct-calls.js";
 import { agreesWithNode, preparedOptions, refusal, runPrepared } from "./helpers/prepared-node-agreement.js";
@@ -182,7 +182,7 @@ if (r === 7) throw 1;
     "refuses a class in a program with %s, whose text may read it",
     async (_label, source) => {
       expect(await refusal(source)).toContain(
-        "class C is in a program of more than one source, where another source may read it (#7842)",
+        "class C is in a program of more than one source, where another source may read it (a #7842 follow-up)",
       );
     },
     SLOW,
@@ -190,7 +190,6 @@ if (r === 7) throw 1;
 
   it.each([
     ["an accessor", "class C { get x() { return 1; } }\nnew C();", "has an accessor (#7841)"],
-    ["a literal computed key", "class C { ['m']() {} }\nnew C();", "has a computed key (#7842)"],
     ["a generator method", "class C { *g() {} }\nnew C();", "has a generator method"],
     ["an async method", "class C { async m() {} }\nnew C();", "has an async method"],
     ["a field", "class C { x = 1; }\nnew C();", "has a field"],
@@ -201,7 +200,6 @@ if (r === 7) throw 1;
       "is declared inside a block or function",
     ],
     ["a read before the class statement", "var c = new C();\nclass C { m() {} }", "is read before its definition"],
-    ["a written binding", "class C { m() {} }\nC = 1;", "has a binding the program writes (#7842)"],
     [
       "a class expression's inner name",
       "var D = class C { m() { return C.name; } };\nnew D().m();",
@@ -215,10 +213,7 @@ if (r === 7) throw 1;
     SLOW,
   );
 
-  it.each([
-    ["an extends clause", "class C extends Object { m() {} }\nnew C();", "evaluates its extends clause"],
-    ["an exported class", "export class C { m() {} }", "is exported"],
-  ])(
+  it.each([["an extends clause", "class C extends Object { m() {} }\nnew C();", "evaluates its extends clause"]])(
     "keeps refusing %s",
     async (_label, source, detail) => {
       expect(await refusal(source, { ...preparedOptions(), fileName: "test.mjs" })).toContain(detail);

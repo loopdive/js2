@@ -500,10 +500,10 @@ export function programDynamicContracts(
 ): ProgramDynamicContracts {
   const { checker } = input;
   // The lane asks this of an exported declaration at each of its contract queries: answer once per declaration.
-  const valueExports = new Map<ts.FunctionDeclaration, boolean>();
-  const exportedAsValue = (fn: ts.FunctionDeclaration): boolean => {
-    let answer = valueExports.get(fn);
-    if (answer === undefined) valueExports.set(fn, (answer = exportsAsValue(checker, fn, input)));
+  const valueExports = new Map<ValueDeclaration, boolean>();
+  const exportedAsValue = (declaration: ValueDeclaration): boolean => {
+    let answer = valueExports.get(declaration);
+    if (answer === undefined) valueExports.set(declaration, (answer = exportsAsValue(checker, declaration, input)));
     return answer;
   };
   const policy: LanePolicy = { ...input.policy, exportsAsValue: exportedAsValue };

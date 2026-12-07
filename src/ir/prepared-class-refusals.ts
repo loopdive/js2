@@ -3,13 +3,13 @@
  * The select-stage refusals of a class on the Prepared whole-program path: what its value path (`class-values.ts`)
  * does not take yet, refused by name before any body is lowered, so no unit is claimed and then withdrawn.
  *
- * - (#7488) A definition that runs code (an `extends` clause, a computed key, a decorator) or (#7500) an exported
- *   class.
+ * - (#7488) A definition that runs code (an `extends` clause, a computed key that is not a literal, a decorator), or
+ *   (#7500) an exported class whose export is not its value (#7842: `exportsClassValues`).
  * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
  *   Such a class is refused when it is not a top-level declaration or an expression in top-level code of a program's
- *   only source (#7842), off the standalone native lane, or for a member the path does not make yet: an accessor
- *   (#7841), a computed key (#7842), a field, a static block, a private name, or a generator or async method. A read of
- *   its binding must follow the class statement (its TDZ, #7842), and nothing may write it.
+ *   only source, off the standalone native lane, or for a member the path does not make yet: an accessor (#7841), a
+ *   field, a static block, a private name, or a generator or async method. (#7842) A read of its binding must follow
+ *   the class statement (its TDZ), and a read of its inner name binding must be one the outer binding stands in for.
  * - (#7844) A class's constructor runs only under `new`: its function object's trampoline throws the TypeError on
  *   [[Call]] (§10.2.1 step 2, `liftTrampoline`), so any use of a class value is admitted, and a member reads its
  *   `new.target` (`this-binding.ts`). A member whose body lowering cannot take it is refused: one that uses `super` (the
@@ -26,10 +26,12 @@ import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failu
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration } from "./class-values.js";
-import { isClassDefinition, isStaticCtorMethod } from "../shared/class-syntax.js";
+import { hasStaticModifier, isClassDefinition, isStaticCtorMethod } from "../shared/class-syntax.js";
+import { propertyKeyFunctionName } from "../shared/named-evaluation.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
+import { localExportSpecifiers } from "./module-init-plan.js";
 
 const EVALUATED = {
   decorator: "a decorator",
@@ -68,29 +70,37 @@ function runsCode(entry: ClassDefinitionExpression): entry is EvaluatingExpressi
 const className = (node: ts.ClassLikeDeclaration) =>
   node.name?.text ?? (ts.isClassDeclaration(node) ? "<anonymous default class>" : "<anonymous class>");
 
-/** (#7500) An exported class: its export is its value, which #7842 plans. */
-const exported = (name: string): ClassRefusal => ({
-  code: "class-export-unsupported",
-  detail: `class ${name} is exported, and the Prepared path has no class value to export`,
-});
+const isExported = (node: ts.ClassLikeDeclaration): boolean =>
+  (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0;
 
-/** (#7488, #7500) A class whose definition runs code, or an exported class declaration. */
+/** (#7488) A class whose definition runs code. */
 export function classDefinitionRefusal(node: ts.ClassLikeDeclaration): ClassRefusal | undefined {
-  const name = className(node);
   const entry = classDefinitionExpressions(node).find(runsCode);
-  if (entry)
-    return {
-      code: "class-definition-evaluation",
-      detail: `class ${name} evaluates ${EVALUATED[entry.kind]} at its definition, which no Prepared body lowers`,
-    };
-  // `export class C` aliases the export to the class's constructor callable, which no Prepared producer plans.
-  if (
-    ts.isClassDeclaration(node) &&
-    node.name &&
-    ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
-  )
-    return exported(name);
-  return undefined;
+  return entry
+    ? {
+        code: "class-definition-evaluation",
+        detail: `class ${className(node)} evaluates ${EVALUATED[entry.kind]} at its definition, which no Prepared body lowers`,
+      }
+    : undefined;
+}
+
+/**
+ * (#7842) Whether a class's export is its value, the carrier global of its binding's home (`exportsAsValue`): on the
+ * carrier-export projection where classes are values, in a program of one source (another may be a module whose
+ * export is not the entry's).
+ */
+export function exportsClassValues(program: ClassValueProgram): boolean {
+  return program.functionObjects && program.carrierExports && program.identity.sourceFileBySourceId.size === 1;
+}
+
+/** (#7500) A class declaration the `export` modifier exports, where its export is not its value. */
+export function classExportRefusal(program: ClassValueProgram, node: ts.ClassDeclaration): ClassRefusal | undefined {
+  return isExported(node) && !exportsClassValues(program)
+    ? {
+        code: "class-export-unsupported",
+        detail: `class ${className(node)} is exported where its export is not its value (carrier exports, one source)`,
+      }
+    : undefined;
 }
 
 /** The class's constructor unit: explicit, or implicit (a root support unit when nothing else owns it). */
@@ -108,6 +118,8 @@ export interface ClassValueProgram {
   readonly identity: IrPlanningIdentityContext;
   /** Closures are function objects: the standalone native lane (`source-dynamic-contracts.ts`). */
   readonly functionObjects: boolean;
+  /** (#7842) The entry's exports are carrier globals (`exportCarrierProjection`). */
+  readonly carrierExports: boolean;
 }
 
 /** (#7840) The first class of `file`, in source order, whose value the path does not make yet. */
@@ -120,10 +132,16 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
   collect(file);
   // Another source (a literal eval's or `Function` site's text included) may read any class, which no rule here sees.
   const alone = program.identity.sourceFileBySourceId.size === 1;
+  // (#7842) A declaration a local `export { … }` names is exported as its binding's value, as one the modifier marks.
+  const listed = new Set(
+    file.statements.flatMap((statement) => localExportSpecifiers(statement)?.map((entry) => entry.localName) ?? []),
+  );
+  const exported = (node: ts.ClassLikeDeclaration) =>
+    isExported(node) || (ts.isClassDeclaration(node) && node.name !== undefined && listed.has(node.name.text));
   for (const node of classes) {
-    const reads = bindingReads(program.checker, node);
+    const reads = bindingReads(program.checker, node, exported(node));
     if (reads === undefined && alone) continue;
-    const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false }, alone);
+    const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false, exported: false }, alone);
     if (refusal) return { node, refusal };
   }
   return undefined;
@@ -144,38 +162,69 @@ function classRefusal(
   const definition = classDefinitionRefusal(node);
   if (definition) return definition;
   if (!program.functionObjects) return unsupported("is a value only where functions are objects (standalone)");
-  if (!alone) return unsupported("is in a program of more than one source, where another source may read it (#7842)");
+  if (!alone)
+    return unsupported("is in a program of more than one source, where another source may read it (a #7842 follow-up)");
   const placement = misplaced(node);
-  if (placement) return unsupported(`is ${placement}, where the Prepared path makes no class value yet (#7842)`);
-  if (reads.reads.length > 0 && !program.identity.moduleInitUnitIdBySourceFile.has(file))
-    return unsupported("is read in a script that runs no top-level code, which makes no class value");
+  if (placement)
+    return unsupported(`is ${placement}, where the Prepared path makes no class value yet (a #7842 follow-up)`);
+  if ((reads.reads.length > 0 || reads.exported) && !program.identity.moduleInitUnitIdBySourceFile.has(file))
+    return unsupported(
+      "is read or exported in a source whose top level runs no statement, so no module-init makes its value",
+    );
   const member = node.members.map((element) => memberRefusal(program.identity, element)).find(Boolean);
   if (member) return unsupported(`has ${member}, which the Prepared path does not define yet`);
-  if (reads.written) return unsupported("has a binding the program writes (#7842)");
   const early = ts.isClassDeclaration(node) ? reads.reads.find((read) => !readsAfterDefinition(read, node)) : undefined;
   if (early)
-    return unsupported(`is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: #7842)`);
-  const inner =
-    node.name && ts.isClassExpression(node)
-      ? symbolReads(program.checker, program.checker.getSymbolAtLocation(node.name), node, node.name)[0]
-      : undefined;
+    return unsupported(
+      `is read before its definition may have run (\`${early.parent.getText()}\`, its TDZ: the Prepared path throws no ReferenceError)`,
+    );
+  const inner = innerNameRead(program.checker, node, reads);
   if (inner)
-    return unsupported(`reads its inner name binding (\`${inner.parent.getText()}\`), which is not made yet (#7842)`);
-  // `export default C` exports the class value, the export #7842 plans (`export { C }` refuses at its specifier).
-  return reads.reads.some((read) => ts.isExportAssignment(read.parent)) ? exported(name) : undefined;
+    return unsupported(
+      `reads its inner name binding (\`${inner.parent.getText()}\`), which is not made yet (a #7842 follow-up)`,
+    );
+  // `export default C` exports the value of an expression, which the Prepared path makes for no binding (functions
+  // included); `export { C as default }` exports the binding.
+  return reads.reads.some((read) => ts.isExportAssignment(read.parent))
+    ? {
+        code: "class-export-unsupported",
+        detail: `class ${name} is exported by \`export default ${name}\`, an expression's value the Prepared path does not export`,
+      }
+    : undefined;
+}
+
+/**
+ * (#7842) A read of the class's inner name binding (§15.7.14 step 4.a: immutable, initialized at the definition) that
+ * the outer binding does not stand in for: any in a named class expression, and in a declaration whose outer binding
+ * the program writes, a read (or write) in its body.
+ */
+function innerNameRead(
+  checker: ts.TypeChecker,
+  node: ts.ClassLikeDeclaration,
+  reads: ClassBindingReads,
+): ts.Node | undefined {
+  if (ts.isClassExpression(node))
+    return node.name && symbolReads(checker, checker.getSymbolAtLocation(node.name), node, node.name)[0];
+  return reads.written ? reads.reads.find((read) => ts.findAncestor(read, (up) => up === node)) : undefined;
 }
 
 /**
  * The reads of a class's value: a declaration's binding's, or the binding a class expression initializes, or the
- * expression itself in any other position. Undefined: the class takes no part in the value path (an unread
- * declaration without member units, which evaluates nothing observable).
+ * expression itself in any other position; (#7842) and whether the declaration is exported, by its modifier or a
+ * local `export { … }`. Undefined: the class takes no part in the value path (an unread, unexported declaration without
+ * member units, which evaluates nothing observable).
  */
 interface ClassBindingReads {
   readonly reads: readonly ts.Node[];
   readonly written: boolean;
+  readonly exported: boolean;
 }
 
-function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): ClassBindingReads | undefined {
+function bindingReads(
+  checker: ts.TypeChecker,
+  node: ts.ClassLikeDeclaration,
+  exported: boolean,
+): ClassBindingReads | undefined {
   const site = ts.isClassExpression(node) ? outermostParenthesized(node) : undefined;
   const name = ts.isClassDeclaration(node)
     ? node.name
@@ -185,14 +234,13 @@ function bindingReads(checker: ts.TypeChecker, node: ts.ClassLikeDeclaration): C
         ts.isIdentifier(site.parent.name)
       ? site.parent.name
       : undefined;
-  if (!name) return site ? { reads: [site], written: false } : membersOnly(node);
+  const unread =
+    exported || node.members.some(isClassMemberDeclaration) ? { reads: [], written: false, exported } : undefined;
+  if (!name) return site ? { reads: [site], written: false, exported } : unread;
   const reads = symbolReads(checker, checker.getSymbolAtLocation(name), name.getSourceFile(), name);
-  if (ts.isClassDeclaration(node) && reads.length === 0) return membersOnly(node);
-  return { reads, written: preparedBindingRewritten(checker, name) };
+  if (ts.isClassDeclaration(node) && reads.length === 0) return unread;
+  return { reads, written: preparedBindingRewritten(checker, name), exported };
 }
-
-const membersOnly = (node: ts.ClassLikeDeclaration): ClassBindingReads | undefined =>
-  node.members.some(isClassMemberDeclaration) ? { reads: [], written: false } : undefined;
 
 /** Where the class is, when that is not a top-level declaration or an expression outside every function. */
 function misplaced(node: ts.ClassLikeDeclaration): string | undefined {
@@ -218,8 +266,11 @@ function memberRefusal(identity: IrPlanningIdentityContext, member: ts.ClassElem
     )
       ? "a parameter property"
       : (bodyRefusal(member) ?? unitless(identity, member));
-  if (member.name && ts.isComputedPropertyName(member.name)) return "a computed key (#7842)";
   if (ts.isPrivateIdentifier(member.name)) return "a private name";
+  // (#7842) `static ['prototype']() {}`: DefineMethodProperty throws on the class's non-configurable `prototype`, which
+  // the define on a function object's own properties (`js.object.define-function-data`) does not check.
+  if (hasStaticModifier(member) && propertyKeyFunctionName(member.name) === "prototype")
+    return "a static method keyed `prototype` (a TypeError at its definition)";
   if (member.asteriskToken) return "a generator method";
   if (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Async) return "an async method";
   return bodyRefusal(member) ?? unitless(identity, member);
@@ -251,7 +302,7 @@ const unitless = (identity: IrPlanningIdentityContext, member: ts.ClassElement):
   const unitId = identity.unitIdByDeclaration.get(member);
   return unitId && identity.terminalByUnitId.has(unitId)
     ? undefined
-    : "a member the unit inventory gives no unit of its own (a nested class's members are units only in its bounded shape, `isBoundedPreparedNestedOrdinaryClass`; #7842)";
+    : "a member the unit inventory gives no unit of its own (a nested class's members are units only in its bounded shape, `isBoundedPreparedNestedOrdinaryClass`; a #7842 follow-up)";
 };
 
 /**

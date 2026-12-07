@@ -2,11 +2,7 @@
 
 import { ts } from "../ts-api.js";
 import { prepareSourceClosureInvocations } from "./source-closure-invocation.js";
-import {
-  createsFunctionObjects,
-  programDynamicContracts,
-  type DynamicSourceInput,
-} from "./source-dynamic-contracts.js";
+import { programDynamicContracts, type DynamicSourceInput } from "./source-dynamic-contracts.js";
 import {
   appendLiftedSourceProvenance,
   liftSourceToPrimitiveHelpers,
@@ -1396,11 +1392,7 @@ export function prepareIrProgramSources(
   if (sourceMapRequest !== undefined) sourceMapPreflightScannerTree(inventory);
   const identity = buildIrPlanningIdentityContext(inventory);
   const sourceFiles = inventory.sources.map((source) => identity.sourceFileBySourceId.get(source.id)!);
-  const refused = preparedSelectRefusal(inventory, {
-    checker: input.checker,
-    identity,
-    functionObjects: createsFunctionObjects(input.policy),
-  });
+  const refused = preparedSelectRefusal(inventory, identity, input);
   if (refused) return refused;
   const sourceMapCatalog =
     sourceMapRequest === undefined

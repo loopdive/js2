@@ -164,6 +164,7 @@ function lowerUnitOnce(
       return source && sourceCallableUnit(identity, lowering.signatures, literalFunctionDeclaration(source));
     },
     sourceCallableUnit: (declaration) => sourceCallableUnit(identity, lowering.signatures, declaration),
+    classBindingHome: (declaration) => lowering.globalByDeclaration.get(declaration)?.binding,
     annexBBlockFunctionHomes: (declaration) => lowering.blockFunctionHomes?.homesOf(declaration),
     preparedAsyncAwaitSite: (awaitExpression) => {
       const host = input.policy.backend === "wasmgc" && input.policy.target === "host";

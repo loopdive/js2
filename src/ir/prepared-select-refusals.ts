@@ -8,11 +8,16 @@ import type { IrUnitInventory } from "../shared/contracts/ir-unit-inventory.js";
 import { restrictedGlobalLexicalName } from "../shared/script-lexical-names.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import type { IrSourceId } from "./identity.js";
+import type { IrPlanningIdentityContext } from "./planning-identity.js";
+import { createsFunctionObjects, type DynamicSourceInput } from "./source-dynamic-contracts.js";
 import { localExportSpecifiers, localExportTargets } from "./module-init-plan.js";
 import { failureAt, locatedFailure, ownerAt } from "./program/owner.js";
+import { isClassValueDeclaration } from "./function-declaration-values.js";
 import {
   classDefinitionRefusal,
+  classExportRefusal,
   classValueRefusal,
+  exportsClassValues,
   constructorUnit,
   type ClassRefusal,
   type ClassValueProgram,
@@ -25,15 +30,22 @@ import type { PreparedIrProgramFailure, PreparedIrSourceLocation } from "./progr
  * definitions, so the `extends` expression, a computed key or a decorator would never run.
  * (#7500) A top-level class exported by an `export` modifier, and a local `export { x }` whose `x` has no planned target
  * (`buildIrModuleInitPlan` would record it as an `unresolved-export-target` gap): either crashed after selection.
+ * (#7842) Where a class's export is its value (`exportsClassValues`), neither is refused: its home is the target.
  * (#7840) Then each class whose value the path does not make yet (`prepared-class-refusals.ts`).
  * A class refusal is located at the class's constructor unit, which may be a root support unit; an export refusal at
  * its specifier, since such a file may have no unit at all.
  */
 export function preparedSelectRefusal(
   inventory: IrUnitInventory,
-  program: ClassValueProgram,
+  identity: IrPlanningIdentityContext,
+  input: Pick<DynamicSourceInput, "checker" | "policy" | "exportCarrierProjection">,
 ): PreparedIrProgramFailure | undefined {
-  const { identity } = program;
+  const program: ClassValueProgram = {
+    checker: input.checker,
+    identity,
+    functionObjects: createsFunctionObjects(input.policy),
+    carrierExports: input.exportCarrierProjection !== undefined,
+  };
   const classFailure = (node: ts.ClassLikeDeclaration, refusal: ClassRefusal) => {
     const unit = constructorUnit(inventory, identity.classIdByDeclaration.get(node));
     const owner = unit && ownerAt(inventory, unit.id, unit);
@@ -57,13 +69,19 @@ export function preparedSelectRefusal(
         `lexical ${restricted.text}`,
       );
     const targets = localExportTargets(file, sourceId, identity);
+    // (#7842) A class binding's export is its home where classes export as values.
+    const classes = exportsClassValues(program)
+      ? new Set(file.statements.filter(isClassValueDeclaration).flatMap((statement) => statement.name?.text ?? []))
+      : new Set<string>();
     for (const statement of file.statements) {
       if (isClassDefinition(statement) && ts.isClassDeclaration(statement)) {
-        const refusal = classDefinitionRefusal(statement);
+        const refusal = classDefinitionRefusal(statement) ?? classExportRefusal(program, statement);
         if (!refusal) continue;
         return classFailure(statement, refusal);
       }
-      const unresolved = localExportSpecifiers(statement)?.find(({ localName }) => !targets.has(localName));
+      const unresolved = localExportSpecifiers(statement)?.find(
+        ({ localName }) => !targets.has(localName) && !classes.has(localName),
+      );
       if (unresolved)
         return failureAt(
           ownerAt(inventory, null, nodeLocation(sourceId, unresolved.element)),

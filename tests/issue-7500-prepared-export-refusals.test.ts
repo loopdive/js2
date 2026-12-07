@@ -7,21 +7,24 @@ import { describe, expect, it } from "vitest";
 import { compile, type Test262CompileOptions } from "../src/test262/test262-prepared-entry.js";
 import { preparedOptions } from "./helpers/prepared-node-agreement.js";
 
-const options = (fileName: string): Test262CompileOptions => ({
+// (#7842) Where a class's export is its value (the standalone carrier exports), an exported class is no longer refused
+// as an export: the class rows below compile under `--wit`, which has no carrier export.
+const options = (fileName: string, wit = false): Test262CompileOptions => ({
   ...preparedOptions(),
   skipSemanticDiagnostics: true,
   fileName,
+  ...(wit ? { wit: true } : {}),
 });
 
 /** The compile result's error codes; a throw fails the test, whatever its class. */
-const codes = async (source: string, fileName: string, unlowerableBodies: "abort" | "refuse") => {
-  const result = await compile(source, options(fileName), undefined, unlowerableBodies);
+const codes = async (source: string, fileName: string, unlowerableBodies: "abort" | "refuse", wit = false) => {
+  const result = await compile(source, options(fileName, wit), undefined, unlowerableBodies);
   return { success: result.success, codes: result.errors.map((error) => error.code) };
 };
 
-const refusedAs = async (code: string, source: string, fileName = "test.js") => {
+const refusedAs = async (code: string, source: string, fileName = "test.js", wit = false) => {
   for (const policy of ["abort", "refuse"] as const)
-    expect(await codes(source, fileName, policy)).toEqual({ success: false, codes: [code] });
+    expect(await codes(source, fileName, policy, wit)).toEqual({ success: false, codes: [code] });
 };
 
 describe("#7500 — Prepared path refuses class and unresolved exports by name", () => {
@@ -32,13 +35,21 @@ describe("#7500 — Prepared path refuses class and unresolved exports by name",
     // Precedence: a member with no body producer used to refuse first ("no body producer").
     ["export class C { constructor() {} }"],
     ["export class C { x = 1 }"],
-  ])("refuses an exported class: %s", async (source) => {
-    await refusedAs("class-export-unsupported", source);
+  ])("refuses an exported class under --wit: %s", async (source) => {
+    await refusedAs("class-export-unsupported", source, "test.js", true);
   });
 
-  it("refuses an exported abstract class (.ts)", async () => {
-    await refusedAs("class-export-unsupported", "export abstract class C {}", "test.ts");
+  it("refuses an exported abstract class under --wit (.ts)", async () => {
+    await refusedAs("class-export-unsupported", "export abstract class C {}", "test.ts", true);
   });
+
+  // (#7842) A module whose top level runs no statement has no module-init to make the exported class's value.
+  it.each([["export class C {}"], ["export default class {}"], ["class C {} export { C };"]])(
+    "refuses an exported class with no module-init to make it: %s",
+    async (source) => {
+      await refusedAs("class-value-unsupported", source);
+    },
+  );
 
   it.each([
     ["class C {} export { C };"],
@@ -48,6 +59,11 @@ describe("#7500 — Prepared path refuses class and unresolved exports by name",
     ["class C {} export { C }; export { C as D };"],
     ["class C {} { let C = 1; } export { C };"],
     ["class C { static m() {} } export { C };"],
+  ])("refuses a local export of a class under --wit: %s", async (source) => {
+    await refusedAs("export-target-unsupported", source, "test.js", true);
+  });
+
+  it.each([
     // Precedence: a name bound by a top-level destructuring pattern has no target either, and is refused here first.
     ["var [a] = [1]; export { a };"],
     ["let { b } = { b: 1 }; export { b };"],
@@ -74,8 +90,8 @@ describe("#7500 — Prepared path refuses class and unresolved exports by name",
     ]);
   });
 
-  // (#7840) This compiled on main without its export: no class had a value. The class binding is a value now, and an
-  // export of it is a use #7840 does not take (#7842).
+  // (#7840) This compiled on main without its export: no class had a value. (#7842) `export default C` exports an
+  // expression's value, which the Prepared path exports for no binding (`export { C as default }` exports the binding).
   it("refuses a default export of a class binding", async () => {
     await refusedAs("class-export-unsupported", "class C {} export default C;");
   });
@@ -85,7 +101,9 @@ describe("#7500 — Prepared path refuses class and unresolved exports by name",
   });
 
   it.each([
-    ["export default class {}", "test.js"],
+    // (#7842) Compiled without its export before (an anonymous class had no binding); now its export is its value.
+    ["export default class {} var n = 0; n += 1;", "test.js"],
+    ["class C {} { let C = 1; } export { C };", "test.js"],
     ["function f() {} export { f as g };", "test.js"],
     ["var v = 1; export { v };", "test.js"],
     ["export declare class C {}", "test.ts"],

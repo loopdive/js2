@@ -211,6 +211,26 @@ function pushExportIntent(
 }
 
 /**
+ * The export of a declaration an `export` modifier marks: (#7829, #7833, #7842) its home where its export is its value
+ * (`valueHomes`), else its unit's callable.
+ */
+function declarationExport(
+  statement: ts.FunctionDeclaration | ts.ClassDeclaration,
+  sourceFile: ts.SourceFile,
+  identityContext: BuildIrModuleInitPlanInput["identityContext"],
+  valueHomes: ReadonlyMap<ts.Declaration, IrBindingId>,
+): IrModuleInitExportIntent {
+  const unitId = identityContext.unitIdByDeclaration.get(statement);
+  const localName = statement.name?.text ?? null;
+  return {
+    externalName: hasDefaultModifier(statement) ? "default" : (localName ?? "default"),
+    localName,
+    targetBindingId: valueHomes.get(statement) ?? (unitId ? irUnitCallableBindingId(unitId) : null),
+    ...sourceRange(statement, sourceFile),
+  };
+}
+
+/**
  * The planned local target of each name a local `export { … }` clause may name: a top-level `var`/`let`/`const`
  * identifier (its module global) or a function declaration (its callable). Export clauses are order-independent
  * (`export { value }` may precede `value`), so the targets are resolved up front. Any other local is unresolved.
@@ -274,10 +294,11 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
   const declarationValues = input.declarationValues ?? [];
   const valueBindings = declarationValueBindings(sourceFile, sourceId, declarationValues, declarationOrder.length);
   // (#7829) An exported function value is exported as its home, not as its unit (`exportsAsValue`).
-  // (#7833) So is one the `export` modifier exports, an anonymous `export default function` included.
-  const valueHomes = new Map<ts.FunctionDeclaration, IrBindingId>();
+  // (#7833) So is one the `export` modifier exports, an anonymous `export default function` included; (#7842) and a
+  // class, whose export is always its value.
+  const valueHomes = new Map<ts.Declaration, IrBindingId>();
   declarationValues.forEach((declaration, index) => {
-    if (!ts.isFunctionDeclaration(declaration) || !exportsAsValue(checker, declaration, input.carrierExports)) return;
+    if (!exportsAsValue(checker, declaration, input.carrierExports)) return;
     const home = valueBindings[index]!.globalBindingId!;
     valueHomes.set(declaration, home);
     if (declaration.name) targetBindingByName.set(declaration.name.text, home);
@@ -389,29 +410,15 @@ export function buildIrModuleInitPlan(input: BuildIrModuleInitPlanInput): IrModu
           }),
         );
       }
-      if (hasExportModifier(statement) && statement.name) {
-        const unitId = identityContext.unitIdByDeclaration.get(statement);
-        pushExportIntent(exports, exported, {
-          externalName: hasDefaultModifier(statement) ? "default" : statement.name.text,
-          localName: statement.name.text,
-          targetBindingId: unitId ? irUnitCallableBindingId(unitId) : null,
-          ...sourceRange(statement, sourceFile),
-        });
-      }
+      // (#7842) An anonymous `export default class` exports only as its value.
+      if (hasExportModifier(statement) && (statement.name || valueHomes.has(statement)))
+        pushExportIntent(exports, exported, declarationExport(statement, sourceFile, identityContext, valueHomes));
       continue;
     }
 
     if (ts.isFunctionDeclaration(statement)) {
-      if (hasExportModifier(statement)) {
-        const unitId = identityContext.unitIdByDeclaration.get(statement);
-        const localName = statement.name?.text ?? null;
-        pushExportIntent(exports, exported, {
-          externalName: hasDefaultModifier(statement) ? "default" : (localName ?? "default"),
-          localName,
-          targetBindingId: valueHomes.get(statement) ?? (unitId ? irUnitCallableBindingId(unitId) : null),
-          ...sourceRange(statement, sourceFile),
-        });
-      }
+      if (hasExportModifier(statement))
+        pushExportIntent(exports, exported, declarationExport(statement, sourceFile, identityContext, valueHomes));
       continue;
     }
 

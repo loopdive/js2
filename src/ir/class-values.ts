@@ -67,15 +67,13 @@ export function classMemberContract(member: ClassMemberDeclaration, lane: boolea
 export interface ClassValueResolver {
   /** (#7840) What the function object of a class (its constructor) or of a class method calls. */
   sourceCallableUnit?(declaration: ts.ClassLikeDeclaration | ts.MethodDeclaration): SourceCallableUnit;
+  /** (#7842) The home of a class declaration's binding, if it has one (`declarationsReadAsValues`). */
+  classBindingHome?(declaration: ts.ClassDeclaration): ModuleBindingGlobal | undefined;
 }
 
 /** The slice of the lowering context a class value is made in. */
 export interface ClassValueHost extends FunctionValueHost {
-  readonly resolver?: NonNullable<FunctionValueHost["resolver"]> &
-    ClassValueResolver &
-    LaneResolver & {
-      resolveModuleBinding?(node: ts.Identifier): ModuleBindingGlobal | undefined;
-    };
+  readonly resolver?: NonNullable<FunctionValueHost["resolver"]> & ClassValueResolver & LaneResolver;
 }
 
 /**
@@ -119,7 +117,7 @@ export function emitClassValue(cx: ClassValueHost, node: ts.ClassLikeDeclaration
 export function lowerClassDeclaration(statement: ts.ClassDeclaration, cx: ClassValueHost): boolean {
   if (!onPreparedDynamicLane(cx.resolver) || !ts.isSourceFile(statement.parent)) return false;
   const value = emitClassValue(cx, statement);
-  const home = statement.name && cx.resolver!.resolveModuleBinding?.(statement.name);
+  const home = cx.resolver!.classBindingHome?.(statement);
   if (home) cx.builder.emitGlobalSet(home.globalRef, value);
   return true;
 }
