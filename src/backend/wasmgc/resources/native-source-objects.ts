@@ -16,6 +16,7 @@
  * A contract without a row here has no native source provider yet. (#7354 O1) An adapter that reads descriptors calls
  * the record helpers (`RecordHelpers`), reserved once and only for a program that calls such a contract.
  */
+import { JSON_PARSE_ERRORS } from "../../../runtime/wasmgc/values/json-parse-errors.js";
 import { hasSourceClosureLayout } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   FRESH_RECORD_OPERANDS,
@@ -71,6 +72,7 @@ import {
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import {
   buildToPropertyDescriptorDefinition,
@@ -135,6 +137,7 @@ import type { NativeObjectLayoutReservations } from "./native-object-layouts.js"
 import type { NativeObjectStorageReservations } from "./native-object-storage.js";
 import type { NativeValueReservations } from "./native-values.js";
 import type { NativeStringFlattenReservations } from "./native-string-flatten.js";
+import { reserveJsonParser, fillJsonParser } from "./native-json-parse.js";
 import type { reserveNativeRealmRegExpMatch, reserveNativeRealmRegExpResources } from "./native-realm-regexp.js";
 import { heldRegExpAccessors } from "./native-realm-regexp-accessors.js";
 import type { NativeStringNumberReservations } from "./native-string-number.js";
@@ -144,6 +147,8 @@ export interface NativeSourceObjectDependencies {
   readonly flatten: NativeStringFlattenReservations;
   /** (#7697) The string-number scanner, whose power table `parseFloat` scales by. */
   readonly scanner: NativeStringNumberReservations;
+  /** Standard three-argument Call for reviver(key, value, context), including the holder receiver. */
+  readonly reviverCall?: FunctionReservation;
   readonly values: NativeValueReservations;
   readonly layouts: NativeObjectLayoutReservations;
   readonly storage: NativeObjectStorageReservations;
@@ -241,7 +246,7 @@ interface OwnHelper {
   ) => SourceObjectDefinition;
   readonly servedAs?: string;
 }
-/** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's). */
+/** An adapter's own helper as reserved: its function, and whether this pack fills it (not a served row's or a pack's). */
 interface OwnReservation {
   readonly token: FunctionReservation;
   readonly filled: boolean;
@@ -540,6 +545,19 @@ const ROWS = {
         flatten.flatten.handle,
       ),
   },
+  "js.object.json-parse": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
+    literals: [...Object.values(JSON_PARSE_ERRORS), "", "source"],
+    // Its one helper is the parser pack's entry (`reserveJsonParser`), bound at reservation.
+    body: (_dependencies, _tx, _helpers, [parser]): SourceObjectDefinition => ({
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "local.get", index: 1 },
+        { op: "call", funcIdx: parser! },
+      ],
+    }),
+  },
   "js.object.parse-int": {
     signature: { params: [EXTERNREF, F64], results: [F64] },
     body: (dependencies, tx) => buildParseIntDefinition(parseNumberBindings(dependencies, tx)),
@@ -551,6 +569,28 @@ const ROWS = {
       return buildParseFloatDefinition({
         ...parseNumberBindings(dependencies, tx),
         powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
+      });
+    },
+  },
+  "js.object.create-arguments": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
+    literals: ["callee"],
+    body: (dependencies, tx) => {
+      const { kernel, symbolBox } = dependencies;
+      const indexKey = dependencies.arrays?.indexKey;
+      if (!indexKey || !symbolBox) fail("arguments object requires native index keys and symbols");
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
+      return buildArgumentsObjectDefinition({
+        ...d,
+        ...createOperands(dependencies),
+        defineData: d.defineDataBody,
+        defineAccessor: d.defineAccessorBody,
+        indexKey: indexKey.handle,
+        symbol: symbolBox.handle,
+        throwTypeError: binding("%ThrowTypeError%").getter.handle,
+        arrayValues: binding(realmMethodId("Array.prototype", "values")).getter.handle,
+        calleeKey: literalKey(tx, dependencies)("callee"),
       });
     },
   },
@@ -911,6 +951,8 @@ interface Owner {
   readonly own: ReadonlyMap<NativeSourceObjectFeature, readonly OwnReservation[]>;
   /** ToPropertyDescriptor, when a served adapter reads descriptors. */
   readonly toPropertyDescriptor?: FunctionReservation;
+  /** (#7771) The JSON parser pack (`native-json-parse.ts`), when the program calls `js.object.json-parse`. */
+  readonly json?: ReturnType<typeof reserveJsonParser>;
   readonly dependencies: NativeSourceObjectDependencies;
   readonly identities: NativeSourceObjectDependencies;
   filled: boolean;
@@ -968,11 +1010,16 @@ export function reserveNativeSourceObjectResources(
       return [[feature, reserved] as const];
     }),
   );
+  // (#7771) The parser is one pack with its own types, so no `OwnHelper` row: its entry is the adapter's helper,
+  // filled with the pack.
+  const json = features.includes("js.object.json-parse") ? reserveJsonParser(tx, realmKey, dependencies) : undefined;
+  if (json) own.set("js.object.json-parse", [{ token: json.reviver.f.parse, filled: false }]);
   const pack = Object.freeze({ served: Object.freeze(served) });
   owners.set(pack, {
     tx,
     toPropertyDescriptor,
     own,
+    json,
     dependencies,
     identities: Object.freeze({ ...dependencies }),
     filled: false,
@@ -983,6 +1030,14 @@ export function reserveNativeSourceObjectResources(
 /** The own helpers this pack reserved and fills (a served row's function is the row's). */
 const filledOwn = ({ own }: Owner): readonly FunctionReservation[] =>
   [...own.values()].flat().flatMap(({ token, filled }) => (filled ? [token] : []));
+/** (#7771) The JSON parser pack's functions, which this pack inventories whole (`fillJsonParser` fills them). */
+const jsonFunctions = ({ json }: Owner): readonly FunctionReservation[] =>
+  json ? [...Object.values(json.f), ...Object.values(json.decimal), ...Object.values(json.reviver.f)] : [];
+/** (#7771) The types this pack owns: the JSON parser's cursor, decimal limbs and parse record. */
+export function nativeSourceObjectTypes(tx: PhysicalModuleReservations, pack: NativeSourceObjectReservations) {
+  const { json } = requireOwner(tx, pack);
+  return json ? [json.cursor, json.limbs, json.reviver.record] : [];
+}
 
 /** The functions this pack owns: its adapters and their helpers. A bound function stays in its producer's inventory. */
 export function nativeSourceObjectReservationInventory(
@@ -993,6 +1048,7 @@ export function nativeSourceObjectReservationInventory(
   return [
     ...pack.served.filter((row) => adapterOf(row.feature)).map((row) => row.token),
     ...filledOwn(owner),
+    ...jsonFunctions(owner),
     ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ];
 }
@@ -1012,6 +1068,7 @@ export function fillNativeSourceObjectResources(
         owner.dependencies.toBoolean!.handle,
       ),
     );
+  if (owner.json) fillJsonParser(tx, owner.json, owner.dependencies);
   for (const [feature, reserved] of owner.own)
     reserved.forEach(({ token, filled }, index) => {
       if (filled) tx.fillFunction(token, adapterOf(feature)!.own![index]!.body(owner.dependencies, tx));
@@ -1031,9 +1088,11 @@ export function requireCompletedNativeSourceObjects(
 ): NativeSourceObjectReservations {
   const owner = requireOwner(tx, pack);
   if (!owner.filled) fail("missing canonical fill");
+  for (const type of nativeSourceObjectTypes(tx, pack)) tx.physicalIndex(type);
   for (const token of [
     ...pack.served.map((row) => row.token),
     ...filledOwn(owner),
+    ...jsonFunctions(owner),
     ...(owner.toPropertyDescriptor ? [owner.toPropertyDescriptor] : []),
   ])
     tx.assertCompletedReservation(token);

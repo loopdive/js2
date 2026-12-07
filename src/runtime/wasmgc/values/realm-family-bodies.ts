@@ -25,7 +25,7 @@ import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-functi
  * whose halves are realm entries, (#7739) its setter absent for a getter-only one.
  */
 export interface RealmFamilyProperty {
-  readonly key: string;
+  readonly key: string | number;
   readonly value:
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
@@ -45,6 +45,7 @@ export interface RealmFamilyOperands {
   /** (#7489) The kernel's accessor define `(object, key, getter, setter, word) -> object`. */
   readonly defineAccessorBody: FuncHandle;
   readonly boxNumber: FuncHandle;
+  readonly boxFamilySymbol?: FuncHandle;
   /** A realm string literal as an externref. */
   readonly text: (value: string) => Instr[];
   readonly entries: readonly {
@@ -73,6 +74,7 @@ export interface RealmFamilyOperands {
     readonly fixed?: true;
     /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
     readonly unmodelledAbort?: FuncHandle;
+    readonly scriptProperties?: readonly string[];
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
   readonly rootProperties: readonly RealmFamilyProperty[];
@@ -152,12 +154,20 @@ function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
   }
 }
 
+function symbolKey(box: FuncHandle | undefined, id: number): Instr[] {
+  if (box === undefined) throw new Error("realm family: symbol key needs the native symbol carrier");
+  return [
+    { op: "i32.const", value: id },
+    { op: "call", funcIdx: box },
+  ];
+}
+
 /** Define `property` on the storage `target` leaves. */
 function define(d: RealmFamilyOperands, target: readonly Instr[], property: RealmFamilyProperty): Instr[] {
   const accessor = property.value.kind === "accessor";
   return [
     ...target,
-    ...d.text(property.key),
+    ...(typeof property.key === "string" ? d.text(property.key) : symbolKey(d.boxFamilySymbol, property.key)),
     ...value(d, property),
     { op: "f64.const", value: accessor ? accessorWord(property) : word(property) },
     { op: "call", funcIdx: accessor ? d.defineAccessorBody : d.defineDataBody },
@@ -170,7 +180,7 @@ function define(d: RealmFamilyOperands, target: readonly Instr[], property: Real
  * defined on it, (#7350 B3a) the identity mark on the bag of each identity-only member and (#7609) on each
  * identity-only object, and (#7580) the fixed mark on each fixed member's bag and (#7826) on each fixed object.
  */
-export function realmFamilySeed(d: RealmFamilyOperands): Instr[] {
+export function realmFamilySeed(d: RealmFamilyOperands & { readonly undefinedGlobal: number }): Instr[] {
   const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
     global(entry.singleton),
     { op: "ref.as_non_null" },
@@ -182,9 +192,18 @@ export function realmFamilySeed(d: RealmFamilyOperands): Instr[] {
   ];
   return [
     ...d.entries.flatMap((entry) => entry.properties.flatMap((property) => define(d, bag(entry), property))),
-    ...d.objects.flatMap((object) =>
-      object.properties.flatMap((property) => define(d, [global(object.global)], property)),
-    ),
+    ...d.objects.flatMap((object) => [
+      ...object.properties.flatMap((property) => define(d, [global(object.global)], property)),
+      ...(object.scriptProperties ?? []).flatMap((key): Instr[] => [
+        global(object.global),
+        ...d.text(key),
+        global(d.undefinedGlobal),
+        { op: "extern.convert_any" },
+        { op: "f64.const", value: word({ writable: true, configurable: false }) | flags.enumerable },
+        { op: "call", funcIdx: d.defineDataBody },
+        { op: "drop" },
+      ]),
+    ]),
     ...d.rootProperties.flatMap((property) => define(d, [global(d.objectPrototype)], property)),
     ...d.entries.flatMap((entry) => marks(bag(entry), entry)),
     ...d.objects.flatMap((object) => marks([global(object.global)], object)),

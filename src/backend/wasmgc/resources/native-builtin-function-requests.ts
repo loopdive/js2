@@ -18,7 +18,11 @@ import {
   heldCatalogRowTexts,
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
-import { NATIVE_REALM_CATALOG, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_OBJECT_ID,
+  NATIVE_REALM_CATALOG,
+  type NativeRealmIntrinsic,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 
 /**
  * What a built-in entry is: one of the realm's two bootstrap functions, (#7354 P1) a method the realm's
@@ -44,7 +48,7 @@ export type NativeBuiltinPropertyValue =
   | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
 /** (#7354 G1) A property the kernel seeds on an entry's bag or on a realm object, non-enumerable unless marked. */
 export interface NativeBuiltinProperty {
-  readonly key: string;
+  readonly key: string | number;
   readonly value: NativeBuiltinPropertyValue;
   readonly writable: boolean;
   readonly configurable: boolean;
@@ -68,6 +72,7 @@ export interface NativeBuiltinObject {
   readonly identityOnly?: true;
   /** (#7826) An object holding a property no program may change (`NativeRealmIntrinsic.fixed`). */
   readonly fixed?: true;
+  readonly scriptProperties?: readonly string[];
 }
 export interface NativeBuiltinFunctionRequirement {
   readonly id: string;
@@ -241,6 +246,21 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
       if (typeof alias !== "string" || !alias || aliases.has(alias)) fail("conflicting singleton alias");
       aliases.add(alias);
     }
+  }
+  for (const object of input.objects ?? []) {
+    const names = object.scriptProperties;
+    if (
+      names !== undefined &&
+      (object.id !== GLOBAL_OBJECT_ID ||
+        object.identityOnly !== true ||
+        !Array.isArray(names) ||
+        names.length === 0 ||
+        new Set(names).size !== names.length ||
+        names.some(
+          (name) => typeof name !== "string" || name.length === 0 || object.properties.some(({ key }) => name === key),
+        ))
+    )
+      fail("invalid Script global property allocation");
   }
   if (input.intrinsics[0]?.behavior !== "function-prototype")
     fail("Function.prototype must establish the realm anchor");
