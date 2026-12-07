@@ -42,7 +42,7 @@ Prototype, not committed: `"Math"` removed from the namespace list in `appendSta
 | | Programs | Saving per binary |
 | --- | --- | --- |
 | Upper bound (Math never seeded) | 1366 / 1366, 0 compile failures | median 25.7 KB (8.3 % of a median 309 KB), max 28.9 KB; 35.2 MB in all |
-| The predicate that ships (below), estimated by a source-regex approximation of it | 781 / 1366 | median 25.7 KB; 20.1 MB in all |
+| The predicate that ships (below), estimated by a source-regex approximation of it | 702 / 1366 | median 25.7 KB; 18.0 MB in all |
 
 The saving is far more than the library bodies. Seeding the namespace also builds every member's closure, its
 `ToNumber` adapter and the property records. The three programs whose saving is under 1 KB name `Math` themselves
@@ -66,11 +66,14 @@ realm's `Math` namespace only when the program can reach it through the realm ob
   hold:
   1. `spelledNames.has(name)`: `Math` as a reference, binding, key or string (`typeof Math`, `"Math" in o`,
      `{ Math: 1 }`).
-  2. A static member access of `Math` on a global-object name or on `this` (`globalThis.Math`, `self.Math`,
-     `window.Math`, `global.Math`, `this.Math`). `spelledNames` excludes a member read's name by definition, so this
-     arm is needed.
+  2. A static member access named `Math` on any receiver (`globalThis.Math`, `self.Math`, `this.Math`, `g[0].Math`,
+     `o.Math`). `spelledNames` excludes a member read's name by definition, so this arm is needed. Counting every
+     receiver is cheap and sound: it covers a global object reached by a route the other arms do not name.
   3. `dynamicCodeReferences.length > 0`: `eval` (direct or indirect) or `Function`, by any name route.
-  4. A `with` statement.
+  4. The walk's whole `reflective` flag: a `with` statement, or a use of `constructor`, `getPrototypeOf`,
+     `setPrototypeOf`, `__proto__` or `Reflect`. These reach `Object.prototype` without spelling it, so a program can
+     install a getter there that receives the global object. For example, with a built-in as the getter:
+     `Object.defineProperty(Object.getPrototypeOf({}), "g", { get: [].concat }); g[0].Math`.
   5. Any `this` in the program, except at the top level of a module. This covers top-level arrows (they inherit
      `this` lexically), detached sloppy methods and accessors (`var m = { f() { return this; } }.f; m()`), and strict
      getters reached through an accessor on `Object.prototype` read as a bare name (global lookup calls them with the
@@ -83,7 +86,15 @@ realm's `Math` namespace only when the program can reach it through the realm ob
   7. `sourceMayPatchPrototype(sourceFile, "Object")`, which the walk already computes. A patched `Object.prototype`
      can turn even the plain reads that arm 6 exempts into calls (an accessor named `foo`).
 
-  A multi-file program asks every source file. The yield estimate above (781 / 1366) is for exactly this rule.
+  **Which sources are asked: every source of the compile.** That is `[ast.sourceFile]` in `generateModule` and
+  `multiAst.sourceFiles` in `generateMultiModule` (`src/codegen/index.ts`), the same population the byte-identity
+  gates of `src/codegen/source-scan-predicates.ts` scan. Compiler-injected JavaScript is part of that population:
+  - the iterator-statics, process-stdin and Temporal preludes (`injectIteratorStaticsPrelude`,
+    `injectProcessStdinPrelude`, `temporalPrelude`) are spliced into the source text before parsing;
+  - the test262 harness is assembled into the test's source text.
+  The self-hosted library bodies (`src/stdlib/`) are compiled separately, in a dialect that cannot name the global
+  object or `Math` as a value, so they cannot reach the namespace. The gate is computed once per compile, from that
+  list, and passed to the seed. The yield estimate above (702 / 1366) is for exactly this rule.
 - **Gate**, in `appendStandaloneGlobalNamespaceSeeds` (`src/codegen/standalone-global-object-carriers.ts`). It skips
   `Math` when no source file of the compile may reach it. The question comes from the compile's source files, as for
   the other consumers of the walk. No other namespace is gated in this issue; `Array`, `Object`, `JSON`, `Proxy` and
@@ -99,8 +110,10 @@ realm's `Math` namespace only when the program can reach it through the realm ob
     - `globalThis.hasOwnProperty("Ma" + "th")` returning true;
     - a top-level arrow's `this` (`(() => this)().Math.abs(-2)`);
     - a detached sloppy object method (`var m = { f() { return this; } }.f; m().Math.abs(-2)`);
-    - an `Object.prototype` getter read as a bare name
-      (`Object.defineProperty(Object.prototype, "g", { get() { return this; } }); g.Math.abs(-2)`);
+    - an `Object.prototype` getter read as a bare name, in both forms:
+      - `Object.defineProperty(Object.prototype, "g", { get() { return this; } }); g.Math.abs(-2)`;
+      - `Object.defineProperty(Object.getPrototypeOf({}), "g", { get: [].concat }); g[0].Math.abs(-2)`
+        (a built-in getter, with the prototype reached without spelling it);
   - one row asserting that a program with a script `var` and none of the arms contains no `Math_*` body;
   - one row asserting that same program's observable behaviour is unchanged.
 
