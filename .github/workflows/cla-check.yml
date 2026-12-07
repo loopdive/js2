@@ -12,17 +12,25 @@ name: CLA Check
 # SECURITY (#7917 — pull_request, not pull_request_target):
 #   GitHub restricts pull_request_target on public repositories by default; since
 #   2026-12-02 every run of it failed at startup, so this gate runs on
-#   pull_request. We NEVER `actions/checkout` the PR head or merge ref (the
-#   pull_request default) and never run PR-supplied code: the one checkout names
-#   the default branch explicitly, so the gate logic and signature store are the
-#   trusted repo's versions. We read PR/comment METADATA via the API and (on a
-#   valid acceptance) commit an append to .github/cla/signatures.json.
+#   pull_request. The one checkout names the default branch explicitly (the
+#   pull_request default is the PR merge ref), so `.github/cla/cla-gate.mjs` and
+#   the signature store are the base versions; PR head code is never executed.
+#   BUT under pull_request this YAML, including the inline script below, comes
+#   from the PR's merge commit: a same-repository PR can edit its own gate. That
+#   is no escalation — a same-repository author can already push a `push`
+#   workflow that reads the same token — and the merge queue re-runs this check
+#   from the queued tree. The mitigation is a CODEOWNERS entry or a ruleset path
+#   rule on .github/workflows/** and .github/cla/** (owner decision, not here).
 #
-# FORK PRs: on pull_request a fork gets a read-only token and no secrets, so the
-#   pull_request path is skipped for forks (same-repository guard below) rather
-#   than going red. A fork contributor accepts by commenting the agreement phrase
-#   on the PR: the issue_comment path runs in the base-repo context with the
-#   write token, records the signature and posts the `cla-check` status.
+# FORK PRs (a third of the queue comes from the team fork): on pull_request a
+#   fork gets a READ-ONLY token, so the run VERIFIES and never writes. Exempt or
+#   already-signed authors pass; anyone else fails. The verdict is the job's own
+#   check run, named `cla-check` (the job id) — exactly the required context —
+#   because a read-only token cannot post a commit status. Acceptance is then
+#   RECORDED on the issue_comment path (base-repo context, write token) when the
+#   author comments the agreement phrase; that run re-runs the fork's failed
+#   verify run, which now finds the signature and turns `cla-check` green.
+#   Never skip a fork PR: a skipped required check counts as passing.
 #
 # The job is named `cla-check` so it maps to that branch-protection context.
 #
@@ -66,15 +74,14 @@ permissions:
   pull-requests: write # to post the one-time instruction comment
   issues: write
   statuses: write # to set the cla-check commit status
+  actions: write # (#7917) to re-run a fork PR's verify run once its author's acceptance is recorded
 
 jobs:
   cla-check:
     runs-on: ubuntu-latest
-    # issue_comment fires on ALL issues; only run for PR comments. A fork PR's
-    # pull_request run has a read-only token: skip it (see FORK PRs above).
-    if: >-
-      ${{ (github.event_name != 'issue_comment' || github.event.issue.pull_request != null) &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # issue_comment fires on ALL issues; only run for PR comments. Fork PRs are
+    # NOT skipped (see FORK PRs above).
+    if: ${{ github.event_name != 'issue_comment' || github.event.issue.pull_request != null }}
     steps:
       # Non-PR events (merge_group, and the queue's gh-readonly-queue branch
       # activity) have no PR author to gate — CLA is enforced at PR submission
@@ -143,6 +150,10 @@ jobs:
             const repo = context.repo.repo;
             const token = process.env.GITHUB_TOKEN || core.getInput("github-token");
             const claVersion = gate.currentClaVersion();
+            // (#7917) A fork PR's pull_request run has a read-only token: it
+            // verifies and reports through this job's own `cla-check` check run.
+            const readOnly = context.eventName === "pull_request" &&
+              context.payload.pull_request.head.repo.full_name !== `${org}/${repo}`;
             const allowlist = gate.readAllowlist();
 
             // ---- Resolve PR number + author + head SHA ------------------------
@@ -163,12 +174,29 @@ jobs:
 
             // ---- Helper: set the cla-check commit status ----------------------
             async function setStatus(state, description) {
+              if (readOnly) return;
               await github.rest.repos.createCommitStatus({
                 owner: org, repo, sha: headSha,
                 state, // success | failure | pending
                 context: "cla-check",
                 description: description.slice(0, 140),
               });
+              if (state === "success" && context.eventName === "issue_comment") await rerunFailedVerify();
+            }
+
+            // (#7917) A fork PR's failed verify run (the job's own `cla-check`
+            // check run) stays red until it runs again; re-run it so it finds the
+            // signature just recorded.
+            async function rerunFailedVerify() {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                owner: org, repo, workflow_id: "cla-check.yml",
+                event: "pull_request", head_sha: headSha, per_page: 1,
+              });
+              const run = data.workflow_runs[0];
+              if (run?.conclusion === "failure") {
+                await github.rest.actions.reRunWorkflow({ owner: org, repo, run_id: run.id });
+                core.info(`Re-ran verify run ${run.id} for ${headSha}.`);
+              }
             }
 
             // ---- 1) EXEMPTION (static allowlist + bots + live org membership) -
@@ -205,7 +233,7 @@ jobs:
             }
 
             // ---- 2a) PR body checkbox (PR template) — checked on open or edit -
-            if (context.eventName === "pull_request" &&
+            if (context.eventName === "pull_request" && !readOnly &&
                 gate.prBodyMatchesCheckbox(pr.body)) {
               await recordSignature();
               return;
@@ -232,6 +260,13 @@ jobs:
             }
 
             // ---- 4) Not signed → fail + one-time instruction comment ----------
+            if (readOnly) {
+              core.setFailed(
+                `@${author} has not accepted the CLA (version ${claVersion}). A fork PR's run cannot record ` +
+                `acceptance: comment "- [x] ${gate.AGREEMENT_PHRASE}" on the PR.`,
+              );
+              return;
+            }
             const marker = "<!-- cla-gate:request -->";
             const { data: comments } = await github.rest.issues.listComments({
               owner: org, repo, issue_number: prNumber, per_page: 100,

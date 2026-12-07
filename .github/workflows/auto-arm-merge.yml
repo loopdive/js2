@@ -30,9 +30,17 @@ name: Arm merge-when-ready on eligible PRs
 # restricts on public repositories): a same-repository PR's pull_request run
 # gets secrets. Checkout is restricted to the queue helper at the PR's BASE sha
 # (github.workflow_sha would be the PR merge commit under pull_request), never
-# PR-head code; all actions use metadata. A fork PR gets no secrets on
-# pull_request, so the job is skipped for forks instead of failing to mint the
-# App token; forks were never armed by the trust gate anyway.
+# PR-head code; all actions use metadata. BUT under pull_request this YAML,
+# including the bash routing below, comes from the PR's merge commit, so a
+# same-repository PR can change how its own run uses the App token. That is no
+# escalation — a same-repository author can already push a `push` workflow that
+# reads the same secrets; the mitigation is a CODEOWNERS entry or a ruleset path
+# rule on .github/workflows/** (owner decision, not here).
+#
+# FORK PRs get no secrets on pull_request, so the job is skipped for them instead
+# of failing to mint the App token. A fork PR (the team fork included) is
+# therefore not armed here; the auto-enqueue sweep, which honours hold labels,
+# still enqueues it.
 # The author-trust gate (#2549 parity) arms only OWNER/MEMBER/COLLABORATOR PRs;
 # external-contributor PRs still require a deliberate maintainer act.
 #

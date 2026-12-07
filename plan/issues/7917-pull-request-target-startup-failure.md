@@ -50,20 +50,31 @@ three workflows names a base ref explicitly:
   the trusted base tip, and for cla-check it is required: the signing path pushes `HEAD:<default branch>` and needs the
   tip, not an older base sha. Every PR these jobs act on targets the default branch, or is guarded to it.
 
-The workflow YAML itself is read from the merge ref under `pull_request`. Only a same-repository branch can change it,
-and its author already has write access, so this widens nothing for them. A fork PR gets a read-only token and no
-secrets under `pull_request`.
+**The YAML is not base code (review finding 4, accepted).** Under `pull_request`, the workflow YAML and its inline
+scripts (cla-check's `github-script`, auto-arm's bash routing) come from the PR's merge commit. So a same-repository
+PR can edit its own gate. That is no escalation: a same-repository author can already push a `push` workflow that reads
+the same token and secrets. The mitigation is a CODEOWNERS entry or a ruleset path rule on `.github/workflows/**` and
+`.github/cla/**`. That is an owner decision, so it is not added here. The comments say this plainly.
 
-**Fork PRs.** Every job that writes or mints a token gets the guard
-`github.event.pull_request.head.repo.full_name == github.repository` on its `pull_request` path, so a fork PR is skipped
-instead of going red:
+**Fork PRs (review finding 1: 19 of 63 open PRs come from the team fork `ttraenkler/js2`).** On `pull_request` a fork
+gets a read-only token and no secrets.
 
-- `cla-check`: a fork PR's acceptance runs through the existing `issue_comment` path, which runs in the base context with
-  the write token. The contributor posts the agreement phrase as a comment, and the gate records it and posts the
-  status. This is documented in the workflow header and in `docs/ci-policy.md`. A fork PR shows `cla-check` as
-  expected, not failed, until then.
-- `auto-arm-merge` (arm) and `passive-stack-retarget` (retarget, release-pending): skipped for forks. Forks were never
-  armed by the trust gate, and a fork cannot be a stacked parent.
+- `cla-check` **runs for forks, read-only**, because a skipped required check counts as passing.
+  - `readOnly` is a `pull_request` event whose head repository is not this one.
+  - On that path the gate verifies only: an exempt or already-signed author passes, and anyone else fails with
+    instructions.
+  - It posts no commit status, records no signature and posts no comment.
+  - The verdict is the job's own check run. Its name is the job id, `cla-check`, which is the required context; this
+    is verified on the PR head, where the run appears as `cla-check`.
+  - Recording stays on `issue_comment`, which runs in the base context with the write token. When that path reaches
+    success, it re-runs the PR's latest failed `pull_request` verify run (`actions: write`), which then finds the
+    signature and turns green.
+- `auto-arm-merge` and `passive-stack-retarget` need secrets, so their jobs carry the guard
+  `github.event.pull_request.head.repo.full_name == github.repository`.
+  - A fork PR is not armed. The auto-enqueue sweep, which honours hold labels, still enqueues it.
+  - `retarget-stacked-pr-children.mjs` already refuses a fork child (`assertExactChildBase`) before it takes the
+    `stack-retarget-pending` label. A new self-check case pins this (review finding 3). So no label waits on a
+    `release-pending` run that a fork cannot get.
 
 **Equivalent triggers.**
 
@@ -72,7 +83,9 @@ instead of going red:
   - auto-arm: opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, plus `synchronize` (lead
     decision). GitHub runs no `pull_request` workflow while a PR has a merge conflict, so a `hold` added then fires no
     `labeled` run. The push that resolves the conflict now re-runs `enforceQueueHold`, which disarms the held PR
-    before native auto-merge can enqueue it. Without a hold, the push re-arms, which is a no-op on an armed PR;
+    before native auto-merge can enqueue it. Without a hold, the push re-arms, which is a no-op on an armed PR.
+    **Accepted side effect (review finding 5):** a push also re-arms a PR that a human disarmed without a hold label.
+    `hold` is the sanctioned way to stop a PR;
   - passive: closed, synchronize.
 - The same concurrency groups and permissions.
 - `issue_comment` and `merge_group` on cla-check are unchanged.
@@ -90,14 +103,18 @@ instead of going red:
 
 **Tests.**
 
-- `tests/issue-7551-job-skip-propagation.test.ts`: cla-check now triggers on `pull_request` itself, so the
-  `pull_request_target` fallback goes. The model resolves `github.event.pull_request.head.repo.full_name` to this
-  repository, since its PRs are same-repository branches.
-- New `tests/issue-7917-no-pull-request-target.test.ts` checks three things:
-  - no workflow under `.github/workflows/` triggers on `pull_request_target`;
-  - each moved workflow triggers on `pull_request` with its former `types:`;
-  - every `actions/checkout` in those three workflows sets `ref:` to the base sha or the default branch, and every job
-    that runs on `pull_request` carries the same-repository guard.
+- `tests/issue-7551-job-skip-propagation.test.ts`:
+  - cla-check triggers on `pull_request` itself, so the `pull_request_target` fallback goes;
+  - the model takes the head repository as a parameter, and cla-check must run for both a same-repository and a fork
+    PR (review finding 2).
+- New `tests/issue-7917-no-pull-request-target.test.ts` checks:
+  - no workflow triggers on `pull_request_target`;
+  - each moved workflow keeps its former `types:`;
+  - every checkout names a base ref;
+  - cla-check's job never skips a fork;
+  - the other jobs carry the guard;
+  - the read-only path writes nothing and the `issue_comment` path re-runs the verify run.
+- `retarget-stacked-pr-children.mjs --self-check`: a fork child is refused before it is labelled.
 
 **Acceptance.**
 
@@ -119,6 +136,10 @@ instead of going red:
 
 Local runs on Node 22.23.5, main `9eccd0b6`:
 
-- `issue-7917` passes 45/45. On main's three workflows it fails 10 of 45.
-- `issue-7551` and `issue-4130` pass 53/53.
+- `issue-7917`, `issue-7551` and `issue-3878` pass 81/81, and `issue-4130` passes.
+- The retarget self-check passes.
+- On main's three workflows, `issue-7917` fails 10 rows.
+- With the earlier fork-skipping `cla-check` (`4770a40a`), three rows fail: 7917's "runs every job for a fork PR" and
+  "verifies read-only", and 7551's fork model.
 - No workflow keeps a `pull_request_target` trigger. The remaining mentions are explanatory comments.
+- Live on this PR before merge: its own `pull_request` runs of `CLA Check` posted `cla-check` = success on `f0e6d1b7`.

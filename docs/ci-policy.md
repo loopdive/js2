@@ -1187,18 +1187,36 @@ run on `pull_request` with their former `types:`:
 
 - Each checks out only a base ref (`github.event.pull_request.base.sha` or the
   default branch), never the PR head or the merge ref that is the
-  `pull_request` default.
-- Each job carries the guard
-  `github.event.pull_request.head.repo.full_name == github.repository`: a fork
-  PR gets a read-only token and no secrets on `pull_request`, so its run is
-  skipped instead of going red.
-- A fork contributor accepts the CLA by commenting the agreement phrase on the
-  PR. The `issue_comment` path runs in the base-repository context, records the
-  signature and posts `cla-check`. Until then, the fork PR shows `cla-check` as
-  expected, not failed.
-- GitHub does not run `pull_request` workflows on a PR with a merge conflict.
-  Such a PR gets no `cla-check` until it merges `main`, which it must do before
-  the queue anyway.
+  `pull_request` default. The workflow YAML and its inline scripts do come from
+  the PR merge commit, so a same-repository PR can edit its own gate. That is no
+  escalation over a `push` workflow. The mitigation is CODEOWNERS or a ruleset
+  path rule on `.github/workflows/**` and `.github/cla/**`, which is the owner's
+  decision.
+- **`cla-check` runs for every PR, fork or not**, because a skipped required
+  check counts as passing.
+  - On a fork PR (a third of the queue comes from the team fork) the token is
+    read-only, so the run only verifies. Exempt or already-signed authors pass;
+    anyone else fails.
+  - The verdict is the job's own check run, named `cla-check` like the required
+    context, because a read-only token cannot post a commit status.
+  - The fork contributor accepts by commenting the agreement phrase. The
+    `issue_comment` path runs in the base-repository context, records the
+    signature, posts the status, and re-runs the fork's failed verify run, which
+    turns green.
+- `auto-arm-merge` and `passive-stack-retarget` need secrets, so their jobs
+  carry the guard
+  `github.event.pull_request.head.repo.full_name == github.repository`.
+  - A fork PR is not armed. The auto-enqueue sweep still enqueues it.
+  - The retarget helper refuses a fork child before it takes the
+    `stack-retarget-pending` label, so no label waits on a release that a fork
+    cannot run.
+- `auto-arm-merge` also runs on `synchronize`. GitHub runs no `pull_request`
+  workflow while a PR has a merge conflict, so the push that resolves the
+  conflict re-enforces a `hold` added meanwhile. As a side effect, every push
+  re-arms an unheld PR, including one a human disarmed without a label. `hold`
+  is the sanctioned way to stop a PR.
+- A PR with a merge conflict gets no `cla-check` until it merges `main`, which
+  it must do before the queue anyway.
 - `tests/issue-7917-no-pull-request-target.test.ts` pins all of this.
 
 The CODEOWNERS file gates **who** can approve. The required checks gate

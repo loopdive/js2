@@ -920,6 +920,24 @@ async function selfCheck() {
   );
   assert.deepEqual(divergedApi.patchCalls, []);
 
+  // (#7917) A fork-head child is refused BEFORE it takes the pending label: the
+  // release-pending job is skipped for fork heads (a fork's pull_request run has
+  // a read-only token), so a label taken here could never be released.
+  const forkChild = makePull({
+    number: 11,
+    headRef: "stack/child-fork",
+    headSha: "1".repeat(40),
+    baseRef: expected.headRef,
+    baseSha: parentSha,
+    headRepo: "ttraenkler/js2",
+  });
+  const forkChildApi = new FakeApi([parent, forkChild], fakeOptions(parentSha, [forkChild]));
+  await assert.rejects(
+    retargetImmediateChildren({ api: forkChildApi, holdApi: forkChildApi, expected, log: () => {} }),
+    /head repository ttraenkler\/js2 is not/,
+  );
+  assert.deepEqual(forkChildApi.events, [`label-ensure:${PENDING_LABEL}`]);
+
   // #3878 — a FORK-HEAD pull request must not fail this job. The head repository
   // is fixed at PR creation and is the fork for every PR this team opens, so it
   // must never be compared against GH_REPO (the base repository). Regression
