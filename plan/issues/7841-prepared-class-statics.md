@@ -273,3 +273,8 @@ The new fail is `language/statements/class/definition/methods.js`: `'prototype' 
 | 4. A third inline static predicate | `hasStaticModifier` moves from `codegen/ast-modifiers.ts` to `shared/class-syntax.ts` (re-exported, as its siblings are); `isStaticCtorMethod`, `emitClassValue`, and the IR's three private copies (`identity.ts`, `class-instance-initializers.ts`, `class-overrides.ts`) use it. The codegen's four private copies (`ir-plain-implicit-constructors.ts`, `builtin-subclass-new-site.ts`, `class-field-layout.ts`, `program-abi-class-callable-planning.ts`) stay: legacy code, follow-up cleanup |
 | 5. A history line in the refusals header | Dropped |
 | 6. `(() => this)()` in a method fails at build | Not trivial at select (see "Pre-existing gaps"); follow-up |
+
+Re-measured at `6a04360b84` against base `3c949b4280` (2026-12-07 UTC): `cls-all` 116 pass, 2 fail, 0 pass → not-pass
+(the two static-`constructor` rows now refuse at select); gc byte-diff on the sample corpus IDENTICAL (2,226 binaries);
+`check:prepared-bytes` 0 of 805 differ. Three `issue-3518-native-*` tests (getter-results, string-define-own,
+string-own-keys) fail on the step B base `3c949b4280` as on this head: not this change.
