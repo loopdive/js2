@@ -85,7 +85,7 @@ import {
 import { promiseFulfillment } from "../frontend/function-export-signature.js";
 import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { scriptBlockFunctions } from "./annexb-block-function-values.js";
-import { readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
+import { materializesStableArguments, readsOwnArgumentsEntry } from "./analysis/ast-scope.js";
 import type { CodeStrictness } from "./from-ast.js";
 import {
   literalDynamicCodeCallees,
@@ -755,7 +755,7 @@ function receiverBindings(
       ambientThisMayBeGlobal ||= receiverValueEscapes(node, GLOBAL_ALIASES);
     if (isReceiverBindingFunction(node)) {
       const { functionCodeStrict, ambientThisStrict } = codeStrictness(node);
-      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node);
+      closuresReadArgumentsEntry ||= readsOwnArgumentsEntry(node) || materializesStableArguments(node);
       closuresBindReceivers ||=
         (ts.isFunctionExpression(node) || isClassMemberDeclaration(node)) && ambientThisStrict !== undefined;
       ambientThisMayBeGlobal ||=

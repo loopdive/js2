@@ -53,6 +53,7 @@ function declaration(
  */
 const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCallableDeclaration>> = Object.freeze({
   "js.object.create-default": declaration("js.object.create-default", [], [EXTERNAL]),
+  "js.object.create-arguments": declaration("js.object.create-arguments", [EXTERNAL, EXTERNAL, BOOLEAN], [EXTERNAL]),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
   "js.object.create-with-prototype": declaration("js.object.create-with-prototype", [EXTERNAL], [EXTERNAL]),
   "js.object.define-data": declaration("js.object.define-data", [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS], []),
