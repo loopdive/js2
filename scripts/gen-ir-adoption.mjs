@@ -403,6 +403,10 @@ const BUCKETS = {
   ],
   "async-function": ["deferred", "Async bodies — CPS lowering tracked separately (#1373/#1796)"],
   "async-generator": ["deferred", "Out of scope long-term"],
+  "generator-function": [
+    "deferred",
+    "Sync generators on host-free lanes, refused at select until the IR lowers them (#7850)",
+  ],
   "deferred-feature": ["deferred", "`eval` / `Proxy` / `with` — wont-fix"],
   "type-parameters": ["deferred", "Generics specialisation (future)"],
   "non-export-modifier": ["deferred", "`async` / declare-only — narrow"],

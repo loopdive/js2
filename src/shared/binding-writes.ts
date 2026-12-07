@@ -137,11 +137,10 @@ export function hasWithStatement(root: ts.Node): boolean {
 }
 
 /**
- * `node` is the name a declaration binds: a variable, parameter, binding
- * element, function, class or import binding (`x` in `var x`, `function x() {}`,
- * `import { x } from …`). A `catch (x)` binding is a variable declaration.
+ * `node` is the name a local declaration binds: a variable (a `catch (x)` binding is one), parameter, binding element,
+ * function or class.
  */
-export function isBindingSiteName(node: ts.Identifier): boolean {
+function isDeclaredLocalName(node: ts.Identifier): boolean {
   const parent = node.parent;
   return (
     (ts.isVariableDeclaration(parent) ||
@@ -150,20 +149,32 @@ export function isBindingSiteName(node: ts.Identifier): boolean {
       ts.isFunctionDeclaration(parent) ||
       ts.isFunctionExpression(parent) ||
       ts.isClassDeclaration(parent) ||
-      ts.isClassExpression(parent) ||
-      ts.isImportSpecifier(parent) ||
-      ts.isNamespaceImport(parent) ||
-      ts.isImportClause(parent) ||
-      ts.isImportEqualsDeclaration(parent)) &&
-    (parent as { readonly name?: ts.Node }).name === node
+      ts.isClassExpression(parent)) &&
+    parent.name === node
   );
 }
 
 /**
- * `id` names no value: a member (`o.X`, `{ X: 1 }`, `get X() {}`), a declaration (`var X`, `function X() {}`), a
- * qualified name's right side or a label (`X:`, `break X`). Every other identifier counts as a reference, including
- * a shorthand property (`{ X }`), a binding element's key (`var { X: y } = o`) and an export specifier
- * (`export { X }`): counting one too many is the safe side for every caller.
+ * `node` is the name a declaration binds: a local declaration's (`x` in `var x`, `function x() {}`) or an import's
+ * (`import { x } from …`).
+ */
+export function isBindingSiteName(node: ts.Identifier): boolean {
+  if (isDeclaredLocalName(node)) return true;
+  const parent = node.parent;
+  return (
+    (ts.isImportSpecifier(parent) ||
+      ts.isNamespaceImport(parent) ||
+      ts.isImportClause(parent) ||
+      ts.isImportEqualsDeclaration(parent)) &&
+    parent.name === node
+  );
+}
+
+/**
+ * `id` names no value: a member (`o.X`, `{ X: 1 }`, `get X() {}`), a local declaration (`var X`, `function X() {}`),
+ * a qualified name's right side or a label (`X:`, `break X`). Every other identifier counts as a reference, including
+ * a shorthand property (`{ X }`), a binding element's key (`var { X: y } = o`), an export specifier (`export { X }`)
+ * and an import's local name: counting one too many is the safe side for every caller.
  */
 export function isNonReferenceName(id: ts.Identifier): boolean {
   const parent = id.parent;
@@ -179,18 +190,24 @@ export function isNonReferenceName(id: ts.Identifier): boolean {
       ts.isSetAccessorDeclaration(parent) ||
       ts.isPropertySignature(parent) ||
       ts.isMethodSignature(parent) ||
-      ts.isFunctionDeclaration(parent) ||
-      ts.isFunctionExpression(parent) ||
-      ts.isClassDeclaration(parent) ||
-      ts.isClassExpression(parent) ||
-      ts.isVariableDeclaration(parent) ||
-      ts.isParameter(parent) ||
-      ts.isBindingElement(parent) ||
       ts.isEnumMember(parent)) &&
     parent.name === id
   )
     return true;
-  return ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent);
+  return isDeclaredLocalName(id) || ts.isLabeledStatement(parent) || ts.isBreakOrContinueStatement(parent);
+}
+
+/**
+ * An identifier in a type position (an annotation, a type alias or interface body, a type-level `typeof`), which the
+ * emitted program erases: it reads no binding at run time. A heritage `extends` / `implements` expression is not one.
+ */
+export function isTypePosition(id: ts.Identifier): boolean {
+  for (let node: ts.Node = id; node.parent; node = node.parent) {
+    if (ts.isTypeNode(node.parent) && !ts.isExpressionWithTypeArguments(node.parent)) return true;
+    if (ts.isTypeAliasDeclaration(node.parent) || ts.isInterfaceDeclaration(node.parent)) return true;
+    if (ts.isExpression(node.parent) || ts.isStatement(node.parent)) return false;
+  }
+  return false;
 }
 
 /** A comma expression `a, b`: its value is its right side's. */

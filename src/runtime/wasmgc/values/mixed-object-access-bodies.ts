@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, Instr, LocalDef } from "../../../wasm/model/instructions.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { EQ_HEAP_TYPE } from "./prototype-receiver-bodies.js";
 
 /** Internal results, not a scalar JavaScript Get/Has ABI. */
 export const MIXED_ACCESS_STATUS = Object.freeze({ absent: 0, present: 1, unready: 2, unsupported: 3 });
@@ -150,10 +151,10 @@ const missing = (d: MixedObjectAccessOperands, status: Instr[]): Instr[] =>
 const identity = (a: Instr[], b: Instr[]): Instr[] => [
   ...a,
   { op: "any.convert_extern" },
-  { op: "ref.cast_null", typeIdx: -19 },
+  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
   ...b,
   { op: "any.convert_extern" },
-  { op: "ref.cast_null", typeIdx: -19 },
+  { op: "ref.cast_null", typeIdx: EQ_HEAP_TYPE },
   { op: "ref.eq" },
 ];
 function carrierArm(local: number, ordinal: number, body: Instr[]): Instr[] {
@@ -429,10 +430,10 @@ export function buildMixedObjectSetPrototype(input: MixedObjectAccessOperands): 
         [
           get(3),
           { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: -19 },
+          { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
           get(1),
           { op: "any.convert_extern" },
-          { op: "ref.test", typeIdx: -19 },
+          { op: "ref.test", typeIdx: EQ_HEAP_TYPE },
           { op: "i32.and" },
         ],
         when(identity([get(3)], [get(1)]), ret(n(1))),
