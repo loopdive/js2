@@ -95,7 +95,13 @@ slice 12 already plans. Its gc byte cost is the bodies', and #7897 is what bound
 If the owner prefers a single slot kind, plain B costs about 1.3 to 2.2 ns more per call on the medium path. It is still exact
 and has the same resource.
 
-## Implementation Plan (after the decision; B/B′)
+## Decision (2026-12-07, lead)
+
+**B′.** Exact by construction, cheapest on the medium path, no new dialect capability. The issue stays `blocked`: its
+implementation changes gc output (about +6 KB on every Math-embedding program), so it waits for the owner together with
+#7895, and the lead recommends #7897 (embed only reachable Math members) first.
+
+## Implementation Plan (B′)
 
 - **Modules**:
   - `src/stdlib/math/rem-pio2.ts`: `__math_rem_pio2`, `__math_kernel_rem_pio2`.
