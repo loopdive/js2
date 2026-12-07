@@ -583,6 +583,17 @@ const ROWS = {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
   },
+  "js.object.is-ordinary-carrier": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ layouts }) => ({
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: layouts.object.typeIndex },
+      ],
+    }),
+  },
   // (#7352) Only a realm that holds the Array family creates arrays, and only it serves the contract.
   "js.object.create-array": { binds: ({ arrays }) => arrays!.create },
   // (#7354 G1) Only a realm that holds the Error family has its error creation, and only it serves the contract.

@@ -22,6 +22,7 @@ import { irUnitCallableBindingId } from "./callable-bindings.js";
 import { lowerFunctionAstToIr, type IrFunctionSourceMapContext, type IrSourceMapNodeProjection } from "./from-ast.js";
 import { buildIrUnitInventory, getIrInventoryScannerMetadata, type BuildIrUnitInventoryOptions } from "./identity.js";
 import type { IrSourceId, IrUnitId } from "../shared/contracts/ir-identity.js";
+import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
 import type {
   IrUnitInventory,
   IrPreparedSourceMap,
@@ -1430,8 +1431,18 @@ export function prepareIrProgramSources(
     });
     const startupSources = sourceFiles.filter((source) => !code.sources.has(source));
     const entryId = identity.sourceIdBySourceFile.get(input.entrySource)!;
+    const entryOwner = inventory.terminalUnits.find((unit) => unit.sourceId === entryId);
+    const readBaseOrigin =
+      entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
+    const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
     const toPrimitiveOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
-    const contractOptions = { literalCode: code, numberFormatOwner: entryId, toPrimitiveOwner, identity };
+    const contractOptions = {
+      literalCode: code,
+      numberFormatOwner: entryId,
+      toPrimitiveOwner,
+      identity,
+      propertyReadBase: readBase,
+    };
     const dynamicContracts = programDynamicContracts(input, sourceFiles, allocations, startupSources, contractOptions);
     // (#7363 A4; #7487) A site that does not lower refuses the program at select, owned by the entry's init.
     const refusal = literalDynamicCodeSiteRefusal(code, dynamicContracts);
@@ -1588,6 +1599,19 @@ export function prepareIrProgramSources(
       functions.push(...legalized);
       appendLiftedSourceProvenance(lowered.liftedUnitProvenance, inventory, unit, derivedUnits);
       if (derivedSourceRows !== undefined) appendSourceMapDerivedRows(derivedSourceRows, lowered, identity, unit);
+    }
+    // Asked before the ToPrimitive lift below, which retargets calls into new function objects: the demand is recorded
+    // on the lowered ones.
+    const sharedReadBase = dynamicContracts.propertyReadBase?.(functions);
+    if (entryOwner && readBaseOrigin && sharedReadBase) {
+      diagnostic.active = entryOwner.id;
+      functions.push(sharedReadBase);
+      derivedUnits.push({
+        ...readBaseOrigin,
+        id: sharedReadBase.unitId,
+        sourceId: entryId,
+        terminalOwnerId: entryOwner.id,
+      });
     }
     nativeFamily?.assertCurrent();
     if (toPrimitiveOwner) {
