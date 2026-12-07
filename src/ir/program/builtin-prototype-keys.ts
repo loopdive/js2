@@ -28,6 +28,7 @@ import {
   REALM_BRAND,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   NATIVE_STRING_PROTOTYPE_ALGORITHMS,
+  NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   WRAPPER_DATA,
   modelledRow,
@@ -260,11 +261,13 @@ export function nativeConstantStatic(name: string, key: string): number | undefi
 
 /**
  * (#7354 G1) The global names the realm serves a built-in for (`Object`, `Function`, the Error constructors, (#7350
- * B3a) the wrapper constructors): the catalog's plain-name aliases.
+ * B3a) the wrapper constructors): the catalog's plain-name aliases, and (#7608) `globalThis`, the global object's
+ * own name for itself (its catalog row, `%GlobalObject%`, has no plain alias).
  */
-export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set(
-  NATIVE_REALM_CATALOG.intrinsics.flatMap(({ aliases }) => aliases.filter((alias) => /^[A-Za-z]+$/.test(alias))),
-);
+export const REALM_GLOBAL_NAMES: ReadonlySet<string> = new Set([
+  ...NATIVE_REALM_CATALOG.intrinsics.flatMap(({ aliases }) => aliases.filter((alias) => /^[A-Za-z]+$/.test(alias))),
+  "globalThis",
+]);
 
 /**
  * (#7561) The selectors of `js.object.wrapper-data`, (#7352) `js.object.has-brand`, and (#7574) the catalog id of the
@@ -364,6 +367,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   methods: NATIVE_OBJECT_PROTOTYPE_METHODS,
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
+  number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   bigint: "BigInt",
@@ -393,14 +397,19 @@ const FUNCTION_FAMILY_KEYS = familyKeys(FUNCTION_PROTOTYPE_ID, (id) => realmCons
 export const functionPrototypeHolds = (key: string, family: boolean): boolean =>
   FUNCTION_PROTOTYPE_METHOD_KEYS.has(key) || (family && FUNCTION_FAMILY_KEYS.has(key));
 
+const functionPrototypeKeys = realmStringKeys(FUNCTION_PROTOTYPE_ID);
+
 /**
  * (#7557) Function.prototype's keys the realm lacks even where the program holds the Function family (`apply`,
  * `toString`, …): an own-property query of it with one of them is unknown, never absent.
  */
 export const FUNCTION_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
-  [...realmStringKeys(FUNCTION_PROTOTYPE_ID)].filter(
-    (key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true),
-  ),
+  [...functionPrototypeKeys].filter((key) => key !== "length" && key !== "name" && !functionPrototypeHolds(key, true)),
+);
+
+/** Keys a function can inherit from a held Object.prototype without an intervening Function.prototype descriptor. */
+export const FUNCTION_INHERITED_ROOT_KEYS: ReadonlySet<string> = new Set(
+  [...OBJECT_FAMILY_ROOT_KEYS].filter((key) => !functionPrototypeKeys.has(key)),
 );
 
 /** (#7354 P1) Object.prototype's keys the realm's Object.prototype does not hold. */
@@ -422,7 +431,7 @@ export const OBJECT_PROTOTYPE_UNHELD_KEYS: ReadonlySet<string> = new Set(
  * creation, and (#7489) Function.prototype's accessors, which the realm holds.
  */
 const FUNCTION_REACHABLE_KEYS = new Set(
-  [...realmStringKeys("%Function.prototype%"), ...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter(
+  [...functionPrototypeKeys, ...UNPOPULATED_OBJECT_PROTOTYPE_KEYS].filter(
     (key) => key !== "length" && key !== "name" && !FUNCTION_PROTOTYPE_ACCESSOR_KEYS.has(key),
   ),
 );

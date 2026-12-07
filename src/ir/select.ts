@@ -121,18 +121,12 @@ import { selectWithEnvironmentClosures } from "./with-environment.js";
 // (#1373b C-1) Pure-syntactic async helpers from the LEAF module (safe for
 // ir/* — async-static.ts imports only ts-api, so no codegen/index cycle).
 import { staticPromiseResolveSettledExpr, unwrapPromiseTypeNode } from "./async-static.js";
-import {
-  closureSignatureEquals,
-  type IrClassShape,
-  type IrClosureSignature,
-  type IrIntrinsicBackendComposite,
-  type IrIntrinsicBackendSequence,
-  type IrType,
-} from "./nodes.js";
+import { closureSignatureEquals, type IrClassShape, type IrClosureSignature, type IrType } from "./nodes.js";
 import type { IrImportedFunctionResolver, IrResolvedFunctionTarget } from "./imported-functions.js";
 import { programCallablePhase1Verdict, visitProgramCallableUse } from "./program-callable-selection.js";
 import { unwrapTypeErasedExpression } from "../shared/transparent-expressions.js";
 import { lowersAsPreparedComponent } from "./prepared-component-ownership.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, type IrMathMethodPlan } from "./math-method-table.js";
 import { admitAmbientGlobalFunctionCall } from "./ambient-global-function-call.js";
 import { admittedBuiltinProtoMember, type BuiltinProtoMemberLane } from "./builtin-proto-member.js";
 import * as objectStatics from "./object-statics.js";
@@ -206,7 +200,6 @@ import type {
 } from "./module-bindings.js";
 import type { IrFnctorAdmission, IrFnctorSelectionAdmissionResolver, LatticeType, TypeMap } from "./propagate.js";
 import type { RecursiveTypeEvidence } from "./type-evidence.js";
-import type { IntrinsicId } from "./intrinsics.js";
 import { AMBIENT_TYPEOF_TAGS, foldAmbientTypeofComparison } from "./ambient-typeof.js";
 import { matchRegExpCarrierCall, staticRegExpPair } from "../shared/regexp-static.js";
 import { regExpMatchReadValueAdmitted, regExpMatchUseAdmitted } from "./regexp-match-uses.js";
@@ -381,86 +374,6 @@ function takeShapeRejectDetail(): string | undefined {
   const d = shapeRejectDetail ?? undefined;
   shapeRejectDetail = null;
   return d;
-}
-
-export type IrMathMethodPlan =
-  | {
-      readonly arity: 1;
-      readonly intrinsic: IntrinsicId;
-      readonly op: "f64.abs" | "f64.sqrt" | "f64.floor" | "f64.ceil" | "f64.trunc";
-    }
-  | {
-      readonly arity: 1;
-      readonly intrinsic: IntrinsicId;
-      readonly sequence: IrIntrinsicBackendSequence;
-    }
-  | {
-      readonly arity: 1 | 2;
-      readonly intrinsic: IntrinsicId;
-      readonly composite: IrIntrinsicBackendComposite;
-    }
-  | { readonly arity: 1 | 2; readonly intrinsic: IntrinsicId };
-
-/**
- * Exact-arity Math surface shared by selection, call-graph closure, and the
- * AST→IR builder. Every accepted method becomes a versioned semantic
- * intrinsic. `op` remains the selector compatibility signal for the five
- * single-op methods, while `sequence` and `composite` mark closed native
- * multi-op paths; provider selection is performed after middle-end transforms.
- * Keeping arity here prevents selector/builder drift and preserves ambient-
- * Math identity checks.
- */
-export const IR_MATH_METHOD_TABLE: Readonly<Record<string, IrMathMethodPlan>> = {
-  abs: { arity: 1, intrinsic: "math.abs", op: "f64.abs" },
-  sqrt: { arity: 1, intrinsic: "math.sqrt", op: "f64.sqrt" },
-  floor: { arity: 1, intrinsic: "math.floor", op: "f64.floor" },
-  fround: { arity: 1, intrinsic: "math.fround", sequence: "f64.fround" },
-  ceil: { arity: 1, intrinsic: "math.ceil", op: "f64.ceil" },
-  clz32: { arity: 1, intrinsic: "math.clz32", composite: "math.clz32" },
-  imul: { arity: 2, intrinsic: "math.imul", composite: "math.imul" },
-  max: { arity: 2, intrinsic: "math.max", composite: "math.max" },
-  min: { arity: 2, intrinsic: "math.min", composite: "math.min" },
-  trunc: { arity: 1, intrinsic: "math.trunc", op: "f64.trunc" },
-  asin: { arity: 1, intrinsic: "math.asin" },
-  acos: { arity: 1, intrinsic: "math.acos" },
-  asinh: { arity: 1, intrinsic: "math.asinh" },
-  acosh: { arity: 1, intrinsic: "math.acosh" },
-  atan: { arity: 1, intrinsic: "math.atan" },
-  atanh: { arity: 1, intrinsic: "math.atanh" },
-  cbrt: { arity: 1, intrinsic: "math.cbrt" },
-  round: { arity: 1, intrinsic: "math.round" },
-  sign: { arity: 1, intrinsic: "math.sign" },
-  sin: { arity: 1, intrinsic: "math.sin" },
-  cos: { arity: 1, intrinsic: "math.cos" },
-  tan: { arity: 1, intrinsic: "math.tan" },
-  sinh: { arity: 1, intrinsic: "math.sinh" },
-  cosh: { arity: 1, intrinsic: "math.cosh" },
-  tanh: { arity: 1, intrinsic: "math.tanh" },
-  exp: { arity: 1, intrinsic: "math.exp" },
-  expm1: { arity: 1, intrinsic: "math.expm1" },
-  log: { arity: 1, intrinsic: "math.log" },
-  log10: { arity: 1, intrinsic: "math.log10" },
-  log1p: { arity: 1, intrinsic: "math.log1p" },
-  log2: { arity: 1, intrinsic: "math.log2" },
-  pow: { arity: 2, intrinsic: "math.pow" },
-  atan2: { arity: 2, intrinsic: "math.atan2" },
-};
-
-/** Compatibility view for callers/tests that only need the method names. */
-export const IR_MATH_UNARY_WHITELIST: ReadonlySet<string> = new Set(
-  Object.entries(IR_MATH_METHOD_TABLE)
-    .filter(([, plan]) => plan.arity === 1)
-    .map(([name]) => name),
-);
-
-/**
- * Map a whitelisted `Math.<name>` to its corresponding IR `f64.<op>` tag.
- * Lives next to the whitelist so callers (selector + lowerer) share one
- * source of truth.
- */
-export function mathUnaryToIrOp(name: string): "f64.abs" | "f64.sqrt" | "f64.floor" | "f64.ceil" | "f64.trunc" | null {
-  const plan = IR_MATH_METHOD_TABLE[name];
-  return plan && "op" in plan ? plan.op : null;
 }
 
 export interface IrSelection {
@@ -8685,16 +8598,13 @@ function expressionIsProvenNumber(expr: ts.Expression, seen = new Set<ts.Variabl
   ) {
     return expressionIsProvenNumber(candidate.expression, seen);
   }
-  if (ts.isCallExpression(candidate) && ts.isPropertyAccessExpression(candidate.expression)) {
-    const recv = candidate.expression.expression;
-    const plan = IR_MATH_METHOD_TABLE[candidate.expression.name.text];
+  // A member call proves a number only as an ambient Math call; any other one ends the proof here.
+  if (
+    ts.isCallExpression(candidate) &&
+    (ts.isPropertyAccessExpression(candidate.expression) || mathCallee(candidate.expression) !== undefined)
+  ) {
     return (
-      ts.isIdentifier(recv) &&
-      recv.text === "Math" &&
-      selectorSeesAmbientBinding(recv) &&
-      plan !== undefined &&
-      selectorSupportsMathPlan(plan, candidate) &&
-      candidate.arguments.length === plan.arity &&
+      selectorMathCallPlan(candidate) !== undefined &&
       candidate.arguments.every((arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg, seen))
     );
   }
@@ -8997,20 +8907,9 @@ function exactNumericExponentiationOperand(
     }
   }
   if (ts.isCallExpression(candidate)) {
-    if (ts.isPropertyAccessExpression(candidate.expression)) {
-      const receiver = candidate.expression.expression;
-      const plan = IR_MATH_METHOD_TABLE[candidate.expression.name.text];
-      if (
-        !ts.isIdentifier(receiver) ||
-        receiver.text !== "Math" ||
-        scope.has("Math") ||
-        !selectorSeesAmbientBinding(receiver) ||
-        plan === undefined ||
-        !selectorSupportsMathPlan(plan, candidate) ||
-        candidate.arguments.length !== plan.arity
-      ) {
-        return false;
-      }
+    // A member call is an exact numeric operand only as an ambient Math call.
+    if (ts.isPropertyAccessExpression(candidate.expression) || mathCallee(candidate.expression) !== undefined) {
+      if (selectorMathCallPlan(candidate, scope) === undefined) return false;
       return candidate.arguments.every(
         (argument) =>
           !ts.isSpreadElement(argument) && exactNumericExponentiationOperand(argument, scope, localClasses, seen),
@@ -9745,14 +9644,16 @@ function literalPatternLeaf(expression: ts.Expression): ts.BindingElement | unde
     : undefined;
 }
 
-function selectorSupportsMathPlan(plan: IrMathMethodPlan, call: ts.CallExpression): boolean {
-  if (
-    call.questionDotToken !== undefined ||
-    (ts.isPropertyAccessExpression(call.expression) && call.expression.questionDotToken !== undefined)
-  ) {
-    return false;
-  }
-  return selectorMathPlanEnabled(plan);
+/**
+ * (#7883) The plan of an ambient `Math.<m>(…)` or `Math["<m>"](…)` call whose argument count fits its method; `scope`
+ * holds the names a local binding shadows.
+ */
+function selectorMathCallPlan(call: ts.CallExpression, scope?: ReadonlySet<string>): IrMathMethodPlan | undefined {
+  const callee = mathCallee(call.expression);
+  if (callee === undefined || scope?.has("Math") || !selectorSeesAmbientBinding(callee.receiver)) return undefined;
+  const plan = IR_MATH_METHOD_TABLE[callee.method];
+  if (plan === undefined || call.questionDotToken !== undefined) return undefined;
+  return mathCallArgumentsFit(plan, call.arguments.length) && selectorMathPlanEnabled(plan) ? plan : undefined;
 }
 
 function selectorMathPlanEnabled(plan: IrMathMethodPlan): boolean {
@@ -12873,6 +12774,13 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
     const functionObjectCall = functionObjectCallIsPhase1(expr, scope, localClasses);
     if (functionObjectCall !== undefined) return functionObjectCall;
     if (plannedClosureDynamicMethodCall(expr)) return shapeNo("closure-member-dynamic-method", expr);
+    // (#1371) An ambient Math call lowers to its intrinsic; the ambient receiver is not in scope, so the generic
+    // receiver check below would reject it.
+    if (selectorMathCallPlan(expr, scope) !== undefined) {
+      return expr.arguments.every(
+        (arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg) && isPhase1Expr(arg, scope, localClasses),
+      );
+    }
     // Slice 4 (#1169d): accept method calls — `<recv>.<methodName>(...)`.
     // The receiver must itself be a Phase-1 expression; the lowerer
     // enforces that the receiver is a class instance whose shape carries
@@ -13030,24 +12938,6 @@ function isPhase1Expr(expr: ts.Expression, scope: ReadonlySet<string>, localClas
       if (arrayBorrow !== null) {
         return [arrayBorrow.receiver, ...arrayBorrow.args].every((operand) =>
           isPhase1Expr(operand, scope, localClasses),
-        );
-      }
-      // (#1371) Whitelist f64 Math ops; the ambient receiver is not in scope, so the
-      // generic receiver check below would reject these. Recognise the shape
-      // here and accept it; the lowerer in from-ast.ts emits a plain unary
-      // f64 op for the call.
-      const mathPlan = IR_MATH_METHOD_TABLE[expr.expression.name.text];
-      if (
-        ts.isIdentifier(expr.expression.expression) &&
-        expr.expression.expression.text === "Math" &&
-        selectorSeesAmbientBinding(expr.expression.expression) &&
-        !scope.has(expr.expression.expression.text) &&
-        mathPlan !== undefined &&
-        selectorSupportsMathPlan(mathPlan, expr) &&
-        expr.arguments.length === mathPlan.arity
-      ) {
-        return expr.arguments.every(
-          (arg) => !ts.isSpreadElement(arg) && expressionIsProvenNumber(arg) && isPhase1Expr(arg, scope, localClasses),
         );
       }
       if (
@@ -14417,6 +14307,11 @@ export function buildLocalCallGraph(
             // function from the IR path.
             markExternal(callerName, node);
           }
+        } else if (selectorMathCallPlan(node) !== undefined) {
+          // (#1371) An ambient Math call lowers to its intrinsic, so `Math`, a host global the receiver walk would
+          // mark external, is not walked; its arguments are, to catch nested external calls.
+          for (const a of node.arguments) visit(a);
+          return;
         } else if (ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.name)) {
           // Slice 4 (#1169d): `<recv>.<methodName>(...)`. The lowerer
           // will validate that the receiver is a known class instance
@@ -14443,23 +14338,6 @@ export function buildLocalCallGraph(
           const arrayBorrow = ambientArrayPrototypeBorrowCall(node, NO_LOCALS);
           if (arrayBorrow !== null) {
             for (const operand of [arrayBorrow.receiver, ...arrayBorrow.args]) visit(operand);
-            return;
-          }
-          // (#1371) Special case: `Math.<whitelisted>(arg)` lowers to a
-          // pure Wasm op (no host import), so we DO NOT walk into the
-          // receiver — `Math` is a host global that the receiver-walk
-          // would otherwise mark as external. We still walk args to
-          // catch nested external calls.
-          const mathPlan = IR_MATH_METHOD_TABLE[node.expression.name.text];
-          if (
-            ts.isIdentifier(node.expression.expression) &&
-            node.expression.expression.text === "Math" &&
-            selectorSeesAmbientBinding(node.expression.expression) &&
-            mathPlan !== undefined &&
-            selectorSupportsMathPlan(mathPlan, node) &&
-            node.arguments.length === mathPlan.arity
-          ) {
-            for (const a of node.arguments) visit(a);
             return;
           }
           if (objectStatics.admittedValues(objectStaticSelector.plan(node))) {

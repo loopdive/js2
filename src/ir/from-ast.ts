@@ -135,6 +135,7 @@ import {
   type RealmParseName,
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters } from "./math-method-table.js";
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
 import { referencesNamed } from "./dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
@@ -219,7 +220,7 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./remainder-fast-path.js";
-import { lowerModuleInitStatements, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
+import { lowerModuleInitBody, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { isPreparedFallthroughTail, someReturnedValue } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
@@ -400,8 +401,10 @@ import {
   isModuleInitVarList,
   isVarDeclarationList,
   moduleInitContainsNestedVar,
+  preparedWithVarInitializers,
   type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
+import { closedWithEnvironment, emitWithVarBody } from "./lowering/with-statement.js";
 import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
@@ -413,7 +416,6 @@ import {
   expressionStatementMutatesAtTopLevel,
   irClosureSignatureFromFunctionTypeNode,
   peelAssignmentChain,
-  IR_MATH_METHOD_TABLE,
   admittedOpenCarrierHome,
   admittedOwnPropertyCallMethod,
 } from "./select.js";
@@ -667,7 +669,7 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
    * (#7363 A2) The module-init of the called script that holds this direct eval's literal text
    * (`literal-dynamic-code.ts`): `null` when the text runs nothing; undefined when the call has no such script.
    */
-  literalEvalCalledInit?(call: ts.CallExpression): IrFuncRef | null | undefined;
+  literalEvalCalledInit?(call: ts.CallExpression): { init: IrFuncRef | null; completion: boolean } | undefined;
   /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
   literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): SourceCallableUnit | undefined;
   /** Exact pre-scanned sparse constructor sites. */
@@ -1583,10 +1585,11 @@ export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPla
    * by `makeModuleInitSynthetic`). Mirrors the constructor-body precedent:
    * every statement lowers as a plain body statement via `lowerStmt` (no
    * tail requirement) and the builder terminates with an empty `return`.
-   * Requires `returnTypeOverride: null` (the unit is void) and a
-   * `moduleBindings` map for the top-level declared names.
+   * Uses `moduleBindings` for top-level declared names. Only a value-producing eval has a result.
    */
   readonly moduleInitUnit?: boolean;
+  /** This called Script returns the value of its final expression. */
+  readonly evalCompletion?: boolean;
   /**
    * (#7106 S3c) The function reads its own `this` through `dyn.current_this`
    * (codegen's `functionThisStrictness`, the same answer the selector used);
@@ -2147,25 +2150,22 @@ export function lowerFunctionAstToIr(
     lowerBindingPattern(pattern, value, false, cx);
   }
 
-  // (#3142 Slice 2) `<module-init>` unit — constructor-body precedent: every
-  // population statement is a plain body statement (`lowerStmt`, the same
-  // dispatcher the selector's `isPhase1BodyStatement` mirrors), no tail
-  // requirement, implicit empty return. Top-level declarations bind through
-  // `cx.moduleBindings` (see `lowerVarDecl`) so the legacy `__mod_<name>`
-  // globals receive the initialized values.
+  // Initializers bind declarations through the shared module globals.
   if (options.moduleInitUnit) {
-    if (returnType !== null) {
+    if (returnType !== null && !options.evalCompletion)
       demoteToLegacy("module-init-legacy-coupling", `ir/from-ast: module-init unit must be void (${name})`);
-    }
-    if (moduleInitContainsNestedVar(stmts, moduleInitScriptVarModel(cx))) {
+    if (moduleInitContainsNestedVar(stmts, moduleInitScriptVarModel(cx)))
       demoteToLegacy(
         "module-init-legacy-coupling",
         `ir/from-ast: module-init unit contains a nested var declaration (${name})`,
       );
-    }
-    // A top-level break/continue can't appear (the selector rejects it), so no dead-code guard is needed.
-    lowerModuleInitStatements(stmts, cx, lowerStmt);
-    terminateImplicitSourceReturn(cx, []);
+    const values = lowerModuleInitBody(
+      stmts,
+      cx,
+      lowerStmt,
+      options.evalCompletion ? lowerDynamicStoreOperand : undefined,
+    );
+    terminateImplicitSourceReturn(cx, values);
     checkLogicalVectorConsumption(cx);
     return { main: builder.finish(), lifted, liftedUnitProvenance, ...sourceMapResult(cx) };
   }
@@ -5237,6 +5237,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         return lowerResolvedModuleBindingRead(expr.text, read.binding, cx);
       case "realm-intrinsic":
         return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);
+      case "global-object":
+        return cx.builder.emitDynGlobalObject();
       case "global-undefined":
       case "absent-global":
         return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
@@ -7599,22 +7601,23 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
   return null;
 }
 
+/** `Object.create(null)` the selection prepared as one: the realm's null-prototype object. */
+function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): IrValueId {
+  if (!isDirectObjectCreateNullCall(expr))
+    throw new IrInvariantError(
+      "selection-preparation-mismatch",
+      "build",
+      `ir/from-ast: Object.create(null) plan has unsupported call syntax (${cx.funcName})`,
+    );
+  return cx.builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }));
+}
+
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerCall(expr, cx, statementPosition));
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
-  if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") {
-    if (!isDirectObjectCreateNullCall(expr))
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: Object.create(null) plan has unsupported call syntax (${cx.funcName})`,
-      );
-    const result = cx.builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }));
-    if (result === null) throw new Error("Object.create(null) contract returned no value");
-    return result;
-  }
+  if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") return lowerPreparedObjectCreateNull(expr, cx);
   const promiseDelay = tryLowerPromiseDelayCall(expr, statementPosition, cx.promiseDelays, () =>
     makePromiseDelayLoweringHost(cx),
   );
@@ -7717,6 +7720,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     }
     return r;
   }
+  const math = lowerAmbientMathCall(expr, cx); // `Math["m"](…)`: the dot form took the member arm above
+  if (math !== undefined) return math;
   const valueCall = functionObjects.lowerPreparedValueCallee(expr, cx.resolver, () => functionObjectLoweringHost(cx));
   if (valueCall !== undefined) return valueCall;
   if (!ts.isIdentifier(expr.expression)) {
@@ -9168,6 +9173,37 @@ function staticPredicateHost(cx: LowerCtx): IrStaticPredicateHost {
   };
 }
 
+/**
+ * (#7883) `Math.<m>(…)` or `Math["<m>"](…)` off the ambient `Math`: its intrinsic, or the realm's on the Prepared lane.
+ * `undefined` for another callee, or for a `pow` the realm declines (the exponentiation arm takes it).
+ */
+function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
+  const callee = mathCallee(expr.expression);
+  if (callee === undefined) return undefined;
+  if (!isAmbientReceiver(callee.receiver, cx.resolver?.isDirectModuleBinding?.(callee.receiver) === true, cx))
+    return undefined;
+  const unlisted = `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`;
+  const host = functionObjectLoweringHost(cx);
+  if (host.createsFunctionObjects()) {
+    const value = lowerRealmMathCall(expr, host);
+    if (value === undefined && callee.method !== "pow") demoteToLegacy("method-call-unsupported", unlisted);
+    return value;
+  }
+  const plan = IR_MATH_METHOD_TABLE[callee.method];
+  if (plan === undefined || !mathCallArgumentsFit(plan, expr.arguments.length))
+    demoteToLegacy("method-call-unsupported", unlisted);
+  const args = expr.arguments.map((argExpr) => {
+    const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
+    const argType = cx.builder.typeOf(arg);
+    if (argType.kind === "val" && argType.val.kind === "f64") return arg;
+    const detail = `Math.${callee.method} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`;
+    return demoteToLegacy("method-call-unsupported", `ir/from-ast: ${detail}`);
+  });
+  const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
+  const nan = () => cx.builder.emitConst({ kind: "f64", value: NaN }, irVal({ kind: "f64" }));
+  const operands = mathParameters(plan, args, nan);
+  return cx.builder.emitIntrinsic(plan.intrinsic, operands, { line: line + 1, column: character });
+}
 function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (!ts.isPropertyAccessExpression(expr.expression)) {
     demoteToLegacy("method-call-unsupported", `ir/from-ast: malformed method call in ${cx.funcName}`);
@@ -9488,26 +9524,8 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       `ir/from-ast: JSON.stringify of ${describeIrType(rawType)} operand is deferred (${cx.funcName})`,
     );
   }
-  if (receiverIdentifier?.text === "Math" && isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)) {
-    const plan = IR_MATH_METHOD_TABLE[methodName];
-    const host = functionObjectLoweringHost(cx);
-    if (host.createsFunctionObjects()) {
-      const value = lowerRealmMathCall(expr, host);
-      if (value !== undefined) return value;
-    } else if (plan !== undefined && expr.arguments.length === plan.arity) {
-      const args = expr.arguments.map((argExpr) => {
-        const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
-        const argType = cx.builder.typeOf(arg);
-        if (argType.kind === "val" && argType.val.kind === "f64") return arg;
-        const detail = `Math.${methodName} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`;
-        return demoteToLegacy("method-call-unsupported", `ir/from-ast: ${detail}`);
-      });
-      const position = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
-      return cx.builder.emitIntrinsic(plan.intrinsic, args, { line: position.line + 1, column: position.character });
-    }
-    if (!host.createsFunctionObjects() || methodName !== "pow")
-      demoteToLegacy("method-call-unsupported", `ir/from-ast: Math.${methodName} not in IR whitelist (${cx.funcName})`);
-  }
+  const math = lowerAmbientMathCall(expr, cx);
+  if (math !== undefined) return math;
   const ambient = (receiver: ts.Identifier) => isAmbientReceiver(receiver, receiverIsDirectModuleBinding, cx);
   const staticPredicate = staticPredicatePlan(expr, ambient, functionObjects.realmStatics(cx.resolver));
   if (staticPredicate !== undefined) return lowerStaticPredicateCall(expr, staticPredicate, staticPredicateHost(cx));
@@ -9608,7 +9626,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     );
   }
 
-  if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType.kind === "dynamic"))
+  if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType))
     return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
   if (recvType.kind === "dynamic") {
     // Preserve the static property name for the host-side ordinary-class
@@ -12649,39 +12667,36 @@ function lowerBlockStatements(statements: readonly ts.Statement[], cx: LowerCtx)
   lowerBodyStatements(statements, cx);
 }
 
-/**
- * #4206 first IR slice: a closed inline object literal plus an ordinary
- * synchronous function expression. Each literal field becomes a `withField`
- * scope binding backed by the one receiver SSA value. A closure captures that
- * receiver and rehydrates the field binding in `liftClosureBody`, so reads and
- * writes remain invocation-time object operations after this statement exits.
- */
 function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
     withNodeSourceSite(cx, stmt, () => lowerWithStatement(stmt, cx));
     return;
   }
-  if (!ts.isObjectLiteralExpression(stmt.expression) || !ts.isBlock(stmt.statement)) {
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: with target/body outside the closed-object IR slice (${cx.funcName})`,
+  const writes =
+    cx.moduleBindings && functionObjects.onPreparedDynamicLane(cx.resolver)
+      ? preparedWithVarInitializers(stmt.statement)
+      : undefined;
+  if (writes !== undefined) {
+    emitWithVarBody(
+      stmt.expression,
+      writes,
+      cx.builder,
+      (expr) => lowerDynamicStoreOperand(expr, cx),
+      (name, value) => {
+        const alternate = { ...cx, scope: new Map(cx.scope) };
+        lowerIdentifierAssignment(name, value, alternate);
+        joinScopeStringEncodingFacts(cx.scope, [cx.scope, alternate.scope]);
+      },
     );
+    return;
   }
-  const receiver = lowerObjectLiteral(stmt.expression, cx);
-  const receiverType = cx.builder.typeOf(receiver);
-  if (receiverType.kind !== "object")
-    refuseUnselected(cx.unselected, "body-shape-rejected", `ir/from-ast: with target not closed (${cx.funcName})`);
-
-  const bodyCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
-  for (const field of receiverType.shape.fields) {
-    bodyCx.scope.set(field.name, {
-      kind: "withField",
-      receiver,
-      name: field.name,
-      type: field.type,
-    });
-  }
-  lowerBlockStatements(stmt.statement.statements, bodyCx);
+  const closed = closedWithEnvironment(stmt, cx.builder, cx.funcName, cx.unselected, (literal) =>
+    lowerObjectLiteral(literal, cx),
+  );
+  lowerBlockStatements(closed.statements, {
+    ...cx,
+    scope: new Map<string, ScopeBinding>([...cx.scope, ...closed.fields]),
+  });
 }
 
 /**

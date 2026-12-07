@@ -1013,3 +1013,31 @@ Still open: `S13.2.2_A19_T8` CHECK#2 (a `var` re-declared inside a second `with`
 block keeping the first block's scope) and the `with (arguments)` rows.
 
 Resume from #4491's "Suspended Work" section.
+
+## Prepared Script var declarations in with (2026-12-05)
+
+On public main `5d30ff277542`, 63 of 9,029 ES5 originals reported a nested
+`var` in the script initializer. Seventeen passed on the December 3 frozen
+development compiler. All seventeen use `with`, including three originals in
+the function statements directory.
+
+### Implementation plan
+
+- Recognize plain script `var` declarations with bare or literal
+  initializers. Share the recognized writes between binding discovery and
+  lowering. Resolve the declaration in the enclosing variable environment
+  even when the TypeScript checker suppresses symbol-at-location in `with`.
+- At statement execution, evaluate the receiver once and apply `ToObject`.
+  Reuse the Prepared `in` operation to resolve each initializer's destination.
+  The existing member-set and lexical-assignment operations perform the write.
+  Keep receiver-independent declaration instantiation in the script-var planner.
+- Verify inherited setters, shadowing, hoisting, nullish receivers, and early
+  refusals for unsupported environment lookup. Compare original Test262
+  verdicts across editions and JS-host and direct-path binaries.
+
+Against `f8cfe4abdec1`, the 323-original comparison went from 33 to 35
+verified passes. The two recovered ES5 originals are `with/12.10-0-1.js` and
+`with/12.10-0-8.js`. All 321 other verdicts agreed. The remaining 15 frozen
+passes require additional behavior, including closures that retain the object
+environment or control flow in the body. The twelve separate Sputnik
+controls passed on both builds.
