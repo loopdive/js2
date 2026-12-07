@@ -174,10 +174,10 @@ An exported class is refused as `class-export-unsupported` (`export class C`, `e
 - **Under `--wit` an anonymous `export default class {}` is now refused** (`class-export-unsupported`, no carrier
   export). Before it compiled without its export: the anonymous class had no binding, so the export was silently
   dropped. On the standalone carrier projection it now compiles with its export.
-- After review round 1, the class-export refusals live in their own module, `prepared-class-export-refusals.ts`
-  (54 lines), and `prepared-class-refusals.ts` is 309 lines (base 292): the inner-name predicate, the export
-  participation (`exported` in `ClassBindingReads`), the `prototype` key rule and longer messages.
-  `program-source.ts` shrinks by 8 lines, `module-init-plan.ts` by 6 net.
+- After review rounds 1 and 2, the class-export refusals live in `prepared-class-export-refusals.ts` (60 lines), their
+  shared types in `prepared-class-refusal-types.ts` (24), and what a source exports in `module-exports.ts` (50, with
+  `localExportSpecifiers` moved there from `module-init-plan.ts`). `prepared-class-refusals.ts` is 294 lines (base
+  292). `program-source.ts` shrinks by 8 lines, `module-init-plan.ts` by 17 net.
 
 ### Measurements
 
@@ -237,3 +237,30 @@ on the sample corpus IDENTICAL (2,226 binaries); `prepared-byte-identity` 805 pr
 (row 776), no bytes differ. Gates (`LOC_GATE_BASE=8731d00b77`), typecheck, lint, prettier, `check:ir-fallbacks`,
 import cycles, IR layering and the compiler-boundaries inventory pass with no grant. The seven related test files:
 134 pass, 1 todo (`tests/issue-7842-prepared-class-step3.test.ts` 19/19).
+
+### Review round 2 (delta review of `70ce2f9ac7..382435adce`: REQUEST_CHANGES)
+
+| Finding | Fix |
+|---|---|
+| 1. (Medium) `exportedDeclarations` treated a type-only export as a value: with a `.ts` file, `class C {}; export type { C }` and `export { type C }` exported `C` as a carrier global | It skips `statement.isTypeOnly` and `element.isTypeOnly`. Two test rows (`test.mts`): both forms now export no value and keep the specifier's `export-target-unsupported` refusal, as on the base |
+| 2. (Medium) Identical `hasModifier` copies in the IR | `hasModifier` is exported from `src/shared/declaration-modifiers.ts` and replaces the copies in `program-callable-bindings.ts`, `imported-functions.ts`, `class-accessor-safety.ts` and `private-member-syntax.ts` (`pr-file-overlap.mjs`: no open PR touches them). Not touched, as asked: see "Follow-ups" |
+| 3. (Low) `exportedDeclarations` repeated the local export-clause check | `localExportSpecifiers` moves from `module-init-plan.ts` to `src/ir/module-exports.ts` (with a boundaries entry), and `exportedDeclarations` is built on it there; `isClassValueDeclaration` moves to `shared/class-syntax.ts` so `module-exports.ts` imports no IR module (no cycle) |
+| 4. (Low) The select matched class export names | `exportsClassBinding(program, exported, element)` tests the specifier's declaration (`exportSpecifierDeclaration`) against `exportedDeclarations`; `exportedClassNames` is gone |
+| 5. (Low) `exportsClassValues` was exported | Module-private |
+| 6. (Low) The two refusal modules imported each other | `ClassRefusal` and `ClassValueProgram` move to `prepared-class-refusal-types.ts` (with a boundaries entry); the export refusals no longer import `prepared-class-refusals.ts` |
+| 7. (Low) The presentation tested `exportCarrierProjection !== undefined` | It uses `exportsCarriers(input)`; the semantics are the same (the projection is `"standalone-native"` or absent) |
+| 8. (Low) Pin the anonymous `export default class {}` as the named case is pinned | Rebutted, with a comment in the test: an anonymous default class has no binding any code of its one source can name (`*default*`), so no `new` or read of it can be written in the program, and a host cannot construct a WasmGC value; a second source that imports it is refused (one source). The test checks its export is made; the named case pins identity, `new` and a method result |
+| 9. (Nit) `exportsCarriers` took `undefined`; a defensive `program?.entrySource` | `exportsCarriers(program)` takes a program; `exportsAsValue` tests `program !== undefined` once |
+
+Re-measured at `fad355f04b` against base `8731d00b77` (2026-12-07 UTC, after a container restart): `cls-all` 116 →
+**133 pass**, `class-other` 1,559 → **1,562**; 0 pass → not-pass on both, and every verdict equals round 1's head. gc
+byte-diff IDENTICAL (2,226 binaries); `prepared-byte-identity` 805 programs: only row 776's refusal text differs, no
+bytes. Gates (`LOC_GATE_BASE=8731d00b77`), typecheck, biome, `check:ir-fallbacks`, import cycles, IR layering and the
+compiler-boundaries inventory pass with no grant. The seven related test files: 136 pass, 1 todo.
+
+### Follow-ups of review round 2 (not filed)
+
+- Remaining modifier-predicate copies not folded into `shared/declaration-modifiers.ts`: `src/ir/source-dynamic-contracts.ts`
+  (`hasModifier`; #7929 is in flight there), `src/ir/integration.ts` (`hasExportModifier`, near line 6051), and outside
+  the IR `src/checker/inhouse-oracle.ts`, `src/checker/dts-entrypoint-seeds.ts`, `src/resolve/consumer-driven-barrels.ts`
+  and `src/codegen/ir-class-shapes.ts`.
