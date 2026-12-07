@@ -18,11 +18,11 @@ import { asyncPlanLiveIn, suspendLiveValues } from "./analysis/async-plan-graph.
 import { generatorAbi, generatorRuntimeIntents } from "./analysis/generator-plan-abi.js";
 import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "./analysis/promise-plan-abi.js";
 import {
+  PLAN_FUNC_KIND,
   suspendOperand,
   type IrAsyncHandler,
   type IrAsyncHandlerId,
-  type IrAsyncFunctionPlan,
-  type IrGeneratorPlan,
+  type IrAsyncPlan,
   type IrAsyncSuspendTerminator,
 } from "./core/async-plan.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
@@ -72,47 +72,53 @@ type SuspendCause =
   | { readonly awaited: IrValueId }
   | { readonly cause: "yield"; readonly yielded: IrValueId }
   | { readonly cause: "start" };
-
-type PlanContract =
-  | Pick<IrAsyncFunctionPlan, "kind" | "abi" | "runtimeIntents">
-  | Pick<IrGeneratorPlan, "kind" | "abi" | "runtimeIntents">;
+/** The plan header of each kind; the default profile's contract is the union of both headers. */
+type PlanContracts = { [P in IrAsyncPlan as P["kind"]]: Pick<P, "kind" | "abi" | "runtimeIntents"> };
 
 /** What distinguishes an async function's plan from a generator's: everything else is shared. */
-export interface SuspensionProfile {
-  readonly funcKind: "async" | "generator";
+export interface SuspensionProfile<K extends IrAsyncPlan["kind"] = IrAsyncPlan["kind"]> {
+  readonly kind: K;
   /** The suspend an instruction stands for, its operand already resolved; null for an ordinary instruction. */
   readonly suspension: (instr: IrInstr, resolve: (value: IrValueId) => IrValueId) => SuspendCause | null;
+  /** Whether a resumed (fulfilled or sent) value, or the completion value, may have this type. */
+  readonly resumeCarrier: (type: IrType) => boolean;
   /** `crossings`: the built plan's values and states, which decide its number-bridge intent. */
-  readonly contract: (completionType: IrType | null, crossings: PlanCrossings) => PlanContract;
+  contract(completionType: IrType | null, crossings: PlanCrossings): PlanContracts[K];
 }
 
-export const ASYNC_SUSPENSION: SuspensionProfile = {
-  funcKind: "async",
+export const ASYNC_SUSPENSION: SuspensionProfile<"async-function"> = {
+  kind: "async-function",
   suspension: (instr, resolve) => (instr.kind === "await" ? { awaited: resolve(instr.operand) } : null),
-  contract: (completionType, crossings) => ({
-    kind: "async-function",
-    abi: canonicalPromiseAbi(completionType),
-    runtimeIntents: [
-      ...ASYNC_RUNTIME_FEATURES,
-      ...(completionType === null ? ["value.undefined" as const] : []),
-      ...(irAsyncPlanAwaitsNumber(crossings) ? ["promise.number.bridge" as const] : []),
-    ],
-  }),
+  resumeCarrier: isResumeCarrier,
+  contract(completionType, crossings) {
+    return {
+      kind: this.kind,
+      abi: canonicalPromiseAbi(completionType),
+      runtimeIntents: [
+        ...ASYNC_RUNTIME_FEATURES,
+        ...(completionType === null ? ["value.undefined" as const] : []),
+        ...(irAsyncPlanAwaitsNumber(crossings) ? ["promise.number.bridge" as const] : []),
+      ],
+    };
+  },
 };
 
-export const GENERATOR_SUSPENSION: SuspensionProfile = {
-  funcKind: "generator",
+/**
+ * A generator also resumes with the native standalone lane's `externref` dynamic carrier: the lane legalizes every
+ * `dynamic` value to it before this producer runs (`program/dynamic-value-legalization.ts`).
+ */
+export const GENERATOR_SUSPENSION: SuspensionProfile<"generator"> = {
+  kind: "generator",
   suspension: (instr, resolve) =>
     instr.kind === "gen.start"
       ? { cause: "start" }
       : instr.kind === "gen.yield"
         ? { cause: "yield", yielded: resolve(instr.operand) }
         : null,
-  contract: (completionType, crossings) => ({
-    kind: "generator",
-    abi: generatorAbi(completionType),
-    runtimeIntents: generatorRuntimeIntents(crossings),
-  }),
+  resumeCarrier: (type) => isResumeCarrier(type) || irTypeEquals(type, EXTERNREF),
+  contract(completionType, crossings) {
+    return { kind: this.kind, abi: generatorAbi(completionType), runtimeIntents: generatorRuntimeIntents(crossings) };
+  },
 };
 
 function isUnsupportedControl(instr: IrInstr): boolean {
@@ -407,7 +413,7 @@ export function prepareLinearSuspendingIrFunction(
   profile: SuspensionProfile,
 ): PreparedLinearIrFunction | null {
   if (
-    fn.funcKind !== profile.funcKind ||
+    fn.funcKind !== PLAN_FUNC_KIND[profile.kind] ||
     fn.asyncPlan ||
     fn.blocks.length !== 1 ||
     fn.blocks[0]!.blockArgs.length !== 0 ||
@@ -420,7 +426,7 @@ export function prepareLinearSuspendingIrFunction(
   if (block.terminator.kind !== "return") return null;
   const terminator = block.terminator;
   if (terminator.values.length !== fn.resultTypes.length) return null;
-  if (fn.resultTypes.length === 1 && !isResumeCarrier(fn.resultTypes[0]!)) return null;
+  if (fn.resultTypes.length === 1 && !profile.resumeCarrier(fn.resultTypes[0]!)) return null;
 
   const valueTypes = valueTypesOf(fn);
   const slotDefs = new Map<number, IrSlotDef>();
@@ -474,7 +480,7 @@ export function prepareLinearSuspendingIrFunction(
     if (cause) {
       if (sourceInstr.result === null || sourceInstr.resultType === null || resumeResults.has(sourceInstr.result))
         return null;
-      if (!isResumeCarrier(sourceInstr.resultType)) return null;
+      if (!profile.resumeCarrier(sourceInstr.resultType)) return null;
       const nextId = currentState.id + 1;
       const suspend: IrAsyncSuspendTerminator = {
         kind: "suspend",

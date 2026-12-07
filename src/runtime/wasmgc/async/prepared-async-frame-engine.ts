@@ -8,7 +8,6 @@ import {
   bindFrame,
   constant,
   emitFrameDispatch,
-  ext,
   get,
   newFrame,
   physicalIndex,
@@ -20,6 +19,7 @@ import {
   type FrameKind,
 } from "../frame/prepared-frame-dispatch.js";
 import { defaultSpillInstr } from "../frame/frame-defaults.js";
+import { ext } from "../../../shared/contracts/frame-auxiliaries.js";
 import { buildNativeAwaitClassification } from "./native-await.js";
 import type {
   PreparedFrameAwait,

@@ -10,6 +10,20 @@ import type {
   PreparedFramePlan,
   PreparedFrameYield,
 } from "../../src/runtime/wasmgc/async/prepared-async-frame-types.js";
+import {
+  reservePreparedNativeGeneratorFrame,
+  fillPreparedNativeGeneratorFrame,
+} from "../../src/backend/wasmgc/resources/prepared-native-generator-frame.js";
+import { planPreparedNativeGeneratorFrame } from "../../src/ir/program/prepared-native-generator-frame-plan.js";
+import type { PreparedNativeFrameInput } from "../../src/ir/program/prepared-async-frame-contracts.js";
+import {
+  buildBoxNumberBody,
+  buildBoxNumberLocals,
+  buildTypeofNumberBody,
+  buildUnboxNumberBody,
+  buildUnboxNumberLocals,
+} from "../../src/runtime/wasmgc/values/number-bodies.js";
+import { buildBoxBooleanType, buildBoxNumberType } from "../../src/runtime/wasmgc/values/primitive-layouts.js";
 import { fillKernelTypeError, kernelText, kernelTypeErrorFields } from "./kernel-type-error.js";
 import { ext, frameFixedFields, frameKernelLedger, get, i32, preparedFrameAllocator } from "./frame-kernel-ledger.js";
 
@@ -39,6 +53,16 @@ const resumeInto = (id: number) => (e: PreparedFrameEmission) => {
 };
 
 export const bumping = (ops: GeneratorKernelOperations) => (e: PreparedFrameEmission) => e.body.push(e.call(ops.bump));
+
+/** `step(generator, mode, sent) → (value, done)`: casts the generator to its frame and resumes it. */
+const stepBody = (frameType: number, resume: number): Instr[] => [
+  get(0),
+  { op: "any.convert_extern" },
+  { op: "ref.cast", typeIdx: frameType },
+  get(1),
+  get(2),
+  { op: "call", funcIdx: resume },
+];
 
 /**
  * `function* (x) { body(); yield x; bump(); return yield sent; }`. States: start, yield x, yield the sent value,
@@ -240,17 +264,7 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
         { op: "global.set", index: global(globals.observed) },
       ],
     ],
-    [
-      step,
-      [
-        get(0),
-        { op: "any.convert_extern" },
-        { op: "ref.cast", typeIdx: frame.typeIndex },
-        get(1),
-        get(2),
-        { op: "call", funcIdx: resume.handle },
-      ],
-    ],
+    [step, stepBody(frame.typeIndex, resume.handle)],
     [count, [{ op: "global.get", index: global(globals.count) }]],
     [messageLength, [...message, { op: "array.len" }]],
     [messageChar, [...message, get(1), { op: "array.get", typeIdx: stringArray.typeIndex }]],
@@ -269,6 +283,102 @@ export function nativeGeneratorFrameKernel({ values, states }: GeneratorShape): 
   }))
     tx.defineExport("export:" + name, name, token);
   tx.defineExport("export:tag", "tag", tag);
+  tx.seal();
+  return emitBinary(module);
+}
+
+/** The lane functions a source kernel exports next to `run` and `step`; its callee may call them by index. */
+export interface GeneratorLaneFunctions {
+  readonly box: number;
+  readonly unbox: number;
+  readonly isNumber: number;
+  readonly undefined: number;
+}
+
+/**
+ * Source mode: the native generator planner and resource over `input`, with zero imports. The frame's bridges and the
+ * lane operations share one set of functions, as #7874's binder must: one boxed-number struct backs `box`, `unbox`
+ * and `isNumber`, filled with the production number bodies, and one undefined global backs both the
+ * `async.value.undefined` bridge and the `undefined` export. `callee` builds the body of the plan's one call target.
+ */
+export function nativeGeneratorSourceKernel(
+  input: PreparedNativeFrameInput,
+  callee?: (lane: GeneratorLaneFunctions) => Instr[],
+): Uint8Array {
+  const outcome = planPreparedNativeGeneratorFrame(input);
+  if (outcome.kind !== "planned") throw Error(outcome.detail);
+  const plan = outcome.plan;
+  const { module, tx, fn } = frameKernelLedger();
+  const entry = fn(plan.primary.bindingId, plan.primary.params as ValType[], [ext]);
+  const reserved = reservePreparedNativeGeneratorFrame(tx, input, entry);
+  const boxType = tx.reserveType("number", buildBoxNumberType());
+  const boolType = tx.reserveType("bool", buildBoxBooleanType());
+  const error = tx.reserveType("error", { kind: "struct", name: "TypeError", fields: kernelTypeErrorFields });
+  const unit = tx.reserveType("unit", { kind: "struct", name: "unit", fields: [] });
+  const stringArray = tx.reserveType("string", { kind: "array", name: "kernelString", element: i32, mutable: false });
+  const tag = tx.reserveTag("exception", { params: [ext], results: [] }, { kind: "defined", name: "exception" });
+  if (tag.kind !== "tag") throw Error("kernel requires a defined tag");
+  const lane = {
+    box: fn("box", [{ kind: "f64" }], [ext]),
+    unbox: fn("unbox", [ext], [{ kind: "f64" }]),
+    isNumber: fn("isNumber", [ext], [i32]),
+    undefined: fn("undefined", [], [ext]),
+  };
+  const construct = fn("newTypeError", [ext], [ext]);
+  const isTypeError = fn("isTypeError", [ext], [i32]);
+  const step = fn("step", [ext, i32, ext], [ext, i32]);
+  const call = plan.calls[0];
+  const target = call ? fn("callee", call.params, call.results) : undefined;
+  const globals = {
+    errorName: tx.reserveGlobal("global:error-name", "errorName", ext, false),
+    message: tx.reserveGlobal("global:message", "message", ext, false),
+    undefined: tx.reserveGlobal("global:undefined", "undefined", ext, false),
+  };
+  tx.freezeReservations();
+  fillPreparedNativeGeneratorFrame(tx, reserved, {
+    tag,
+    typeError: { construct, message: [{ op: "global.get", index: tx.physicalIndex(globals.message) }] },
+    bridges: new Map([
+      ["number.box", lane.box],
+      ["number.unbox", lane.unbox],
+      ["async.value.undefined", lane.undefined],
+    ]),
+    calls: new Map(call && target ? [[call.referenceKey, target]] : []),
+    assertAccepted() {
+      // Kernel scope only: whole-program inventory and admission are #7874's.
+    },
+  });
+  tx.fillFunction(lane.box, { locals: buildBoxNumberLocals(), body: buildBoxNumberBody(boxType.typeIndex) });
+  tx.fillFunction(lane.unbox, {
+    locals: buildUnboxNumberLocals(),
+    body: buildUnboxNumberBody(boxType.typeIndex, boolType.typeIndex, {
+      kind: "absent",
+      evidence: "selected-primitive-only",
+    }),
+  });
+  tx.fillFunction(lane.isNumber, { locals: [], body: buildTypeofNumberBody(boxType.typeIndex) });
+  tx.fillFunction(lane.undefined, {
+    locals: [],
+    body: [{ op: "global.get", index: tx.physicalIndex(globals.undefined) }],
+  });
+  tx.fillFunction(step, { locals: [], body: stepBody(reserved.frame.typeIndex, reserved.resume.handle) });
+  if (target) {
+    if (!callee) throw Error("a planned call needs its callee body");
+    const { box, unbox, isNumber, undefined: undefinedValue } = lane;
+    const body = callee({
+      box: box.handle,
+      unbox: unbox.handle,
+      isNumber: isNumber.handle,
+      undefined: undefinedValue.handle,
+    });
+    tx.fillFunction(target, { locals: [], body });
+  }
+  fillKernelTypeError(tx, { error, errorName: globals.errorName, construct, isTypeError });
+  tx.fillGlobal(globals.errorName, kernelText(stringArray, "TypeError"));
+  tx.fillGlobal(globals.message, kernelText(stringArray, "Generator is already running"));
+  tx.fillGlobal(globals.undefined, [{ op: "struct.new", typeIdx: unit.typeIndex }, { op: "extern.convert_any" }]);
+  for (const [name, token] of Object.entries({ run: entry, step, isTypeError, ...lane }))
+    tx.defineExport("export:" + name, name, token);
   tx.seal();
   return emitBinary(module);
 }
