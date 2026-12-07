@@ -33,7 +33,7 @@ export function buildOrdinaryObjectFindDefinition(d: ObjectFindResources): { loc
   return {
     locals: [
       { name: "arr", type: { kind: "ref", typeIdx: d.propMapTypeIdx } },
-      { name: "cap", type: { kind: "i32" } },
+      { name: d.slotHintStringTypeIdx === undefined ? "cap" : "queryHash", type: { kind: "i32" } },
       { name: "mask", type: { kind: "i32" } },
       { name: "i", type: { kind: "i32" } },
       { name: "entry", type: { kind: "ref_null", typeIdx: d.propEntryTypeIdx } },
@@ -41,6 +41,12 @@ export function buildOrdinaryObjectFindDefinition(d: ObjectFindResources): { loc
       { name: "searchAny", type: { kind: "anyref" } },
       { name: "isSymbol", type: { kind: "i32" } },
       { name: "symbolId", type: { kind: "i32" } },
+      ...(d.slotHintStringTypeIdx === undefined
+        ? []
+        : ([
+            { name: "occupiedKey", type: { kind: "anyref" } },
+            { name: "occupiedHash", type: { kind: "i32" } },
+          ] as const)),
     ],
     body: buildObjectFindBody(d),
   };

@@ -220,7 +220,7 @@ import type {
 } from "../shared/contracts/ir-unit-inventory.js";
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./remainder-fast-path.js";
-import { lowerModuleInitStatements, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
+import { lowerModuleInitBody, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
 import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
@@ -401,8 +401,10 @@ import {
   isModuleInitVarList,
   isVarDeclarationList,
   moduleInitContainsNestedVar,
+  preparedWithVarInitializers,
   type ScriptVarModel,
 } from "../shared/var-declaration-lists.js";
+import { closedWithEnvironment, emitWithVarBody } from "./lowering/with-statement.js";
 import { emitLogicalSelect, literalLogicalTruth } from "./logical-select.js";
 import { isRepeatedVarBinding } from "./function-local-var.js";
 import { objectIntegrityCallFold } from "./object-integrity.js";
@@ -667,7 +669,7 @@ export interface IrFromAstResolver extends PreparedAsyncFromAstResolver, ModuleI
    * (#7363 A2) The module-init of the called script that holds this direct eval's literal text
    * (`literal-dynamic-code.ts`): `null` when the text runs nothing; undefined when the call has no such script.
    */
-  literalEvalCalledInit?(call: ts.CallExpression): IrFuncRef | null | undefined;
+  literalEvalCalledInit?(call: ts.CallExpression): { init: IrFuncRef | null; completion: boolean } | undefined;
   /** (#7487) The declaration unit of this literal `Function` site's source (`literal-dynamic-code.ts`); else none. */
   literalFunctionUnit?(site: ts.CallExpression | ts.NewExpression): SourceCallableUnit | undefined;
   /** Exact pre-scanned sparse constructor sites. */
@@ -1583,10 +1585,11 @@ export interface AstToIrOptions extends functionObjects.FunctionValueLoweringPla
    * by `makeModuleInitSynthetic`). Mirrors the constructor-body precedent:
    * every statement lowers as a plain body statement via `lowerStmt` (no
    * tail requirement) and the builder terminates with an empty `return`.
-   * Requires `returnTypeOverride: null` (the unit is void) and a
-   * `moduleBindings` map for the top-level declared names.
+   * Uses `moduleBindings` for top-level declared names. Only a value-producing eval has a result.
    */
   readonly moduleInitUnit?: boolean;
+  /** This called Script returns the value of its final expression. */
+  readonly evalCompletion?: boolean;
   /**
    * (#7106 S3c) The function reads its own `this` through `dyn.current_this`
    * (codegen's `functionThisStrictness`, the same answer the selector used);
@@ -2147,25 +2150,22 @@ export function lowerFunctionAstToIr(
     lowerBindingPattern(pattern, value, false, cx);
   }
 
-  // (#3142 Slice 2) `<module-init>` unit — constructor-body precedent: every
-  // population statement is a plain body statement (`lowerStmt`, the same
-  // dispatcher the selector's `isPhase1BodyStatement` mirrors), no tail
-  // requirement, implicit empty return. Top-level declarations bind through
-  // `cx.moduleBindings` (see `lowerVarDecl`) so the legacy `__mod_<name>`
-  // globals receive the initialized values.
+  // Initializers bind declarations through the shared module globals.
   if (options.moduleInitUnit) {
-    if (returnType !== null) {
+    if (returnType !== null && !options.evalCompletion)
       demoteToLegacy("module-init-legacy-coupling", `ir/from-ast: module-init unit must be void (${name})`);
-    }
-    if (moduleInitContainsNestedVar(stmts, moduleInitScriptVarModel(cx))) {
+    if (moduleInitContainsNestedVar(stmts, moduleInitScriptVarModel(cx)))
       demoteToLegacy(
         "module-init-legacy-coupling",
         `ir/from-ast: module-init unit contains a nested var declaration (${name})`,
       );
-    }
-    // A top-level break/continue can't appear (the selector rejects it), so no dead-code guard is needed.
-    lowerModuleInitStatements(stmts, cx, lowerStmt);
-    terminateImplicitSourceReturn(cx, []);
+    const values = lowerModuleInitBody(
+      stmts,
+      cx,
+      lowerStmt,
+      options.evalCompletion ? lowerDynamicStoreOperand : undefined,
+    );
+    terminateImplicitSourceReturn(cx, values);
     checkLogicalVectorConsumption(cx);
     return { main: builder.finish(), lifted, liftedUnitProvenance, ...sourceMapResult(cx) };
   }
@@ -12665,39 +12665,36 @@ function lowerBlockStatements(statements: readonly ts.Statement[], cx: LowerCtx)
   lowerBodyStatements(statements, cx);
 }
 
-/**
- * #4206 first IR slice: a closed inline object literal plus an ordinary
- * synchronous function expression. Each literal field becomes a `withField`
- * scope binding backed by the one receiver SSA value. A closure captures that
- * receiver and rehydrates the field binding in `liftClosureBody`, so reads and
- * writes remain invocation-time object operations after this statement exits.
- */
 function lowerWithStatement(stmt: ts.WithStatement, cx: LowerCtx): void {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== stmt) {
     withNodeSourceSite(cx, stmt, () => lowerWithStatement(stmt, cx));
     return;
   }
-  if (!ts.isObjectLiteralExpression(stmt.expression) || !ts.isBlock(stmt.statement)) {
-    demoteToLegacy(
-      "body-shape-rejected",
-      `ir/from-ast: with target/body outside the closed-object IR slice (${cx.funcName})`,
+  const writes =
+    cx.moduleBindings && functionObjects.onPreparedDynamicLane(cx.resolver)
+      ? preparedWithVarInitializers(stmt.statement)
+      : undefined;
+  if (writes !== undefined) {
+    emitWithVarBody(
+      stmt.expression,
+      writes,
+      cx.builder,
+      (expr) => lowerDynamicStoreOperand(expr, cx),
+      (name, value) => {
+        const alternate = { ...cx, scope: new Map(cx.scope) };
+        lowerIdentifierAssignment(name, value, alternate);
+        joinScopeStringEncodingFacts(cx.scope, [cx.scope, alternate.scope]);
+      },
     );
+    return;
   }
-  const receiver = lowerObjectLiteral(stmt.expression, cx);
-  const receiverType = cx.builder.typeOf(receiver);
-  if (receiverType.kind !== "object")
-    refuseUnselected(cx.unselected, "body-shape-rejected", `ir/from-ast: with target not closed (${cx.funcName})`);
-
-  const bodyCx: LowerCtx = { ...cx, scope: new Map(cx.scope) };
-  for (const field of receiverType.shape.fields) {
-    bodyCx.scope.set(field.name, {
-      kind: "withField",
-      receiver,
-      name: field.name,
-      type: field.type,
-    });
-  }
-  lowerBlockStatements(stmt.statement.statements, bodyCx);
+  const closed = closedWithEnvironment(stmt, cx.builder, cx.funcName, cx.unselected, (literal) =>
+    lowerObjectLiteral(literal, cx),
+  );
+  lowerBlockStatements(closed.statements, {
+    ...cx,
+    scope: new Map<string, ScopeBinding>([...cx.scope, ...closed.fields]),
+  });
 }
 
 /**

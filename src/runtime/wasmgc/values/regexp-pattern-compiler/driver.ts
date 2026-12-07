@@ -12,6 +12,7 @@
 import { ReOp, RE_FLAG_I, RE_FLAG_M, RE_FLAG_S, RE_FLAG_U, RE_FLAG_V } from "../../../contracts/regexp-bytecode.js";
 import type { FuncHandle, Instr, TypeHandle } from "../../../../wasm/model/instructions.js";
 import type { RegExpVmBody } from "../regexp-vm-bodies.js";
+import { indexPlainWordAlternatives } from "./indexed-alternatives.js";
 import { defineCoreHelpers } from "./core.js";
 import { defineEmitter } from "./emit.js";
 import { defineParser } from "./parse.js";
@@ -70,6 +71,7 @@ import {
 export interface RegExpPatternCompilerDriverOperands {
   /** Flat native string struct `{ len, off, data }`, the result of `flattenFuncIdx`. */
   flatStringTypeIdx: TypeHandle;
+  indexedWordAlternatives?: boolean;
   /** `$NativeRegExp` carrier struct. */
   regexpTypeIdx: TypeHandle;
   /** Flattens the pattern string (param 0) into `flatStringTypeIdx`. */
@@ -180,6 +182,7 @@ export function buildRegExpPatternCompilerDriverBody(
     ]),
     ...trimmed(PROG, F_PROG, mul(field(F_PC), c(3))),
     ...trimmed(CTAB, F_CTAB, field(F_CLEN)),
+    ...(operands.indexedWordAlternatives ? indexPlainWordAlternatives(E, L, PROG, FBITS, flat) : []),
     // $NativeRegExp { flags, nGroups, prog, classTable, source, nScratch,
     //                 lastIndex, lastIndexRaw, lastIndexRawPresent, nonWritable }
     ...get(FBITS),

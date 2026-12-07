@@ -500,6 +500,7 @@ export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.bigint-from-number",
   "js.object.bigint-to-string",
   "js.object.is-bigint",
+  "js.object.has-resolved",
 ] as const);
 export type OrdinaryObjectRuntimeFeature = (typeof ORDINARY_OBJECT_RUNTIME_FEATURES)[number];
 /**
@@ -581,6 +582,7 @@ export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.bigint-from-number",
   "native.js.object.bigint-to-string",
   "native.js.object.is-bigint",
+  "native.js.object.has-resolved",
 ] as const);
 export type OrdinaryObjectRuntimeProviderId = (typeof ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS)[number];
 
