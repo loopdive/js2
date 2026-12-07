@@ -215,3 +215,25 @@ Base: `8731d00b77` (#7841's head, a `git archive` tree). Head: `bf2d5e75e8` (a `
 | `export default C` | 0 + 0 (refused earlier) | the export of an expression's value, shared with `export default f` |
 | `static ['prototype']` | 0 + 0 (refused earlier) | a define on a function object that checks the existing property's attributes |
 | An exported class in a source with no other statement | — | a module-init for a source whose only statements are class declarations (the shared population) |
+
+### Review round 1 (adversarial, at `70ce2f9ac7`: no correctness blocker, quality changes requested)
+
+All findings fixed; none rebutted.
+
+| Finding | Fix |
+|---|---|
+| 1. Three "is this class exported" checks (a name match on `localExportSpecifiers`, the checker walk in `declarationsReadAsValues`, a name set in select); the name match counted a nested class (`var C = 1; export { C }; function f() { class C {} }` was refused) | One `exportedDeclarations(file, checker)` (`function-declaration-values.ts`): the `export` modifier, and each local specifier's target as the checker resolves it. `declarationsReadAsValues`, `classValueRefusal` and the select's specifier check (`exportedClassNames`) use it. Test row for the nested class |
+| 2. `isExported` duplicated `hasExportModifier`; `isClassValueDeclaration` open-coded `hasDefaultModifier` | Both move from `module-init-plan.ts` to `src/shared/declaration-modifiers.ts`, used by the module-init plan, the class values, the export refusals and (`codegen/ast-modifiers.ts`, a re-export) the codegen front end, whose own copy is gone |
+| 3. The export test checked only non-null and `E === F` | Each exported global is pinned to the class: reference identity with a value read of the binding (`export var aliasA = A`), and a numeric export computed from the class's `name` and an instance method |
+| 4. `prepared-class-refusals.ts` at 343 lines | `exportsClassValues`, `classExportRefusal`, `exportedClassNames` and the `export default C` arm (`exportDefaultRefusal`) move to `prepared-class-export-refusals.ts` (54 lines, in `compiler-boundaries.json`); `classDisplayName` moves to `shared/class-syntax.ts`. `prepared-class-refusals.ts` is 309 lines |
+| 5. The `--wit` change was not listed | Listed under "Deviations from the plan" |
+| 6. Two carrier-export predicates (`!== undefined`, `=== "standalone-native"`) | One `exportsCarriers(program)`, used by `exportsAsValue` and the select's `ClassValueProgram` |
+| 7. No positive test for an instance `['prototype']` method | Added beside the static refusal row |
+
+Re-measured at `1e44c00910` against base `8731d00b77` (2026-12-07 UTC): `cls-all` 116 → **133 pass** (+17, the round-1
+head's compile timeout does not recur), 2 fail, 4,403 CE; `class-other` 1,559 → **1,562**, 35 fail (`decl-lex.js`, as
+above); 0 pass → not-pass on both lists, and every verdict equals the first head's except the timeout row. gc byte-diff
+on the sample corpus IDENTICAL (2,226 binaries); `prepared-byte-identity` 805 programs: the same one refusal text
+(row 776), no bytes differ. Gates (`LOC_GATE_BASE=8731d00b77`), typecheck, lint, prettier, `check:ir-fallbacks`,
+import cycles, IR layering and the compiler-boundaries inventory pass with no grant. The seven related test files:
+134 pass, 1 todo (`tests/issue-7842-prepared-class-step3.test.ts` 19/19).
