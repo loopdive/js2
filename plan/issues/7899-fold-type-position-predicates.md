@@ -81,10 +81,12 @@ Disagreements, and which side is right:
 
 - **Survivor**: `isTypePosition` in `src/shared/binding-writes.ts`, widened to `(node: ts.Node)` (DOM asks it about
   property and element accesses too). It returns true when the node is:
-  - inside a `TypeNode`, except the expression of a class `extends` clause, which is a value;
+  - inside a `TypeNode`, except the expression of an `ExpressionWithTypeArguments` that is not a type-only heritage
+    clause: a class `extends` expression and an instantiation expression (`f<number>`, `X.y<number>`) are evaluated;
   - inside a type alias, interface or type parameter declaration (names, constraints, defaults);
   - inside a type-only import or export (`import type`, `import { type X }`, `export type`);
-  - inside an `implements` clause or an interface `extends` clause.
+  - inside an `implements` clause or an interface `extends` clause, every name of a dotted reference included
+    (`implements ns.X`): a property access defers to where the whole reference stands.
   It stops at the first expression or statement, as today. No option is needed: every caller wants this one answer.
 - **Callers**:
   - `isValueReference` (`src/shared/intrinsic-prototype-writes.ts`): `ts.isTypeNode(parent)` becomes
@@ -101,3 +103,24 @@ Disagreements, and which side is right:
   - acorn M1/M2;
   - the callers' tests green;
   - fresh adversarial review per the IR quality rule.
+
+## Review (fresh adversarial review, 2026-12-07, on 3a2bddae)
+
+CHANGES REQUESTED; all fixed in this PR:
+
+1. **Bug.** An instantiation expression (`const g = f<number>;`, `X.y<number>`) was read as a type, because the
+   `ExpressionWithTypeArguments` branch only excluded class `extends`. `closure-signature-flow` would then miss an
+   escaping callable. Now only a type-only heritage clause makes the expression a type position. Value rows were
+   added for `X<number>`, `X.y<number>`, `o.X<number>`.
+2. **Quality.** The dotted-heritage rule covered only the left-most name (`implements ns.X` gave false for `X`). A
+   property access now always defers to its parent. Rows were added for both dotted heritage forms.
+3. **Tests.** Value controls were added: `export =`, enum initializer, decorator, object-literal computed key, member
+   names.
+4. **Nit.** The DOM rationale comment (`declare const document: any` must not erase the demand) is restored above
+   `isPossiblyDocumentValueBindingOrReference`, the function it describes.
+5. **Not done here.** Two hand-rolled value-reference checks remain in legacy codegen:
+   `src/codegen/helpers/host-intl-classes.ts:145` and `src/codegen/closures.ts:491`. They are under the legacy freeze,
+   so they are filed as a separate cleanup issue rather than changed here (id requested from the lead).
+
+Callers' tests: 4577-dom-interaction-bridge (1 failed) and 7363-eval-source-admission (2 failed) fail identically on
+base cf7255e6. Everything else listed in the plan passes.

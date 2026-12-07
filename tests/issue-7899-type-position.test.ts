@@ -32,6 +32,8 @@ const TYPE_POSITIONS: readonly (readonly [string, string])[] = [
   ["a type predicate", "function f(v): v is X { return true; }"],
   ["an implements clause", "class C implements X {}"],
   ["a dotted implements clause", "class C implements X.I {}"],
+  ["the right name of a dotted implements clause", "class C implements ns.X {}"],
+  ["a dotted interface extends clause", "interface I extends ns.X {}"],
   ["an interface extends clause", "interface I extends X {}"],
   ["a class extends clause's type argument", "class C extends B<X> {}"],
   ["a computed key in a type literal", "let a: { [X]: number };"],
@@ -53,6 +55,18 @@ const VALUE_POSITIONS: readonly (readonly [string, string])[] = [
   ["a class extends clause", "class C extends X {}"],
   ["a dotted class extends clause", "class C extends X.Base {}"],
   ["a class expression's extends clause", "const C = class extends X {};"],
+  ["an instantiation expression", "const g = X<number>;"],
+  ["a dotted instantiation expression", "const g = X.y<number>;"],
+  ["an export assignment", "export = X;"],
+  ["an enum initializer", "enum E { A = X }"],
+  ["a decorator", "@X class C {}"],
+  ["an object literal's computed key", "const o = { [X]: 1 };"],
+];
+
+/** Member names in a value: not a type position, and not a value reference either (`isValueReference` excludes names). */
+const VALUE_MEMBER_NAMES: readonly (readonly [string, string])[] = [
+  ["a member name of a value", "o.X;"],
+  ["the right name of a dotted instantiation expression", "const g = o.X<number>;"],
 ];
 
 describe("#7899 isTypePosition", () => {
@@ -60,7 +74,7 @@ describe("#7899 isTypePosition", () => {
     expect(isTypePosition(identifierX(source))).toBe(true);
   });
 
-  it.each(VALUE_POSITIONS)("is false in %s", (_, source) => {
+  it.each([...VALUE_POSITIONS, ...VALUE_MEMBER_NAMES])("is false in %s", (_, source) => {
     expect(isTypePosition(identifierX(source))).toBe(false);
   });
 });

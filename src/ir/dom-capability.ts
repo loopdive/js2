@@ -218,6 +218,12 @@ function isNonBindingPropertyName(identifier: ts.Identifier): boolean {
   return isNonReferenceName(identifier) && !isBindingSiteName(identifier);
 }
 
+/**
+ * Recognize the global spelling even when the checker cannot prove lib.dom
+ * ownership. In particular, `declare const document: any` must not erase the
+ * authority demand. Ordinary object members named `document` are not binding
+ * declarations or value references, so they remain a negative control.
+ */
 function isPossiblyDocumentValueBindingOrReference(identifier: ts.Identifier): boolean {
   if (identifier.text !== "document" || isNonBindingPropertyName(identifier) || isTypePosition(identifier)) {
     return false;
