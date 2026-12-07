@@ -378,7 +378,11 @@ function beginRealm(
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     };
   });
-  const builtinRows = { key: key + ":builtins", intrinsics, ...familyObjects(held, entryOf) };
+  const builtinRows = {
+    key: key + ":builtins",
+    intrinsics,
+    ...familyObjects(held, entryOf, requirements.description.scriptProperties),
+  };
   const needsOwnNames = requirements.description.objectUses.some(({ feature }) => feature === "js.object.own-names");
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
@@ -621,7 +625,9 @@ function reserveKernelResources(
   };
   const kernel = reserveNativeBuiltinFunctionResources(tx, kernelDependencies);
   const sourceObjects = reserveNativeSourceObjectResources(tx, key, features, {
-    ...(features.includes("js.object.symbol-iterator") ? { symbolBox: symbols.functions.box } : {}),
+    ...(features.some((feature) => feature === "js.object.create-arguments" || feature === "js.object.symbol-iterator")
+      ? { symbolBox: symbols.functions.box }
+      : {}),
     values: number.values,
     layouts,
     storage,

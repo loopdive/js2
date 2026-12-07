@@ -71,6 +71,7 @@ import {
   buildSourceFunctionIsConstructorDefinition,
 } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import { buildForInKeysDefinition } from "../../../runtime/wasmgc/values/own-key-walk-bodies.js";
+import { buildArgumentsObjectDefinition } from "../../../runtime/wasmgc/values/arguments-object-body.js";
 import { argumentVectorElement, argumentVectorLength } from "../../../runtime/wasmgc/values/argument-vector-bodies.js";
 import {
   buildToPropertyDescriptorDefinition,
@@ -551,6 +552,28 @@ const ROWS = {
       return buildParseFloatDefinition({
         ...parseNumberBindings(dependencies, tx),
         powerResources: { arrayTypeIndex: powerArray.typeIndex, globalIndex: tx.physicalIndex(powerGlobal) },
+      });
+    },
+  },
+  "js.object.create-arguments": {
+    signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
+    literals: ["callee"],
+    body: (dependencies, tx) => {
+      const { kernel, symbolBox } = dependencies;
+      const indexKey = dependencies.arrays?.indexKey;
+      if (!indexKey || !symbolBox) fail("arguments object requires native index keys and symbols");
+      const d = nativeBuiltinFunctionOperands(tx, kernel);
+      const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
+      return buildArgumentsObjectDefinition({
+        ...d,
+        ...createOperands(dependencies),
+        defineData: d.defineDataBody,
+        defineAccessor: d.defineAccessorBody,
+        indexKey: indexKey.handle,
+        symbol: symbolBox.handle,
+        throwTypeError: binding("%ThrowTypeError%").getter.handle,
+        arrayValues: binding(realmMethodId("Array.prototype", "values")).getter.handle,
+        calleeKey: literalKey(tx, dependencies)("callee"),
       });
     },
   },

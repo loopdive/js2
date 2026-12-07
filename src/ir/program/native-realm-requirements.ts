@@ -72,6 +72,7 @@ export interface NativeRealmDescription {
    * them: no Prepared program obtains %Function.prototype% itself.
    */
   readonly restrictedFunctionAccessors: boolean;
+  readonly scriptProperties?: readonly string[];
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -248,8 +249,9 @@ const WRAPPER_PROTOTYPES: readonly PinnedPrototype[] = NATIVE_WRAPPER_CONSTRUCTO
 }));
 /** (#7699) The contracts that create a RegExp: a literal's, and a constructed one. */
 const REGEXP_CREATING: ReadonlySet<string> = new Set(["js.object.create-regexp", "js.object.construct-regexp"]);
-/** The contracts that create an array: ArrayCreate, (#7710) an own-key list and (#7715) a RegExp match result. */
-const ARRAY_CREATING: ReadonlySet<string> = new Set([
+/** Uses that create an array or need its prototype (arguments objects hold the intrinsic Array.prototype.values). */
+const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
+  "js.object.create-arguments",
   "js.object.create-array",
   ...OWN_KEY_LIST_CONTRACTS,
   "js.object.regexp-exec",
@@ -258,7 +260,7 @@ const ARRAY_CREATING: ReadonlySet<string> = new Set([
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
-  creates: (use) => ARRAY_CREATING.has(use.feature),
+  creates: (use) => ARRAY_CONTRACTS.has(use.feature),
   always: [],
 };
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
@@ -340,9 +342,14 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // `length` throws the realm's RangeError (ArraySetLength), which a caught value can be.
   {
     members: familyIntrinsics(["Array"]),
-    contracts: ARRAY_CREATING,
+    contracts: ARRAY_CONTRACTS,
     base: ["%Array%", IS_ARRAY_ID],
-    pinned: pinnedMembers([ARRAY_PROTOTYPE]),
+    pinned: (uses, named) => [
+      ...pinnedMembers([ARRAY_PROTOTYPE])(uses, named),
+      ...(uses.some(({ feature }) => feature === "js.object.create-arguments")
+        ? [realmMethodId("Array.prototype", "values")]
+        : []),
+    ],
     throws: ["%RangeError%"],
   },
   {
@@ -521,7 +528,11 @@ function calculate(
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = numberUses(access);
   const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
-  if (!selectedSource && !access.uses.length && !numbers.length) return undefined;
+  const scriptProperties = program.startup.flatMap(({ bindings }) =>
+    bindings.flatMap((binding) => (binding.objectProperty ? binding.names : [])),
+  );
+  if (scriptProperties.length) held.add(GLOBAL_OBJECT_ID);
+  if (!selectedSource && !access.uses.length && !numbers.length && !scriptProperties.length) return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
   return {
@@ -533,6 +544,7 @@ function calculate(
     objectUses: access.uses,
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
+    ...(scriptProperties.length ? { scriptProperties } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>

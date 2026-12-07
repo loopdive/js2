@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
@@ -250,7 +251,7 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  * (#7354 G1, #7352) The brands `js.object.has-brand` tests, each its bit of an ordinary object's flags (bits no legacy
  * object flag uses: those stop at 0x400): [[ErrorData]], an Array exotic object.
  */
-export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000 } as const;
+export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000, arguments: 0x40000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
 export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "pop",
@@ -423,8 +424,11 @@ export function unmodelledMathMethod(name: string): boolean {
 
 const MATH: PlainObject = {
   name: "Math",
-  methods: [["pow", 2, ["ToNumber", "Number::exponentiate"]]],
-  identityOnly: ["pow", ...MATH_CONSTANTS],
+  methods: [
+    ["pow", 2, ["ToNumber", "Number::exponentiate"]],
+    ...MATH_EXTREMA_NAMES.map((name): Method => [name, 2, ["ToNumber"]]),
+  ],
+  identityOnly: ["pow", ...MATH_EXTREMA_NAMES, ...MATH_CONSTANTS],
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
 };

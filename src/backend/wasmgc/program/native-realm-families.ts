@@ -5,7 +5,11 @@
  * objects (its prototypes), read from the catalog so the kernel writes no row of its own. (#7574) The realm's root,
  * `%Object.prototype%`, is the kernel's `object-prototype` wherever a row links or refers to it.
  */
-import { OBJECT_PROTOTYPE_ID, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_OBJECT_ID,
+  OBJECT_PROTOTYPE_ID,
+  type NativeRealmIntrinsic,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 import type {
   NativeBuiltinFunctionRequirements,
   NativeBuiltinProperty,
@@ -77,6 +81,7 @@ export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
+  scriptProperties: readonly string[] | undefined,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -87,6 +92,7 @@ export function familyObjects(
       ...(row.array ? { array: row.array } : {}),
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
+      ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
       ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),

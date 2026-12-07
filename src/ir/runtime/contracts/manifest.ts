@@ -438,6 +438,7 @@ export type VectorCallableRuntimeProviderId = (typeof VECTOR_CALLABLE_RUNTIME_PR
 /** Semantic declarations only; no physical provider is granted by this catalogue. */
 export const ORDINARY_OBJECT_RUNTIME_FEATURES = Object.freeze([
   "js.object.create-default",
+  "js.object.create-arguments",
   "js.object.create-null",
   "js.object.create-with-prototype",
   "js.object.define-data",
@@ -524,6 +525,7 @@ export const OWN_KEY_LIST_CONTRACTS: ReadonlySet<OrdinaryObjectRuntimeFeature> =
 );
 export const ORDINARY_OBJECT_RUNTIME_PROVIDER_IDS = Object.freeze([
   "native.js.object.create-default",
+  "native.js.object.create-arguments",
   "native.js.object.create-null",
   "native.js.object.create-with-prototype",
   "native.js.object.define-data",
