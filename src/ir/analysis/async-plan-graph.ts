@@ -5,15 +5,16 @@
  */
 
 import { collectUses, forEachInstrDeep, type IrValueId } from "../core/nodes.js";
-import type {
-  IrAsyncHandler,
-  IrAsyncHandlerId,
-  IrAsyncPlan,
-  IrAsyncPlanValue,
-  IrAsyncSpillUpdate,
-  IrAsyncState,
-  IrAsyncStateId,
-  IrAsyncTerminator,
+import {
+  suspendOperand,
+  type IrAsyncHandler,
+  type IrAsyncHandlerId,
+  type IrAsyncPlan,
+  type IrAsyncPlanValue,
+  type IrAsyncSpillUpdate,
+  type IrAsyncState,
+  type IrAsyncStateId,
+  type IrAsyncTerminator,
 } from "../core/async-plan.js";
 
 interface StateLiveness {
@@ -36,8 +37,10 @@ export function sameValueSet(left: ReadonlySet<IrValueId>, right: ReadonlySet<Ir
 
 export function terminatorUses(terminator: IrAsyncTerminator): readonly IrValueId[] {
   switch (terminator.kind) {
-    case "suspend":
-      return [terminator.awaited];
+    case "suspend": {
+      const operand = suspendOperand(terminator);
+      return operand === undefined ? [] : [operand];
+    }
     case "branch":
       return [terminator.condition];
     case "resolve":

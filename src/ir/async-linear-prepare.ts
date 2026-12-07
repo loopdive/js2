@@ -1,19 +1,30 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 /**
- * Generic AST-free producer for a top-level straight-line async function.
+ * Generic AST-free producer for a top-level straight-line async function or
+ * sync generator.
  *
- * The source selector proves the same shape in `async-linear-planning.ts`.
- * This pass deliberately consumes only lowered IR: every source await becomes
- * one plan suspension, mutable local slots become SSA aliases, and ordinary
- * instructions are lifted into deterministic derived helpers so an async
+ * The source selector proves the async shape in `async-linear-planning.ts`.
+ * This pass deliberately consumes only lowered IR: every source suspension
+ * (an await, or a generator's start and yields, per `SuspensionProfile`)
+ * becomes one plan suspend, mutable local slots become SSA aliases, and
+ * ordinary instructions are lifted into deterministic derived helpers so a
  * state body contains only constants and calls.
  */
 
 import { ASYNC_RUNTIME_FEATURES } from "./async-runtime-providers.js";
 import { asAsyncStateId, canonicalPromiseAbi, createIrAsyncPlan } from "./analysis/async-plan.js";
 import { asyncPlanLiveIn, suspendLiveValues } from "./analysis/async-plan-graph.js";
-import type { IrAsyncHandler, IrAsyncHandlerId } from "./core/async-plan.js";
+import { generatorAbi, generatorRuntimeIntents } from "./analysis/generator-plan-abi.js";
+import { irAsyncPlanAwaitsNumber, type PlanCrossings } from "./analysis/promise-plan-abi.js";
+import {
+  suspendOperand,
+  type IrAsyncHandler,
+  type IrAsyncHandlerId,
+  type IrAsyncFunctionPlan,
+  type IrGeneratorPlan,
+  type IrAsyncSuspendTerminator,
+} from "./core/async-plan.js";
 import { irUnitFuncRef } from "./callable-bindings.js";
 import { createDerivedIrUnitId } from "../shared/contracts/identity-values.js";
 import type { IrDerivedUnitProvenance } from "./identity.js";
@@ -52,12 +63,57 @@ interface BuiltState {
     readonly value: IrValueId;
     readonly type: IrType;
   };
-  readonly suspension?: {
-    readonly awaited: IrValueId;
-    readonly resumeState: number;
-    readonly resumeValue: IrValueId;
-  };
+  /** Its `live` set is filled once the whole graph is known. */
+  readonly suspend?: IrAsyncSuspendTerminator;
 }
+
+/** The cause-specific fields of a suspend terminator. */
+type SuspendCause =
+  | { readonly awaited: IrValueId }
+  | { readonly cause: "yield"; readonly yielded: IrValueId }
+  | { readonly cause: "start" };
+
+type PlanContract =
+  | Pick<IrAsyncFunctionPlan, "kind" | "abi" | "runtimeIntents">
+  | Pick<IrGeneratorPlan, "kind" | "abi" | "runtimeIntents">;
+
+/** What distinguishes an async function's plan from a generator's: everything else is shared. */
+export interface SuspensionProfile {
+  readonly funcKind: "async" | "generator";
+  /** The suspend an instruction stands for, its operand already resolved; null for an ordinary instruction. */
+  readonly suspension: (instr: IrInstr, resolve: (value: IrValueId) => IrValueId) => SuspendCause | null;
+  /** `crossings`: the built plan's values and states, which decide its number-bridge intent. */
+  readonly contract: (completionType: IrType | null, crossings: PlanCrossings) => PlanContract;
+}
+
+export const ASYNC_SUSPENSION: SuspensionProfile = {
+  funcKind: "async",
+  suspension: (instr, resolve) => (instr.kind === "await" ? { awaited: resolve(instr.operand) } : null),
+  contract: (completionType, crossings) => ({
+    kind: "async-function",
+    abi: canonicalPromiseAbi(completionType),
+    runtimeIntents: [
+      ...ASYNC_RUNTIME_FEATURES,
+      ...(completionType === null ? ["value.undefined" as const] : []),
+      ...(irAsyncPlanAwaitsNumber(crossings) ? ["promise.number.bridge" as const] : []),
+    ],
+  }),
+};
+
+export const GENERATOR_SUSPENSION: SuspensionProfile = {
+  funcKind: "generator",
+  suspension: (instr, resolve) =>
+    instr.kind === "gen.start"
+      ? { cause: "start" }
+      : instr.kind === "gen.yield"
+        ? { cause: "yield", yielded: resolve(instr.operand) }
+        : null,
+  contract: (completionType, crossings) => ({
+    kind: "generator",
+    abi: generatorAbi(completionType),
+    runtimeIntents: generatorRuntimeIntents(crossings),
+  }),
+};
 
 function isUnsupportedControl(instr: IrInstr): boolean {
   switch (instr.kind) {
@@ -268,7 +324,7 @@ function valueTypesOf(fn: IrFunction): Map<IrValueId, IrType> {
   return types;
 }
 
-function isAwaitCarrier(type: IrType): boolean {
+function isSuspendCarrier(type: IrType): boolean {
   const scalar = asVal(type);
   return (
     scalar?.kind === "externref" ||
@@ -278,7 +334,8 @@ function isAwaitCarrier(type: IrType): boolean {
   );
 }
 
-function isAwaitFulfillment(type: IrType): boolean {
+/** A resumed (fulfilled or sent) value, or a completion value. */
+function isResumeCarrier(type: IrType): boolean {
   return irTypeEquals(type, F64) || (type.kind === "dynamic" && type.tag === undefined);
 }
 
@@ -341,13 +398,16 @@ function sortedValues(values: Iterable<IrValueId>): IrValueId[] {
 }
 
 /**
- * Split one lowered flat async block at every await and construct its exact
- * canonical plan.  A null result is a typed producer refusal; the caller
- * turns it into the existing post-claim body-shape error.
+ * Split one lowered flat block at every suspension `profile` names and
+ * construct its exact canonical plan.  A null result is a typed producer
+ * refusal; the caller turns it into the existing post-claim body-shape error.
  */
-export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinearIrFunction | null {
+export function prepareLinearSuspendingIrFunction(
+  fn: IrFunction,
+  profile: SuspensionProfile,
+): PreparedLinearIrFunction | null {
   if (
-    fn.funcKind !== "async" ||
+    fn.funcKind !== profile.funcKind ||
     fn.asyncPlan ||
     fn.blocks.length !== 1 ||
     fn.blocks[0]!.blockArgs.length !== 0 ||
@@ -360,7 +420,7 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
   if (block.terminator.kind !== "return") return null;
   const terminator = block.terminator;
   if (terminator.values.length !== fn.resultTypes.length) return null;
-  if (fn.resultTypes.length === 1 && !isAwaitFulfillment(fn.resultTypes[0]!)) return null;
+  if (fn.resultTypes.length === 1 && !isResumeCarrier(fn.resultTypes[0]!)) return null;
 
   const valueTypes = valueTypesOf(fn);
   const slotDefs = new Map<number, IrSlotDef>();
@@ -386,8 +446,8 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
   const helpers: DerivedHelper[] = [];
   let currentState = states[0]!;
   let helperOrdinal = 0;
-  let awaitCount = 0;
-  const awaitResults = new Set<IrValueId>();
+  let suspendCount = 0;
+  const resumeResults = new Set<IrValueId>();
   const slotReadResults = new Set<IrValueId>();
 
   for (const sourceInstr of block.instrs) {
@@ -410,18 +470,23 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
       slotBackedValues.add(source);
       continue;
     }
-    if (sourceInstr.kind === "await") {
-      if (sourceInstr.result === null || sourceInstr.resultType === null || awaitResults.has(sourceInstr.result))
+    const cause = profile.suspension(sourceInstr, resolve);
+    if (cause) {
+      if (sourceInstr.result === null || sourceInstr.resultType === null || resumeResults.has(sourceInstr.result))
         return null;
-      if (!isAwaitFulfillment(sourceInstr.resultType)) return null;
-      const awaited = resolve(sourceInstr.operand);
-      const awaitedType = valueTypes.get(awaited);
-      if (!awaitedType || !isAwaitCarrier(awaitedType)) return null;
+      if (!isResumeCarrier(sourceInstr.resultType)) return null;
       const nextId = currentState.id + 1;
-      currentState = {
-        ...currentState,
-        suspension: { awaited, resumeState: nextId, resumeValue: sourceInstr.result },
+      const suspend: IrAsyncSuspendTerminator = {
+        kind: "suspend",
+        ...cause,
+        resume: { state: asAsyncStateId(nextId), value: sourceInstr.result },
+        rejected: { kind: "reject" },
+        live: [],
       };
+      const operand = suspendOperand(suspend);
+      const operandType = operand === undefined ? undefined : valueTypes.get(operand);
+      if (operand !== undefined && (!operandType || !isSuspendCarrier(operandType))) return null;
+      currentState = { ...currentState, suspend };
       states[currentState.id] = currentState;
       states.push({
         id: nextId,
@@ -429,15 +494,13 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
         resume: { value: sourceInstr.result, type: sourceInstr.resultType },
       });
       currentState = states[nextId]!;
-      awaitResults.add(sourceInstr.result);
-      awaitCount++;
+      resumeResults.add(sourceInstr.result);
+      suspendCount++;
       continue;
     }
 
     const rewritten = rewriteInstruction(sourceInstr, resolve);
-    if (!rewritten || rewritten.kind === "await" || rewritten.kind === "slot.read" || rewritten.kind === "slot.write") {
-      return null;
-    }
+    if (!rewritten || rewritten.kind === "slot.read" || rewritten.kind === "slot.write") return null;
     if (rewritten.result !== null && rewritten.resultType === null) return null;
     if (rewritten.kind === "const") {
       currentState.body.push(rewritten);
@@ -449,7 +512,7 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
     currentState.body.push(helper.call);
   }
 
-  if (awaitCount === 0 || states.length !== awaitCount + 1) return null;
+  if (suspendCount === 0 || states.length !== suspendCount + 1) return null;
   const returned = terminator.values[0];
   const resolvedReturn = returned === undefined ? undefined : resolve(returned);
   if (fn.resultTypes.length === 1 && resolvedReturn === undefined) return null;
@@ -463,17 +526,11 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
     id: asAsyncStateId(state.id),
     ...(state.resume ? { resume: { ...state.resume, source: "fulfilled" as const } } : {}),
     body: state.body,
-    terminator: state.suspension
-      ? {
-          kind: "suspend" as const,
-          awaited: state.suspension.awaited,
-          resume: { state: asAsyncStateId(state.suspension.resumeState), value: state.suspension.resumeValue },
-          rejected: { kind: "reject" as const },
-          live: [],
-        }
-      : resolvedReturn === undefined
+    terminator:
+      state.suspend ??
+      (resolvedReturn === undefined
         ? { kind: "resolve" as const }
-        : { kind: "resolve" as const, value: resolvedReturn },
+        : { kind: "resolve" as const, value: resolvedReturn }),
   }));
   const noHandlers = new Map<IrAsyncHandlerId, IrAsyncHandler>();
   const liveIn = asyncPlanLiveIn({ entry: asAsyncStateId(0), params, states: graphStates }, noHandlers);
@@ -493,25 +550,17 @@ export function prepareLinearSuspendingIrFunction(fn: IrFunction): PreparedLinea
   const values = [...valueTypes.entries()]
     .filter(([value]) => !slotReadResults.has(value))
     .map(([value, type]) => ({ value, type }));
-  const fulfillmentType = fn.resultTypes.length === 0 ? null : fn.resultTypes[0]!;
+  const completionType = fn.resultTypes.length === 0 ? null : fn.resultTypes[0]!;
   const asyncPlan = createIrAsyncPlan({
     schemaVersion: 1,
     ownerUnitId: fn.unitId,
-    kind: "async-function",
-    abi: canonicalPromiseAbi(fulfillmentType),
+    ...profile.contract(completionType, { values, states: planStates }),
     entry: asAsyncStateId(0),
     params,
     values,
     spills,
     states: planStates,
     handlers: [],
-    runtimeIntents: [
-      ...ASYNC_RUNTIME_FEATURES,
-      ...(fn.resultTypes.length === 0 ? ["value.undefined" as const] : []),
-      ...(states.some((state) => state.suspension && irTypeEquals(valueTypes.get(state.suspension.awaited)!, F64))
-        ? ["promise.number.bridge" as const]
-        : []),
-    ],
   });
 
   return {

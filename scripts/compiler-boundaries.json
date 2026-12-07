@@ -141,6 +141,7 @@
         "src/ir/analysis/async-plan.ts",
         "src/ir/analysis/async-plan-graph.ts",
         "src/ir/analysis/promise-plan-abi.ts",
+        "src/ir/analysis/generator-plan-abi.ts",
         "src/ir/analysis/lattice.ts",
         "src/ir/analysis/ownership.ts",
         "src/ir/analysis/encoding.ts",
@@ -2809,6 +2810,11 @@
     },
     {
       "path": "src/ir/analysis/promise-plan-abi.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/generator-plan-abi.ts",
       "state": "clean",
       "layer": "ir-analysis"
     },

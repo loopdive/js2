@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { assertPreparedIrAsyncRuntimeCurrent } from "../../../ir/runtime/async-attachment.js";
+import { assertPreparedIrAsyncRuntimeCurrent, awaitedOperand } from "../../../ir/runtime/async-attachment.js";
 import type {
   CurrentPreparedIrAsyncRuntime,
   PreparedIrFunction as IrFunction,
@@ -228,7 +228,7 @@ export function emitPreparedIrAsyncFrame(
           kind: "suspend",
           next: Number(term.resume.state),
           live: term.live.map(Number),
-          awaited: get(Number(term.awaited), ext),
+          awaited: get(Number(awaitedOperand(term, (cause) => fail(`${cause} suspend`))), ext),
         };
         break;
       case "resolve": {
