@@ -325,6 +325,8 @@
         "src/backend/wasmgc/resources/native-errors.ts",
         "src/backend/wasmgc/resources/native-values.ts",
         "src/backend/wasmgc/resources/native-string-number.ts",
+        "src/backend/wasmgc/resources/native-json-reviver.ts",
+        "src/backend/wasmgc/resources/native-json-parse.ts",
         "src/backend/wasmgc/resources/native-string-flatten.ts",
         "src/backend/wasmgc/resources/native-argument-vectors.ts",
         "src/backend/wasmgc/resources/native-closures.ts",
@@ -403,6 +405,11 @@
         "src/runtime/wasmgc/values/error-bodies.ts",
         "src/runtime/wasmgc/values/emit-idioms.ts",
         "src/runtime/wasmgc/values/json-bodies.ts",
+        "src/runtime/wasmgc/values/json-parse-errors.ts",
+        "src/runtime/wasmgc/values/decimal-to-binary64.ts",
+        "src/runtime/wasmgc/values/json-parse-string.ts",
+        "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+        "src/runtime/wasmgc/values/json-parse-bodies.ts",
         "src/runtime/wasmgc/values/primitive-layouts.ts",
         "src/runtime/wasmgc/values/number-bodies.ts",
         "src/runtime/wasmgc/values/string-number-grammar.ts",
@@ -419,6 +426,7 @@
         "src/runtime/wasmgc/values/string-substring-body.ts",
         "src/runtime/wasmgc/values/string-last-index-of-body.ts",
         "src/runtime/wasmgc/values/number-exact-decimal-body.ts",
+        "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
         "src/runtime/wasmgc/values/string-whitespace.ts",
         "src/runtime/wasmgc/values/string-flatten-bodies.ts",
         "src/runtime/wasmgc/values/string-utf8-decode-bodies.ts",
@@ -470,6 +478,7 @@
         "src/runtime/wasmgc/values/closure-vector-apply-body.ts",
         "src/runtime/wasmgc/values/object-same-value-body.ts",
         "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
+        "src/runtime/wasmgc/values/arguments-object-body.ts",
         "src/runtime/wasmgc/values/source-object-bodies.ts",
         "src/runtime/wasmgc/values/kernel-get-body.ts",
         "src/runtime/wasmgc/values/source-function-object-bodies.ts",
@@ -2232,6 +2241,14 @@
       "nextBoundary": "Frontend `this` binding (a function's entry receiver, a method's self, script-level this as the global object) and the script-this predicate the Prepared program scan shares; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/delete-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7609",
+      "nextBoundary": "Frontend `delete` lowering (a dynamic member, an operand that is no property reference, the dropped statement form) moved out of from-ast (#7609); moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/arguments-object.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -2516,6 +2533,16 @@
       "layer": "backend-wasmgc"
     },
     {
+      "path": "src/backend/wasmgc/resources/native-json-reviver.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
+      "path": "src/backend/wasmgc/resources/native-json-parse.ts",
+      "state": "clean",
+      "layer": "backend-wasmgc"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-string-flatten.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -2587,6 +2614,31 @@
     },
     {
       "path": "src/runtime/wasmgc/values/json-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-errors.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/decimal-to-binary64.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-string.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-reviver-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/json-parse-bodies.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -11895,6 +11947,14 @@
       "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
     },
     {
+      "path": "src/compiler/early-errors/required-syntax.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Review the frontend, orchestration, runtime and shared-contract split before migration."
+    },
+    {
       "path": "src/compiler/early-errors/tdz.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14298,6 +14358,22 @@
       "nextBoundary": "The per-kind unit contracts split out of prepareIrProgramSources (#7840); moves with program-source.ts under frontend/ts."
     },
     {
+      "path": "src/ir/program-source-globals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7609",
+      "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/script-var-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7609",
+      "nextBoundary": "Source-and-checker plan of the Script vars a program observes as global object properties (#7609); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
       "path": "src/ir/program-startup-proof.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -15743,6 +15819,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/advance-ascii-prefix-body.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-string-equality.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -15975,6 +16056,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/ordinary-object-access-bodies.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/arguments-object-body.ts",
       "state": "clean",
       "layer": "native-runtime"
     },
@@ -17301,6 +17387,14 @@
       "nextBoundary": "Separate AST/context-driven generation, physical resources and generated native runtime."
     },
     {
+      "path": "src/ir/analysis/ascii-prefix-loop.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7754",
+      "nextBoundary": "AST-only loop proof reuses the shared binding-write inventory. Certify the clean frontend boundary after that inventory and the TypeScript facade complete migration."
+    },
+    {
       "path": "src/frontend/boolean-return-boundary.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18068,6 +18162,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-concat.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-date.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18102,6 +18201,11 @@
     },
     {
       "path": "src/shared/contracts/date-utc.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
+      "path": "src/shared/contracts/math-extrema.ts",
       "state": "clean",
       "layer": "foundation"
     },

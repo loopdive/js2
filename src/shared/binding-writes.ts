@@ -198,16 +198,32 @@ export function isNonReferenceName(id: ts.Identifier): boolean {
 }
 
 /**
- * An identifier in a type position (an annotation, a type alias or interface body, a type-level `typeof`), which the
- * emitted program erases: it reads no binding at run time. A heritage `extends` / `implements` expression is not one.
+ * A node in a type position, which the emitted program erases: it reads no binding at run time. That is a type
+ * annotation or argument, a type alias, interface or type parameter, a type-level `typeof`, a type-only import or
+ * export, and an `implements` or interface `extends` clause. The expression of a class `extends` clause and of an
+ * instantiation expression (`f<number>`) is evaluated, so it is not one; their type arguments are.
  */
-export function isTypePosition(id: ts.Identifier): boolean {
-  for (let node: ts.Node = id; node.parent; node = node.parent) {
-    if (ts.isTypeNode(node.parent) && !ts.isExpressionWithTypeArguments(node.parent)) return true;
-    if (ts.isTypeAliasDeclaration(node.parent) || ts.isInterfaceDeclaration(node.parent)) return true;
-    if (ts.isExpression(node.parent) || ts.isStatement(node.parent)) return false;
+export function isTypePosition(node: ts.Node): boolean {
+  for (let child = node; child.parent; child = child.parent) {
+    const parent = child.parent;
+    if (ts.isExpressionWithTypeArguments(parent)) return parent.expression !== child || isTypeOnlyHeritage(parent);
+    if (ts.isTypeNode(parent) || ts.isTypeOnlyImportOrExportDeclaration(parent)) return true;
+    if (ts.isTypeAliasDeclaration(parent) || ts.isInterfaceDeclaration(parent) || ts.isTypeParameterDeclaration(parent))
+      return true;
+    // Every name of a dotted reference (`ns.I`) is decided by where the whole reference stands.
+    if (ts.isPropertyAccessExpression(parent)) continue;
+    if (ts.isExpression(parent) || ts.isStatement(parent)) return false;
   }
   return false;
+}
+
+/** An `implements` clause or an interface's `extends` clause: the clauses that name types, not values. */
+function isTypeOnlyHeritage(heritage: ts.ExpressionWithTypeArguments): boolean {
+  const clause = heritage.parent;
+  return (
+    ts.isHeritageClause(clause) &&
+    (clause.token === ts.SyntaxKind.ImplementsKeyword || ts.isInterfaceDeclaration(clause.parent))
+  );
 }
 
 /** A comma expression `a, b`: its value is its right side's. */

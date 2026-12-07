@@ -1,0 +1,117 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ts } from "../ts-api.js";
+import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { irBool } from "./boolean-brand.js";
+import type { IrFunctionBuilder } from "./builder.js";
+import { irRuntimeFuncRef } from "./callable-bindings.js";
+import type { IdentifierRead } from "./identifier-read.js";
+import type { IrFromAstResolver } from "./from-ast.js";
+import { JS_TAG_IDS } from "./js-tag-domain.js";
+import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
+import { demoteToLegacy } from "./outcomes.js";
+
+const IR_BOOL = irBool();
+
+interface DeleteLoweringHost {
+  readonly builder: IrFunctionBuilder;
+  readonly resolver: IrFromAstResolver | undefined;
+  readonly funcName: string;
+  readonly lowerExpression: (expression: ts.Expression) => IrValueId;
+  readonly lowerDiscarded: (expression: ts.Expression) => void;
+  readonly lowerIndexedArgument: (expression: ts.ElementAccessExpression) => IrValueId | undefined;
+  readonly lowerKey: (expression: ts.Expression) => IrValueId;
+  readonly isRawExternrefReceiver: (type: IrType) => boolean;
+  readonly classifyIdentifier: (name: ts.Identifier) => IdentifierRead<{ readonly kind: string }>;
+}
+
+/** Lower the reference of a delete before applying the lane's failure mode. */
+export function lowerDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
+  return lowerReferencelessDelete(expr, cx) ?? lowerDynamicDelete(expr, cx);
+}
+
+/**
+ * (#7106 propertyHelper) `delete <dyn>.name` / `delete <dyn>[key]` on a
+ * dynamic receiver: the receiver and the (boxed) key as carriers, then the
+ * site's runtime wrapper — legacy's generic externref delete arm
+ * (`codegen/ir-dynamic-delete.ts`), or (#7471) on the Prepared path the
+ * realm's [[Delete]] (`dynamic-member-access.ts`). Returns the delete's
+ * boolean, or null when the operand is not that shape (the caller demotes).
+ */
+function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
+  const operand = skipOuterExpressions(expr.expression);
+  let keyExpr: ts.Expression | undefined;
+  let keyName: string | undefined;
+  if (ts.isPropertyAccessExpression(operand) && ts.isIdentifier(operand.name) && !operand.questionDotToken) {
+    keyName = operand.name.text;
+  } else if (ts.isElementAccessExpression(operand) && !operand.questionDotToken) {
+    const indexed = cx.lowerIndexedArgument(operand);
+    if (indexed !== undefined) return indexed;
+    keyExpr = operand.argumentExpression;
+  } else {
+    return null;
+  }
+  const symbol = cx.resolver?.dynamicDeleteSymbol?.(expr);
+  if (symbol === undefined) return null;
+  const lowered = cx.lowerExpression(operand.expression);
+  const receiver =
+    cx.resolver?.dynamicDeleteBoxesExternref?.() === true && cx.isRawExternrefReceiver(cx.builder.typeOf(lowered))
+      ? cx.builder.emitBox(lowered, irDynamic())
+      : lowered;
+  if (cx.builder.typeOf(receiver).kind !== "dynamic") return null;
+  const key =
+    keyName !== undefined
+      ? cx.builder.emitBox(cx.builder.emitStringConst(keyName), irDynamic(JS_TAG_IDS.String))
+      : cx.lowerKey(keyExpr!);
+  return cx.builder.emitCall(irRuntimeFuncRef(symbol), [receiver, key], irVal({ kind: "i32", boolean: true }));
+}
+
+/**
+ * (#7471) `delete` of an operand that is no property reference (§13.5.1.2), reached only on the Prepared path (the
+ * ordinary selector refuses it, `expr-delete-no-ir-lowering`). A name a function or the script declares is a
+ * declarative binding, or a script `var` / function the global object holds non-configurable: `false`, the name
+ * unevaluated (steps 3–4; strict code rejects the form early). Any other expression is evaluated and answers `true`
+ * (step 2). A `with` binding (an object environment's, whose [[Delete]] can remove it) and a name only the global
+ * object holds refuse by name. Returns null for a property reference.
+ */
+function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
+  const operand = skipOuterExpressions(expr.expression);
+  if (ts.isPropertyAccessExpression(operand) || ts.isElementAccessExpression(operand)) return null;
+  if (!ts.isIdentifier(operand)) {
+    cx.lowerDiscarded(expr.expression);
+    return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
+  }
+  const read = cx.classifyIdentifier(operand);
+  if (read.kind === "scope" && read.binding.kind === "withField")
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: delete of a with-scope binding in ${cx.funcName}`);
+  // An unshadowed `arguments` inside a non-arrow function is that function's own binding.
+  const ownArguments =
+    operand.text === "arguments" &&
+    ts.findAncestor(operand, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node)) !== undefined;
+  if (
+    read.kind !== "scope" &&
+    read.kind !== "module-binding" &&
+    read.kind !== "script-property" &&
+    read.kind !== "top-level-function" &&
+    !ownArguments
+  )
+    demoteToLegacy(
+      "body-shape-rejected",
+      `ir/from-ast: delete of "${operand.text}", which names no binding this lowering resolves, in ${cx.funcName}`,
+    );
+  return cx.builder.emitConst({ kind: "bool", value: false }, IR_BOOL);
+}
+
+/**
+ * (#7106 propertyHelper) A dropped `delete <dyn>[key];`. The selector admits
+ * exactly `dynamicDeleteStatementOperand`, in top-level AND nested bodies, so
+ * both statement dispatchers (`lowerStatementListPrefix` and `lowerStmt`) consult
+ * this before demoting; `lowerExpr`'s delete arm does the lowering. Returns
+ * false when the statement is not a delete.
+ */
+export function lowerDeleteStatement(expression: ts.Expression, discard: (expression: ts.Expression) => void): boolean {
+  let dropped: ts.Expression = expression;
+  while (ts.isParenthesizedExpression(dropped)) dropped = dropped.expression;
+  if (!ts.isDeleteExpression(dropped)) return false;
+  discard(expression);
+  return true;
+}
