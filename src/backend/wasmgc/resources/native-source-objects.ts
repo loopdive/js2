@@ -83,6 +83,7 @@ import {
   buildOwnDescriptorDefinition,
   type ObjectStaticOperands,
 } from "../../../runtime/wasmgc/values/object-static-bodies.js";
+import { buildAdvanceAsciiPrefixDefinition } from "../../../runtime/wasmgc/values/advance-ascii-prefix-body.js";
 import { buildStringCharCodeAtDefinition } from "../../../runtime/wasmgc/values/string-char-code-at-body.js";
 import { buildStringSplitDefinition } from "../../../runtime/wasmgc/values/realm-string-split.js";
 import { buildStringIndexOfDefinition } from "../../../runtime/wasmgc/values/string-index-of-body.js";
@@ -105,6 +106,8 @@ import {
   DATE_PROTOTYPE_ID,
   NATIVE_REALM_CATALOG,
   NATIVE_VALUE_INTRINSICS,
+  MATH_ID,
+  MATH_OWN_PROPERTIES_SELECTOR,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   FUNCTION_PROTOTYPE_ID,
   OBJECT_PROTOTYPE_ID,
@@ -156,6 +159,7 @@ export interface NativeSourceObjectDependencies {
   /** (#7352) Where the realm holds the Array family: its array creation and define. */
   readonly arrays?: NativeRealmArrays;
   readonly date?: TypeReservation;
+  readonly asciiMethodBag?: TypeReservation;
   /** (#7732) The realm's BigInt carriers, which its BigInt rows build and read. */
   readonly bigints: NativeBigIntReservations;
   readonly regexp?: ReturnType<typeof reserveNativeRealmRegExpResources>;
@@ -275,6 +279,21 @@ function objectStaticOperands(
     key,
     typeError: (message) => builtinTypeError(d, key(message)),
   };
+}
+function sourceFunctionInit(
+  dependencies: NativeSourceObjectDependencies,
+  tx: PhysicalModuleReservations,
+  methodBagType?: number,
+) {
+  const key = literalKey(tx, dependencies);
+  return buildSourceFunctionInitDefinition({
+    kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
+    create: createOperands(dependencies),
+    prototypeKey: key("prototype"),
+    constructorKey: key("constructor"),
+    callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
+    ...(methodBagType !== undefined && { methodBagType }),
+  });
 }
 const RECORD_SIGNATURES = {
   toPropertyDescriptor: { params: [EXTERNREF], results: [I32, EXTERNREF, EXTERNREF, EXTERNREF] },
@@ -452,6 +471,30 @@ const ROWS = {
       return writeRealmDateTime(tx.physicalIndex(date));
     },
   },
+  "js.object.advance-ascii-prefix": {
+    signature: {
+      params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, I32, I32, I32, I32],
+      results: [I32],
+    },
+    literals: ["charCodeAt"],
+    body: (dependencies, tx) => {
+      const { kernel, flatten, asciiMethodBag } = dependencies;
+      const source = nativeBuiltinFunctionOperands(tx, kernel);
+      const stringPrototype = source.objects.find(({ id }) => id === "%String.prototype%");
+      const id = realmMethodId("String.prototype", "charCodeAt");
+      if (!asciiMethodBag || !stringPrototype || !kernel.entries.some((entry) => entry.id === id))
+        return { locals: [], body: [{ op: "i32.const", value: 0 }] };
+      return buildAdvanceAsciiPrefixDefinition({
+        kernel: source,
+        strings: flatten.stringPack.layout,
+        methodBag: tx.physicalIndex(asciiMethodBag),
+        stringPrototype: stringPrototype.global,
+        charCodeAt: nativeBuiltinFunctionSingletonBindings(tx, kernel)(id).getter.handle,
+        charCodeAtKey: literalKey(tx, dependencies)("charCodeAt"),
+        flatten: flatten.flatten.handle,
+      });
+    },
+  },
   "js.object.string-char-code-at": {
     signature: { params: [EXTERNREF, I32], results: [F64] },
     body: ({ kernel, flatten }, tx) =>
@@ -625,15 +668,13 @@ const ROWS = {
   },
   "js.object.init-function": {
     signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32], results: [] },
+    body: (dependencies, tx) => sourceFunctionInit(dependencies, tx),
+  },
+  "js.object.init-ascii-method": {
+    signature: { params: [EXTERNREF, EXTERNREF, F64, I32, I32, EXTERNREF], results: [] },
     body: (dependencies, tx) => {
-      const key = literalKey(tx, dependencies);
-      return buildSourceFunctionInitDefinition({
-        kernel: nativeBuiltinFunctionOperands(tx, dependencies.kernel),
-        create: createOperands(dependencies),
-        prototypeKey: key("prototype"),
-        constructorKey: key("constructor"),
-        callerKey: key(SLOPPY_FUNCTION_OWN_CALLER_KEY),
-      });
+      if (!dependencies.asciiMethodBag) fail("missing ASCII method authorization bag");
+      return sourceFunctionInit(dependencies, tx, tx.physicalIndex(dependencies.asciiMethodBag));
     },
   },
   "js.object.has-source-closure-layout": {
@@ -716,7 +757,12 @@ const ROWS = {
       return buildSourceObjectIntrinsicDefinition({
         values: NATIVE_VALUE_INTRINSICS.flatMap((id, selector) => {
           const instrs = value(id);
-          return instrs ? [{ selector, value: instrs }] : [];
+          if (!instrs) return [];
+          const identity = { selector, value: instrs };
+          return id === MATH_ID &&
+            kernel.requests.requirements.objects?.some((row) => row.id === id && row.ordinaryProperties)
+            ? [identity, { selector: MATH_OWN_PROPERTIES_SELECTOR, value: instrs }]
+            : [identity];
         }),
       });
     },
