@@ -21,7 +21,8 @@ const yamlOnly = (text: string) =>
 
 const MOVED: Record<string, string> = {
   "cla-check.yml": "[opened, synchronize, reopened, edited]",
-  "auto-arm-merge.yml": "[opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]",
+  // synchronize is new: the push that resolves a merge conflict re-enforces a hold the conflict hid.
+  "auto-arm-merge.yml": "[opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, synchronize]",
   "passive-stack-retarget.yml": "[closed, synchronize]",
 };
 const BASE_REF = /ref: \$\{\{ github\.event\.(pull_request\.base\.sha|repository\.default_branch) \}\}/;
@@ -45,7 +46,7 @@ describe("#7917 no workflow depends on pull_request_target", () => {
     const text = read(file);
 
     it("triggers on pull_request with its former types", () => {
-      expect(text).toContain(`on:\n  pull_request:\n    types: ${types}\n`);
+      expect(yamlOnly(text)).toContain(`on:\n  pull_request:\n    types: ${types}\n`);
     });
 
     it("checks out only a base ref, never the PR merge ref", () => {

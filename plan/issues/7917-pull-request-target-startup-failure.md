@@ -69,7 +69,10 @@ instead of going red:
 
 - The same `types:` per workflow:
   - cla-check: opened, synchronize, reopened, edited;
-  - auto-arm: opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled;
+  - auto-arm: opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, plus `synchronize` (lead
+    decision). GitHub runs no `pull_request` workflow while a PR has a merge conflict, so a `hold` added then fires no
+    `labeled` run. The push that resolves the conflict now re-runs `enforceQueueHold`, which disarms the held PR
+    before native auto-merge can enqueue it. Without a hold, the push re-arms, which is a no-op on an armed PR;
   - passive: closed, synchronize.
 - The same concurrency groups and permissions.
 - `issue_comment` and `merge_group` on cla-check are unchanged.
@@ -107,12 +110,6 @@ instead of going red:
 
 ## Not done here
 
-- **A `hold` label added while the PR has a merge conflict.** GitHub does not run `pull_request` workflows on a PR
-  with a merge conflict, so `auto-arm-merge`'s disarm does not fire then. `pull_request_target` did fire. If the PR
-  was armed, it stays armed after the conflict is resolved.
-  - The sweep (`auto-enqueue`) still honours the label.
-  - Closing this gap means adding `synchronize` to the arm workflow's `types:`, so `enforceQueueHold` runs on every
-    push. That widens the trigger set, so it is left to a separate decision.
 - **Not linted with actionlint.** Downloading the binary was refused in this environment. The YAML parses, and the
   test pins the triggers, refs and guards.
 - **After merge.** The workflows take effect on main only. On the first PR event after merge, confirm that

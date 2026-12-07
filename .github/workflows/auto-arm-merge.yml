@@ -49,7 +49,11 @@ name: Arm merge-when-ready on eligible PRs
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
+    # (#7917) synchronize: GitHub runs no pull_request workflow while a PR has a
+    # merge conflict, so a hold added then fires no `labeled` run here. The push
+    # that resolves the conflict re-runs the hold enforcement below, which
+    # disarms a held PR before native auto-merge can enqueue it.
+    types: [opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled, synchronize]
 
 permissions:
   contents: write
@@ -184,5 +188,5 @@ jobs:
             echo "non-hold unlabel event — no-op"; exit 0
           fi
 
-          # opened / reopened / ready_for_review
+          # opened / reopened / ready_for_review / synchronize
           arm
