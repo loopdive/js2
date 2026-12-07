@@ -98,6 +98,8 @@ var a; try { s.toString(1); } catch (e) { a = e.name; }
 var b; try { s.toString(r); } catch (e) { b = e.name; }
 var out = a + b + seen.v;`,
   ],
+  // A script `var` is a global, read at run time; inside a function the same `var` is a constant.
+  ["a variable radix of 16", "var r = 16; var out = new Number(255).toString(r);"],
 ];
 
 describe("#7350 B3e — Number.prototype.toString(radix) agrees with node", () => {
@@ -129,9 +131,6 @@ const ABORTS: readonly (readonly [string, string, string])[] = [
   ],
 ];
 
-/** A script `var` radix: a global, read at run time. Inside a function the same `var` is a constant. */
-const VARIABLE_RADIX = "var r = 16; var out = new Number(255).toString(r);";
-
 describe("#7350 B3e — named run-time aborts", () => {
   it.each(atBothLevels(ABORTS))(
     "%s",
@@ -144,7 +143,18 @@ describe("#7350 B3e — named run-time aborts", () => {
       ["2^53 - 1 in radix 16", "var out = new Number(9007199254740991).toString(16);"],
     ]),
   )("the twin agrees: %s", (_name, body) => agrees(body), SLOW);
-  it.each(atBothLevels([["a variable radix", VARIABLE_RADIX]]))("%s agrees", (_name, body) => agrees(body), SLOW);
+  // A script `var` radix is a global, read at run time; inside a function the same `var` is a constant (RangeError).
+  it(
+    "a script var radix of 37",
+    () =>
+      abortsAtRunTime(
+        "var r = 37; var out; try { out = new Number(255).toString(r); } catch (e) { out = e.name; }" + CALLS,
+        runnerOptions(),
+        ABORT.nonConstant,
+        freshRealmOut,
+      ),
+    SLOW,
+  );
 });
 
 describe("#7350 B3e — typed-number receivers still refuse (out of scope)", () => {

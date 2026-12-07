@@ -35,8 +35,10 @@ The test still expected the pre-deb8b819 behaviour.
 Test-only, in `tests/issue-7350-b3e-number-radix.test.ts`:
 
 - `ABORT.nonConstant` takes the current abort name.
-- The "a variable radix" row leaves the abort table. Both levels are checked against node instead. This replaces the
-  function-level-only row "a function's variable radix is its constant".
+- The "a variable radix" row leaves the abort table and joins `AGREEING`, which checks it against node at both
+  levels. This replaces the function-level-only row "a function's variable radix is its constant".
+- (Review) A script `var` radix of 37 at module level is the named abort. It is the file's only row for the
+  numeric run-time branch; inside a function the radix is a constant, which gives the RangeError instead.
 - Correct the header and `VARIABLE_RADIX` comments.
 
 **Acceptance:**
@@ -51,6 +53,11 @@ Local runs on Node 22.23.5, main `59194d0e`, 2026-12-07:
 
 - The "named run-time aborts" block passes 24/24. That includes the 6 renamed rows and the variable radix at both
   levels.
-- Whole file: 65/65 pass, against 58/65 on the unchanged file. The only verdict changes are the 6 renamed rows
-  (failed → passed). The old "a variable radix" abort row and the function-only row give way to "a variable radix agrees"
-  at both levels, which passes.
+- Whole file: 66/66 pass, against 58/65 on the unchanged file. The 6 renamed rows go from failed to passed.
+- The old "a variable radix" abort row and the function-only row give way to "a variable radix of 16" at both
+  levels, which passes.
+- "a script var radix of 37" is new, and passes.
+- No other row changes verdict.
+- Review points not taken:
+  - a fraction under a run-time radix: a new behaviour probe, not part of the stale expectation;
+  - renaming `ABORT.nonConstant`: the source keeps the same name.
