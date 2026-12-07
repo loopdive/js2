@@ -53,6 +53,12 @@ const errors = (result: { errors: readonly { message: string; severity?: string 
  */
 export const yieldToRpc = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
 
+/** (#7906) `compile` after {@link yieldToRpc}. Every Prepared helper compiles through this, so none skips the yield. */
+export async function compileAfterRpc(...args: Parameters<typeof compile>): ReturnType<typeof compile> {
+  await yieldToRpc();
+  return compile(...args);
+}
+
 /** Compile and run `source` through the strict Prepared entry; it must compile and validate. */
 export async function runPrepared(
   source: string,
@@ -67,8 +73,7 @@ export async function runPrepared(
     spy.mockImplementation(() => {
       throw new Error("strict request entered a direct generator");
     });
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   expect(requiredPreparedEmission(result)).toBeDefined();
   expect(WebAssembly.validate(result.binary)).toBe(true);
@@ -97,8 +102,7 @@ export async function abortsAtRunTime(
   node: (source: string) => unknown = (body) => new Function(body)(),
 ): Promise<string | undefined> {
   expect(() => node(source)).not.toThrow();
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   expect(WebAssembly.validate(result.binary)).toBe(true);
   let instance: WebAssembly.Instance | undefined;
@@ -148,8 +152,7 @@ export async function abortBodies(
   source: string,
   options: Test262CompileOptions = preparedOptions(),
 ): Promise<string[]> {
-  await yieldToRpc();
-  const result = await compile(source, options);
+  const result = await compileAfterRpc(source, options);
   expect(errors(result)).toEqual([]);
   return requiredPreparedAbortBodies(result)!.map((row) => `${row.name}: ${row.detail}`);
 }
@@ -160,7 +163,7 @@ export async function abortBodies(
  * ({@link abortBodies}).
  */
 export async function refusal(source: string, options: Test262CompileOptions = preparedOptions()): Promise<string> {
-  const result = await compile(source, options, undefined, "refuse");
+  const result = await compileAfterRpc(source, options, undefined, "refuse");
   expect(result.success).toBe(false);
   return errors(result).join("\n");
 }
