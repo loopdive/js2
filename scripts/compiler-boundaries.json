@@ -2234,6 +2234,14 @@
       "nextBoundary": "Frontend `this` binding (a function's entry receiver, a method's self, script-level this as the global object) and the script-this predicate the Prepared program scan shares; moves with from-ast's frontend half."
     },
     {
+      "path": "src/ir/delete-lowering.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7609",
+      "nextBoundary": "Frontend `delete` lowering (a dynamic member, an operand that is no property reference, the dropped statement form) moved out of from-ast (#7609); moves with from-ast's frontend half."
+    },
+    {
       "path": "src/ir/arguments-object.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -14306,6 +14314,22 @@
       "destination": "frontend-ts",
       "owner": "7838-prepared-classes",
       "nextBoundary": "The per-kind unit contracts split out of prepareIrProgramSources (#7840); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/program-source-globals.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7609",
+      "nextBoundary": "The top-level variable storage plan split out of prepareIrProgramSources (#7609); moves with program-source.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/script-var-properties.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7609",
+      "nextBoundary": "Source-and-checker plan of the Script vars a program observes as global object properties (#7609); moves with source-dynamic-contracts.ts under frontend/ts."
     },
     {
       "path": "src/ir/program-startup-proof.ts",

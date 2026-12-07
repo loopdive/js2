@@ -72,6 +72,7 @@ export interface NativeRealmDescription {
    * them: no Prepared program obtains %Function.prototype% itself.
    */
   readonly restrictedFunctionAccessors: boolean;
+  readonly scriptProperties?: readonly string[];
   readonly numberUses: readonly {
     readonly occurrence: number;
     readonly semanticOccurrence: number;
@@ -527,7 +528,11 @@ function calculate(
     !!(source.signatures.length || source.shapes.length || source.units.length || source.allocations.length);
   const numbers = numberUses(access);
   const held = new Set([...heldFamilies(access.uses, program), ...heldPrototypeMethods(access.uses)]);
-  if (!selectedSource && !access.uses.length && !numbers.length) return undefined;
+  const scriptProperties = program.startup.flatMap(({ bindings }) =>
+    bindings.flatMap((binding) => (binding.objectProperty ? binding.names : [])),
+  );
+  if (scriptProperties.length) held.add(GLOBAL_OBJECT_ID);
+  if (!selectedSource && !access.uses.length && !numbers.length && !scriptProperties.length) return undefined;
   const anchor = program.inventory.sources.find((row) => row.kind === "entry");
   if (!anchor) fail("missing prepared entry anchor");
   return {
@@ -539,6 +544,7 @@ function calculate(
     objectUses: access.uses,
     intrinsics: NATIVE_VALUE_INTRINSICS.filter((id) => held.has(id) && !NATIVE_REALM_CATALOG.bootstrap.includes(id)),
     restrictedFunctionAccessors: access.uses.some(readsRestrictedFunctionKey),
+    ...(scriptProperties.length ? { scriptProperties } : {}),
     numberUses: numbers,
     unavailable: [
       ...NATIVE_REALM_CATALOG.intrinsics.flatMap((row) =>
