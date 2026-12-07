@@ -8,8 +8,8 @@
  *     `undefined` from instantiation, set to the block binding's current value when the declaration is evaluated.
  *
  * Both are homes in the dynamic carrier: module-init globals with `var` startup intents, numbered after the script's
- * declarations and F1b's function values. Script-level code runs once, so one global per block binding is exact;
- * a declaring scope inside a loop body is re-entered and refuses. The checker binds a sloppy block function to its
+ * declarations and F1b's function values. A loop can reuse the block home if its references stay within one entry.
+ * Entering the block still creates a fresh function object. The checker binds a sloppy block function to its
  * file, so one symbol stands for both bindings: {@link BlockFunctionHomes.resolve} splits a reference by position.
  *
  * (#7372 2a-3) Where the script already declares the name (a `var`, or a top-level function), the var binding is that
@@ -19,9 +19,10 @@
  * Refused by name here: a function the dynamic closure route does not take (typed, defaulted or rest parameters), a
  * built-in global's name (the global object already has the property, whose value a read before the block sees), a
  * name whose existing script binding has no dynamic home, two declarations of a name in one scope, a generator or
- * async function, a scope in a loop body, and a read the var binding does not cover.
+ * async function, a re-entered block whose binding is observable across entries, and a read the var binding does not cover.
  */
 import { ts } from "../ts-api.js";
+import { skipTransparentExpressions } from "../shared/transparent-expressions.js";
 import { irModuleGlobalBindingId } from "./abi-bindings.js";
 import { annexBBlockFunctions, scopeBindsName, type AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
@@ -46,6 +47,24 @@ export function scriptBlockFunctions(sourceFiles: readonly ts.SourceFile[]): rea
   return sourceFiles.length === 1 && !ts.isExternalModule(source) ? annexBBlockFunctions(source) : [];
 }
 
+/** The block's reused home is safe only while references cannot outlive one entry. */
+function needsPerEntryBlockHome(entry: AnnexBBlockFunction): boolean {
+  const { name } = entry.declaration;
+  if (ts.findAncestor(entry.declaration.parent, ts.isWithStatement)) return true;
+  const visit = (node: ts.Node, deferred: boolean): boolean => {
+    if (ts.isWithStatement(node)) return true;
+    if (ts.isCallExpression(node)) {
+      const callee = skipTransparentExpressions(node.expression);
+      if (ts.isIdentifier(callee) && callee.text === "eval") return true;
+    }
+    // A name in a nested function or class may be read or written after the loop enters again.
+    if (deferred && ts.isIdentifier(node) && node !== name && node.text === name.text) return true;
+    const childDeferred = deferred || ts.isFunctionLike(node) || ts.isClassLike(node);
+    return ts.forEachChild(node, (child) => visit(child, childDeferred) || undefined) === true;
+  };
+  return visit(entry.scope, false);
+}
+
 /** Refuse by name each block function this slice does not model (module doc). */
 function refuseUnmodelled(
   checker: ts.TypeChecker,
@@ -65,7 +84,10 @@ function refuseUnmodelled(
     const name = declaration.name.text;
     if (declaration.asteriskToken || ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async)
       refuse(name, "is a generator or async function");
-    if (ts.findAncestor(declaration.parent, (node) => ts.isIterationStatement(node, false)))
+    if (
+      ts.findAncestor(declaration.parent, (node) => ts.isIterationStatement(node, false)) &&
+      needsPerEntryBlockHome(entry)
+    )
       refuse(name, "is in a loop body");
     if (REALM_GLOBAL_NAMES.has(name) || libGlobals.has(name) || name === "undefined")
       refuse(name, "shadows a built-in global");

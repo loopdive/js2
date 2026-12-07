@@ -13815,6 +13815,14 @@
       "nextBoundary": "Pure-AST question whether a function reads its own `this`, shared by codegen's receiver plumbing and the Prepared path's `this` binding (#7354 C2); becomes a frontend fact when the frontend inventory is split from ir-core."
     },
     {
+      "path": "src/shared/new-target-reads.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7844",
+      "nextBoundary": "Pure-AST `new.target` reads (whether a function reads its own `new.target`, whether it has [[Construct]]) shared by codegen's new.target value, the eval early errors and the Prepared path's new.target binding (#7844); becomes a frontend fact when the frontend inventory is split from ir-core."
+    },
+    {
       "path": "src/shared/named-evaluation.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -18214,6 +18222,14 @@
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
       "nextBoundary": "Source scan of the keys a program may write on a realm object (#7350, the write half of builtin-global-binding.ts's member rule); moves with builtin-global-binding.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/math-method-table.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "3518-coordinator",
+      "nextBoundary": "The table and its count rules are ir-core; mathCallee recognises TypeScript source syntax and moves to the frontend half, and the table names its intrinsics through nodes.ts and intrinsics.ts types."
     },
     {
       "path": "src/ir/realm-static-call.ts",

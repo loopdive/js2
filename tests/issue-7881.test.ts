@@ -24,6 +24,10 @@ const FORMS = [
   ["eval.apply with an array-like value", "eval.apply(null, list)"],
   ["an immediate eval.bind", "eval.bind(null)(s)"],
   ["an eval.bind with a partial argument", "eval.bind(null, s)()"],
+  // (#7893) Forms the #7881 review found leaking on main too: they resolve the receiver the same way.
+  ["Function.prototype.call.call on eval", "Function.prototype.call.call(eval, null, s)"],
+  ["eval.call in a class method", "new (class { m(x: any): any { return eval.call(null, x); } })().m(s)"],
+  ["eval.call in a closure", "((x: any): any => eval.call(null, x))(s)"],
 ] as const;
 
 const sourceOf = (form: string) => `export function f(s: any): any { const list: any = [s]; return ${form}; }`;
@@ -75,19 +79,33 @@ describe("#7881 reflective eval on standalone goes through js2wasm:runtime-eval"
     expect((globalThis as Record<string, unknown>).__issue7881).toBeUndefined();
   });
 
-  it.each(FORMS)("%s reaches the provider an allowing policy links, as (0, eval)(s) does", async (_name, form) => {
-    const allow = { dynamicCode: "native", runtimeEvalProvider: instantiateRuntimeEvalNamespace(refusal) } as const;
-    // A thrown Wasm GC object is opaque, so each outcome is classified: the refusal provider throws its own error for
-    // every call, and the deny stub would throw the deny EvalError instead.
-    const outcome = async (source: string) => {
+  describe("an allowing policy", () => {
+    const allow = () =>
+      ({ dynamicCode: "native", runtimeEvalProvider: instantiateRuntimeEvalNamespace(refusal) }) as const;
+    // A thrown Wasm GC object is opaque, so each outcome is classified. These rows prove the call is neither denied nor
+    // a trap: the refusal provider throws a module error for every call, as an in-module TypeError would. That the call
+    // reaches the provider at all is proven by the link and deny rows above (only `js2wasm:runtime-eval` is linked).
+    const outcome = async (form: string) => {
       try {
-        return `returned ${String((await run(source, allow))())}`;
+        return `returned ${String((await run(form, allow()))())}`;
       } catch (thrown) {
+        if (thrown instanceof WebAssembly.RuntimeError) return `trapped: ${thrown.message}`;
         return thrown instanceof Error && thrown.message === DYNAMIC_CODE_DENIED_MESSAGE ? "denied" : "provider threw";
       }
     };
-    expect(await outcome(form)).toBe("provider threw");
-    expect(await outcome("(0, eval)(s)")).toBe("provider threw");
+    let control: string;
+    beforeAll(async () => {
+      control = await outcome("(0, eval)(s)");
+    });
+
+    it("lets the plain indirect eval reach the provider", () => {
+      expect(control).toBe("provider threw");
+    });
+
+    it.each(FORMS)("lets %s reach the provider, as (0, eval)(s) does", async (_name, form) => {
+      expect(await outcome(form)).toBe("provider threw");
+      expect(control).toBe("provider threw");
+    });
   });
 
   it.each(FORMS)("%s imports nothing when no provider will be linked", async (_name, form) => {

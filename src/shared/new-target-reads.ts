@@ -23,8 +23,6 @@ export function isNewTargetMeta(node: ts.Node): boolean {
  * function's), other functions and classes not.
  */
 export function referencesOwnNewTarget(node: ts.Node): boolean {
-  const known = ownNewTargetReads.get(node);
-  if (known !== undefined) return known;
   let found = false;
   const visit = (n: ts.Node): void => {
     if (found) return;
@@ -36,12 +34,8 @@ export function referencesOwnNewTarget(node: ts.Node): boolean {
     forEachChild(n, visit);
   };
   forEachChild(node, visit);
-  ownNewTargetReads.set(node, found);
   return found;
 }
-
-/** Each node's {@link referencesOwnNewTarget} answer: a program asks it of a function from several places. */
-const ownNewTargetReads = new WeakMap<ts.Node, boolean>();
 
 /**
  * (#7354 O2) A function declaration or expression with [[Construct]] (MakeConstructor in §10.2.9's callers): neither a

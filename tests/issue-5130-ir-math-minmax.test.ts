@@ -102,7 +102,6 @@ const exclusionCases = [
   ["zero arguments", "return Math.min();"],
   ["one argument", "return Math.min(x);"],
   ["three arguments", "return Math.min(x, y, x);"],
-  ["computed access", 'return Math["min"](x, y);'],
   ["aliased method", "const min = Math.min; return min(x, y);"],
   ["optional invocation", "return Math.min?.(x, y);"],
   ["spread arguments", "return Math.min(...([x, y] as [number, number]));"],
