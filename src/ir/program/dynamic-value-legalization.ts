@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { MATH_ID, MATH_OWN_PROPERTIES_SELECTOR } from "../../runtime/contracts/native-realm-catalog.js";
 import { dynamicDateConstruction } from "./dynamic-date.js";
 import { dynamicBigIntConstruction } from "./dynamic-bigint.js";
 import { dynamicRegExpConstruction } from "./dynamic-regexp-construction.js";
@@ -43,9 +44,10 @@ import {
   IR_DYN_DELETE_SLOPPY_HELPER,
   IR_DYN_DELETE_STRICT_HELPER,
 } from "../../shared/contracts/dynamic-delete-helper.js";
-import { IR_DYNAMIC_IN } from "../../shared/contracts/in-operator-helper.js";
+import { IR_DYNAMIC_IN, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
+import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import {
   argumentsCount,
@@ -59,7 +61,7 @@ import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../../shared/c
 import { dynamicPrototypeMethodCall } from "./dynamic-prototype-methods.js";
 import { dynamicErrorConstruction } from "./dynamic-error-constructors.js";
 import { dynamicWrapperConstruction } from "./dynamic-wrapper-constructors.js";
-import { dynamicObjectConstruction } from "./dynamic-object-constructors.js";
+import { dynamicObjectConstruction, dynamicWithObject } from "./dynamic-object-constructors.js";
 import { dynamicArrayConstruction, dynamicArrayLiteral } from "./dynamic-array-constructors.js";
 import { dynamicObjectTag } from "./dynamic-object-tag-call.js";
 import {
@@ -159,11 +161,13 @@ export function legalizeDynamicValues(
   };
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
+  const readBase = propertyReadBaseDemand(program.propertyReadBase);
   const memberAccess = {
     ...builders,
     carrier: CARRIER,
     definitions,
     kindsOf: kinds.kindsOf,
+    propertyReadBase: readBase.target,
     errors,
     objects: program.objects,
     stringOf,
@@ -355,6 +359,7 @@ export function legalizeDynamicValues(
           return comparisons.relational(instr, relational, [instr.args[0]!, instr.args[1]!], instr.result!);
         if (symbol === IR_DYN_DELETE_STRICT_HELPER || symbol === IR_DYN_DELETE_SLOPPY_HELPER)
           return dynamicMemberDelete(memberAccess, instr, symbol === IR_DYN_DELETE_STRICT_HELPER);
+        if (symbol === PREPARED_WITH_OBJECT) return dynamicWithObject(objectStatics, instr);
         if (symbol === IR_DYNAMIC_IN) return dynamicHasProperty(objectStatics, instr);
         if (symbol === IR_DYN_FOR_OF_ARRAY) return dynamicForOfArray(objectStatics, instr);
         if (symbol === IR_DYN_LENGTH_OF_ARRAY_LIKE) return dynamicLengthOfArrayLike(objectStatics, instr);
@@ -365,6 +370,8 @@ export function legalizeDynamicValues(
         if (toPrimitive !== undefined)
           return conversions.toPrimitiveBody(instr, instr.args[0]!, toPrimitive, instr.result!);
         const realmIntrinsic = symbol === undefined ? undefined : realmIntrinsicOfHelper(symbol);
+        if (realmIntrinsic === MATH_ID && program.objects.mathOwnProperties)
+          return builders.selectorCall("js.object.intrinsic", [], MATH_OWN_PROPERTIES_SELECTOR, instr.result!);
         if (realmIntrinsic !== undefined) return builders.realmIntrinsic(realmIntrinsic, instr.result!);
         if (isArrayLiteralCall(instr)) return dynamicArrayLiteral(builders, instr);
         const dispatched = closureMethodArity(instr.target.name) !== undefined;
@@ -420,6 +427,7 @@ export function legalizeDynamicValues(
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.
   if (containsDynamic(legalized)) gap("on a value of composite type");
+  readBase.record(legalized);
   return legalized;
 }
 /**

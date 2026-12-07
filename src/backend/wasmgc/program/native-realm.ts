@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { ASCII_METHOD_IDENTITY_FIELD } from "../../../runtime/wasmgc/values/source-function-object-bodies.js";
 import {
   DATE_PROTOTYPE_ID,
   REGEXP_PROTOTYPE_ID,
@@ -22,7 +23,6 @@ import {
   type NativeRealmRequirements,
 } from "../../../ir/program/native-realm-requirements.js";
 import { collectNativeStringValueDemands } from "../../../ir/program/native-string-value-demands.js";
-import { deriveNativeStringOutputRequirements } from "../../../ir/program/native-string-output-requirements.js";
 import { deriveNativeValueResourcePlan } from "../../../ir/program/native-value-resources.js";
 import {
   planNativeInvocationRequirements,
@@ -173,7 +173,6 @@ import {
   fillNativeSourceObjectResources,
   nativeSourceObjectReservationInventory,
   requireCompletedNativeSourceObjects,
-  nativeSourceObjectsFormatIndexKeys,
   type NativeSourceObjectFeature,
 } from "../resources/native-source-objects.js";
 
@@ -207,16 +206,12 @@ export function prepareNativeProgramStringInput(
   );
   if (native.kind === "none") return undefined;
   if (native.kind !== "planned") return native;
-  const outputRequirements = native.plan.output
-    ? deriveNativeStringOutputRequirements(demands, native.plan.output.options)
-    : undefined;
-  if (outputRequirements && "kind" in outputRequirements) return outputRequirements;
   return Object.freeze({
     demands,
     plan: native.plan,
     ...(native.invocationRequirements ? { invocationRequirements: native.invocationRequirements } : {}),
     ...(realmRequirements ? { realmRequirements, realmLiterals: native.realmLiterals! } : {}),
-    ...(outputRequirements ? { outputRequirements } : {}),
+    ...(native.outputRequirements ? { outputRequirements: native.outputRequirements } : {}),
     ...(native.plan.mode !== "literals"
       ? { valueRequirements: deriveNativeValueResourcePlan(program, projection, "native-string") }
       : {}),
@@ -444,6 +439,19 @@ export function reserveNativeProgramFoundation(
   return { vectorTypes, stringTypes, earlyStrings, realm };
 }
 
+function reserveAsciiMethodBag(tx: PhysicalModuleReservations, key: string, object: TypeReservation): TypeReservation {
+  const shape = object.object;
+  if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== ASCII_METHOD_IDENTITY_FIELD)
+    fail("ASCII method authorization needs the extensible ordinary carrier");
+  return tx.reserveType(key + ":ascii-method-bag", {
+    kind: "struct",
+    name: "$AsciiMethodBag",
+    final: true,
+    superTypeIdx: object.typeIndex,
+    fields: [...shape.fields, { name: "[[AsciiMethodIdentity]]", type: { kind: "externref" }, mutable: false }],
+  });
+}
+
 function reserveRealmDate(tx: PhysicalModuleReservations, key: string, object: TypeReservation): TypeReservation {
   const shape = object.object;
   if (shape.kind !== "struct" || shape.final !== false || shape.fields.length !== DATE_VALUE_FIELD)
@@ -478,20 +486,22 @@ function reserveKernelResources(
   const bigintPlan = declareNativeBigIntResources(key + ":bigints"),
     bigints = reserveNativeBigIntResources(tx, key + ":bigints", bigintPlan);
   const symbols = reserveNativeSymbolCarrierResources(tx, key + ":symbols", strings);
-  // Keep ordinary storage extensible only for realms that need wrapper or Date subtypes.
+  // Keep ordinary storage extensible only when the realm reserves an object subtype.
   const heldRows = heldCatalogRows(pack.requirements.description);
   const wrapperKinds = heldWrapperKinds(heldRows);
   const holdsDate = heldRows.some(({ id }) => id === DATE_PROTOTYPE_ID);
   const regexpLiterals = pack.strings.regexp?.literals;
   // (#7352) Before the descriptor pack, whose defines of an array go through the array define.
   const features = pack.requirements.description.objectUses.map((use) => use.feature);
-  // (#7715) A RegExp match Array's elements are keyed by index like an own-names list's.
+  const holdsAsciiMethodBag = features.includes("js.object.init-ascii-method");
   const arrays = heldRows.some((row) => row.array)
-    ? reserveNativeRealmArrays(tx, key, nativeSourceObjectsFormatIndexKeys(features))
+    ? reserveNativeRealmArrays(tx, key, strings.layout.nativeStrTypeIdx)
     : undefined;
   const layoutRequirements = {
       key: key + ":objects",
-      ...(wrapperKinds.length || holdsDate || regexpLiterals ? { extensible: true as const } : {}),
+      ...(wrapperKinds.length || holdsDate || regexpLiterals || holdsAsciiMethodBag
+        ? { extensible: true as const }
+        : {}),
     },
     layoutPlan = declareNativeObjectLayouts(layoutRequirements);
   const layouts = reserveNativeObjectLayouts(tx, layoutRequirements, layoutPlan);
@@ -499,6 +509,7 @@ function reserveKernelResources(
     ? reserveNativeRealmWrappers(tx, key, wrapperKinds, { objects: layouts, objectPlan: layoutPlan, strings, symbols })
     : undefined;
   const date = holdsDate ? reserveRealmDate(tx, key, layouts.object) : undefined;
+  const asciiMethodBag = holdsAsciiMethodBag ? reserveAsciiMethodBag(tx, key, layouts.object) : undefined;
   const regexpUses = {
     test: features.includes("js.object.regexp-match"),
     exec: features.includes("js.object.regexp-exec"),
@@ -623,6 +634,7 @@ function reserveKernelResources(
     ...(wrappers ? { wrappers } : {}),
     ...(arrays ? { arrays } : {}),
     ...(date ? { date } : {}),
+    ...(asciiMethodBag ? { asciiMethodBag } : {}),
     ...(regexp ? { regexp } : {}),
     ...(regexpMatch ? { regexpMatch } : {}),
     ...(number.dynamicValues?.toBoolean ? { toBoolean: number.dynamicValues.toBoolean } : {}),
@@ -639,6 +651,7 @@ function reserveKernelResources(
     wrappers,
     arrays,
     date,
+    asciiMethodBag,
     regexp,
     regexpMatch,
     regexpCompiler,
@@ -699,6 +712,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
   const bigints = nativeBigIntReservationInventory(tx, k.bigints, k.bigintPlan);
   const symbols = nativeSymbolCarrierReservationInventory(tx, k.symbols);
   const kernel = nativeBuiltinFunctionReservationInventory(tx, k.kernel);
+  const arrays = k.arrays && nativeRealmArrayInventory(k.arrays);
   const functions: FunctionReservation[] = [
     ...substrate.functions,
     nativeStringEqualityReservationInventory(tx, k.equality).equals,
@@ -712,7 +726,7 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...kernel.functions,
     ...nativeSourceObjectReservationInventory(tx, k.sourceObjects),
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).functions : []),
-    ...(k.arrays ? nativeRealmArrayInventory(k.arrays) : []),
+    ...(arrays?.functions ?? []),
     ...(k.regexp ? [k.regexp.create, k.regexp.isRegExp] : []),
     ...(k.regexp?.construct ? [k.regexp.construct] : []),
     ...(k.regexpMatch?.functions ?? []),
@@ -732,13 +746,16 @@ export function nativeRealmReservationInventory(tx: PhysicalModuleReservations, 
     ...(k.wrappers ? nativeRealmWrapperInventory(tx, k.wrappers).types : []),
     ...kernel.types,
     ...(k.date ? [k.date] : []),
+    ...(k.asciiMethodBag ? [k.asciiMethodBag] : []),
     ...(k.regexp ? [k.regexp.carrier] : []),
+    ...(arrays?.types ?? []),
     ...(k.regexpMatch?.types ?? []),
     ...(k.regexpCompiler?.types ?? []),
   ];
   const globals: GlobalReservation[] = [
     ...symbols.resources.flatMap((row) => (row.reservation.kind === "global" ? [row.reservation] : [])),
     ...kernel.globals,
+    ...(arrays?.globals ?? []),
     ...(k.regexpMatch?.globals ?? []),
   ];
   requireNativeBooleanReservations(

@@ -3,13 +3,12 @@
 // #7564 — `Math.*` calls on the Prepared path. The members the backend emits in place (abs, floor, ceil, sqrt, trunc,
 // fround, max, min, clz32, imul) compile and agree with node, -0 and NaN included; their arguments are evaluated, then
 // converted in order (ToNumber), as node does. `Math.pow` and `**` are the library's pow (#7665), which agrees with
-// node. The members still on a legacy formula (the trigonometric ones, …), Math.random, other arities, the constants
-// and `Math` as a value stay refused: the legacy bodies differ from node's results, and the rest has no Prepared
-// lowering yet. (#7666 admits the library members that agree with node: tests/issue-7666-math-prepared.test.ts.)
+// node. Direct calls with unimplemented algorithms or arities refuse. The singleton also supports ordinary properties.
+// (#7666 admits the library members that agree with node: tests/issue-7666-math-prepared.test.ts.)
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
-import { afterEach, describe, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -144,9 +143,84 @@ describe("#7564 — Math members without a node-exact Prepared lowering refuse",
     ["Math.sin (a legacy formula)", "var r = Math.sin(1);"],
     ["Math.atan2 (a legacy formula)", "var r = Math.atan2(1, 2);"],
     ["Math.random", "var r = Math.random();"],
-    ["a constant", "var r = Math.PI;"],
-    ["Math as a value", "var m = Math; var r = m.abs(-1);"],
   ])("%s", { timeout: SLOW }, async (_name, source) => {
     await refusal(source, runnerOptions());
   });
+});
+
+describe("ordinary properties on the partial Math object", () => {
+  it(
+    "uses the current value and prototype, immutable constants, and a distinct ordinary fake",
+    { timeout: SLOW },
+    async () => {
+      await agreesWithNode(
+        `
+      var m = Math, fake = {PI: 0};
+      var d = Object.getOwnPropertyDescriptor(m, "PI");
+      var out = "" + (m === Math) + ":" + (d.value === Math.PI) + ":" + d.writable + ":" + d.enumerable + ":" + d.configurable;
+      m.PI = 0;
+      out += ":" + (m.PI > 3) + ":" + (fake.PI === 0);
+      m.custom = 7; out += ":" + m.custom;
+      delete m.custom; out += ":" + (m.custom === undefined);
+      Object.defineProperty(Object.prototype, "inherited", {configurable:true, get:function () { return this === m ? 13 : 11; }});
+      out += ":" + m.inherited + ":" + fake.inherited;
+    `,
+        true,
+        runnerOptions(),
+        freshRealmOut,
+      );
+    },
+  );
+  it.each([
+    ["assignment", (name: string) => `m.${name}=function(){return 19};`],
+    ["definition", (name: string) => `Object.defineProperty(m,"${name}",{value:function(){return 19}});`],
+  ] as const)(
+    "reads a replaced function after %s or refuses before emission",
+    { timeout: SLOW },
+    async (_name, replace) => {
+      const source = (method: string, arg: string) =>
+        `var m=Math; ${replace(method)} var out=""+Math.${method}(${arg});`;
+      await agreesWithNode(source("pow", "2,3"), true, runnerOptions(), freshRealmOut);
+      expect(await refusal(source("abs", "-2"), runnerOptions())).toContain("Math.abs has no materialized function");
+    },
+  );
+  it("inherits the Math string tag through ordinary prototypes", { timeout: SLOW }, async () => {
+    await agreesWithNode(
+      `var child = Object.create(Math), grandchild = Object.create(child);
+       function tag(x) { return Object.prototype.toString.call(x); }
+       var out = tag(Math) + ":" + tag(child) + ":" + tag(grandchild) + ":" + tag({}) + ":" + tag(Object.create(null));`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  });
+  it.each(["('abs')", "'a'+'bs'", "`a${'bs'}`"])(
+    "refuses a dynamic call for the known key %s",
+    { timeout: SLOW },
+    async (key) => {
+      expect(
+        await refusal(`var m=Math; m.abs=function(){return 19}; var out=Math[${key}](-2);`, runnerOptions()),
+      ).toContain("Math.abs has no materialized function");
+    },
+  );
+  it("rejects incomplete own-name enumeration", { timeout: SLOW }, async () => {
+    await abortsAtRunTime("var ns = Object.getOwnPropertyNames(Math);", runnerOptions());
+  });
+  it("preserves a lexical binding named Math", { timeout: SLOW }, async () => {
+    await agreesWithNode(
+      'function shadow(Math) { return Math.PI; } var out = "" + shadow({PI: 19});',
+      true,
+      runnerOptions(),
+    );
+  });
+  it(
+    "refuses an omitted standard method through an alias even when a missing custom key is observable",
+    { timeout: SLOW },
+    async () => {
+      await abortsAtRunTime(
+        'var m = Math; var missing = m.custom; var info = Object.getOwnPropertyDescriptor(m, "sin");',
+        runnerOptions(),
+      );
+    },
+  );
 });

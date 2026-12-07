@@ -32,6 +32,7 @@
  * move the shared vocabulary below the IR rather than routing a new edge
  * through the bridge.
  */
+import { isScriptVarFunction } from "../../shared/annexb-block-functions.js";
 import { isVarDeclarationList } from "../../shared/var-declaration-lists.js";
 import { occurrenceIsWriteTarget, outermostParenthesized } from "../../shared/binding-writes.js";
 import { forEachChild, ts } from "../../ts-api.js";
@@ -239,8 +240,7 @@ export function collectReferencedIdentifiers(node: ts.Node, names: Set<string>, 
  * question is lexical and needs no checker: it covers the JavaScript declaration forms, with hoisting. False means
  * the name is read from the global environment, whatever that holds at run time.
  *
- * Where hoisting depends on strictness the answer leans to yes: a function declaration in a block counts for its
- * whole function or file, because Annex B.3.3 makes it a `var` there in sloppy code.
+ * Script bindings follow Annex B.3.2 eligibility. Inside functions the answer conservatively includes block functions.
  */
 export function resolvesToSourceBinding(identifier: ts.Identifier): boolean {
   return bindingScope(identifier, false) !== undefined;
@@ -289,7 +289,8 @@ function scopeNames(scope: ts.Node, argumentsObject: boolean): ReadonlySet<strin
   if (ts.isSourceFile(scope) || ts.isClassStaticBlockDeclaration(scope))
     for (const statement of statementsOf(scope)) collectVarAndTopLevelDecls(statement, names, true);
   for (const declaration of lexicalDeclarations(scope)) addLexicalNames(declaration, names);
-  if (isFunctionScopeBoundary(scope) || ts.isSourceFile(scope)) declaredFunctionNames(scope, names);
+  if (isFunctionScopeBoundary(scope) || ts.isSourceFile(scope))
+    declaredFunctionNames(scope, names, ts.isSourceFile(scope) ? scope : undefined);
   return names;
 }
 
@@ -314,7 +315,8 @@ function addLexicalNames(declaration: ts.Node, names: Set<string>): void {
   if (ts.isVariableDeclarationList(list)) {
     if (!isVarList(list)) addDeclaratorNames(list, names);
   } else if (ts.isVariableDeclaration(declaration)) addBindingNames(declaration.name, names);
-  else if (ts.isClassDeclaration(declaration) && declaration.name) names.add(declaration.name.text);
+  else if ((ts.isClassDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) && declaration.name)
+    names.add(declaration.name.text);
   else if (ts.isImportDeclaration(declaration) && declaration.importClause) {
     const { name, namedBindings } = declaration.importClause;
     if (name) names.add(name.text);
@@ -325,14 +327,12 @@ function addLexicalNames(declaration: ts.Node, names: Set<string>): void {
   }
 }
 
-/**
- * Every function declaration under `scope` at any block depth, outside nested functions: Annex B.3.3 makes a sloppy
- * block function a `var` of its function or file, so the walk leans to "bound".
- */
-function declaredFunctionNames(scope: ts.Node, names: Set<string>): void {
+/** Function declarations visible in the var scope, excluding cancelled script block functions. */
+function declaredFunctionNames(scope: ts.Node, names: Set<string>, script?: ts.SourceFile): void {
   forEachChild(scope, (child) => {
-    if (ts.isFunctionDeclaration(child) && child.name) names.add(child.name.text);
-    else if (!isFunctionScopeBoundary(child)) declaredFunctionNames(child, names);
+    if (ts.isFunctionDeclaration(child) && child.name) {
+      if (!script || isScriptVarFunction(script, child)) names.add(child.name.text);
+    } else if (!isFunctionScopeBoundary(child)) declaredFunctionNames(child, names, script);
   });
 }
 
