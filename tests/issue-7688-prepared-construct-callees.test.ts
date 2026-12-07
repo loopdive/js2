@@ -64,6 +64,24 @@ describe("#7688 — a script var named like a lib global (`Node`)", () => {
 });
 
 describe("#7688 — new on a callee that is not a name", () => {
+  it(
+    "reads the constructor before its arguments and checks the actual callee after reassignment",
+    () =>
+      agreesWithNode(
+        "var log = ''; var C = function (x) { log += 'c'; this.x = x; };" +
+          "var pop = Array.prototype.pop; var push = Array.prototype.push;" +
+          "var getter = Object.getOwnPropertyDescriptor({ get x() { log += 'X'; } }, 'x').get;" +
+          "var holder = { get ctor() { log += 'g'; return C; } };" +
+          "function argument(next) { log += 'a'; C = next; return 7; }" +
+          "function attempt(next) { try { return new holder.ctor(argument(next)).x; }" +
+          " catch (e) { return e.name; } }" +
+          "var out = String(attempt(pop)) + attempt(push) + attempt(getter) + attempt(1) + attempt(2) + log;",
+        true,
+        runnerOptions(),
+      ),
+    SLOW,
+  );
+
   it.each([
     [
       "`this` in a static method (acorn's Parser.parse / parseExpressionAt / tokenizer)",

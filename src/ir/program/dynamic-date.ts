@@ -1,12 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS } from "../../shared/contracts/date-utc.js";
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { BUILTIN_RUNG_NAMES, REALM_BRAND } from "./builtin-prototype-keys.js";
 import type { BuiltinCall } from "./builtin-method-algorithms.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { closureCall, realmCall, typeErrorAnswer, type RealmConstruction } from "./dynamic-realm-calls.js";
+import {
+  argumentCount,
+  closureCall,
+  realmCall,
+  typeErrorAnswer,
+  type RealmConstruction,
+} from "./dynamic-realm-calls.js";
 import { isOrdinaryObject } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
 
@@ -18,7 +24,7 @@ function dateCalendarTime(
 ): IrInstr[] {
   const body: IrInstr[] = [];
   const count = b.fresh();
-  if (argumentVector !== undefined) body.push(closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64));
+  if (argumentVector !== undefined) body.push(argumentCount(argumentVector, count));
   const parts = DATE_UTC_DEFAULTS.map((absent, index) => {
     const part = b.fresh();
     if (argumentVector === undefined) {

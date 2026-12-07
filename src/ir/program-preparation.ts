@@ -4,13 +4,14 @@ import { prepareIrProgramSources, captureTypedIrProgramInput, type IrProgramSour
 import { resolveIrPreparationControlsFromEnv } from "./program-middleend.js";
 import { createGvnCounters } from "./passes/gvn-core.js";
 import { recordLegacyGvnCountersOnce } from "./passes/gvn.js";
-import { prepareTypedIrProgram } from "./program-prepare-ir.js";
+import { prepareTypedIrProgram, realizeRegExpLiteralCalls } from "./program-prepare-ir.js";
 import { preparedIrDataMismatch } from "./program/data.js";
 import { PreparedIrProgramInvariantError } from "./program/errors.js";
 import type { IrProgramPreparationResult } from "./program/prepared-contracts.js";
 import { observePreparedIrProgram } from "./program-observation.js";
 import type { RuntimeManifestPolicy } from "./runtime-manifest.js";
 import { prepareNumberFormatRuntimeSupport } from "../frontend/builtins/prepare-number-format.js";
+import { locatedFailure } from "./program/owner.js";
 
 export interface IrWholeProgramPreparationInput extends IrProgramSourceInput {
   /** Internal resolved projection requests; all consume the same semantic module. */
@@ -64,7 +65,26 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
     );
   const source = prepareIrProgramSources(input);
   if (source.kind !== "prepared") return source;
-  const runtimeSupport = prepareNumberFormatRuntimeSupport(source, input.policy);
+  const regexp =
+    input.policy.backend === "wasmgc" &&
+    input.policy.target === "standalone" &&
+    input.policy.stringConst?.storage === "native"
+      ? realizeRegExpLiteralCalls(source.ir.functions, source.allocations)
+      : undefined;
+  if (regexp?.kind === "unsupported")
+    return locatedFailure(source, regexp.fn.unitId!, {
+      kind: "unsupported",
+      code: "regexp-constructor-unsupported",
+      stage: "build",
+      detail: regexp.detail,
+    });
+  const withRegexp =
+    regexp?.kind === "prepared" ? { ...source, ir: { ...source.ir, functions: regexp.functions } } : source;
+  const formatter = prepareNumberFormatRuntimeSupport(withRegexp, input.policy);
+  const runtimeSupport =
+    regexp?.kind === "prepared"
+      ? { schema: "ir-runtime-support-v1" as const, batches: formatter?.batches ?? [], regexpLiterals: regexp.table }
+      : formatter;
   if (
     runtimeSupport !== undefined &&
     policies.some((policy) => policy.backend !== "wasmgc" || policy.target !== "standalone")
@@ -73,7 +93,7 @@ export function prepareWholeIrProgram(input: IrWholeProgramPreparationInput): Ir
       "invalid-prepared-data",
       "formatter runtime support cannot request a runtime projection outside wasmgc:standalone",
     );
-  const typed = captureTypedIrProgramInput(source, runtimeSupport);
+  const typed = captureTypedIrProgramInput(withRegexp, runtimeSupport);
   const controls = resolveIrPreparationControlsFromEnv();
   const counters = createGvnCounters();
   let result: IrProgramPreparationResult;

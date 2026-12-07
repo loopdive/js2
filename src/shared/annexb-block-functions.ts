@@ -659,6 +659,11 @@ export function annexBBlockFunctions(varScope: ts.Node): readonly AnnexBBlockFun
   return found;
 }
 
+/** Whether a script-level declaration contributes a name to its var scope. */
+export function isScriptVarFunction(source: ts.SourceFile, declaration: ts.FunctionDeclaration): boolean {
+  return annexBDeclaringRange(declaration) === null || writesVar(declaration, source);
+}
+
 function writesVar(declaration: ts.FunctionDeclaration, varScope: ts.Node): boolean {
   const name = declaration.name!.text;
   return (

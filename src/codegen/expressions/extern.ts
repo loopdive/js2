@@ -37,7 +37,7 @@ import {
 import { pushDefaultValue } from "../type-coercion.js";
 import { getFuncParamTypes } from "./helpers.js";
 import { optionalChainReceiverType } from "../builtin-subclass-receiver.js";
-import { tupleStructFields } from "./spread-arguments-call.js";
+import { tupleStructFields } from "../array/tuple-array-carrier.js";
 
 export function findExternInfoForMember(
   ctx: CodegenContext,
@@ -874,7 +874,7 @@ function compileSpreadCallArgs(
       // with too few operands. Its arity is static, so expand it by field.
       // `emitSetExtrasArgv` recognises the same carrier for the extras list.
       const tupleFields = tupleStructFields(ctx, vecType.typeIdx);
-      if (tupleFields) {
+      if (tupleFields?.length) {
         const tupleLocal = allocLocal(fctx, `__spread_tuple_${fctx.locals.length}`, vecType);
         fctx.body.push({ op: "local.set", index: tupleLocal });
         const reservedAfterTuple = trailingPositionalAfter[argPos] ?? 0;
