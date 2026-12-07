@@ -4463,7 +4463,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
   const dynamicHomeClosure =
     moduleBinding?.type.kind === "dynamic" &&
     (isPlannedScriptVarClosure(cx.functionMemberClosures, d.initializer) ||
-      (ts.isFunctionExpression(unparenthesized) &&
+      ((ts.isFunctionExpression(unparenthesized) || ts.isArrowFunction(unparenthesized)) &&
         cx.resolver?.dynamicClosureSignature?.(unparenthesized) !== undefined));
   if (
     moduleBinding &&
@@ -16560,7 +16560,7 @@ function liftClosureBody(
   // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '` in assert.js's `sameValue`,
   // `if (a === undefined) a = 3` in a function value) reads through mutable storage, seeded from its entry value:
   // the slot a top-level function's reassigned parameter gets. Any other closure keeps its parameters immutable.
-  const mutatedLets = hoisting.collectMutatedLetNames(ts.isBlock(body) ? body : undefined, cx.unselected);
+  const mutatedLets = hoisting.collectMutatedLetNames(body, cx.unselected);
   if (functionMemberClosure || writtenParameterSlots) {
     for (const parameter of expr.parameters) {
       if (!ts.isIdentifier(parameter.name) || !mutatedLets.has(parameter.name.text)) continue;
@@ -16608,9 +16608,7 @@ function liftClosureBody(
     lifted: cx.lifted,
     liftedUnitProvenance: cx.liftedUnitProvenance,
     liftedCounter: cx.liftedCounter,
-    // Slice 6 part 2 (#1181) — closure-body mutated lets are scanned
-    // per closure (block bodies) or empty (concise expression bodies,
-    // which can't host a let declaration).
+    // Scan the closure's own body for writes, including concise parameter updates.
     mutatedLets,
     dynamicStringLocals: new Set(),
     // (#3758) same independent-per-closure reasoning as mutatedLets above;
@@ -16649,8 +16647,8 @@ function liftClosureBody(
       return builder.finish(closureSubtype);
     }
     // Concise body — wrap as `return <expr>`.
-    const v = lowerExpr(body, innerCx, signature.returnType);
-    if (!irTypeEquals(builder.typeOf(v), signature.returnType)) {
+    const v = coerceReturnValue(lowerExpr(body, innerCx, signature.returnType), innerCx, body);
+    if (!irTypeAssignable(builder.typeOf(v), signature.returnType)) {
       demoteToLegacy(
         "body-shape-rejected",
         `ir/from-ast: closure body type ${describeIrType(builder.typeOf(v))} != declared return ${describeIrType(signature.returnType)} (${liftedName})`,
