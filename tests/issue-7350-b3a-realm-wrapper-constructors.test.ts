@@ -249,7 +249,6 @@ var out = String(present && owns.call(p, "valueOf") && owns.call(described, "val
       `var d = Object.getOwnPropertyDescriptor(S, "prototype");
 var out = [d.value === String.prototype, d.writable, d.enumerable, d.configurable].join();`,
     ],
-    ["({}) instanceof S", "var out = String(({}) instanceof S);"],
   ])(
     "answers %s as node",
     (_label, body) => agreesWithNode(`var S = String;\n${body}${CALLS}`, true, runnerOptions()),
@@ -262,6 +261,7 @@ var out = [d.value === String.prototype, d.writable, d.enumerable, d.configurabl
   it.each([
     ["S.prototype = 1", "S.prototype = 1;"],
     ["Object.defineProperty(S, 'prototype', …)", 'Object.defineProperty(S, "prototype", {value: 1});'],
+    ["({}) instanceof S", "return ({}) instanceof S;"],
     ["a static of Number through a variable", "var N = Number; return N.isNaN;"],
   ])(
     "aborts %s",
