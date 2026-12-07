@@ -33,7 +33,8 @@ import { primitiveRealmMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
-import { irIntrinsicFuncRef } from "./core/callable-bindings.js";
+import { irIntrinsicFuncRef, irUnitFuncRef } from "./core/callable-bindings.js";
+import { buildSharedPropertyReadBase } from "./property-read-base-helper.js";
 import { IrUnsupportedError } from "./outcomes.js";
 import { ownRefusal } from "./abort-bodies.js";
 import type { IrUnitId } from "./identity.js";
@@ -56,7 +57,7 @@ import {
   scriptVarOfRealmGlobal,
 } from "./builtin-global-binding.js";
 import { callsBuiltinsThroughValues, type LegalizationProgram } from "./program/dynamic-value-kinds.js";
-import type { IrSourceId } from "../shared/contracts/ir-identity.js";
+import type { IrFunctionIdentity, IrSourceId } from "../shared/contracts/ir-identity.js";
 import { numberFormatRadixSupportDeclarations } from "./program/formatter-support.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import type { RuntimeManifestPolicy } from "../runtime/contracts/provider-policy.js";
@@ -339,6 +340,8 @@ export function exportCarrierProjection(
 
 /** (#7354 H) The dynamic-value contracts of one program's sources, over its provenance. */
 export interface ProgramDynamicContracts extends SourceDynamicProvenance {
+  /** An implementation is needed only if a retained lowered function actually called it. */
+  readonly propertyReadBase?: (functions: readonly IrFunction[]) => IrFunction | undefined;
   /** (#7354 F1b, #7840) The top-level declarations read as values (`function-declaration-values.ts`). */
   readonly declarationValues: readonly ValueDeclaration[];
   /** (#7372 2a) The script's Annex B block functions (`annexb-block-function-values.ts`). */
@@ -497,11 +500,13 @@ export function programDynamicContracts(
     numberFormatOwner,
     toPrimitiveOwner,
     identity,
+    propertyReadBase,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
     readonly toPrimitiveOwner?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
+    readonly propertyReadBase?: IrFunctionIdentity;
   },
 ): ProgramDynamicContracts {
   const { checker } = input;
@@ -555,6 +560,10 @@ export function programDynamicContracts(
   // (#7557) The realm's built-in caller is a function value the dispatcher calls, as a source closure is.
   const builtinCaller = functionObjects && callsBuiltinsThroughValues(source);
   const functions = source.functions || builtinCaller;
+  const readBase =
+    propertyReadBase && nativeDynamicLane(policy)
+      ? { ref: irUnitFuncRef(propertyReadBase), usedBy: new WeakSet<IrFunction>() }
+      : undefined;
 
   const receiverFree = literalCode.isolatedEvalOwners;
   const codeStrictness: ProgramDynamicContracts["codeStrictness"] = (code) => {
@@ -640,6 +649,14 @@ export function programDynamicContracts(
         `function ${functionName(declaration)} returns ${checker.typeToString(result)}, which has no Prepared result contract`,
       );
     },
+    ...(readBase && propertyReadBase
+      ? {
+          propertyReadBase: (functions: readonly IrFunction[]) =>
+            functions.some((fn) => readBase.usedBy.has(fn))
+              ? buildSharedPropertyReadBase(propertyReadBase, allocations, { objects, catches: false })
+              : undefined,
+        }
+      : {}),
     legalize: (roots, functions, owners, converts) =>
       legalizeSourceDynamicValues(
         checker,
@@ -650,7 +667,9 @@ export function programDynamicContracts(
         sourceFiles,
         globals,
         allocations,
-        legalizationProgram(),
+        // The selector's demand is read off the source units' lowering, before a derived helper is legalized
+        // (`legalizeDerived`): only this legalization may call it.
+        { ...legalizationProgram(), ...(readBase ? { propertyReadBase: readBase } : {}) },
         owners,
         converts,
       ),

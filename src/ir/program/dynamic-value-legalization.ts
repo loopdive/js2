@@ -46,6 +46,7 @@ import {
 import { IR_DYNAMIC_IN, PREPARED_WITH_OBJECT } from "../../shared/contracts/in-operator-helper.js";
 import { gap } from "./dynamic-value-gap.js";
 import { dynamicMemberDelete, dynamicMemberRead, dynamicMemberWrite } from "./dynamic-member-access.js";
+import { propertyReadBaseDemand } from "./dynamic-property-read-base.js";
 import { legalizeFreshOrdinaryRecordWrites } from "./dynamic-fresh-ordinary-record.js";
 import {
   argumentsCount,
@@ -159,11 +160,13 @@ export function legalizeDynamicValues(
   };
   const comparisons = comparisonBuilders(builders, conversions, boxedNumber);
   // (#7354 O4, O3, #7471) What a member read, write or delete is written with (`dynamic-member-access.ts`).
+  const readBase = propertyReadBaseDemand(program.propertyReadBase);
   const memberAccess = {
     ...builders,
     carrier: CARRIER,
     definitions,
     kindsOf: kinds.kindsOf,
+    propertyReadBase: readBase.target,
     errors,
     objects: program.objects,
     stringOf,
@@ -421,6 +424,7 @@ export function legalizeDynamicValues(
   // Any `dynamic` left (inside a composite type, an async frame, a closure
   // signature) has no carrier on this projection.
   if (containsDynamic(legalized)) gap("on a value of composite type");
+  readBase.record(legalized);
   return legalized;
 }
 /**
