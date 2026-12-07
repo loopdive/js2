@@ -21,6 +21,7 @@
  * (t262ViewState.selectIr); the comparison itself is the same in both views.
  */
 import { T262_EDITION_SCOPE_RANK, t262NormalizeEditionLabel } from "./t262-charts.js";
+import { es5IrCheckpoints } from "./t262-es5-checkpoints.js";
 
 const T262_COMPILER_PATHS = [
   { ir: true, label: "IR path" },
@@ -202,6 +203,7 @@ const STYLE = `
     font-size: 0.75rem;
     color: var(--t262-paths-muted, rgba(255, 255, 255, 0.6));
   }
+  .note a { color: inherit; }
   @media (max-width: 720px) {
     .rows { grid-template-columns: 1fr auto; }
     .figure { grid-column: 1 / -1; grid-row: 2; }
@@ -300,6 +302,33 @@ class T262PathComparison extends HTMLElement {
         "Standalone target. Each path is measured by its own CI run; the commit and date beside a figure are that run's.",
       ),
     );
+    // This development build includes compiler changes still under review.
+    // The full ES5 run has its own scope and never feeds the CI rows above.
+    if (
+      ["overall", "ES5"].includes(this.getAttribute("scope") || "overall") &&
+      !this.hasAttribute("strict") &&
+      !this.hasAttribute("without-annex-b")
+    ) {
+      const checkpoint = element("p", "note");
+      const { timestamp, pass, total, ledger } = es5IrCheckpoints.at(-1);
+      const rate = ((100 * pass) / total).toFixed(2);
+      const date = new Date(timestamp).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+      const results = element(
+        "a",
+        "",
+        `${pass.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} files passed (${rate}%)`,
+      );
+      results.download = ledger;
+      results.href = base + "/../checkpoints/" + results.download;
+      results.title = "Download per-file Test262 results (compressed TSV)";
+      checkpoint.append(`Development build · Standalone IR (WasmGC) · ES5 and earlier · ${date} · `, results);
+      this.shadowRoot.append(checkpoint);
+    }
   }
 }
 

@@ -278,6 +278,9 @@ export class IrFunctionBuilder {
     return result;
   }
 
+  /** (#7839) A call with a result type answers its value: no caller needs a void check. */
+  emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType): IrValueId;
+  emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null;
   emitCall(target: IrFuncRef, args: readonly IrValueId[], resultType: IrType | null): IrValueId | null {
     let result: IrValueId | null = null;
     if (resultType !== null) {
@@ -1558,14 +1561,13 @@ export class IrFunctionBuilder {
     });
   }
 
-  /**
-   * Slice 10 (#1169i) — emit `extern.regex` for a `/pattern/flags`
-   * RegExp literal. Result is `{ kind: "extern", className: "RegExp" }`
-   * (opaque externref handle to the RegExp instance).
-   */
-  emitRegExpLiteral(pattern: string, flags: string): IrValueId {
+  /** The source plan supplies the realm carrier type for a native literal. */
+  emitRegExpLiteral(
+    pattern: string,
+    flags: string,
+    resultType: IrType = { kind: "extern", className: "RegExp" },
+  ): IrValueId {
     const result = this.allocator.fresh();
-    const resultType: IrType = { kind: "extern", className: "RegExp" };
     this.valueTypes.set(result, resultType);
     const alloc = this.allocId("extern", resultType);
     this.pushInstr({

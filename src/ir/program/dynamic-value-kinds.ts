@@ -16,12 +16,13 @@ import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-
 import { JS_TAG_IDS } from "../runtime/js-tag-domain.js";
 import { functionValueOperand } from "./function-value-projection.js";
 import { isArrayLiteralCall } from "./dynamic-realm-calls.js";
-import { FUNCTION_PROTOTYPE_METHODS, type RealmFamily } from "./builtin-prototype-keys.js";
+import { FUNCTION_PROTOTYPE_METHODS, REALM_OBJECT_ROWS, type RealmFamily } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
+import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
 
 /**
  * `typeof`'s answer for each kind. A `typeof` comparison with a literal no kind answers (a typo) is constant false;
- * `typeof null` and an object both answer "object"; (F1) a function value "function".
+ * `typeof null` and an object both answer "object"; (F1) a function value "function"; (#7732) a BigInt "bigint".
  */
 export const TYPEOF_NAME = {
   number: "number",
@@ -29,6 +30,7 @@ export const TYPEOF_NAME = {
   string: "string",
   undefined: "undefined",
   null: "object",
+  bigint: "bigint",
   function: "function",
   object: "object",
 } as const;
@@ -45,14 +47,18 @@ export const KINDS_OF_TYPEOF: ReadonlyMap<string, readonly CarrierKind[]> = new 
 
 /**
  * How the carrier tests for each kind: a runtime predicate ((F1) a function value's is a source closure's wrapper
- * root), the null test, or (an ordinary object, (#7354 G1) an error included) none of the other kinds' tests.
+ * root), (#7732) a realm contract (a BigInt is a realm carrier: the realm's own carrier test), the null test, or (an
+ * ordinary object, (#7354 G1) an error included) none of the other kinds' tests.
  */
-export const KIND_TEST: Readonly<Record<CarrierKind, IntrinsicId | "ref.is_null" | "complement">> = {
+export const KIND_TEST: Readonly<
+  Record<CarrierKind, IntrinsicId | "ref.is_null" | "complement" | { readonly realm: OrdinaryObjectRuntimeFeature }>
+> = {
   number: "js.value.is_number",
   boolean: "js.value.is_boolean",
   string: "js.value.is_string",
   undefined: "js.extern.is_undefined",
   null: "ref.is_null",
+  bigint: { realm: "js.object.is-bigint" },
   function: "js.value.is_function",
   object: "complement",
 };
@@ -60,19 +66,21 @@ export const KIND_TEST: Readonly<Record<CarrierKind, IntrinsicId | "ref.is_null"
 /**
  * How ToString (§7.1.17) answers each kind, in the order a chain tests them: the native string it carries, the number
  * formatter, "true"/"false", the kind's own name, or (O2b) an object's ((#7354 G1) an error's too) and (F2) a
- * function's OrdinaryToPrimitive (`ordinary-to-primitive.ts`), which calls an own conversion method; a
+ * function's OrdinaryToPrimitive (`ordinary-to-primitive.ts`), which calls an own conversion method, or (#7732) a
+ * BigInt's exact radix-10 format (`js.object.bigint-to-string`); a
  * function's absent `toString` is Function.prototype.toString, its source text, which no closure carries (the
  * run-time abort). The last kind is reached untested because the chain is total over this table; an object stays
  * last, the complement of the others.
  */
 export const TO_STRING_ARM: Readonly<
-  Record<CarrierKind, "as-string" | "format" | "boolean" | "name" | "to-primitive">
+  Record<CarrierKind, "as-string" | "format" | "boolean" | "name" | "bigint-format" | "to-primitive">
 > = {
   string: "as-string",
   number: "format",
   boolean: "boolean",
   undefined: "name",
   null: "name",
+  bigint: "bigint-format",
   function: "to-primitive",
   object: "to-primitive",
 };
@@ -81,14 +89,16 @@ export const KIND_ORDER = Object.keys(TO_STRING_ARM) as readonly CarrierKind[];
 /**
  * How `+` (§13.15.3) takes each kind: a string makes the addition a concatenation, and any other primitive is summed
  * through ToNumber; (F2) an object's and a function's role is their ToPrimitive's (`ordinary-to-primitive.ts`), taken
- * first.
+ * first. (#7732) A BigInt concatenates through its ToString; its numeric `+` (BigInt::add, or a mixed sum's TypeError)
+ * is the run-time abort.
  */
-export const ADD_ROLE: Readonly<Record<CarrierKind, "concat" | "numeric" | "to-primitive">> = {
+export const ADD_ROLE: Readonly<Record<CarrierKind, "concat" | "numeric" | "abort" | "to-primitive">> = {
   number: "numeric",
   boolean: "numeric",
   string: "concat",
   undefined: "numeric",
   null: "numeric",
+  bigint: "abort",
   function: "to-primitive",
   object: "to-primitive",
 };
@@ -103,6 +113,7 @@ export const IS_OBJECT: Readonly<Record<CarrierKind, boolean>> = {
   string: false,
   undefined: false,
   null: false,
+  bigint: false,
   function: true,
   object: true,
 };
@@ -111,13 +122,16 @@ export const IS_OBJECT: Readonly<Record<CarrierKind, boolean>> = {
  * How ToNumber (§7.1.4) answers each kind: the primitive unboxer (a number its payload, a Boolean 0/1, `undefined`
  * NaN, `null` 0), or (O2b) an object's ToPrimitive, whose string reads as a number. (F1b) A function's is its
  * ToPrimitive too: an own `valueOf` or `toString` may answer, and without one it is the source text, which reads as NaN.
+ * (#7732) A BigInt's is the run-time abort: ToNumber of one throws a TypeError, but `dyn.to_number` also serves the
+ * ToNumeric sites (unary `-`, `*`, the relational operators, `==` against a number), where a BigInt computes.
  */
-export const TO_NUMBER_ARM: Readonly<Record<CarrierKind, "unbox" | "to-primitive">> = {
+export const TO_NUMBER_ARM: Readonly<Record<CarrierKind, "unbox" | "abort" | "to-primitive">> = {
   number: "unbox",
   boolean: "unbox",
   string: "unbox",
   undefined: "unbox",
   null: "unbox",
+  bigint: "abort",
   function: "to-primitive",
   object: "to-primitive",
 };
@@ -133,6 +147,7 @@ export const OBJECT_TAG: Readonly<Record<CarrierKind, string>> = {
   string: "String",
   undefined: "Undefined",
   null: "Null",
+  bigint: "BigInt",
   function: "Function",
   object: "Object",
 };
@@ -149,6 +164,7 @@ export const MEMBER_ACCESS_ARM: Readonly<Record<CarrierKind, "type-error" | "obj
   string: "primitive",
   undefined: "type-error",
   null: "type-error",
+  bigint: "primitive",
   function: "function",
   object: "object",
 };
@@ -179,6 +195,14 @@ export interface ProgramObjects {
   readonly globalObject: boolean;
   readonly realmFamilies: ReadonlySet<RealmFamily>;
   readonly wrappers: ReadonlySet<NativeWrapperConstructor>;
+  /** (#7732) The program reads `BigInt.prototype`, the one way to obtain (and change) a BigInt's prototype. */
+  readonly bigintPrototype: boolean;
+  /**
+   * (#7693) Whether a value of the program may be a String object, whose index keys are virtual (#7350 B3c): it obtains
+   * String's wrappers. Holding String.prototype (`wrappers.has("String")`) does not tell: (#7661) the String methods the
+   * realm runs hold it and make none.
+   */
+  readonly mayHoldStringObjects: boolean;
   readonly staticValues: ReadonlySet<string>;
   /**
    * (#7557) The prototype methods held by name whose names the source spells (`hasOwnProperty`, `call`, …), but in the
@@ -199,7 +223,37 @@ export interface ProgramObjects {
    */
   readonly deletes: boolean;
   readonly createsFromPrototype: boolean;
+  /**
+   * (#7715) The parts a match of a RegExp literal of the source may have that the realm does not build: a named
+   * group's `groups`, the `d` flag's `indices`. A program with either holds no `exec` ({@link holdsRegExpExec}); (#7700)
+   * one with `groups` answers no `replace`, whose `$<name>` reads them.
+   */
+  readonly regexpUnbuiltMatchParts: ReadonlySet<RegExpMatchPart>;
 }
+export type RegExpMatchPart = "groups" | "indices";
+
+/**
+ * (#7693) Whether ToObject may box a primitive into `wrapper`'s objects in the program (`undefined`: an object, which
+ * ToObject does not box): a String object only where the program may hold String objects, since holding
+ * String.prototype alone does not make one; any other wrapper where its prototype is held.
+ */
+export const canMakeWrapper = (objects: ProgramObjects, wrapper: NativeWrapperConstructor | undefined): boolean =>
+  wrapper === undefined || (wrapper === "String" ? objects.mayHoldStringObjects : objects.wrappers.has(wrapper));
+
+/**
+ * (#7715) Whether the realm's `exec` answers in a program with these objects: it holds RegExp and builds every part
+ * of its literals' matches. The `exec` rung and the Array family its result needs both follow it.
+ */
+export const holdsRegExpExec = (objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">): boolean =>
+  objects.realmFamilies.has("regexp") && objects.regexpUnbuiltMatchParts.size === 0;
+
+/**
+ * (#7700) Whether the realm's `replace` may answer in a program with these objects: it holds RegExp and its literals
+ * name no group, whose `$<name>` the realm does not build. It includes {@link holdsRegExpExec}.
+ */
+export const holdsRegExpReplace = (
+  objects: Pick<ProgramObjects, "realmFamilies" | "regexpUnbuiltMatchParts">,
+): boolean => objects.realmFamilies.has("regexp") && !objects.regexpUnbuiltMatchParts.has("groups");
 
 /**
  * (#7557) Whether a call through a value may reach a built-in the realm's built-in caller answers
@@ -227,6 +281,16 @@ export interface LegalizationProgram {
    * program" (`number-to-string-radix.ts`).
    */
   readonly numberFormatRadix?: IrFuncRef;
+  /**
+   * (#7777) A conversion site calls its OrdinaryToPrimitive variant's helper symbol, which the program lifts one
+   * function for (`src/ir/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
+   */
+  readonly sharedToPrimitive?: boolean;
+  /**
+   * (#7844) Some callable observes new.target, so [[Construct]] records its callee (`dynamicConstruct`): a class,
+   * whose [[Call]] throws without the record (`source-dynamic-contracts.ts`, `receiverBindings`).
+   */
+  readonly observesNewTarget?: boolean;
 }
 
 /** A program that builds no ordinary object. */
@@ -237,11 +301,14 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
   globalObject: false,
   realmFamilies: new Set<RealmFamily>(),
   wrappers: new Set<NativeWrapperConstructor>(),
+  bigintPrototype: false,
+  mayHoldStringObjects: false,
   staticValues: new Set<string>(),
   prototypeMethodNames: new Set<string>(),
   methodValues: new Set<string>(),
   deletes: false,
   createsFromPrototype: false,
+  regexpUnbuiltMatchParts: new Set<RegExpMatchPart>(),
 });
 
 /**
@@ -252,12 +319,16 @@ export const NO_OBJECTS: ProgramObjects = Object.freeze({
  */
 export const holdsFamily = (program: LegalizationProgram, family: RealmFamily): boolean =>
   (family === "error" && program.catches) || program.objects.realmFamilies.has(family);
+/** (#7709) Whether the realm of `program` holds a realm plain object (`Math`, `console`), whose tag is its own. */
+export const holdsRealmObject = (program: LegalizationProgram): boolean =>
+  REALM_OBJECT_ROWS.some(({ family }) => holdsFamily(program, family));
 
 /**
  * The kinds a value of a program may be: the object kind only where the program builds objects or (#7354 G1) may hold
- * an error, (#7561) a wrapper, (#7352) an array or (#7574) the realm's root, which are ordinary objects, and (F1) the
- * function kind only where it creates function values or (G1) may hold a built-in one (a realm constructor, an error's
- * methods).
+ * an error, (#7561) a wrapper, (#7352) an array, (#7574) the realm's root or (#7709) a realm plain object, which are
+ * ordinary objects, (F1) the function kind only where it creates function values or (G1) may hold a built-in one (a
+ * realm constructor, an error's methods), and (#7732) the bigint kind only where it holds the BigInt family:
+ * `BigInt(…)` is a BigInt's one producer.
  */
 export function admittedKinds(program: LegalizationProgram): readonly CarrierKind[] {
   const builtins = holdsFamily(program, "error") || program.objects.realmFamilies.size > 0;
@@ -268,10 +339,12 @@ export function admittedKinds(program: LegalizationProgram): readonly CarrierKin
         holdsFamily(program, "error") ||
         holdsFamily(program, "array") ||
         holdsFamily(program, "date") ||
-        holdsFamily(program, "math") ||
+        holdsRealmObject(program) ||
+        holdsFamily(program, "regexp") ||
         holdsFamily(program, "object") ||
         program.objects.wrappers.size > 0) &&
-      (kind !== "function" || program.objects.functions || builtins),
+      (kind !== "function" || program.objects.functions || builtins) &&
+      (kind !== "bigint" || holdsFamily(program, "bigint")),
   );
 }
 

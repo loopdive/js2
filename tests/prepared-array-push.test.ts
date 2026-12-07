@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+// #7694: Array.prototype.push on the Prepared standalone path, through the array-method table.
+import { afterEach, it, vi } from "vitest";
+import {
+  abortsAtRunTime,
+  agreesWithNode,
+  freshRealmOut,
+  runnerOptions,
+  throwsAsNode,
+} from "./helpers/prepared-node-agreement.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const agrees = (source: string) => agreesWithNode(source, true, runnerOptions(), freshRealmOut);
+
+it("pushes onto an array held in a variable, a property and this.x of a prototype method", () =>
+  agrees(`
+    function P() { this.ctx = [1, 2]; }
+    P.prototype.enter = function (v) { return this.ctx.push(v, 9); };
+    var p = new P();
+    var out = String(p.enter(5)) + ":" + String(p.ctx.length) + ":" + String(p.ctx[2]) + String(p.ctx[3]);
+    var o = {};
+    o.a = [1, 2, 3];
+    var a = o.a;
+    out += ":" + String(a.push(4, 5)) + ":" + String(a[4]) + ":" + String(a.push()) + ":" + String(a.length);
+    var holes = [1, , 3];
+    o.h = holes;
+    out += ":" + String(o.h.push(4)) + ":" + String(holes.hasOwnProperty(1)) + ":" + String(holes[3]);
+  `));
+
+// Acorn's parseExprList (dist/acorn.mjs), reduced: elements pushed onto a fresh list inside a prototype method, a hole
+// as `null`. Acorn declares `var elt = (void 0)`; that initializer, then a store of `null` and a number, traps on main
+// apart from push, so the reduction declares `elt` bare.
+it("collects a list the way acorn's parseExprList does", () =>
+  agrees(`
+    function Parser(tokens) { this.tokens = tokens; this.pos = 0; }
+    Parser.prototype.eat = function (type) {
+      if (this.tokens[this.pos] === type) { this.pos++; return true; }
+      return false;
+    };
+    Parser.prototype.parseExprList = function (close, allowEmpty) {
+      var elts = [], first = true;
+      while (!this.eat(close)) {
+        if (!first) this.eat(",");
+        else first = false;
+        var elt;
+        if (allowEmpty && this.tokens[this.pos] === ",") elt = null;
+        else elt = this.tokens[this.pos++];
+        elts.push(elt);
+      }
+      return elts;
+    };
+    var list = new Parser(["a", ",", ",", "b", "]"]).parseExprList("]", true);
+    var out = String(list.length) + ":" + list[0] + ":" + String(list[1]) + ":" + list[2];
+  `));
+
+it("pushes onto an array literal in a program that creates no function value", () =>
+  agrees(`
+    var a = [1, 2, 3];
+    var n = a.push(4);
+    var out = String(n) + ":" + String(a.length) + ":" + String(a[3]) + ":" + String(a.push(5, 6)) + String(a[5]);
+  `));
+
+it("borrows push on array-likes through call and apply, setting each element before length", () =>
+  agrees(`
+    var push = Array.prototype.push;
+    var log = "";
+    var r = { length: "1" };
+    var out = String(push.call(r, "x", "y")) + ":" + r[1] + r[2] + ":" + String(r.length);
+    var s = { length: 2 };
+    out += ":" + String(push.apply(s, ["a", "b", "c", "d"])) + ":" + s[2] + s[5] + ":" + String(s.length);
+    out += ":" + String([].push.apply([], []));
+    var t = {
+      get length() { log += "L"; return 1; },
+      set length(n) { log += "S" + String(n); },
+      set 1(v) { log += "1" + v; },
+      set 2(v) { log += "2" + v; }
+    };
+    out += ":" + String(push.call(t, "p", "q")) + ":" + log;
+  `));
+
+it("throws the TypeError for String, nullish, oversized and read-only receivers", () =>
+  agrees(`
+    var push = Array.prototype.push;
+    var out = "";
+    try { push.call("ab"); } catch (e) { out += String(e instanceof TypeError); }
+    try { push.call(new String("")); } catch (e) { out += String(e instanceof TypeError); }
+    try { push.call(null, 1); } catch (e) { out += String(e instanceof TypeError); }
+    var big = { length: 9007199254740991 };
+    try { push.call(big, 1); } catch (e) { out += String(e instanceof TypeError) + String(big.hasOwnProperty("9007199254740991")); }
+    var fixed = {};
+    Object.defineProperty(fixed, "length", { value: 0 });
+    try { push.call(fixed); } catch (e) { out += String(e instanceof TypeError); }
+  `));
+
+// Apart from the String receivers above: a program holding String objects aborts any index read (a gap of member
+// access, not of push).
+it("keeps the elements Set before a failing Set or a read-only length", () =>
+  agrees(`
+    var push = Array.prototype.push;
+    var out = "";
+    var fixed = {};
+    Object.defineProperty(fixed, "length", { value: 0 });
+    try { push.call(fixed, "z"); } catch (e) { out += ":" + String(e instanceof TypeError) + fixed[0] + String(fixed.length); }
+    var t = { length: 0, set 1(v) { throw new RangeError("no " + v); } };
+    try { push.call(t, "a", "b", "c"); } catch (e) { out += ":" + String(e instanceof RangeError) + e.message; }
+    out += ":" + t[0] + String(t.length) + String(t.hasOwnProperty("2"));
+  `));
+
+it("throws out of an uncaught push without arguments onto a String", () =>
+  throwsAsNode(`Array.prototype.push.call("ab");`));
+
+it("aborts push with arguments on a String object: it would define an index property first", () =>
+  abortsAtRunTime(
+    `var s = new String("ab");
+    try { [].push.call(s, 1); } catch (e) {}
+    var out = s[2];`,
+    runnerOptions(),
+    "Array.prototype.push on a String: it would define an index on its String object, then fail to set its length",
+  ));
