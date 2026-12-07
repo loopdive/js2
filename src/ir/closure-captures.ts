@@ -7,6 +7,7 @@ import {
   isNonReferenceName,
   varDeclaratorWrittenNames,
 } from "../shared/binding-writes.js";
+import { functionLikeReferencesOwnThis } from "../shared/body-references-own-this.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
 import type { IrFunctionBuilder } from "./builder.js";
 import type { ScopeBinding } from "./from-ast.js";
@@ -179,6 +180,7 @@ export function analyseClosureCaptures(
   const roots: ts.Node[] = fn.parameters.flatMap((p) => (p.initializer ? [p.initializer] : []));
   if (fn.body) roots.push(fn.body);
   const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
+  if (ts.isArrowFunction(fn) && functionLikeReferencesOwnThis(fn)) referenced.add("this");
 
   const outerWrites = collectOuterWrites(fn);
 

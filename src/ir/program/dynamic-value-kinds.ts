@@ -9,7 +9,7 @@
  * last kind untested (`KIND_ORDER`).
  */
 import type { IntrinsicId } from "../core/intrinsics.js";
-import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
+import type { IrFunction, IrInstr, IrType, IrValueId } from "../core/nodes.js";
 import type { TagId } from "../core/tag-domain.js";
 import type { IrFuncRef } from "../core/value-references.js";
 import { irOrdinaryObjectCallableDeclaration } from "../runtime/ordinary-object-callables.js";
@@ -269,6 +269,8 @@ export const callsBuiltinsThroughValues = (objects: ProgramObjects): boolean =>
 
 /** (#7354 O2, O4) What the legalization of every function of one program asks of the whole program. */
 export interface LegalizationProgram {
+  /** Program-private call target and the retained lowering products that use it. */
+  readonly propertyReadBase?: { readonly ref: IrFuncRef; readonly usedBy: WeakSet<IrFunction> };
   readonly sharedBuiltinCaller?: boolean;
   /** What the program's source allows its objects (`source-plain-objects.ts`). */
   readonly objects: ProgramObjects;

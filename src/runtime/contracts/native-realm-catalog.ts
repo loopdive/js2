@@ -295,22 +295,26 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
 export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
-/** The one answer to "is `parent.name` native": the lists above. */
+/** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
+const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
+/**
+ * The one answer to "is `parent.name` native": the lists above. (#7903) Every key is written out and none is spread
+ * in, so a prototype listed twice is a compile error (TS1117) instead of a later list silently replacing an earlier.
+ */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
   String: [STRING_FROM_CHAR_CODE],
-  ...NATIVE_PROTOTYPE_METHODS,
+  "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
-  // (#7561) thisXValue and its ToString (`dynamic-builtin-methods.ts`).
-  ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
+  "String.prototype": [...WRAPPER_THIS_VALUE_METHODS, ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
+  "Number.prototype": [...WRAPPER_THIS_VALUE_METHODS, ...NUMBER_DECIMAL_FORMAT_METHODS],
+  "Boolean.prototype": WRAPPER_THIS_VALUE_METHODS,
   // (#7352) IsArray is the realm's brand test. Its supported prototype methods share the realm caller.
   Array: ["isArray"],
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
-  "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
-  "Number.prototype": NUMBER_DECIMAL_FORMAT_METHODS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
 };
