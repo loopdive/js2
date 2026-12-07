@@ -1,14 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { reserveFrameResolutionKernel } from "./native-frame-resolution-kernel.js";
-import { createEmptyModule, type StructTypeDef } from "../../src/ir/types.js";
-import type { IrBindingId, IrUnitId } from "../../src/ir/identity.js";
-import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
-import {
-  PhysicalModuleReservations,
-  type PhysicalReservation,
-  type FunctionReservation,
-  type TypeReservation,
-} from "../../src/wasm/physical/module-reservations.js";
+import { ext, frameFixedFields, frameKernelLedger, get, i32, preparedFrameAllocator } from "./frame-kernel-ledger.js";
+import type { IrUnitId } from "../../src/ir/identity.js";
+import type { ValType } from "../../src/wasm/model/instructions.js";
+import type { FunctionReservation } from "../../src/wasm/physical/module-reservations.js";
 import { createNativePromiseShape } from "../../src/runtime/wasmgc/promise/promise-layout.js";
 import { emitPreparedFrame } from "../../src/runtime/wasmgc/async/prepared-async-frame-engine.js";
 import type {
@@ -44,10 +39,6 @@ import {
   buildUnboxNumberLocals,
 } from "../../src/runtime/wasmgc/values/number-bodies.js";
 
-const ext = { kind: "externref" } as const;
-const i32 = { kind: "i32" } as const;
-const get = (index: number): Instr => ({ op: "local.get", index });
-
 /** Runtime-kernel harness: actual builders and ledger, no source-admission claim or substitute helpers. */
 export function nativePreparedFrameKernel(
   promiseShape = createNativePromiseShape(),
@@ -55,8 +46,7 @@ export function nativePreparedFrameKernel(
   completion: "await" | "return" = "await",
   rejectionTracking = false,
 ) {
-  const module = createEmptyModule(),
-    tx = new PhysicalModuleReservations(module);
+  const { module, tx, fn } = frameKernelLedger();
   const promise = tx.reserveType("promise", promiseShape);
   const reaction = tx.reserveType("reaction", {
     kind: "struct",
@@ -77,8 +67,6 @@ export function nativePreparedFrameKernel(
     mutable: true,
   });
   const promiseRef: ValType = { kind: "ref", typeIdx: promise.typeIndex };
-  const fn = (name: string, params: readonly ValType[], results: readonly ValType[]) =>
-    tx.reserveFunction(name, name, { params, results });
   const sourcePlan = source ? planPreparedNativeAsyncFrame(source) : undefined;
   if (sourcePlan && sourcePlan.kind !== "planned") throw Error(sourcePlan.detail);
   const sourceEntry = sourcePlan
@@ -92,11 +80,7 @@ export function nativePreparedFrameKernel(
       kind: "struct",
       name: "frame",
       fields: [
-        ...["state", "sent", "mode", "abrupt", "error"].map((name, index) => ({
-          name,
-          type: index === 0 || index === 2 ? i32 : ext,
-          mutable: true,
-        })),
+        ...frameFixedFields(),
         { name: "seed", type: ext, mutable: false },
         { name: "result", type: promiseRef, mutable: true },
       ],
@@ -133,17 +117,7 @@ export function nativePreparedFrameKernel(
     reject: fn("settleReject", [ext, ext], [ext]),
   };
   const markHandled = rejectionTracking ? fn("markHandled", [promiseRef], []) : undefined;
-  const tokens = new Map<object, PhysicalReservation>();
-  const handle = <T extends PhysicalReservation & { object: object }>(
-    token: T,
-  ): { bindingId: IrBindingId; target: T["object"] } => {
-    tokens.set(token.object, token);
-    return { bindingId: token.key as IrBindingId, target: token.object };
-  };
-  const struct = (token: TypeReservation) => {
-    if (token.object.kind !== "struct") throw Error("expected struct");
-    return handle(token) as { bindingId: IrBindingId; target: StructTypeDef };
-  };
+  const { handle, struct, allocator, assertCurrent } = preparedFrameAllocator(tx);
   const owner = "native-frame-kernel" as IrUnitId;
   const resources: PreparedFrameResources = {
     owner,
@@ -166,28 +140,8 @@ export function nativePreparedFrameKernel(
     operations: [],
     conversions: [],
     undefinedSource: { kind: "not-required" },
-    allocator: {
-      function(h) {
-        const t = tokens.get(h.target);
-        if (!t || t.kind !== "function") throw Error("foreign function");
-        tx.physicalIndex(t);
-        return { index: t.handle, target: h.target };
-      },
-      type(h) {
-        const t = tokens.get(h.target);
-        if (!t || t.kind !== "type") throw Error("foreign type");
-        return { index: tx.physicalIndex(t), target: h.target };
-      },
-      tag(h) {
-        const t = tokens.get(h.target);
-        if (!t || t.kind !== "tag") throw Error("foreign tag");
-        return { index: tx.physicalIndex(t), target: h.target };
-      },
-    },
-    assertCurrent() {
-      if (tx.state !== "filling") throw Error("wrong transaction phase");
-      tx.physicalIndices([...tokens.values()]);
-    },
+    allocator,
+    assertCurrent,
   };
   const plan: PreparedFramePlan = {
     owner,
@@ -258,6 +212,9 @@ export function nativePreparedFrameKernel(
         unbox: fn("unbox", [ext], [{ kind: "f64" }]),
       }
     : undefined;
+  const undefinedBridge = sourcePlan?.plan.bridges.some((row) => row.role === "async.value.undefined")
+    ? fn("undefined", [], [ext])
+    : undefined;
   const dependencies: NativeFrameDependencies = {
     promise,
     reaction,
@@ -271,6 +228,7 @@ export function nativePreparedFrameKernel(
         ? [
             ["number.box", number.box],
             ["number.unbox", number.unbox],
+            ...(undefinedBridge ? [["async.value.undefined", undefinedBridge] as const] : []),
           ]
         : [],
     ),
@@ -321,6 +279,7 @@ export function nativePreparedFrameKernel(
       });
       tx.defineExport("export:number", "number", number.unbox);
     }
+    if (undefinedBridge) tx.fillFunction(undefinedBridge, { locals: [], body: [{ op: "ref.null.extern" }] });
     tx.fillFunction(grow, { locals: buildGrowLocals(queue), body: buildGrowBody(queue) });
     tx.fillFunction(enqueue, { locals: [], body: buildEnqueueBody(queue) });
     tx.fillFunction(drain, { locals: buildDrainLocals(), body: buildDrainBody(queue) });
