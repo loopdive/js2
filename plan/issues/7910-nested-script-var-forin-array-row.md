@@ -32,13 +32,15 @@ is gone because #7579 brought array literals to the Prepared path; the file was 
 
 The compiled program is correct. Through the Prepared entry with `JS2WASM_VALIDATE_PREPARED=1`, module-init returns
 for `key === "0"`, `[5, 6, 7]` → `"012"`, `[, 1]` → `"1"`, `[]` (no iteration, `key` undefined) and an expando key
-(`"0,1,x,"`), and throws for the wrong `key !== "1"`.
+(`a = [1, 2]; a.x = 1` enumerates `0`, `1`, `x`), and throws for the wrong `key !== "1"`.
 
 ## Implementation Plan
 
 Test-only. The refusal row becomes a row of the file's first node-agreement list (each program runs with node's answer,
 which must return, and a wrong one, which must throw), and a second row covers a hole: `for (var k in [5, , 7])`
 enumerates `"02"`.
+
+Other tests pinning this refusal: none (grep for "register vec for array literal" and the program under `tests/`).
 
 ## Result (2026-12-07)
 
