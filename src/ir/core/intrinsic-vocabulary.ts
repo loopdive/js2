@@ -6,8 +6,9 @@
  * These identifiers name meaning, never a concrete helper, import, or module
  * index. The initial vocabulary deliberately matches the deterministic,
  * exact-arity f64 Math surface certified by `IR_MATH_METHOD_TABLE` (each
- * method's spec arity; a call with fewer or more arguments is adapted per
- * §21.3: a missing one reads NaN, extras are evaluated and dropped). Widening
+ * method's spec arity, except the variadic `min` and `max`; a call with fewer
+ * or more arguments is adapted per §21.3: a missing one reads NaN, extras are
+ * evaluated and dropped). Widening
  * `PURE_MATH_INTRINSIC_IDS` remains the exact source-Math catalogue; other
  * reviewed semantic families are composed into `INTRINSIC_IDS` separately.
  */

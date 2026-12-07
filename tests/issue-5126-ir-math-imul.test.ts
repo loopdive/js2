@@ -117,17 +117,6 @@ const exclusionCases = [
   ["aliased imul", `const imul = Math.imul; export function f(x: number, y: number): number { return imul(x, y); }`],
   ["optional invocation", `export function f(x: number, y: number): number { return Math.imul?.(x, y); }`],
   [
-    "spread arguments",
-    `export function f(x: number, y: number): number { return Math.imul(...([x, y] as [number, number])); }`,
-  ],
-  [
-    "wrong arity",
-    `export function f(x: number, y: number): number {
-      // @ts-expect-error #5126 intentionally exercises extra arity.
-      return Math.imul(x, y, x);
-    }`,
-  ],
-  [
     "non-number argument",
     `export function f(y: number): number {
       const text: string = "2";
@@ -318,6 +307,20 @@ describe("#5126 exact ambient Math.imul IR ownership", () => {
       })),
     } as unknown as IrFunction;
     expect(() => lowerIrFunctionToWasm(malformed, minimalResolver())).toThrowError(/unsupported backend composite/);
+  });
+
+  // #7890: the IR refuses a spread argument list before the claim, and legacy then looks the method up dynamically,
+  // which no native-first environment lowers. Pinned until spread enters the IR's Math arm.
+  it("refuses spread arguments before claim, and the call does not compile natively (#7890)", async () => {
+    const result = await compile(
+      `export function f(x: number, y: number): number { return Math.imul(...([x, y] as [number, number])); }`,
+      { fileName: "issue-5126-spread-arguments.ts", experimentalIR: true, trackIrOutcomes: true },
+    );
+    expect(result.success).toBe(false);
+    expect(result.errors.map((error) => error.message).join("\n")).toContain(
+      "'__get_builtin' (dynamic-shape object/property operation) has no native lowering yet",
+    );
+    expect(result.irCompiledFuncs ?? []).not.toContain("f");
   });
 
   it.each(exclusionCases)("rejects %s before claim", async (label, source) => {
