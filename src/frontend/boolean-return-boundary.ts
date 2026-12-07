@@ -25,7 +25,7 @@ function definitelyExits(statement: ts.Statement): boolean {
 /** A checker candidate only; the actual lowered returns must separately prove boxing. */
 export function sourceBooleanAnyResult(
   checker: ts.TypeChecker,
-  declaration: ts.FunctionDeclaration,
+  declaration: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration,
 ): IrType | undefined {
   if (
     declaration.type?.kind !== ts.SyntaxKind.AnyKeyword ||
@@ -58,7 +58,7 @@ function isExternref(type: IrType | undefined): boolean {
 /** Audit the actual body, including nested early returns and SSA value joins. */
 export function assertSourceBooleanAnyReturns(
   checker: ts.TypeChecker,
-  declaration: ts.FunctionDeclaration,
+  declaration: ts.FunctionDeclaration | ts.MethodDeclaration | ts.ConstructorDeclaration,
   fn: IrFunction,
 ): void {
   if (!sourceBooleanAnyResult(checker, declaration)) return;

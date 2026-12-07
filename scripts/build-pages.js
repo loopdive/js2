@@ -607,6 +607,7 @@ for (const file of [
   "site-nav.js",
   "t262-charts.js",
   "t262-conformance-trend.js",
+  "t262-es5-checkpoints.js",
   "t262-path-comparison.js",
   "t262-view-state.js",
   "trend-chart.js",

@@ -7,7 +7,7 @@
  */
 import { ts, forEachChild } from "../ts-api.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
-import { isStrictContext } from "../shared/is-strict-function.js";
+import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
 import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
@@ -38,15 +38,22 @@ export type HoistedStorage = "cell" | "slot";
 export function functionEntry(
   body: ts.Block,
   resolver: Pick<IrFromAstResolver, "dynamicClosureSignature"> | undefined,
+  checker: ts.TypeChecker,
 ) {
   const declarations = body.statements.filter(
     (statement): statement is ts.FunctionDeclaration =>
       isFunctionLocalDeclaration(statement) && resolver?.dynamicClosureSignature?.(statement) !== undefined,
   );
+  const formals = (body.parent as ts.FunctionLikeDeclaration).parameters;
   const parameters = new Set<string>();
-  for (const parameter of (body.parent as ts.FunctionLikeDeclaration).parameters)
-    for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
-  return { declarations, parameters };
+  for (const parameter of formals) for (const name of collectPatternBindingNames(parameter.name)) parameters.add(name);
+  const overlapsNonSimpleParameters =
+    declarations.some((declaration) => parameters.has(declaration.name!.text)) && !isSimpleParameterList(formals);
+  const names = new Map(hoistedBodyNames(body, checker));
+  // A var retains the incoming binding. A hoisted function initializes that name before the body runs.
+  for (const name of parameters) names.delete(name);
+  for (const declaration of declarations) names.set(declaration.name!.text, "cell");
+  return { declarations, parameters, names, overlapsNonSimpleParameters };
 }
 
 /** Statements whose bindings and values have already been established at entry. */

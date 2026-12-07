@@ -1,11 +1,10 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7354 Perf — every string emit re-authenticated the whole native string plan (a full re-plan of the program).
-// The retained reservation input is now authenticated once when it can no longer change (deeply frozen prepared
-// data): its verdict is permanent. Input that can still change is re-authenticated at every use, as before. These
-// tests pin both halves: a mutation between two emits is refused, and the predicate that decides "can no longer
-// change" rejects every mutable shape. The physical layout audit runs at the ledger's seal (#7354 Perf4), so an
-// alteration of module storage made between or during emits is reported there.
+// (#7702) An emit now authenticates nothing: the reservation checks its input once. These tests pin that the
+// Prepared producers hand over input that can no longer change, that the predicate deciding "can no longer change"
+// rejects every mutable shape, and that the physical layout audit at the ledger's seal (#7354 Perf4) reports an
+// alteration of module storage made after the fill or during the completion check.
 import { describe, expect, it, vi } from "vitest";
 import { createEmptyModule } from "../src/ir/types.js";
 import { PhysicalModuleReservations } from "../src/wasm/physical/module-reservations.js";
@@ -25,7 +24,7 @@ import {
 } from "../src/backend/wasmgc/program/native-string-values.js";
 import { isImmutablePreparedIrValue } from "../src/ir/program/settled-verdict.js";
 
-// Test seam: a write to module storage from inside the emit's completion check.
+// Test seam: a write to module storage from inside the completion check.
 const inject = vi.hoisted(() => ({ write: undefined as (() => void) | undefined }));
 vi.mock("../src/backend/wasmgc/resources/native-string-literals.js", async (original) => {
   const actual = await original<typeof import("../src/backend/wasmgc/resources/native-string-literals.js")>();
@@ -82,7 +81,7 @@ function filled(retain: (demands: ReturnType<typeof demandsOf>, plan: never) => 
   return { input, emit, emitWith, tx, pack, module };
 }
 
-describe("#7354 Perf — one authentication per unchangeable plan state", () => {
+describe("#7354 Perf — string emits of a reserved plan", () => {
   it("the Prepared producers hand over input that can no longer change", () => {
     const { input, emit } = filled((demands, plan) => ({ demands, plan }));
     // The retained input is a frozen copy of these fields.
@@ -96,24 +95,21 @@ describe("#7354 Perf — one authentication per unchangeable plan state", () => 
     }).toThrow(TypeError);
   });
 
-  it("reports a filled global altered after many emits of an authenticated plan at the seal", () => {
-    const { emit, module, tx } = filled((demands, plan) => ({ demands, plan }));
-    for (let count = 0; count < 5; count++) emit();
+  it("reports a filled global altered after the fill at the seal", () => {
+    const { module, tx } = filled((demands, plan) => ({ demands, plan }));
     const global = module.globals.find((row) => row.init.length > 0)!;
     global.init = [];
     expect(() => tx.seal()).toThrow(/altered completed global/);
   });
 
-  it("reports a population changed after many emits of an authenticated plan at the seal", () => {
-    const { emit, module, tx } = filled((demands, plan) => ({ demands, plan }));
-    for (let count = 0; count < 5; count++) emit();
+  it("reports a population changed after the fill at the seal", () => {
+    const { module, tx } = filled((demands, plan) => ({ demands, plan }));
     module.globals.push({ ...module.globals[0]! });
     expect(() => tx.seal()).toThrow(/population/);
   });
 
   it("reports a write made during one completion check at the seal", () => {
-    const { emit, tx, pack, module } = filled((demands, plan) => ({ demands, plan }));
-    emit();
+    const { tx, pack, module } = filled((demands, plan) => ({ demands, plan }));
     const global = module.globals.find((row) => row.init.length > 0)!;
     inject.write = () => {
       global.init = [];
@@ -128,20 +124,6 @@ describe("#7354 Perf — one authentication per unchangeable plan state", () => 
     emit();
     const storage = { binding: { kind: "support", id: "not-planned" } } as never;
     expect(() => emitWith(storage)).toThrow(/outside the closed projection plan/);
-  });
-
-  it("re-authenticates a settled plan after a shared prototype gains a field", () => {
-    const { emit, input } = filled((demands, plan) => ({ demands, plan }));
-    emit();
-    expect(input.outputRequirements).toBeUndefined();
-    const prototype = Object.prototype as { outputRequirements?: unknown };
-    prototype.outputRequirements = { demands: input.demands };
-    try {
-      expect(emit).toThrow(/unexpected output requirements/);
-    } finally {
-      Reflect.deleteProperty(prototype, "outputRequirements");
-    }
-    expect(emit()).toEqual(emit());
   });
 
   it.each(["map", "set"] as const)("refuses a forged frozen %s over mutable storage", (kind) => {
@@ -173,7 +155,8 @@ describe("#7354 Perf — one authentication per unchangeable plan state", () => 
     expect(() => freezePreparedIrRuntimeValue(forged)).toThrow(/mutable or executable context state/);
   });
 
-  // The data vocabulary now brand-checks collections too, so the forged units are refused at planning already.
+  // The forged units sit under a frozen program record, which breaks the producers' bottom-up freezing rule: the
+  // self-checks refuse them at the first question about that record (#7704).
   it("refuses the reviewer's forged program units", () => {
     const demands = demandsOf(`export function run(): string { return "hello"; }`);
     const program = demands.program as unknown as Record<string, unknown>;
@@ -217,7 +200,7 @@ describe("#7354 Perf — one authentication per unchangeable plan state", () => 
       emit();
       inner.set("bogus-unit", 1);
       emit();
-    }).toThrow(/stale or mismatched demand census/);
+    }).toThrow("can still change at (root).units");
   });
 });
 
@@ -233,10 +216,6 @@ describe("#7354 Perf — isImmutablePreparedIrValue", () => {
     ["primitives", 1, true],
     ["a shared frozen node reached twice", frozen({ a: frozen([1]), b: undefined }), true],
     ["an unfrozen record", { a: 1 }, false],
-    ["an unfrozen nested record", frozen({ a: { b: 1 } }), false],
-    ["an unfrozen array", frozen({ a: [1] }), false],
-    ["a frozen record holding a native Map", frozen({ a: frozen(new Map()) }), false],
-    ["a frozen record holding a native Set", frozen({ a: frozen(new Set()) }), false],
     // Its entries are reachable only through Map.prototype, which no authentication applies to a plain object.
     ["a frozen Map with its prototype erased", frozen(Object.setPrototypeOf(new Map(), Object.prototype)), true],
     ["a frozen Map", frozen(new Map()), false],
@@ -251,11 +230,21 @@ describe("#7354 Perf — isImmutablePreparedIrValue", () => {
     ],
     ["a frozen class instance", frozen(new (class Box {})()), false],
     ["a frozen array with a foreign prototype", frozen(Object.setPrototypeOf([1], Object.prototype)), false],
-    ["an accessor", frozen(Object.defineProperty({}, "a", { get: () => 1, enumerable: true })), false],
-    ["a function", frozen({ a: frozen(() => 1) }), false],
     ["a mutable value inside a frozen map", preparedIrReadonlyMap([["k", { v: 1 }]]), false],
     ["a mutable key of a frozen map", preparedIrReadonlyMap([[{ k: 1 }, 1]]), false],
   ] as const)("%s", (_, value, expected) => {
     expect(isImmutablePreparedIrValue(value)).toBe(expected);
+  });
+  // A frozen record is the root of deeply frozen data by its producer's promise (#7704); these break it, and the
+  // self-checks refuse them by the path to the part that can still change.
+  it.each([
+    ["an unfrozen nested record", frozen({ a: { b: 1 } })],
+    ["an unfrozen array", frozen({ a: [1] })],
+    ["a frozen record holding a native Map", frozen({ a: frozen(new Map()) })],
+    ["a frozen record holding a native Set", frozen({ a: frozen(new Set()) })],
+    ["an accessor", frozen(Object.defineProperty({}, "a", { get: () => 1, enumerable: true }))],
+    ["a function", frozen({ a: frozen(() => 1) })],
+  ] as const)("refuses a frozen root over %s", (_, value) => {
+    expect(() => isImmutablePreparedIrValue(value)).toThrow("can still change at (root).a");
   });
 });

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /** Shared source analysis of function returns. */
 import { ts } from "../ts-api.js";
+import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 
 /** True when some `return <expr>` of `body`, outside nested function-likes and classes, satisfies `predicate`. */
 export function someReturnedValue(body: ts.Block, predicate: (value: ts.Expression) => boolean): boolean {
@@ -31,5 +32,16 @@ function declaresBinding(node: ts.Node, alreadyBound?: (declaration: ts.Variable
     !ts.isFunctionLike(node) &&
     !ts.isClassLike(node) &&
     ts.forEachChild(node, (child) => declaresBinding(child, alreadyBound)) === true
+  );
+}
+
+/** Prepared tails that already use the ordinary statement emitter before their implicit return. */
+export function isPreparedFallthroughTail(stmt: ts.Statement, unselected: boolean, regular: boolean): boolean {
+  return (
+    ts.isFunctionDeclaration(stmt) ||
+    (unselected &&
+      (ts.isForInStatement(stmt) ||
+        ts.isLabeledStatement(stmt) ||
+        (regular && ts.isVariableStatement(stmt) && isVarDeclarationList(stmt.declarationList))))
   );
 }
