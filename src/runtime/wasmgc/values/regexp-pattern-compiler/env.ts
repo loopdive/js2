@@ -147,11 +147,14 @@ export const RX_FN_NAMES = [
 
 export type RxFnName = (typeof RX_FN_NAMES)[number];
 
-/** A finished helper function, ready to register under its reserved index. */
-export interface RxFnDefinition {
+/** A helper's symbol and signature, known before its body is built. */
+export interface RxFnSignature {
   readonly name: string;
   readonly params: ValType[];
   readonly results: ValType[];
+}
+/** A helper's built body. */
+export interface RxFnBody {
   readonly locals: LocalDef[];
   readonly body: Instr[];
 }
@@ -170,8 +173,11 @@ export interface RxEnv {
    * `null` when the module does not link it and `\p{…}` refuses.
    */
   readonly propertySpans: readonly number[] | null;
-  /** Registers helper `fn` at `this.fn[fn]`. */
-  readonly define: (fn: RxFnName, definition: RxFnDefinition) => void;
+  /**
+   * Registers helper `fn` at `this.fn[fn]`: its signature now, its body when `body` is called, which reads `fn` and
+   * `tag` then. A linker that reserves from signatures builds each body once its handles exist.
+   */
+  readonly define: (fn: RxFnName, signature: RxFnSignature, body: () => RxFnBody) => void;
 }
 
 const stRef = (E: RxEnv): ValType => ({ kind: "ref", typeIdx: E.st });
@@ -209,18 +215,19 @@ export function defineRxFn(
   withoutState = false,
 ): void {
   const params = withoutState ? extraParams : [stRef(E), ...extraParams];
-  const L = new Locals(params.length);
-  const built = build(L);
-  // Helper bodies rely on zero-initialised i32 locals (counters, flags, the
-  // quantifier kind). Make that explicit: the IR inliner (ir-inline.ts)
-  // relocates a callee's locals into its caller WITHOUT re-zeroing them, so an
-  // inlined copy inside a caller's loop would otherwise see the previous
-  // iteration's values.
-  const zeroInit: X = L.defs.flatMap((def, i) =>
-    def.type.kind === "i32" ? [...c(0), { op: "local.set", index: params.length + i } as Instr] : [],
-  );
-  const body = resolveLabels([...zeroInit, ...built]);
-  E.define(name, { name: `__rx_${name}`, params, results, locals: L.defs, body });
+  E.define(name, { name: `__rx_${name}`, params, results }, () => {
+    const L = new Locals(params.length);
+    const built = build(L);
+    // Helper bodies rely on zero-initialised i32 locals (counters, flags, the
+    // quantifier kind). Make that explicit: the IR inliner (ir-inline.ts)
+    // relocates a callee's locals into its caller WITHOUT re-zeroing them, so an
+    // inlined copy inside a caller's loop would otherwise see the previous
+    // iteration's values.
+    const zeroInit: X = L.defs.flatMap((def, i) =>
+      def.type.kind === "i32" ? [...c(0), { op: "local.set", index: params.length + i } as Instr] : [],
+    );
+    return { locals: L.defs, body: resolveLabels([...zeroInit, ...built]) };
+  });
 }
 
 // ---- accessors -----------------------------------------------------------

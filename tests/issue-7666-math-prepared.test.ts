@@ -2,7 +2,8 @@
 //
 // #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
 // (exp, log, pow, round, sign) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
-// in #7564's call arm. A member still on a legacy formula, another arity and a program-replaced member are refused.
+// in #7564's call arm. A member still on a legacy formula and a program-replaced member are refused; a missing
+// argument reads undefined and an extra one is evaluated and dropped (#7883).
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
@@ -42,6 +43,15 @@ ${"2,0.5|10,-2|1.5,2.5|-2,3|-2,0.5|0,0|0/0,0|2,1024|2,-1075|0.1,3|1/0,-1|-1/0,2|
   .map((pair) => `a = ${pair.split(",")[0]}; b = ${pair.split(",")[1]}; add(Math.pow(a, b));`)
   .join("\n")}
 add(Math.pow("3", { valueOf: function () { return 2; } })); add(Math.pow(null, true));`,
+  ],
+  [
+    "a missing argument reads undefined, an extra one is evaluated and dropped (#7883)",
+    `${ADD}
+var n = 0;
+add(Math.exp()); add(Math.log()); add(Math.pow(2)); add(Math.exp(1, n++)); add(Math.pow(2, 3, n++)); add(n);
+var o = { valueOf: function () { out = out + "v"; return 1; } };
+function extra() { out = out + "f"; }
+add(Math.exp(o, extra()));`,
   ],
   [
     "non-number arguments convert",
@@ -123,8 +133,6 @@ describe("#7666 — what the library does not answer exactly is refused", () => 
     ["Math.atan", "var r = Math.atan(1);"],
     ["Math.asin and Math.acos", "var r = Math.asin(0.5) + Math.acos(0.5);"],
     ["a legacy member beside an exact one", "var r = Math.exp(1) + Math.atan2(1, 2);"],
-    ["Math.exp without an argument", "var r = Math.exp();"],
-    ["Math.exp with an extra argument", "var r = Math.exp(1, 2);"],
     ["a replaced member", "Math.exp = function () { return 7; }; var r = Math.exp(1);"],
     ["a member replaced through an alias", "var M = Math; M.exp = function () { return 7; }; var r = Math.exp(1);"],
     [

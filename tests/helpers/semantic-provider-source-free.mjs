@@ -64,6 +64,8 @@ export function allowedCanonicalPath(path) {
     /^src\/ir\/core\//.test(path) ||
     /^src\/ir\/analysis\/contracts\//.test(path) ||
     path === "src/ir/analysis/alloc-registry.ts" ||
+    path === "src/ir/analysis/async-plan-graph.ts" ||
+    path === "src/ir/analysis/promise-plan-abi.ts" ||
     /^src\/ir\/runtime\/contracts\//.test(path) ||
     /^src\/runtime\/contracts\//.test(path) ||
     /^src\/shared\/contracts\//.test(path) ||
