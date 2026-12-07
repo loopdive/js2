@@ -128,6 +128,13 @@ export interface NativeFrameBridge {
   readonly role: "number.box" | "number.unbox" | "async.value.undefined";
 }
 export type FrameBridge = NativeFrameBridge | { readonly kind: "helper"; readonly bindingId: IrBindingId };
+/** A planned conversion: numeric in place, or a call of bridge `B`. */
+export interface FrameConversionRow<B extends FrameBridge> {
+  readonly from: ValType;
+  readonly to: ValType;
+  readonly operation: FrameNumericConversion | B;
+}
+export type FrameUndefinedSource<B extends FrameBridge> = { readonly kind: "not-required" } | B;
 export type FrameField = {
   readonly name: string;
   readonly type: ValType | { readonly kind: "native-promise" };
@@ -139,12 +146,8 @@ export interface PreparedNativeAsyncFramePlan extends Omit<
 > {
   readonly kind: "native";
   readonly frame: Omit<PreparedHostAsyncFramePlan["frame"], "fields"> & { readonly fields: readonly FrameField[] };
-  readonly conversions: readonly {
-    readonly from: ValType;
-    readonly to: ValType;
-    readonly operation: FrameNumericConversion | NativeFrameBridge;
-  }[];
-  readonly undefinedSource: { readonly kind: "not-required" } | NativeFrameBridge;
+  readonly conversions: readonly FrameConversionRow<NativeFrameBridge>[];
+  readonly undefinedSource: FrameUndefinedSource<NativeFrameBridge>;
   readonly bridges: readonly NativeFrameBridge[];
 }
 

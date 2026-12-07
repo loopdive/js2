@@ -8,7 +8,7 @@ import type {
   PreparedNativeFrameInput,
 } from "../../../ir/program/prepared-async-frame-contracts.js";
 import { preparedIrDataMismatch } from "../../../ir/program/data.js";
-import { FRAME_AUXILIARIES } from "../../../shared/contracts/frame-auxiliaries.js";
+import { ext, FRAME_AUXILIARIES } from "../../../shared/contracts/frame-auxiliaries.js";
 import { assertPreparedIrAsyncRuntimeCurrent } from "../../../ir/runtime/async-attachment.js";
 import type { CurrentPreparedIrAsyncRuntime, PreparedIrFunction } from "../../../ir/runtime/contracts/prepared.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -25,10 +25,9 @@ import type {
   PreparedIrFrameMapping,
 } from "../../../runtime/wasmgc/async/prepared-async-frame-types.js";
 import { NativeFrameBindings } from "./native-frame-bindings.js";
-import { frameValType, mapFrameOperations, type PreparedFrameReservations } from "./prepared-frame-layout.js";
+import { frameValType, type PreparedFrameReservations } from "./prepared-frame-layout.js";
+import { mapFrameOperations } from "./prepared-frame-operations.js";
 
-/** The externref type every native frame signature uses. */
-export const ext = { kind: "externref" } as const;
 const f64 = { kind: "f64" } as const;
 const BRIDGE_SIGNATURES: Record<
   NativeFrameBridge["role"],

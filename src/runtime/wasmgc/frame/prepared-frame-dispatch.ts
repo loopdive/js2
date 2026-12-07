@@ -3,6 +3,7 @@
 import type { Instr, LocalDef, ValType } from "../../../wasm/model/instructions.js";
 import type { WasmFunction } from "../../../wasm/model/module-records.js";
 import { buildStandardTryTable, type StandardEhHandler } from "../../../wasm/physical/exception-control.js";
+import { ext } from "../../../shared/contracts/frame-auxiliaries.js";
 import { defaultSpillInstr } from "./frame-defaults.js";
 import type {
   PreparedFrameCommonResources,
@@ -15,7 +16,6 @@ import type {
 } from "../async/prepared-async-frame-types.js";
 
 const empty = { kind: "empty" } as const;
-export const ext = { kind: "externref" } as const;
 /** The resume mode that delivers an abrupt throw; the frame's mode field (2) holds it. */
 export const THROW_MODE = 2;
 export const get = (index: number): Instr => ({ op: "local.get", index });

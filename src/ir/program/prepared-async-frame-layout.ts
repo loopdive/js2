@@ -12,6 +12,7 @@ import {
 import type { CurrentPreparedIrAsyncRuntime } from "../runtime/contracts/prepared.js";
 import { irCallableBindingKey, irUnitCallableBindingId, irUnitFuncRef } from "../core/callable-bindings.js";
 import { preparedIrCallableSignature } from "./abi-signatures.js";
+import { ext } from "../../shared/contracts/frame-auxiliaries.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { preparedHostAsyncDynamicCarrier } from "./host-async-dynamic.js";
 import type { PreparedIrAbiEntry } from "./prepared-contracts.js";
@@ -22,7 +23,6 @@ import type {
   PreparedAsyncFrameCallable,
   PreparedFrameOutcome,
 } from "./prepared-async-frame-contracts.js";
-export const ext: ValType = { kind: "externref" };
 const i32: ValType = { kind: "i32" };
 
 export class FrameGap extends Error {

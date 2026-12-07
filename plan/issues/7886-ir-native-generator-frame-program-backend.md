@@ -406,14 +406,18 @@ adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepar
   contracts.
 - **One frame-ref mapping.** `frameValType(type, frame, binding)` (`resources/prepared-frame-layout.ts`) maps the
   frame's support ref to its reserved struct, refusing a ref to any other frame, for both the reservation and
-  `bindNativeFrame`. The native resources share one `ext`; the host planner reuses the layout module's.
+  `bindNativeFrame`. Every frame module, IR, backend and runtime, imports the one `ext` that
+  `shared/contracts/frame-auxiliaries.ts` exports (five local copies folded).
 - **Plan rows from the resolver.** A recipe's resolver returns its own plan rows (`bridges` for native, `imports` for
-  host), which `planFrame` adds before the shared rows, so a resolver cannot overwrite them. `bindOperations` binds
+  host), which `planFrame` adds to the shared rows. `ResolverRows` makes a resolver row that names a shared row a
+  compile error. `bindOperations` binds
   the bridges (one signature table) and calls; `bindNativeFrame` is 56 lines.
-- **One operation mapping for host and native frames** (delta review of `ae62e959`).
-  `mapFrameOperations(plan, call, bridge)` (`resources/prepared-frame-layout.ts`) maps the calls, conversions and
-  undefined source onto bound functions for both binders, replacing the host binder's copy. The backend keeps its own
-  `ext` constant: importing the IR layout module's or the runtime engine's would add a layering edge for a constant.
+- **One operation mapping for host and native frames** (delta reviews of `ae62e959` and `006851a0`).
+  `mapFrameOperations(plan, call, bridge)` (`resources/prepared-frame-operations.ts`) maps the calls, conversions and
+  undefined source onto bound functions for both binders, replacing the host binder's copy. The row shapes are one
+  pair of contracts types, `FrameConversionRow<B>` and `FrameUndefinedSource<B>`, used by the native plan, the IR
+  `FrameOperations` and the mapping; the kept kinds are derived from them, and a `Record` over `FrameBridge["kind"]`
+  makes a new bridge kind a compile error.
 - **One planner envelope.** `frameOutcome(input, feature, plan)` (layout module) turns a `FrameGap` into the
   `unsupported` outcome for all three planners; the host planner's copy is folded in. The outcome types are one
   generic `PreparedFrameOutcome<P, F>` in the contracts.
@@ -435,20 +439,21 @@ adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepar
   carrying an async plan, and an async owner carrying a generator plan. Deleting `runtime.plan.kind !== kind` from
   `authenticatedRuntime` fails both (measured).
 
-**Size (measured against `24ed2677`, `src`, files merged from main excluded).** **+460 net**, against
-the +270 estimate. The lead accepted +423 on 2026-12-06, with no gate grant; the shared operation mapping (delta review) adds 37, reported to the lead. Per module:
+**Size (measured against `24ed2677`, `src`, files merged from main excluded).** **+489 net**, against
+the +270 estimate. The lead accepted +423 on 2026-12-06, with no gate grant; the shared operation mapping (delta review) took it to +460, accepted 2026-12-07; the re-review's type and module fixes add 29 more. Per module:
 
 | Module | Net | Why |
 |---|---|---|
-| `backend/wasmgc/resources/native-frame-resources.ts` (new) | +192 | The shared native binder: owner, runtime and association checks, operation binding, function binding, publish |
-| `ir/program/prepared-frame-planning.ts` (new) | +95 | One planner core for host, native async and generator frames, and the native bridge resolver |
+| `backend/wasmgc/resources/native-frame-resources.ts` (new) | +191 | The shared native binder: owner, runtime and association checks, operation binding, function binding, publish |
+| `ir/program/prepared-frame-planning.ts` (new) | +116 | One planner core for host, native async and generator frames, the native bridge resolver, and `ResolverRows` |
 | `backend/wasmgc/async/prepared-async-frame-adapter.ts` | +71 | Split into owner, value, instruction, state and guard functions, plus the generator emitter |
 | `backend/wasmgc/resources/prepared-native-generator-frame.ts` (new) | +61 | The generator resource: reserve and fill, with the re-entrancy TypeError binding |
 | `ir/program/prepared-async-frame-layout.ts` | +41 | `frameOutcome` (one planner envelope), `withResultField`, the plan-kind check, the generator `primary` |
 | `ir/program/prepared-native-generator-frame-plan.ts` (new) | +29 | The generator planner: its recipe and the forced undefined |
-| `ir/program/prepared-async-frame-contracts.ts` | +23 | The generic outcome type, the generator plan type, `PreparedNativeFrameInput` |
-| `shared/contracts/frame-auxiliaries.ts` (new) | +18 | The one role table, below both IR and backend |
-| `backend/wasmgc/resources/prepared-frame-layout.ts` | +60 | The generic reservation over the role table, `frameValType`, and `mapFrameOperations` for both binders |
+| `ir/program/prepared-async-frame-contracts.ts` | +26 | The generic outcome type, the generator plan type, `PreparedNativeFrameInput`, the shared row types |
+| `shared/contracts/frame-auxiliaries.ts` (new) | +19 | The one role table and `ext`, below IR, backend and runtime |
+| `backend/wasmgc/resources/prepared-frame-layout.ts` | +17 | The generic reservation over the role table, and `frameValType` |
+| `backend/wasmgc/resources/prepared-frame-operations.ts` (new) | +50 | `mapFrameOperations` for the host and native binders |
 | `ir/core/async-plan.ts` | +17 | `PLAN_FUNC_KIND` and `planSuspendOperand` |
 | `ir/program/prepared-async-frame-declarations.ts` | +9 | `frameMachinery` reads the role table; the auxiliary key types |
 | `ir/async-linear-prepare.ts` | +6 | The generic profile, `resumeCarrier` |
@@ -456,8 +461,8 @@ the +270 estimate. The lead accepted +423 on 2026-12-06, with no gate grant; the
 | `ir/program-consumer.ts` | +1 | The consumer reads the role table |
 | `ir/runtime/async-attachment.ts` | 0 | Re-exports the two core helpers for the adapter |
 | `ir/program/prepared-async-frame-operations.ts` | +1 | One suspend arm for both kinds |
-| `backend/wasmgc/resources/prepared-async-frame.ts` | −9 | Its reservations type is the generic one; its operation mapping is the shared one |
-| `ir/program/prepared-async-frame-plan.ts` | −17 | The host planner keeps only its resolver, mode and callbacks |
+| `backend/wasmgc/resources/prepared-async-frame.ts` | −12 | Its reservations type is the generic one; its operation mapping is the shared one |
+| `ir/program/prepared-async-frame-plan.ts` | −16 | The host planner keeps only its resolver, mode and callbacks |
 | `ir/program/prepared-native-async-frame-plan.ts` | −42 | The native async planner keeps only its recipe and result field |
 | `backend/wasmgc/resources/prepared-native-async-frame.ts` | −98 | The shared binder took its kind-neutral half |
 

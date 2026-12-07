@@ -19,11 +19,8 @@ import type {
   PreparedFrameFunction,
   PreparedIrAsyncFrameResources,
 } from "../../../runtime/wasmgc/async/prepared-async-frame-types.js";
-import {
-  mapFrameOperations,
-  reservePreparedFrameLayout,
-  type PreparedFrameReservations,
-} from "./prepared-frame-layout.js";
+import { reservePreparedFrameLayout, type PreparedFrameReservations } from "./prepared-frame-layout.js";
+import { mapFrameOperations } from "./prepared-frame-operations.js";
 import { emitPreparedIrAsyncFrame } from "../async/prepared-async-frame-adapter.js";
 
 export type PreparedAsyncFrameReservations = PreparedFrameReservations<"async-function">;

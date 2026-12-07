@@ -15,11 +15,11 @@ import { reservePreparedFrameLayout } from "./prepared-frame-layout.js";
 import type { NativeFrameBindings } from "./native-frame-bindings.js";
 import {
   bindNativeFrame,
-  ext,
   fail,
   type NativeFrameCommonDependencies,
   type NativeFrameOwner,
 } from "./native-frame-resources.js";
+import { ext } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { PreparedAsyncFrameReservations } from "./prepared-async-frame.js";
 
 export interface NativeFrameDependencies extends NativeFrameCommonDependencies {

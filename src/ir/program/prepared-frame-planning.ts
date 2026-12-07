@@ -39,8 +39,27 @@ export function nativeFrameBridges(runtime: CurrentPreparedIrAsyncRuntime) {
   return { bridge, rows: { bridges } };
 }
 
+/** A resolver's own plan rows may not name a row `planFrame` fills. */
+type ResolverRows = {
+  readonly [K in
+    | "owner"
+    | "frame"
+    | "auxiliaries"
+    | "primary"
+    | "values"
+    | "calls"
+    | "conversions"
+    | "undefinedSource"
+    | "entries"]?: never;
+} & { readonly [row: string]: unknown };
+
 /** What distinguishes one frame planner from another; `planFrame` does everything else. */
-interface FrameRecipe<K extends IrAsyncPlan["kind"], L extends FrameRows, B extends FrameBridge, R extends object> {
+interface FrameRecipe<
+  K extends IrAsyncPlan["kind"],
+  L extends FrameRows,
+  B extends FrameBridge,
+  R extends ResolverRows,
+> {
   readonly mode: "host" | "native";
   readonly kind: K;
   readonly layout: (runtime: CurrentPreparedIrAsyncRuntime) => L;
@@ -61,10 +80,12 @@ interface FrameRecipe<K extends IrAsyncPlan["kind"], L extends FrameRows, B exte
  * resolves the bridges, validates every state operation and declares the machinery. It returns the shared plan rows
  * (with the resolver's own), the layout and the planned host callbacks.
  */
-export function planFrame<K extends IrAsyncPlan["kind"], L extends FrameRows, B extends FrameBridge, R extends object>(
-  input: PreparedFrameInput,
-  recipe: FrameRecipe<K, L, B, R>,
-) {
+export function planFrame<
+  K extends IrAsyncPlan["kind"],
+  L extends FrameRows,
+  B extends FrameBridge,
+  R extends ResolverRows,
+>(input: PreparedFrameInput, recipe: FrameRecipe<K, L, B, R>) {
   const { mode, kind } = recipe;
   if (mode === "native" && Object.hasOwn(input, "callbacks")) gap("native frames cannot publish host callbacks");
   const runtime = authenticatedRuntime(input, mode, kind);

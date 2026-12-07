@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { freezePreparedIrValue } from "./data.js";
-import { ext, gap, frameLayout, frameOutcome, withResultField } from "./prepared-async-frame-layout.js";
+import { ext } from "../../shared/contracts/frame-auxiliaries.js";
+import { gap, frameLayout, frameOutcome, withResultField } from "./prepared-async-frame-layout.js";
 import { planFrame } from "./prepared-frame-planning.js";
 import type {
   PreparedHostAsyncFrameInput,

@@ -10,11 +10,11 @@ import { emitPreparedIrGeneratorFrame } from "../async/prepared-async-frame-adap
 import { reservePreparedFrameLayout, type PreparedFrameReservations } from "./prepared-frame-layout.js";
 import {
   bindNativeFrame,
-  ext,
   fail,
   type NativeFrameCommonDependencies,
   type NativeFrameOwner,
 } from "./native-frame-resources.js";
+import { ext } from "../../../shared/contracts/frame-auxiliaries.js";
 
 export type PreparedGeneratorFrameReservations = PreparedFrameReservations<"generator">;
 export interface NativeGeneratorFrameDependencies extends NativeFrameCommonDependencies {

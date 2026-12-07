@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
-const ext = { kind: "externref" } as const;
+/** The externref type of every frame signature, IR, backend and runtime alike. */
+export const ext = { kind: "externref" } as const;
 const i32 = { kind: "i32" } as const;
 
 /**
