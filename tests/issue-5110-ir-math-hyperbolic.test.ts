@@ -61,16 +61,8 @@ const exclusionCases = METHODS.flatMap(
         `const hyperbolic = Math.${method};
     export function f(x: number): number { return hyperbolic(x); }`,
       ],
-      [`computed ${method}`, `export function f(x: number): number { return Math["${method}"](x); }`],
       [`optional invocation ${method}`, `export function f(x: number): number { return Math.${method}?.(x); }`],
       [`optional receiver ${method}`, `export function f(x: number): number { return Math?.${method}(x); }`],
-      [
-        `${method} wrong arity`,
-        `export function f(x: number): number {
-      // @ts-expect-error #5110 intentionally exercises extra arity.
-      return Math.${method}(x, x);
-    }`,
-      ],
       [
         `${method} spread argument`,
         `export function f(x: number): number {

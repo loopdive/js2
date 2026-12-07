@@ -10,6 +10,7 @@ import {
   type NativeObjectAccessRequirements,
 } from "./native-object-access-requirements.js";
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
+import { indexNativeStringValueOwners, type NativeStringValueOwnerIndex } from "./native-string-value-demands.js";
 import { freezePreparedIrValue, preparedIrDataMismatch } from "./data.js";
 import {
   objectResultDefinitions,
@@ -144,6 +145,7 @@ function selectDescriptor(
 function selectedResult(
   source: NativeSourceClosureRequirements,
   access: NativeObjectAccessRequirements,
+  index: NativeStringValueOwnerIndex,
   occurrence: number,
   getOccurrence: number,
   expected: IrType,
@@ -152,10 +154,10 @@ function selectedResult(
   if (!get) return "projection is not attached to its actual ordinary Get";
   if (!before(access, getOccurrence, occurrence))
     return "Get/result projection needs its authenticated control-flow order";
-  const definitions = objectResultDefinitions(access.demands, get.ownerUnitId, "projection");
+  const definitions = objectResultDefinitions(access.demands, index, get.ownerUnitId, "projection");
   const descriptor = selectDescriptor(access, get, definitions, "projection");
   if (typeof descriptor === "string") return descriptor;
-  const semanticDefinitions = objectResultDefinitions(access.demands, get.ownerUnitId, "program");
+  const semanticDefinitions = objectResultDefinitions(access.demands, index, get.ownerUnitId, "program");
   const semantic = selectDescriptor(access, get, semanticDefinitions, "program");
   if (typeof semantic === "string") return semantic;
   const pairedDescriptor = access.uses.find((row) => row.occurrence === descriptor.occurrence);
@@ -176,6 +178,7 @@ function selectedResult(
   if (descriptor.kind === "data") {
     const returnedAllocations = proveObjectResultValue(
       source,
+      index,
       get.ownerUnitId,
       "projection",
       descriptor.value,
@@ -185,7 +188,7 @@ function selectedResult(
     const semanticProof =
       semantic.value === undefined
         ? undefined
-        : proveObjectResultValue(source, get.ownerUnitId, "program", semantic.value, expected, true);
+        : proveObjectResultValue(source, index, get.ownerUnitId, "program", semantic.value, expected, true);
     return returnedAllocations && semanticProof
       ? { ...base, returnedAllocations }
       : "selected data value lacks its actual Boolean/callable producer";
@@ -202,7 +205,7 @@ function selectedResult(
   const { getter, getterIndex } = candidates[0]!;
   if (preparedIrDataMismatch(getter.signature.returnType, expected) !== undefined)
     return "selected getter signature differs from requested logical result";
-  const returnedAllocations = proveObjectGetterReturns(source, getter.liftedUnitId, expected);
+  const returnedAllocations = proveObjectGetterReturns(source, index, getter.liftedUnitId, expected);
   return returnedAllocations
     ? { ...base, getterIndex, returnedAllocations }
     : "selected getter has an unproved or mixed actual return producer";
@@ -232,6 +235,8 @@ function calculate(source: NativeSourceClosureRequirements, access: NativeObject
     source.demands.allocations !== access.demands.allocations
   )
     fail("different prepared program/projection/allocation owner");
+  // Both censuses describe the one program/projection checked above, so one index serves both.
+  const index = indexNativeStringValueOwners(access.demands);
   const uses: NativeObjectResultUse[] = [],
     gaps: NativeObjectResultRequirements["gaps"][number][] = [];
   for (const owner of access.demands.owners) {
@@ -239,16 +244,12 @@ function calculate(source: NativeSourceClosureRequirements, access: NativeObject
     for (const view of ["program", "projection"] as const) {
       const fn = view === "program" ? owner.programFunction : owner.projectedFunction;
       const types = nativeAsyncCallableValueTypes(fn),
-        definitions = objectResultDefinitions(access.demands, owner.unitId, view);
+        definitions = objectResultDefinitions(access.demands, index, owner.unitId, view);
       const population: { get: number | undefined; resultType: IrType | null }[] = [];
-      for (const [occurrence, row] of access.demands.occurrences.entries()) {
+      for (const occurrence of index.occurrences.get(owner.unitId)!) {
+        const row = access.demands.occurrences[occurrence]!;
         const buffer = access.demands.buffers[row.bufferIndex]!;
-        if (
-          buffer.ownerUnitId !== owner.unitId ||
-          buffer.view !== view ||
-          !nativeValueBufferSelected(access.demands, buffer)
-        )
-          continue;
+        if (buffer.view !== view || !nativeValueBufferSelected(index, buffer)) continue;
         const intent = projectedIntent(row.instruction, types);
         if (!intent) continue;
         const get = intent.value === undefined ? undefined : definitions.get(intent.value);
@@ -265,7 +266,7 @@ function calculate(source: NativeSourceClosureRequirements, access: NativeObject
         else if (feature(get?.instruction) !== "js.object.get")
           result = "raw externref projection lacks its actual ordinary Get result";
         else if (view === "program") continue;
-        else result = selectedResult(source, access, occurrence, get!.occurrence, intent.resultType);
+        else result = selectedResult(source, access, index, occurrence, get!.occurrence, intent.resultType);
         if (typeof result === "string") gaps.push({ occurrence, unitId: owner.unitId, detail: result });
         else uses.push(result);
       }

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O1) Whether an identifier reads the global built-in its name names, unchanged: the checker's symbol is
- * declared in lib files only (#7350: or by an expando statement on it), no source declares a binding of that name at
+ * declared in lib files only (#7350: or by an expando statement on it; (#7608) for `globalThis`, the checker's own
+ * symbol, which no file declares), no source declares a binding of that name at
  * any level (a `var`, `let`, `const`, `function`, `class`, parameter, pattern element, import, enum, namespace, …:
  * the checker resolves a script's top-level `function Object(){}` reference to the lib's symbol, so the declaration is
  * looked for by name), and no source assigns the name:
@@ -38,6 +39,17 @@ import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-pro
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
+
+/**
+ * (#7608) `node` reads the global object through the unchanged `globalThis`, as a value: the read #7609's script-level
+ * `this` shares (`dyn.global_object`). `isPristineGlobal` is this module's pristine rule.
+ */
+export function readsGlobalThisObject(
+  node: ts.Node,
+  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+): node is ts.Identifier {
+  return ts.isIdentifier(node) && node.text === "globalThis" && !isNonReferenceName(node) && isPristineGlobal(node);
+}
 
 const isAssignment = (kind: ts.SyntaxKind): boolean =>
   kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
@@ -249,15 +261,6 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
   return { bindings, introductions, escaped, writes, createCallees };
 }
 
-/**
- * (#7697) The standard global this path lacks by design: the IR has no BigInt value (#7525), so its realm has no
- * `BigInt`, as a pre-ES2020 engine. While only the lib declares the name it is absent like a name nothing declares
- * (`typeof` is "undefined", any other read or call throws a ReferenceError), under every write and escape guard of
- * that rule. This diverges from node until the IR has a BigInt value. A standard global this path will provide but
- * does not yet is not absent: every read of it, `typeof` included, refuses by name.
- */
-const UNPROVIDED_GLOBAL = "BigInt";
-
 interface BuiltinGlobalFacts {
   readonly pristine: (identifier: ts.Identifier) => boolean;
   readonly absent: (identifier: ts.Identifier, closedSites: ReadonlySet<ts.Node>) => boolean;
@@ -276,12 +279,14 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
   const { bindings, introductions, escaped, writes, createCallees } = bindingFacts(sourceFiles);
-  const pristine = (identifier: ts.Identifier) => !bindings.has(identifier.text) && libOnly(identifier);
+  // (#7608) The lib declares no `globalThis`: the checker's own symbol has no declaration, which `no-user` accepts.
+  const noUser = makeIrAmbientBindingPredicate(checker, "no-user");
+  const pristine = (identifier: ts.Identifier) =>
+    !bindings.has(identifier.text) && (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
   let globalsMayEscape: boolean | undefined;
-  const unprovided = (identifier: ts.Identifier) => identifier.text === UNPROVIDED_GLOBAL && libOnly(identifier);
   const facts: BuiltinGlobalFacts = {
     pristine,
     absent: (identifier, closedSites) => {
@@ -291,12 +296,12 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
         writtenKeys?.has("__proto__") === false &&
         !introductions.has(name) &&
         writtenKeys?.has(name) === false &&
-        (unprovided(identifier) || !isProvidedGlobalName(name)) &&
+        !isProvidedGlobalName(name) &&
         !REALM_GLOBAL_NAMES.has(name) &&
         !OBJECT_PROTOTYPE_KEYS.has(name) &&
         !Object.hasOwn(Object.prototype, name) &&
         sourceFiles.includes(identifier.getSourceFile()) &&
-        (unprovided(identifier) || checker.getSymbolAtLocation(identifier) === undefined) &&
+        checker.getSymbolAtLocation(identifier) === undefined &&
         !(globalsMayEscape ??= sourceFiles.some(
           (file) => sourceMayWriteGlobalObject(file) || sourceMayWriteUnspelledMember(file),
         )) &&

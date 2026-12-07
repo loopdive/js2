@@ -71,6 +71,18 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
       "inner === null",
     ],
     [
+      "has a fresh identity at each loop entry",
+      `var first, second, before;
+       for (var i = 0; i < 2; i++) {
+         before = f;
+         function f() { return 2; }
+         if (before !== f) throw 1;
+         if (i === 0) first = f; else second = f;
+       }`,
+      "first === second || f !== second || first() !== 2 || second() !== 2",
+      "first !== second",
+    ],
+    [
       "beside a script let of its name: no var binding",
       "let f = 123; { function f() { return 1; } }",
       "f !== 123",
@@ -243,7 +255,16 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
   // Not modelled in 2a; each refuses by name instead of compiling to a wrong value.
   it.each([
     ["a built-in global's name", "{ function parseInt() {} }", "shadows a built-in global"],
-    ["a loop body", "for (var i = 0; i < 1; i++) { function f() {} }", "is in a loop body"],
+    [
+      "its own block binding from a loop body",
+      "for (var i = 0; i < 2; i++) { function f() { return f; } }",
+      "is in a loop body",
+    ],
+    [
+      "a block binding deferred by a sibling closure in a loop body",
+      "var g; for (var i = 0; i < 2; i++) { function f() {} g = function() { return f; }; }",
+      "is in a loop body",
+    ],
     ["two declarations in one block", "{ function f() {} function f() {} }", "is declared twice in one scope"],
     ["a typed-default parameter", "{ function f(a = 1) {} }", "is outside the dynamic closure subset"],
   ])("refuses %s", async (_, source, reason) => {

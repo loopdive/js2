@@ -624,6 +624,30 @@ Measured:
   worker RPC timeout under CPU load, not a test failure.
 - Gates: typecheck, loc, func (also against `origin/main`), coercion-sites, oracle-ratchet, dead-exports.
 
+## 2026-12-03 — re-entered Annex B script blocks
+
+Entering a block inside a script-level loop still creates a fresh function object. The
+Prepared path can reuse the module home for its lexical name when no deferred
+function or class refers to that name and no direct `eval` or `with` can observe the
+home in that scope. The existing declaration evaluation still copies the new
+function to the script binding where Annex B permits that copy. Scope captures
+and dynamic observation continue to refuse admission.
+
+The 34-file Test262 comparison covers 25 original loop-home refusals from the
+9,029-file checkpoint and nine original ES3 `break` controls. It uses Required
+Prepared Standalone WasmGC, pinned Test262 `b363f29d`, upstream `d557875e`,
+and one compiler worker. The original ES3 `S12.8_A3.js` gains verified IR
+execution. The pass count moves from 9/34 to 10/34, with zero losses. Both counts
+include eight verified parser negatives. The remaining 24 reach the independent
+cancelled-binding refusal. With that patch alone the same cohort is 9/34, and
+with both patches it is 10/34. The 24 then split evenly between missing lexical
+`for` initialization, lexical `for-in` heads, and dynamic `for-of` iteration.
+The new ES3 pass carries one unused diagnostic-harness abort body.
+
+The whole Annex B regression file passes 29/29 with Prepared validation enabled.
+JS-host and direct standalone binaries are byte-identical across the original
+and the fresh-identity and deferred-capture controls (six pairs).
+
 ## Review round 1 (RV7321b, head `2c3a877c`): BLOCKER, addressed
 
 - **Must-fix 1, ES-module regression.** An ES module with a top-level `for (var …)` head refused (`not-direct`)

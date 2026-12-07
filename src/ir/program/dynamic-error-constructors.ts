@@ -22,7 +22,7 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { RealmConstructor } from "./builtin-prototype-keys.js";
 import { CARRIER, carried } from "./dynamic-value-chains.js";
-import type { RealmConstruction, RealmConstructionBuilders } from "./dynamic-realm-calls.js";
+import { unlessUndefined, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 
 /** `X(message)` / `new X(message)` of the Error constructor `ctor`, into the instruction's result. */
@@ -43,16 +43,11 @@ export function dynamicErrorConstruction(
       ...create(absent, r),
     ];
   };
-  const converted = (r: IrValueId): IrInstr[] => {
-    const [text, value] = [b.fresh(), b.fresh()];
-    return [...b.stringOf(instr, message!, text), carried(text, value), ...create(value, r)];
-  };
-  if (message === undefined) return none(instr.result!);
-  const held = b.kinds.kindsOf(message);
-  if (!held.includes("undefined")) return converted(instr.result!);
-  const isUndefined = b.fresh();
-  return [
-    ...b.anyKind(instr, ["undefined"], message, isUndefined),
-    b.branch(isUndefined, none, converted, instr.result!, CARRIER),
-  ];
+  const converted =
+    (held: IrValueId) =>
+    (r: IrValueId): IrInstr[] => {
+      const [text, value] = [b.fresh(), b.fresh()];
+      return [...b.stringOf(instr, held, text), carried(text, value), ...create(value, r)];
+    };
+  return unlessUndefined(b, instr, message, { absent: none, present: converted }, instr.result!, CARRIER);
 }

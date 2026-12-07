@@ -16,7 +16,8 @@ import {
   makeIrPrimitiveExpressionClassifier,
 } from "../src/ir/module-bindings.js";
 import { forEachInstrDeep, type IrFunction, type IrInstrIntrinsic } from "../src/ir/nodes.js";
-import { IR_MATH_METHOD_TABLE, planIrCompilation } from "../src/ir/select.js";
+import { IR_MATH_METHOD_TABLE } from "../src/ir/math-method-table.js";
+import { planIrCompilation } from "../src/ir/select.js";
 import { buildImports } from "../src/runtime.js";
 import { ts } from "../src/ts-api.js";
 import { createTestIrFunctionIdentityFactory } from "./helpers/ir-identities.js";

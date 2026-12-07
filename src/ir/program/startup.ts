@@ -90,3 +90,8 @@ export interface IrModuleInitPlan {
   readonly invocation: IrModuleInitInvocationPolicy;
   readonly gaps: readonly IrModuleInitPlanGap[];
 }
+
+/** Whether the program's startup adapter runs this source's init; a called init runs at its call site instead. */
+export function runsAtStartup(plan: IrModuleInitPlan): boolean {
+  return plan.executable && plan.invocation.kind !== "called";
+}

@@ -26,7 +26,8 @@ export function buildOrdinaryObjectHashDefinition(d: ObjectHashResources): { loc
   };
 }
 export function buildOrdinaryObjectKeyEqualsDefinition(d: ObjectKeyResources): { locals: LocalDef[]; body: Instr[] } {
-  return { locals: [], body: buildObjectKeyEqualsBody(d) };
+  // Prepared equality accepts AnyString and checks the common header before flattening.
+  return { locals: [], body: buildObjectKeyEqualsBody(d, false) };
 }
 export function buildOrdinaryObjectFindDefinition(d: ObjectFindResources): { locals: LocalDef[]; body: Instr[] } {
   return {

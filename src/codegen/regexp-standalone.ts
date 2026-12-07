@@ -88,6 +88,7 @@ import { emitRegExpProtoToStringBody } from "./regexp-proto-to-string.js";
 import { emitBuiltinConstructorIdentity } from "./builtin-static-globals.js";
 import { mintDefinedFunc, pushDefinedFunc } from "./func-space.js";
 import { addFuncType, registerStructType } from "./registry/types.js";
+import { escapeRegExpPattern } from "../regexp-compiler/source.js";
 import {
   REGEX_ANCHORED_LITERAL_ALTS_MARKER,
   ReOp,
@@ -102,6 +103,7 @@ import {
 } from "../runtime/contracts/regexp-bytecode.js";
 import {
   buildNativeRegExpType,
+  emitNativeRegExpCreation,
   NATIVE_REGEXP_STRUCT_NAME,
   RE_FIELD_CLASS_TABLE,
   RE_FIELD_FLAGS,
@@ -1006,54 +1008,6 @@ function pushNSlots(fctx: FunctionContext, regexpLocal: number, structTypeIdx: n
   fctx.body.push({ op: "local.get", index: regexpLocal });
   fctx.body.push({ op: "struct.get", typeIdx: structTypeIdx, fieldIdx: RE_FIELD_NSCRATCH });
   fctx.body.push({ op: "i32.add" });
-}
-
-/**
- * EscapeRegExpPattern (ECMA-262 §22.2.6.13.1), used for statically known
- * standalone patterns. Runtime-compiled patterns carry their source string
- * directly and normalize the empty source to `(?:)`. The escaped static form must let
- * `"/" + escaped + "/" + flags` reparse as an equivalent
- * RegularExpressionLiteral:
- * - empty pattern → `"(?:)"` (a bare `//` would lex as a comment);
- * - unescaped `/` outside a class → `\/` (escaped or in-class occurrences
- *   already reparse);
- * - LineTerminators → their escape sequences (they can enter via
- *   `new RegExp("\n")` and would terminate the literal otherwise).
- */
-export function escapeRegExpPattern(pattern: string): string {
-  if (pattern === "") return "(?:)";
-  let out = "";
-  let inClass = false;
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i]!;
-    if (ch === "\\") {
-      const next = i + 1 < pattern.length ? pattern[i + 1]! : null;
-      if (next === null) {
-        // Trailing lone backslash (compilePattern rejects this earlier).
-        out += ch;
-        continue;
-      }
-      // Escaped pair passes through verbatim, unless the escaped char is a
-      // LineTerminator (e.g. new RegExp("\\\n")), which still needs the
-      // escape-sequence spelling to survive re-lexing.
-      if (next === "\n") out += "\\n";
-      else if (next === "\r") out += "\\r";
-      else if (next === "\u2028") out += "\\u2028";
-      else if (next === "\u2029") out += "\\u2029";
-      else out += ch + next;
-      i++;
-      continue;
-    }
-    if (ch === "[") inClass = true;
-    else if (ch === "]") inClass = false;
-    if (ch === "/" && !inClass) out += "\\/";
-    else if (ch === "\n") out += "\\n";
-    else if (ch === "\r") out += "\\r";
-    else if (ch === "\u2028") out += "\\u2028";
-    else if (ch === "\u2029") out += "\\u2029";
-    else out += ch;
-  }
-  return out;
 }
 
 export function ensureStandaloneRegExpStruct(ctx: CodegenContext): number {
@@ -2437,24 +2391,13 @@ function emitStandaloneRegExpStruct(
   if (compiled === null) return null;
 
   const typeIdx = ensureStandaloneRegExpStruct(ctx);
-  // field 0: flags
-  fctx.body.push({ op: "i32.const", value: compiled.flags });
-  // field 1: nGroups
-  fctx.body.push({ op: "i32.const", value: compiled.nGroups });
-  pushRegexI32Array(ctx, fctx, compiled.prog, "prog");
-  // field 3: classTable (ref array<i32>)
-  pushRegexI32Array(ctx, fctx, compiled.classTable, "class_table");
-  // field 4: source string — stored in spec form (§22.2.6.13.1
-  // EscapeRegExpPattern) so the `.source` getter is a plain field read.
-  const srcType = compileStringLiteral(ctx, fctx, escapeRegExpPattern(pattern), node);
-  if (!srcType) return null;
-  // field 5: nScratch — PROGRESS empty-loop guard slots (#1959).
-  fctx.body.push({ op: "i32.const", value: compiled.nScratch });
-  // field 6: lastIndex — fresh RegExp objects start at 0 (§22.2.3.3).
-  fctx.body.push({ op: "f64.const", value: 0 });
-  // fields 7/8: no deferred raw value on a fresh object; field 9: writable.
-  fctx.body.push({ op: "ref.null.extern" }, { op: "i32.const", value: 0 }, { op: "i32.const", value: 0 });
-  fctx.body.push({ op: "struct.new", typeIdx }, ...hostRegExpRegisterInstrs(ctx, typeIdx));
+  const created = emitNativeRegExpCreation(typeIdx, compiled, {
+    emit: (...instructions) => fctx.body.push(...instructions),
+    words: (field) => pushRegexI32Array(ctx, fctx, field === "prog" ? compiled.prog : compiled.classTable, field),
+    source: () => !!compileStringLiteral(ctx, fctx, escapeRegExpPattern(pattern), node),
+  });
+  if (!created) return null;
+  fctx.body.push(...hostRegExpRegisterInstrs(ctx, typeIdx));
   return { kind: "ref", typeIdx };
 }
 
