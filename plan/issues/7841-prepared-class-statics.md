@@ -204,7 +204,7 @@ Rejected alternatives:
 - The new contract is one row in each of the three tables that list contracts, beside its siblings.
 - No budget grant.
 
-## Delivered (2026-12-07, in progress until #7929 lands)
+## Delivered (2026-12-07; `in-progress` until #7929 lands and `main` is merged in)
 
 ### As built
 
@@ -224,12 +224,14 @@ Deviation from the plan: `prepared-class-refusals.ts` grows by one line net (com
 
 ### Measurements
 
-Base: #7844 step B `3b5d094414`; head: this branch `168912a0c6` (same base). Runs 2026-12-06/07, UTC.
+Final: base = #7844 step B's final head `3c949b4280` (a `git archive`); head = this branch `ca1ed9b2ad`, the merge of
+`3c949b4280`. Runs 2026-12-07 01:14–02:50 UTC. A first run against `3b5d094414` / `168912a0c6` (2026-12-06 23:49 and
+23:56 UTC) gave the same numbers in every row.
 
 | Check | Base | Head |
 |---|---|---|
-| `cls-all` (4,538 rows; head run 2026-12-06 23:49) | 102 pass, 1 fail, 4,435 CE | **116 pass** (+14), 2 fail (+1), 4,420 CE; 0 pass → not-pass |
-| `class-other` (5,185 rows; head run 2026-12-06 23:56) | 1,559 pass, 34 fail, 3,579 CE, 13 skip | identical, row for row |
+| `cls-all` (4,538 rows) | 102 pass, 1 fail, 4,435 CE | **116 pass** (+14), 2 fail (+1), 4,420 CE; 0 pass → not-pass |
+| `class-other` (5,185 rows) | 1,559 pass, 34 fail, 3,579 CE, 13 skip | identical, row for row |
 | The 2,694 static-wall rows | refused "a static method (#7841)" | 14 pass, 1 fail, the rest at the next walls of the census table; none at a build-time error in a class member that the base lacks |
 | gc byte-diff, sample corpus (default + wasi) | — | IDENTICAL: 2,226 binaries, 0 differ, 0 crash, 0 order-dependent |
 | Prepared gc / wasi A/B (`cls-sample` 243 + every 10th static-wall row 270 + 4 probes, both targets: 1,034 rows) | — | identical hashes and errors |
