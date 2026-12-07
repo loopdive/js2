@@ -24,7 +24,8 @@ related: [7557, 7350, 7739, 7661]
 The Prepared-path census of 2026-12-07 ran on main `2f3b1b62` over the ES5 edition plus a 2,000-file sample of the rest
 of the corpus. Its fourth-largest bucket is a run-time abort, "call through a value of a built-in the realm cannot call":
 241 files, 153 of them ES5. In every one of the 241, that abort is the file's only compiled abort site. The census
-report is in the T-main-red scratchpad, `census/report.md`.
+method, totals, top buckets and the per-file callee list of this bucket are in
+`plan/log/prepared-census-2026-12-07.md`.
 
 The name is misleading. Most of these files are plain method calls on a dynamic receiver, `arr.filter(cb)`. The call's
 [[Get]] reaches the realm's `%Array.prototype.filter%`. The method call has no rung named `filter`
@@ -34,7 +35,8 @@ The caller's identity ladder has no rung for the method either, and ends in the 
 
 **Which built-in, measured.** A probe was run on `2f3b1b62`. It was a local edit, never committed: it extended the
 caller's fallback with one identity test per function id in `NATIVE_VALUE_INTRINSICS`, each aborting with its id. It
-was run over the 241 files with `prepared-census.mts --harness real`. Files per callee (ES5 in parentheses):
+was run over the 241 files with `prepared-census.mts --harness real`. The probe and the file → callee list are in the
+census log. Files per callee (ES5 in parentheses):
 
 | callee | files (ES5) | | callee | files (ES5) |
 |---|---|---|---|---|
@@ -65,7 +67,15 @@ Today a rung's algorithm is inlined at each method call that names it and again 
 
 **Decision proposed for RV:** each new built-in algorithm is a lifted function of the realm. Its body is the algorithm,
 `(this, args) -> value`, made once per program by `liftHelperFunction`, as the caller itself is. A rung's `test` calls
-that function where the callee is the built-in. The named site and the caller's ladder therefore share one body, and a
+that function where the callee is the built-in.
+
+The seam is the one ToPrimitive already uses (`src/ir/to-primitive-helpers.ts`):
+- one `liftHelperFunction` helper per name, owned by one unit;
+- selected by a `LegalizationProgram` flag set where the owner exists (`sharedToPrimitive`, `source-dynamic-contracts.ts`);
+- with its body written by the legalization (`toPrimitiveBody`, `dynamic-value-chains.ts`).
+
+The built-in algorithms take the same flag-and-owner shape (`sharedBuiltinAlgorithms`, beside `sharedBuiltinCaller`). No
+second mechanism is added, and slice 1's both-forms measurement compares like with like. The named site and the caller's ladder therefore share one body, and a
 site holds one call instead of the algorithm. The Array family's six existing rungs (`pop`, `push`, `indexOf`, `join`,
 `forEach`, `every`) move to the same shape in slice 1, so the family has one form.
 
@@ -84,12 +94,31 @@ Standalone only; no host import. Every algorithm is the spec's, over the realm's
 
 - **`src/ir/program/dynamic-array-callback.ts`.** `arrayCallback(method)` already does forEach/every (§23.1.3.15, .6):
   snapshot the length, IsCallable, a live HasProperty per index.
-  - Parameterise its per-index step by what the method accumulates: `filter` (CreateDataProperty into an ArraySpeciesCreate
-    result, the realm's `Array` only), `map`, `some`.
-  - `reduce`/`reduceRight` add the initial-value search and the direction, a parameter of the one index loop
-    (`indexLoop`, `dynamic-index-loop.ts`). That is not a second loop.
-- **`lastIndexOf`.** It becomes the backward direction of `arrayIndexOf` (`dynamic-array-index-of.ts`, `indexSearch`),
-  one parameter, not a copy.
+  - Parameterise its per-index step by what the method accumulates: `filter` (CreateDataProperty into the
+    ArraySpeciesCreate result), `map`, `some`.
+  - `reduce`/`reduceRight` add the initial-value search (§23.1.3.24 steps 6–8) and run in either direction.
+- **ArraySpeciesCreate (§10.4.2.3)** for `filter`, `map`, `concat`, `slice` and `splice`. No species logic exists in
+  `src/ir/program` today; the one precedent is `dynamic-string-split.ts`'s `%RegExp%` SpeciesConstructor proof.
+  - The rule: where `this` is not an Array, the realm `Array` (step 3).
+  - Where `this` is an Array whose `constructor` [[Get]] answers `undefined` (step 6), the realm `Array`.
+  - Where it answers the realm's `%Array%`, the realm `Array`, provided `%Array%[@@species]` is the realm's own getter,
+    which answers `%Array%`. Slice 1 checks first that the realm row keeps that fixed, as `split` relies on for `%RegExp%`.
+    If the row does not keep it fixed, `%Array%` joins this abort as well until it does.
+  - Any other `constructor` is a named abort, "ArraySpeciesCreate with a constructor other than %Array%". That covers an
+    Array subclass, a patched `constructor`, a non-constructor object, or an object whose `@@species` is read. It is
+    never a silent realm Array.
+  - The `constructor` [[Get]] itself runs (a getter's side effect is observable); only its answer is tested.
+  - One shared `arraySpeciesCreate` helper in a new `dynamic-array-species.ts`, called by all five methods.
+- **The loop gains a direction. This is new work, not reuse.** `indexLoop` and `indexSearch` (`dynamic-index-loop.ts`)
+  both go through `countUp` only today. Slice 1 turns `countUp` into the one loop with a direction (up from start /
+  down from start), shared by `indexLoop` and `indexSearch`. There is no `countDown` copy.
+- **`lastIndexOf`** (§23.1.3.20) is `arrayIndexOf`'s search (`dynamic-array-index-of.ts`) run down. Its `fromIndex` is
+  its own arm (steps 4–6):
+  - absent → len − 1;
+  - ToIntegerOrInfinity, with `-0` → 0;
+  - `−∞` → answer −1 without searching;
+  - ≥ 0 → min(n, len − 1);
+  - < 0 → len + n, and −1 when that is < 0.
 - **`concat`, `slice`, `splice`, `toString`, `toLocaleString`.**
   - `toString` is §23.1.3.36: `join` (`arrayJoin`) where `join` is callable, else `Object.prototype.toString`'s tag,
     which `dynamic-object-tag-call.ts` already answers.
@@ -103,13 +132,31 @@ Standalone only; no host import. Every algorithm is the spec's, over the realm's
 
 ### Slice 2 — String.prototype without RegExp, and Object.prototype.toLocaleString (55 files, 53 ES5)
 
-- **The rows.** `toLowerCase`, `toUpperCase` and their locale forms (one row each; locale-insensitive as the non-Intl
-  realm allows: §22.1.3.28, .29), `concat`, `localeCompare` (code-unit order, the non-Intl definition), `codePointAt`,
-  `trimStart`. They are rows of `string-method-algorithms.ts`'s existing `NativeStringMethod` table, which already does
-  RequireObjectCoercible, ToString and argument conversion.
-- **Case mapping.** It needs a native realm callable. It reuses the native-string case helpers that
-  `string-method-surface.ts` names (`__str_toUpperCase` / `__str_toLowerCase`) as the realm's
-  `js.string.to-upper` / `js.string.to-lower` features. The realm does not get a second case table.
+Per row of `string-method-algorithms.ts`'s `METHODS` (which already does RequireObjectCoercible, ToString and argument
+conversion), what each needs:
+
+| method | kind | runtime body |
+|---|---|---|
+| `toUpperCase`, `toLocaleUpperCase` | `NativeStringMethod`, `native: "js.object.string-to-upper"` | new feature, case body below |
+| `toLowerCase`, `toLocaleLowerCase` | `NativeStringMethod`, `native: "js.object.string-to-lower"` | new feature, case body below (with Final_Sigma) |
+| `trimStart` | `NativeStringMethod`, `native: "js.object.string-trim-start"` | new feature; `buildStringTrimDefinition` (`src/runtime/wasmgc/values/string-trim-body.ts`) gains a side parameter, so trim and trimStart share one builder |
+| `codePointAt` | `NativeStringMethod`, `native: "js.object.string-code-point-at"`, answer `code-point` (a Number, `undefined` past the end) | new feature and body (§22.1.3.4: CodePointAt over the UTF-16 array) |
+| `concat` | `AlgorithmStringMethod` arm | none new: ToString of each argument left to right, folded with the existing `js.string.concat` |
+| `localeCompare` | `AlgorithmStringMethod` arm | none new: ToString of `that`, then the existing `js.string.compare` (code-unit order; the realm has no Intl collation, which §22.1.3.12 permits) |
+
+The locale forms are the plain forms: the realm has no locale data (§22.1.3.27, .28).
+
+**Case mapping body.** Today the bodies of `__str_toUpperCase` / `__str_toLowerCase` are emitted by the legacy codegen
+(`src/codegen/case-convert-native.ts`, `emitNativeCaseConversion`). The `_uni` variants carry the full Unicode mapping:
+the simple and special case tables and Final_Sigma.
+- The Prepared backend needs a body it can reserve from the runtime layer. So the table data and the body builder move to
+  `src/runtime/wasmgc/values/string-case-body.ts`, beside `string-trim-body.ts`.
+- `case-convert-native.ts` then imports them instead of owning them. It is a pure move, with no change to what legacy
+  emits, and that is the only legacy-codegen edit, stated here for the freeze.
+- The new realm features build their bodies with that builder (`native-source-objects.ts`, like `js.object.string-trim`).
+- The mapping is the `_uni` one the spec requires, not ASCII.
+- Acceptance: gc byte identity IDENTICAL over the corpus, which proves the move. There is one case table in the
+  repository, not two.
 - **`Object.prototype.toLocaleString`** (7, ES5 7) is §20.1.3.5, `Invoke(this, "toString")`. It is one row of
   `conversionMethods` (`dynamic-builtin-methods.ts`) beside `toString`/`valueOf`, and lands here.
 
@@ -124,8 +171,14 @@ The 12 Array files above plus `String.prototype.normalize`, `String.prototype.bo
 
 ### Reuse and removal
 
-- The one index loop, the one indexOf search (now two directions), the one string-method table, the one conversion
-  table, the realm's caller (unchanged ABI).
+- Reused:
+  - the ToPrimitive helper seam, for the lifted algorithms;
+  - the one index loop, given a direction, under both `indexLoop` and `indexSearch`;
+  - the one string-method table, the one trim builder and the one case table, moved rather than copied;
+  - `js.string.concat` / `js.string.compare`;
+  - the one conversion table;
+  - the realm's caller, with its ABI unchanged.
+- New: `dynamic-array-species.ts` (one helper) and `dynamic-array-copy.ts` (concat/slice/splice).
 - Removed: the inline copies of the Array rungs at named sites, under the proposed form.
 
 ### Acceptance
@@ -135,14 +188,31 @@ The 12 Array files above plus `String.prototype.normalize`, `String.prototype.bo
     listed in the PR.
   - No pass → not-pass on the ES5 edition (`check:edition-ratchet`).
   - The census bucket shrinks by the slice's file count.
-  - Every algorithm has node-agreement rows in `tests/issue-7914-*.test.ts`. That includes the observable order of
-    getters, `ToPropertyKey` and callbacks, an array-like `this`, a hole, a length shrunk mid-iteration
-    (`15.4.4.20-9-*`), and a non-callable callback's TypeError.
+  - Every algorithm has node-agreement rows in `tests/issue-7914-*.test.ts`. They cover:
+    - the observable order of getters, `ToPropertyKey` and callbacks;
+    - an array-like `this`, a hole, and a length shrunk mid-iteration (`15.4.4.20-9-*`);
+    - a non-callable callback's TypeError;
+    - `lastIndexOf`'s `fromIndex` arms (absent, `-0`, negative, ≥ length, `−∞`).
+  - Species rows for each of filter, map, concat, slice and splice:
+    - a plain Array → realm Array;
+    - an array-like `this` → realm Array;
+    - an Array subclass instance and a patched `constructor` → the named abort, pinned as a refusal row, never a wrong
+      answer;
+    - a `constructor` getter's side effect observed once.
+    The test262 `create-species-*` / `create-ctor-*` files of these five directories are listed with their verdict
+    before and after the slice.
+  - Slice 2: case rows outside ASCII, which need the `_uni` mapping (`'ß'.toUpperCase()`, `'İ'.toLowerCase()`, a
+    Final_Sigma `'ΑΣ'.toLowerCase()`).
 - **Bytes.** gc byte identity IDENTICAL (`byte-diff-corpus`). Prepared byte changes are confined to programs whose realm
   holds the Array (or String) family, with the size change reported (median, max). acorn self-parse `run: completed`.
 - **Code quality.**
-  - Each new algorithm is a row or a parameter of an existing table or loop: forEach/every/filter/map/some/reduce* share
-    one index loop; indexOf/lastIndexOf share one search; the string rows share one table.
+  - Each new algorithm is a row or a parameter of an existing table or loop:
+    - forEach/every/filter/map/some/reduce* share one index loop;
+    - indexOf/lastIndexOf share one search, over one direction-taking `countUp`, with no second loop;
+    - the string rows share one table;
+    - trim/trimStart share one builder;
+    - there is one case table, moved, not copied.
+  - The lifted algorithms use the ToPrimitive helper seam, not a new mechanism.
   - No new module over the LOC budget and no `func-budget-allow`.
   - The fresh-context adversarial review gets the diff and this plan, asks for proof of duplication or inconsistent
     shape, and its verdict is recorded in the PR body.
