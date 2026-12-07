@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { DATE_NOW_ID } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
 import {
   DATE_ID,
@@ -349,7 +350,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       "js.object.set-date-time",
       "js.object.date-utc",
     ]),
-    base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
+    base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_NOW_ID, DATE_UTC_ID],
     pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.

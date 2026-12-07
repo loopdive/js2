@@ -13,6 +13,7 @@ import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-sco
 import { isUndefinedCompareOperand } from "./analysis/operand-admissibility.js";
 import type { AstToIrOptions, IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { enclosingFunctionBody, isFunctionLocalDeclaration } from "./function-declaration-values.js";
+import { onPreparedDynamicLane } from "./function-object-lowering.js";
 
 /**
  * Where a hoisted name lives: a cell when a function inside the body names it (a capture needs the cell), else a slot
@@ -272,10 +273,17 @@ function bindsName(binding: ts.BindingName, name: string): boolean {
   return [...collectPatternBindingNames(binding)].includes(name);
 }
 
-/** Parameter writes through a mapped arguments index share the parameter's existing cell when captured. */
+/**
+ * The names a function body writes, and which of its parameters need a slot. A parameter a function inside shares
+ * lives in its body entry's cell instead (`sharesCell`), when it is written through a mapped arguments index or (#7909)
+ * reassigned in a body the Prepared lane hoists (`hoistFunctionBody`, which a class constructor's `_init` body skips).
+ */
 export function functionMutations(
   fn: ts.FunctionLikeDeclaration,
-  options: Pick<AstToIrOptions, "unselected" | "functionCodeStrict" | "checker">,
+  options: Pick<
+    AstToIrOptions,
+    "unselected" | "functionCodeStrict" | "checker" | "resolver" | "constructorInitClassShape"
+  >,
 ) {
   const mutatedLets = collectMutatedLetNames(fn.body && ts.isBlock(fn.body) ? fn.body : undefined, options.unselected);
   const mapped = new Set<string>();
@@ -286,11 +294,13 @@ export function functionMutations(
         if (index < fn.parameters.length) mapped.add((fn.parameters[index]!.name as ts.Identifier).text);
     }
   }
+  const hoistedBody = onPreparedDynamicLane(options.resolver) && options.constructorInitClassShape === undefined;
   return {
     mutatedLets,
     mutableParameter(parameter: ts.ParameterDeclaration, name: string): boolean {
-      if (!mapped.has(name)) return mutatedLets.has(name);
-      return !options.checker || !sharesCell(parameter, options.checker);
+      if (!mapped.has(name) && !mutatedLets.has(name)) return false;
+      const inCell = mapped.has(name) || hoistedBody;
+      return !inCell || !options.checker || !sharesCell(parameter, options.checker);
     },
   };
 }

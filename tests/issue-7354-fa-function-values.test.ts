@@ -157,12 +157,7 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
     // `var` written after the closure is created is the function's one cell now
     // (tests/issue-7354-l0c-captured-writes.test.ts).
-    // A written parameter: what the slot does not serve yet, each by its own name.
-    [
-      "a nested closure reading a written parameter",
-      "var f = function (a) { var k = function () { return a; }; a = 2; return k(); }; f(1);",
-      'captures non-local binding "a"',
-    ],
+    // (#7909) A nested closure reading a written parameter shares the body entry's cell: an agreement test below.
     // (#7354 L0c) A nested closure writing a parameter shares the carrier's cell now
     // (tests/issue-7354-l0c-captured-writes.test.ts).
     // (#7717) `arguments` aliasing a written parameter: an agreement test below.
@@ -178,6 +173,12 @@ describe("#7354 Fa — function values on the Prepared path", () => {
   // (#7717) A sloppy closure's mapped arguments object aliases its written parameter.
   it("reads `arguments` aliasing a written parameter", () =>
     agreesWithNode("var f = function (a) { a = 2; return arguments[0]; }; var out = String(f(1)) + f(5, 6);"));
+
+  // (#7909) A written parameter a nested closure reads lives in the body entry's cell, as a captured `var` does.
+  it("reads a written parameter from a nested closure", () =>
+    agreesWithNode(
+      "var f = function (a) { var k = function () { return a; }; a = 2; return k(); }; var out = String(f(1));",
+    ));
 
   // (#7354 L0c) JavaScript hoists the `var`: a function body binds a local read before its declaration at entry.
   it("reads a local declared after the closure that reads it", () =>

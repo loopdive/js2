@@ -9,6 +9,7 @@
  * (#7354 M1, C3) Object.prototype's keys, and (#7561) the wrapper prototypes', are the realm catalog's
  * (`OBJECT_PROTOTYPE_KEYS`, read here for every IR reader, `src/ir/realm-keys.ts` re-exports them).
  */
+import { DATE_NOW_METHOD } from "../../shared/contracts/date-now.js";
 import { DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import {
   BIGINT_PROTOTYPE_ID,
@@ -371,6 +372,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   bigint: "BigInt",
+  dateNow: DATE_NOW_METHOD,
   dateUTC: DATE_UTC_METHOD,
   isArray: "isArray",
   array: NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
