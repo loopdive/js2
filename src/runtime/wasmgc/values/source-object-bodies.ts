@@ -19,6 +19,7 @@ import {
 } from "./builtin-function-property-bodies.js";
 import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 import { kernelGetInto } from "./kernel-get-body.js";
+import { ORDINARY_OBJECT_READ_STATUS as status } from "./ordinary-object-access-bodies.js";
 import {
   buildBuiltinFunctionParentStep,
   type BuiltinFunctionPrototypeOperands,
@@ -353,11 +354,13 @@ export function buildSourceObjectSetDefinition(
   };
 }
 /**
- * (#7354 O2b) `js.object.has(object, key)`: the kernel's HasProperty, read as found (status 1). A miss at the realm's
- * Object.prototype (2) is absent, as in the get adapter: its one caller, OrdinaryToPrimitive, takes an absent
- * conversion method for the realm Object.prototype's own. Status 3 traps, as in the get adapter.
+ * Read the kernel's HasProperty status. The probe contract allows an incomplete root so its caller can supply a
+ * fallback. A resolved property observation requires a definite answer. Both trap on an unavailable receiver.
  */
-export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }): SourceObjectDefinition {
+export function buildSourceObjectHasDefinition(d: {
+  readonly has: FuncHandle;
+  readonly requireResolved?: true;
+}): SourceObjectDefinition {
   return {
     locals: [{ name: "status", type: { kind: "i32" } }],
     body: [
@@ -365,11 +368,11 @@ export function buildSourceObjectHasDefinition(d: { readonly has: FuncHandle }):
       { op: "local.get", index: 1 },
       { op: "call", funcIdx: d.has },
       { op: "local.tee", index: 2 },
-      { op: "i32.const", value: 2 },
+      { op: "i32.const", value: d.requireResolved ? status.present : status.needsImplicitPrototype },
       { op: "i32.gt_u" },
       { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
       { op: "local.get", index: 2 },
-      { op: "i32.const", value: 1 },
+      { op: "i32.const", value: status.present },
       { op: "i32.eq" },
     ],
   };

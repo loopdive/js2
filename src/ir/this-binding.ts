@@ -66,7 +66,7 @@ export function planTopLevelThis(sourceGoal: SourceGoalPlan = planSourceGoal()):
     if (node.kind !== ts.SyntaxKind.ThisKeyword) return undefined;
     for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
       if (ts.isSourceFile(parent)) return sourceGoal(parent);
-      if (ts.isFunctionLike(parent) || ts.isClassLike(parent)) return undefined;
+      if ((ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) || ts.isClassLike(parent)) return undefined;
     }
     return undefined;
   };
