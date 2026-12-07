@@ -46,15 +46,18 @@ The base runs were on the tree of #7950 (`942f9d4b`), which has the same helpers
 
 Test helpers only; no `src/` change.
 
-- `prepared-node-agreement.ts`: add `compileAfterRpc(...args)`, which is `yieldToRpc` and then `compile`. Every helper
-  compile goes through it:
+- New `tests/helpers/prepared-compile-after-rpc.ts`:
+  - holds `yieldToRpc`, moved from `prepared-node-agreement.ts`, which re-exports it for the test files that use it;
+  - adds `compileAfterRpc` and `compileMultiAfterRpc`, the Prepared entry's two compiles, each after the yield;
+  - imports no vitest, so `scripts/prepared-byte-identity.mts` can still load the helpers.
+- `prepared-node-agreement.ts`:
   - `runPrepared`, `abortsAtRunTime` and `abortBodies` lose their hand-written yield;
   - `refusal` gains one.
-- `prepared-script-run.ts`: `runPreparedScript` and `preparedScriptRefusal` compile through `compileAfterRpc`.
-- `tests/issue-7906-prepared-helpers-yield-to-rpc.test.ts` pins that both helper files call `compile(` only inside
-  `compileAfterRpc`. It fails on base.
-- **Code quality:** one wrapper replaces three copies of the hand-written yield and closes the three missing ones.
-  `yieldToRpc` stays exported: test files that compile directly use it (40 call sites).
+- `prepared-script-run.ts` (`runPreparedScript`, `preparedScriptRefusal`) and `prepared-proving-programs.ts`
+  (`provingOutcome`) compile through the new module. Before, neither file yielded at all.
+- `tests/issue-7906-prepared-helpers-yield-to-rpc.test.ts` pins that no other file in `tests/helpers/` imports the
+  entry's `compile` or `compileMulti`. It fails on base.
+- **Code quality:** one parameterised wrapper replaces three hand-written yields and closes five missing ones.
 
 ## Not done here
 
@@ -63,5 +66,11 @@ Test helpers only; no `src/` change.
 
 ## Result
 
-See Measurements. `issue-7372-nested-script-var` fails one row ("refuses a for-in head var over an array by name") on
-main without this change as well, so it is not caused here.
+- Node 25.9.0: issue-7372-annexb-script-block-functions exits 0, 31/31.
+- Node 22.23.5, all passing (173/173):
+  - the users of the changed helpers: issue-7380-prepared-production-setting, issue-7746, issue-7375, and six
+    `refusal`/`abortBodies` users;
+  - the pin test.
+- `scripts/prepared-byte-identity.mts --from 0 --to 3` prints the same lines on head and base.
+- `issue-7372-nested-script-var` fails one row ("refuses a for-in head var over an array by name") on main without
+  this change as well, so it is not caused here.

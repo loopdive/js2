@@ -10,13 +10,15 @@ import * as gc from "../../src/codegen/index.js";
 import * as linear from "../../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import {
-  compile,
   requiredPreparedAbortBodies,
   requiredPreparedAbortSites,
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../../src/test262/test262-prepared-entry.js";
 import { abortSiteOf, wasmErrorSite } from "../../scripts/lib/wasm-exn-render.mjs";
+import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
+
+export { yieldToRpc } from "./prepared-compile-after-rpc.js";
 
 export const preparedOptions = (): Test262CompileOptions =>
   ({
@@ -45,19 +47,6 @@ export const runnerOptions = (): Test262CompileOptions => ({
 /** Error diagnostics only: a catch binding read is a harmless warning (`'e' is of type 'unknown'`). */
 const errors = (result: { errors: readonly { message: string; severity?: string }[] }) =>
   result.errors.filter((error) => error.severity !== "warning").map((error) => error.message);
-
-/**
- * A realm compile blocks the vitest worker for tens of seconds. Give vitest's pending RPC reply a moment to arrive and
- * be read first: a reply left unread across a compile past the RPC deadline fails the run ("Timeout calling
- * onTaskUpdate", exit 1). Each program is also kept to well under a minute of compile.
- */
-export const yieldToRpc = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
-
-/** (#7906) `compile` after {@link yieldToRpc}. Every Prepared helper compiles through this, so none skips the yield. */
-export async function compileAfterRpc(...args: Parameters<typeof compile>): ReturnType<typeof compile> {
-  await yieldToRpc();
-  return compile(...args);
-}
 
 /** Compile and run `source` through the strict Prepared entry; it must compile and validate. */
 export async function runPrepared(

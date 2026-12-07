@@ -7,7 +7,7 @@ import * as gc from "../../src/codegen/index.js";
 import * as linear from "../../src/codegen-linear/index.js";
 import { instantiatePreparedArtifact } from "../../src/test262/test262-prepared-runtime.js";
 import { requiredPreparedEmission, type Test262CompileOptions } from "../../src/test262/test262-prepared-entry.js";
-import { compileAfterRpc } from "./prepared-node-agreement.js";
+import { compileAfterRpc } from "./prepared-compile-after-rpc.js";
 
 /**
  * The test262 worker's script options (`scripts/test262-worker.mjs`): the checker's semantic diagnostics are skipped,
