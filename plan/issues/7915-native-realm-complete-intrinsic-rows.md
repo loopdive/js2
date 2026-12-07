@@ -1,0 +1,209 @@
+---
+id: 7915
+title: "Native realm: complete intrinsic rows, so a member query on Date.prototype, RegExp.prototype, Math, Object or the global object stops trapping"
+status: backlog
+sprint: Backlog
+created: 2026-12-07
+updated: 2026-12-07
+priority: high
+feasibility: medium
+reasoning_effort: high
+task_type: implementation
+area: ir, runtime
+goal: ir-full-coverage
+horizon: m
+assignee: "ttraenkler/L7704"
+parent: 7350
+related: [7350, 7739, 7897, 7609, 7561]
+# 2026-12-07: id reserved for ttraenkler/L7704 by the lead (plan-only first; code after the lead accepts the plan).
+---
+
+# #7915: complete intrinsic rows in the native realm
+
+Plan only. The lead reviews it before any code is written.
+
+## Problem (measured)
+
+The census bucket is `native-realm builtins:unmodelled:%X%`, the second-largest trap on the Prepared path. T-main-red
+measured it on main `2f3b1b62` on 2026-12-07 with `scripts/ir-census/prepared-census.mts --harness real`, over the ES5
+list plus a 2,000-file sample of the rest:
+
+- **322 files**, 282 of them ES5.
+- In **305**, this trap is the only compiled abort.
+
+I re-ran the 322 files on main `83fcea00` (2026-12-07): **314 still trap on the same row**, and 8 now pass.
+
+| Row | Files | ES5 | Only blocker | Still trapping on `83fcea00` |
+|---|---|---|---|---|
+| `%Date.prototype%` | 112 | 93 | 111 | 112 |
+| `%GlobalObject%` | 77 | 71 | 64 | 71 |
+| `%RegExp.prototype%` | 68 | 66 | 66 | 68 |
+| `%Math%` | 36 | 27 | 36 | 34 |
+| `%Object%` | 16 | 15 | 16 | 16 |
+| `%Array%`, `%Number%`, `%String%`, `%RegExp%`, `%Date%`, `%Boolean%`, `%Function%` | 13 | 10 | 12 | 13 |
+
+## What "unmodelled" means
+
+A catalog row in `src/runtime/contracts/native-realm-catalog.ts` with `identityOnly` (or `fixed`) is held by its
+identity plus a named few own properties. `modelledRow` drops the rest of the row's `properties`, even though the
+catalog lists them completely.
+
+When a kernel operation reaches such a row for any other key, the outcome cannot be proven, so it calls the row's
+named abort, `<realm>:builtins:unmodelled:<id>` (`buildUnmodelledDispatch`,
+`builtin-function-property-bodies.ts:134`). The operations that reach it are:
+
+- [[Get]] and [[GetOwnProperty]];
+- `hasOwnProperty` and `propertyIsEnumerable`;
+- a [[Set]] or [[Get]] that walks *through* the row as a prototype. For example, `d.myX = 1` on a Date instance has
+  to prove that `Date.prototype` has no setter called `myX`.
+
+The catalog lists the remaining gap itself: `NATIVE_REALM_CATALOG.remaining` contains "complete intrinsic descriptor
+population".
+
+Probes on main `83fcea00`. Each is a script run through the census tool; the files are in `.tmp/c7915/probe/`.
+
+| Probe | Result |
+|---|---|
+| Shape queries on an unimplemented `String.prototype` member (wrapper family) | pass |
+| A call of that member | trap `__js_value_unsupported_at` (unnamed) |
+| `Date.prototype.getDay`; `Date.prototype.hasOwnProperty("nope")`; `d.myX = 1` on a Date | trap `%Date.prototype%` |
+| `Object.getOwnPropertyDescriptor(Math, "sin")` | trap `%Math%` |
+| `getOwnPropertyDescriptor(Object, "getPrototypeOf")` | trap `%Object%` |
+| `this.NaN`; `getOwnPropertyDescriptor(this, "NaN")`; `this.p = 1` | trap `%GlobalObject%` |
+| Script `var v` read as `this.v`; `Object.create(this)` | pass |
+
+What the files do, from a source scan:
+- Most are **shape tests**: `getOwnPropertyDescriptor`, `verifyProperty`, `length`, `name` and `prop-desc` on a
+  member.
+- Many others use **an instance or the row as a descriptor or prototype object**: `Object.create({}, {p: new
+  Date()})` and `defineProperties`. These read `value`, `get`, `configurable` and so on through the partial
+  prototype.
+- A minority **call** a member that has no algorithm, such as Annex B `getYear` and `setYear`.
+
+## Shared representation: the wrapper families' complete-row mechanism, extended
+
+The realm already has the mechanism; it is not used for these rows. The wrapper families (String, Number, Boolean)
+hold their prototype rows whole, with no `identityOnly`. Every member is a catalog row and a
+`NATIVE_VALUE_INTRINSICS` value. It is pinned by the family table `pinnedMembers`
+(`src/ir/program/native-realm-requirements.ts:279`), which holds the members a constant key names, or all of them
+where a key is computed. A call of a member without an algorithm is the dispatcher's run-time abort
+(`src/backend/wasmgc/program/native-realm.ts:341`). So shape queries pass, and only a call traps.
+
+#7915 extends that one mechanism instead of adding per-intrinsic code:
+
+1. **Rows complete by default.**
+   - Date.prototype, RegExp.prototype, Math, the Object statics and the small constructors drop `identityOnly`.
+   - `fixed` stays where the IR answers a member without reading it (RegExp `exec` and the flag accessors, #7826).
+   - Each member that has no algorithm keeps `implementation: "unavailable"`.
+2. **One pinning table.**
+   - Date, RegExp, Math and the Object statics join `pinnedMembers`' family table.
+   - That table is the one place that decides which members a realm holds, in the same row shape as the wrappers
+     and with no new predicate.
+   - The NATIVE_VALUE_INTRINSICS rows are appended, since the list is positional. `MATH_OWN_PROPERTIES_SELECTOR` is
+     `length`, so it moves with them; the plan keeps it last.
+3. **Math's missing members become catalog rows.** Today Math has callable rows only for `pow` and the extrema; the
+   other ES methods are a name list, `mathMethodKeys`. They become `members("Math", …)` rows marked "unavailable",
+   built like Date's.
+4. **The global object** is a different shape and is a separate slice (see below). Its own properties are:
+   - the ES global value properties `NaN`, `Infinity` and `undefined` ({!w, !e, !c});
+   - the global functions and constructors ({w, !e, c});
+   - the script's `var` and function bindings, which are non-configurable;
+   - keys added at run time (`this.p = 1`, `delete this.p`).
+
+   Pieces 1 and 2 cover the first two items, the catalog data. The binding-backed and dynamic keys need #7609's
+   global-object storage, which is not a catalog question.
+
+One named abort for a call stays the follow-up. Today a call of an unavailable member traps as the unnamed
+`__js_value_unsupported_at`. It should name its row (`builtins:unavailable:<id>`) through the same
+`buildUnmodelledDispatch` pattern, so the next census can bucket calls by member. That is one generic arm, not one per
+intrinsic.
+
+## Yield, measured where possible
+
+**Experiment 1 (measured, main `83fcea00`, local and not committed):**
+- **Change:** drop `identityOnly` from `%Date.prototype%` and `%RegExp.prototype%`, and append their member ids to
+  `NATIVE_VALUE_INTRINSICS`.
+- **Run:** the 180 files of those two rows, with `prepared-census.mts --harness real`.
+- **Result: 68 files pass, 66 of them ES5.**
+  - `%RegExp.prototype%`: **41 of 66** ES5 files.
+  - `%Date.prototype%`: **25 of 93** ES5 files.
+- **Not yet passing:**
+  - 40 `getOwnPropertyDescriptor(Date.prototype, "<m>")` files: the descriptor is `undefined`, because the member is
+    not held.
+  - 11 Annex B `getYear` and `setYear` files: calls without an algorithm.
+  - 10 `defineProperty` files: `__js_value_unsupported_at`.
+  - 5 RegExp files still trap on the row.
+  - The rest throw assertions; not yet triaged.
+
+**Experiment 2 (measured):** holding the Date members with their prototype instead of per member changes nothing on
+those 40 descriptor probes. So `heldWith` is not the gap. **Hypothesis, not yet verified:** a constant key passed to
+`Object.getOwnPropertyDescriptor` does not pin the member, because `pinnedMembers` reads `use.constantKey` and the
+Date family is not in its table. Joining the table (piece 2) is the fix this predicts; slice S1 verifies it first.
+
+| Slice | Rows | Single-blocker files (ES5) | Yield |
+|---|---|---|---|
+| S1: Date.prototype + RegExp.prototype complete and in the pinning table | 2 | 177 (156) | **≥66 ES5 measured**; up to ~105 if the 40 descriptor files follow (estimate) |
+| S2: Math + Object statics complete (Math members as catalog rows) | 2 | 52 (42) | estimate ~35 ES5: almost all are shape tests |
+| S3: the small rows (Array, Number, String, RegExp, Date, Boolean, Function) | 7 | 12 (9) | estimate ~8 ES5 |
+| S4: global object: catalog value properties and global functions, then #7609-backed dynamic keys | 1 | 64 (61) | estimate: ~15 from catalog data alone (`NaN`/`Infinity`/descriptor tests); the rest need dynamic global keys |
+| S5: named abort for calls of unavailable members | all | 0 directly | re-buckets the call failures by member |
+
+**Order, by yield per unit of new code:** S1, then S2, then S3, then S4. This differs from the guess of "GlobalObject
+and Math first":
+
+- S1 needs no new mechanism, only rows joining an existing table, and has the largest measured yield.
+- The global object has the most single-blocker files, but most of them need a different mechanism: dynamic and
+  binding-backed own keys. Only its catalog part is cheap.
+
+## Overlap
+
+- **#7350 (parent, built-in globals as values):** #7915 is its remaining item "complete intrinsic descriptor
+  population", done in #7350's own pinning table (B3a, B3b-0, #7561). No second admission path.
+- **#7739 (RegExp.prototype `source` and flags as accessors, in progress):** it touches the same RegExp.prototype row
+  and its `fixed` list. #7915 S1 removes RegExp.prototype's `identityOnly` but keeps `fixed` and #7739's accessors
+  as #7739 lands them. S1 waits for #7739, or rebases onto it; I will check with its lane before starting.
+- **#7897 (Math namespace embeds every library body):** that is the legacy codegen's global object
+  (`standalone-global-object-carriers.ts`), not the Prepared realm. No shared code. S2's new Math rows are
+  "unavailable", so they carry no library bodies; the S2 acceptance criteria pin that.
+- **#7609 (the global object as a realm identity):** S4 builds on its row. The dynamic-key part needs #7609's storage
+  decision; S4 asks the lead before going past the catalog data.
+
+## Implementation Plan
+
+### Modules
+
+All changes stay inside the existing layering:
+- `runtime/contracts/native-realm-catalog.ts`: the rows, `identityOnly` and `NATIVE_VALUE_INTRINSICS`.
+- `ir/program/native-realm-requirements.ts`: the family table in `pinnedMembers` and `HELD_FAMILIES`.
+- `backend/wasmgc/program/native-realm*.ts`: no change expected. The dispatcher already aborts the call of a held
+  member without an algorithm.
+
+### Reuse and duplicates removed
+
+- The wrapper families' complete-row path, reused as is.
+- Math's `mathMethodKeys` name list and `unmodelledMathMethod` disappear once Math's members are catalog rows; the
+  rows become the one source of Math's key set.
+- `provesConstructorOwnMiss` is the one-off precursor of "a complete row proves a miss". S1 checks whether the
+  complete rows make it redundant, and removes it if so.
+
+### Acceptance criteria
+
+**Correctness**
+- Each slice's census figure is measured on the 322-file list with `prepared-census.mts --harness real` on the
+  current main, and recorded in the PR with its base.
+- No pass → not-pass in the ES5 edition gate.
+- Standalone only. gc output byte-identical (`byte-diff-corpus --corpus sample`).
+- `prepared-byte-identity` changes only where a program holds a newly complete row. Each change is explained in the
+  PR.
+
+**Code quality (IR rule)**
+- The new rows join existing tables in the existing row shape: no per-intrinsic predicate and no second pinning path.
+- Net code shrinks or stays flat outside the catalog data: `mathMethodKeys`, `unmodelledMathMethod` and, if
+  redundant, `provesConstructorOwnMiss` go.
+- **Binary size:** no realm gains a member body. Every new row is "unavailable", and `mathOwnProperties` still
+  decides whether Math's keys are held.
+
+### Out of scope
+
+- Algorithms for the unavailable members (Date arithmetic, Annex B `getYear`/`setYear`, Math transcendental
+  functions). Each is its own slice once S5 names its call failures.
