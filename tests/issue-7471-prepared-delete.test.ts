@@ -11,6 +11,7 @@ import {
   abortBodies,
   abortsAtRunTime,
   agreesWithNode,
+  freshRealmOut,
   gapText,
   preparedOptions,
   refusal,
@@ -171,9 +172,17 @@ describe("#7471 slice 1 — delete of an object's or a function's member", () =>
   });
 
   // (#7609) Script-level `this` is the realm's global object, sealed: the delete of its member never answers.
+  // The name is one no `var` declares: a declared `var` the script observes is now a real global-object property.
   it(
     "ends a delete of `this`'s member at the run-time abort",
-    () => abortsAtRunTime("var x = delete this.x;", runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    () => abortsAtRunTime("var out = delete this.y;", runnerOptions(), undefined, (body) => runInNewContext(body, {})),
+    180_000,
+  );
+
+  // (#7609) A script `var` is a non-configurable property of the global object: its delete answers `false`.
+  it(
+    "answers a delete of `this`'s member that a script var declares as node does",
+    () => agreesWithNode('var x = delete this.x; var out = "" + x;', true, runnerOptions(), freshRealmOut),
     180_000,
   );
 });
