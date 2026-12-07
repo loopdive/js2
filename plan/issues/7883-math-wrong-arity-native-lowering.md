@@ -1,9 +1,10 @@
 ---
 id: 7883
 title: "Math calls with a missing or extra argument, or a literal computed key, compile natively; the late-import refusal no longer names standalone"
-status: in-progress
+status: done
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-07
+completed: 2026-12-06
 priority: medium
 feasibility: easy
 reasoning_effort: high
@@ -165,3 +166,8 @@ REQUEST_CHANGES on the `lowerCall` grant only. Fixed:
   `result === null` check goes, because the typed `emitCall` overload answers `IrValueId`.
 - `lowerCall` is back within its budget, and the `func-budget-allow` grant is gone.
 - The wording in `intrinsic-vocabulary.ts` is corrected.
+
+## Merged (2026-12-06)
+
+Merged as PR #7925 on 2026-12-06. Two refusal rows in `tests/issue-7666-math-prepared.test.ts` went stale with it and are
+rewritten as a node-agreement row by #7900.

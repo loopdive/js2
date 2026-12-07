@@ -35,19 +35,19 @@ interface ArrayIndexKeyReservations {
   readonly indexCache: { readonly type: TypeReservation; readonly global: GlobalReservation };
 }
 
-export type NativeRealmArrays = {
+export interface NativeRealmArrays extends ArrayIndexKeyReservations {
   readonly create: FunctionReservation;
   readonly define: FunctionReservation;
-} & (ArrayIndexKeyReservations | { readonly indexKey?: undefined; readonly indexCache?: undefined });
+}
 
 const EXTERNREF = { kind: "externref" } as const;
 
 export function reserveNativeRealmArrays(
   tx: PhysicalModuleReservations,
   key: string,
-  indexKeyStringType?: TypeHandle,
+  indexKeyStringType: TypeHandle,
 ): NativeRealmArrays {
-  const arrays = {
+  return Object.freeze({
     create: tx.reserveFunction(key + ":arrays:create", key + ":array-create", {
       params: [{ kind: "f64" }],
       results: [EXTERNREF],
@@ -56,10 +56,8 @@ export function reserveNativeRealmArrays(
       params: [EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, EXTERNREF, { kind: "f64" }, { kind: "i32" }],
       results: [{ kind: "i32" }],
     }),
-  };
-  return indexKeyStringType === undefined
-    ? Object.freeze(arrays)
-    : Object.freeze({ ...arrays, ...reserveArrayIndexKeys(tx, key, indexKeyStringType) });
+    ...reserveArrayIndexKeys(tx, key, indexKeyStringType),
+  });
 }
 
 function reserveArrayIndexKeys(
@@ -87,9 +85,9 @@ function reserveArrayIndexKeys(
 }
 
 export const nativeRealmArrayInventory = (arrays: NativeRealmArrays) => ({
-  functions: [arrays.create, arrays.define, ...(arrays.indexKey ? [arrays.indexKey] : [])],
-  types: arrays.indexCache ? [arrays.indexCache.type] : [],
-  globals: arrays.indexCache ? [arrays.indexCache.global] : [],
+  functions: [arrays.create, arrays.define, arrays.indexKey],
+  types: [arrays.indexCache.type],
+  globals: [arrays.indexCache.global],
 });
 
 /** The realm's RangeError selector (`js.object.create-error`). */
@@ -120,6 +118,7 @@ export function fillNativeRealmArrays(
     createWithPrototype: d.createWithPrototype,
     findOwn: d.findOrdinary,
     deleteOwn: kernel.functions.deleteOwn.handle,
+    indexKey: arrays.indexKey.handle,
     arrayIndex: kernel.functions.arrayIndex.handle,
     defineDataBody: d.defineDataBody,
     defineAccessorBody: dependencies.defineAccessorBody.handle,
@@ -143,25 +142,23 @@ export function fillNativeRealmArrays(
   };
   tx.fillFunction(arrays.create, buildArrayCreateDefinition(operands));
   tx.fillFunction(arrays.define, buildArrayDefineDefinition(operands));
-  if (arrays.indexKey) {
-    const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
-    const { indexCache } = arrays;
-    const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
-      buildNativeWtf16LiteralInitializer(layout, String(index)),
-    );
-    const arrayType = indexCache.type.typeIndex;
-    tx.fillGlobal(indexCache.global, [
-      ...keys.flat(),
-      { op: "array.new_fixed", typeIdx: arrayType, length: keys.length },
-    ]);
-    tx.fillFunction(
-      arrays.indexKey,
-      buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
-        arrayType,
-        global: tx.physicalIndex(indexCache.global),
-      }),
-    );
-  }
+  const { layout } = nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings;
+  const { indexCache } = arrays;
+  const keys = Array.from({ length: SMALL_INDEX_KEY_COUNT }, (_, index) =>
+    buildNativeWtf16LiteralInitializer(layout, String(index)),
+  );
+  const arrayType = indexCache.type.typeIndex;
+  tx.fillGlobal(indexCache.global, [
+    ...keys.flat(),
+    { op: "array.new_fixed", typeIdx: arrayType, length: keys.length },
+  ]);
+  tx.fillFunction(
+    arrays.indexKey,
+    buildStringIndexKeyDefinition(layout.nativeStrTypeIdx, layout.nativeStrDataTypeIdx, {
+      arrayType,
+      global: tx.physicalIndex(indexCache.global),
+    }),
+  );
 }
 
 /**

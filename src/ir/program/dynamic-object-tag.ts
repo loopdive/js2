@@ -19,6 +19,7 @@ import {
   WRAPPER_OF_PRIMITIVE,
 } from "./builtin-prototype-keys.js";
 import type { ChainBuilders } from "./dynamic-value-chains.js";
+import { realmCall } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
 import { OBJECT_TAG, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -62,14 +63,19 @@ function objectTag(
   value: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
-  const tagged: { id: string; answer: (r: IrValueId) => IrInstr[] }[] = [];
+  const tagged: { id: string; inherited?: boolean; answer: (r: IrValueId) => IrInstr[] }[] = [];
   if (program.objects.globalObject)
     tagged.push({
       id: GLOBAL_OBJECT_ID,
       answer: (r) => b.abortText(instr, "Object.prototype.toString of the global object", r),
     });
   for (const { id, family, name } of REALM_OBJECT_ROWS)
-    if (holdsFamily(program, family)) tagged.push({ id, answer: (r) => [b.text(`[object ${name}]`, r)] });
+    if (holdsFamily(program, family))
+      tagged.push({
+        id,
+        inherited: family === "math" && program.objects.mathOwnProperties,
+        answer: (r) => [b.text(`[object ${name}]`, r)],
+      });
   // (#7732) §21.2.3.5: %BigInt.prototype%'s own @@toStringTag, which the catalog's keys cannot spell.
   if (holdsFamily(program, "bigint"))
     tagged.push({
@@ -78,14 +84,13 @@ function objectTag(
     });
   const ordinary = (r: IrValueId) => ownTag(b, program, instr, value, r);
   return tagged.reduceRight(
-    (otherwise, { id, answer }) =>
+    (otherwise, { id, inherited, answer }) =>
       (r) => {
-        const [object, same] = [b.fresh(), b.fresh()];
-        return [
-          ...b.realmIntrinsic(id, object),
-          b.intrinsic(instr, "js.value.strict_eq", [value, object], same),
-          b.branch(same, answer, otherwise, r),
-        ];
+        const object = b.fresh();
+        const matches = [(r: IrValueId) => [b.intrinsic(instr, "js.value.strict_eq", [value, object], r)]];
+        if (inherited) matches.push((r) => [realmCall("js.object.inherits", [value, object], r)]);
+        const { instrs, cond } = b.disjunction(matches);
+        return [...b.realmIntrinsic(id, object), ...instrs, b.branch(cond, answer, otherwise, r)];
       },
     ordinary,
   )(result);
