@@ -4,7 +4,6 @@
  * the `join` its array holds (else answers Object.prototype.toString's tag), and toLocaleString (§23.1.3.32), join's
  * loop over each element's own toLocaleString.
  */
-import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ReceiverCall } from "./builtin-method-algorithms.js";
 import { realmMethodId } from "./builtin-prototype-keys.js";
@@ -12,10 +11,10 @@ import { STRING_ELEMENTS, arrayLikeReceiver, indexKey, lengthOfArrayLike } from 
 import { identityTest, builtinMethodChain, tagAnswer } from "./dynamic-builtin-methods.js";
 import { indexLoop, readSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { getNamed, realmCall } from "./dynamic-realm-calls.js";
+import { dispatchedCall, getNamed, realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
-import { BOOLEAN, CARRIER, numberConst, statementIf } from "./dynamic-value-types.js";
+import { CARRIER, numberConst, statementIf, booleanOf } from "./dynamic-value-types.js";
 import { appendText, emptyText } from "./slot-instrs.js";
 
 /** An element's text, from the element (never `undefined` or `null`), into `text`. */
@@ -28,24 +27,42 @@ export function arrayJoin(b: ObjectStaticBuilders, call: ReceiverCall, result: I
   return arrayLikeReceiver(b, call, "join", STRING_ELEMENTS, join, result);
 }
 
+/** An algorithm over a call's `this` (the realm's join, in the form the program's rungs answer with). */
+type ReceiverAlgorithm = (b: ObjectStaticBuilders, call: ReceiverCall, result: IrValueId) => IrInstr[];
+
+/** The reason of a call through the dispatcher in a program that has none. */
+const NO_DISPATCHER = "Array method call requires the realm's function dispatcher";
+
 /**
- * toString: Get(array, "join"), then the realm's join on the array where it is %Array.prototype.join%, Call(join,
- * array) where it is any other callable, else Object.prototype.toString's tag of the array.
+ * toString: Get(array, "join"), then `join` (the realm's join, through its String-object guard) on the array where it
+ * is %Array.prototype.join%, Call(join, array) where it is any other callable, else Object.prototype.toString's tag of
+ * the array.
  */
-export function arrayToString(b: ObjectStaticBuilders, call: ReceiverCall, result: IrValueId): IrInstr[] {
+export function arrayToString(
+  b: ObjectStaticBuilders,
+  call: ReceiverCall,
+  join: ReceiverAlgorithm,
+  result: IrValueId,
+): IrInstr[] {
   const { instr } = call;
   const answer =
     (array: IrValueId): Arm =>
     (r) => {
-      const [join, callable] = [b.fresh(), b.fresh()];
-      const read = getNamed(b, array, "join", join);
+      const [method, callable] = [b.fresh(), b.fresh()];
+      const read = getNamed(b, array, "join", method);
       const realmJoin = () =>
-        identityTest(b, instr, realmMethodId("Array.prototype", "join"), join, (s) =>
-          joinElements(b, instr, array, undefined, (element, text) => b.stringOf(instr, element, text), s),
+        identityTest(b, instr, realmMethodId("Array.prototype", "join"), method, (s) =>
+          join(b, { instr, receiver: array, args: [], detached: false }, s),
         );
       const other: Arm = (s) => [
-        ...b.anyKind(instr, ["function"], join, callable),
-        b.branch(callable, (t) => invoke(b, instr, array, join, t), tagAnswer(b, b.program, instr, array), s, CARRIER),
+        ...b.anyKind(instr, ["function"], method, callable),
+        b.branch(
+          callable,
+          (t) => dispatchedCall(b, instr, method, array, [], NO_DISPATCHER, t),
+          tagAnswer(b, b.program, instr, array),
+          s,
+          CARRIER,
+        ),
       ];
       return [...read.instrs, read.get, ...builtinMethodChain(b, [realmJoin], other, CARRIER)(r)];
     };
@@ -64,7 +81,7 @@ export function arrayToLocaleString(b: ObjectStaticBuilders, call: ReceiverCall,
       if (!IS_OBJECT[kind]) return b.abort(instr, "Array.prototype.toLocaleString of a primitive element", r);
       const method = b.fresh();
       const read = getNamed(b, element, "toLocaleString", method);
-      return [...read.instrs, read.get, ...invoke(b, instr, element, method, r)];
+      return [...read.instrs, read.get, ...dispatchedCall(b, instr, method, element, [], NO_DISPATCHER, r)];
     };
     return [
       ...b.kindChain(instr, element, answer, viaObject, b.kinds.kindsOf(element), CARRIER),
@@ -73,19 +90,6 @@ export function arrayToLocaleString(b: ObjectStaticBuilders, call: ReceiverCall,
   };
   const join = (object: IrValueId) => (r: IrValueId) => joinElements(b, instr, object, undefined, localeText, r);
   return arrayLikeReceiver(b, call, "toLocaleString", STRING_ELEMENTS, join, result);
-}
-
-/** Call(`method`, `receiver`) without arguments into `result`; without the dispatcher, the run-time abort. */
-function invoke(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  receiver: IrValueId,
-  method: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  if (!b.program.objects.functions) return b.abort(instr, "Array method call requires the realm's dispatcher", result);
-  const target = irClosureMethodReference(0);
-  return [{ kind: "call", target, args: [receiver, method], result, resultType: CARRIER }];
 }
 
 /**
@@ -116,7 +120,7 @@ function joinElements(
     const [nonfirst, key, element, text] = Array.from({ length: 4 }, b.fresh);
     const absent = b.holds(instr, element, ["undefined", "null"]);
     return [
-      { kind: "binary", op: "f64.gt", lhs: index, rhs: zero, result: nonfirst, resultType: BOOLEAN },
+      booleanOf("f64.gt", index, zero, nonfirst),
       statementIf(nonfirst, append(separatorText)),
       ...indexKey(b, index, key),
       realmCall("js.object.get", [object, key, object], element),

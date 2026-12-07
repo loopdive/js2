@@ -18182,6 +18182,11 @@
       "layer": "ir-program"
     },
     {
+      "path": "src/ir/program/dynamic-array-arguments.ts",
+      "state": "clean",
+      "layer": "ir-program"
+    },
+    {
       "path": "src/ir/program/dynamic-date.ts",
       "state": "clean",
       "layer": "ir-program"
@@ -18276,12 +18281,12 @@
       "nextBoundary": "The shared lift of a derived function (#7777): allocate, record provenance, build and finish; clean once builder.ts and identity.ts are."
     },
     {
-      "path": "src/ir/to-primitive-helpers.ts",
+      "path": "src/ir/shared-helpers.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7354-prepared-path",
-      "nextBoundary": "The Prepared program's shared OrdinaryToPrimitive helpers (#7777): lifts the variants a program calls and names the ir-program helper they are legalized from, like realm-builtin-caller.ts; moves with it."
+      "nextBoundary": "The Prepared program's shared helpers, OrdinaryToPrimitive's (#7777) and the Array.prototype algorithms' (#7914): lifts the ones a program calls and names the ir-program helper they are legalized from, like realm-builtin-caller.ts; moves with it."
     },
     {
       "path": "src/ir/property-read-base-helper.ts",
@@ -18289,7 +18294,7 @@
       "layer": "mixed-needs-split",
       "destination": "frontend-ts",
       "owner": "7756",
-      "nextBoundary": "The Prepared program's shared property read base (#7756): builds the derived function with builder.ts and writes its body with the ir-program chain builders, so it cannot be ir-core; clean once builder.ts is, moving with to-primitive-helpers.ts."
+      "nextBoundary": "The Prepared program's shared property read base (#7756): builds the derived function with builder.ts and writes its body with the ir-program chain builders, so it cannot be ir-core; clean once builder.ts is, moving with shared-helpers.ts."
     },
     {
       "path": "src/ir/realm-builtin-caller.ts",

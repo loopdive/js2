@@ -3,7 +3,7 @@
  * (#7777) The variants of OrdinaryToPrimitive (§7.1.1.1, `ordinary-to-primitive.ts`) a program shares: one per
  * receiver and hint whose algorithm differs. Written out at every conversion site, the algorithm was most of a module
  * that converts often. A site now calls the variant's helper symbol, and the program holds one function per variant
- * its sites call (`src/ir/to-primitive-helpers.ts`), whose body the dynamic-value legalization writes as the algorithm.
+ * its sites call (`src/ir/shared-helpers.ts`), whose body the dynamic-value legalization writes as the algorithm.
  */
 import type { CarrierKind } from "./dynamic-value-kinds.js";
 

@@ -290,7 +290,7 @@ export interface LegalizationProgram {
   readonly numberFormatRadix?: IrFuncRef;
   /**
    * (#7777) A conversion site calls its OrdinaryToPrimitive variant's helper symbol, which the program lifts one
-   * function for (`src/ir/to-primitive-helpers.ts`). Else a site writes the algorithm in place.
+   * function for (`src/ir/shared-helpers.ts`). Else a site writes the algorithm in place.
    */
   readonly sharedToPrimitive?: boolean;
   /**

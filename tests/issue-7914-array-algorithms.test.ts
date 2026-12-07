@@ -131,6 +131,7 @@ var own = [1, 2]; own.join = function () { return "own:" + this.length; };
 var none = [1]; none.join = 5;
 var out = [[1, 2, 3].toString(), [].toString(), own.toString(), none.toString(),
   Array.prototype.toString.call({ join: function () { return "J"; } }), Array.prototype.toString.call({}),
+  Array.prototype.toString.call(new String("ab")),
   [undefined, element, null, element].toLocaleString(), [].toLocaleString(), n].join("|");
 try { Array.prototype.toString.call(undefined); } catch (e) { out += e instanceof TypeError; }`,
   ],
@@ -216,6 +217,16 @@ describe("#7914 — what slice 1 leaves out aborts by name", () => {
       "slice of a String object",
       'var out = Array.prototype.slice.call(new String("ab"), 0).join();',
       "an own-property operation on a String object with a key that may be an index",
+    ],
+    [
+      "toString of a String object holding the realm's join (join's own String-object guard)",
+      'var s = new String("ab"); s.join = Array.prototype.join;\nvar out = Array.prototype.toString.call(s);',
+      "an own-property operation on a String object with a key that may be an index",
+    ],
+    [
+      "a built-in constructor other than %Array%, which may hold a @@species (%RegExp%'s)",
+      "var a = [1, 2]; a.constructor = RegExp;\nvar out = String(a.map(function (x) { return x; }).length);",
+      "ArraySpeciesCreate with a built-in constructor other than %Array%",
     ],
   ])("%s", async (_label, body, reason) => abortsAtRunTime(body + CALLS, runnerOptions(), reason, freshRealmOut), SLOW);
 });

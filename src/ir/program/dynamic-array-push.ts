@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ReceiverCall } from "./builtin-method-algorithms.js";
+import { argumentsFrom } from "./dynamic-array-arguments.js";
 import {
-  argumentsFrom,
   arrayLikeReceiver,
   indexKey,
   lengthOfArrayLike,
@@ -13,7 +13,7 @@ import {
 } from "./dynamic-array-like.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentCount, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, numberConst, numberOf } from "./dynamic-value-types.js";
+import { CARRIER, numberConst, numberOf, booleanOf } from "./dynamic-value-types.js";
 
 const METHOD = "push";
 /** The run-time abort of push with arguments on a String or String object. */
@@ -48,7 +48,7 @@ export function arrayPush(b: ObjectStaticBuilders, call: ReceiverCall, result: I
         ...passed.instrs,
         numberOf("f64.add", length, passed.count, end),
         numberConst(Number.MAX_SAFE_INTEGER, max),
-        { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
+        booleanOf("f64.le", end, max, fits),
         b.branch(
           fits,
           (s) => [

@@ -39,8 +39,8 @@ export interface BuiltinCall {
 }
 
 /**
- * (#7914) A call as an algorithm over its `this` reads it: a {@link BuiltinCall} without the callee, which a shared
- * algorithm's function (`dynamic-array-algorithms.ts`) is not given.
+ * (#7914) A call as an algorithm over its `this` reads it: a {@link BuiltinCall} without its callee, since the
+ * function of a shared algorithm (`dynamic-array-algorithms.ts`) is not given one.
  */
 export type ReceiverCall = Omit<BuiltinCall, "callee" | "radix">;
 

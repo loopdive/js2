@@ -2,37 +2,19 @@
 /**
  * The steps the Array.prototype algorithms (`NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`) share over any array-like `this`:
  * ToObject of the receiver, LengthOfArrayLike (whose read of `length` CreateListFromArrayLike shares,
- * `dynamic-function-methods.ts`), the key of an index, and Set / DeletePropertyOrThrow with `true`.
+ * `dynamic-function-methods.ts`), the key of an index, (#7914) a relative index, an element's HasProperty and Get,
+ * CreateDataPropertyOrThrow on a fresh array, and Set / DeletePropertyOrThrow with `true`.
  */
 import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
-import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
+import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ReceiverCall } from "./builtin-method-algorithms.js";
 import { canMakeWrapper } from "./dynamic-value-kinds.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import {
-  TO_OBJECT,
-  argumentCount,
-  getNamed,
-  isStringObject,
-  realmCall,
-  typeError,
-  typeErrorAnswer,
-} from "./dynamic-realm-calls.js";
-import { bySign, fromEnd, nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
-import {
-  BOOLEAN,
-  CARRIER,
-  F64,
-  STRING,
-  booleanConst,
-  carried,
-  numberConst,
-  statementIf,
-  numberOf,
-} from "./dynamic-value-types.js";
-import { forEachArgument } from "./dynamic-index-loop.js";
+import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { bySign, nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
+import { CARRIER, STRING, booleanOf, carried, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -149,93 +131,13 @@ export function wherePositive(
   const [zero, above] = [b.fresh(), b.fresh()];
   return [
     numberConst(0, zero),
-    { kind: "binary", op: "f64.gt", lhs: value, rhs: zero, result: above, resultType: BOOLEAN },
+    booleanOf("f64.gt", value, zero, above),
     b.branch(above, positive, otherwise, result, CARRIER),
   ];
 }
 
 /**
- * (#7914) `present` over the argument `call` passes at `index`, else `absent`, into `result` of `type`: for an argument
- * whose absence differs from `undefined` (reduce's initial value, lastIndexOf's fromIndex, splice's counts). Known at
- * a method call's site; the vector's count decides in the realm's caller.
- */
-export function whereArgument(
-  b: ObjectStaticBuilders,
-  call: ReceiverCall,
-  index: number,
-  present: (value: IrValueId) => Arm,
-  absent: Arm,
-  result: IrValueId,
-  type: IrType,
-): IrInstr[] {
-  const vector = call.argumentVector;
-  const value = call.args[index];
-  if (vector === undefined || value === undefined) return value === undefined ? absent(result) : present(value)(result);
-  const [count, position, passes] = [b.fresh(), b.fresh(), b.fresh()];
-  return [
-    argumentCount(vector, count),
-    numberConst(index, position),
-    { kind: "binary", op: "f64.gt", lhs: count, rhs: position, result: passes, resultType: BOOLEAN },
-    b.branch(passes, present(value), absent, result, type),
-  ];
-}
-
-/** The arguments a call passes from a position on: their `count` (its `instrs`), and a visit of each. */
-export interface PassedArguments {
-  readonly instrs: IrInstr[];
-  readonly count: IrValueId;
-  /** `visit` of each argument and its position from the first, in order; a vector's in the loop named `name`. */
-  readonly each: (name: string, visit: (value: IrValueId, position: IrValueId) => IrInstr[]) => IrInstr[];
-}
-
-/**
- * (#7914) The arguments `call` passes from `from` on (push's, splice's items): known at a method call's site, read off
- * the vector in the realm's caller.
- */
-export function argumentsFrom(b: ObjectStaticBuilders, call: ReceiverCall, from: number): PassedArguments {
-  const count = b.fresh();
-  const vector = call.argumentVector;
-  if (vector === undefined) {
-    const values = call.args.slice(from);
-    return {
-      instrs: [numberConst(values.length, count)],
-      count,
-      each: (_name, visit) =>
-        values.flatMap((value, position) => {
-          const at = b.fresh();
-          return [numberConst(position, at), ...visit(value, at)];
-        }),
-    };
-  }
-  // From the first argument, the vector's count and index are the count and position themselves.
-  if (from === 0)
-    return {
-      instrs: [argumentCount(vector, count)],
-      count,
-      each: (name, visit) => {
-        const zero = b.fresh();
-        return [numberConst(0, zero), ...forEachArgument(b, name, vector, zero, count, visit)];
-      },
-    };
-  const [total, first, rest] = [b.fresh(), b.fresh(), b.fresh()];
-  return {
-    instrs: [
-      argumentCount(vector, total),
-      numberConst(from, first),
-      numberOf("f64.sub", total, first, rest),
-      ...nonNegative(b, rest, count),
-    ],
-    count,
-    each: (name, visit) =>
-      forEachArgument(b, name, vector, first, total, (value, index) => {
-        const position = b.fresh();
-        return [numberOf("f64.sub", index, first, position), ...visit(value, position)];
-      }),
-  };
-}
-
-/**
- * (#7914) A relative index argument (indexOf's fromIndex, slice's and splice's start and end) into `result`:
+ * (#7914) A relative index argument (indexOf's fromIndex, slice's start and end, splice's start) into `result`:
  * ToIntegerOrInfinity(`value`) counted from `length` where it is negative, clamped to [0, `length`].
  */
 export function relativeIndex(
@@ -251,7 +153,7 @@ export function relativeIndex(
     value,
     (whole, r) => {
       const counted = b.fresh();
-      return [fromEnd(whole, length, counted), ...nonNegative(b, counted, r)];
+      return [numberOf("f64.add", length, whole, counted), ...nonNegative(b, counted, r)];
     },
     (whole, r) => {
       const positive = b.fresh();
@@ -269,6 +171,20 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
     carried(text, key),
   ];
 }
+
+/**
+ * (#7914) The element of `object` at `index`: the instructions of HasProperty(O, ToString(`index`)) into `present`,
+ * and the Get of that key into a value, which the caller runs where it is present.
+ */
+export function indexElement(b: ObjectStaticBuilders, object: IrValueId, index: IrValueId) {
+  const [key, present] = [b.fresh(), b.fresh()];
+  return {
+    has: [...indexKey(b, index, key), realmCall("js.object.has", [object, key], present)],
+    present,
+    get: (value: IrValueId): IrInstr => realmCall("js.object.get", [object, key, object], value),
+  };
+}
+export type IndexElement = ReturnType<typeof indexElement>;
 
 /**
  * (#7914) CreateDataPropertyOrThrow(`target`, `key`, `value`) on a fresh realm array (ArraySpeciesCreate's), whose

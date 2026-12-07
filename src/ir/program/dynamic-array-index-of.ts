@@ -1,20 +1,19 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ReceiverCall } from "./builtin-method-algorithms.js";
+import { whereArgument } from "./dynamic-array-arguments.js";
 import {
   arrayLikeReceiver,
-  indexKey,
+  indexElement,
   lengthOfArrayLike,
   relativeIndex,
-  whereArgument,
   wherePositive,
 } from "./dynamic-array-like.js";
 import { indexSearch, type Direction } from "./dynamic-index-loop.js";
-import { bySign, fromEnd, nonNegative } from "./dynamic-number-steps.js";
+import { bySign, minusOne, nonNegative } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
-import { BOOLEAN, CARRIER, F64, booleanConst, numberConst, numberOf } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, booleanOf, numberConst, numberOf } from "./dynamic-value-types.js";
 
 /** The method that searches in each direction. */
 const METHOD = { up: "indexOf", down: "lastIndexOf" } as const;
@@ -41,18 +40,14 @@ export const arraySearch =
         const [length, start, stopped, zero, hit] = Array.from({ length: 5 }, b.fresh);
         const element = search ?? b.fresh();
         const matches = (index: IrValueId, found: IrValueId): IrInstr[] => {
-          const [key, present] = [b.fresh(), b.fresh()];
+          const at = indexElement(b, object, index);
           return [
-            ...indexKey(b, index, key),
-            realmCall("js.object.has", [object, key], present),
+            ...at.has,
             b.branch(
-              present,
+              at.present,
               (s) => {
                 const value = b.fresh();
-                return [
-                  realmCall("js.object.get", [object, key, object], value),
-                  b.intrinsic(instr, "js.value.strict_eq", [value, element], s),
-                ];
+                return [at.get(value), b.intrinsic(instr, "js.value.strict_eq", [value, element], s)];
               },
               (s) => [booleanConst(false, s)],
               found,
@@ -72,14 +67,7 @@ export const arraySearch =
               numberConst(0, zero),
               ...START_INDEX[direction](b, call, length, start),
               ...indexSearch(b, `${method} index`, start, end, matches, stopped, direction),
-              {
-                kind: "binary",
-                op: direction === "up" ? "f64.lt" : "f64.ge",
-                lhs: stopped,
-                rhs: end,
-                result: hit,
-                resultType: BOOLEAN,
-              },
+              booleanOf(direction === "up" ? "f64.lt" : "f64.ge", stopped, end, hit),
               b.branch(hit, (t) => [b.intrinsic(instr, "js.number.box", [stopped], t)], notFound, s, CARRIER),
             ],
             notFound,
@@ -103,22 +91,18 @@ const START_INDEX: Record<Direction, StartIndex> = {
    * +0), len + n where n < 0 (-∞ and any start below 0 search nothing).
    */
   down: (b, call, length, result) => {
-    const absent: Arm = (r) => {
-      const minusOne = b.fresh();
-      return [numberConst(-1, minusOne), fromEnd(minusOne, length, r)];
-    };
+    const absent: Arm = (r) => minusOne(b, length, r);
     const given =
       (fromIndex: IrValueId): Arm =>
       (r) => {
-        const [one, last] = [b.fresh(), b.fresh()];
+        const last = b.fresh();
         return [
-          numberConst(1, one),
-          numberOf("f64.sub", length, one, last),
+          ...minusOne(b, length, last),
           ...bySign(
             b,
             call.instr,
             fromIndex,
-            (whole, s) => [fromEnd(whole, length, s)],
+            (whole, s) => [numberOf("f64.add", length, whole, s)],
             (whole, s) => {
               const positive = b.fresh();
               return [...nonNegative(b, whole, positive), b.intrinsic(call.instr, "math.min", [positive, last], s)];

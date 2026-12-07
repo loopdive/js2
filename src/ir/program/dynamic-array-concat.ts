@@ -1,19 +1,28 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import { IR_CLOSURE_ARGUMENT, IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { arrayBrandOfKind, type ReceiverCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, createDataProperty, indexKey, setLength } from "./dynamic-array-like.js";
+import { argumentsFrom } from "./dynamic-array-arguments.js";
+import { arrayLikeReceiver, createDataProperty, indexElement, indexKey, setLength } from "./dynamic-array-like.js";
 import { arraySpeciesCreate } from "./dynamic-array-species.js";
 import { indexLoop, readSlot, writeSlot } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { closureCall, realmCall, typeError } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import { realmCall, typeError } from "./dynamic-realm-calls.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  booleanOf,
+  carried,
+  numberConst,
+  numberOf,
+  statementIf,
+} from "./dynamic-value-types.js";
 
 const METHOD = "concat";
 
 /** §23.1.3.2: create the result first, snapshot each spread length, and copy present elements with Has/Get/Define. */
 export function arrayConcat(b: ObjectStaticBuilders, call: ReceiverCall, result: IrValueId): IrInstr[] {
-  const { instr, args, argumentVector } = call;
+  const { instr } = call;
   const arrayBrand = (value: IrValueId, answer: IrValueId) =>
     b.kindChain(
       instr,
@@ -46,8 +55,8 @@ export function arrayConcat(b: ObjectStaticBuilders, call: ReceiverCall, result:
             count,
             F64,
           ),
-          { kind: "binary", op: "f64.add", lhs: start, rhs: count, result: next, resultType: F64 },
-          { kind: "binary", op: "f64.gt", lhs: next, rhs: limit, result: overflow, resultType: BOOLEAN },
+          numberOf("f64.add", start, count, next),
+          booleanOf("f64.gt", next, limit, overflow),
           statementIf(
             overflow,
             typeError({ ...b, carrier: CARRIER }, "Array.prototype.concat result exceeds the maximum safe length"),
@@ -55,14 +64,14 @@ export function arrayConcat(b: ObjectStaticBuilders, call: ReceiverCall, result:
           statementIf(
             spread,
             indexLoop(b, "concat source index", zero, count, (index) => {
-              const [key, has, element, target] = Array.from({ length: 4 }, b.fresh);
+              const [value, target] = [b.fresh(), b.fresh()];
+              const element = indexElement(b, item, index);
               return [
-                ...indexKey(b, index, key),
-                realmCall("js.object.has", [item, key], has),
-                statementIf(has, [
-                  realmCall("js.object.get", [item, key, item], element),
-                  { kind: "binary", op: "f64.add", lhs: start, rhs: index, result: target, resultType: F64 },
-                  ...define(target, element),
+                ...element.has,
+                statementIf(element.present, [
+                  element.get(value),
+                  numberOf("f64.add", start, index, target),
+                  ...define(target, value),
                 ]),
               ];
             }),
@@ -75,17 +84,7 @@ export function arrayConcat(b: ObjectStaticBuilders, call: ReceiverCall, result:
         const spread = b.fresh();
         return [...arrayBrand(item, spread), ...append(item, spread)];
       };
-      const appendArguments = (): IrInstr[] => {
-        if (argumentVector === undefined) return args.flatMap(appendArgument);
-        const count = b.fresh();
-        return [
-          closureCall(IR_CLOSURE_ARGUMENT_COUNT, [argumentVector], count, F64),
-          ...indexLoop(b, "concat argument index", zero, count, (index) => {
-            const item = b.fresh();
-            return [closureCall(IR_CLOSURE_ARGUMENT, [argumentVector, index], item), ...appendArgument(item)];
-          }),
-        ];
-      };
+      const items = argumentsFrom(b, call, 0);
       return [
         numberConst(0, zero),
         numberConst(Number.MAX_SAFE_INTEGER, limit),
@@ -95,7 +94,8 @@ export function arrayConcat(b: ObjectStaticBuilders, call: ReceiverCall, result:
         arraySpeciesCreate(b, instr, receiver, receiverIsArray, zero, out),
         writeSlot(position, zero),
         ...append(receiver, receiverIsArray),
-        ...appendArguments(),
+        ...items.instrs,
+        ...items.each("concat argument index", appendArgument),
         readSlot(position, end),
         ...setLength(b, instr, METHOD, out, lengthKey, end),
       ];

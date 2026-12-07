@@ -5,31 +5,32 @@
  * HasProperty, so a hole is skipped and a length shrunk mid-iteration leaves the later indices absent. They differ
  * only in what each call's answer feeds ({@link STEPS}).
  */
-import { irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { ReceiverCall } from "./builtin-method-algorithms.js";
+import { arrayBrandOfKind, type ReceiverCall } from "./builtin-method-algorithms.js";
+import { whereArgument } from "./dynamic-array-arguments.js";
 import {
+  STRING_ELEMENTS,
   arrayLikeReceiver,
   createDataProperty,
+  indexElement,
   indexKey,
   lengthOfArrayLike,
-  whereArgument,
-  STRING_ELEMENTS,
+  type IndexElement,
 } from "./dynamic-array-like.js";
-import { arraySpeciesCreate, isArrayObject } from "./dynamic-array-species.js";
+import { arraySpeciesCreate } from "./dynamic-array-species.js";
 import { indexLoop, indexSearch, readSlot, writeSlot, type Direction } from "./dynamic-index-loop.js";
+import { minusOne } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { dispatchedCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import {
   BOOLEAN,
   CARRIER,
-  F64,
   booleanConst,
   booleanOf,
   numberConst,
-  statementIf,
   numberOf,
+  statementIf,
 } from "./dynamic-value-types.js";
 
 /** One method's iteration over `object` of `length` elements, once its callback is callable. */
@@ -68,36 +69,23 @@ export const arrayCallback =
     return arrayLikeReceiver(b, call, method, STRING_ELEMENTS, iterate, result);
   };
 
-/** HasProperty(O, ToString(`index`)) into `present`, and the Get of that key into a value. */
-function element(it: Iteration, index: IrValueId) {
-  const [key, present] = [it.b.fresh(), it.b.fresh()];
-  return {
-    has: [...indexKey(it.b, index, key), realmCall("js.object.has", [it.object, key], present)],
-    present,
-    get: (value: IrValueId) => realmCall("js.object.get", [it.object, key, it.object], value),
-  };
-}
-
-/** Call(callback, `receiver`, «...`leading`, value, index, O») of the element at `index`, `feed` over its answer. */
-function callAt(it: Iteration, receiver: IrValueId, leading: readonly IrValueId[], index: IrValueId, feed: Feed) {
+/** The Get of the present `element` at `index`, Call(callback, `receiver`, «...`leading`, value, index, O»), `feed`. */
+function callAt(
+  it: Iteration,
+  receiver: IrValueId,
+  leading: readonly IrValueId[],
+  element: IndexElement,
+  index: IrValueId,
+  feed: Feed,
+): IrInstr[] {
   const { b, call } = it;
   const [value, boxedIndex, answer] = [b.fresh(), b.fresh(), b.fresh()];
   const args = [...leading, value, boxedIndex, it.object];
-  const invoke: IrInstr[] = b.program.objects.functions
-    ? [
-        {
-          kind: "call",
-          target: irClosureMethodReference(args.length),
-          args: [receiver, it.callback, ...args],
-          result: answer,
-          resultType: CARRIER,
-        },
-      ]
-    : b.abort(call.instr, "Array callback requires the realm's function dispatcher", answer);
-  return (get: (value: IrValueId) => IrInstr): IrInstr[] => [
-    get(value),
+  const reason = "Array callback requires the realm's function dispatcher";
+  return [
+    element.get(value),
     b.intrinsic(call.instr, "js.number.box", [index], boxedIndex),
-    ...invoke,
+    ...dispatchedCall(b, call.instr, it.callback, receiver, args, reason, answer),
     ...feed(value, index, answer),
   ];
 }
@@ -117,8 +105,8 @@ function eachAnswer(it: Iteration, feed: Feed): IrInstr[] {
   const thisArg = thisArgument(it);
   const zero = it.b.fresh();
   const visit = (index: IrValueId): IrInstr[] => {
-    const at = element(it, index);
-    return [...at.has, statementIf(at.present, callAt(it, thisArg.value, [], index, feed)(at.get))];
+    const element = indexElement(it.b, it.object, index);
+    return [...element.has, statementIf(element.present, callAt(it, thisArg.value, [], element, index, feed))];
   };
   return [...thisArg.instrs, numberConst(0, zero), ...indexLoop(it.b, "callback index", zero, it.length, visit)];
 }
@@ -144,12 +132,12 @@ const searchStep =
         ];
       };
     const stops = (index: IrValueId, r: IrValueId): IrInstr[] => {
-      const at = element(it, index);
+      const element = indexElement(b, it.object, index);
       return [
-        ...at.has,
+        ...element.has,
         b.branch(
-          at.present,
-          (s) => callAt(it, thisArg.value, [], index, decide(s))(at.get),
+          element.present,
+          (s) => callAt(it, thisArg.value, [], element, index, decide(s)),
           (s) => [booleanConst(false, s)],
           r,
           BOOLEAN,
@@ -160,14 +148,7 @@ const searchStep =
       ...thisArg.instrs,
       numberConst(0, zero),
       ...indexSearch(b, "callback index", zero, it.length, stops, stopped),
-      {
-        kind: "binary",
-        op: stopsOn ? "f64.lt" : "f64.eq",
-        lhs: stopped,
-        rhs: it.length,
-        result: answer,
-        resultType: BOOLEAN,
-      },
+      booleanOf(stopsOn ? "f64.lt" : "f64.eq", stopped, it.length, answer),
       b.intrinsic(call.instr, "js.boolean.box", [answer], result),
     ];
   };
@@ -198,12 +179,12 @@ const collectStep =
       const key = b.fresh();
       return [...indexKey(b, index, key), ...createDataProperty(b, result, key, answer)];
     };
-    // filter defines its selected values at the next index of its own, from 0.
+    // A selected value's index counts selections only: the holes and rejected elements before it do not count.
     const next = filter ? b.slot("filter index", { kind: "f64" }) : undefined;
     const [start, feed] = next === undefined ? [[], mapped] : [[writeSlot(next, zero)], selected(next)];
     return [
       numberConst(0, zero),
-      ...isArrayObject(b, it.object, isArray),
+      ...arrayBrandOfKind(b, it.object, "object")(isArray),
       arraySpeciesCreate(b, call.instr, it.object, isArray, filter ? zero : it.length, result),
       ...start,
       ...eachAnswer(it, feed),
@@ -219,42 +200,38 @@ const reduceStep =
   (direction: Direction): Step =>
   (it, result) => {
     const { b, call } = it;
-    const [zero, one, last, noThis, initially, ended, isSeeded] = Array.from({ length: 7 }, b.fresh);
+    const [zero, last, noThis, initially, isSeeded] = Array.from({ length: 5 }, b.fresh);
     const accumulator = b.slot("reduce accumulator", { kind: "externref" });
-    const seeded = b.slot("reduce seeded", { kind: "f64" });
+    const seeded = b.slot("reduce seeded", { kind: "i32" });
     const accumulate: Feed = (_value, _index, answer) => [writeSlot(accumulator, answer)];
     const visit = (index: IrValueId): IrInstr[] => {
-      const at = element(it, index);
-      const [value, flag, called, previous] = Array.from({ length: 4 }, b.fresh);
+      const element = indexElement(b, it.object, index);
+      const [value, called, previous, yes] = Array.from({ length: 4 }, b.fresh);
       return [
-        ...at.has,
-        statementIf(at.present, [
-          readSlot(seeded, flag),
-          booleanOf("f64.eq", flag, one, called),
+        ...element.has,
+        statementIf(element.present, [
+          readSlot(seeded, called, BOOLEAN),
           statementIf(
             called,
-            [readSlot(accumulator, previous, CARRIER), ...callAt(it, noThis, [previous], index, accumulate)(at.get)],
-            [at.get(value), writeSlot(accumulator, value), writeSlot(seeded, one)],
+            [readSlot(accumulator, previous, CARRIER), ...callAt(it, noThis, [previous], element, index, accumulate)],
+            [element.get(value), writeSlot(accumulator, value), booleanConst(true, yes), writeSlot(seeded, yes)],
           ),
         ]),
       ];
     };
     const seed =
       (initial: IrValueId): Arm =>
-      (r) => [writeSlot(accumulator, initial), numberConst(1, r)];
+      (r) => [writeSlot(accumulator, initial), booleanConst(true, r)];
     // Down counts from len - 1 to 0, both included.
     const [start, end] = direction === "up" ? [zero, it.length] : [last, zero];
-    const lastIndex: IrInstr[] = direction === "up" ? [] : [numberOf("f64.sub", it.length, one, last)];
     return [
       numberConst(0, zero),
-      numberConst(1, one),
-      ...lastIndex,
+      ...(direction === "up" ? [] : minusOne(b, it.length, last)),
       b.intrinsic(call.instr, "js.value.undefined", [], noThis),
-      ...whereArgument(b, call, 1, seed, (r) => [numberConst(0, r)], initially, F64),
+      ...whereArgument(b, call, 1, seed, (r) => [booleanConst(false, r)], initially, BOOLEAN),
       writeSlot(seeded, initially),
       ...indexLoop(b, "reduce index", start, end, visit, direction),
-      readSlot(seeded, ended),
-      booleanOf("f64.eq", ended, one, isSeeded),
+      readSlot(seeded, isSeeded, BOOLEAN),
       b.branch(
         isSeeded,
         (r) => [readSlot(accumulator, r, CARRIER)],

@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O4, O2b) The realm calls the dynamic-value legalization writes: a `js.object.*` contract call
- * ({@link realmCall}), a caller-route callable ({@link closureCall}), a named Get ({@link getNamed}), the test of a
+ * ({@link realmCall}), a caller-route callable ({@link closureCall}), (#7914) a call through the dispatcher
+ * ({@link dispatchedCall}), a named Get ({@link getNamed}), the test of a
  * String object ({@link isStringObject}), and the TypeError the legalization raises itself (a nullish member read, an
  * object without a usable conversion method), also as an arm answering `undefined` ({@link typeErrorAnswer}).
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import { IR_CLOSURE_ARGUMENT_COUNT } from "../core/closure-invocation-callables.js";
+import { IR_CLOSURE_ARGUMENT_COUNT, irClosureMethodReference } from "../core/closure-invocation-callables.js";
 import type { IrType } from "../core/types.js";
 import { irIntrinsicFuncRef } from "../core/callable-bindings.js";
 import type { OrdinaryObjectRuntimeFeature } from "../runtime/contracts/manifest.js";
@@ -19,6 +20,7 @@ import {
   type RealmConstructor,
 } from "./builtin-prototype-keys.js";
 import type { Arm, ChainBuilders } from "./dynamic-value-chains.js";
+import type { LegalizationProgram } from "./dynamic-value-kinds.js";
 import { BOOLEAN, CARRIER, F64, carried } from "./dynamic-value-types.js";
 
 const I32: IrType = Object.freeze({ kind: "val", val: Object.freeze({ kind: "i32" }) });
@@ -56,6 +58,24 @@ export const closureCall = (
 /** The number of arguments in a caller vector as an f64. */
 export const argumentCount = (vector: IrValueId, result: IrValueId): IrInstr =>
   closureCall(IR_CLOSURE_ARGUMENT_COUNT, [vector], result, F64);
+
+/**
+ * (#7914) Call(`callee`, `receiver`, `args`) through the dispatcher into `result`. A program without source functions
+ * has no dispatcher, so there it is the run-time abort `reason`.
+ */
+export function dispatchedCall(
+  b: Pick<ChainBuilders, "abort"> & { readonly program: LegalizationProgram },
+  instr: IrInstr,
+  callee: IrValueId,
+  receiver: IrValueId,
+  args: readonly IrValueId[],
+  reason: string,
+  result: IrValueId,
+): IrInstr[] {
+  if (!b.program.objects.functions) return b.abort(instr, reason, result);
+  const target = irClosureMethodReference(args.length);
+  return [{ kind: "call", target, args: [receiver, callee, ...args], result, resultType: CARRIER }];
+}
 
 /** A named Get: the instructions that build its key, the `key`, and the Get itself. */
 export interface NamedGet {

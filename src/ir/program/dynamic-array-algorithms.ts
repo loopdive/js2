@@ -3,7 +3,7 @@
  * (#7914) The Array.prototype algorithms the realm answers (`NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`), one table, and the
  * form a rung answers with. Where the program shares them (`LegalizationProgram.sharedBuiltinAlgorithms`), each is one
  * function of the program, `(this, args) -> value` over an argument vector, lifted like OrdinaryToPrimitive's
- * (`src/ir/to-primitive-helpers.ts`): a rung calls the algorithm's helper symbol, whose function's body the
+ * (`src/ir/shared-helpers.ts`): a rung calls the algorithm's helper symbol, whose function's body the
  * legalization writes as the algorithm ({@link sharedArrayAlgorithmBody}). A method call's site passes its arguments as
  * a new vector; the realm's built-in caller passes its own. Elsewhere a rung writes the algorithm in place.
  */
@@ -44,13 +44,18 @@ const ARRAY_ALGORITHMS: Readonly<Record<ArrayAlgorithm, Algorithm>> = {
   reduceRight: arrayCallback("reduceRight"),
   slice: arraySlice,
   splice: arraySplice,
-  toString: arrayToString,
+  // The realm's join is the form the program's rungs answer with: the shared function where the program shares it.
+  toString: (b, call, result) => arrayToString(b, call, arrayRungAlgorithm(b.program, "join"), result),
   toLocaleString: arrayToLocaleString,
 };
 
 /** The most leading arguments an algorithm reads by position (indexOf's, the callbacks', slice's, splice's two). */
 const FIXED_ARGUMENTS = 2;
-/** The operands of one `vector-of`. */
+/**
+ * The operands of one `vector-of`: one fixed-arity callable rather than one per call arity, as wide as the most
+ * arguments a site of these methods ordinarily passes (`splice(start, count, item)`). A wider call (push, concat or
+ * splice with more items) splices further vectors on, each copying the vector so far, which only such rare sites pay.
+ */
 const VECTOR_OF_WIDTH = 3;
 const HELPER_PREFIX = "__ir_array_algorithm:";
 
@@ -58,8 +63,11 @@ const HELPER_PREFIX = "__ir_array_algorithm:";
 const arrayAlgorithmHelper = (name: ArrayAlgorithm): string => HELPER_PREFIX + name;
 
 /** The algorithm a helper symbol runs, if it is one. */
-export const arrayAlgorithmOfHelper = (symbol: string): ArrayAlgorithm | undefined =>
-  symbol.startsWith(HELPER_PREFIX) ? (symbol.slice(HELPER_PREFIX.length) as ArrayAlgorithm) : undefined;
+export function arrayAlgorithmOfHelper(symbol: string): ArrayAlgorithm | undefined {
+  if (!symbol.startsWith(HELPER_PREFIX)) return undefined;
+  const name = symbol.slice(HELPER_PREFIX.length);
+  return Object.hasOwn(ARRAY_ALGORITHMS, name) ? (name as ArrayAlgorithm) : undefined;
+}
 
 /** The name of the shared algorithm's function. */
 export const arrayAlgorithmName = (name: ArrayAlgorithm): string => `__array_${name}`;

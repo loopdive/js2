@@ -6,61 +6,64 @@
  * surplus, Sets the items and the new `length`.
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { ReceiverCall } from "./builtin-method-algorithms.js";
+import { arrayBrandOfKind, type ReceiverCall } from "./builtin-method-algorithms.js";
+import { argumentsFrom, whereArgument } from "./dynamic-array-arguments.js";
 import {
   STRING_ELEMENTS,
-  argumentsFrom,
   arrayLikeReceiver,
   createDataProperty,
   deleteOrThrow,
+  indexElement,
   indexKey,
   lengthOfArrayLike,
-  whereArgument,
   relativeIndex,
   setLength,
   setOrThrow,
 } from "./dynamic-array-like.js";
-import { arraySpeciesCreate, isArrayObject } from "./dynamic-array-species.js";
+import { arraySpeciesCreate } from "./dynamic-array-species.js";
 import { indexLoop } from "./dynamic-index-loop.js";
-import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
+import { minusOne, nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { realmCall, typeErrorAnswer } from "./dynamic-realm-calls.js";
+import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import type { Arm } from "./dynamic-value-chains.js";
 import { CARRIER, F64, booleanOf, carried, numberConst, numberOf, statementIf } from "./dynamic-value-types.js";
 
+const SPLICE = "splice";
+
 /**
  * ArraySpeciesCreate(`object`, `count`) into `result`, holding `object`'s present elements from `start` at their offset
- * from it, then its `length` Set to `count`.
+ * from it, then its `length` (under the "length" key `lengthKey`) Set to `count`.
  */
 function copyRun(
   b: ObjectStaticBuilders,
   instr: IrInstr,
   method: string,
   object: IrValueId,
+  lengthKey: IrValueId,
   start: IrValueId,
   count: IrValueId,
   result: IrValueId,
 ): IrInstr[] {
   const [isArray, zero] = [b.fresh(), b.fresh()];
   const copy = (offset: IrValueId): IrInstr[] => {
-    const [from, fromKey, present, value, toKey] = Array.from({ length: 5 }, b.fresh);
+    const [from, value, toKey] = [b.fresh(), b.fresh(), b.fresh()];
+    const element = indexElement(b, object, from);
     return [
       numberOf("f64.add", start, offset, from),
-      ...indexKey(b, from, fromKey),
-      realmCall("js.object.has", [object, fromKey], present),
-      statementIf(present, [
-        realmCall("js.object.get", [object, fromKey, object], value),
+      ...element.has,
+      statementIf(element.present, [
+        element.get(value),
         ...indexKey(b, offset, toKey),
         ...createDataProperty(b, result, toKey, value),
       ]),
     ];
   };
   return [
-    ...isArrayObject(b, object, isArray),
+    ...arrayBrandOfKind(b, object, "object")(isArray),
     arraySpeciesCreate(b, instr, object, isArray, count, result),
     numberConst(0, zero),
     ...indexLoop(b, `${method} copy index`, zero, count, copy),
-    ...setLengthOf(b, instr, method, result, count),
+    ...setLength(b, instr, method, result, lengthKey, count),
   ];
 }
 
@@ -74,6 +77,7 @@ export function arraySlice(b: ObjectStaticBuilders, call: ReceiverCall, result: 
     (object: IrValueId): Arm =>
     (r) => {
       const [length, first, final, span, count] = Array.from({ length: 5 }, b.fresh);
+      const read = lengthOfArrayLike(b, instr, object, length);
       // An `undefined` end is `len` itself (`len + 0`), where ToIntegerOrInfinity would read 0.
       const atLength: Arm = (s) => {
         const zero = b.fresh();
@@ -88,12 +92,12 @@ export function arraySlice(b: ObjectStaticBuilders, call: ReceiverCall, result: 
         ];
       };
       return [
-        ...lengthOfArrayLike(b, instr, object, length).instrs,
+        ...read.instrs,
         ...(start === undefined ? [numberConst(0, first)] : relativeIndex(b, instr, start, length, first)),
         ...relativeEnd(final),
         numberOf("f64.sub", final, first, span),
         ...nonNegative(b, span, count),
-        ...copyRun(b, instr, "slice", object, first, count, r),
+        ...copyRun(b, instr, "slice", object, read.key, first, count, r),
       ];
     };
   return arrayLikeReceiver(b, call, "slice", STRING_ELEMENTS, slice, result);
@@ -128,6 +132,7 @@ export function arraySplice(b: ObjectStaticBuilders, call: ReceiverCall, result:
     (object: IrValueId): Arm =>
     (r) => {
       const [length, first, deleted, after, grown, max, fits, removed] = Array.from({ length: 8 }, b.fresh);
+      const read = lengthOfArrayLike(b, instr, object, length);
       const items = argumentsFrom(b, call, 2);
       const toEnd: Arm = (s) => [numberOf("f64.sub", length, first, s)];
       const counted =
@@ -143,7 +148,7 @@ export function arraySplice(b: ObjectStaticBuilders, call: ReceiverCall, result:
         };
       const tail: Tail = { length, first, deleted, items: items.count, after, grown };
       return [
-        ...lengthOfArrayLike(b, instr, object, length).instrs,
+        ...read.instrs,
         ...(start === undefined ? [numberConst(0, first)] : relativeIndex(b, instr, start, length, first)),
         ...items.instrs,
         ...whereArgument(
@@ -162,17 +167,17 @@ export function arraySplice(b: ObjectStaticBuilders, call: ReceiverCall, result:
         b.branch(
           fits,
           (s) => [
-            ...copyRun(b, instr, "splice", object, first, deleted, removed),
+            ...copyRun(b, instr, SPLICE, object, read.key, first, deleted, removed),
             ...moveTail(b, object, tail),
             ...items.each("splice item", (value, position) => {
               const [index, key] = [b.fresh(), b.fresh()];
               return [
                 numberOf("f64.add", first, position, index),
                 ...indexKey(b, index, key),
-                ...setOrThrow(b, "splice", object, key, value),
+                ...setOrThrow(b, SPLICE, object, key, value),
               ];
             }),
-            ...setLengthOf(b, instr, "splice", object, grown),
+            ...setLength(b, instr, SPLICE, object, read.key, grown),
             carried(removed, s),
           ],
           (s) => typeErrorAnswer(b, instr, "Array.prototype.splice would make the length exceed 2^53 - 1", s),
@@ -181,7 +186,7 @@ export function arraySplice(b: ObjectStaticBuilders, call: ReceiverCall, result:
         ),
       ];
     };
-  return arrayLikeReceiver(b, call, "splice", (r) => b.abort(instr, STRING_INDICES, r), splice, result);
+  return arrayLikeReceiver(b, call, SPLICE, (r) => b.abort(instr, STRING_INDICES, r), splice, result);
 }
 
 /**
@@ -191,33 +196,29 @@ export function arraySplice(b: ObjectStaticBuilders, call: ReceiverCall, result:
  */
 function moveTail(b: ObjectStaticBuilders, object: IrValueId, tail: Tail): IrInstr[] {
   const { length, first, deleted, items, after, grown } = tail;
-  const [one, last, beforeAfter, shrinks, grows] = Array.from({ length: 5 }, b.fresh);
+  const [last, beforeAfter, shrinks, grows] = Array.from({ length: 4 }, b.fresh);
   const move = (index: IrValueId): IrInstr[] => {
-    const [from, to, fromKey, toKey, present, value] = Array.from({ length: 6 }, b.fresh);
+    const [from, to, toKey, value] = Array.from({ length: 4 }, b.fresh);
+    const element = indexElement(b, object, from);
     return [
       numberOf("f64.add", index, deleted, from),
       numberOf("f64.add", index, items, to),
-      ...indexKey(b, from, fromKey),
+      ...element.has,
       ...indexKey(b, to, toKey),
-      realmCall("js.object.has", [object, fromKey], present),
       statementIf(
-        present,
-        [
-          realmCall("js.object.get", [object, fromKey, object], value),
-          ...setOrThrow(b, "splice", object, toKey, value),
-        ],
-        deleteOrThrow(b, "splice", object, toKey),
+        element.present,
+        [element.get(value), ...setOrThrow(b, SPLICE, object, toKey, value)],
+        deleteOrThrow(b, SPLICE, object, toKey),
       ),
     ];
   };
   const remove = (index: IrValueId): IrInstr[] => {
     const key = b.fresh();
-    return [...indexKey(b, index, key), ...deleteOrThrow(b, "splice", object, key)];
+    return [...indexKey(b, index, key), ...deleteOrThrow(b, SPLICE, object, key)];
   };
   return [
-    numberConst(1, one),
-    numberOf("f64.sub", length, one, last),
-    numberOf("f64.sub", after, one, beforeAfter),
+    ...minusOne(b, length, last),
+    ...minusOne(b, after, beforeAfter),
     booleanOf("f64.lt", items, deleted, shrinks),
     booleanOf("f64.gt", items, deleted, grows),
     statementIf(
@@ -229,16 +230,4 @@ function moveTail(b: ObjectStaticBuilders, object: IrValueId, tail: Tail): IrIns
       [statementIf(grows, indexLoop(b, "splice move index", beforeAfter, first, move, "down"))],
     ),
   ];
-}
-
-/** Set(`object`, "length", `length`, true) by `method`. */
-function setLengthOf(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  method: string,
-  object: IrValueId,
-  length: IrValueId,
-): IrInstr[] {
-  const [text, key] = [b.fresh(), b.fresh()];
-  return [b.text("length", text), carried(text, key), ...setLength(b, instr, method, object, key, length)];
 }

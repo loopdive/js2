@@ -5,7 +5,7 @@
  */
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, numberConst } from "./dynamic-value-types.js";
+import { F64, booleanOf, numberConst, numberOf } from "./dynamic-value-types.js";
 
 /** Instructions over a whole Number into the f64 `result`. */
 type WholeArm = (whole: IrValueId, result: IrValueId) => IrInstr[];
@@ -19,7 +19,7 @@ export function nonNegative(
   const [zero, positive] = [b.fresh(), b.fresh()];
   return [
     numberConst(0, zero),
-    { kind: "binary", op: "f64.gt", lhs: value, rhs: zero, result: positive, resultType: BOOLEAN },
+    booleanOf("f64.gt", value, zero, positive),
     b.branch(
       positive,
       // `value + 0` is `value` itself for a positive value: the arm's own copy of it.
@@ -65,7 +65,7 @@ export function bySign(
   return [
     ...truncatedNumber(b, instr, value, whole),
     numberConst(0, zero),
-    { kind: "binary", op: "f64.lt", lhs: whole, rhs: zero, result: below, resultType: BOOLEAN },
+    booleanOf("f64.lt", whole, zero, below),
     b.branch(
       below,
       (r) => negative(whole, r),
@@ -76,12 +76,8 @@ export function bySign(
   ];
 }
 
-/** `length` + `whole` (an index counted from the end) into `result`. */
-export const fromEnd = (whole: IrValueId, length: IrValueId, result: IrValueId): IrInstr => ({
-  kind: "binary",
-  op: "f64.add",
-  lhs: length,
-  rhs: whole,
-  result,
-  resultType: F64,
-});
+/** (#7914) `value` - 1 into `result`: the last index of an array-like of `value` elements. */
+export function minusOne(b: Pick<ObjectStaticBuilders, "fresh">, value: IrValueId, result: IrValueId): IrInstr[] {
+  const one = b.fresh();
+  return [numberConst(1, one), numberOf("f64.sub", value, one, result)];
+}

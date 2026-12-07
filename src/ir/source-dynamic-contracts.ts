@@ -494,8 +494,8 @@ export interface DynamicSourceInput {
  * dynamic-code sites. A `Function` site makes a value of its source's declaration as a declaration read as a value
  * does; no site runs code the program does not hold, so none hides a global binding's write.
  * (#7350 B3e) `numberFormatOwner`: the source whose radix formatter Number.prototype.toString(radix) calls, the entry.
- * (#7777) `toPrimitiveOwner`: the unit that holds the program's shared OrdinaryToPrimitive, the entry's initializer; a
- * program whose entry has none converts in place.
+ * (#7777) `sharedHelperOwner`: the unit that holds the program's shared OrdinaryToPrimitive and (#7914) Array.prototype
+ * algorithms (`shared-helpers.ts`), the entry's initializer; a program whose entry has none writes them in place.
  */
 export function programDynamicContracts(
   input: DynamicSourceInput,
@@ -505,13 +505,13 @@ export function programDynamicContracts(
   {
     literalCode = NO_LITERAL_DYNAMIC_CODE,
     numberFormatOwner,
-    toPrimitiveOwner,
+    sharedHelperOwner,
     identity,
     propertyReadBase,
   }: {
     readonly literalCode?: LiteralDynamicCodeSites;
     readonly numberFormatOwner: IrSourceId;
-    readonly toPrimitiveOwner?: IrUnitId;
+    readonly sharedHelperOwner?: IrUnitId;
     readonly identity: Pick<IrPlanningIdentityContext, "moduleInitUnitIdBySourceFile">;
     readonly propertyReadBase?: IrFunctionIdentity;
   },
@@ -608,8 +608,8 @@ export function programDynamicContracts(
       catches: sourceFiles.some(readsCatchPayload),
       sharedBuiltinCaller: builtinCaller,
       // (#7914) The shared algorithms read their arguments off the dispatcher's argument vector.
-      sharedBuiltinAlgorithms: toPrimitiveOwner !== undefined && functions,
-      sharedToPrimitive: toPrimitiveOwner !== undefined,
+      sharedBuiltinAlgorithms: sharedHelperOwner !== undefined && functions,
+      sharedToPrimitive: sharedHelperOwner !== undefined,
       observesNewTarget: receivers.observesNewTarget,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).
       numberFormatRadix: numberFormatRadixSupportDeclarations(numberFormatOwner).implementation.ref,

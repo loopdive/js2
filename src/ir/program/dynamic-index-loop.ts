@@ -11,7 +11,7 @@ import { closureCall } from "./dynamic-realm-calls.js";
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import type { IrType } from "../core/types.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { BOOLEAN, F64, booleanConst, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, F64, booleanConst, numberConst, booleanOf, numberOf } from "./dynamic-value-types.js";
 
 type Builders = Pick<ObjectStaticBuilders, "fresh" | "branch" | "slot">;
 const INDEX = { kind: "f64" } as const;
@@ -101,10 +101,7 @@ function count(
 ): IrInstr[] {
   const { compare, advance } = STEP[direction];
   const [one, check, inRange, index] = Array.from({ length: 4 }, b.fresh);
-  const cond: IrInstr[] = [
-    readSlot(slot, check),
-    { kind: "binary", op: compare, lhs: check, rhs: end, result: inRange, resultType: BOOLEAN },
-  ];
+  const cond: IrInstr[] = [readSlot(slot, check), booleanOf(compare, check, end, inRange)];
   let proceed = inRange;
   if (until !== undefined) {
     proceed = b.fresh();
@@ -123,12 +120,7 @@ function count(
       kind: "while.loop",
       cond,
       condValue: proceed,
-      body: [
-        readSlot(slot, index),
-        ...steps,
-        { kind: "binary", op: advance, lhs: index, rhs: one, result: next, resultType: F64 },
-        writeSlot(slot, next),
-      ],
+      body: [readSlot(slot, index), ...steps, numberOf(advance, index, one, next), writeSlot(slot, next)],
       result: null,
       resultType: null,
     },

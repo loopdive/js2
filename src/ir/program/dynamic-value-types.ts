@@ -45,9 +45,9 @@ export const statementIf = (cond: IrValueId, then: IrInstr[], otherwise: IrInstr
   resultType: null,
 });
 
-/** (#7732) A Boolean of two f64s (`f64.eq`, `f64.le`, `f64.lt`, `f64.gt`) or two Booleans (`i32.and`) into `result`. */
+/** (#7732) A Boolean comparison of two f64s, or (`i32.and`) the conjunction of two Booleans, into `result`. */
 export const booleanOf = (
-  op: "f64.eq" | "f64.le" | "f64.lt" | "f64.gt" | "i32.and",
+  op: "f64.eq" | "f64.le" | "f64.lt" | "f64.gt" | "f64.ge" | "i32.and",
   lhs: IrValueId,
   rhs: IrValueId,
   result: IrValueId,

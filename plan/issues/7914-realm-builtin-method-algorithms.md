@@ -269,28 +269,41 @@ Branch `claude/7914-slice1-array-algorithms`, base main `2958a0989b` (the merged
 - **ArraySpeciesCreate.** One `arraySpeciesCreate` (new `dynamic-array-species.ts`) for concat, filter, map, slice and
   splice. #7770 (merged to main while this slice was in progress) already had concat's species step inline; it is
   folded into the shared helper, and concat calls it.
-  - **Semantics differ from the plan, on purpose.** The plan asked for a named abort on any constructor other than
-    %Array%. #7770's closed-realm proof is exact and is kept instead: in a program that never names `Symbol`, no
-    object or function except %Array% holds a @@species (functions keep fixed intrinsic chains; ordinary creation
-    cannot link a function as [[Prototype]]), so an object or function `constructor` is a realm Array, as in node. A
-    primitive is the TypeError. A program that names `Symbol` gets no rung for the five methods
-    (`ARRAY_SPECIES_ALGORITHMS`, generalising #7770's concat-only exclusion), so its call reaches the caller's abort.
+  - **Semantics.** `constructor` undefined, an object, %Array% (by identity) or a source function (the realm's
+    `has-source-closure-layout`) gives a realm Array. Any other function is a built-in the realm made, which may hold
+    a @@species of its own (%RegExp%'s), and gets the named abort "ArraySpeciesCreate with a built-in constructor
+    other than %Array%". A primitive is the TypeError. #7770's closed-realm proof covers the rest: in a program that
+    never names `Symbol`, no source function or object holds a @@species, because functions keep fixed intrinsic chains
+    and ordinary creation cannot link a function as [[Prototype]]. So a patched source-function `constructor` gives a
+    realm Array, as in node, where the plan's abort-on-anything-else would have been needlessly coarse. A program that
+    names `Symbol` gets no rung for the five methods (`ARRAY_SPECIES_ALGORITHMS`, which generalises #7770's
+    concat-only exclusion), so its call reaches the caller's abort.
   - %Array%[@@species] is fixed: %Array% is identity-only, so any read or write of an unmodelled member aborts.
-  - An Array subclass cannot be built today: `class S extends Array` is refused at definition. A test pins that.
-- **Representation: (a), lifted.** Each algorithm is one function per program, `(this, args) -> value`, lifted by the
-  ToPrimitive seam. `liftToPrimitiveHelpers` became `liftSharedHelpers` (`to-primitive-helpers.ts`), and one
-  `sharedHelper` table maps both symbol families. It is selected by `LegalizationProgram.sharedBuiltinAlgorithms`
-  (`source-dynamic-contracts.ts`: the ToPrimitive owner exists and the program has functions). Its body is written by
-  the legalization (`sharedArrayAlgorithmBody`). The caller's rungs pass the caller's vector. A named site packs its
-  arguments with the new caller callable `js.closure.vector-of(a, b, c, count)`, chained with `js.closure.arguments`
-  for more than three. `vector-of`'s body is the dispatcher's existing argument-vector builder,
-  `buildArgumentVector` (`src/runtime/wasmgc/values/builtin-caller-bodies.ts`), given a run-time length operand.
-  The six older Array rungs take the same form.
-- **Shared steps.** `whereArgument` (presence, not `undefined`: reduce's initial value, lastIndexOf's fromIndex,
-  splice's counts), `argumentsFrom` (push's and splice's items; push now uses it), `relativeIndex`,
-  `createDataProperty` (also concat's) in `dynamic-array-like.ts`; `bySign`/`fromEnd` in `dynamic-number-steps.ts`;
-  `numberOf` and `booleanOf("f64.gt")` in `dynamic-value-types.ts`; `ReceiverCall` (a BuiltinCall without its
-  callee, which a shared function is not given).
+  - An Array subclass cannot be built today: `class S extends Array` is refused at its definition. A test pins that.
+- **Representation: (a), lifted.**
+  - Each algorithm is one function per program, `(this, args) -> value`, lifted through the ToPrimitive seam. The
+    module is renamed `to-primitive-helpers.ts` → `shared-helpers.ts`, `liftToPrimitiveHelpers` →
+    `liftSharedHelpers`, and the owner `toPrimitiveOwner` → `sharedHelperOwner`. One `sharedHelper` table maps both
+    symbol families.
+  - It is selected by `LegalizationProgram.sharedBuiltinAlgorithms` (`source-dynamic-contracts.ts`): the owner exists
+    and the program has functions.
+  - The legalization writes its body (`sharedArrayAlgorithmBody`).
+  - The caller's rungs pass the caller's own vector. A named site packs its arguments with the new caller callable
+    `js.closure.vector-of(a, b, c, count)`, chained with `js.closure.arguments` for more than three.
+  - `vector-of`'s body is the dispatcher's existing argument-vector builder, `buildArgumentVector`
+    (`src/runtime/wasmgc/values/builtin-caller-bodies.ts`), given a run-time length operand. It has no builder of its
+    own.
+  - The six older Array rungs take the same form. The shared `toString` calls the shared `join`.
+- **Shared steps.**
+  - New `dynamic-array-arguments.ts`: `whereArgument` (an argument's presence, as distinct from `undefined`: reduce's
+    initial value, lastIndexOf's fromIndex, splice's counts) and `argumentsFrom` (the items of push, splice and
+    concat; push and concat now use it).
+  - `dynamic-array-like.ts`: `relativeIndex`; `indexElement`, one HasProperty + Get used by the callbacks,
+    indexOf/lastIndexOf, slice, splice and concat; `createDataProperty`, also used by concat.
+  - `dynamic-number-steps.ts`: `bySign`, `minusOne`.
+  - `dynamic-value-types.ts`: `numberOf`, and `booleanOf` gains `f64.gt`/`f64.ge`.
+  - `dynamic-realm-calls.ts`: `dispatchedCall`, Call through the dispatcher, else the named abort.
+  - `ReceiverCall`: a BuiltinCall without its callee, which a shared function is not given.
 - **Borrowed-receiver wrappers.** `toString`/`toLocaleString` share every object's conversion names, so reading one as
   a value no longer reserves the Boolean/Number wrappers (`source-plain-objects.ts`).
 
@@ -346,3 +359,54 @@ Why: most files reach one Array method at one site. There (a) pays the lifted fu
 the site's `vector-of` packing, and saves no second copy. Files with several sites, or harness callers that hold the
 rung, save up to 44 KB. (a) was chosen (coordinator, then lead, 2026-12-07) for the total (−141.6 KB), for one body
 per algorithm, and because slices 2–4 extend it. There is no hybrid.
+
+### Adversarial review (fresh context, 2026-12-07)
+
+Verdict on the first commit: CHANGES, 5 blocking findings and 12 nits. How each was handled:
+
+| # | finding | handling |
+|---|---|---|
+| 1 | A built-in constructor with its own @@species (%RegExp%) silently gave a realm Array | Fixed. %Array% is tested by identity; a source function (`has-source-closure-layout`), an object or `undefined` gives a realm Array; any other function is the named abort. Row `constructor = RegExp` added. |
+| 2 | `toString` bypassed join's String-object guard | Fixed. Its realm-join arm calls the guarded join (the shared one where shared). Rows added for a String object with and without a borrowed join. |
+| 3 | HasProperty + Get written five times | Fixed. `indexElement` (`dynamic-array-like.ts`) is used in all five places. |
+| 4 | Dispatch-or-abort written twice | Fixed. `dispatchedCall` (`dynamic-realm-calls.ts`) serves the callbacks, toString and toLocaleString. Not folded: the three older copies on main (`dynamic-regexp-test.ts`, `ordinary-to-primitive.ts`, `dynamic-function-operations.ts`), whose abort replaces the whole answer rather than the call, or which go through other builders (ToPrimitive's `builtinOnly`, [[Construct]]'s publish). Left as a follow-up for the lead to file. |
+| 5 | IsArray computed two ways | Fixed. `isArrayObject` is removed; every site uses `arrayBrandOfKind`, as concat and `Array.isArray` do. |
+| 6 | `setLengthOf` duplicates the "length" key | Fixed. slice and splice pass `lengthOfArrayLike`'s `read.key`; `setLengthOf` is removed. |
+| 7 | `fromEnd` is `numberOf`; `len - 1` built three times | Fixed. `fromEnd` is removed; `minusOne` (`dynamic-number-steps.ts`) is used. |
+| 8 | Own helpers not used | Fixed. Raw binaries in the touched array modules, the loop and `nonNegative` now use `booleanOf`/`numberOf`. |
+| 9 | `vector-of` width 3, joins are quadratic | Justified in a "why" comment. It is one fixed-arity callable as wide as `splice(start, count, item)`; only rarer, wider sites pay the splices. new/push is not used because it is the dispatcher's private builder and needs a growable vector per site. |
+| 10 | Seam module and owner keep old names | Fixed. `shared-helpers.ts`, `liftSharedHelpers`, `liftSourceSharedHelpers`, `sharedHelperOwner`; boundary row path updated. |
+| 11 | `arrayAlgorithmOfHelper` casts unchecked | Fixed. It is checked against `ARRAY_ALGORITHMS`. |
+| 12 | Shared `toString` inlines join's loop again | Fixed with #2. It calls `arrayRungAlgorithm(program, "join")`. |
+| 13 | `whereArgument` guards an impossible case | Fixed. A vector always comes with its leading reads, which a comment now says. |
+| 14 | Garbled or narrating comments | Fixed (`ReceiverCall`, `relativeIndex`, filter's index). |
+| 15 | `callAt` curried over `get` | Fixed. It takes the `indexElement` record. |
+| 16 | reduce's `seeded` is an f64 slot | Fixed. It is an i32 Boolean slot. |
+| 17 | `"splice"` repeated | Fixed. A `SPLICE` constant. |
+
+## WIP (paused 2026-12-07)
+
+Paused by the owner's decision. Slice 1's code and the review fixes are complete, and the tree compiles.
+
+- **Done.** All of slice 1 above, plus every review finding (table above). The one exception is #4's three older
+  dispatch copies on main, which are left as a follow-up.
+- **Gates run on the final code (after the review fixes):**
+  - typecheck, lint, prettier: pass.
+  - loc/func budgets (merge-base and `LOC_GATE_BASE=origin/main`), coercion-sites, oracle-ratchet, dead-exports,
+    compiler-boundaries `--mode inventory`: pass.
+  - Census, re-run on the final head: unchanged. 241 bucket files 11 → 129 (ES5 10 → 61); ES5 `built-ins/Array`
+    149 → 197; species files 2 → 10; no pass → not-pass.
+  - acorn `--self-parse`, script and `--form module`: 865 checks, run: completed.
+  - `tests/issue-7914-array-algorithms.test.ts`: 16/16. prepared-array-{callback,concat,index-of,join,pop,push} and
+    issue-7352: all pass.
+- **Gates run on the first commit (5860e098ec), before the review fixes:**
+  - gc byte identity (`byte-diff-corpus.mts`, sample corpus, INPUT_ROOT probe7): IDENTICAL, 2,226 binaries, 0 differ.
+  - `prepared-byte-identity.mts`: 1 of 805 proving programs changed, #804, an array `.join`, 56,275 → 56,698 B.
+  - Node 25 run of the new test file: 14/14.
+- **Not run on the final code:**
+  - gc byte-diff and prepared-byte-identity again. The review fixes touch only `src/ir/program` modules and IR
+    renames, but this is not re-measured.
+  - Node 25 again.
+  - The rest of the related test list: issue-7557, 7560, 7561, 7579, 7580, 7777, 7354-fa, 7688, 7756, 7844,
+    7350-b3e, 7709, 7693, 3934. A sequential run was still in progress at the pause.
+- **Open:** a PR (the coordinator opens it, held), and filing the follow-up for the older dispatch copies.

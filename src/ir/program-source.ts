@@ -1377,11 +1377,11 @@ export function prepareIrProgramSources(
     const readBaseOrigin =
       entryOwner && ({ parentId: entryOwner.id, role: "runtime-support:property-read-base", ordinal: 0 } as const);
     const readBase = readBaseOrigin && { unitId: createDerivedIrUnitId(readBaseOrigin), name: "__property_read_base" };
-    const toPrimitiveOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
+    const sharedHelperOwner = identity.moduleInitUnitIdBySourceFile.get(input.entrySource);
     const contractOptions = {
       literalCode: code,
       numberFormatOwner: entryId,
-      toPrimitiveOwner,
+      sharedHelperOwner,
       identity,
       propertyReadBase: readBase,
     };
@@ -1565,11 +1565,11 @@ export function prepareIrProgramSources(
       });
     }
     nativeFamily?.assertCurrent();
-    if (toPrimitiveOwner) {
-      diagnostic.active = toPrimitiveOwner;
-      const shared = liftSourceSharedHelpers(units, toPrimitiveOwner, functions, derivedUnits);
+    if (sharedHelperOwner) {
+      diagnostic.active = sharedHelperOwner;
+      const shared = liftSourceSharedHelpers(units, sharedHelperOwner, functions, derivedUnits);
       functions.splice(0, functions.length, ...shared.functions);
-      const owner = identity.terminalByUnitId.get(toPrimitiveOwner)!;
+      const owner = identity.terminalByUnitId.get(sharedHelperOwner)!;
       appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);
     }
     if (nativeDelay)
