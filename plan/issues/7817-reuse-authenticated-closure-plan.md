@@ -73,3 +73,7 @@ arguments-object runtime failure. Four parallel workers under heavy local load
 produced one pass, the same runtime failure and four timeouts. Paired compiler
 timings and CPU results above use fresh processes in opposite orders; these
 smaller runs are not an edition score.
+
+## Tests
+
+`tests/issue-3518-native-closure-staged-reservations.test.ts` holds the two stale-data tests named above: "still checks live requests when the issued immutable plan was authenticated at reservation" and "detects a nested change in a shallowly frozen caller plan".
