@@ -61,11 +61,13 @@ import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
+import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
+import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -119,7 +121,14 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   return constantKeyOf(definitions, callee.key);
 }
 
-const ARRAY_ALGORITHMS = { pop: arrayPop, push: arrayPush, indexOf: arrayIndexOf, join: arrayJoin };
+const ARRAY_ALGORITHMS = {
+  pop: arrayPop,
+  push: arrayPush,
+  indexOf: arrayIndexOf,
+  join: arrayJoin,
+  forEach: arrayCallback("forEach"),
+  every: arrayCallback("every"),
+};
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
@@ -170,6 +179,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             thisless: true,
           }),
         ]
+      : []),
+    ...(objects.wrappers.has("Number")
+      ? BUILTIN_RUNG_NAMES.number
+          .filter((name) => objects.prototypeMethodNames.has(name))
+          .map((name) =>
+            identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
+              name,
+            }),
+          )
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(

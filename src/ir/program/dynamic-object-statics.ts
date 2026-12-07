@@ -17,7 +17,13 @@ import { BOOLEAN, CARRIER, booleanConst, carried, type Arm, type ChainBuilders }
 import { identityTest, type BuiltinMethodTest } from "./dynamic-builtin-methods.js";
 import { ownPropertyOfKind, unlessStringObject, unlessUnheldOwnKey } from "./own-property-guards.js";
 import { constantArgumentOf, constantOperandOf } from "./dynamic-member-access.js";
-import { MEMBER_ACCESS_ARM, article, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
+import {
+  MEMBER_ACCESS_ARM,
+  article,
+  holdsFamily,
+  type CarrierKind,
+  type LegalizationProgram,
+} from "./dynamic-value-kinds.js";
 
 const HELPER_PREFIX = "__ir_object_static:";
 /** The front end's helper symbol for `Object.<name>`. */
@@ -71,6 +77,7 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
       literal?.kind === "const" && literal.value.kind === "f64"
         ? String(literal.value.value)
         : constantArgumentOf(b.definitions, operand);
+    const resolved = known === "valueOf" && holdsFamily(b.program, "object");
     const safeMiss =
       known !== undefined &&
       !isRealmCatalogKey(known) &&
@@ -79,9 +86,13 @@ export function dynamicHasProperty(b: ObjectStaticBuilders, instr: Call): IrInst
     const query = [
       ...(known === undefined ? toPropertyKey(b, instr, operand, text) : [b.text(known, text)]),
       carried(text, key),
-      realmCall("js.object.has", [receiver, key], safeMiss ? r : found),
+      realmCall(
+        resolved ? "js.object.has-resolved" : "js.object.has",
+        [receiver, key],
+        resolved || safeMiss ? r : found,
+      ),
     ];
-    if (safeMiss) return query;
+    if (resolved || safeMiss) return query;
     return [
       ...query,
       b.branch(

@@ -33,7 +33,7 @@ import { makeModuleInitSynthetic, preparedModuleInitPopulation } from "./module-
 import { bigIntOperandOption, bindingDeclarationCandidates, type IrModuleBindingIdentity } from "./module-bindings.js";
 import type { IrDirectCallLoweringPlan, ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { PreparedIrFunction as IrFunction } from "./runtime/contracts/prepared.js";
-import type { IrType } from "./core/types.js";
+import { irDynamic, type IrType } from "./core/types.js";
 import { demoteToLegacy } from "./outcomes.js";
 import { irUnitFuncRef } from "./core/callable-bindings.js";
 import type { AbortBodies } from "./abort-bodies.js";
@@ -92,7 +92,7 @@ export interface SourceUnitLowering {
   /** (#7354 U) The `unlowerableBodies` policy, when switched on. */
   readonly abortBodies: AbortBodies | undefined;
   /** (#7363, #7487) Each literal eval site's called source and each `Function` site's source. */
-  readonly literalCode: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites">;
+  readonly literalCode: Pick<LiteralDynamicCodeReceipt, "evalCalls" | "functionSites" | "completionSources">;
 }
 
 type LoweredSourceUnit = {
@@ -159,7 +159,16 @@ function lowerUnitOnce(
       const called = lowering.literalCode.evalCalls.get(call);
       if (!called) return undefined;
       const unitId = identity.moduleInitUnitIdBySourceFile.get(called);
-      return unitId ? irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName }) : null;
+      const completion = lowering.literalCode.completionSources.has(called);
+      if (completion && !unitId)
+        throw new PreparedIrProgramInvariantError(
+          "invalid-prepared-data",
+          "nonempty eval completion has no called unit",
+        );
+      return {
+        init: unitId ? irUnitFuncRef({ unitId, name: identity.terminalByUnitId.get(unitId)!.displayName }) : null,
+        completion,
+      };
     },
     literalFunctionUnit: (site) => {
       const source = lowering.literalCode.functionSites.get(site);
@@ -218,7 +227,8 @@ function lowerUnitOnce(
     ...(moduleInit
       ? {
           moduleInitUnit: true,
-          returnTypeOverride: null,
+          evalCompletion: lowering.literalCode.completionSources.has(source),
+          returnTypeOverride: lowering.literalCode.completionSources.has(source) ? irDynamic() : null,
           moduleBindings: new Map(
             lowering.globals
               .filter((global) => global.identity.sourceId === unit.sourceId)
