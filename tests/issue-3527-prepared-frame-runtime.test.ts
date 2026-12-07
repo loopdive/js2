@@ -2,20 +2,13 @@
 
 import { describe, expect, it } from "vitest";
 import { emitBinary } from "../src/emit/binary.js";
-import { createEmptyModule, type Import, type StructTypeDef, type WasmFunction } from "../src/ir/types.js";
-import type { IrBindingId, IrUnitId } from "../src/ir/identity.js";
+import type { Import } from "../src/ir/types.js";
+import type { IrUnitId } from "../src/ir/identity.js";
 import { emitPreparedFrame, preflightPreparedFrame } from "../src/runtime/wasmgc/async/prepared-async-frame-engine.js";
-import type {
-  PreparedFrameHandle,
-  PreparedFramePlan,
-  PreparedFrameResources,
-} from "../src/runtime/wasmgc/async/prepared-async-frame-types.js";
+import { hostPreparedFrameModule } from "./helpers/prepared-frame-emission-fixtures.js";
 
 import { emitPreparedIrAsyncFrame } from "../src/backend/wasmgc/async/prepared-async-frame-adapter.js";
-import type {
-  PreparedIrAsyncFrameResources,
-  PreparedFrameOutput,
-} from "../src/runtime/wasmgc/async/prepared-async-frame-types.js";
+import type { PreparedIrAsyncFrameResources } from "../src/runtime/wasmgc/async/prepared-async-frame-types.js";
 import {
   asAsyncStateId,
   canonicalPromiseAbi,
@@ -29,207 +22,9 @@ import { asValueId, irVal, type IrFunction } from "../src/ir/nodes.js";
 
 const ext = { kind: "externref" } as const;
 const num = { kind: "f64" } as const;
-const i32 = { kind: "i32" } as const;
 
 function harness() {
-  const mod = createEmptyModule();
-  let sequence = 0;
-  const handle = <T extends object>(target: T): PreparedFrameHandle<T> => ({
-    bindingId: `test:${sequence++}` as IrBindingId,
-    target,
-  });
-  const signature = (
-    params: (typeof ext | typeof num | typeof i32 | { kind: "ref"; typeIdx: number })[],
-    results: (typeof ext | typeof num)[],
-  ) => {
-    mod.types.push({ kind: "func", params, results });
-    return mod.types.length - 1;
-  };
-  const imported = (
-    name: string,
-    params: Parameters<typeof signature>[0],
-    results: Parameters<typeof signature>[1],
-  ) => {
-    const target: Import = { module: "host", name, desc: { kind: "func", typeIdx: signature(params, results) } };
-    mod.imports.push(target);
-    return handle(target);
-  };
-  const create = imported("create", [], [ext]);
-  const resolve = imported("resolve", [ext], [ext]);
-  const react = imported("react", [ext, ext, ext], [ext]);
-  const wrap = imported("wrap", [i32, ext], [ext]);
-  const fulfill = imported("fulfill", [ext, ext], [ext]);
-  const reject = imported("reject", [ext, ext], [ext]);
-  const caught = imported("caught", [], [ext]);
-  const box = imported("box", [num], [ext]);
-  const unbox = imported("unbox", [ext], [num]);
-  const tag = { name: "exception", typeIdx: signature([ext], []) };
-  mod.tags.push(tag);
-  const allocate = (name: string, typeIdx: number) => {
-    const fn: WasmFunction = { name, typeIdx, locals: [], body: [{ op: "unreachable" }], exported: false };
-    mod.functions.push(fn);
-    return handle(fn);
-  };
-  const make = (source: string, callbackBase: number, offset = 1) => {
-    const owner = source as IrUnitId;
-    const frame: StructTypeDef = {
-      kind: "struct",
-      name: `frame:${source}`,
-      fields: [
-        { name: "state", type: i32, mutable: true },
-        { name: "sent", type: ext, mutable: true },
-        { name: "mode", type: i32, mutable: true },
-        { name: "abrupt", type: ext, mutable: true },
-        { name: "error", type: ext, mutable: true },
-        { name: "seed", type: num, mutable: false },
-        { name: "live", type: num, mutable: true },
-        { name: "first", type: num, mutable: true },
-        { name: "result", type: ext, mutable: true },
-      ],
-    };
-    mod.types.push(frame);
-    const frameIndex = mod.types.length - 1;
-    const entry = allocate("same", signature([num], [ext]));
-    const resume = allocate("same_resume", signature([{ kind: "ref", typeIdx: frameIndex }], []));
-    const stepType = signature([ext, ext], [ext]);
-    const fulfillStep = allocate(`__cb_${callbackBase}`, stepType);
-    const rejectStep = allocate(`__cb_${callbackBase + 1}`, stepType);
-    const resources: PreparedFrameResources = {
-      owner,
-      frame: handle(frame),
-      resultField: 8,
-      entry,
-      resume,
-      fulfillStep,
-      rejectStep,
-      exceptionTag: handle(tag),
-      runtime: {
-        kind: "host",
-        create,
-        resolve,
-        react,
-        wrap,
-        fulfill,
-        reject,
-        caught,
-        fulfillCallback: { id: callbackBase, target: fulfillStep },
-        rejectCallback: { id: callbackBase + 1, target: rejectStep },
-      },
-      operations: [box, unbox],
-      conversions: [
-        { from: num, to: ext, operation: { kind: "helper", target: box } },
-        { from: ext, to: num, operation: { kind: "helper", target: unbox } },
-      ],
-      undefinedSource: { kind: "not-required" },
-      assertCurrent() {},
-      allocator: {
-        function(h) {
-          const imp = mod.imports.indexOf(h.target as Import);
-          const def = mod.functions.indexOf(h.target as WasmFunction);
-          if (imp < 0 && def < 0) throw new Error("unbound function");
-          return { index: imp >= 0 ? imp : mod.imports.length + def, target: h.target };
-        },
-        type(h) {
-          return { index: mod.types.indexOf(h.target), target: h.target };
-        },
-        tag(h) {
-          return { index: mod.tags.indexOf(h.target as typeof tag), target: h.target };
-        },
-      },
-    };
-    const plan: PreparedFramePlan = {
-      owner,
-      handlers: [],
-      values: [
-        { id: 0, type: num, param: 0 },
-        { id: 1, type: num, spill: 6 },
-        { id: 2, type: num, spill: 7 },
-        { id: 3, type: num },
-      ],
-      states: [
-        {
-          id: 0,
-          restore: [],
-          body(e) {
-            e.body.push(
-              { op: "local.get", index: e.local(0) },
-              { op: "f64.const", value: offset },
-              { op: "f64.add" },
-              { op: "local.set", index: e.local(1) },
-            );
-          },
-          terminator: {
-            kind: "suspend",
-            next: 1,
-            live: [1],
-            awaited(e) {
-              e.body.push({ op: "local.get", index: e.local(0) }, e.call(box));
-            },
-          },
-        },
-        {
-          id: 1,
-          restore: [1],
-          resume(e) {
-            e.resumeValue();
-            e.body.push(e.call(unbox), { op: "local.set", index: e.local(2) });
-          },
-          body() {},
-          terminator: {
-            kind: "suspend",
-            next: 2,
-            live: [1, 2],
-            awaited(e) {
-              e.body.push(
-                { op: "local.get", index: e.local(2) },
-                { op: "f64.const", value: 2 },
-                { op: "f64.add" },
-                e.call(box),
-              );
-            },
-          },
-        },
-        {
-          id: 2,
-          restore: [1, 2],
-          resume(e) {
-            e.resumeValue();
-            e.body.push(e.call(unbox), { op: "local.set", index: e.local(3) });
-          },
-          body() {},
-          terminator: {
-            kind: "resolve",
-            value(e) {
-              e.body.push(
-                { op: "local.get", index: e.local(1) },
-                { op: "local.get", index: e.local(2) },
-                { op: "f64.add" },
-                { op: "local.get", index: e.local(3) },
-                { op: "f64.add" },
-                e.call(box),
-              );
-            },
-          },
-        },
-      ],
-    };
-    return { plan, resources };
-  };
-  const publish = (
-    item: ReturnType<typeof make>,
-    exportName: string,
-    out: PreparedFrameOutput = emitPreparedFrame(item.plan, item.resources),
-  ) => {
-    for (const key of ["entry", "resume", "fulfillStep", "rejectStep"] as const)
-      Object.assign(item.resources[key].target, out[key]);
-    for (const [name, h] of [
-      [exportName, item.resources.entry],
-      [item.resources.fulfillStep.target.name, item.resources.fulfillStep],
-      [item.resources.rejectStep.target.name, item.resources.rejectStep],
-    ] as const) {
-      mod.exports.push({ name, desc: { kind: "func", index: item.resources.allocator.function(h).index } });
-    }
-  };
+  const { mod, make, publish, imported, signature, allocate } = hostPreparedFrameModule();
   const run = async (boxValue: (n: number) => unknown = (n) => n) => {
     const events: string[] = [];
     const capabilities = new Map<

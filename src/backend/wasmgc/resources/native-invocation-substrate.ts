@@ -35,12 +35,12 @@ import {
   type NativeErrorRequirements,
   type NativeErrorDependencies,
 } from "./native-errors.js";
-import { NATIVE_ERROR_TAGS } from "../../../runtime/contracts/native-realm-catalog.js";
+import { NATIVE_ERROR_TAGS, type RaisedErrorName } from "../../../runtime/contracts/native-realm-catalog.js";
 
 export interface NativeInvocationSubstrateRequirements {
   readonly key: string;
-  /** (#7350 B3e) The program raises a RangeError (`NativeErrorRequirements.rangeError`). */
-  readonly rangeError?: true;
+  /** (#7350 B3e, #7699) The errors the program raises beyond TypeError (`NativeErrorRequirements.raises`). */
+  readonly raises?: readonly RaisedErrorName[];
 }
 export interface NativeInvocationSubstrateDependencies {
   readonly vectors: NativeVectorTypeReservations;
@@ -84,6 +84,13 @@ function record(input: unknown, allowed: readonly string[], required = allowed):
   for (const key of required) if (!Object.hasOwn(fields, key)) fail("missing data field " + key);
   return Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value]));
 }
+const RAISED_ORDER: readonly string[] = Object.keys(NATIVE_ERROR_TAGS).filter((name) => name !== "TypeError");
+/** A list of distinct raised errors in `NATIVE_ERROR_TAGS` order, the order their constructors are reserved in. */
+function isRaisedErrorList(value: unknown): value is readonly RaisedErrorName[] {
+  if (!Array.isArray(value)) return false;
+  const positions = value.map((name) => RAISED_ORDER.indexOf(name));
+  return positions.every((position, index) => position >= 0 && (index === 0 || positions[index - 1]! < position));
+}
 function dataTree(value: unknown, seen = new Set<object>()): void {
   if (typeof value === "function" || typeof value === "symbol") fail("non-data declaration value");
   if (!value || typeof value !== "object") return;
@@ -109,9 +116,9 @@ export function declareNativeInvocationSubstrateResources(
   requirements: NativeInvocationSubstrateRequirements,
   types: { readonly vectorBaseKey?: string } = {},
 ): NativeInvocationSubstratePlan {
-  const { key, rangeError } = record(requirements, ["key", "rangeError"], ["key"]),
+  const { key, raises } = record(requirements, ["key", "raises"], ["key"]),
     external = record(types, ["vectorBaseKey"], []);
-  if (rangeError !== undefined && rangeError !== true) fail("invalid RangeError requirement");
+  if (raises !== undefined && !isRaisedErrorList(raises)) fail("invalid raised error requirement");
   if (typeof key !== "string" || !key) fail("invalid declaration key");
   if (
     Object.hasOwn(external, "vectorBaseKey") &&
@@ -123,7 +130,10 @@ export function declareNativeInvocationSubstrateResources(
     { key: key + ":arguments" },
     { vectorBaseKey: ownedBaseKey ?? (external.vectorBaseKey as string) },
   );
-  const errorRequirements = Object.freeze({ key: key + ":errors", ...(rangeError ? { rangeError } : {}) });
+  const errorRequirements = Object.freeze({
+    key: key + ":errors",
+    ...(raises?.length ? { raises: Object.freeze([...raises]) } : {}),
+  });
   return Object.freeze({
     key,
     ...(ownedBaseKey ? { ownedBaseKey } : {}),
@@ -134,7 +144,7 @@ export function declareNativeInvocationSubstrateResources(
       ...argumentPlan.declarations.map((row) => row.key),
       errorRequirements.key + ":type",
       errorRequirements.key + ":new-TypeError",
-      ...(rangeError ? [errorRequirements.key + ":new-RangeError"] : []),
+      ...(raises ?? []).map((name) => `${errorRequirements.key}:new-${name}`),
     ]),
   });
 }
@@ -182,7 +192,13 @@ export function reserveNativeInvocationSubstrateResources(
   const errorDependencies = Object.freeze({
     strings: d.strings,
     typeErrorTag: NATIVE_ERROR_TAGS.TypeError,
-    ...(plan.errorRequirements.rangeError ? { rangeErrorTag: NATIVE_ERROR_TAGS.RangeError } : {}),
+    ...(plan.errorRequirements.raises
+      ? {
+          raisedTags: Object.freeze(
+            Object.fromEntries(plan.errorRequirements.raises.map((name) => [name, NATIVE_ERROR_TAGS[name]])),
+          ),
+        }
+      : {}),
     ...(d.errorCreate ? { create: d.errorCreate } : {}),
   });
   const errors = reserveNativeErrorResources(tx, plan.errorRequirements, errorDependencies);
@@ -203,12 +219,7 @@ export function reserveNativeInvocationSubstrateResources(
     plan,
     name,
     types: Object.freeze([...(base ? [base] : []), args.array, args.carrier, errors.type]),
-    functions: Object.freeze([
-      args.newVector,
-      args.push,
-      errors.newTypeError,
-      ...(errors.newRangeError ? [errors.newRangeError] : []),
-    ]),
+    functions: Object.freeze([args.newVector, args.push, errors.newTypeError, ...Object.values(errors.raised)]),
     filled: false,
   });
   return pack;

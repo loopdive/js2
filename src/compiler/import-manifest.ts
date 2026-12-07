@@ -568,7 +568,6 @@ const DOWNGRADE_DIAG_CODES = new Set([
   1102, // "'delete' cannot be called on an identifier in strict mode" — valid sloppy-mode JS (#535)
   1184, // "Modifiers cannot appear here" — valid JS patterns in test262 (#537)
   1109, // "Expression expected" — valid JS patterns in test262 (#537)
-  1135, // "Argument expression expected" — valid JS patterns in test262 (#537)
   2351, // "This expression is not constructable" — valid JS patterns in test262 (#537)
   2335, // "'super' can only be referenced in a derived class" — valid JS patterns in test262 (#537)
   2660, // "'super' can only be referenced in members of derived classes or object literal expressions" — valid JS (#537)

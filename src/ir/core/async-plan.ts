@@ -156,3 +156,34 @@ export interface IrAsyncPlan {
   readonly handlers: readonly IrAsyncHandler[];
   readonly runtimeIntents: readonly IrAsyncRuntimeIntent[];
 }
+
+/** Invariant codes of the plan verifier (`analysis/async-plan.ts` and the Promise ABI checks it calls). */
+export type IrAsyncPlanInvariantCode =
+  | "forbidden-data"
+  | "invalid-owner"
+  | "invalid-abi"
+  | "duplicate-value"
+  | "unknown-value"
+  | "value-type-mismatch"
+  | "missing-value-definition"
+  | "duplicate-value-definition"
+  | "duplicate-spill"
+  | "missing-spill"
+  | "unused-spill"
+  | "unknown-spill-update"
+  | "duplicate-spill-update"
+  | "spill-update-type-mismatch"
+  | "invalid-spill-update"
+  | "duplicate-state"
+  | "unknown-state"
+  | "unreachable-state"
+  | "invalid-resume"
+  | "unlowered-async-control"
+  | "duplicate-handler"
+  | "unknown-handler"
+  | "handler-cycle"
+  | "invalid-handler"
+  | "unknown-runtime-intent"
+  | "duplicate-runtime-intent"
+  | "missing-runtime-intent"
+  | "liveness-mismatch";
