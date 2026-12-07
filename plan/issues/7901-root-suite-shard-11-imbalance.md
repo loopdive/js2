@@ -67,6 +67,12 @@ The post-merge root-suite detector (`.github/workflows/issue-tests.yml`, `script
   `issue-7350-b3e-number-radix` runs for 396 s on its own. If a batch timeout catches that file in flight, its serial
   re-run scores it red with `timeout` although it would finish. Round-robin makes this less likely, because it lowers
   each batch's wall time. Raising the default is a separate decision.
+- **An RPC timeout from a slow file.** On Node 25.9.0, `tests/issue-7372-annexb-script-block-functions.test.ts` passes
+  29/29, but vitest reports an unhandled `[vitest-worker]: Timeout calling "onTaskUpdate"` after about 132 s and the
+  run exits 1. It reproduces when the file runs alone on main `ae433d4c` (T-main-red measured this, 2026-12-07). The
+  file blocks its worker past vitest's RPC timeout, which is the kind of unattributed error #7518 bisection then
+  re-runs. It is the same class of follow-up as the 396 s file above: split the file, or raise the RPC timeout for
+  this suite.
 
 ## Result
 
