@@ -53,6 +53,7 @@ function declaration(
  */
 const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCallableDeclaration>> = Object.freeze({
   "js.object.create-default": declaration("js.object.create-default", [], [EXTERNAL]),
+  "js.object.create-arguments": declaration("js.object.create-arguments", [EXTERNAL, EXTERNAL, BOOLEAN], [EXTERNAL]),
   "js.object.create-null": declaration("js.object.create-null", [], [EXTERNAL]),
   "js.object.create-with-prototype": declaration("js.object.create-with-prototype", [EXTERNAL], [EXTERNAL]),
   "js.object.define-data": declaration("js.object.define-data", [EXTERNAL, EXTERNAL, EXTERNAL, FLAGS], []),
@@ -70,6 +71,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
     [BOOLEAN],
   ),
   "js.object.has": declaration("js.object.has", [EXTERNAL, EXTERNAL], [BOOLEAN]),
+  "js.object.has-resolved": declaration("js.object.has-resolved", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   "js.object.computed-known": declaration("js.object.computed-known", [EXTERNAL, EXTERNAL], [BOOLEAN]),
   // (#7354 O4) A TypeError the realm builds, its message a native string: the dynamic-value legalization's
   // RequireObjectCoercible.
@@ -83,6 +85,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (#7354 G1, #7352) Whether an object carries the realm brand `selector` (`REALM_BRAND`): [[ErrorData]]
   // (`Object.prototype.toString`'s "Error" tag) or an Array exotic object (IsArray, the "Array" tag).
   "js.object.has-brand": declaration("js.object.has-brand", [EXTERNAL, I32], [BOOLEAN]),
+  "js.object.is-ordinary-carrier": declaration("js.object.is-ordinary-carrier", [EXTERNAL], [BOOLEAN]),
   // (#7354 G1) A new error of the Error constructor `selector` (its index in `NATIVE_ERROR_CONSTRUCTORS`), with the
   // already converted `message`, or none for null; and Error.prototype.toString of an object (§20.5.3.4).
   "js.object.create-date": declaration("js.object.create-date", [FLAGS], [EXTERNAL]),
@@ -122,8 +125,19 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // data, or thisXValue where the method is a held wrapper prototype's `valueOf` / `toString`.
   "js.object.create-wrapper": declaration("js.object.create-wrapper", [EXTERNAL, I32], [EXTERNAL]),
   "js.object.wrapper-data": declaration("js.object.wrapper-data", [EXTERNAL, EXTERNAL, I32], [EXTERNAL]),
+  "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, I32, I32], [EXTERNAL]),
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]
   // (an accessor).
+  "js.object.advance-ascii-prefix": declaration(
+    "js.object.advance-ascii-prefix",
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32],
+    [I32],
+  ),
+  "js.object.init-ascii-method": declaration(
+    "js.object.init-ascii-method",
+    [EXTERNAL, EXTERNAL, FLAGS, I32, BOOLEAN, EXTERNAL],
+    [],
+  ),
   "js.object.string-char-code-at": declaration("js.object.string-char-code-at", [EXTERNAL, I32], [FLAGS]),
   "js.object.string-index-of": declaration("js.object.string-index-of", [EXTERNAL, EXTERNAL, I32], [I32]),
   "js.object.regexp-split": declaration("js.object.regexp-split", [EXTERNAL, EXTERNAL, FLAGS], [EXTERNAL]),
@@ -164,6 +178,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   ),
   // (#7697) parseInt (§19.2.5) of a string and a radix already ToInt32-converted (0: none), and parseFloat (§19.2.4).
   "js.object.parse-int": declaration("js.object.parse-int", [EXTERNAL, FLAGS], [FLAGS]),
+  "js.object.json-parse": declaration("js.object.json-parse", [EXTERNAL, EXTERNAL], [EXTERNAL]),
   "js.object.parse-float": declaration("js.object.parse-float", [EXTERNAL], [FLAGS]),
   // (#7732) The realm's exact BigInt carrier of a native string (StringToBigInt; null where it is no
   // StringIntegerLiteral) and of an integral f64 within the narrow carrier; a carrier's format in an f64 radix 2–36.
