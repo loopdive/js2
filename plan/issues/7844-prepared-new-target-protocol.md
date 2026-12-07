@@ -672,6 +672,8 @@ declaration and an Annex B function. Neither the files nor the probes reach it. 
 when arrows lower, not a claim-then-withdraw. The arrow-wall test pins the moment it becomes reachable: arrow capture
 must then bind `new.target` at select, not here.
 
+**RV approval (2026-12-07).** RV approved `64622cda16` with one swap: the unreachable `demoteToLegacy` in `environmentRead` is now `throw new IrInvariantError("selection-preparation-mismatch", "build", …)`, like from-ast's other build invariants.
+
 **Measured.** Base: upstream main `c25effc634` (a `git archive` tree in the scratchpad). Head: `3f3971e51a`.
 
 | Check | Result |

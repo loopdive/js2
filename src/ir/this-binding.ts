@@ -23,7 +23,7 @@ import type { IrFromAstResolver, ScopeBinding } from "./from-ast.js";
 import { onPreparedDynamicLane, type LaneResolver } from "./function-object-lowering.js";
 import { irDynamic, type IrType, type IrValueId } from "./nodes.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
-import { demoteToLegacy } from "./outcomes.js";
+import { demoteToLegacy, IrInvariantError } from "./outcomes.js";
 
 interface LocalThis {
   readonly kind: "local";
@@ -176,8 +176,9 @@ export function environmentRead(
   const owner = newTargetOwner(expr);
   if (owner !== undefined && !isFunctionConstructor(owner) && !ts.isConstructorDeclaration(owner))
     return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
-  demoteToLegacy(
-    "body-shape-rejected",
+  throw new IrInvariantError(
+    "selection-preparation-mismatch",
+    "build",
     `ir/from-ast: new.target read without its constructor's binding (${cx.funcName})`,
   );
 }
