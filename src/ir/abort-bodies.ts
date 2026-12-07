@@ -95,6 +95,8 @@ export class AbortBodies {
   readonly #refusals = new Map<OrdinaryFunction, IrUnsupportedError>();
   readonly #rows = new Map<OrdinaryFunction, AbortBodyRow>();
   readonly #sites: AbortSiteRow[] = [];
+  /** (#7732) The ids of the program's shared sites, by reason. */
+  readonly #shared = new Map<string, number>();
 
   /** `node` gets the abort body. */
   has(node: ts.Node): boolean {
@@ -121,6 +123,7 @@ export class AbortBodies {
         this.#refusals.set(owner, error);
         allocations.truncate(mark);
         this.#sites.length = sites;
+        for (const [reason, id] of this.#shared) if (id >= sites) this.#shared.delete(reason);
       }
     }
   }
@@ -144,9 +147,16 @@ export class AbortBodies {
     }
   }
 
-  /** (#7486) The id of a new run-time abort site in `fn` with `reason`. */
-  site(fn: IrFunction, reason: string): number {
-    return this.#sites.push({ name: fn.name, detail: reason }) - 1;
+  /**
+   * (#7486) The id of a new run-time abort site in `fn` with `reason`, or (#7732) where `shared`, the program's one site
+   * with `reason` (named by the function that minted it): an abort every site of an operation kind takes alike.
+   */
+  site(fn: IrFunction, reason: string, shared = false): number {
+    const known = shared ? this.#shared.get(reason) : undefined;
+    if (known !== undefined) return known;
+    const id = this.#sites.push({ name: fn.name, detail: reason }) - 1;
+    if (shared) this.#shared.set(reason, id);
+    return id;
   }
 
   /** (#7486) The run-time abort sites, by id. */

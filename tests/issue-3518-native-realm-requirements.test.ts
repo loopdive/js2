@@ -74,6 +74,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Object.defineProperty%",
       "%Object.getOwnPropertyDescriptor%",
       "%Object.getOwnPropertyNames%",
+      "%Object.hasOwn%",
+      "%Object.keys%",
       // (#7354 P1) the Object.prototype methods the realm holds as function objects
       "%Object.prototype.hasOwnProperty%",
       "%Object.prototype.isPrototypeOf%",
@@ -96,11 +98,19 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7350 B3a) the wrapper constructors, identity rows until B3bc
       "%String%",
       "%String.fromCharCode%",
+      "%String.prototype.charAt%",
       "%String.prototype.charCodeAt%",
       "%String.prototype.indexOf%",
+      "%String.prototype.lastIndexOf%",
+      "%String.prototype.replace%",
+      "%String.prototype.slice%",
+      "%String.prototype.split%",
+      "%String.prototype.substring%",
       "%String.prototype.toString%",
       "%String.prototype.trim%",
       "%String.prototype.valueOf%",
+      // (#7693) substr, Annex B, follows the §22.1.3 members
+      "%String.prototype.substr%",
       "%Number%",
       "%Number.prototype.toString%",
       "%Number.prototype.valueOf%",
@@ -109,19 +119,53 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.valueOf%",
       "%Array%",
       "%Array.isArray%",
+      "%Array.prototype.indexOf%",
       "%Array.prototype.join%",
+      "%Array.prototype.pop%",
+      "%Array.prototype.push%",
       "%Date%",
       "%Date.UTC%",
       "%Date.prototype.getTime%",
       "%Date.prototype.valueOf%",
       "%Date.prototype.setTime%",
       "%Math.pow%",
+      "%Math.min%",
+      "%Math.max%",
+      "%console.log%",
+      "%console.warn%",
+      "%console.error%",
+      "%console.info%",
+      "%console.debug%",
+      // (#7732) the BigInt family: the constructor and thisBigIntValue's two methods
+      "%BigInt%",
+      "%BigInt.prototype.toString%",
+      "%BigInt.prototype.valueOf%",
+      // (#7699) RegExp(pattern, flags) of strings
+      "%RegExp%",
+      "%RegExp.prototype.exec%",
+      "%RegExp.prototype.test%",
+      // (#7739) RegExp.prototype's getter-only accessors
+      "%get RegExp.prototype.flags%",
+      "%get RegExp.prototype.hasIndices%",
+      "%get RegExp.prototype.global%",
+      "%get RegExp.prototype.ignoreCase%",
+      "%get RegExp.prototype.multiline%",
+      "%get RegExp.prototype.dotAll%",
+      "%get RegExp.prototype.unicode%",
+      "%get RegExp.prototype.unicodeSets%",
+      "%get RegExp.prototype.sticky%",
+      "%get RegExp.prototype.source%",
     ]);
     for (const row of rows) {
       expect(Object.isFrozen(row)).toBe(true);
       if (row.prototype !== null) expect(rows.some((parent) => parent.id === row.prototype)).toBe(true);
       for (const p of row.properties) {
-        const refs = p.kind === "accessor" ? [p.get, p.set] : p.value.kind === "intrinsic" ? [p.value.id] : [];
+        const refs =
+          p.kind === "accessor"
+            ? [p.get, ...(p.set === undefined ? [] : [p.set])]
+            : p.value.kind === "intrinsic"
+              ? [p.value.id]
+              : [];
         for (const id of refs) expect(rows.some((target) => target.id === id)).toBe(true);
       }
       if (row.callable?.implementation === "unavailable") {

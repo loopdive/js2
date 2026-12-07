@@ -209,7 +209,8 @@ describe("#7562 — arguments.length", () => {
     ["an arrow reading an outer position", "function f(a) { return (() => arguments[0])(); }", "other"],
     ["a binding default", "function f(o) { var { n = arguments.length } = o; return n; }", "length"],
     ["a bracket length assignment", "function f() { arguments['length'] = 1; }", "other"],
-    ["an evaluated key", "function f(k) { return arguments[k]; }", "other"],
+    // (#7717) A run-time key is a read of a position too.
+    ["an evaluated key", "function f(k) { return arguments[k]; }", "indexed"],
     ["an array literal", "function f() { return [arguments.length]; }", "length"],
     ["an object literal", "function f() { return { n: arguments.length }; }", "length"],
     ["an array literal on an assignment's right", "function f() { var x; x = [arguments.length]; }", "length"],
