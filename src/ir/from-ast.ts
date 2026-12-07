@@ -222,7 +222,7 @@ import type {
 import { irFnctorShapeEquals } from "./fnctor-abi.js";
 import { emitNumberRemainder } from "./remainder-fast-path.js";
 import { lowerModuleInitBody, type ModuleInitResolver } from "./module-init-chunk-lowering.js";
-import { isPreparedFallthroughTail, someReturnedValue } from "./function-returns.js";
+import { isPreparedFallthroughTail, someReturnedValue, statementsThroughReturn } from "./function-returns.js";
 import { describeIrType } from "./describe-ir-type.js";
 import { enclosingFunctionBody } from "./function-declaration-values.js";
 import * as hoisting from "./function-hoisting.js";
@@ -2295,7 +2295,11 @@ function lowerStatementList(statements: readonly ts.Statement[], cx: LowerCtx): 
   );
 }
 
-function lowerStatementSequence(stmts: readonly ts.Statement[], cx: LowerCtx): void {
+function lowerStatementSequence(statements: readonly ts.Statement[], cx: LowerCtx): void {
+  const stmts = statementsThroughReturn(
+    statements,
+    (d) => hoisting.matchingVarBinding(d, cx.scope)?.bodyVar !== undefined,
+  );
   if (stmts.length < 1) {
     // #7104 — an empty dynamic-return body returns the carrier's undefined.
     if (cx.returnType?.kind === "dynamic") {
@@ -4430,13 +4434,7 @@ function lowerVariableDeclaration(d: ts.VariableDeclaration, isConst: boolean, c
     );
   }
   const name = d.name.text;
-  const hoisted = cx.scope.get(name);
-  if (
-    (hoisted?.kind === "local" || hoisted?.kind === "slot") &&
-    hoisted.bodyVar === enclosingFunctionBody(d) &&
-    ts.isVariableDeclarationList(d.parent) &&
-    isVarDeclarationList(d.parent)
-  ) {
+  if (hoisting.matchingVarBinding(d, cx.scope)) {
     if (d.initializer) lowerIdentifierAssignment(d.name, d.initializer, cx);
     return;
   }
