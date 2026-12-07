@@ -73,6 +73,11 @@ The post-merge root-suite detector (`.github/workflows/issue-tests.yml`, `script
   file blocks its worker past vitest's RPC timeout, which is the kind of unattributed error #7518 bisection then
   re-runs. It is the same class of follow-up as the 396 s file above: split the file, or raise the RPC timeout for
   this suite.
+- **`git bisect` stops on `website/public/acorn/acorn.wasm`.** Its Git LFS state changes across main's history: the
+  worktree holds the real binary where some commits expect an LFS pointer. So `git bisect run` aborts with "Please commit
+  your changes" on the first checkout across that boundary. The workaround used for #7912 and #7913 was a manual
+  first-parent bisection with `git checkout -f`. A sturdier fix (a `.gitattributes` or LFS cleanup, or a
+  `scripts/bisect` helper that forces checkouts) is a separate decision.
 
 ## Result
 
