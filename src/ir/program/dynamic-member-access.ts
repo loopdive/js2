@@ -18,14 +18,18 @@ import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
   functionPrototypeHolds,
+  FUNCTION_INHERITED_ROOT_KEYS,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
+  OBJECT_PROTOTYPE_ID,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
-  provesObjectMethodOwnMiss,
+  provesConstructorOwnMiss,
   primitivePrototypeName,
   primitivePrototypeMethod,
 } from "./builtin-prototype-keys.js";
+import type { IrFuncRef } from "../core/value-references.js";
+import { callPropertyReadBase, propertyReadError } from "./dynamic-property-read-base.js";
 import { MEMBER_ACCESS_ARM, article, type CarrierKind, type ProgramObjects } from "./dynamic-value-kinds.js";
 import { BOOLEAN, booleanConst } from "./dynamic-value-chains.js";
 import {
@@ -50,6 +54,7 @@ type Conversion = (instr: IrInstr, value: IrValueId, result: IrValueId) => IrIns
 /** The legalization builders a member access is written with. */
 export interface MemberAccessBuilders
   extends RealmErrorBuilders, Pick<ChainBuilders, "anyKind" | "selectorCall" | "framed"> {
+  readonly propertyReadBase?: () => IrFuncRef;
   readonly definitions: ReadonlyMap<IrValueId, IrInstr>;
   readonly intrinsic: (
     instr: IrInstr,
@@ -180,7 +185,7 @@ function constantKey(
   const name = constantKeyOf(b.definitions, site.key) ?? canonical;
   if (name === undefined) return undefined;
   const ctor = realmConstructorOf(site.recv, b.definitions);
-  if (ctor !== undefined && !(site.instr.kind === "dyn.member_get" && provesObjectMethodOwnMiss(ctor.id, name))) {
+  if (ctor !== undefined && !(site.instr.kind === "dyn.member_get" && provesConstructorOwnMiss(ctor.id, name))) {
     const miss = identityOnlyKeyRefusal(ctor, name);
     if (miss !== undefined) gap(miss);
   }
@@ -298,6 +303,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     gap(`member read '${name}' in a program that creates no function value`);
   if (b.errors && V8_ERROR_KEYS.has(name))
     gap(`member read '${name}' (V8's own error property) where a value may be an error`);
+  const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
   const access: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
@@ -307,7 +313,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       if (kind === "object")
         return OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) ? "Object.prototype's accessor" : undefined;
       if (kind === "function")
-        return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
+        return BUILTIN_REACHABLE_KEYS.function.has(name) &&
+          !functionPrototypeHolds(name, b.functionPrototype) &&
+          !inheritsFromRoot
           ? "Function.prototype's properties"
           : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
@@ -318,7 +326,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         ? `${primitivePrototypeName(kind)}'s properties`
         : undefined;
     },
-    nullish: (kind, r, throwTypeError) => throwTypeError(`Cannot read properties of ${kind} (reading '${name}')`, r),
+    nullish: (kind, r, throwTypeError) => throwTypeError(propertyReadError(kind, name), r),
     unread: (r) => b.intrinsic(instr, "js.value.undefined", [], r),
     object: (r, abort) =>
       guardStringObjectIndices(b, memberSite(instr), access, name, r, abort, (s) =>
@@ -330,7 +338,11 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         instr.recv,
         name,
         r,
-        (s) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s)],
+        (s) => [
+          // The named Get needs the root descriptor even when the source reference to Object was folded.
+          ...(inheritsFromRoot ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, b.fresh()) : []),
+          realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s),
+        ],
         abort,
       ),
     // (#7693) A string's own keys come first.
@@ -339,7 +351,44 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       return kind === "string" ? stringConstantRead(b, instr, instr.recv, name, read, r) : read(r);
     },
   };
-  return memberAccess(b, memberSite(instr), access, result);
+  const site = memberSite(instr);
+  const kinds = b.kindsOf(instr.recv);
+  const index = isArrayIndexKey(name);
+  // Use one Get only when every possible base takes that same operation. The old String object index guard and
+  // the function arguments check remain part of the fallback, as do reads that require a per-kind refusal and
+  // (#7693) a string's own keys. (#7732) A family method the realm answers without its prototype (`primitiveRead`) is
+  // one of Object.prototype's keys, which the first test keeps out.
+  if (
+    !BUILTIN_REACHABLE_KEYS.object.has(name) &&
+    kinds.length >= 3 &&
+    kinds.includes("object") &&
+    name !== "arguments" &&
+    !(index && b.objects.mayHoldStringObjects) &&
+    kinds.every(
+      (kind) =>
+        !access.missing(kind) &&
+        !isStringOwnKey(kind, name) &&
+        (MEMBER_ACCESS_ARM[kind] !== "primitive" || primitiveBase(b, kind) !== undefined),
+    )
+  ) {
+    const [ordinary, base] = [b.fresh(), b.fresh()];
+    const sameReceiver = (r: IrValueId) => [carried(instr.recv, r)];
+    const chooseBase: Access = {
+      ...access,
+      object: sameReceiver,
+      function: sameReceiver,
+      primitive: (kind, r) => b.realmIntrinsic(primitiveBase(b, kind)!, r),
+    };
+    const target = kinds === b.admitted ? b.propertyReadBase?.() : undefined;
+    const cold = (r: IrValueId) =>
+      target ? callPropertyReadBase(b, instr.recv, name, target, r) : memberAccess(b, site, chooseBase, r);
+    return [
+      realmCall("js.object.is-ordinary-carrier", [instr.recv], ordinary),
+      b.branch(ordinary, sameReceiver, cold, base, b.carrier),
+      realmCall("js.object.get", [base, instr.key, instr.recv], result),
+    ];
+  }
+  return memberAccess(b, site, access, result);
 }
 
 /**

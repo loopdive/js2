@@ -6,6 +6,11 @@
 // then the block binding's current value. Every program is run in node too, with a wrong twin that must throw.
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { analyzeSource } from "../src/checker/index.js";
+import { buildIrUnitInventory } from "../src/ir/identity.js";
+import { buildIrModuleInitPlan, verifyIrModuleInitPlan } from "../src/ir/module-init-plan.js";
+import { buildIrPlanningIdentityContext } from "../src/ir/planning-identity.js";
+import { annexBBlockFunctions } from "../src/shared/annexb-block-functions.js";
 import { preparedScriptRefusal, runPreparedScript, TEST262_SCRIPT } from "./helpers/prepared-script-run.js";
 
 /** Node's verdict on the same sloppy script. */
@@ -210,6 +215,43 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
     }
   });
 
+  it.each([
+    ["absent global", "try { f; } catch (e) { out = e instanceof ReferenceError && typeof f === 'undefined'; }"],
+    ["outer binding in another function", "function outer(f) { return f; } out = outer(9) === 9;"],
+  ])("resolves %s outside a block whose var copy was cancelled", async (_, read) => {
+    const source = `var out = false; { let f = 1; { function f() {} } } ${read}`;
+    for (const [check, verdict] of [
+      ["!out", "returned"],
+      ["out", "threw"],
+    ] as const) {
+      const checked = `${source} if (${check}) throw 1;`;
+      expect(nodeVerdict(checked)).toBe(verdict);
+      expect(await runPreparedScript(checked, "test.js", TEST262_SCRIPT)).toBe(verdict);
+    }
+  });
+
+  it("validates each planned block home against its own source declaration", () => {
+    const { sourceFile, checker } = analyzeSource("{ let f = 1; { function f() {} } }", "block-home.js");
+    const identityContext = buildIrPlanningIdentityContext(
+      buildIrUnitInventory([sourceFile], { entrySource: sourceFile, checker }),
+    );
+    const plan = buildIrModuleInitPlan({
+      sourceFile,
+      checker,
+      identityContext,
+      target: "standalone",
+      deferTopLevelInit: true,
+      blockFunctions: annexBBlockFunctions(sourceFile),
+    });
+    expect(plan.bindings).toHaveLength(1);
+    expect(plan.bindings[0]).toMatchObject({ declarationKind: "block-function", names: ["f"] });
+    const damaged = { ...plan, bindings: [{ ...plan.bindings[0]!, names: ["other"] }] };
+    expect(() => verifyIrModuleInitPlan(damaged, sourceFile)).toThrow("block function homes differ from source");
+    expect(() => verifyIrModuleInitPlan({ ...plan, bindings: [] }, sourceFile, true)).toThrow(
+      "block function homes differ from source",
+    );
+  });
+
   // Not modelled in 2a; each refuses by name instead of compiling to a wrong value.
   it.each([
     ["a built-in global's name", "{ function parseInt() {} }", "shadows a built-in global"],
@@ -225,11 +267,6 @@ describe("#7372 2a-2 — Annex B block functions of a script", () => {
     ],
     ["two declarations in one block", "{ function f() {} function f() {} }", "is declared twice in one scope"],
     ["a typed-default parameter", "{ function f(a = 1) {} }", "is outside the dynamic closure subset"],
-    [
-      "a read outside its block where a let cancels the var",
-      "{ let f = 1; { function f() {} } } var t = f;",
-      "is read where no binding of it exists",
-    ],
   ])("refuses %s", async (_, source, reason) => {
     expect(await preparedScriptRefusal(source, "test.js", TEST262_SCRIPT)).toContain(reason);
   });

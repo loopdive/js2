@@ -495,21 +495,81 @@ export function buildObjectFindBody(resources: ObjectFindResources): Instr[] {
     { op: "local.get", index: 1 },
     { op: "call", funcIdx: objHashIdx },
   ];
+  const [queryHash, occupiedKey, occupiedHash] = [3, 11, 12];
+  const compareByValue: Instr[] = [
+    { op: "local.get", index: 9 },
+    { op: "i32.const", value: -1 },
+    { op: "i32.eq" },
+    { op: "if", blockType: { kind: "empty" }, then: classify },
+    ...match,
+  ];
+  const rejectByHash: Instr[] = [
+    { op: "local.get", index: occupiedKey },
+    { op: "ref.test", typeIdx: hint },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [
+        { op: "local.get", index: occupiedKey },
+        { op: "ref.cast", typeIdx: hint },
+        { op: "struct.get", typeIdx: hint, fieldIdx: HASHED_STRING_HASH_FIELD },
+        { op: "local.tee", index: occupiedHash },
+        { op: "i32.const", value: 0 },
+        { op: "i32.ne" },
+        { op: "local.get", index: occupiedHash },
+        { op: "local.get", index: queryHash },
+        { op: "i32.xor" },
+        { op: "i32.const", value: 0x7fffffff },
+        { op: "i32.and" },
+        { op: "i32.const", value: 0 },
+        { op: "i32.ne" },
+        { op: "i32.and" },
+      ],
+      else: [{ op: "i32.const", value: 0 }],
+    },
+  ];
   const keyMatches: Instr[] = identity
     ? [
-        // Canonical strings and symbols are GC references. Interned keys match by
-        // identity. Classify and compare by value only if the references differ.
-        ...exactKey(),
+        { op: "local.get", index: 6 },
+        { op: "ref.as_non_null" },
+        { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
+        { op: "local.tee", index: occupiedKey },
+        { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+        { op: "local.get", index: 8 },
+        { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+        { op: "ref.eq" },
         {
           op: "if",
           blockType: { kind: "val", type: { kind: "i32" } },
           then: [{ op: "i32.const", value: 1 }],
           else: [
-            { op: "local.get", index: 9 },
-            { op: "i32.const", value: -1 },
-            { op: "i32.eq" },
-            { op: "if", blockType: { kind: "empty" }, then: classify },
-            ...match,
+            // Different cached content hashes rule out equality before
+            // classification or flattening. A collision still compares values.
+            ...rejectByHash,
+            {
+              op: "if",
+              blockType: { kind: "val", type: { kind: "i32" } },
+              then: [{ op: "i32.const", value: 0 }],
+              else: [
+                { op: "local.get", index: occupiedKey },
+                { op: "ref.test", typeIdx: resources.anyStrTypeIdx },
+                { op: "local.get", index: 8 },
+                { op: "ref.test", typeIdx: resources.anyStrTypeIdx },
+                { op: "i32.and" },
+                {
+                  op: "if",
+                  blockType: { kind: "val", type: { kind: "i32" } },
+                  then: [
+                    { op: "local.get", index: occupiedKey },
+                    { op: "ref.cast", typeIdx: resources.anyStrTypeIdx },
+                    { op: "local.get", index: 8 },
+                    { op: "ref.cast", typeIdx: resources.anyStrTypeIdx },
+                    { op: "call", funcIdx: resources.strEqualsIdx },
+                  ],
+                  else: compareByValue,
+                },
+              ],
+            },
           ],
         },
       ]
@@ -531,7 +591,7 @@ export function buildObjectFindBody(resources: ObjectFindResources): Instr[] {
     { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 1 },
     { op: "local.tee", index: 2 },
     { op: "array.len" },
-    { op: "local.tee", index: 3 },
+    ...(identity ? [] : ([{ op: "local.tee", index: 3 }] satisfies Instr[])),
     { op: "i32.const", value: 1 },
     { op: "i32.sub" },
     { op: "local.set", index: 4 },
@@ -574,6 +634,7 @@ export function buildObjectFindBody(resources: ObjectFindResources): Instr[] {
           },
         ] satisfies Instr[])
       : hashKey),
+    ...(identity ? ([{ op: "local.tee", index: queryHash }] satisfies Instr[]) : []),
     { op: "local.get", index: 4 },
     { op: "i32.and" },
     { op: "local.set", index: 5 },

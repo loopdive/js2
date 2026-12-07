@@ -37,9 +37,11 @@ export interface NativeRealmIntrinsic {
    * (#7350 B3a) The realm models only this row's identity and the own properties named here (`length`, `name`,
    * Number's five constants, (#7561) `prototype`): the rest of `properties` (the statics) is catalog data no realm
    * holds yet ({@link modelledRow}). A query that misses the modelled properties is unknown unless the full
-   * catalog row proves its absence (see {@link provesObjectMethodOwnMiss}).
+   * constructor row proves its absence (see {@link provesConstructorOwnMiss}).
    */
   readonly identityOnly?: readonly string[];
+  /** Complete initial string-key set for ordinary reads of a partially materialized singleton. */
+  readonly initialStringKeys?: readonly string[];
   /**
    * (#7580) The own properties whose value the Prepared path answers without reading them (an `Object` static's call,
    * `src/ir/realm-static-call.ts`; (#7826) a RegExp's flags, which the realm's RegExp VM reads from its matcher), which
@@ -187,6 +189,11 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
   "propertyIsEnumerable",
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
+export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision"] as const;
+export type NativeNumberDecimalFormatMethod = (typeof NUMBER_DECIMAL_FORMAT_METHODS)[number];
+export function isNativeNumberDecimalFormatMethod(name: string | undefined): name is NativeNumberDecimalFormatMethod {
+  return NUMBER_DECIMAL_FORMAT_METHODS.some((method) => method === name);
+}
 /**
  * (#7354 P1, #7557) The prototype methods a realm holds by name, by the prototype that holds them: where a key of the
  * program names one, the realm holds that prototype's all, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
@@ -245,7 +252,7 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  */
 export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
-export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = ["pop", "push", "indexOf", "join"] as const;
+export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = ["pop", "push", "indexOf", "join", "forEach", "every"] as const;
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
@@ -290,19 +297,24 @@ export type NativeStringPrototypeAlgorithm = (typeof NATIVE_STRING_PROTOTYPE_ALG
 export const BIGINT_ID = "%BigInt%";
 export const BIGINT_PROTOTYPE_ID = "%BigInt.prototype%";
 export const BIGINT_PROTOTYPE_METHODS = ["toString", "valueOf"] as const;
-/** The one answer to "is `parent.name` native": the lists above. */
+/** (#7561) thisXValue and its ToString, native on every wrapper prototype (`dynamic-builtin-methods.ts`). */
+const WRAPPER_THIS_VALUE_METHODS = ["toString", "valueOf"] as const;
+/**
+ * The one answer to "is `parent.name` native": the lists above. (#7903) Every key is written out and none is spread
+ * in, so a prototype listed twice is a compile error (TS1117) instead of a later list silently replacing an earlier.
+ */
 const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   Object: NATIVE_OBJECT_STATICS,
   String: [STRING_FROM_CHAR_CODE],
-  ...NATIVE_PROTOTYPE_METHODS,
+  "Function.prototype": NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   "Object.prototype": [...NATIVE_OBJECT_PROTOTYPE_METHODS, ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS],
   "Error.prototype": ["toString"],
-  // (#7561) thisXValue and its ToString (`dynamic-builtin-methods.ts`).
-  ...Object.fromEntries(NATIVE_WRAPPER_CONSTRUCTORS.map((name) => [`${name}.prototype`, ["toString", "valueOf"]])),
+  "String.prototype": [...WRAPPER_THIS_VALUE_METHODS, ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
+  "Number.prototype": [...WRAPPER_THIS_VALUE_METHODS, ...NUMBER_DECIMAL_FORMAT_METHODS],
+  "Boolean.prototype": WRAPPER_THIS_VALUE_METHODS,
   // (#7352) IsArray is the realm's brand test. Its supported prototype methods share the realm caller.
   Array: ["isArray"],
   "Array.prototype": NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
-  "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
@@ -378,13 +390,35 @@ interface PlainObject {
   readonly name: string;
   readonly methods: readonly Method[];
   readonly identityOnly?: readonly string[];
+  readonly constants?: readonly NativeRealmProperty[];
+  readonly initialStringKeys?: readonly string[];
   /** Its methods are enumerable (the console's are; Math's, like every ECMAScript built-in's, are not). */
   readonly enumerable?: true;
 }
+export const MATH_ID = intrinsicId("Math");
+const MATH_CONSTANTS = ["E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"] as const;
+/** ECMA-262 2026 §21.3.2, including functions the Prepared evaluator does not implement. */
+const mathMethodKeys =
+  "abs acos acosh asin asinh atan atan2 atanh cbrt ceil clz32 cos cosh exp expm1 floor fround f16round hypot imul log log1p log10 log2 max min pow random round sign sin sinh sqrt sumPrecise tan tanh trunc".split(
+    " ",
+  );
+/** Complete initial string-key set; symbol keys remain unknown on a partial object. */
+const mathInitialKeys = Object.freeze([...mathMethodKeys, ...MATH_CONSTANTS]);
+export const initialObjectStringKeys = (id: string): readonly string[] | undefined =>
+  MODELLED_ROWS.get(id)?.initialStringKeys;
+export function unmodelledMathMethod(name: string): boolean {
+  return (
+    mathMethodKeys.includes(name) &&
+    !MODELLED_ROWS.get(MATH_ID)?.properties.some(({ key }) => key.kind === "string" && key.value === name)
+  );
+}
+
 const MATH: PlainObject = {
   name: "Math",
   methods: [["pow", 2, ["ToNumber", "Number::exponentiate"]]],
-  identityOnly: ["pow"],
+  identityOnly: ["pow", ...MATH_CONSTANTS],
+  constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
+  initialStringKeys: mathInitialKeys,
 };
 /** (#7709) The standalone realm's console (#6671): its output methods and no other member. No ECMAScript intrinsic. */
 const CONSOLE: PlainObject = {
@@ -414,7 +448,8 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
     normativeOptional: false,
     legacy: false,
     ...(identityOnly ? { identityOnly } : {}),
-    properties: methodProperties(name, methods, enumerable),
+    ...(plain.initialStringKeys ? { initialStringKeys: plain.initialStringKeys } : {}),
+    properties: [...methodProperties(name, methods, enumerable), ...(plain.constants ?? [])],
   };
   const callables = methods.map(([method, length, requires], index): NativeRealmIntrinsic => {
     const methodId = methodIds[index]!;
@@ -704,6 +739,8 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
 ]);
+/** A read of the same Math singleton with its ordinary property contract. Identity-only reads keep their selector. */
+export const MATH_OWN_PROPERTIES_SELECTOR = NATIVE_VALUE_INTRINSICS.length;
 /** (#7350 B3b-0) §22.1.3, §21.1.3, §20.3.3: a wrapper prototype's primitive value. */
 const WRAPPER_PRIMITIVE_DATA: Readonly<Record<NativeWrapperConstructor, string | number | boolean>> = {
   String: "",
@@ -979,6 +1016,9 @@ function regexpRows(): NativeRealmIntrinsic[] {
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
+      // (#7807) §22.2.6 and B.2.4 (`compile`): a string key outside this set is no own property, so a read of it
+      // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
+      initialStringKeys: ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS, "compile"],
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
@@ -1166,16 +1206,16 @@ export const NATIVE_REALM_CATALOG = freeze({
 });
 
 /**
- * The modelled Object.prototype methods are inherited by the listed constructors and RegExp.prototype
- * (§22.2.6). Other partial prototype rows do not establish which own names may be absent.
+ * The three modelled Object.prototype methods are inherited on a partial constructor if its full own
+ * property list lacks the name. Ordinary identity-only rows do not establish a complete own shape.
  */
-const OBJECT_METHOD_MISS_ROWS = new Map(
+const PARTIAL_CONSTRUCTORS = new Map(
   NATIVE_REALM_CATALOG.intrinsics
-    .filter((row) => row.identityOnly && ((row.callable && row.constructible) || row.id === REGEXP_PROTOTYPE_ID))
+    .filter((row) => row.identityOnly && row.callable && row.constructible)
     .map((row) => [row.id, row] as const),
 );
-export function provesObjectMethodOwnMiss(id: string, name: string): boolean {
-  const row = OBJECT_METHOD_MISS_ROWS.get(id);
+export function provesConstructorOwnMiss(id: string, name: string): boolean {
+  const row = PARTIAL_CONSTRUCTORS.get(id);
   return (
     row !== undefined &&
     NATIVE_OBJECT_PROTOTYPE_METHODS.some((method) => method === name) &&
