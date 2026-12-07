@@ -20,7 +20,8 @@
  */
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
-import { isNonReferenceName } from "../shared/binding-writes.js";
+import { isNonReferenceName, skipOuterExpressions } from "../shared/binding-writes.js";
+import { everyYieldedValue } from "./analysis/carrier-expression.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
@@ -50,6 +51,7 @@ import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
+import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /**
  * (#7715) A literal's pattern that may hold a named group `(?<name>…)`: every one does, and a lookbehind `(?<=` /
@@ -112,6 +114,7 @@ export function programObjects(
   const memberNames = new Set<string>();
   let readsString = false;
   let namesFromCharCode = false;
+  let valueOfPresenceKeys: Set<ts.Node> | undefined;
   let callsStringMethods = false;
   const realmFamilies = new Set<RealmFamily>();
   const wrappers = new Set<NativeWrapperConstructor>();
@@ -156,6 +159,19 @@ export function programObjects(
     const read = ts.isIdentifier(node) ? realmRead(node) : undefined;
     const ctor = read?.ctor;
     if (ctor !== undefined) realmFamilies.add(ctor.family);
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword) {
+      const keys: ts.Node[] = [];
+      const knownValueOf = everyYieldedValue(node.left, (operand) => {
+        const key = skipOuterExpressions(operand);
+        if (!ts.isStringLiteralLike(key) || key.text !== "valueOf") return false;
+        keys.push(key);
+        return true;
+      });
+      if (knownValueOf) {
+        realmFamilies.add("object");
+        for (const key of keys) (valueOfPresenceKeys ??= new Set()).add(key);
+      }
+    }
     readsString ||= ctor?.name === "String";
     if (read?.object !== undefined) realmObjects.add(read.object);
     // (#7579) An array literal makes an array, as `Array(…)` does.
@@ -190,6 +206,7 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
+      isObjectLiteralMethod(node) ||
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node);
     namesSymbol ||=
@@ -205,7 +222,7 @@ export function programObjects(
       if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesExec ||= node.text === REGEXP_EXEC_METHOD;
-      if (VALUE_BUILTIN_NAMES.has(node.text) && !isCalledOrDefinedMember(node)) {
+      if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
         const owners = realmObjectsOfMethod(node.text);
         if (owners.length === 0) methodValues.add(node.text);
         else objectMethodValues.set(node.text, owners);

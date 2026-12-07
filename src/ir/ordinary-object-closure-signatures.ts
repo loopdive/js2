@@ -2,6 +2,11 @@
 import { ts } from "../ts-api.js";
 import type { IrClosureSignature, IrType } from "./core/nodes.js";
 
+/** A method with an object-literal home, rather than a class method. */
+export function isObjectLiteralMethod(node: ts.Node): node is ts.MethodDeclaration {
+  return ts.isMethodDeclaration(node) && ts.isObjectLiteralExpression(node.parent);
+}
+
 export type OrdinaryObjectClosureDeclaration =
   | ts.GetAccessorDeclaration
   | ts.SetAccessorDeclaration

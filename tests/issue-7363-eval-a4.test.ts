@@ -226,25 +226,55 @@ describe("#7363 A4 — a sloppy function whose this escapes refuses the site by 
 });
 
 describe("#7363 A4 — the proof's boundary (#7503)", () => {
-  // The proof sees no write through a global-object value. These refusals keep one from existing; if either label
-  // goes away, `pristineBuiltinGlobal` first needs #7503's escape check.
-  it("globalThis has no value", async () => {
-    expect(await gaps('eval("1");\nglobalThis.x;')).toEqual([
-      'ir/from-ast: identifier "globalThis" is not in scope in <module-init>',
-    ]);
+  // (#7608) `globalThis` is a value, so the name alone refuses nothing: a static member read cannot replace eval.
+  // What keeps the proof is the escape check, pinned by the rows below.
+  it("a member read through globalThis leaves the site admitted", async () => {
+    expect(await gaps('eval("1");\nglobalThis.x;')).toEqual([]);
   });
 
-  it("script-level this has no value", async () => {
-    expect(await gaps('eval("1");\nthis.x;')).toEqual([
-      "ir/from-ast: 'this' reference outside an instance method body (<module-init>)",
-    ]);
+  // An escaped global object lets user code replace eval before the site runs.
+  const VALUE_SITE = 'if (eval("1") !== 9) throw 1;';
+  const STATEMENT_SITE = 'var r = 0; eval("r = 1"); if (r !== 0) throw 1;';
+  it.each([
+    ["an assignment through this", "var g = this; g.eval = replacement", VALUE_SITE, NOT_PRISTINE],
+    ["a computed key through this", 'var g = this; g["ev" + "al"] = replacement', VALUE_SITE, NOT_PRISTINE],
+    [
+      "a property definition through this",
+      'var g = this; Object.defineProperty(g, "eval", { value: replacement })',
+      VALUE_SITE,
+      NOT_PRISTINE,
+    ],
+    ["an assignment through a globalThis alias", "var g = globalThis; g.eval = replacement", VALUE_SITE, NOT_PRISTINE],
+    [
+      "a computed key through a globalThis alias",
+      'var g = globalThis; g["ev" + "al"] = replacement',
+      VALUE_SITE,
+      NOT_PRISTINE,
+    ],
+    ["a member write on globalThis", "globalThis.eval = replacement", VALUE_SITE, NOT_PRISTINE],
+    [
+      "globalThis passed through a call",
+      "function id(v) { return v; } id(globalThis).eval = replacement",
+      VALUE_SITE,
+      NOT_PRISTINE,
+    ],
+    [
+      "a globalThis alias before a statement site",
+      "var g = globalThis; g.eval = replacement",
+      STATEMENT_SITE,
+      NO_PROVIDER,
+    ],
+  ])("refuses a literal site when %s can replace eval", async (_name, write, site, refusal) => {
+    const source = `function replacement() { return 9; } ${write}; ${site}`;
+    expect(node(source)).toBe("returned");
+    expect(await gaps(source)).toEqual([refusal]);
   });
 });
 
 describe("#7363 A4 — a failure with the texts falls back to the compile without them", () => {
   // The two-argument spelling is no site: its program is the compile without texts.
   it.each([
-    ["a text that does not lower, never run", 'var x = 1;\ndo { break; eval("[x]"); } while (false);'],
+    ["a text that does not lower, never run", 'var x = 1;\ndo { break; eval("new WeakRef(x)"); } while (false);'],
     ["PRV-A4 B2", 'let y = 1;\ndo { break; eval("y"); } while (false);\nif (y !== 1) throw 1;'],
   ])("%s", async (_label, source) => {
     presentations.count = 0;
@@ -275,6 +305,26 @@ describe("#7363 A4 — a site runs its text", () => {
 
   it("runs its text each time a loop reaches it", async () => {
     const source = 'var o = { c: 0 };\nfor (var i = 0; i < 3; i++) eval("o.c = o.c + 1;");\nif (o.c !== 3) throw o.c;';
+    expect(node(source)).toBe("returned");
+    expect(run(await compiled(source))).toBe("returned");
+  });
+
+  it("preserves strict early errors in value-producing eval", async () => {
+    const source = `"use strict"; if (eval("010") === 8) throw 1;`;
+    expect(literalDynamicCodeTexts("test.js", source, true)).toEqual([]);
+  });
+
+  it.each([
+    ["two expressions", 'if (eval("1; 2") !== 2) throw 1;'],
+    ["live global value", 'var n = 3; if (eval("n + 4") !== 7) throw 1;'],
+    ["strict caller", '"use strict"; if (eval("1 << 2") !== 4) throw 1;'],
+    [
+      "repeated side effects",
+      'var o = { n: 0 }; for (var i = 0; i < 2; i++) if (eval("o.n++; o.n") !== i + 1) throw 1;',
+    ],
+    ["consumed only at the site", 'var o = { n: 0 }; if (false && eval("o.n++")) throw 1; if (o.n) throw 1;'],
+    ["string directive as a value", `if (eval('"use strict"') !== "use strict") throw 1;`],
+  ])("returns the Script completion for %s", async (_name, source) => {
     expect(node(source)).toBe("returned");
     expect(run(await compiled(source))).toBe("returned");
   });

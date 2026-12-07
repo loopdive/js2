@@ -60,6 +60,7 @@ import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
+import { arrayCallback } from "./dynamic-array-callback.js";
 import { arrayIndexOf } from "./dynamic-array-index-of.js";
 import { arrayJoin } from "./dynamic-array-join.js";
 import { arrayConcat } from "./dynamic-array-concat.js";
@@ -124,6 +125,8 @@ const ARRAY_ALGORITHMS = {
   push: arrayPush,
   indexOf: arrayIndexOf,
   join: arrayJoin,
+  forEach: arrayCallback("forEach"),
+  every: arrayCallback("every"),
 };
 
 /**
