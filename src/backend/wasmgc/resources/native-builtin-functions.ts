@@ -80,6 +80,7 @@ import {
 } from "../../../runtime/wasmgc/values/realm-family-bodies.js";
 import {
   NATIVE_ERROR_CONSTRUCTORS,
+  initialObjectStringKeys,
   provesConstructorOwnMiss,
 } from "../../../runtime/contracts/native-realm-catalog.js";
 import { wrapperOfConstant } from "../../../runtime/wasmgc/values/primitive-wrapper-bodies.js";
@@ -575,6 +576,7 @@ function operands(
     push: input.arguments.push.handle,
     createNull: dd.storage.createNull.handle,
     boxNumber: values.functions.boxNumber.handle,
+    boxFamilySymbol: lookup.symbols.functions.box.handle,
     defineDataBody: owner.descriptorInventory.functions[0]!.handle,
     defineAccessorBody: owner.descriptorInventory.functions[1]!.handle,
     defineAttributes: owner.dependencies.descriptors.defineAttributes.handle,
@@ -605,6 +607,15 @@ function operands(
       ...unmodelledAbort(entry.id),
       initialName: literal(pack.requests.requirements.intrinsics[index]!.initialName, false),
     })),
+    partialObjectShapes: (pack.requests.requirements.objects ?? []).flatMap((row, index) => {
+      const initialKeys = row.identityOnly && row.ordinaryProperties && initialObjectStringKeys(row.id);
+      if (!initialKeys) return [];
+      const omitted = initialKeys.filter((name) => !row.properties.some(({ key }) => key === name));
+      return [
+        { singleton: tx.physicalIndex(pack.objects[index]!.global), hiddenKeys: omitted.map((name) => literal(name)) },
+      ];
+    }),
+    propertyStringType: input.strings.layout.anyStrTypeIdx,
     provenOwnMisses: pack.requests.requirements.intrinsics.flatMap((row, index) => {
       if (!row.identityOnly) return [];
       const keys = pack.requests.requirements.intrinsics.filter(
@@ -793,13 +804,22 @@ export function nativeBuiltinFunctionReservationInventory(
     ] as const),
   });
 }
+/** Resolve aliases from the same authenticated reservation pack while building a physical body. */
+export function nativeBuiltinFunctionSingletonBindings(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionReservations,
+): (alias: string) => Entry {
+  current(tx, pack);
+  const bindings = new Map<string, Entry>();
+  for (const [index, row] of pack.requests.requirements.intrinsics.entries())
+    for (const alias of row.aliases) bindings.set(alias, pack.entries[index]!);
+  return (alias) => bindings.get(alias) ?? fail("unknown intrinsic alias");
+}
+
 export function nativeBuiltinFunctionSingletonBinding(
   tx: PhysicalModuleReservations,
   pack: NativeBuiltinFunctionReservations,
   alias: string,
 ): Entry {
-  current(tx, pack);
-  const index = pack.requests.requirements.intrinsics.findIndex((row) => row.aliases.includes(alias));
-  if (index < 0) fail("unknown intrinsic alias");
-  return pack.entries[index]!;
+  return nativeBuiltinFunctionSingletonBindings(tx, pack)(alias);
 }

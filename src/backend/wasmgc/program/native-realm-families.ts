@@ -5,11 +5,24 @@
  * objects (its prototypes), read from the catalog so the kernel writes no row of its own. (#7574) The realm's root,
  * `%Object.prototype%`, is the kernel's `object-prototype` wherever a row links or refers to it.
  */
-import { OBJECT_PROTOTYPE_ID, type NativeRealmIntrinsic } from "../../../runtime/contracts/native-realm-catalog.js";
+import {
+  GLOBAL_OBJECT_ID,
+  OBJECT_PROTOTYPE_ID,
+  type NativeRealmIntrinsic,
+} from "../../../runtime/contracts/native-realm-catalog.js";
 import type {
   NativeBuiltinFunctionRequirements,
   NativeBuiltinProperty,
 } from "../resources/native-builtin-function-requests.js";
+import { WELL_KNOWN_SYMBOL_IDS } from "../../../runtime/contracts/well-known-symbols.js";
+import type { NativeRealmPropertyKey } from "../../../runtime/contracts/native-realm-catalog.js";
+function realmStorageKey(key: NativeRealmPropertyKey) {
+  return key.kind === "string"
+    ? key.value
+    : key.value === "Symbol.toStringTag"
+      ? WELL_KNOWN_SYMBOL_IDS.toStringTag
+      : undefined;
+}
 
 const SEEDED_BY_THE_KERNEL = new Set(["length", "name"]);
 
@@ -30,10 +43,11 @@ export function familyProperties(
   accessors: boolean,
 ): NativeBuiltinProperty[] {
   return row.properties.flatMap((property): NativeBuiltinProperty[] => {
-    if (property.key.kind !== "string" || (row.callable && SEEDED_BY_THE_KERNEL.has(property.key.value))) return [];
+    const key = realmStorageKey(property.key);
+    if (key === undefined || (typeof key === "string" && row.callable && SEEDED_BY_THE_KERNEL.has(key))) return [];
     const seeded = (value: NativeBuiltinProperty["value"], writable: boolean): NativeBuiltinProperty[] => [
       {
-        key: property.key.value,
+        key,
         value,
         writable,
         configurable: property.configurable,
@@ -77,6 +91,7 @@ export const holdsFixedProperty = (row: NativeRealmIntrinsic): boolean =>
 export function familyObjects(
   heldRows: readonly NativeRealmIntrinsic[],
   entryOf: (id: string) => string | undefined,
+  scriptProperties: readonly string[] | undefined,
 ): Pick<NativeBuiltinFunctionRequirements, "objects" | "root"> {
   const objects = heldRows
     .filter((row) => row.heldWith !== undefined && row.callable === undefined)
@@ -87,6 +102,8 @@ export function familyObjects(
       ...(row.array ? { array: row.array } : {}),
       // (#7739) An accessor of a family's object (%RegExp.prototype%'s `source`) is seeded where its getter is held.
       properties: familyProperties(row, entryOf, true),
+      ...(row.id === GLOBAL_OBJECT_ID && scriptProperties?.length ? { scriptProperties } : {}),
+      ...(row.initialStringKeys ? { ordinaryProperties: true as const } : {}),
       ...(row.identityOnly ? { identityOnly: true as const } : {}),
       ...(holdsFixedProperty(row) ? { fixed: true as const } : {}),
     }));
