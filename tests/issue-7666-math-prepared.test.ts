@@ -2,8 +2,8 @@
 //
 // #7666 — the Math library on the Prepared path. A member whose body is a library function that agrees with node
 // (exp, log, pow, round, sign) compiles and agrees with node: its arguments are evaluated, then converted (ToNumber), as
-// in #7564's call arm. A member still on a legacy formula and a program-replaced member are refused; a call with
-// another arity is adapted (#7883).
+// in #7564's call arm. A member still on a legacy formula and a program-replaced member are refused; a missing
+// argument reads undefined and an extra one is evaluated and dropped (#7883).
 //
 // Each program computes `out` and is checked against node, with a wrong answer that must throw
 // (tests/helpers/prepared-node-agreement.ts), under the test262 runner's options.
@@ -48,7 +48,10 @@ add(Math.pow("3", { valueOf: function () { return 2; } })); add(Math.pow(null, t
     "a missing argument reads undefined, an extra one is evaluated and dropped (#7883)",
     `${ADD}
 var n = 0;
-add(Math.exp()); add(Math.log()); add(Math.pow(2)); add(Math.exp(1, n++)); add(Math.pow(2, 3, n++)); add(n);`,
+add(Math.exp()); add(Math.log()); add(Math.pow(2)); add(Math.exp(1, n++)); add(Math.pow(2, 3, n++)); add(n);
+var o = { valueOf: function () { out = out + "v"; return 1; } };
+function extra() { out = out + "f"; }
+add(Math.exp(o, extra()));`,
   ],
   [
     "non-number arguments convert",
