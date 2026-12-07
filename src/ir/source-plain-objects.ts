@@ -21,6 +21,7 @@
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
+import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
 import {
@@ -49,6 +50,7 @@ import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
 import { planTopLevelThis, type TopLevelThisPlan } from "./this-binding.js";
+import { isObjectLiteralMethod } from "./ordinary-object-closure-signatures.js";
 
 /**
  * (#7715) A literal's pattern that may hold a named group `(?<name>…)`: every one does, and a lookbehind `(?<=` /
@@ -189,6 +191,7 @@ export function programObjects(
       ts.isFunctionExpression(node) ||
       ts.isArrowFunction(node) ||
       ts.isAccessor(node) ||
+      isObjectLiteralMethod(node) ||
       isFunctionLocalDeclaration(node) ||
       isClassDefinition(node);
     namesSymbol ||=
@@ -196,7 +199,7 @@ export function programObjects(
       node.text === "Symbol" &&
       !isNonReferenceName(node) &&
       !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
-    globalObject ||= topLevelThis(node) === "script";
+    globalObject ||= topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal);
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       memberNames.add(node.argumentExpression.text);

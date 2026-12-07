@@ -309,7 +309,7 @@ export function reserveNativeRealmRegExpMatch(
     readonly stepCapThrow: readonly Instr[];
   }): void {
     const { kernel, arrays, stepCapThrow } = dependencies;
-    vm.fill(stepCapThrow);
+    vm.fill(stepCapThrow, regexp.construct !== undefined);
     if (split) {
       if (!arrays?.indexKey || dependencies.defineData === undefined)
         throw new Error("native RegExp split requires realm arrays");
