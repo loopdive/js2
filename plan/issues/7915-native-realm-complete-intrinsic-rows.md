@@ -14,7 +14,7 @@ goal: ir-full-coverage
 horizon: m
 assignee: "ttraenkler/L7704"
 parent: 7350
-related: [7350, 7739, 7897, 7609, 7561]
+related: [7350, 7739, 7897, 7609, 7561, 7816]
 # 2026-12-07: id reserved for ttraenkler/L7704 by the lead (plan-only first; code after the lead accepts the plan).
 ---
 
@@ -96,7 +96,8 @@ where a key is computed. A call of a member without an algorithm is the dispatch
    - `fixed` stays where the IR answers a member without reading it (RegExp `exec` and the flag accessors, #7826).
    - Each member that has no algorithm keeps `implementation: "unavailable"`.
 2. **One pinning table.**
-   - Date, RegExp, Math and the Object statics join `pinnedMembers`' family table.
+   - Date, RegExp, Math and the Object statics join `pinnedMembers`' family table. Date's fixed `DATE_TIME_METHODS`
+     list becomes a `pinnedMembers` entry in RegExp's shape (experiment 3).
    - That table is the one place that decides which members a realm holds, in the same row shape as the wrappers
      and with no new predicate.
    - The NATIVE_VALUE_INTRINSICS rows are appended, since the list is positional. `MATH_OWN_PROPERTIES_SELECTOR` is
@@ -136,13 +137,21 @@ intrinsic.
   - The rest throw assertions; not yet triaged.
 
 **Experiment 2 (measured):** holding the Date members with their prototype instead of per member changes nothing on
-those 40 descriptor probes. So `heldWith` is not the gap. **Hypothesis, not yet verified:** a constant key passed to
-`Object.getOwnPropertyDescriptor` does not pin the member, because `pinnedMembers` reads `use.constantKey` and the
-Date family is not in its table. Joining the table (piece 2) is the fix this predicts; slice S1 verifies it first.
+those 40 descriptor probes. So `heldWith` is not the gap.
+
+**Experiment 3 (measured, main `83fcea00`, 2026-12-07): the Date-pinning hypothesis is confirmed.**
+- **Why Date lagged:** the Date family in `HELD_FAMILIES` pins a fixed list, `pinned: () => DATE_TIME_METHODS…`
+  (`native-realm-requirements.ts:364`). RegExp uses `pinnedMembers`, which holds the members a constant key names.
+- **Change:** experiment 1, plus the Date family's `pinned` replaced by
+  `pinnedMembers([{ name: "Date", creates: create-date, always: DATE_TIME_METHODS }])`, in RegExp's shape.
+- **Result:** `%Date.prototype%` rises from 25 to **69 of 93** ES5 files (79 of 112 files in all).
+- **The 24 ES5 files left** are calls of members without an algorithm: the Annex B `getYear`/`setYear`/
+  `toGMTString` values, `defineProperty` tests that call the member, and `assertRelativeDateMs`. All of them trap at
+  the unnamed `__js_value_unsupported_at`, which is S5's target.
 
 | Slice | Rows | Single-blocker files (ES5) | Yield |
 |---|---|---|---|
-| S1: Date.prototype + RegExp.prototype complete and in the pinning table | 2 | 177 (156) | **≥66 ES5 measured**; up to ~105 if the 40 descriptor files follow (estimate) |
+| S1: Date.prototype + RegExp.prototype complete and in the pinning table | 2 | 177 (156) | **110 ES5 measured** (Date.prototype 69, RegExp.prototype 41; experiments 1 and 3) |
 | S2: Math + Object statics complete (Math members as catalog rows) | 2 | 52 (42) | estimate ~35 ES5: almost all are shape tests |
 | S3: the small rows (Array, Number, String, RegExp, Date, Boolean, Function) | 7 | 12 (9) | estimate ~8 ES5 |
 | S4: global object: catalog value properties and global functions, then #7609-backed dynamic keys | 1 | 64 (61) | estimate: ~15 from catalog data alone (`NaN`/`Infinity`/descriptor tests); the rest need dynamic global keys |
@@ -159,14 +168,24 @@ and Math first":
 
 - **#7350 (parent, built-in globals as values):** #7915 is its remaining item "complete intrinsic descriptor
   population", done in #7350's own pinning table (B3a, B3b-0, #7561). No second admission path.
-- **#7739 (RegExp.prototype `source` and flags as accessors, in progress):** it touches the same RegExp.prototype row
-  and its `fixed` list. #7915 S1 removes RegExp.prototype's `identityOnly` but keeps `fixed` and #7739's accessors
-  as #7739 lands them. S1 waits for #7739, or rebases onto it; I will check with its lane before starting.
+- **#7739 (RegExp.prototype `source` and flags as accessors): landed** as PR #7791, merged 2026-12-05; its issue
+  file still says `in-progress`. Its getters (`REGEXP_GETTER_IDS`), its `fixed` list (with #7826) and its named
+  identity-only aborts are all on main `83fcea00`, and experiments 1 and 3 ran on top of them.
+
+  **Sequencing:** S1 neither waits nor merges anything in. It branches from current main and keeps #7739's accessors
+  and `fixed` list unchanged, dropping only `identityOnly` from the RegExp.prototype row.
+
+  **Coordination:** before S1's code, I ask the #7739 lane (L7699o) on #7526 whether any #7739 follow-up is in flight
+  on that row. If one is, S1 merges main after it lands; it never takes an unmerged branch.
 - **#7897 (Math namespace embeds every library body):** that is the legacy codegen's global object
   (`standalone-global-object-carriers.ts`), not the Prepared realm. No shared code. S2's new Math rows are
   "unavailable", so they carry no library bodies; the S2 acceptance criteria pin that.
-- **#7609 (the global object as a realm identity):** S4 builds on its row. The dynamic-key part needs #7609's storage
-  decision; S4 asks the lead before going past the catalog data.
+- **#7609 (the global object as a realm identity, in progress):** S4 builds on its row. Open PR #7961 ("share one
+  Script global object with verified eval", #7363/#7609, branch `codex/global-eval-annexb-main-dec05`) changes the
+  same global object. S4 starts only after #7961 lands, or after its lane agrees on #7526. The dynamic-key part needs
+  #7609's storage decision, so S4 asks the lead before going past the catalog data.
+- **#7816 (the ordinary Math object):** on main; its issue file still says `in-review`. Its `initialStringKeys` miss
+  proof for Math is the precedent S2 extends: a complete Math row makes that list derived rather than hand-kept.
 
 ## Implementation Plan
 
