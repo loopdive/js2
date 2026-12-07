@@ -38,7 +38,7 @@
 import { readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ROOT_EXCLUDE, makeToRel, runFiles } from "./known-failures-gate.mjs";
+import { ROOT_EXCLUDE, makeToRel, runFiles, shardSlice } from "./known-failures-gate.mjs";
 import { resultsToIds } from "./lib/issue-tests-ids.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -69,7 +69,7 @@ if (process.env.ISSUE_TESTS_FORK_HEAP_MB && !process.env.KNOWN_FAILURES_FORK_HEA
 // population. New test files match the selection automatically (no wiring
 // step). NOTE: vitest CLI file args are substring FILTERS, not shell globs
 // (a quoted "tests/*.test.ts" selects ZERO files) — so the population is
-// enumerated here and sharded by slicing the sorted list.
+// enumerated here and sharded round-robin over the sorted list (#7901).
 // (#7014) The exclusion is known-failures-gate's ROOT_EXCLUDE, which also
 // leaves out the test262 corpus entry points (tests/test262-chunk*.test.ts,
 // test262-local-shard*, test262-vitest.*): they run the conformance corpus
@@ -80,19 +80,6 @@ function listRootTestFiles() {
     .filter((f) => f.endsWith(".test.ts") && !ROOT_EXCLUDE.test(f))
     .sort()
     .map((f) => `tests/${f}`);
-}
-
-/** Slice the sorted population for SHARD "i/n" (1-based, contiguous ranges). */
-function shardSlice(files, shard) {
-  const m = /^(\d+)\/(\d+)$/.exec(shard);
-  if (!m) {
-    console.error(`issue-tests-gate: bad SHARD "${shard}" (want i/n)`);
-    process.exit(2);
-  }
-  const i = Number(m[1]);
-  const n = Number(m[2]);
-  const per = Math.ceil(files.length / n);
-  return files.slice((i - 1) * per, i * per);
 }
 
 function loadBaseline() {
@@ -115,6 +102,8 @@ function loadBaseline() {
  */
 async function runVitest() {
   const all = listRootTestFiles();
+  // (#7901) Round-robin, as known-failures-gate shards the same population: contiguous ranges put the dense run of
+  // heavy issue-73xx prepared-path files into one shard (115 min on main, against 17 to 71 min for the others).
   const files = SHARD ? shardSlice(all, SHARD) : all;
   if (files.length === 0) {
     console.log(`issue-tests-gate: shard ${SHARD || "full"} selected no files (population ${all.length}).`);

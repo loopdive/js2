@@ -1083,6 +1083,9 @@ function regexpRows(): NativeRealmIntrinsic[] {
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
       ]),
       identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
+      // (#7807) §22.2.6 and B.2.4 (`compile`): a string key outside this set is no own property, so a read of it
+      // (`hasOwnProperty`) follows the real [[Prototype]] link to %Object.prototype%.
+      initialStringKeys: ["constructor", ...regexpMethods.map(([name]) => name), ...REGEXP_ACCESSORS, "compile"],
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
