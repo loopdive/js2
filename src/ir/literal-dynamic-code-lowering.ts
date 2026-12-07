@@ -5,7 +5,7 @@
  * the called script that holds its text, a `Function` site makes a fresh function object of its source's declaration.
  */
 import { ts } from "../ts-api.js";
-import { emitFunctionDeclarationObject, type FunctionValueHost } from "./function-declaration-values.js";
+import { emitSourceCallableObject, type FunctionValueHost } from "./function-declaration-values.js";
 import type { IrFromAstResolver } from "./from-ast.js";
 import { FULL_DATA_DESCRIPTOR } from "../shared/contracts/descriptor-word.js";
 import { irBool } from "./boolean-brand.js";
@@ -41,7 +41,7 @@ export function lowerLiteralDynamicCodeSite(
   }
   // (#7487) CreateDynamicFunction's function object, named "anonymous"; a fresh one each time the site runs.
   const unit = cx.resolver?.literalFunctionUnit?.(site);
-  return unit === undefined ? undefined : emitFunctionDeclarationObject(cx, unit, "anonymous");
+  return unit === undefined ? undefined : emitSourceCallableObject(cx, unit, "anonymous");
 }
 
 function callObjectIntrinsic(

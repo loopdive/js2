@@ -16,6 +16,7 @@ import { encodePreparedIrProgram, decodePreparedIrProgram } from "../src/ir/prog
 import type { PreparedIrProgram } from "../src/ir/program/prepared-contracts.js";
 import type { TypedIrProgramInput } from "../src/ir/program/input-contracts.js";
 import { sourcePacket, typedOptions, requireProgram } from "./helpers/typed-program-fixtures.js";
+import { frozenFixture } from "./helpers/rebuilt-prepared-data.js";
 import { encodeTypedPacket, decodeTypedPacket } from "./helpers/typed-program-transport.mjs";
 
 const F64: IrType = { kind: "val", val: { kind: "f64" } };
@@ -154,7 +155,9 @@ function changeBuffer(
         }
       : { ...fn, blocks: fn.blocks.map((block, i) => (i === 0 ? { ...block, instrs: change(block.instrs) } : block)) };
   });
-  return { ...program, runtime: [{ ...projection, prepared: { ...projection.prepared, functions } }] };
+  // Frozen as every producer of prepared data freezes (#7704): the async attachment check refuses a mutable state
+  // before the clock projection check could (#7380).
+  return frozenFixture({ ...program, runtime: [{ ...projection, prepared: { ...projection.prepared, functions } }] });
 }
 function rejected(program: PreparedIrProgram, independentClockWitness = false): void {
   if (independentClockWitness) expect(() => assertPreparedIrProgram(program)).toThrow(/clock projection /);

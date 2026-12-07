@@ -62,12 +62,7 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
     keyName !== undefined
       ? cx.builder.emitBox(cx.builder.emitStringConst(keyName), irDynamic(JS_TAG_IDS.String))
       : cx.lowerKey(keyExpr!);
-  const result = cx.builder.emitCall(irRuntimeFuncRef(symbol), [receiver, key], irVal({ kind: "i32", boolean: true }));
-  if (result === null) {
-    // invariant (producer-promise): a runtime helper declared non-void returned no SSA value — #4502.
-    throw new Error(`ir/from-ast: dynamic delete produced no value in ${cx.funcName}`);
-  }
-  return result;
+  return cx.builder.emitCall(irRuntimeFuncRef(symbol), [receiver, key], irVal({ kind: "i32", boolean: true }));
 }
 
 /**

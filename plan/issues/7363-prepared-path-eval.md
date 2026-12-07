@@ -39,6 +39,12 @@ related: [7354, 7106, 7345, 3630]
 # 2026-11-27 (merged onto main 2af9fc6e): program-source.ts +29 over main. +3 of it is new in the merge: each script's
 # module-init plan takes only its own Annex B block functions (#7372), as it does its function values, so a called
 # eval source holds none. lowerCall is 305 there, +1 over main.
+# 2026-12-07 (lexical block functions in global eval, PR recreated from #7854 onto main): from-ast +4 over main:
+# the resolver hook `isLexicalEvalBlockFunction` (doc + member) and its two uses in hoistBlockFunctions; the
+# instantiation itself lives in lexical-block-eval.ts.
+# 2026-12-07 (global eval var bindings, #7859 merged onto #7964): program-source.ts +4 over #7964's head: the
+# `evalVarProperty` field of the module-init plan input and `propertyBackedDeclaration`, which hands the startup
+# binding classifier the called eval source's vars; the instantiation itself lives in global-var-eval.ts.
 loc-budget-allow:
   - src/ir/from-ast.ts
   - src/ir/program-physical-plan.ts
