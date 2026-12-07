@@ -15,7 +15,12 @@
 import type { IrInstr, IrValueId } from "../core/nodes.js";
 import { WRAPPER_OF_PRIMITIVE, realmConstructorId } from "./builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../../runtime/contracts/native-realm-catalog.js";
-import { realmCall, type RealmConstruction, type RealmConstructionBuilders } from "./dynamic-realm-calls.js";
+import {
+  realmCall,
+  typeErrorThen,
+  type RealmConstruction,
+  type RealmConstructionBuilders,
+} from "./dynamic-realm-calls.js";
 import { CARRIER, carried } from "./dynamic-value-types.js";
 import { IS_OBJECT, type CarrierKind } from "./dynamic-value-kinds.js";
 
@@ -53,4 +58,27 @@ export function dynamicObjectConstruction(
     toObjectOf(b, value, kind, r)?.instrs ??
     (kind === "bigint" ? b.abort(instr, "Object(v) of a BigInt: BigInt objects are not implemented", r) : empty(r));
   return b.kindChain(instr, value, instr.result!, arm, b.kinds.kindsOf(value), CARRIER);
+}
+
+/** ToObject of a with receiver. Unlike Object(value), a nullish value throws. */
+export function dynamicWithObject(b: RealmConstructionBuilders, instr: Extract<IrInstr, { kind: "call" }>): IrInstr[] {
+  const value = instr.args[0]!;
+  return b.kindChain(
+    instr,
+    value,
+    instr.result!,
+    (kind, result) => {
+      const object = toObjectOf(b, value, kind, result);
+      if (object) return object.instrs;
+      return kind === "null" || kind === "undefined"
+        ? typeErrorThen(
+            { ...b, carrier: CARRIER },
+            "Cannot convert undefined or null to object",
+            b.intrinsic(instr, "js.value.undefined", [], result),
+          )
+        : b.abort(instr, "no ToObject carrier for this with receiver", result);
+    },
+    b.kinds.kindsOf(value),
+    CARRIER,
+  );
 }

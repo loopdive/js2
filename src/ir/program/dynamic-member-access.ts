@@ -18,8 +18,10 @@ import type { IrType } from "../core/types.js";
 import {
   BUILTIN_REACHABLE_KEYS,
   functionPrototypeHolds,
+  FUNCTION_INHERITED_ROOT_KEYS,
   identityOnlyKeyRefusal,
   OBJECT_PROTOTYPE_ACCESSOR_KEYS,
+  OBJECT_PROTOTYPE_ID,
   isArrayIndexKey,
   nativeObjectPrototypeMethod,
   provesConstructorOwnMiss,
@@ -298,6 +300,7 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
     gap(`member read '${name}' in a program that creates no function value`);
   if (b.errors && V8_ERROR_KEYS.has(name))
     gap(`member read '${name}' (V8's own error property) where a value may be an error`);
+  const inheritsFromRoot = b.root && FUNCTION_INHERITED_ROOT_KEYS.has(name);
   const access: Access = {
     operation: `member read '${name}'`,
     resultType: b.carrier,
@@ -307,7 +310,9 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
       if (kind === "object")
         return OBJECT_PROTOTYPE_ACCESSOR_KEYS.has(name) ? "Object.prototype's accessor" : undefined;
       if (kind === "function")
-        return BUILTIN_REACHABLE_KEYS.function.has(name) && !functionPrototypeHolds(name, b.functionPrototype)
+        return BUILTIN_REACHABLE_KEYS.function.has(name) &&
+          !functionPrototypeHolds(name, b.functionPrototype) &&
+          !inheritsFromRoot
           ? "Function.prototype's properties"
           : undefined;
       if (MEMBER_ACCESS_ARM[kind] !== "primitive" || isStringOwnKey(kind, name)) return undefined;
@@ -330,7 +335,11 @@ function constantRead(b: MemberAccessBuilders, instr: MemberGet, name: string, r
         instr.recv,
         name,
         r,
-        (s) => [realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s)],
+        (s) => [
+          // The named Get needs the root descriptor even when the source reference to Object was folded.
+          ...(inheritsFromRoot ? b.realmIntrinsic(OBJECT_PROTOTYPE_ID, b.fresh()) : []),
+          realmCall("js.object.get", [instr.recv, instr.key, instr.recv], s),
+        ],
         abort,
       ),
     // (#7693) A string's own keys come first.

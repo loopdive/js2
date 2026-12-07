@@ -16,7 +16,6 @@ import {
 import type { AbortBodies } from "./abort-bodies.js";
 import type { TypedIrProgramInput } from "./program/input-contracts.js";
 import { legalizeDynamicGlobals } from "./program/dynamic-value-legalization.js";
-import type { TypeOracle } from "../checker/oracle.js";
 import { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import { irModuleGlobalBindingId, irModuleTdzGlobalBindingId, irSourceGlobalRef } from "./abi-bindings.js";
 import { irUnitCallableBindingId } from "./callable-bindings.js";
@@ -856,7 +855,6 @@ export interface IrProgramSourceInput extends DynamicSourceInput {
   readonly sourceMap?: IrSourceMapCaptureRequest;
   readonly sourceFiles: readonly ts.SourceFile[];
   readonly entrySource: ts.SourceFile;
-  readonly oracle?: TypeOracle;
   readonly inventoryOptions?: BuildIrUnitInventoryOptions;
   readonly policy: RuntimeManifestPolicy;
   readonly deferTopLevelInit: boolean;

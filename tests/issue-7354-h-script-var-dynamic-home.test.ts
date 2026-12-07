@@ -19,7 +19,7 @@ import {
 } from "../src/test262/test262-prepared-entry.js";
 import type { IrSourceId, IrUnitId } from "../src/shared/contracts/ir-identity.js";
 import { irModuleGlobalBindingId, irSourceGlobalRef } from "../src/ir/abi-bindings.js";
-import { yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, freshRealmOut, runnerOptions, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (fileName = "test.js", target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -83,6 +83,15 @@ const NO_HOME = "has no exact typed storage: not-direct";
 const HOISTED_X = "var e = f(); var x = 1; function f() { return x; } ";
 
 describe("#7354 H — the dynamic home of a script var", () => {
+  it("uses a script var's current type after it stores a constructor", async () => {
+    await agreesWithNode(
+      'var receiver = 0; var before = typeof receiver; var found = (receiver = Number, "MAX_VALUE") in receiver; var out = before + "," + found;',
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  }, 180_000);
+
   // Each program carries node's answer and runs twice: as written (returns) and with a wrong answer (throws), so a
   // pass cannot come from a check that never ran.
   it.each(

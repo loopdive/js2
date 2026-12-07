@@ -97,7 +97,7 @@ import {
 import { builtinTypeError } from "../../../runtime/wasmgc/values/builtin-function-bodies.js";
 import {
   nativeBuiltinFunctionOperands,
-  nativeBuiltinFunctionSingletonBinding,
+  nativeBuiltinFunctionSingletonBindings,
   type NativeBuiltinFunctionReservations,
 } from "./native-builtin-functions.js";
 import {
@@ -122,6 +122,7 @@ import {
 import { nativeRealmOwnPropertyNamesDefinition, type NativeRealmArrays } from "./native-realm-arrays.js";
 import { nativeBuiltinFunctionRequestDependencies } from "./native-builtin-function-requests.js";
 import { nativeStringLiteralInstrs } from "./native-string-literals.js";
+import { buildNumberExactDecimalBody } from "../../../runtime/wasmgc/values/number-exact-decimal-body.js";
 import type { NativeErrorReservations } from "./native-errors.js";
 import {
   nativeDescriptorStringWrapperType,
@@ -564,6 +565,10 @@ const ROWS = {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle }),
   },
+  "js.object.has-resolved": {
+    signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
+    body: ({ kernel }) => buildSourceObjectHasDefinition({ has: kernel.functions.has.handle, requireResolved: true }),
+  },
   "js.object.computed-known": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [I32] },
     literals: ROOT_KEYS,
@@ -665,6 +670,7 @@ const ROWS = {
       // (#7561, #7609) A held object (a prototype, the global object), (#7574) and the realm's root, is read after the
       // realm's initialization.
       const { root, intrinsics } = kernel.requests.requirements;
+      const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       const value = (id: string): readonly Instr[] | undefined => {
         if (id === OBJECT_PROTOTYPE_ID && root)
           return [{ op: "call", funcIdx: kernel.functions.objectPrototype.handle }];
@@ -678,7 +684,7 @@ const ROWS = {
                   row.properties?.some(({ value }) => value.kind === "intrinsic"),
               )
             : kernel.entries.some((entry) => entry.id === id);
-        if (held) return [{ op: "call", funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, id).getter.handle }];
+        if (held) return [{ op: "call", funcIdx: binding(id).getter.handle }];
         const object = d.objects.find((row) => row.id === id);
         return (
           object && [
@@ -713,6 +719,11 @@ const ROWS = {
       });
     },
   },
+  "js.object.number-format-exact": {
+    signature: { params: [F64, I32, I32], results: [EXTERNREF] },
+    body: ({ kernel }, tx) =>
+      buildNumberExactDecimalBody(nativeBuiltinFunctionRequestDependencies(tx, kernel.requests).strings.layout),
+  },
   "js.object.wrapper-data": {
     signature: { params: [EXTERNREF, EXTERNREF, I32], results: [EXTERNREF] },
     literals: NATIVE_WRAPPER_CONSTRUCTORS.flatMap((kind) =>
@@ -723,12 +734,12 @@ const ROWS = {
       const d = nativeBuiltinFunctionOperands(tx, kernel);
       const key = literalKey(tx, dependencies);
       const held = wrapperKinds(dependencies, tx);
+      const binding = nativeBuiltinFunctionSingletonBindings(tx, kernel);
       const method = (kind: string, name: (typeof WRAPPER_METHODS)[number]) => ({
         value: [
           {
             op: "call",
-            funcIdx: nativeBuiltinFunctionSingletonBinding(tx, kernel, realmMethodId(kind + ".prototype", name)).getter
-              .handle,
+            funcIdx: binding(realmMethodId(kind + ".prototype", name)).getter.handle,
           } as Instr,
         ],
         throwTypeError: builtinTypeError(d, key(wrapperMethodMessage(kind, name))),
