@@ -38,6 +38,8 @@ argument's `valueOf` (node: `fv`). Only members exact on main are used. The head
 
 Other tests pinning a wrong-arity Math refusal: none (grep over the test files that assert a refusal).
 
+Also: `plan/issues/7883-math-wrong-arity-native-lowering.md` was still `in-progress` after #7925 merged; set to done here.
+
 ## Result (2026-12-07)
 
 Base main 20043518. `tests/issue-7666-math-prepared.test.ts`: 2 failed / 21 passed on main; 22/22 with the change,
