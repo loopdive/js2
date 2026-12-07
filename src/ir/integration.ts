@@ -365,6 +365,7 @@ import {
   type IrStaticNumericArrayPlan,
   type IrStaticRegExpTestPlan,
 } from "./module-bindings.js";
+import { generatorSelectionOption } from "./generator-selection.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
 import { moduleInitBindings } from "./module-init-vars.js";
 import {
@@ -2605,6 +2606,7 @@ export function compileIrPathFunctions(
       resolveModuleBinding: moduleBindingResolver,
       ...makeIrCheckerSelectionOptions(ctx.checker),
       ...bigIntOperandOption(ctx.checker, ctx.targetProfile.environment !== "javascript"), // (#7525) host-free
+      ...generatorSelectionOption(ctx.targetProfile.environment !== "javascript"), // (#7857)
       jsonParseFoldsAtCompileTime: (call: ts.CallExpression) => jsonParseTextFoldsAtCompileTime(ctx, call),
       classifyArrayElementFamily,
       nativeRegExpCompiles: staticRegExpPairCompiles, // (#7106 lever R)

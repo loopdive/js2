@@ -1,5 +1,9 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { FuncHandle, Instr, TypeHandle, ValType } from "../../../wasm/model/instructions.js";
+import { PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { HASHED_STRING_HASH_FIELD, HASHED_STRING_SLOT_HINT_FIELD } from "./string-layouts.js";
+
+const EQ_HEAP_TYPE = -19;
 
 /** Already-reserved string/key coordinates. This module neither allocates nor looks up resources. */
 export interface ObjectKeyResources {
@@ -23,6 +27,8 @@ export interface ObjectFindResources extends ObjectKeyResources {
   readonly keyEqualsIdx: FuncHandle;
   readonly objHashIdx: FuncHandle;
   readonly tombstoneFlag: number;
+  /** Prepared standalone can try an interned key's previous slot in the current table. */
+  readonly slotHintStringTypeIdx?: TypeHandle;
 }
 
 /** The registered prefix remains mutable until the legacy caller installs its late arm. */
@@ -175,7 +181,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): Instr[] {
             then: [
               { op: "local.get", index: 1 },
               { op: "ref.cast", typeIdx: hashedStrTypeIdx },
-              { op: "struct.get", typeIdx: hashedStrTypeIdx, fieldIdx: 3 },
+              { op: "struct.get", typeIdx: hashedStrTypeIdx, fieldIdx: HASHED_STRING_HASH_FIELD },
               { op: "local.tee", index: 6 },
               {
                 op: "if",
@@ -290,7 +296,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): Instr[] {
               { op: "i32.and" },
               { op: "i32.const", value: -0x80000000 },
               { op: "i32.or" },
-              { op: "struct.set", typeIdx: hashedStrTypeIdx, fieldIdx: 3 },
+              { op: "struct.set", typeIdx: hashedStrTypeIdx, fieldIdx: HASHED_STRING_HASH_FIELD },
             ],
           },
         ] satisfies Instr[])
@@ -302,7 +308,7 @@ export function buildObjectHashBody(resources: ObjectHashResources): Instr[] {
   ];
 }
 
-export function buildObjectKeyEqualsBody(resources: ObjectKeyResources): Instr[] {
+export function buildObjectKeyEqualsBody(resources: ObjectKeyResources, flattenStoredKey = true): Instr[] {
   const { anyStrTypeIdx, symbolTypeIdx, strFlattenIdx, strEqualsIdx } = resources;
   return [
     { op: "local.get", index: 1 }, // searchIsSym
@@ -327,7 +333,7 @@ export function buildObjectKeyEqualsBody(resources: ObjectKeyResources): Instr[]
         },
       ],
       else: [
-        // string search: ref.test $AnyString(storedKey) && str_equals(flatten(storedKey), fkey)
+        // A string search never matches a stored Symbol.
         { op: "local.get", index: 0 },
         { op: "ref.test", typeIdx: anyStrTypeIdx },
         {
@@ -336,7 +342,7 @@ export function buildObjectKeyEqualsBody(resources: ObjectKeyResources): Instr[]
           then: [
             { op: "local.get", index: 0 },
             { op: "ref.cast", typeIdx: anyStrTypeIdx },
-            { op: "call", funcIdx: strFlattenIdx },
+            ...(flattenStoredKey ? ([{ op: "call", funcIdx: strFlattenIdx }] satisfies Instr[]) : []),
             { op: "local.get", index: 3 }, // fkey (ref_null $NativeString)
             { op: "ref.as_non_null" },
             { op: "call", funcIdx: strEqualsIdx },
@@ -426,24 +432,209 @@ export function buildObjectKeyMatch(
       ];
 }
 
+/** Test exact key identity on a non-null entry and an already converted canonical key. */
+export function buildExactObjectKeyMatch(entryType: TypeHandle, entry: number, key: number): Instr[] {
+  return [
+    { op: "local.get", index: entry },
+    { op: "ref.as_non_null" },
+    { op: "struct.get", typeIdx: entryType, fieldIdx: PROP_ENTRY_FIELD.key },
+    { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+    { op: "local.get", index: key },
+    { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+    { op: "ref.eq" },
+  ];
+}
+
+/** Mask the index hinted by a hashed key for the receiver's current table. */
+export function buildObjectHintedIndex(hashedStringType: TypeHandle, key: number, mask: readonly Instr[]): Instr[] {
+  return [
+    { op: "local.get", index: key },
+    { op: "ref.cast", typeIdx: hashedStringType },
+    { op: "struct.get", typeIdx: hashedStringType, fieldIdx: HASHED_STRING_SLOT_HINT_FIELD },
+    ...mask,
+    { op: "i32.and" },
+  ];
+}
+
 /** Own-table lookup only; a tombstone does not terminate collision probing. */
 export function buildObjectFindBody(resources: ObjectFindResources): Instr[] {
-  const { objectTypeIdx, propMapTypeIdx, propEntryTypeIdx, objHashIdx, tombstoneFlag } = resources;
+  const { objectTypeIdx, propMapTypeIdx, propEntryTypeIdx, objHashIdx, tombstoneFlag, slotHintStringTypeIdx } =
+    resources;
+  const classify = buildObjectKeyClassification(resources, 1, 8, 9, 10, 7);
+  const match = buildObjectKeyMatch(resources, 6, 9, 10, 7);
+  const identity = slotHintStringTypeIdx !== undefined;
+  const liveEntry = (): Instr[] => [
+    { op: "local.get", index: 6 },
+    { op: "ref.as_non_null" },
+    { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
+    { op: "i32.const", value: tombstoneFlag },
+    { op: "i32.and" },
+    { op: "i32.eqz" },
+  ];
+  const exactKey = (): Instr[] => buildExactObjectKeyMatch(propEntryTypeIdx, 6, 8);
+  const hint = slotHintStringTypeIdx ?? -1;
+  const withHint = (then: Instr[]): Instr[] =>
+    hint >= 0
+      ? [
+          { op: "local.get", index: 8 },
+          { op: "ref.test", typeIdx: hint },
+          { op: "if", blockType: { kind: "empty" }, then },
+        ]
+      : [];
+  const hintRef = (): Instr[] => [
+    { op: "local.get", index: 8 },
+    { op: "ref.cast", typeIdx: hint },
+  ];
+  const readEntry = (): Instr[] => [
+    { op: "local.get", index: 2 },
+    { op: "local.get", index: 5 },
+    { op: "array.get", typeIdx: propMapTypeIdx },
+    { op: "local.tee", index: 6 },
+  ];
+  const hashKey: Instr[] = [
+    { op: "local.get", index: 1 },
+    { op: "call", funcIdx: objHashIdx },
+  ];
+  const [queryHash, occupiedKey, occupiedHash] = [3, 11, 12];
+  const compareByValue: Instr[] = [
+    { op: "local.get", index: 9 },
+    { op: "i32.const", value: -1 },
+    { op: "i32.eq" },
+    { op: "if", blockType: { kind: "empty" }, then: classify },
+    ...match,
+  ];
+  const rejectByHash: Instr[] = [
+    { op: "local.get", index: occupiedKey },
+    { op: "ref.test", typeIdx: hint },
+    {
+      op: "if",
+      blockType: { kind: "val", type: { kind: "i32" } },
+      then: [
+        { op: "local.get", index: occupiedKey },
+        { op: "ref.cast", typeIdx: hint },
+        { op: "struct.get", typeIdx: hint, fieldIdx: HASHED_STRING_HASH_FIELD },
+        { op: "local.tee", index: occupiedHash },
+        { op: "i32.const", value: 0 },
+        { op: "i32.ne" },
+        { op: "local.get", index: occupiedHash },
+        { op: "local.get", index: queryHash },
+        { op: "i32.xor" },
+        { op: "i32.const", value: 0x7fffffff },
+        { op: "i32.and" },
+        { op: "i32.const", value: 0 },
+        { op: "i32.ne" },
+        { op: "i32.and" },
+      ],
+      else: [{ op: "i32.const", value: 0 }],
+    },
+  ];
+  const keyMatches: Instr[] = identity
+    ? [
+        { op: "local.get", index: 6 },
+        { op: "ref.as_non_null" },
+        { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: PROP_ENTRY_FIELD.key },
+        { op: "local.tee", index: occupiedKey },
+        { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+        { op: "local.get", index: 8 },
+        { op: "ref.cast", typeIdx: EQ_HEAP_TYPE },
+        { op: "ref.eq" },
+        {
+          op: "if",
+          blockType: { kind: "val", type: { kind: "i32" } },
+          then: [{ op: "i32.const", value: 1 }],
+          else: [
+            // Different cached content hashes rule out equality before
+            // classification or flattening. A collision still compares values.
+            ...rejectByHash,
+            {
+              op: "if",
+              blockType: { kind: "val", type: { kind: "i32" } },
+              then: [{ op: "i32.const", value: 0 }],
+              else: [
+                { op: "local.get", index: occupiedKey },
+                { op: "ref.test", typeIdx: resources.anyStrTypeIdx },
+                { op: "local.get", index: 8 },
+                { op: "ref.test", typeIdx: resources.anyStrTypeIdx },
+                { op: "i32.and" },
+                {
+                  op: "if",
+                  blockType: { kind: "val", type: { kind: "i32" } },
+                  then: [
+                    { op: "local.get", index: occupiedKey },
+                    { op: "ref.cast", typeIdx: resources.anyStrTypeIdx },
+                    { op: "local.get", index: 8 },
+                    { op: "ref.cast", typeIdx: resources.anyStrTypeIdx },
+                    { op: "call", funcIdx: resources.strEqualsIdx },
+                  ],
+                  else: compareByValue,
+                },
+              ],
+            },
+          ],
+        },
+      ]
+    : match;
   return [
-    // (#2866) classify the search key → searchAny(8)/isSym(9)/symId(10)/fkey(7)
-    ...buildObjectKeyClassification(resources, 1, 8, 9, 10, 7),
+    // (#2866) classify the search key → searchAny(8)/isSym(9)/symId(10)/fkey(7).
+    // For canonical keys, -1 defers that work until a probe needs value equality.
+    ...(identity
+      ? ([
+          { op: "i32.const", value: -1 },
+          { op: "local.set", index: 9 },
+          { op: "local.get", index: 1 },
+          { op: "any.convert_extern" },
+          { op: "local.set", index: 8 },
+        ] satisfies Instr[])
+      : classify),
     // arr = o.props ; cap = arr.len ; mask = cap - 1
     { op: "local.get", index: 0 },
     { op: "struct.get", typeIdx: objectTypeIdx, fieldIdx: 1 },
     { op: "local.tee", index: 2 },
     { op: "array.len" },
-    { op: "local.tee", index: 3 },
+    ...(identity ? [] : ([{ op: "local.tee", index: 3 }] satisfies Instr[])),
     { op: "i32.const", value: 1 },
     { op: "i32.sub" },
     { op: "local.set", index: 4 },
-    // i = hash(key) & mask
-    { op: "local.get", index: 1 },
-    { op: "call", funcIdx: objHashIdx },
+    // The slot hint holds no references. Mask it for the receiver's current table, then verify the live key.
+    ...withHint([
+      ...buildObjectHintedIndex(hint, 8, [{ op: "local.get", index: 4 }]),
+      { op: "local.set", index: 5 },
+      ...readEntry(),
+      { op: "ref.is_null" },
+      { op: "i32.eqz" },
+      {
+        op: "if",
+        blockType: { kind: "empty" },
+        then: [
+          ...exactKey(),
+          ...liveEntry(),
+          { op: "i32.and" },
+          {
+            op: "if",
+            blockType: { kind: "empty" },
+            then: [{ op: "local.get", index: 6 }, { op: "return" }],
+          },
+        ],
+      },
+      // After a hint miss, reuse the index local for the cached hash. It is
+      // still zero for other key types, which take the canonical hash path.
+      ...hintRef(),
+      { op: "struct.get", typeIdx: hint, fieldIdx: HASHED_STRING_HASH_FIELD },
+      { op: "local.set", index: 5 },
+    ]),
+    // The table mask removes the cache's high validity bit as well.
+    ...(identity
+      ? ([
+          { op: "local.get", index: 5 },
+          {
+            op: "if",
+            blockType: { kind: "val", type: { kind: "i32" } },
+            then: [{ op: "local.get", index: 5 }],
+            else: hashKey,
+          },
+        ] satisfies Instr[])
+      : hashKey),
+    ...(identity ? ([{ op: "local.tee", index: queryHash }] satisfies Instr[]) : []),
     { op: "local.get", index: 4 },
     { op: "i32.and" },
     { op: "local.set", index: 5 },
@@ -456,10 +647,7 @@ export function buildObjectFindBody(resources: ObjectFindResources): Instr[] {
           blockType: { kind: "empty" },
           body: [
             // e = arr[i]
-            { op: "local.get", index: 2 },
-            { op: "local.get", index: 5 },
-            { op: "array.get", typeIdx: propMapTypeIdx },
-            { op: "local.tee", index: 6 },
+            ...readEntry(),
             // if e == null → key absent → return null
             { op: "ref.is_null" },
             {
@@ -468,21 +656,24 @@ export function buildObjectFindBody(resources: ObjectFindResources): Instr[] {
               then: [{ op: "ref.null", typeIdx: propEntryTypeIdx }, { op: "return" }],
             },
             // if !(e.flags & TOMBSTONE) && key_match(e.key) → return e  (#2866)
-            { op: "local.get", index: 6 },
-            { op: "ref.as_non_null" },
-            { op: "struct.get", typeIdx: propEntryTypeIdx, fieldIdx: 2 },
-            { op: "i32.const", value: tombstoneFlag },
-            { op: "i32.and" },
-            { op: "i32.eqz" },
+            ...liveEntry(),
             {
               op: "if",
               blockType: { kind: "empty" },
               then: [
-                ...buildObjectKeyMatch(resources, 6, 9, 10, 7),
+                ...keyMatches,
                 {
                   op: "if",
                   blockType: { kind: "empty" },
-                  then: [{ op: "local.get", index: 6 }, { op: "return" }],
+                  then: [
+                    ...withHint([
+                      ...hintRef(),
+                      { op: "local.get", index: 5 },
+                      { op: "struct.set", typeIdx: hint, fieldIdx: HASHED_STRING_SLOT_HINT_FIELD },
+                    ]),
+                    { op: "local.get", index: 6 },
+                    { op: "return" },
+                  ],
                 },
               ],
             },

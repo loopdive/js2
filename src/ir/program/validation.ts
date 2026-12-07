@@ -44,6 +44,7 @@ import {
 import { verifyIrFunction, type IrVerificationOptions } from "../runtime/verify.js";
 import { assertPreparedIrClassLayouts } from "./class-layouts.js";
 import { assertPreparedIrProgramAllocations } from "./allocations.js";
+import { assertVerifiedRegExpLiteralTable } from "./regexp-literal-support.js";
 import { assertIrRuntimeSupport } from "./runtime-support.js";
 import { numberFormatRadixSupportDeclarations } from "./formatter-support.js";
 import { assertPreparedIrRuntimeSupportDependencies } from "./runtime-support-dependencies.js";
@@ -239,7 +240,8 @@ export function assertPreparedIrProgram(program: PreparedIrProgram, options?: Ir
   assertPreparedSourceMap(program);
   if (Object.hasOwn(program, "runtimeSupport") && program.runtimeSupport === undefined)
     invalid("runtime support must be absent rather than own-property undefined");
-  assertIrRuntimeSupport(program, program.runtimeSupport);
+  assertIrRuntimeSupport(program, program.runtimeSupport, "optimized");
+  assertVerifiedRegExpLiteralTable(program.runtimeSupport?.regexpLiterals);
   assertPreparedIrSemanticRuntimeSeparation(program);
   assertPreparedIrProgramAllocations(program);
   assertPreparedIrClassLayouts(program);
@@ -580,21 +582,20 @@ function sourceMapStartupBindings(plan: IrModuleInitPlan, length: number): reado
     ]);
     const span = sourceMapStartupRange(binding, length);
     sourceMapArray(binding.names);
+    const lexical = binding.declarationKind === "let" || binding.declarationKind === "const";
     if (
       binding.declarationOrdinal !== index ||
       span.start < end ||
-      !["var", "let", "const"].includes(binding.declarationKind) ||
+      !["var", "let", "const", "block-function"].includes(binding.declarationKind) ||
       binding.mutable !== (binding.declarationKind !== "const") ||
-      binding.initialization !== (binding.declarationKind === "var" ? "undefined-at-instantiation" : "tdz") ||
+      binding.initialization !== (lexical ? "tdz" : "undefined-at-instantiation") ||
       binding.names.length !== 1 ||
       typeof binding.names[0] !== "string" ||
       !binding.names[0] ||
       typeof binding.globalBindingId !== "string" ||
       !binding.globalBindingId ||
       ids.has(binding.globalBindingId) ||
-      (binding.declarationKind === "var"
-        ? binding.tdzBindingId !== null
-        : typeof binding.tdzBindingId !== "string" || !binding.tdzBindingId)
+      (!lexical ? binding.tdzBindingId !== null : typeof binding.tdzBindingId !== "string" || !binding.tdzBindingId)
     )
       sourceMapInvalid("startup binding contradicts its declared occurrence");
     ids.add(binding.globalBindingId);

@@ -2,6 +2,7 @@
 import type { Instr, FuncHandle } from "../../../wasm/model/instructions.js";
 import {
   builtinUndefined,
+  ensureBuiltinRealm,
   builtinFailure,
   sourceClosureOrdinal,
   type BuiltinFunctionDefinition,
@@ -10,13 +11,20 @@ import {
   abortIfUnmodelled,
   buildBuiltinFunctionEntryGet,
   findInStorage,
+  entryField,
+  holdsIdentityOnlyObject,
   type BuiltinFunctionPropertyOperands,
 } from "./builtin-function-property-bodies.js";
-import { BUILTIN_FUNCTION_PROTOTYPE_FIELD } from "./builtin-function-layouts.js";
+import { buildExactObjectKeyMatch, buildObjectHintedIndex } from "./object-key-bodies.js";
+import { OBJECT_FIELD, PROP_ENTRY_FIELD } from "./object-layouts.js";
+import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
+import { BUILTIN_FUNCTION_PROTOTYPE_FIELD, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-function-layouts.js";
 
 export interface BuiltinFunctionPrototypeOperands extends BuiltinFunctionPropertyOperands {
   readonly getPrototypeOf: FuncHandle;
   readonly lookup: FuncHandle;
+  readonly hashedStringType: number;
+  readonly stringWrapperType?: number;
   readonly isExtensible: FuncHandle;
 }
 const get = (index: number): Instr => ({ op: "local.get", index });
@@ -31,7 +39,23 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
 ];
 /** The [[Prototype]] link of the ordinary object in `cursor`. (#7609) An identity-only object's is unknown. */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number): Instr[] => [
-  ...abortIfUnmodelled(d, object(d, cursor)),
+  ...(d.partialObjectShapes.length
+    ? [
+        {
+          op: "block",
+          blockType: empty,
+          body: [
+            ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+              get(cursor),
+              { op: "global.get", index: singleton },
+              call(d.sameValue),
+              { op: "br_if", depth: 0 },
+            ]),
+            ...abortIfUnmodelled(d, object(d, cursor)),
+          ],
+        } satisfies Instr,
+      ]
+    : abortIfUnmodelled(d, object(d, cursor))),
   ...object(d, cursor),
   { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
   { op: "extern.convert_any" },
@@ -83,7 +107,7 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
       { name: "next", type: { kind: "externref" } },
     ],
     body: [
-      call(d.initializer),
+      ...ensureBuiltinRealm(d),
       get(0),
       set(2),
       {
@@ -94,23 +118,31 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
           { op: "ref.is_null" },
           { op: "if", blockType: empty, then: missing(0) },
           get(2),
-          call(d.match),
+          { op: "any.convert_extern" },
+          { op: "ref.test", typeIdx: d.objectTypeIdx },
           {
             op: "if",
             blockType: empty,
-            then: [get(2), get(1), call(d.findOwn), set(3), get(2), call(d.getPrototypeOf), set(4)],
-            else: [
-              get(2),
-              { op: "any.convert_extern" },
-              { op: "ref.test", typeIdx: d.objectTypeIdx },
-              { op: "i32.eqz" },
-              { op: "if", blockType: empty, then: missing(3) },
-              ...findInStorage(d, [get(2)], get(1)),
+            then: [
+              ...findInStorage(d, 2, 1),
               set(3),
               // Do not follow a parent or report its incompleteness until the own entry misses.
               get(3),
               { op: "ref.is_null" },
               { op: "if", blockType: empty, then: ordinaryParent(d, 2, 4, missing(2)) },
+            ],
+            else: [
+              get(2),
+              call(d.match),
+              { op: "i32.eqz" },
+              { op: "if", blockType: empty, then: missing(3) },
+              get(2),
+              get(1),
+              call(d.findOwn),
+              set(3),
+              get(2),
+              call(d.getPrototypeOf),
+              set(4),
             ],
           },
           get(3),
@@ -127,13 +159,73 @@ export function buildBuiltinFunctionLookup(d: BuiltinFunctionPrototypeOperands):
   };
 }
 export function buildBuiltinFunctionGet(d: BuiltinFunctionPrototypeOperands): BuiltinFunctionDefinition {
+  const entry = 3,
+    key = 6,
+    map = 7;
+  const miss: Instr = { op: "br_if", depth: 0 };
+  const mask: Instr[] = [get(map), { op: "array.len" }, n(1), { op: "i32.sub" }];
+  const objectField = (fieldIdx: number): Instr[] => [
+    ...object(d, 0),
+    { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx },
+  ];
+  const ownData: Instr[] = [
+    // The full lookup initializes a cold realm and preserves reentrant and failed initialization.
+    { op: "global.get", index: d.state },
+    n(2),
+    { op: "i32.ne" },
+    miss,
+    get(0),
+    { op: "any.convert_extern" },
+    { op: "ref.test", typeIdx: d.objectTypeIdx },
+    { op: "i32.eqz" },
+    miss,
+    // These receivers have additional own-property semantics.
+    ...(d.stringWrapperType === undefined
+      ? []
+      : [
+          get(0),
+          { op: "any.convert_extern" } as Instr,
+          { op: "ref.test", typeIdx: d.stringWrapperType } as Instr,
+          miss,
+        ]),
+    ...(holdsIdentityOnlyObject(d)
+      ? [...objectField(OBJECT_FIELD.flags), n(BUILTIN_IDENTITY_ONLY_FLAG), { op: "i32.and" } as Instr, miss]
+      : []),
+    get(1),
+    { op: "any.convert_extern" },
+    { op: "local.tee", index: key },
+    { op: "ref.test", typeIdx: d.hashedStringType },
+    { op: "i32.eqz" },
+    miss,
+    ...objectField(OBJECT_FIELD.props),
+    { op: "local.tee", index: map },
+    ...buildObjectHintedIndex(d.hashedStringType, key, mask),
+    { op: "array.get", typeIdx: d.mapTypeIdx },
+    { op: "local.tee", index: entry },
+    { op: "ref.is_null" },
+    miss,
+    ...entryField(d, entry, PROP_ENTRY_FIELD.flags),
+    n(flags.accessor | flags.tombstone),
+    { op: "i32.and" },
+    miss,
+    ...buildExactObjectKeyMatch(d.entryTypeIdx, entry, key),
+    { op: "i32.eqz" },
+    miss,
+    n(1),
+    ...entryField(d, entry, PROP_ENTRY_FIELD.value),
+    { op: "extern.convert_any" },
+    { op: "return" },
+  ];
   return {
     locals: [
       { name: "entry", type: { kind: "ref_null", typeIdx: d.entryTypeIdx } },
       { name: "getter", type: { kind: "externref" } },
       { name: "status", type: { kind: "i32" } },
+      { name: "key", type: { kind: "anyref" } },
+      { name: "map", type: { kind: "ref_null", typeIdx: d.mapTypeIdx } },
     ],
     body: [
+      { op: "block", blockType: empty, body: ownData },
       get(0),
       get(1),
       call(d.lookup),

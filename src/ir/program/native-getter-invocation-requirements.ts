@@ -10,6 +10,7 @@ import {
 import type { NativeSourceClosureRequirements } from "./native-source-closure-requirements.js";
 import { preparedIrDataMismatch } from "./data.js";
 import { objectResultIsBoolean, proveObjectGetterReturns } from "./native-object-result-values.js";
+import { indexNativeStringValueOwners, type NativeStringValueOwnerIndex } from "./native-string-value-demands.js";
 
 /** A semantic getter use is separate from the source .call/.apply ABI population. */
 export interface NativeGetterInvocationUse {
@@ -87,10 +88,13 @@ function reconcileAllocation(
   return association;
 }
 
-function signatureGaps(source: NativeSourceClosureRequirements, getter: NativeObjectGetterDemand) {
+function signatureGaps(
+  source: NativeSourceClosureRequirements,
+  index: NativeStringValueOwnerIndex,
+  getter: NativeObjectGetterDemand,
+) {
   const gaps: { unitId: IrUnitId; detail: string }[] = [];
-  const metadata = source.demands.owners.find((row) => row.unitId === getter.liftedUnitId)?.projectedFunction
-    .closureSubtype;
+  const metadata = index.owners.get(getter.liftedUnitId)?.projectedFunction.closureSubtype;
   const parameters = metadata?.parameters;
   const gap = (detail: string) =>
     gaps.push({ unitId: getter.ownerUnitId, detail: `getter ${getter.liftedUnitId} ${detail}` });
@@ -112,7 +116,7 @@ function signatureGaps(source: NativeSourceClosureRequirements, getter: NativeOb
       !(
         objectResultIsBoolean(getter.signature.returnType) &&
         source.demands.projection.prepared.manifest.policy.booleanBoundary.box === "native" &&
-        proveObjectGetterReturns(source, getter.liftedUnitId, getter.signature.returnType) !== undefined
+        proveObjectGetterReturns(source, index, getter.liftedUnitId, getter.signature.returnType) !== undefined
       ))
   )
     gap("needs its actual argument/result conversion owner");
@@ -143,6 +147,7 @@ export function reconcileNativeGetterInvocationRequirements(
     fail("object access belongs to a different prepared program/projection/allocation owner");
   const getterUses: NativeGetterInvocationUse[] = [];
   const gaps: { unitId: IrUnitId; detail: string }[] = [];
+  const index = indexNativeStringValueOwners(source.demands);
   access.getters.forEach((getter, getterIndex) => {
     const allocation = reconcileAllocation(source, access, getter);
     getterUses.push({
@@ -154,7 +159,18 @@ export function reconcileNativeGetterInvocationRequirements(
       shapeId: allocation.shapeId,
       actualArity: 0,
     });
-    gaps.push(...signatureGaps(source, getter));
+    gaps.push(...signatureGaps(source, index, getter));
   });
   return { getterUses, gaps };
+}
+
+/** The first getter use whose lifted body returns a Boolean: it needs the native Boolean box. */
+export function booleanGetterUse(invocation: {
+  readonly source: NativeSourceClosureRequirements;
+  readonly getterUses: readonly NativeGetterInvocationUse[];
+}): NativeGetterInvocationUse | undefined {
+  const index = indexNativeStringValueOwners(invocation.source.demands);
+  return invocation.getterUses.find((use) =>
+    objectResultIsBoolean(index.owners.get(use.liftedUnitId)?.projectedFunction.closureSubtype?.signature.returnType),
+  );
 }

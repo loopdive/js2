@@ -34,10 +34,85 @@ export function isVarDeclarationList(list: ts.VariableDeclarationList): boolean 
  */
 export type ScriptVarModel = "statement-and-for-heads" | "with-for-in-heads";
 
+// The Prepared source realm cannot supply symbols as keys yet. The intrinsic
+// Array.prototype @@unscopables is the one built-in exception to a plain
+// HasProperty lookup. Refuse names it could mask until that property is modeled.
+const ARRAY_UNSCOPABLES = new Set([
+  "at",
+  "copyWithin",
+  "entries",
+  "fill",
+  "find",
+  "findIndex",
+  "findLast",
+  "findLastIndex",
+  "flat",
+  "flatMap",
+  "includes",
+  "keys",
+  "toReversed",
+  "toSorted",
+  "toSpliced",
+  "values",
+]);
+
+/** TypeScript suppresses symbol-at-location in a with body. A var declaration still
+ * belongs to its lexical variable environment, irrespective of where its write lands. */
+export function withVarDeclarationSymbol(
+  name: ts.Identifier,
+  checker: ts.TypeChecker,
+  model: ScriptVarModel | undefined,
+): ts.Symbol | undefined {
+  const d = name.parent;
+  if (
+    model !== "with-for-in-heads" ||
+    !ts.isVariableDeclaration(d) ||
+    d.name !== name ||
+    !isModuleInitVarList(d.parent, model)
+  )
+    return undefined;
+  for (let ancestor: ts.Node = d.parent.parent; ancestor && !ts.isFunctionLike(ancestor); ancestor = ancestor.parent) {
+    if (ts.isWithStatement(ancestor)) return checker.resolveName(name.text, name, ts.SymbolFlags.Value, false);
+  }
+  return undefined;
+}
+
+export interface WithVarInitializer {
+  readonly name: ts.Identifier;
+  readonly initializer: ts.Expression;
+}
+
+/** A plain declaration creates its binding before the with statement. Each initializer
+ * here can be evaluated without consulting the object environment for an RHS name. */
+export function preparedWithVarInitializers(body: ts.Statement): readonly WithVarInitializer[] | undefined {
+  const writes: WithVarInitializer[] = [];
+  const collect = (statement: ts.Statement): boolean => {
+    if (ts.isBlock(statement)) return statement.statements.length !== 0 && statement.statements.every(collect);
+    if (!ts.isVariableStatement(statement) || !isVarDeclarationList(statement.declarationList)) return false;
+    for (const { name, initializer } of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(name)) return false;
+      if (!initializer) continue;
+      if (ARRAY_UNSCOPABLES.has(name.text) || !isLiteralVarInitializer(initializer)) return false;
+      writes.push({ name, initializer });
+    }
+    return true;
+  };
+  return collect(body) ? writes : undefined;
+}
+
+function isLiteralVarInitializer(value: ts.Expression): boolean {
+  return (
+    ts.isStringLiteralLike(value) ||
+    ts.isNumericLiteral(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
 /**
- * Whether `node` is a modelled `var` list under `model`. A list inside a function, a `with` body (its names may
- * resolve to the object), or a `catch` clause whose parameter it re-declares (Annex B.3.5: that `var` writes the
- * parameter) is not, nor is a `for-of` head, nor a `for-in` head outside `"with-for-in-heads"`.
+ * Whether the selected pipeline can instantiate these script variables. A catch parameter
+ * redeclaration, a function-local declaration and an unsupported with body keep their own rules.
  */
 export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarModel): boolean {
   if (node === undefined || !ts.isVariableDeclarationList(node) || !isVarDeclarationList(node)) return false;
@@ -49,7 +124,9 @@ export function isModuleInitVarList(node: ts.Node | undefined, model: ScriptVarM
   )
     return false;
   for (let container: ts.Node = owner.parent; !ts.isSourceFile(container); container = container.parent) {
-    if (!SCRIPT_STATEMENT_CONTAINERS.has(container.kind)) return false;
+    if (ts.isWithStatement(container)) {
+      if (model !== "with-for-in-heads" || preparedWithVarInitializers(container.statement) === undefined) return false;
+    } else if (!SCRIPT_STATEMENT_CONTAINERS.has(container.kind)) return false;
     if (ts.isCatchClause(container) && catchParameterIsRedeclared(container, node)) return false;
   }
   return true;
