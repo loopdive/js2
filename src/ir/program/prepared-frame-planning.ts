@@ -40,18 +40,9 @@ export function nativeFrameBridges(runtime: CurrentPreparedIrAsyncRuntime) {
 }
 
 /** A resolver's own plan rows may not name a row `planFrame` fills. */
-type ResolverRows = {
-  readonly [K in
-    | "owner"
-    | "frame"
-    | "auxiliaries"
-    | "primary"
-    | "values"
-    | "calls"
-    | "conversions"
-    | "undefinedSource"
-    | "entries"]?: never;
-} & { readonly [row: string]: unknown };
+type ResolverRows = { readonly [K in keyof ReturnType<typeof sharedFrameRows>]?: never } & {
+  readonly [row: string]: unknown;
+};
 
 /** What distinguishes one frame planner from another; `planFrame` does everything else. */
 interface FrameRecipe<
@@ -96,21 +87,31 @@ export function planFrame<
   const operations = new FrameOperations(input, runtime, layout.values, resolved.bridge, mode);
   operations.states();
   recipe.extend?.(operations);
-  const { frame, auxiliaries, callbacks } = frameMachinery<L["fields"][number], K>(declarations, layout.fields, kind);
+  const machinery = frameMachinery<L["fields"][number], K>(declarations, layout.fields, kind);
   return {
     layout,
-    callbacks,
-    fields: {
-      ...resolved.rows,
-      owner: input.fn.unitId,
-      frame,
-      auxiliaries,
-      primary: entry,
-      values: layout.values,
-      calls: [...operations.calls.values()],
-      conversions: operations.conversions,
-      undefinedSource: operations.undefinedSource,
-      entries: declarations.entries,
-    },
+    callbacks: machinery.callbacks,
+    fields: { ...resolved.rows, ...sharedFrameRows(declarations, entry, layout.values, operations, machinery) },
+  };
+}
+
+/** The plan rows every frame planner shares. */
+function sharedFrameRows<B extends FrameBridge, F, A>(
+  declarations: FrameDeclarations,
+  entry: ReturnType<typeof primary>,
+  values: readonly FrameValue[],
+  operations: FrameOperations<B>,
+  machinery: { readonly frame: F; readonly auxiliaries: A },
+) {
+  return {
+    owner: declarations.input.fn.unitId,
+    frame: machinery.frame,
+    auxiliaries: machinery.auxiliaries,
+    primary: entry,
+    values,
+    calls: [...operations.calls.values()],
+    conversions: operations.conversions,
+    undefinedSource: operations.undefinedSource,
+    entries: declarations.entries,
   };
 }

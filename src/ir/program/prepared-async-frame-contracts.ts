@@ -58,19 +58,8 @@ export interface PreparedHostAsyncFramePlan {
     readonly params: readonly ValType[];
     readonly results: readonly ValType[];
   }[];
-  readonly conversions: readonly {
-    readonly from: ValType;
-    readonly to: ValType;
-    readonly operation:
-      | {
-          readonly kind: "numeric";
-          readonly op: "f64.convert_i32_s" | "i32.trunc_sat_f64_s" | "f64.promote_f32";
-        }
-      | { readonly kind: "helper"; readonly bindingId: IrBindingId };
-  }[];
-  readonly undefinedSource:
-    | { readonly kind: "not-required" }
-    | { readonly kind: "helper"; readonly bindingId: IrBindingId };
+  readonly conversions: readonly FrameConversionRow<HostFrameBridge>[];
+  readonly undefinedSource: FrameUndefinedSource<HostFrameBridge>;
   readonly callbacks: readonly {
     readonly id: number;
     readonly externalName: string;
@@ -119,15 +108,19 @@ export type PreparedFrameInput = Omit<PreparedHostAsyncFrameInput, "callbacks"> 
 /** A native frame planner's input: native frames publish no host callbacks. */
 export type PreparedNativeFrameInput = Omit<PreparedFrameInput, "callbacks">;
 export type FrameValue = PreparedHostAsyncFramePlan["values"][number];
-export type FrameNumericConversion = Extract<
-  PreparedHostAsyncFramePlan["conversions"][number]["operation"],
-  { kind: "numeric" }
->;
+export interface FrameNumericConversion {
+  readonly kind: "numeric";
+  readonly op: "f64.convert_i32_s" | "i32.trunc_sat_f64_s" | "f64.promote_f32";
+}
 export interface NativeFrameBridge {
   readonly kind: "native-helper";
   readonly role: "number.box" | "number.unbox" | "async.value.undefined";
 }
-export type FrameBridge = NativeFrameBridge | { readonly kind: "helper"; readonly bindingId: IrBindingId };
+export interface HostFrameBridge {
+  readonly kind: "helper";
+  readonly bindingId: IrBindingId;
+}
+export type FrameBridge = NativeFrameBridge | HostFrameBridge;
 /** A planned conversion: numeric in place, or a call of bridge `B`. */
 export interface FrameConversionRow<B extends FrameBridge> {
   readonly from: ValType;
