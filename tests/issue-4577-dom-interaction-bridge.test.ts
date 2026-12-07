@@ -299,10 +299,11 @@ describe("#4577 authenticated reusable DOM callback bridge", () => {
 
   // (#7913) The lane was 38/38 when this landed. Since #6979 S7-a it measures the native regime and is re-banked at
   // 26 emitted (stakeholder waiver, 2026-10-25); #7103 ratchets it back. The committed baseline is the bar, read by
-  // the same evaluator as `check:ir-only`, scoped to this one lane.
+  // the same evaluator and policy as `check:ir-only` in CI, given only this lane's row.
   it("keeps the post-timer JavaScript-host Calendar lane at its IR-only baseline without standalone callback authority", async () => {
-    const verdict = evaluateIrOnlyReport([await observeSingleHostLane()], loadBaseline(), "hybrid");
-    expect(verdict.failures.filter((failure) => failure.startsWith("single-host"))).toEqual([]);
+    const baseline = loadBaseline();
+    const singleHost = { ...baseline, lanes: { "single-host": baseline.lanes["single-host"]! } };
+    expect(evaluateIrOnlyReport([await observeSingleHostLane()], singleHost, "hybrid").failures).toEqual([]);
   });
 
   it("keeps equal-layout certified callback plans on distinct singleton/function arms", async () => {

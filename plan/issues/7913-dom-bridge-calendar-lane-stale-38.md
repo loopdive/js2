@@ -51,8 +51,8 @@ Test-only, plus one export in a script:
   as the CLI. That loader brings the path and the schema check; neither is duplicated.
 - `tests/issue-4577-dom-interaction-bridge.test.ts`: the row runs `evaluateIrOnlyReport` on the single-host lane
   against that baseline, under the `hybrid` policy, and expects no failure for that lane.
-  - The verdict is scoped to that lane: the evaluator also requires the standalone lane, which this row does not
-    observe.
+  - The baseline passed holds only the single-host lane's row, so the evaluator's global checks stay live while it
+    does not require the standalone lane, which this row does not observe (review).
   - When #7103 raises the floor, the row follows without an edit.
   - Its title drops "38/38".
   - Its comment names #6979 S7-a and #7103.
