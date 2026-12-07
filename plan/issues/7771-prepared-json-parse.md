@@ -104,5 +104,7 @@ of `built-ins/JSON/parse` passed 57 of 77 files. Of the 42 files named after
 ES5 section 15.12, all passed except `S15.12.2_A1.js`, as in the result above.
 Thirty-two ad-hoc programs gave the
 same verdict on the merge as on the PR head `bdc2fda8cf0b`.
-`tests/issue-7354-ty-typeof-comparisons.test.ts` still expects `typeof JSON`
-to refuse. That expectation fails on the PR head too and needs its own change.
+`tests/issue-7354-ty-typeof-comparisons.test.ts` expected `typeof JSON` to
+refuse, which this change makes stale. Its row now checks node's answer,
+"object". The same edit moves the `Symbol` row, already red on main since
+#7773 and #7713, to node's "function".
