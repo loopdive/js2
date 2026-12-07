@@ -134,6 +134,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Date.prototype.valueOf%",
       "%Date.prototype.setTime%",
       "%Math.pow%",
+      "%Math.min%",
+      "%Math.max%",
       "%console.log%",
       "%console.warn%",
       "%console.error%",

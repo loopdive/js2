@@ -38,6 +38,7 @@ import {
 import {
   isArray,
   mathPow,
+  mathExtrema,
   ownProperty,
   prototypeOf,
   type BuiltinCall,
@@ -54,6 +55,7 @@ import {
 import { bigintOf } from "./dynamic-bigint.js";
 import { consoleWrite } from "./dynamic-console.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { constantKeyOf } from "./dynamic-member-access.js";
 import { typeErrorAnswer } from "./dynamic-realm-calls.js";
 import { CARRIER } from "./dynamic-value-types.js";
@@ -82,11 +84,15 @@ export interface BuiltinRung {
 }
 type Algorithm = (b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId) => IrInstr[];
 /**
- * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow` and (#7709) the console's
- * output methods. A method without one has no rung: a call of it is the run-time abort.
+ * The algorithm of each realm plain object method a call answers, by catalog id: `Math.pow`, `Math.min`, `Math.max` and
+ * (#7709) the console's output methods. A method without one has no rung: a call of it is the run-time abort.
  */
 const REALM_OBJECT_ALGORITHMS: ReadonlyMap<string, Algorithm> = new Map([
   [realmMethodId("Math", "pow"), mathPow],
+  ...MATH_EXTREMA_NAMES.map((name): [string, Algorithm] => [
+    realmMethodId("Math", name),
+    (b, call, r) => mathExtrema(b, call, name, r),
+  ]),
   ...CONSOLE_METHODS.map((name): [string, Algorithm] => [realmMethodId("console", name), consoleWrite]),
 ]);
 

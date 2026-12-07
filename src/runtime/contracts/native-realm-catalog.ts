@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_DEFAULTS, DATE_UTC_ID, DATE_UTC_METHOD } from "../../shared/contracts/date-utc.js";
 import { CONSOLE_METHODS } from "../../shared/contracts/console-output.js";
+import { MATH_EXTREMA_NAMES } from "../../shared/contracts/math-extrema.js";
 import { RE_FLAGS } from "./regexp-bytecode.js";
 
 /** Semantic data only. A catalog entry is never an implementation or completion capability.
@@ -415,8 +416,11 @@ export function unmodelledMathMethod(name: string): boolean {
 
 const MATH: PlainObject = {
   name: "Math",
-  methods: [["pow", 2, ["ToNumber", "Number::exponentiate"]]],
-  identityOnly: ["pow", ...MATH_CONSTANTS],
+  methods: [
+    ["pow", 2, ["ToNumber", "Number::exponentiate"]],
+    ...MATH_EXTREMA_NAMES.map((name): Method => [name, 2, ["ToNumber"]]),
+  ],
+  identityOnly: ["pow", ...MATH_EXTREMA_NAMES, ...MATH_CONSTANTS],
   constants: MATH_CONSTANTS.map((name) => data(name, { kind: "number", value: Math[name] }, false, false)),
   initialStringKeys: mathInitialKeys,
 };

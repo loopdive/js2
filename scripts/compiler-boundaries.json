@@ -18158,6 +18158,11 @@
       "layer": "foundation"
     },
     {
+      "path": "src/shared/contracts/math-extrema.ts",
+      "state": "clean",
+      "layer": "foundation"
+    },
+    {
       "path": "src/shared/contracts/descriptor-word.ts",
       "state": "clean",
       "layer": "foundation"
