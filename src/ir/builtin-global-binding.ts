@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 /**
  * (#7354 O1) Whether an identifier reads the global built-in its name names, unchanged: the checker's symbol is
- * declared in lib files only (#7350: or by an expando statement on it), no source declares a binding of that name at
+ * declared in lib files only (#7350: or by an expando statement on it; (#7608) for `globalThis`, the checker's own
+ * symbol, which no file declares), no source declares a binding of that name at
  * any level (a `var`, `let`, `const`, `function`, `class`, parameter, pattern element, import, enum, namespace, …:
  * the checker resolves a script's top-level `function Object(){}` reference to the lib's symbol, so the declaration is
  * looked for by name), and no source assigns the name:
@@ -12,6 +13,8 @@
  * the name still reads the built-in's.
  */
 import { ts } from "../ts-api.js";
+import { enclosingVarScope, isScriptVarFunction } from "../shared/annexb-block-functions.js";
+import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { isProvidedGlobalName } from "../shared/always-undefined-binding.js";
 import {
   sourceMayWriteBindingUnseen,
@@ -36,6 +39,17 @@ import { OBJECT_PROTOTYPE_KEYS, REALM_GLOBAL_NAMES } from "./program/builtin-pro
 
 /** The names a global-object alias reaches the global bindings through. */
 export const GLOBAL_ALIASES: ReadonlySet<string> = new Set(["globalThis", "global", "window", "self"]);
+
+/**
+ * (#7608) `node` reads the global object through the unchanged `globalThis`, as a value: the read #7609's script-level
+ * `this` shares (`dyn.global_object`). `isPristineGlobal` is this module's pristine rule.
+ */
+export function readsGlobalThisObject(
+  node: ts.Node,
+  isPristineGlobal: (identifier: ts.Identifier) => boolean,
+): node is ts.Identifier {
+  return ts.isIdentifier(node) && node.text === "globalThis" && !isNonReferenceName(node) && isPristineGlobal(node);
+}
 
 const isAssignment = (kind: ts.SyntaxKind): boolean =>
   kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
@@ -117,6 +131,22 @@ function declaredBinding(name: ts.Identifier): NameBinding | undefined {
   if (ts.isVariableDeclaration(declaration) && declaration.initializer && !isLoopHeadVariable(declaration))
     return { kind: "initializer", value: declaration.initializer };
   return ANY;
+}
+
+/** A declared name can still affect value analysis without introducing a global binding. */
+function mayIntroduceGlobal(name: ts.Identifier): boolean {
+  const declaration = name.parent;
+  if (ts.isFunctionDeclaration(declaration)) {
+    const scope = enclosingVarScope(declaration);
+    return scope === null || !ts.isSourceFile(scope) || isScriptVarFunction(scope, declaration);
+  }
+  if (!ts.isVariableDeclaration(declaration)) return true;
+  const list = declaration.parent;
+  return (
+    !ts.isVariableDeclarationList(list) ||
+    isVarDeclarationList(list) ||
+    (ts.isVariableStatement(list.parent) && ts.isSourceFile(list.parent.parent))
+  );
 }
 
 /** The value an assignment `x op= e` stores in `x`: `e` through a chain of `=`, `e` for a logical assignment. */
@@ -201,7 +231,7 @@ function bindingFacts(sourceFiles: readonly ts.SourceFile[]): {
     if (ts.isTypeNode(node) && !ts.isExpressionWithTypeArguments(node)) return;
     if (ts.isIdentifier(node)) {
       const binding = declaredBinding(node);
-      if (binding) bind(node.text, binding);
+      if (binding) bind(node.text, binding, mayIntroduceGlobal(node));
       if (!isNonReferenceName(node) && !keepsValue(node)) escaped.add(node.text);
     }
     memberWrites(node, (write) => writes.push(write));
@@ -249,7 +279,10 @@ function builtinGlobalFacts(checker: ts.TypeChecker, sourceFiles: readonly ts.So
   if (known) return known;
   const libOnly = makeIrAmbientBindingPredicate(checker, "every-but-expando");
   const { bindings, introductions, escaped, writes, createCallees } = bindingFacts(sourceFiles);
-  const pristine = (identifier: ts.Identifier) => !bindings.has(identifier.text) && libOnly(identifier);
+  // (#7608) The lib declares no `globalThis`: the checker's own symbol has no declaration, which `no-user` accepts.
+  const noUser = makeIrAmbientBindingPredicate(checker, "no-user");
+  const pristine = (identifier: ts.Identifier) =>
+    !bindings.has(identifier.text) && (libOnly(identifier) || (identifier.text === "globalThis" && noUser(identifier)));
   // An `Object.create(…)` result is fresh while `create` folds: `Object` pristine and never escaping, `create` unwritten.
   const createIsBuiltin = !escaped.has("Object") && createCallees.every(pristine);
   const { writtenKeys, ambiguousGlobalReads } = realmMemberFacts(writes, bindings, createIsBuiltin);
