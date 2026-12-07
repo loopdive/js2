@@ -47,8 +47,8 @@ An exported class is refused as `class-export-unsupported` (`export class C`, `e
 
 | List | pass | fail | compile_error |
 |---|---|---|---|
-| `cls-all` (run 2026-12-07 04:43 UTC) | 116 | 2 | 4,420 |
-| `class-other` (run 2026-12-07 04:58 UTC; 13 skip) | 1,559 | 34 | 3,579 |
+| `cls-all` (run finished 2026-12-07 04:41 UTC) | 116 | 2 | 4,420 |
+| `class-other` (run finished 2026-12-07 04:50 UTC; 13 skip) | 1,559 | 34 | 3,579 |
 
 | First refusal | `cls-all` | `class-other` | Taken here |
 |---|---|---|---|
@@ -136,3 +136,78 @@ An exported class is refused as `class-export-unsupported` (`export class C`, `e
 
 - No new module and no budget grant; `prepared-class-refusals.ts` does not grow by more than the new export rule.
 - One export-intent builder for functions and classes; one home builder for both; one inner-name predicate.
+
+## Delivered (2026-12-07; `in-progress` until #7929 and #7841 land and `main` is merged in)
+
+### As built
+
+- **Literal computed keys.** `memberRefusal` no longer refuses a computed key; #7488's `classDefinitionRefusal` still
+  refuses one that runs code. `emitClassValue` is unchanged: `propertyKeyFunctionName` already gives the key and the
+  function name of a literal computed key.
+- **Written class bindings.** `declarationValues` builds a class's home and a function's through one `home` builder:
+  mutable and untagged where an identifier writes the binding (`preparedBindingRewritten`), else immutable and tagged
+  Function. The startup binding intent of a class is `let`-like (`declarationKind: "let"`, mutable). A read or write of
+  the class's name inside its own body while the outer binding is written is refused as an inner-name read
+  (`innerNameRead`, the one predicate for a class expression's inner name and this case).
+- **Exports.** `exportsAsValue` answers yes for an entry class. `isClassValueDeclaration` includes an anonymous
+  `export default class` (binding `*default*`), and `declarationsReadAsValues` includes an exported class.
+  `buildIrModuleInitPlan` builds a function's and a class's export intent through one `declarationExport` (the two
+  copies are gone); `valueHomes` covers classes, so `export { C }` resolves to the home. `lowerClassDeclaration` finds
+  the home by declaration (`classBindingHome`), so an anonymous default class has one.
+- **Select.** `classDefinitionRefusal` is #7488 only. `classExportRefusal` refuses an exported class where its export
+  is not its value (`exportsClassValues`: function objects, carrier exports, one source), and the specifier check
+  accepts a class binding there. `preparedSelectRefusal` builds its `ClassValueProgram` from the source input itself
+  (`program-source.ts` shrinks by 9 lines, so no LOC grant). `export default C` keeps a refusal of its own: an
+  expression's export, which the Prepared path makes for no binding (`export default f` fails the same way, at the
+  export join).
+
+### Deviations from the plan
+
+- **A static method keyed `prototype` is refused**, not admitted: DefineMethodProperty must throw on the class's
+  non-configurable `prototype`, and `js.object.define-function-data` (#7841) defines on the function object's own bag
+  without that check, so the program ran on. Refused at select by name ("a static method keyed `prototype`"). The
+  four test262 files with this key (`method-prototype.js`, `static-method-non-configurable-err.js`, `fields-computed-name-static-propname-prototype.js`, `staging/sm/class/classPrototype.js`) stop at an earlier refusal, so the rule is the first refusal of no row.
+- **An exported class in a source whose top level runs no statement is refused**
+  (`class-value-unsupported`): the unit inventory gives such a source no module-init (class statements are not in the
+  shared population), so nothing would make the exported value. Before, it was refused as `class-export-unsupported`.
+  The refusal counts an export by modifier or by a local `export { … }` as the class taking part in the value path.
+- `prepared-class-refusals.ts` grows from 292 to 343 lines, more than the export rule alone: the inner-name predicate,
+  the export participation (`exported` in `ClassBindingReads`), the `prototype` key rule and longer messages.
+  `program-source.ts` shrinks by 9 lines, `module-init-plan.ts` by 4 net.
+
+### Measurements
+
+Base: `8731d00b77` (#7841's head, a `git archive` tree). Head: `bf2d5e75e8` (a `git archive` tree). 2026-12-07 UTC.
+
+| Check | Base | Head |
+|---|---|---|
+| `cls-all` (4,538 rows; head run finished 05:38) | 116 pass, 2 fail, 4,420 CE | **132 pass** (+17, −1), 2 fail, 4,403 CE, 1 compile timeout |
+| `class-other` (5,185 run; head run finished 05:51) | 1,559 pass, 34 fail, 3,579 CE, 13 skip | **1,562 pass** (+3), 35 fail, 3,575 CE, 13 skip |
+| pass → not-pass | — | 0 (the one `cls-all` compile timeout, `grammar-special-prototype-meth-valid.js`, a class this step does not touch, passes on a re-run of the head alone; load average was ~9) |
+| gc byte-diff, sample corpus (default + wasi) | — | IDENTICAL: 2,226 binaries, 0 differ, 0 crash, 0 order-dependent |
+| `prepared-byte-identity` (805 programs) | — | 1 differs (row 776): the same refusal, new text ("class Value is exported where its export is not its value"); no bytes differ |
+| Acorn M1 (`--self-parse`) | 3,676,230 B, 0 abort bodies, 5,579 abort sites, run completed | identical |
+| Acorn M2 (`--form module --self-parse`) | 5,144,776 B, 0 abort bodies, 6,309 abort sites, run completed | identical |
+| typecheck, biome lint, prettier, `check:ir-fallbacks`, `check:import-cycles`, `check:ir-layering`, the five chained ratchets (`LOC_GATE_BASE=8731d00b77`), compiler-boundaries inventory | — | pass, no grant |
+| `tests/issue-7842-prepared-class-step3.test.ts` | — | 17 / 17 |
+| #7500, #7840, #7841, #7844, #7833, #7829 test files | — | 115 pass, 1 todo |
+
+- The 20 new passes: 16 literal computed-key rows (`computed-property-names/class/{method,static}/*`, the
+  `cpn-class-decl-*` family, `class-declaration-computed-method-definition.js`), 1 written binding
+  (`module-code/eval-gtbndng-local-bndng-cls.js`) and 3 exports (`module-code/eval-export-{cls-semi,dflt-cls-named,dflt-cls-named-semi}.js`).
+- One `class-other` row moves from CE to fail: `global-code/decl-lex.js`. It now compiles (a written class binding)
+  and aborts later, at `this.hasOwnProperty` on the global object (unmodelled `%GlobalObject%`), not at a class.
+- New first refusals on the head: inner name 3 + 0 and TDZ 1 + 3 (the written and exported rows whose next wall is
+  one of them), unitless 21 + 62 (the expression-class computed-key rows, `cpn-class-expr-*`).
+
+### Follow-ups (not filed: the id allocator needs `gh`, unavailable in this session)
+
+| Follow-up | Measured first refusals at head (`cls-all` + `class-other`) | What it needs |
+|---|---|---|
+| Classes in a block or function, and expression classes outside the bounded shape ("a member without a unit of its own") | 21 + 39 + 10 + 21 + 62 | member units for those classes (the unit inventory, shared with the ordinary pipeline) and member units that capture the enclosing function's bindings |
+| The inner name binding (class expressions; a declaration whose outer binding is written) | 3 + 0 | a home per class for the inner binding, location-aware resolution in member bodies, a TypeError on a write |
+| The TDZ of a class binding | 1 + 3 | a Prepared ReferenceError, shared with `let` / `const` (`lowerResolvedModuleBindingTdzCheck` withdraws today) |
+| A class in a program of more than one source | 0 + 0 | every source's reads in `declarationsReadAsValues` |
+| `export default C` | 0 + 0 (refused earlier) | the export of an expression's value, shared with `export default f` |
+| `static ['prototype']` | 0 + 0 (refused earlier) | a define on a function object that checks the existing property's attributes |
+| An exported class in a source with no other statement | — | a module-init for a source whose only statements are class declarations (the shared population) |
