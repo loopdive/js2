@@ -1189,9 +1189,14 @@ run on `pull_request` with their former `types:`:
   default branch), never the PR head or the merge ref that is the
   `pull_request` default. The workflow YAML and its inline scripts do come from
   the PR merge commit, so a same-repository PR can edit its own gate. That is no
-  escalation over a `push` workflow. The mitigation is CODEOWNERS or a ruleset
-  path rule on `.github/workflows/**` and `.github/cla/**`, which is the owner's
-  decision.
+  escalation over a `push` workflow, but the CLA check for a same-repository PR
+  now rests on trust: a write-access outside collaborator could edit
+  `cla-check.yml` to pass. The `merge_group` re-check runs the same edited YAML,
+  so it does not catch that.
+  - The only mitigation that holds is CODEOWNERS plus a ruleset `pull_request`
+    rule with `require_code_owner_review`, scoped to `.github/workflows/**` and
+    `.github/cla/**`.
+  - **Open owner decision; the residual risk is accepted until it is decided.**
 - **`cla-check` runs for every PR, fork or not**, because a skipped required
   check counts as passing.
   - On a fork PR (a third of the queue comes from the team fork) the token is

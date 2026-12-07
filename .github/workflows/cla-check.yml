@@ -18,9 +18,13 @@ name: CLA Check
 #   BUT under pull_request this YAML, including the inline script below, comes
 #   from the PR's merge commit: a same-repository PR can edit its own gate. That
 #   is no escalation — a same-repository author can already push a `push`
-#   workflow that reads the same token — and the merge queue re-runs this check
-#   from the queued tree. The mitigation is a CODEOWNERS entry or a ruleset path
-#   rule on .github/workflows/** and .github/cla/** (owner decision, not here).
+#   workflow that reads the same token — but it means the CLA check for a
+#   same-repository PR now rests on TRUST: a write-access outside collaborator
+#   could edit this file to pass. The merge_group re-check does not catch that,
+#   because it runs the same edited YAML. The only mitigation that holds is
+#   CODEOWNERS plus a ruleset `pull_request` rule with require_code_owner_review,
+#   scoped to .github/workflows/** and .github/cla/**. OPEN OWNER DECISION;
+#   residual accepted until decided (#7917).
 #
 # FORK PRs (a third of the queue comes from the team fork): on pull_request a
 #   fork gets a READ-ONLY token, so the run VERIFIES and never writes. Exempt or

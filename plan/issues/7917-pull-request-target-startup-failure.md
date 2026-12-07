@@ -53,8 +53,17 @@ three workflows names a base ref explicitly:
 **The YAML is not base code (review finding 4, accepted).** Under `pull_request`, the workflow YAML and its inline
 scripts (cla-check's `github-script`, auto-arm's bash routing) come from the PR's merge commit. So a same-repository
 PR can edit its own gate. That is no escalation: a same-repository author can already push a `push` workflow that reads
-the same token and secrets. The mitigation is a CODEOWNERS entry or a ruleset path rule on `.github/workflows/**` and
-`.github/cla/**`. That is an owner decision, so it is not added here. The comments say this plainly.
+the same token and secrets. The comments say this plainly.
+
+**Open decision: same-repository CLA rests on trust (RV, comment 7490915182).**
+
+- For a same-repository PR, the CLA check now rests on trust. A write-access outside collaborator could edit
+  `cla-check.yml` to pass.
+- The `merge_group` re-check does not catch that, because it runs the same edited YAML.
+- The only mitigation that holds is CODEOWNERS plus a ruleset `pull_request` rule with `require_code_owner_review`,
+  scoped to `.github/workflows/**` and `.github/cla/**`.
+- That is the owner's decision; the lead has asked for it. **Residual risk accepted until decided.** Nothing is added
+  for it in this PR.
 
 **Fork PRs (review finding 1: 19 of 63 open PRs come from the team fork `ttraenkler/js2`).** On `pull_request` a fork
 gets a read-only token and no secrets.

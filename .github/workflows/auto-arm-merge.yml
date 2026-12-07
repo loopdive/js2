@@ -34,8 +34,10 @@ name: Arm merge-when-ready on eligible PRs
 # including the bash routing below, comes from the PR's merge commit, so a
 # same-repository PR can change how its own run uses the App token. That is no
 # escalation — a same-repository author can already push a `push` workflow that
-# reads the same secrets; the mitigation is a CODEOWNERS entry or a ruleset path
-# rule on .github/workflows/** (owner decision, not here).
+# reads the same secrets. The only mitigation that holds is CODEOWNERS plus a
+# ruleset `pull_request` rule with require_code_owner_review, scoped to
+# .github/workflows/**: OPEN OWNER DECISION, residual accepted until decided
+# (#7917).
 #
 # FORK PRs get no secrets on pull_request, so the job is skipped for them instead
 # of failing to mint the App token. A fork PR (the team fork included) is

@@ -14,8 +14,10 @@ name: Retarget stacked PR children after parent merge
 #     run that a fork cannot get;
 #   - BUT under pull_request this YAML comes from the PR's merge commit, so a
 #     same-repository PR can change its own run. No escalation over a `push`
-#     workflow; the mitigation is a CODEOWNERS entry or a ruleset path rule on
-#     .github/workflows/** (owner decision, not here);
+#     workflow. The only mitigation that holds is CODEOWNERS plus a ruleset
+#     `pull_request` rule with require_code_owner_review, scoped to
+#     .github/workflows/**: OPEN OWNER DECISION, residual accepted until decided
+#     (#7917);
 #   - it never checks out or executes the merged PR's head;
 #   - event fields are passed as data and verified against a fresh API read;
 #   - GITHUB_TOKEN can only manage the automation-owned pending label;
