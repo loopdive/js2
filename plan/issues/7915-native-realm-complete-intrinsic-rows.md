@@ -112,6 +112,13 @@ where a key is computed. A call of a member without an algorithm is the dispatch
    - **One member table.** The names and arities move to `src/shared/contracts/` beside `math-extrema.ts`, below
      both the catalog and the IR. `MATH_METHODS` keys its plans by that table, and the catalog builds Math's rows from
      it: `length` is the arity.
+     - **Boundaries:** the new module gets a `scripts/compiler-boundaries.json` row (`state: clean`,
+       `layer: foundation`), like its sibling `src/shared/contracts/math-extrema.ts`.
+     - **Scope:** the shared table replaces only the catalog's list (`mathMethodKeys`) and the IR's
+       (`MATH_METHODS`). The legacy codegen keeps its two arity tables, `src/codegen/builtin-fn-meta.ts:~245` and
+       `src/codegen/property-access-dispatch.ts:~2444`. They are known legacy duplicates that stay because of the
+       direct-AST freeze: folding them in would touch gc output. A Math member's `length` then has one source on the
+       Prepared side and a recorded duplicate on the legacy side, not an unnoticed third copy.
    - **No blanket "unavailable".** A row is `"native"` exactly when the realm holds a Prepared callable body for its
      intrinsic, and "unavailable" otherwise. Today that is `pow` and the extrema. #7566's Prepared callable resource
      (its slice 12) is the one predicate that turns more members on.
@@ -193,6 +200,10 @@ those 40 descriptor probes. So `heldWith` is not the gap.
   for example `defineProperty/15.2.3.6-3-171-1.js` (270 KB → 306 KB), which pin every Date.prototype member: about
   45 function objects with their descriptors and no bodies.
 - **The other 162** grow by under 10 KB, a median of a few hundred bytes.
+- **Accepted known cost (RV and lead, 2026-12-07):** the 18-file tail, max +35.7 KB, is accepted as is. A computed
+  key gives the compiler no member set, so lazy pinning is not possible statically, and a run-time materializer would
+  be a larger new mechanism. If it matters later, the lever is one shared descriptor and function-object shape per
+  row (a backend change), not deferred pinning.
 
 | Slice | Rows | Single-blocker files (ES5) | Yield | Size |
 |---|---|---|---|---|
