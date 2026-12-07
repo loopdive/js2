@@ -418,6 +418,11 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
  */
 function heldFamilies(uses: readonly Use[], program: PreparedIrProgram): ReadonlySet<string> {
   const named = new Set(uses.map(intrinsicOf).filter((id): id is string => id !== undefined));
+  // A named HasProperty use needs the actual root descriptor even if it never reads the method value.
+  if (uses.some((use) => use.feature === "js.object.has-resolved")) {
+    named.add(OBJECT_PROTOTYPE_ID);
+    named.add(objectPrototypeMethodId("valueOf"));
+  }
   const used = HELD_FAMILIES.filter(
     (family) =>
       family.members.some((id) => named.has(id)) ||
