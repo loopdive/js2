@@ -1,9 +1,10 @@
 ---
 id: 7890
-title: "Spread arguments into an ambient Math call compile natively; issue-5126 re-baselined"
-status: ready
+title: "issue-5126 re-baselined after #7883; a spread into an ambient Math call stays a pinned refusal (backlog)"
+status: done
 created: 2026-12-06
-updated: 2026-12-06
+updated: 2026-12-07
+completed: 2026-12-07
 priority: medium
 feasibility: medium
 reasoning_effort: high
@@ -13,12 +14,12 @@ goal: ir-full-coverage
 task_type: bug
 area: ir
 parent: 7882
-related: [7883, 7882, 6708, 1472, 5126]
+related: [7883, 7882, 6708, 1472, 5126, 7904]
 assignee: "ttraenkler/T-main-red"
 origin: "2026-12-06 #7883 split, by the lead: the spread form of the native-first Math gap"
 ---
 
-# Spread arguments into an ambient Math call compile natively
+# issue-5126 re-baselined after #7883; spread into a Math call stays a pinned refusal
 
 ## Problem
 
@@ -55,3 +56,26 @@ a spread into a Math call, on current main.
 - Node 25.9.0.
 
 **Acceptance — code quality:** spread enters through the same Math arm, and no second lowering is added.
+
+## Scope decision (lead, 2026-12-06)
+
+This issue ships the re-baseline only. Measured on main 3208f6d9, 2026-12-06, a spread into a Math call occurs in
+**1 test262 file**, inside `eval` (`staging/sm/extensions/decompile-for-of.js`: `eval("Math.hypot(...x)")`), and in
+**0 gc-sample programs**. That is too little yield for the iterator work the plan above describes, so it stays in
+the backlog below.
+
+## Result (2026-12-07, main 0530a38a)
+
+- `tests/issue-5126-ir-math-imul.test.ts`: 2 failed / 11 passed on main; 12 / 12 after.
+  - The wrong-arity row is dropped, as #7883 did for its siblings
+    (`tests/issue-3518-ir-math-switch-retirement.test.ts` asserts `imul` claimed with too few and too many
+    arguments).
+  - The spread row becomes a pinned refusal: the compile fails with legacy's
+    "'__get_builtin' (dynamic-shape object/property operation) has no native lowering yet", and `f` is not claimed.
+- `src/ir/core/intrinsic-vocabulary.ts`: the comment excepts the variadic `min` and `max` from "each method's spec
+  arity" (RV's nit on #7925). `check:ir-kind-neutrality` passes; its cited phrase is unchanged.
+
+## Backlog
+
+Moved to [#7904](7904-math-call-spread-and-imul-arity-backlog.md): spread arguments into an ambient Math call, and a run of
+`Math.imul` with too many arguments.

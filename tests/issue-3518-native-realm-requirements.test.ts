@@ -112,6 +112,9 @@ describe("semantic native realm catalog and real selected demands", () => {
       // (#7693) substr, Annex B, follows the §22.1.3 members
       "%String.prototype.substr%",
       "%Number%",
+      // (#7007) the decimal formats precede thisNumberValue's two in §21.1.3 order
+      "%Number.prototype.toFixed%",
+      "%Number.prototype.toPrecision%",
       "%Number.prototype.toString%",
       "%Number.prototype.valueOf%",
       "%Boolean%",
@@ -119,6 +122,8 @@ describe("semantic native realm catalog and real selected demands", () => {
       "%Boolean.prototype.valueOf%",
       "%Array%",
       "%Array.isArray%",
+      "%Array.prototype.every%",
+      "%Array.prototype.forEach%",
       "%Array.prototype.indexOf%",
       "%Array.prototype.join%",
       "%Array.prototype.pop%",

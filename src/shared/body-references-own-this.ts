@@ -103,11 +103,25 @@ export function ownThisEscapes(
   globalAliases: ReadonlySet<string>,
 ): boolean {
   const escapes = (use: ts.Expression): boolean =>
-    use.kind !== ts.SyntaxKind.ThisKeyword || !(isInstanceOfOperand(use) || isStaticMemberObject(use, globalAliases));
+    use.kind !== ts.SyntaxKind.ThisKeyword || receiverValueEscapes(use, globalAliases);
   const roots = ts.isSourceFile(scope)
     ? [scope]
     : [...scope.parameters.map((parameter) => parameter.initializer), scope.body];
   return roots.some((node) => node !== undefined && forEachOwnThis(node, escapes) === true);
+}
+
+/** A Script's global receiver can be observed through lexical arrows, including in strict Scripts. */
+export function scriptThisEscapes(source: ts.SourceFile, globalAliases: ReadonlySet<string>): boolean {
+  return (
+    forEachOwnThis(
+      source,
+      (use) => use.kind === ts.SyntaxKind.ThisKeyword && receiverValueEscapes(use, globalAliases),
+    ) === true
+  );
+}
+
+export function receiverValueEscapes(use: ts.Expression, globalAliases: ReadonlySet<string>): boolean {
+  return !(isInstanceOfOperand(use) || isStaticMemberObject(use, globalAliases));
 }
 
 function isInstanceOfOperand(use: ts.Expression): boolean {
