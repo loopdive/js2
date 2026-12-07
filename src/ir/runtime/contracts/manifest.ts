@@ -51,6 +51,7 @@ export type RuntimeFeature =
   | "js.closure.argument-count"
   | "js.closure.apply-arguments"
   | "js.closure.arguments"
+  | "js.closure.vector-of"
   | "js.closure.bind"
   | "js.closure.bound"
   | "js.closure.argument-list"

@@ -9,7 +9,7 @@ import {
 } from "./source-dynamic-contracts.js";
 import {
   appendLiftedSourceProvenance,
-  liftSourceToPrimitiveHelpers,
+  liftSourceSharedHelpers,
   lowerSourceUnit,
   type SourceUnitLowering,
 } from "./program-source-units.js";
@@ -1567,7 +1567,7 @@ export function prepareIrProgramSources(
     nativeFamily?.assertCurrent();
     if (toPrimitiveOwner) {
       diagnostic.active = toPrimitiveOwner;
-      const shared = liftSourceToPrimitiveHelpers(units, toPrimitiveOwner, functions, derivedUnits);
+      const shared = liftSourceSharedHelpers(units, toPrimitiveOwner, functions, derivedUnits);
       functions.splice(0, functions.length, ...shared.functions);
       const owner = identity.terminalByUnitId.get(toPrimitiveOwner)!;
       appendLiftedSourceProvenance(shared.provenance, inventory, owner, derivedUnits);

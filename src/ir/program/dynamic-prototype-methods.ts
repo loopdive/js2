@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { DATE_UTC_ID } from "../../shared/contracts/date-utc.js";
+import { ARRAY_SPECIES_ALGORITHMS } from "../../runtime/contracts/native-realm-catalog.js";
 import { dateTimeMethod, dateUTC } from "./dynamic-date.js";
 /**
  * (#7354 P1, G1) The dynamic-value legalization of a call whose callee may be a built-in the realm holds, answered by
@@ -63,13 +64,8 @@ import { CARRIER } from "./dynamic-value-types.js";
 import { holdsFamily, holdsRegExpExec, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { hasConstantObjectStaticKey, objectStaticTest, type ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { radixArgument } from "./number-to-string-radix.js";
-import { arrayCallback } from "./dynamic-array-callback.js";
-import { arrayIndexOf } from "./dynamic-array-index-of.js";
-import { arrayJoin } from "./dynamic-array-join.js";
-import { arrayConcat } from "./dynamic-array-concat.js";
+import { arrayRungAlgorithm } from "./dynamic-array-algorithms.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
-import { arrayPop } from "./dynamic-array-pop.js";
-import { arrayPush } from "./dynamic-array-push.js";
 import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
@@ -128,16 +124,6 @@ function methodNameOfCall(call: Call, definitions: ReadonlyMap<IrValueId, IrInst
   if (callee?.kind !== "dyn.member_get" || callee.recv !== uncoerced(call.args[0]!)) return undefined;
   return constantKeyOf(definitions, callee.key);
 }
-
-const ARRAY_ALGORITHMS = {
-  concat: arrayConcat,
-  pop: arrayPop,
-  push: arrayPush,
-  indexOf: arrayIndexOf,
-  join: arrayJoin,
-  forEach: arrayCallback("forEach"),
-  every: arrayCallback("every"),
-};
 
 /**
  * (#7557) Every built-in the realm of `program` may hold that a call can answer, in the order a call tests them: the
@@ -212,8 +198,10 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
       ? [
           identityRung(IS_ARRAY_ID, isArray, { name: BUILTIN_RUNG_NAMES.isArray, thisless: true }),
           ...BUILTIN_RUNG_NAMES.array
-            .filter((name) => name !== "concat" || !objects.namesSymbol)
-            .map((name) => identityRung(realmMethodId("Array.prototype", name), ARRAY_ALGORITHMS[name], { name })),
+            .filter((name) => !objects.namesSymbol || !ARRAY_SPECIES_ALGORITHMS.includes(name))
+            .map((name) =>
+              identityRung(realmMethodId("Array.prototype", name), arrayRungAlgorithm(program, name), { name }),
+            ),
         ]
       : []),
     ...(holdsFamily(program, "regexp")

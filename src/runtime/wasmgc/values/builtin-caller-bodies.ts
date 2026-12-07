@@ -80,15 +80,34 @@ export function buildBuiltinArgumentCountDefinition(vector: ArgumentVectorLayout
   };
 }
 
-/** A new argument vector of the externrefs `elements` leave, as an externref. */
-export function buildArgumentVector(vector: ArgumentVectorLayout, elements: readonly Instr[][]): Instr[] {
+/**
+ * A new argument vector of the externrefs `elements` leave, as an externref: the dispatcher's built-in arm's vector of
+ * a call's arguments, and (#7914) `vector-of`'s. `length` (an i32) is the vector's length, all of `elements` by default.
+ */
+export function buildArgumentVector(
+  vector: ArgumentVectorLayout,
+  elements: readonly Instr[][],
+  length: readonly Instr[] = [{ op: "i32.const", value: elements.length }],
+): Instr[] {
   return [
-    { op: "i32.const", value: elements.length },
+    ...length,
     ...elements.flat(),
     { op: "array.new_fixed", typeIdx: vector.objVecArrTypeIdx, length: elements.length },
     { op: "struct.new", typeIdx: vector.objVecTypeIdx },
     { op: "extern.convert_any" },
   ];
+}
+
+/**
+ * (#7914) `vector-of(a, b, c, count) -> vector`: {@link buildArgumentVector} of its three operands, of length `count`
+ * (at most 3): the arguments a method call's site passes to a realm algorithm that reads them off a vector.
+ */
+export function buildVectorOfDefinition(vector: ArgumentVectorLayout): Definition {
+  const operand = (index: number): Instr[] => [{ op: "local.get", index }];
+  return {
+    locals: [],
+    body: buildArgumentVector(vector, [0, 1, 2].map(operand), [...operand(3), { op: "i32.trunc_sat_f64_u" }]),
+  };
 }
 
 /** What the installed caller is called with: the call's `this` and its argument vector, each an externref. */

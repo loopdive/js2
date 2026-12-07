@@ -57,6 +57,7 @@ import { buildNativeClosureVectorApplyDefinition } from "../../../runtime/wasmgc
 import {
   buildArgumentListDefinition,
   buildArgumentsDefinition,
+  buildVectorOfDefinition,
   buildBindDefinition,
   buildBoundDefinition,
   buildBuiltinArgumentCountDefinition,
@@ -756,6 +757,8 @@ function callerCallableDefinition(
       });
     case "arguments":
       return buildArgumentsDefinition(vector);
+    case "vector-of":
+      return buildVectorOfDefinition(vector);
     case "bind":
       return buildBindDefinition(vector, bound());
     case "bound":

@@ -30,6 +30,8 @@ const FIXED = {
   // (#7560) Call over an argument vector, the vector splice, a bound function and its record, an array-like's list.
   "apply-arguments": { params: [EXTERNAL, EXTERNAL, EXTERNAL], results: [EXTERNAL] },
   arguments: { params: [EXTERNAL, scalar("f64"), EXTERNAL], results: [EXTERNAL] },
+  // (#7914) A method call's arguments as a vector, for a realm algorithm shared with the caller.
+  "vector-of": { params: [EXTERNAL, EXTERNAL, EXTERNAL, scalar("f64")], results: [EXTERNAL] },
   bind: { params: [EXTERNAL, EXTERNAL], results: [EXTERNAL] },
   bound: { params: [EXTERNAL], results: [EXTERNAL] },
   "argument-list": { params: [EXTERNAL, scalar("f64")], results: [EXTERNAL] },
@@ -37,14 +39,15 @@ const FIXED = {
 
 /**
  * (#7557, #7560) The built-in caller route's callables, each a function over carriers and numbers that the program
- * calls by name: its argument reads, Call over an argument vector, the vector splice, a bound function and its record,
- * and an array-like's list.
+ * calls by name: its argument reads, Call over an argument vector, the vector splice, (#7914) a vector of a call's
+ * arguments, a bound function and its record, and an array-like's list.
  */
 export const BUILTIN_CALLER_CALLABLES = [
   "argument",
   "argument-count",
   "apply-arguments",
   "arguments",
+  "vector-of",
   "bind",
   "bound",
   "argument-list",

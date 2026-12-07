@@ -2,21 +2,34 @@
 /**
  * (#7777) A program's shared OrdinaryToPrimitive: one derived function of the entry's initializer per variant a
  * conversion site calls (`program/to-primitive-variants.ts`), `(value) -> primitive`, whose body the dynamic-value
- * legalization writes as the algorithm. The helpers are lifted once every unit is lowered, from the calls the units
- * hold: a variant no site calls has no function, so it asks nothing of the program (its algorithm calls through the
- * dispatcher, which a program with a closure that is not dispatchable cannot hold).
+ * legalization writes as the algorithm. (#7914) The Array.prototype algorithms a rung calls are shared the same way,
+ * `(this, args) -> value` (`program/dynamic-array-algorithms.ts`). The helpers are lifted once every unit is lowered,
+ * from the calls the units hold: a variant no site calls has no function, so it asks nothing of the program (its
+ * algorithm calls through the dispatcher, which a program with a closure that is not dispatchable cannot hold).
  */
 import { liftHelperFunction, type LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { IrFuncRef, IrFunction } from "./nodes.js";
 import { retargetCalls } from "./program/retarget-calls.js";
+import { arrayAlgorithmName, arrayAlgorithmOfHelper } from "./program/dynamic-array-algorithms.js";
 import { toPrimitiveName, toPrimitiveVariantOfHelper } from "./program/to-primitive-variants.js";
 
 /**
- * `functions` with each call of a variant's helper symbol retargeted to that variant's function, followed by those
- * functions: lifted into `host` on a variant's first call and legalized by `legalize`. A helper's own algorithm may
+ * The function a helper symbol names, if it is a shared one: an OrdinaryToPrimitive variant's `(value)`, or (#7914) an
+ * Array.prototype algorithm's `(this, args)` (`program/dynamic-array-algorithms.ts`).
+ */
+function sharedHelper(symbol: string): { readonly name: string; readonly parameters: readonly string[] } | undefined {
+  const variant = toPrimitiveVariantOfHelper(symbol);
+  if (variant !== undefined) return { name: toPrimitiveName(variant), parameters: ["value"] };
+  const algorithm = arrayAlgorithmOfHelper(symbol);
+  return algorithm === undefined ? undefined : { name: arrayAlgorithmName(algorithm), parameters: ["this", "args"] };
+}
+
+/**
+ * `functions` with each call of a shared helper symbol retargeted to its function, followed by those functions: lifted
+ * into `host` on a helper's first call and legalized by `legalize`. A helper's own algorithm may
  * convert too, which lifts the helper it calls.
  */
-export function liftToPrimitiveHelpers(
+export function liftSharedHelpers(
   functions: readonly IrFunction[],
   host: LiftedFunctionHost,
   legalize: (helper: IrFunction) => IrFunction,
@@ -24,11 +37,11 @@ export function liftToPrimitiveHelpers(
   const helpers = new Map<string, IrFuncRef>();
   const helperOf = ({ binding }: IrFuncRef): IrFuncRef | undefined => {
     if (binding.kind !== "runtime") return undefined;
-    const variant = toPrimitiveVariantOfHelper(binding.symbol);
-    if (variant === undefined) return undefined;
-    const name = toPrimitiveName(variant);
-    let lifted = helpers.get(name);
-    if (lifted === undefined) helpers.set(name, (lifted = liftHelperFunction(host, name, binding.symbol, ["value"])));
+    const shared = sharedHelper(binding.symbol);
+    if (shared === undefined) return undefined;
+    let lifted = helpers.get(shared.name);
+    if (lifted === undefined)
+      helpers.set(shared.name, (lifted = liftHelperFunction(host, shared.name, binding.symbol, shared.parameters)));
     return lifted;
   };
   const retargeted = functions.map((fn) => retargetCalls(fn, helperOf));

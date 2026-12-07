@@ -50,10 +50,12 @@ import {
   type RealmFamily,
   type RealmObject,
 } from "./program/builtin-prototype-keys.js";
-import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
 import {
+  ARRAY_SPECIES_ALGORITHMS,
   isNativeNumberDecimalFormatMethod,
+  NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
+  type NativeWrapperConstructor,
   REGEXP_EXEC_METHOD,
   STRING_FROM_CHAR_CODE,
   unmodelledMathMethod,
@@ -258,8 +260,8 @@ export function programObjects(
     ts.forEachChild(node, visit);
   };
   sourceFiles.forEach(visit);
-  // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
-  if (namesSymbol) methodValues.delete("concat");
+  // The symbol-free species algorithms cannot serve a call here. A read of the property alone still returns the builtin.
+  if (namesSymbol) for (const name of ARRAY_SPECIES_ALGORITHMS) methodValues.delete(name);
   if (mathOwnProperties) realmFamilies.add("math");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
@@ -288,8 +290,12 @@ export function programObjects(
   // (#7694) This over-approximates: the wrappers are reserved whenever an array method is read as a value, though no
   // call may pass a primitive `this`; deciding that needs the call sites' receiver kinds, which this scan lacks. The
   // two wrappers cost about 8 KB per such program (measured in the #7694 issue notes). It follows the Array family's
-  // last source (including RegExp.prototype.exec) so a borrowed call there still boxes.
-  if (BUILTIN_RUNG_NAMES.array.some((name) => methodValues.has(name)) && realmFamilies.has("array")) {
+  // last source (including RegExp.prototype.exec) so a borrowed call there still boxes. (#7914) Array.prototype's
+  // toString and toLocaleString share their names with every object's conversions, so reading one says nothing here.
+  const borrowsArrayMethod = BUILTIN_RUNG_NAMES.array.some(
+    (name) => methodValues.has(name) && !(NATIVE_OBJECT_PROTOTYPE_CONVERSIONS as readonly string[]).includes(name),
+  );
+  if (borrowsArrayMethod && realmFamilies.has("array")) {
     wrappers.add(WRAPPER_OF_PRIMITIVE.boolean);
     wrappers.add(WRAPPER_OF_PRIMITIVE.number);
     if (methodValues.has("concat")) wrappers.add(WRAPPER_OF_PRIMITIVE.string);

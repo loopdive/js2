@@ -1,107 +1,132 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
-import { arrayLikeReceiver, indexKey, lengthOfArrayLike, wherePositive } from "./dynamic-array-like.js";
-import { indexSearch } from "./dynamic-index-loop.js";
-import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
+import type { ReceiverCall } from "./builtin-method-algorithms.js";
+import {
+  arrayLikeReceiver,
+  indexKey,
+  lengthOfArrayLike,
+  relativeIndex,
+  whereArgument,
+  wherePositive,
+} from "./dynamic-array-like.js";
+import { indexSearch, type Direction } from "./dynamic-index-loop.js";
+import { bySign, fromEnd, nonNegative } from "./dynamic-number-steps.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { realmCall } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, booleanConst, numberConst } from "./dynamic-value-types.js";
+import type { Arm } from "./dynamic-value-chains.js";
+import { BOOLEAN, CARRIER, F64, booleanConst, numberConst, numberOf } from "./dynamic-value-types.js";
 
-const METHOD = "indexOf";
-/** The run-time abort on a String or String object: the realm lacks a String's own index properties. */
-const STRING_INDICES = "Array.prototype.indexOf on a String: the realm lacks its index properties";
+/** The method that searches in each direction. */
+const METHOD = { up: "indexOf", down: "lastIndexOf" } as const;
 
 /**
- * Array.prototype.indexOf (§23.1.3.17): the first index from ToIntegerOrInfinity(fromIndex) (from the end where it is
- * negative) whose element is present and strictly equal to the search element, else -1; an empty receiver answers -1
- * before fromIndex is converted.
+ * Array.prototype.indexOf (§23.1.3.17) and (#7914) lastIndexOf (§23.1.3.20): the first index from the start index,
+ * counting up or down, whose element is present and strictly equal to the search element, else -1. An empty receiver
+ * answers -1 before fromIndex is converted, so its `valueOf` never runs. On a String or String object the realm lacks
+ * the String's own index properties: the run-time abort.
  */
-export function arrayIndexOf(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const {
-    instr,
-    args: [search, fromIndex],
-  } = call;
-  const notFound = (r: IrValueId): IrInstr[] => {
-    const number = b.fresh();
-    return [numberConst(-1, number), b.intrinsic(instr, "js.number.box", [number], r)];
-  };
-  const find =
-    (object: IrValueId) =>
-    (r: IrValueId): IrInstr[] => {
-      const [length, start, stopped, hit] = Array.from({ length: 4 }, b.fresh);
-      const element = search ?? b.fresh();
-      const matches = (index: IrValueId, found: IrValueId): IrInstr[] => {
-        const [key, present] = [b.fresh(), b.fresh()];
+export const arraySearch =
+  (direction: Direction) =>
+  (b: ObjectStaticBuilders, call: ReceiverCall, result: IrValueId): IrInstr[] => {
+    const { instr } = call;
+    const method = METHOD[direction];
+    const search = call.args[0];
+    const notFound: Arm = (r) => {
+      const number = b.fresh();
+      return [numberConst(-1, number), b.intrinsic(instr, "js.number.box", [number], r)];
+    };
+    const find =
+      (object: IrValueId): Arm =>
+      (r) => {
+        const [length, start, stopped, zero, hit] = Array.from({ length: 5 }, b.fresh);
+        const element = search ?? b.fresh();
+        const matches = (index: IrValueId, found: IrValueId): IrInstr[] => {
+          const [key, present] = [b.fresh(), b.fresh()];
+          return [
+            ...indexKey(b, index, key),
+            realmCall("js.object.has", [object, key], present),
+            b.branch(
+              present,
+              (s) => {
+                const value = b.fresh();
+                return [
+                  realmCall("js.object.get", [object, key, object], value),
+                  b.intrinsic(instr, "js.value.strict_eq", [value, element], s),
+                ];
+              },
+              (s) => [booleanConst(false, s)],
+              found,
+              BOOLEAN,
+            ),
+          ];
+        };
+        // Up, a miss leaves the index at or past the length; down, below 0.
+        const end = direction === "up" ? length : zero;
         return [
-          ...indexKey(b, index, key),
-          realmCall("js.object.has", [object, key], present),
-          b.branch(
-            present,
-            (s) => {
-              const value = b.fresh();
-              return [
-                realmCall("js.object.get", [object, key, object], value),
-                b.intrinsic(instr, "js.value.strict_eq", [value, element], s),
-              ];
-            },
-            (s) => [booleanConst(false, s)],
-            found,
-            BOOLEAN,
+          ...lengthOfArrayLike(b, instr, object, length).instrs,
+          ...wherePositive(
+            b,
+            length,
+            (s) => [
+              ...(search === undefined ? [b.intrinsic(instr, "js.value.undefined", [], element)] : []),
+              numberConst(0, zero),
+              ...START_INDEX[direction](b, call, length, start),
+              ...indexSearch(b, `${method} index`, start, end, matches, stopped, direction),
+              {
+                kind: "binary",
+                op: direction === "up" ? "f64.lt" : "f64.ge",
+                lhs: stopped,
+                rhs: end,
+                result: hit,
+                resultType: BOOLEAN,
+              },
+              b.branch(hit, (t) => [b.intrinsic(instr, "js.number.box", [stopped], t)], notFound, s, CARRIER),
+            ],
+            notFound,
+            r,
           ),
         ];
       };
-      return [
-        ...lengthOfArrayLike(b, instr, object, length).instrs,
-        ...wherePositive(
-          b,
-          length,
-          (s) => [
-            ...(search === undefined ? [b.intrinsic(instr, "js.value.undefined", [], element)] : []),
-            ...startIndex(b, instr, fromIndex, length, start),
-            ...indexSearch(b, `${METHOD} index`, start, length, matches, stopped),
-            { kind: "binary", op: "f64.lt", lhs: stopped, rhs: length, result: hit, resultType: BOOLEAN },
-            b.branch(hit, (t) => [b.intrinsic(instr, "js.number.box", [stopped], t)], notFound, s, CARRIER),
-          ],
-          notFound,
-          r,
-        ),
-      ];
-    };
-  const onString = (r: IrValueId) => b.abort(instr, STRING_INDICES, r);
-  return arrayLikeReceiver(b, call, METHOD, onString, find, result);
-}
+    const onString: Arm = (r) =>
+      b.abort(instr, `Array.prototype.${method} on a String: the realm lacks its index properties`, r);
+    return arrayLikeReceiver(b, call, method, onString, find, result);
+  };
 
-/**
- * The start index of the search into `result`: ToIntegerOrInfinity(`fromIndex`) where it is at least 0, else counted
- * from `length`; at least 0 either way ({@link nonNegative}: the clamp {@link truncatedNumber} leaves to its caller,
- * which also makes a -0 or NaN fromIndex start at +0).
- */
-function startIndex(
-  b: ObjectStaticBuilders,
-  instr: IrInstr,
-  fromIndex: IrValueId | undefined,
-  length: IrValueId,
-  result: IrValueId,
-): IrInstr[] {
-  if (fromIndex === undefined) return [numberConst(0, result)];
-  const [whole, zero, forward] = Array.from({ length: 3 }, b.fresh);
-  return [
-    ...truncatedNumber(b, instr, fromIndex, whole),
-    numberConst(0, zero),
-    { kind: "binary", op: "f64.ge", lhs: whole, rhs: zero, result: forward, resultType: BOOLEAN },
-    b.branch(
-      forward,
-      (r) => nonNegative(b, whole, r),
+type StartIndex = (b: ObjectStaticBuilders, call: ReceiverCall, length: IrValueId, result: IrValueId) => IrInstr[];
+
+const START_INDEX: Record<Direction, StartIndex> = {
+  /** indexOf (steps 4–9): absent or not, a relative index (from 0 where absent: ToIntegerOrInfinity(undefined)). */
+  up: (b, { instr, args: [, fromIndex] }, length, result) =>
+    fromIndex === undefined ? [numberConst(0, result)] : relativeIndex(b, instr, fromIndex, length, result),
+  /**
+   * lastIndexOf (steps 4–6): absent (not `undefined`) is len - 1; else min(n, len - 1) where n ≥ 0 (NaN and -0 are
+   * +0), len + n where n < 0 (-∞ and any start below 0 search nothing).
+   */
+  down: (b, call, length, result) => {
+    const absent: Arm = (r) => {
+      const minusOne = b.fresh();
+      return [numberConst(-1, minusOne), fromEnd(minusOne, length, r)];
+    };
+    const given =
+      (fromIndex: IrValueId): Arm =>
       (r) => {
-        const fromEnd = b.fresh();
+        const [one, last] = [b.fresh(), b.fresh()];
         return [
-          { kind: "binary", op: "f64.add", lhs: length, rhs: whole, result: fromEnd, resultType: F64 },
-          ...nonNegative(b, fromEnd, r),
+          numberConst(1, one),
+          numberOf("f64.sub", length, one, last),
+          ...bySign(
+            b,
+            call.instr,
+            fromIndex,
+            (whole, s) => [fromEnd(whole, length, s)],
+            (whole, s) => {
+              const positive = b.fresh();
+              return [...nonNegative(b, whole, positive), b.intrinsic(call.instr, "math.min", [positive, last], s)];
+            },
+            r,
+          ),
         ];
-      },
-      result,
-      F64,
-    ),
-  ];
-}
+      };
+    return whereArgument(b, call, 1, given, absent, result, F64);
+  },
+};

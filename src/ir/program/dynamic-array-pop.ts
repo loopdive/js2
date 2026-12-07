@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { ReceiverCall } from "./builtin-method-algorithms.js";
 import {
   arrayLikeReceiver,
   deleteOrThrow,
@@ -20,7 +20,7 @@ const METHOD = "pop";
  * Array.prototype.pop (§23.1.3.22) reads the last element, deletes it, then writes length, even for an empty receiver
  * (whose `length` it Sets to +0).
  */
-export function arrayPop(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
+export function arrayPop(b: ObjectStaticBuilders, call: ReceiverCall, result: IrValueId): IrInstr[] {
   const { instr } = call;
   const pop =
     (object: IrValueId) =>

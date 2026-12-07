@@ -22,7 +22,7 @@ import {
 import type { IrDerivedUnitProvenance } from "./identity.js";
 import type { LiftedFunctionHost } from "./lifted-helper-function.js";
 import type { ProgramAbiDerivedUnitRecord } from "./program/abi.js";
-import { liftToPrimitiveHelpers } from "./to-primitive-helpers.js";
+import { liftSharedHelpers } from "./to-primitive-helpers.js";
 import type { TypeOracle } from "../checker/oracle.js";
 import type { AllocSiteRegistry } from "./analysis/alloc-registry.js";
 import { lowerFunctionAstToIr, type IrFromAstResolver, type IrFunctionSourceMapContext } from "./from-ast.js";
@@ -298,12 +298,13 @@ export function appendLiftedSourceProvenance(
 }
 
 /**
- * (#7777) The lowered `functions` with their shared OrdinaryToPrimitive helpers (`to-primitive-helpers.ts`), lifted
- * into the entry's initializer `owner`, and the helpers' provenance. A derived unit's id is its parent and ordinal,
- * and `derivedUnits` holds every one the initializer's own lowering made, so the ordinals past its greatest are free
- * (a source closure numbered from the same counter is an inventory unit, with an id of its own).
+ * (#7777) The lowered `functions` with their shared OrdinaryToPrimitive and (#7914) Array.prototype helpers
+ * (`to-primitive-helpers.ts`), lifted into the entry's initializer `owner`, and the helpers' provenance. A derived
+ * unit's id is its parent and ordinal, and `derivedUnits` holds every one the initializer's own lowering made, so the
+ * ordinals past its greatest are free (a source closure numbered from the same counter is an inventory unit, with an
+ * id of its own).
  */
-export function liftSourceToPrimitiveHelpers(
+export function liftSourceSharedHelpers(
   lowering: SourceUnitLowering,
   owner: IrUnitId,
   functions: readonly IrFunction[],
@@ -319,7 +320,7 @@ export function liftSourceToPrimitiveHelpers(
   };
   const owners = refusalOwners(lowering, lowering.abortBodies);
   const legalize = (helper: IrFunction) => lowering.dynamicContracts.legalizeDerived(helper, owners);
-  return { functions: liftToPrimitiveHelpers(functions, host, legalize), provenance: host.liftedUnitProvenance };
+  return { functions: liftSharedHelpers(functions, host, legalize), provenance: host.liftedUnitProvenance };
 }
 
 const PREPARED_LANE: IrBackendTargetProfile = Object.freeze({

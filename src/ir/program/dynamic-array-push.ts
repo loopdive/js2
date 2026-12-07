@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import type { ReceiverCall } from "./builtin-method-algorithms.js";
 import {
+  argumentsFrom,
   arrayLikeReceiver,
   indexKey,
   lengthOfArrayLike,
@@ -10,10 +11,9 @@ import {
   stringMutation,
   wherePositive,
 } from "./dynamic-array-like.js";
-import { forEachArgument } from "./dynamic-index-loop.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
 import { argumentCount, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { BOOLEAN, CARRIER, F64, numberConst } from "./dynamic-value-types.js";
+import { BOOLEAN, CARRIER, F64, numberConst, numberOf } from "./dynamic-value-types.js";
 
 const METHOD = "push";
 /** The run-time abort of push with arguments on a String or String object. */
@@ -27,45 +27,32 @@ const STRING_INDEX =
  * arguments it would first define an index on the String object, which the realm cannot: the run-time abort
  * ({@link STRING_INDEX}).
  */
-export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: IrValueId): IrInstr[] {
-  const { instr, args, argumentVector } = call;
+export function arrayPush(b: ObjectStaticBuilders, call: ReceiverCall, result: IrValueId): IrInstr[] {
+  const { instr } = call;
   const push =
     (object: IrValueId) =>
     (r: IrValueId): IrInstr[] => {
-      const [length, count, end, max, fits] = Array.from({ length: 5 }, b.fresh);
+      const [length, end, max, fits] = Array.from({ length: 4 }, b.fresh);
+      const passed = argumentsFrom(b, call, 0);
       const read = lengthOfArrayLike(b, instr, object, length);
       const setAt = (position: IrValueId, value: IrValueId): IrInstr[] => {
         const [index, key] = [b.fresh(), b.fresh()];
         return [
-          { kind: "binary", op: "f64.add", lhs: length, rhs: position, result: index, resultType: F64 },
+          numberOf("f64.add", length, position, index),
           ...indexKey(b, index, key),
           ...setOrThrow(b, METHOD, object, key, value),
         ];
       };
-      const setArguments = (): IrInstr[] => {
-        if (argumentVector === undefined)
-          return args.flatMap((value, position) => {
-            const offset = b.fresh();
-            return [numberConst(position, offset), ...setAt(offset, value)];
-          });
-        const zero = b.fresh();
-        return [
-          numberConst(0, zero),
-          ...forEachArgument(b, `${METHOD} index`, argumentVector, zero, count, (value, position) =>
-            setAt(position, value),
-          ),
-        ];
-      };
       return [
         ...read.instrs,
-        argumentVector === undefined ? numberConst(args.length, count) : argumentCount(argumentVector, count),
-        { kind: "binary", op: "f64.add", lhs: length, rhs: count, result: end, resultType: F64 },
+        ...passed.instrs,
+        numberOf("f64.add", length, passed.count, end),
         numberConst(Number.MAX_SAFE_INTEGER, max),
         { kind: "binary", op: "f64.le", lhs: end, rhs: max, result: fits, resultType: BOOLEAN },
         b.branch(
           fits,
           (s) => [
-            ...setArguments(),
+            ...passed.each(`${METHOD} index`, (value, position) => setAt(position, value)),
             ...setLength(b, instr, METHOD, object, read.key, end),
             b.intrinsic(instr, "js.number.box", [end], s),
           ],
@@ -79,7 +66,7 @@ export function arrayPush(b: ObjectStaticBuilders, call: BuiltinCall, result: Ir
 }
 
 /** push on a String: the TypeError without arguments, else the abort; a vector's count decides at run time. */
-function onString(b: ObjectStaticBuilders, { instr, args, argumentVector }: BuiltinCall) {
+function onString(b: ObjectStaticBuilders, { instr, args, argumentVector }: ReceiverCall) {
   const mutation = stringMutation(b, instr, METHOD);
   const indices = (r: IrValueId) => b.abort(instr, STRING_INDEX, r);
   if (argumentVector === undefined) return args.length === 0 ? mutation : indices;

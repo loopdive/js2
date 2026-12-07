@@ -607,6 +607,8 @@ export function programDynamicContracts(
       objects,
       catches: sourceFiles.some(readsCatchPayload),
       sharedBuiltinCaller: builtinCaller,
+      // (#7914) The shared algorithms read their arguments off the dispatcher's argument vector.
+      sharedBuiltinAlgorithms: toPrimitiveOwner !== undefined && functions,
       sharedToPrimitive: toPrimitiveOwner !== undefined,
       observesNewTarget: receivers.observesNewTarget,
       // (#7350 B3e) The entry's radix formatter, for Number.prototype.toString(radix).

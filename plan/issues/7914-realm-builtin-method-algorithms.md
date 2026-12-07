@@ -253,3 +253,96 @@ The new modules get rows in `scripts/compiler-boundaries.json`, matching their s
   reach a second unheld built-in, or a later gap, after its first is answered.
 - **Per slice.** Each slice re-runs the census over the 241 files and reports pass / new first gap. That measured yield
   replaces the bound here.
+
+## Slice 1 result
+
+Branch `claude/7914-slice1-array-algorithms`, base main `2958a0989b` (the merged plan, with #7770's concat).
+
+### What landed
+
+- **Algorithms.** some, filter, map, reduce, reduceRight (`dynamic-array-callback.ts`, one iteration with a per-method
+  step); lastIndexOf (`dynamic-array-index-of.ts`, indexOf's search run down); slice and splice (new
+  `dynamic-array-copy.ts`); toString and toLocaleString (`dynamic-array-join.ts`, over join's loop). Names in
+  `NATIVE_ARRAY_PROTOTYPE_ALGORITHMS`; one table, `ARRAY_ALGORITHMS`, now in new `dynamic-array-algorithms.ts`.
+- **One loop with a direction.** `count` (was `countUp`, `dynamic-index-loop.ts`) counts up below an exclusive end or
+  down to an inclusive one; `indexLoop` and `indexSearch` take the direction. No second loop.
+- **ArraySpeciesCreate.** One `arraySpeciesCreate` (new `dynamic-array-species.ts`) for concat, filter, map, slice and
+  splice. #7770 (merged to main while this slice was in progress) already had concat's species step inline; it is
+  folded into the shared helper, and concat calls it.
+  - **Semantics differ from the plan, on purpose.** The plan asked for a named abort on any constructor other than
+    %Array%. #7770's closed-realm proof is exact and is kept instead: in a program that never names `Symbol`, no
+    object or function except %Array% holds a @@species (functions keep fixed intrinsic chains; ordinary creation
+    cannot link a function as [[Prototype]]), so an object or function `constructor` is a realm Array, as in node. A
+    primitive is the TypeError. A program that names `Symbol` gets no rung for the five methods
+    (`ARRAY_SPECIES_ALGORITHMS`, generalising #7770's concat-only exclusion), so its call reaches the caller's abort.
+  - %Array%[@@species] is fixed: %Array% is identity-only, so any read or write of an unmodelled member aborts.
+  - An Array subclass cannot be built today: `class S extends Array` is refused at definition. A test pins that.
+- **Representation: (a), lifted.** Each algorithm is one function per program, `(this, args) -> value`, lifted by the
+  ToPrimitive seam. `liftToPrimitiveHelpers` became `liftSharedHelpers` (`to-primitive-helpers.ts`), and one
+  `sharedHelper` table maps both symbol families. It is selected by `LegalizationProgram.sharedBuiltinAlgorithms`
+  (`source-dynamic-contracts.ts`: the ToPrimitive owner exists and the program has functions). Its body is written by
+  the legalization (`sharedArrayAlgorithmBody`). The caller's rungs pass the caller's vector. A named site packs its
+  arguments with the new caller callable `js.closure.vector-of(a, b, c, count)`, chained with `js.closure.arguments`
+  for more than three. `vector-of`'s body is the dispatcher's existing argument-vector builder,
+  `buildArgumentVector` (`src/runtime/wasmgc/values/builtin-caller-bodies.ts`), given a run-time length operand.
+  The six older Array rungs take the same form.
+- **Shared steps.** `whereArgument` (presence, not `undefined`: reduce's initial value, lastIndexOf's fromIndex,
+  splice's counts), `argumentsFrom` (push's and splice's items; push now uses it), `relativeIndex`,
+  `createDataProperty` (also concat's) in `dynamic-array-like.ts`; `bySign`/`fromEnd` in `dynamic-number-steps.ts`;
+  `numberOf` and `booleanOf("f64.gt")` in `dynamic-value-types.ts`; `ReceiverCall` (a BuiltinCall without its
+  callee, which a shared function is not given).
+- **Borrowed-receiver wrappers.** `toString`/`toLocaleString` share every object's conversion names, so reading one as
+  a value no longer reserves the Boolean/Number wrappers (`source-plain-objects.ts`).
+
+### Measured yield (2026-12-07)
+
+Method: `prepared-census.mts --harness real --jobs 2` over the bucket's 241 files (paths from
+`plan/log/prepared-census-2026-12-07.md`). The base is a `git archive` of main `2958a0989b`; the head is a snapshot of
+the branch's working tree.
+
+| | base pass | head pass | pass → not-pass |
+|---|---|---|---|
+| 241 bucket files | 11 (#7770's concat) | **129** | 0 |
+| of them ES5 (153) | 10 | **61** | 0 |
+| ES5 `built-ins/Array/**` (212 files, `es5-files.mts`) | 149 | **197** | 0 |
+| `create-species-*` / `create-ctor-*` of the five methods (51 files) | 2 | **10** | 0 |
+
+Per callee (files / head pass): filter 56/55, lastIndexOf 15/14, map 13/9, concat 12/11, reduceRight 11/10, reduce
+7/7, some 7/7, toString 6/6, splice 5/5, slice 3/3, toLocaleString 3/2. The bucket's String, Object and remaining Array
+callees (slices 2–4) are unchanged.
+
+New first gaps among the slice's own callees (each one file, the rest pass):
+- `harness/compare-array-*` (4 files, map): `assert.compareArray`'s message calls `Array.prototype.map.call(a, String)`.
+  The callback `%String%` is a built-in called through a value, which the caller has no rung for (slice 2 / String
+  as a value).
+- `filter/15.4.4.20-6-8.js`: ToPrimitive of an array (`ARRAY_TO_PRIMITIVE`), which is ordinaryToPrimitive's Array arm,
+  not this slice.
+- `lastIndexOf/15.4.4.15-1-7.js`: lastIndexOf on a String, the named abort (the realm lacks a String's own index
+  properties, as for indexOf).
+- `reduceRight/15.4.4.22-1-8.js`: an index read on a String object (the same realm gap).
+- `toLocaleString/primitive_this_value.js`: a primitive element's toLocaleString is Boolean.prototype's inherited
+  Object.prototype.toLocaleString (slice 2), the named abort.
+- `bind/S15.3.4.5_A5.js` (concat): `new` on a bound function, which is #7560's, not concat's.
+
+The 51 species files: 8 move from the caller abort to pass (filter, map, slice, splice × `create-ctor-non-object`,
+`create-ctor-poisoned`). Concat's two already passed and still do. The other 41 are refused at compile: `Symbol` is not
+in scope (33), `parseInt` (5), `Proxy` (2), and one ordinary-descriptor plan.
+
+### Bytes: lifted (a) vs inline (b)
+
+Method: `.tmp/bytes.mts` compiled each of the 241 files with the real harness assembly through the Prepared entry
+(`prepared-toolchain.mts`'s `realAssembly` and `options`). It ran on two copies of the same tree that differ only in
+`sharedBuiltinAlgorithms` (true = (a), false = (b)), with all 17 Array algorithms in both. Base main `2958a0989b` plus
+slice 1, 2026-12-07.
+
+| | (a) lifted | (b) inline |
+|---|---|---|
+| median bytes | 103,919 | 103,677 |
+| sum over 241 | 25,867,616 | 26,009,201 |
+
+Per file, (a) − (b): median +172 B (+0.17 %), min −44,743, max +1,360. (a) is smaller on 44 files and larger on 197.
+
+Why: most files reach one Array method at one site. There (a) pays the lifted function's frame, two vector reads and
+the site's `vector-of` packing, and saves no second copy. Files with several sites, or harness callers that hold the
+rung, save up to 44 KB. (a) was chosen (coordinator, then lead, 2026-12-07) for the total (−141.6 KB), for one body
+per algorithm, and because slices 2–4 extend it. There is no hybrid.

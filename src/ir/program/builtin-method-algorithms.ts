@@ -38,6 +38,12 @@ export interface BuiltinCall {
   readonly detached: boolean;
 }
 
+/**
+ * (#7914) A call as an algorithm over its `this` reads it: a {@link BuiltinCall} without the callee, which a shared
+ * algorithm's function (`dynamic-array-algorithms.ts`) is not given.
+ */
+export type ReceiverCall = Omit<BuiltinCall, "callee" | "radix">;
+
 /** Math.pow ignores surplus arguments after evaluation and converts both operands left to right. */
 export function mathPow(b: ObjectStaticBuilders, { instr, args }: BuiltinCall, result: IrValueId): IrInstr[] {
   const numbers = [args[0], args[1]].map((value) => {

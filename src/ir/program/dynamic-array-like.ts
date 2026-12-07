@@ -4,15 +4,35 @@
  * ToObject of the receiver, LengthOfArrayLike (whose read of `length` CreateListFromArrayLike shares,
  * `dynamic-function-methods.ts`), the key of an index, and Set / DeletePropertyOrThrow with `true`.
  */
-import type { IrInstr, IrValueId } from "../core/nodes.js";
-import type { BuiltinCall } from "./builtin-method-algorithms.js";
+import { FULL_DATA_DESCRIPTOR } from "../../shared/contracts/descriptor-word.js";
+import type { IrInstr, IrType, IrValueId } from "../core/nodes.js";
+import type { ReceiverCall } from "./builtin-method-algorithms.js";
 import { canMakeWrapper } from "./dynamic-value-kinds.js";
 import { receiverKinds } from "./dynamic-builtin-methods.js";
 import { toObjectOf } from "./dynamic-object-constructors.js";
 import type { ObjectStaticBuilders } from "./dynamic-object-statics.js";
-import { TO_OBJECT, getNamed, isStringObject, realmCall, typeError, typeErrorAnswer } from "./dynamic-realm-calls.js";
-import { nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
-import { BOOLEAN, CARRIER, STRING, carried, numberConst, statementIf } from "./dynamic-value-types.js";
+import {
+  TO_OBJECT,
+  argumentCount,
+  getNamed,
+  isStringObject,
+  realmCall,
+  typeError,
+  typeErrorAnswer,
+} from "./dynamic-realm-calls.js";
+import { bySign, fromEnd, nonNegative, truncatedNumber } from "./dynamic-number-steps.js";
+import {
+  BOOLEAN,
+  CARRIER,
+  F64,
+  STRING,
+  booleanConst,
+  carried,
+  numberConst,
+  statementIf,
+  numberOf,
+} from "./dynamic-value-types.js";
+import { forEachArgument } from "./dynamic-index-loop.js";
 import { PREPARED_NUMBER_TO_STRING } from "./number-to-string-target.js";
 import { unlessStringObject } from "./own-property-guards.js";
 import type { Arm } from "./dynamic-value-chains.js";
@@ -40,7 +60,7 @@ export const STRING_ELEMENTS = Symbol("string elements");
  */
 export function arrayLikeReceiver(
   b: ObjectStaticBuilders,
-  call: BuiltinCall,
+  call: ReceiverCall,
   method: string,
   onString: Arm | typeof STRING_ELEMENTS | undefined,
   body: (object: IrValueId) => Arm,
@@ -134,6 +154,113 @@ export function wherePositive(
   ];
 }
 
+/**
+ * (#7914) `present` over the argument `call` passes at `index`, else `absent`, into `result` of `type`: for an argument
+ * whose absence differs from `undefined` (reduce's initial value, lastIndexOf's fromIndex, splice's counts). Known at
+ * a method call's site; the vector's count decides in the realm's caller.
+ */
+export function whereArgument(
+  b: ObjectStaticBuilders,
+  call: ReceiverCall,
+  index: number,
+  present: (value: IrValueId) => Arm,
+  absent: Arm,
+  result: IrValueId,
+  type: IrType,
+): IrInstr[] {
+  const vector = call.argumentVector;
+  const value = call.args[index];
+  if (vector === undefined || value === undefined) return value === undefined ? absent(result) : present(value)(result);
+  const [count, position, passes] = [b.fresh(), b.fresh(), b.fresh()];
+  return [
+    argumentCount(vector, count),
+    numberConst(index, position),
+    { kind: "binary", op: "f64.gt", lhs: count, rhs: position, result: passes, resultType: BOOLEAN },
+    b.branch(passes, present(value), absent, result, type),
+  ];
+}
+
+/** The arguments a call passes from a position on: their `count` (its `instrs`), and a visit of each. */
+export interface PassedArguments {
+  readonly instrs: IrInstr[];
+  readonly count: IrValueId;
+  /** `visit` of each argument and its position from the first, in order; a vector's in the loop named `name`. */
+  readonly each: (name: string, visit: (value: IrValueId, position: IrValueId) => IrInstr[]) => IrInstr[];
+}
+
+/**
+ * (#7914) The arguments `call` passes from `from` on (push's, splice's items): known at a method call's site, read off
+ * the vector in the realm's caller.
+ */
+export function argumentsFrom(b: ObjectStaticBuilders, call: ReceiverCall, from: number): PassedArguments {
+  const count = b.fresh();
+  const vector = call.argumentVector;
+  if (vector === undefined) {
+    const values = call.args.slice(from);
+    return {
+      instrs: [numberConst(values.length, count)],
+      count,
+      each: (_name, visit) =>
+        values.flatMap((value, position) => {
+          const at = b.fresh();
+          return [numberConst(position, at), ...visit(value, at)];
+        }),
+    };
+  }
+  // From the first argument, the vector's count and index are the count and position themselves.
+  if (from === 0)
+    return {
+      instrs: [argumentCount(vector, count)],
+      count,
+      each: (name, visit) => {
+        const zero = b.fresh();
+        return [numberConst(0, zero), ...forEachArgument(b, name, vector, zero, count, visit)];
+      },
+    };
+  const [total, first, rest] = [b.fresh(), b.fresh(), b.fresh()];
+  return {
+    instrs: [
+      argumentCount(vector, total),
+      numberConst(from, first),
+      numberOf("f64.sub", total, first, rest),
+      ...nonNegative(b, rest, count),
+    ],
+    count,
+    each: (name, visit) =>
+      forEachArgument(b, name, vector, first, total, (value, index) => {
+        const position = b.fresh();
+        return [numberOf("f64.sub", index, first, position), ...visit(value, position)];
+      }),
+  };
+}
+
+/**
+ * (#7914) A relative index argument (indexOf's fromIndex, slice's and splice's start and end) into `result`:
+ * ToIntegerOrInfinity(`value`) counted from `length` where it is negative, clamped to [0, `length`].
+ */
+export function relativeIndex(
+  b: ObjectStaticBuilders,
+  instr: IrInstr,
+  value: IrValueId,
+  length: IrValueId,
+  result: IrValueId,
+): IrInstr[] {
+  return bySign(
+    b,
+    instr,
+    value,
+    (whole, r) => {
+      const counted = b.fresh();
+      return [fromEnd(whole, length, counted), ...nonNegative(b, counted, r)];
+    },
+    (whole, r) => {
+      const positive = b.fresh();
+      return [...nonNegative(b, whole, positive), b.intrinsic(instr, "math.min", [positive, length], r)];
+    },
+    result,
+  );
+}
+
 /** ToString(`index`) of an integral Number as a property key, into `key`. */
 export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValueId): IrInstr[] {
   const text = b.fresh();
@@ -141,6 +268,20 @@ export function indexKey(b: ObjectStaticBuilders, index: IrValueId, key: IrValue
     { kind: "call", target: PREPARED_NUMBER_TO_STRING, args: [index], result: text, resultType: STRING },
     carried(text, key),
   ];
+}
+
+/**
+ * (#7914) CreateDataPropertyOrThrow(`target`, `key`, `value`) on a fresh realm array (ArraySpeciesCreate's), whose
+ * define runs no program code and cannot fail.
+ */
+export function createDataProperty(
+  b: ObjectStaticBuilders,
+  target: IrValueId,
+  key: IrValueId,
+  value: IrValueId,
+): IrInstr[] {
+  const word = b.fresh();
+  return [numberConst(FULL_DATA_DESCRIPTOR, word), realmCall("js.object.define-data", [target, key, value, word])];
 }
 
 /** Nothing where `ok` holds, else the TypeError `message` (the `true` of Set and DeletePropertyOrThrow). */

@@ -261,7 +261,28 @@ export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = [
   "forEach",
   "every",
   "concat",
+  "some",
+  "filter",
+  "map",
+  "reduce",
+  "reduceRight",
+  "lastIndexOf",
+  "slice",
+  "splice",
+  "toString",
+  "toLocaleString",
 ] as const;
+/**
+ * (#7770, #7914) The algorithms whose answer is ArraySpeciesCreate's (`dynamic-array-species.ts`): the realm answers
+ * them only in a program that never names `Symbol`, where no constructor but %Array% holds a @@species.
+ */
+export const ARRAY_SPECIES_ALGORITHMS: readonly (typeof NATIVE_ARRAY_PROTOTYPE_ALGORITHMS)[number][] = [
+  "concat",
+  "filter",
+  "map",
+  "slice",
+  "splice",
+];
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";

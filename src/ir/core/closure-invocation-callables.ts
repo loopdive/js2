@@ -46,6 +46,8 @@ export const IR_CLOSURE_ARGUMENTS = "js.closure.arguments";
 export const IR_CLOSURE_BIND = "js.closure.bind";
 export const IR_CLOSURE_BOUND = "js.closure.bound";
 export const IR_CLOSURE_ARGUMENT_LIST = "js.closure.argument-list";
+/** (#7914) A new argument vector of its first `count` of three operands (`vector-of(a, b, c, count)`). */
+export const IR_CLOSURE_VECTOR_OF = "js.closure.vector-of";
 const FIXED_KINDS = {
   [IR_CLOSURE_VECTOR_APPLY]: "apply-vector",
   [IR_CLOSURE_UNDEFINED]: "undefined",
@@ -64,6 +66,7 @@ const FIXED_KINDS = {
   [IR_CLOSURE_BIND]: "bind",
   [IR_CLOSURE_BOUND]: "bound",
   [IR_CLOSURE_ARGUMENT_LIST]: "argument-list",
+  [IR_CLOSURE_VECTOR_OF]: "vector-of",
 } as const;
 export type ClosureInvocationKind = "method" | "publish-extras" | (typeof FIXED_KINDS)[keyof typeof FIXED_KINDS];
 export function irClosureMethodReference(arity: number) {
