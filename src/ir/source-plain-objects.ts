@@ -21,7 +21,12 @@
 import { materializesStableArguments } from "./analysis/ast-scope.js";
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
-import { isNonReferenceName, occurrenceIsWriteTarget, skipOuterExpressions } from "../shared/binding-writes.js";
+import {
+  isNonReferenceName,
+  occurrenceIsWriteTarget,
+  outermostParenthesized,
+  skipOuterExpressions,
+} from "../shared/binding-writes.js";
 import { everyYieldedValue } from "./analysis/carrier-expression.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
@@ -118,6 +123,7 @@ export function programObjects(
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesExec = false;
   const realmObjects = new Set<RealmObject>();
+  let parsesJson = false;
   let mathOwnProperties = false;
   const memberNames = new Set<string>();
   let readsString = false;
@@ -182,6 +188,11 @@ export function programObjects(
       }
     }
     readsString ||= ctor?.name === "String";
+    parsesJson ||=
+      ts.isIdentifier(node) &&
+      read?.object?.family === "json" &&
+      (read.member === undefined || read.member === "parse") &&
+      !ts.isTypeOfExpression(outermostParenthesized(node).parent);
     if (read?.object !== undefined) {
       realmObjects.add(read.object);
       // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
@@ -250,6 +261,16 @@ export function programObjects(
   if (mathOwnProperties) realmFamilies.add("math");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
+  // (#7771) JSON.parse's text determines its result: a parsed Array or ordinary Object exposes its prototype though
+  // the source has no literal or constructor of that family. Its reviver is a function value, called with three
+  // arguments through the built-in caller's dispatcher, which `parse` held as a value brings (`reviverCall`).
+  if (parsesJson) {
+    realmFamilies.add("array");
+    realmFamilies.add("object");
+    methodValues.add("parse");
+    functions = true;
+    present = true;
+  }
   // (#7709) A realm plain object's method name reads its method only where the program holds the object (`var log`).
   for (const [name, owners] of objectMethodValues)
     if (owners.some(({ family }) => realmFamilies.has(family))) methodValues.add(name);

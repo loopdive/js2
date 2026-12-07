@@ -10,7 +10,7 @@ import { RE_FLAGS } from "./regexp-bytecode.js";
  */
 export type NativeRealmPropertyKey =
   | { readonly kind: "string"; readonly value: string }
-  | { readonly kind: "symbol"; readonly value: "Symbol.hasInstance" };
+  | { readonly kind: "symbol"; readonly value: "Symbol.hasInstance" | "Symbol.toStringTag" };
 export type NativeRealmPropertyValue =
   | { readonly kind: "intrinsic"; readonly id: string }
   | { readonly kind: "string"; readonly value: string }
@@ -384,7 +384,7 @@ const legacyProperty = (row: NativeRealmProperty): NativeRealmProperty => ({
 });
 const errorToString: Method = ["toString", 0, ["Get", "ToString"]];
 /**
- * A plain object the realm serves under the global `name`: its native `methods` as own properties, each row held on its
+ * A plain object the realm serves under the global `name`: its `methods` as own properties, each row held on its
  * own. `identityOnly`: the members modelled, where the object has more.
  */
 interface PlainObject {
@@ -395,6 +395,10 @@ interface PlainObject {
   readonly initialStringKeys?: readonly string[];
   /** Its methods are enumerable (the console's are; Math's, like every ECMAScript built-in's, are not). */
   readonly enumerable?: true;
+  /** It holds its own `@@toStringTag`, its name (§25.5.5 JSON's; Math's is outside the members modelled). */
+  readonly tagged?: true;
+  /** Its methods' rows are identities without a native algorithm (JSON's: a call is answered at its site or aborts). */
+  readonly unavailable?: true;
 }
 export const MATH_ID = intrinsicId("Math");
 const MATH_CONSTANTS = ["E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2"] as const;
@@ -433,13 +437,29 @@ const CONSOLE: PlainObject = {
   identityOnly: CONSOLE_METHODS,
   enumerable: true,
 };
+/**
+ * (#7771) §25.5: the JSON object with every method as a function value. The realm answers `parse`
+ * (`REALM_OBJECT_ALGORITHMS`); a call of another is the run-time abort.
+ */
+const JSON_OBJECT: PlainObject = {
+  name: "JSON",
+  methods: [
+    ["parse", 2, ["ToString", "ParseJSON", "InternalizeJSONProperty"]],
+    ["stringify", 3, ["SerializeJSONProperty"]],
+    ["rawJSON", 1, ["ToString", "ParseJSON"]],
+    ["isRawJSON", 1, ["[[IsRawJSON]]"]],
+  ],
+  tagged: true,
+  unavailable: true,
+};
+const TO_STRING_TAG_KEY: NativeRealmPropertyKey = { kind: "symbol", value: "Symbol.toStringTag" };
 /** A plain object's catalog ids: its own, then each method's. */
 const plainObjectIds = ({ name, methods }: PlainObject): string[] => [
   intrinsicId(name),
   ...methods.map(([method]) => realmMethodId(name, method)),
 ];
 function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
-  const { name, methods, identityOnly, enumerable } = plain;
+  const { name, methods, identityOnly, enumerable, tagged, unavailable } = plain;
   const [id, ...methodIds] = plainObjectIds(plain) as [string, ...string[]];
   const object: NativeRealmIntrinsic = {
     id,
@@ -453,12 +473,25 @@ function plainObjectRows(plain: PlainObject): NativeRealmIntrinsic[] {
     legacy: false,
     ...(identityOnly ? { identityOnly } : {}),
     ...(plain.initialStringKeys ? { initialStringKeys: plain.initialStringKeys } : {}),
-    properties: [...methodProperties(name, methods, enumerable), ...(plain.constants ?? [])],
+    properties: [
+      ...methodProperties(name, methods, enumerable),
+      ...(plain.constants ?? []),
+      ...(tagged ? [{ ...data("", { kind: "string", value: name }, false), key: TO_STRING_TAG_KEY }] : []),
+    ],
   };
   const callables = methods.map(([method, length, requires], index): NativeRealmIntrinsic => {
     const methodId = methodIds[index]!;
     return {
-      ...callable(methodId, method, length, `${name}.${method}`, requires, [], false, "native"),
+      ...callable(
+        methodId,
+        method,
+        length,
+        `${name}.${method}`,
+        requires,
+        [],
+        false,
+        unavailable ? "unavailable" : "native",
+      ),
       heldWith: methodId,
     };
   });
@@ -475,7 +508,7 @@ export const GLOBAL_OBJECT_ID = "%GlobalObject%";
 const globalObjectRow: NativeRealmIntrinsic = {
   id: GLOBAL_OBJECT_ID,
   heldWith: GLOBAL_OBJECT_ID,
-  identityOnly: [],
+  identityOnly: [JSON_OBJECT.name],
   aliases: [GLOBAL_OBJECT_ID],
   prototype: objectPrototype,
   extensible: true,
@@ -483,7 +516,7 @@ const globalObjectRow: NativeRealmIntrinsic = {
   constructible: false,
   normativeOptional: false,
   legacy: false,
-  properties: [],
+  properties: [reference(JSON_OBJECT.name, intrinsicId(JSON_OBJECT.name))],
 };
 /**
  * (#7354 G1) §20.5.1-20.5.3, §20.5.6: a constructor (length 1, own `prototype` read only; a NativeError's
@@ -733,6 +766,7 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   ...plainObjectIds(MATH),
   DATE_UTC_ID,
   STRING_FROM_CHAR_CODE_ID,
+  ...plainObjectIds(JSON_OBJECT),
   BIGINT_ID,
   BIGINT_PROTOTYPE_ID,
   ...BIGINT_PROTOTYPE_METHODS.map((name) => realmMethodId("BigInt.prototype", name)),
@@ -1157,6 +1191,7 @@ function catalog(): readonly NativeRealmIntrinsic[] {
     ...dateRows(),
     ...plainObjectRows(MATH),
     ...plainObjectRows(CONSOLE),
+    ...plainObjectRows(JSON_OBJECT),
     ...bigintRows(),
     ...regexpRows(),
   ];

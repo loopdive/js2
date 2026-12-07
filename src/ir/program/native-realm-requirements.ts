@@ -257,6 +257,7 @@ const ARRAY_CONTRACTS: ReadonlySet<string> = new Set([
   "js.object.regexp-exec",
   "js.object.string-split",
   "js.object.regexp-split",
+  "js.object.json-parse",
 ]);
 const ARRAY_PROTOTYPE: PinnedPrototype = {
   name: "Array",
@@ -323,12 +324,17 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   // and a bound caught value is one (the one way a realm error becomes a program value).
   {
     members: [...NATIVE_ERROR_CONSTRUCTORS.map((name) => `%${name}%`), ERROR_TO_STRING_ID],
-    contracts: new Set(["js.object.create-error", "js.object.error-to-string"]),
+    contracts: new Set(["js.object.create-error", "js.object.error-to-string", "js.object.json-parse"]),
     base: ["%Error%", "%TypeError%", ERROR_TO_STRING_ID],
     implied: bindsCaughtValue,
     // (#7350 B3e) A RangeError the legalization raises is the family's where it is held, and pins its constructor
     // (its prototype is `heldWith` it); it never makes the family held.
-    pinned: (uses) => raisedErrors(uses).map((name) => `%${name}%`),
+    // (#7771) JSON.parse builds its SyntaxError with the family's own `js.object.create-error`, so it pins the
+    // constructor without being a raised error (`RAISING_FEATURES` reserve a creator outside the family).
+    pinned: (uses) => [
+      ...raisedErrors(uses).map((name) => `%${name}%`),
+      ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%SyntaxError%"] : []),
+    ],
   },
   // The wrapper families and (#7609) the global object: each constructor and the global object the IR reads, alone;
   // (#7561) each prototype and method as pinned.
@@ -346,6 +352,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
     base: ["%Array%", IS_ARRAY_ID],
     pinned: (uses, named) => [
       ...pinnedMembers([ARRAY_PROTOTYPE])(uses, named),
+      ...(uses.some((u) => u.feature === "js.object.json-parse") ? ["%Array.prototype%"] : []),
       ...(uses.some(({ feature }) => feature === "js.object.create-arguments")
         ? [realmMethodId("Array.prototype", "values")]
         : []),
@@ -408,7 +415,7 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
       ...NATIVE_OBJECT_PROTOTYPE_CONVERSIONS.map(objectPrototypeMethodId),
       ...HELD_OBJECT_STATICS.map(objectStaticId),
     ],
-    contracts: new Set(),
+    contracts: new Set(["js.object.json-parse"]),
     base: ["%Object%", OBJECT_PROTOTYPE_ID],
     pinned: pinnedMembers([OBJECT_PROTOTYPE]),
   },

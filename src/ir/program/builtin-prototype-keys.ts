@@ -121,7 +121,7 @@ interface RealmFamilyNames {
 export interface RealmObject {
   readonly name: string;
   readonly id: string;
-  readonly family: "math" | "console";
+  readonly family: "math" | "console" | "json";
   readonly methods: readonly string[];
   readonly modelled?: readonly string[];
 }
@@ -135,6 +135,7 @@ const realmObject = (name: string, family: RealmObject["family"]): RealmObject =
 export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
   realmObject("Math", "math"),
   realmObject("console", "console"),
+  realmObject("JSON", "json"),
 ];
 const REALM_OBJECTS = new Map(REALM_OBJECT_ROWS.map((row) => [row.name, row]));
 /** The realm's plain object the global `name` names, if it names one. */
