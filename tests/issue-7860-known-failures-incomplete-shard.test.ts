@@ -161,15 +161,46 @@ describe("#7860 incomplete root-suite shards", () => {
       'import {it} from "vitest";\nit("hangs", () => { for (;;) {} }, 600_000);\n',
     );
     writeFileSync(join(root, "ok.test.js"), 'import {it,expect} from "vitest";\nit("ok", () => expect(1).toBe(1));\n');
-    vi.stubEnv("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", "8");
+    // (#7876) Wide enough that a slow vitest start on a loaded box cannot time out the passing ok.test.js.
+    vi.stubEnv("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", "20");
     try {
       const results = await runFiles(root, makeToRel(root), ["hang.test.js", "ok.test.js"], {
         label: "hang",
         serial: true,
       });
-      expect(results.get("hang.test.js")?.crash).toMatch(/^timeout: did not finish within 8 s when run alone$/);
+      expect(results.get("hang.test.js")?.crash).toMatch(/^timeout: did not finish within 20 s when run alone$/);
       expect(results.get("ok.test.js")?.entry?.status).toBe("passed");
     } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 120_000);
+
+  it("stops the serial re-runs when the runner itself starts nothing, instead of spending the cap on every file", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kf-7876-broken-"));
+    tmpDirs.push(root);
+    symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"), "dir");
+    // A global setup that never returns: vitest starts no test file, and every invocation runs into its cap.
+    writeFileSync(
+      join(root, "vitest.config.mjs"),
+      'export default { test: { include: ["*.test.js"], pool: "forks", globalSetup: ["./hang-setup.mjs"] } };\n',
+    );
+    writeFileSync(join(root, "hang-setup.mjs"), "export default () => {\n  for (;;) {}\n};\n");
+    const files = ["a.test.js", "b.test.js", "c.test.js"];
+    for (const file of files) writeFileSync(join(root, file), 'import {it} from "vitest";\nit("x", () => {});\n');
+    const capSec = 6;
+    vi.stubEnv("KNOWN_FAILURES_SERIAL_FILE_TIMEOUT_SEC", String(capSec));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const t0 = Date.now();
+      const results = await runFiles(root, makeToRel(root), files, { label: "broken", serial: true });
+      expect(results.size).toBe(0);
+      expect(errors.mock.calls.flat().join("\n")).toMatch(
+        /started nothing in 6 s; stopping, 3 file\(s\) left unscored/,
+      );
+      // One invocation, not one per file.
+      expect(Date.now() - t0).toBeLessThan(2 * capSec * 1000);
+    } finally {
+      errors.mockRestore();
       vi.unstubAllEnvs();
     }
   }, 120_000);
