@@ -21,6 +21,7 @@
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
 import { isNonReferenceName } from "../shared/binding-writes.js";
+import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
 import { parseRegExpLiteralText } from "../shared/regexp-static.js";
 import {
@@ -196,7 +197,7 @@ export function programObjects(
       node.text === "Symbol" &&
       !isNonReferenceName(node) &&
       !(isIteratorKeyOrTypeof(node) && isolatedSymbolBinding(node));
-    globalObject ||= topLevelThis(node) === "script";
+    globalObject ||= topLevelThis(node) === "script" || readsGlobalThisObject(node, globals.isPristineGlobal);
     if (ts.isPropertyAccessExpression(node)) memberNames.add(node.name.text);
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       memberNames.add(node.argumentExpression.text);

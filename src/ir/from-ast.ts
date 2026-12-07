@@ -135,6 +135,7 @@ import {
   type RealmParseName,
   tryLowerRealmStaticCall,
 } from "./realm-static-call.js";
+import { IR_MATH_METHOD_TABLE, mathCallArgumentsFit, mathCallee, mathParameters } from "./math-method-table.js";
 import { lowerPreparedArrayLiteral } from "./prepared-array-literal.js";
 import { referencesNamed } from "./dynamic-home-uses.js";
 import { IR_DYN_FOR_OF_ARRAY, IR_DYN_LENGTH_OF_ARRAY_LIKE } from "../shared/contracts/dynamic-for-of-helper.js";
@@ -413,7 +414,6 @@ import {
   expressionStatementMutatesAtTopLevel,
   irClosureSignatureFromFunctionTypeNode,
   peelAssignmentChain,
-  IR_MATH_METHOD_TABLE,
   admittedOpenCarrierHome,
   admittedOwnPropertyCallMethod,
 } from "./select.js";
@@ -5237,6 +5237,8 @@ function lowerExprUnchecked(expr: ts.Expression, cx: LowerCtx, hint: IrType): Ir
         return lowerResolvedModuleBindingRead(expr.text, read.binding, cx);
       case "realm-intrinsic":
         return functionObjects.lowerRealmIntrinsicRead(read.id, cx.builder);
+      case "global-object":
+        return cx.builder.emitDynGlobalObject();
       case "global-undefined":
       case "absent-global":
         return cx.builder.emitDynUndefined(JS_TAG_IDS.Undefined);
@@ -7599,22 +7601,23 @@ function lowerSuperConstructorCall(expr: ts.CallExpression, cx: LowerCtx): null 
   return null;
 }
 
+/** `Object.create(null)` the selection prepared as one: the realm's null-prototype object. */
+function lowerPreparedObjectCreateNull(expr: ts.CallExpression, cx: LowerCtx): IrValueId {
+  if (!isDirectObjectCreateNullCall(expr))
+    throw new IrInvariantError(
+      "selection-preparation-mismatch",
+      "build",
+      `ir/from-ast: Object.create(null) plan has unsupported call syntax (${cx.funcName})`,
+    );
+  return cx.builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }));
+}
+
 function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (cx.sourceMap && cx.sourceMapState!.active.get(cx.builder) !== expr)
     return withNodeSourceSite(cx, expr, () => lowerCall(expr, cx, statementPosition));
   const ownPropertyMethod = admittedOwnPropertyCallMethod(expr);
   if (ownPropertyMethod !== undefined) return lowerOwnPropertyMethodCall(expr, ownPropertyMethod, cx);
-  if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") {
-    if (!isDirectObjectCreateNullCall(expr))
-      throw new IrInvariantError(
-        "selection-preparation-mismatch",
-        "build",
-        `ir/from-ast: Object.create(null) plan has unsupported call syntax (${cx.funcName})`,
-      );
-    const result = cx.builder.emitCall(irIntrinsicFuncRef("js.object.create-null"), [], irVal({ kind: "externref" }));
-    if (result === null) throw new Error("Object.create(null) contract returned no value");
-    return result;
-  }
+  if (cx.resolver?.preparedObjectCreateCall?.(expr) === "null") return lowerPreparedObjectCreateNull(expr, cx);
   const promiseDelay = tryLowerPromiseDelayCall(expr, statementPosition, cx.promiseDelays, () =>
     makePromiseDelayLoweringHost(cx),
   );
@@ -7717,6 +7720,8 @@ function lowerCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = fa
     }
     return r;
   }
+  const math = lowerAmbientMathCall(expr, cx); // `Math["m"](…)`: the dot form took the member arm above
+  if (math !== undefined) return math;
   const valueCall = functionObjects.lowerPreparedValueCallee(expr, cx.resolver, () => functionObjectLoweringHost(cx));
   if (valueCall !== undefined) return valueCall;
   if (!ts.isIdentifier(expr.expression)) {
@@ -9168,6 +9173,37 @@ function staticPredicateHost(cx: LowerCtx): IrStaticPredicateHost {
   };
 }
 
+/**
+ * (#7883) `Math.<m>(…)` or `Math["<m>"](…)` off the ambient `Math`: its intrinsic, or the realm's on the Prepared lane.
+ * `undefined` for another callee, or for a `pow` the realm declines (the exponentiation arm takes it).
+ */
+function lowerAmbientMathCall(expr: ts.CallExpression, cx: LowerCtx): IrValueId | undefined {
+  const callee = mathCallee(expr.expression);
+  if (callee === undefined) return undefined;
+  if (!isAmbientReceiver(callee.receiver, cx.resolver?.isDirectModuleBinding?.(callee.receiver) === true, cx))
+    return undefined;
+  const unlisted = `ir/from-ast: Math.${callee.method} not in IR whitelist (${cx.funcName})`;
+  const host = functionObjectLoweringHost(cx);
+  if (host.createsFunctionObjects()) {
+    const value = lowerRealmMathCall(expr, host);
+    if (value === undefined && callee.method !== "pow") demoteToLegacy("method-call-unsupported", unlisted);
+    return value;
+  }
+  const plan = IR_MATH_METHOD_TABLE[callee.method];
+  if (plan === undefined || !mathCallArgumentsFit(plan, expr.arguments.length))
+    demoteToLegacy("method-call-unsupported", unlisted);
+  const args = expr.arguments.map((argExpr) => {
+    const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
+    const argType = cx.builder.typeOf(arg);
+    if (argType.kind === "val" && argType.val.kind === "f64") return arg;
+    const detail = `Math.${callee.method} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`;
+    return demoteToLegacy("method-call-unsupported", `ir/from-ast: ${detail}`);
+  });
+  const { line, character } = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
+  const nan = () => cx.builder.emitConst({ kind: "f64", value: NaN }, irVal({ kind: "f64" }));
+  const operands = mathParameters(plan, args, nan);
+  return cx.builder.emitIntrinsic(plan.intrinsic, operands, { line: line + 1, column: character });
+}
 function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPosition = false): IrValueId | null {
   if (!ts.isPropertyAccessExpression(expr.expression)) {
     demoteToLegacy("method-call-unsupported", `ir/from-ast: malformed method call in ${cx.funcName}`);
@@ -9488,26 +9524,8 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
       `ir/from-ast: JSON.stringify of ${describeIrType(rawType)} operand is deferred (${cx.funcName})`,
     );
   }
-  if (receiverIdentifier?.text === "Math" && isAmbientReceiver(receiverIdentifier, receiverIsDirectModuleBinding, cx)) {
-    const plan = IR_MATH_METHOD_TABLE[methodName];
-    const host = functionObjectLoweringHost(cx);
-    if (host.createsFunctionObjects()) {
-      const value = lowerRealmMathCall(expr, host);
-      if (value !== undefined) return value;
-    } else if (plan !== undefined && expr.arguments.length === plan.arity) {
-      const args = expr.arguments.map((argExpr) => {
-        const arg = lowerExpr(argExpr, cx, irVal({ kind: "f64" }));
-        const argType = cx.builder.typeOf(arg);
-        if (argType.kind === "val" && argType.val.kind === "f64") return arg;
-        const detail = `Math.${methodName} arg must be f64, got ${describeIrType(argType)} (${cx.funcName})`;
-        return demoteToLegacy("method-call-unsupported", `ir/from-ast: ${detail}`);
-      });
-      const position = expr.getSourceFile().getLineAndCharacterOfPosition(expr.getStart());
-      return cx.builder.emitIntrinsic(plan.intrinsic, args, { line: position.line + 1, column: position.character });
-    }
-    if (!host.createsFunctionObjects() || methodName !== "pow")
-      demoteToLegacy("method-call-unsupported", `ir/from-ast: Math.${methodName} not in IR whitelist (${cx.funcName})`);
-  }
+  const math = lowerAmbientMathCall(expr, cx);
+  if (math !== undefined) return math;
   const ambient = (receiver: ts.Identifier) => isAmbientReceiver(receiver, receiverIsDirectModuleBinding, cx);
   const staticPredicate = staticPredicatePlan(expr, ambient, functionObjects.realmStatics(cx.resolver));
   if (staticPredicate !== undefined) return lowerStaticPredicateCall(expr, staticPredicate, staticPredicateHost(cx));
