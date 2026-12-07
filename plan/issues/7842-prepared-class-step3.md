@@ -1,0 +1,138 @@
+---
+id: 7842
+title: "Prepared whole-program path: classes step 3 (literal computed keys, written class bindings, class exports as carrier globals)"
+status: in-progress
+created: 2026-12-07
+updated: 2026-12-07
+priority: high
+feasibility: medium
+reasoning_effort: max
+horizon: s
+sprint: current
+goal: ir-full-coverage
+parent: 7838
+assignee: ttraenkler/L7711
+depends_on: [7841]
+related: [7840, 7841, 7844, 7488, 7500, 7829, 7833]
+---
+
+# Prepared whole-program path: classes, step 3
+
+Child of [#7838](7838-prepared-classes-as-values.md) ("Ordering" item 3), after [#7840](7840-prepared-class-values-methods.md)
+(classes as values), [#7844](7844-prepared-new-target-protocol.md) (the new.target protocol) and
+[#7841](7841-prepared-class-statics.md) (static methods). Branched from #7841 (`8731d00b77`, unmerged); merges `main`
+in once #7929 and #7841 land.
+
+## Problem
+
+`prepared-class-refusals.ts` refuses at select, by name and "(#7842)", every class that needs one of:
+
+- a member with a computed key, even a literal one (`['constructor']() {}`, `[1_000]() {}`, `static ['s']() {}`);
+- a binding the program writes (`class C {} C = 5;`);
+- a read before the class statement (its TDZ);
+- a read of a class expression's inner name (`var c = class D { m() { return D; } }`);
+- a place other than top-level code (a block, a function);
+- a program of more than one source;
+- a member the unit inventory gives no unit of its own (a nested or expression class outside its bounded shape).
+
+An exported class is refused as `class-export-unsupported` (`export class C`, `export default class`), and
+`export { C }` of a class as `export-target-unsupported`.
+
+## Measured census
+
+- **Base:** #7841's head `8731d00b77` (a `git archive` tree), 2026-12-07.
+- **Command:** `TEST262_TARGET=standalone TEST262_COMPILER_PATH=ir TEST262_PATH_FILTER_FILE=<list> pnpm run test:262`.
+- **Lists:** #7840's two class lists: `cls-all` (4,538 rows) and `class-other` (5,419 listed, 5,185 run).
+- Rows bucketed by the first refusal in their `error`. Results are kept out of the repo.
+
+| List | pass | fail | compile_error |
+|---|---|---|---|
+| `cls-all` (run 2026-12-07 04:43 UTC) | 116 | 2 | 4,420 |
+| `class-other` (run 2026-12-07 04:58 UTC; 13 skip) | 1,559 | 34 | 3,579 |
+
+| First refusal | `cls-all` | `class-other` | Taken here |
+|---|---|---|---|
+| a member without a unit of its own (nested or expression class outside the bounded shape) | 19 | 56 | no |
+| a class defined inside a function or class (expression) | 21 | 39 | no |
+| a class declared inside a block or function | 0 | 10 | no |
+| a literal computed key | 22 | 6 | **yes** |
+| a binding the program writes | 3 | 2 | **yes**, unless the class body reads its name |
+| the inner name binding of a class expression | 2 | 0 | no |
+| an exported class (`class-export-unsupported`) | 0 | 7 | **yes** |
+| a read before the class statement (TDZ) | 0 | 0 | no |
+| a program of more than one source | 0 | 0 | no |
+| *(not #7842's)* a computed key that runs code (#7488) | 26 | 285 | no |
+
+### Reading
+
+- The rows this step can take are few (28 literal keys, 5 writes, 7 exports: 40 first refusals). Most of them meet a
+  second wall behind: the 6 `class-other` computed-key rows are class expressions (`cpn-class-expr-*`), whose members
+  have no unit (the bounded shape requires identifier keys), and 5 of the 7 export rows need the TDZ.
+- The two largest families are not class-value work but unit-inventory work: a class in a function, or a class
+  expression outside the bounded shape, has no member units. The inventory is shared with the ordinary pipeline
+  (`identity.ts`, `isBoundedPreparedNestedOrdinaryClass`), and a class inside a function also needs member units that
+  capture the function's bindings. Both are follow-ups, not slices of this step.
+- **TDZ** is not a class gap: the Prepared lane has no ReferenceError for any lexical binding
+  (`lowerResolvedModuleBindingTdzCheck` withdraws "TDZ check of … has no Prepared throw" for `let` and `const` too).
+  It stays refused at select (0 first refusals).
+- **More than one source:** 0 first refusals on both lists; the refusal stays (#7844 decision 2 said it is lifted
+  here; it does not apply to any measured row, and lifting it needs every source's reads in `declarationsReadAsValues`).
+- **The inner name binding** needs a home of its own per class (§15.7.14 step 4.a: immutable, initialized at the
+  definition) that member reads resolve to by location, and a TypeError for a write to it. 2 rows; a follow-up.
+
+## Implementation Plan
+
+### Target structure
+
+| Module | Change | Reuses | Removes |
+|---|---|---|---|
+| `src/ir/prepared-class-refusals.ts` | `memberRefusal` drops "a computed key (#7842)": #7488's `classDefinitionRefusal` already refuses a key that is not a literal. A written binding is admitted; a read of the class's name inside its body while the outer binding is written stays refused as an inner-name read (`innerNameRead`, one predicate for expressions and declarations). The export arm moves out of `classDefinitionRefusal` (now #7488 only) into `classExportRefusal`, which refuses only where a class's export is not its value (`exportsClassValues`: function objects, carrier exports, one source). `export default C` keeps its own refusal (an expression's export, which the path makes for no binding, functions included) | `symbolReads`, `readsAfterDefinition`, `preparedBindingRewritten` | the computed-key line, the written-binding line, the old inner-name block |
+| `src/ir/prepared-select-refusals.ts` | `export { C }` of a class binding resolves where classes export as values | `localExportTargets` | — |
+| `src/ir/function-declaration-values.ts` | `exportsAsValue` answers for a class (always its value). `isClassValueDeclaration` includes an anonymous `export default class` (`*default*`). `declarationsReadAsValues` adds an exported class. A class binding is `let`-like (mutable intent); its home is mutable and untagged where written, through the same `rewritten` rule as a function's (one `home` builder for both) | `moduleInitDynamicHome`, `valueBindingName` | the class-only home literal |
+| `src/ir/module-init-plan.ts` | One `declarationExport` for a function's and a class's `export` modifier (home where the export is the value, else the unit's callable); an anonymous default class exports only as its value | `valueHomes`, `pushExportIntent` | the two copies of the export intent |
+| `src/ir/class-values.ts`, `src/ir/program-source-units.ts` | `lowerClassDeclaration` finds the home by declaration (`classBindingHome`), so an anonymous default class has one | `globalByDeclaration` | the identifier lookup |
+| `src/ir/source-dynamic-contracts.ts`, `src/ir/program-source.ts` | The `exportedAsValue` cache takes any value declaration; select learns `carrierExports` | — | — |
+
+- No new module; no change to the unit inventory, `collectModuleInitPopulation` or any ordinary-pipeline class file.
+  `buildIrModuleInitPlan` is shared with the ordinary pipeline, whose calls pass no `declarationValues`, so its
+  intents are unchanged there.
+- Literal computed keys need no lowering: `propertyKeyFunctionName` already gives a literal key's property key and
+  function name (`[1_000]` → `"1000"`, `[0x10]` → `"16"`), and the inventory already gives such a member its unit.
+  `['constructor']() {}` is a method named `constructor`, defined over the prototype's `constructor`; a static
+  `['prototype']` throws the TypeError of the non-configurable `prototype` at definition (the kernel's define).
+
+### Out of scope (refused by name, follow-ups)
+
+- A class in a block or a function; a class expression whose members have no unit: unit inventory and captures.
+- The inner name binding of a class expression, and of a declaration whose outer binding is written.
+- The TDZ of a class binding: the Prepared lane's ReferenceError, shared with `let` / `const`.
+- A class in a program of more than one source.
+- `export default C` (an expression's export; the same gap as `export default f`).
+
+### Tests (`tests/issue-7842-prepared-class-step3.test.ts`)
+
+- Against node: literal computed keys (string, number with separators, hex, exponent, template, `'constructor'`,
+  static), their property order and function names; a written binding (`C = 44` after use, an old reference still
+  constructs); a written binding no code reads.
+- Exports: `export class C`, `export default class C`, `export default class {}`, `export { C as D, C }` present as
+  `(mut externref)` globals holding the class (its `name`), and a written exported binding shows the write.
+- Select: a non-literal computed key (#7488), the inner name of an expression, a read of the name in the body of a
+  written declaration, an early read, `export default C`, a class in a block or function; under `--wit` an exported
+  class keeps `class-export-unsupported`, and `export { C }` keeps `export-target-unsupported`.
+- `tests/issue-7500-prepared-export-refusals.test.ts` and `tests/issue-7840-prepared-class-values.test.ts`: the rows
+  this step admits become compiling rows.
+
+### Acceptance criteria
+
+**Correctness**
+
+- No pass → not-pass on `cls-all` and `class-other` against the base.
+- gc byte-identical on the sample corpus (`scripts/byte-diff-corpus.mts`).
+- `check:prepared-bytes`: only programs with an exported or written class may differ, each explained.
+- acorn M1 / M2: bytes and abort bodies unchanged (acorn has no class).
+- `check:ir-fallbacks`, typecheck, lint clean.
+
+**Code quality**
+
+- No new module and no budget grant; `prepared-class-refusals.ts` does not grow by more than the new export rule.
+- One export-intent builder for functions and classes; one home builder for both; one inner-name predicate.
