@@ -1,7 +1,13 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
 import { forEachChild, ts } from "../ts-api.js";
-import { isLexicalBindingWrite, isNonReferenceName, varDeclaratorWrittenNames } from "../shared/binding-writes.js";
+import {
+  identifierValueSymbol,
+  isLexicalBindingWrite,
+  isNonReferenceName,
+  varDeclaratorWrittenNames,
+} from "../shared/binding-writes.js";
+import { functionLikeReferencesOwnThis } from "../shared/body-references-own-this.js";
 import { collectPatternBindingNames } from "./analysis/ast-scope.js";
 import type { IrType, IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
@@ -86,37 +92,35 @@ export function isCapturedByOrdinaryDescriptor(
   return captured;
 }
 
-/** Free lexical bindings needed by descendants must cross the enclosing environment. */
-function collectTransitiveClosureCaptures(
-  descendant: ts.Node,
-  enclosing: ts.Node,
-  checker: ts.TypeChecker,
-): { readonly referenced: Set<string>; readonly written: Set<string> } {
+function declaredInside(declaration: ts.Node, fn: CapturingFunction): boolean {
+  for (let node = declaration.parent; node; node = node.parent) if (node === fn) return true;
+  return false;
+}
+
+/** Names read or written outside the closure, including those its descendants need. */
+export function collectFreeBindings(
+  roots: readonly ts.Node[],
+  fn: CapturingFunction,
+  checker: ts.TypeChecker | undefined,
+) {
   const referenced = new Set<string>();
   const written = new Set<string>();
-  const declaredInside = (declaration: ts.Node): boolean => {
-    for (let node: ts.Node | undefined = declaration; node; node = node.parent) if (node === enclosing) return true;
-    return false;
-  };
-  const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node)) {
-      const parent = node.parent;
-      const symbol =
-        ts.isShorthandPropertyAssignment(parent) && parent.name === node
-          ? checker.getShorthandAssignmentValueSymbol(parent)
-          : checker.getSymbolAtLocation(node);
-      // Property labels and named members are not lexical environment reads.
-      if (symbol && symbol.flags & (ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class)) {
-        const declarations = symbol.declarations;
-        if (declarations?.length && declarations.every((declaration) => !declaredInside(declaration))) {
-          referenced.add(node.text);
-          if (isLexicalBindingWrite(node)) written.add(node.text);
-        }
-      }
+  const visit = (node: ts.Node, nested: boolean): void => {
+    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
+      const symbol = checker && identifierValueSymbol(checker, node);
+      const lexical = ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class;
+      // Descendants transport only proven free bindings. In this body an unresolved
+      // name can still refer to a dynamically scoped outer binding.
+      if (nested && (!symbol?.declarations?.length || !(symbol.flags & lexical))) return;
+      if (symbol?.declarations?.some((declaration) => declaredInside(declaration, fn))) return;
+      referenced.add(node.text);
+      if (isLexicalBindingWrite(node)) written.add(node.text);
     }
-    forEachChild(node, visit);
+    const descendant =
+      nested || ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+    forEachChild(node, (child) => visit(child, descendant));
   };
-  visit(descendant);
+  for (const root of roots) visit(root, false);
   return { referenced, written };
 }
 
@@ -165,36 +169,16 @@ export function analyseClosureCaptures(
   host: CaptureAnalysisHost,
   orderedCaptureNames?: readonly string[],
 ): NestedCapture[] {
-  const referenced = new Set<string>();
-  const written = new Set<string>();
   const ownParams = new Set<string>();
   if (ts.isFunctionExpression(fn) && fn.name) ownParams.add(fn.name.text);
   for (const p of fn.parameters) {
     for (const name of collectPatternBindingNames(p.name)) ownParams.add(name);
   }
 
-  const visit = (node: ts.Node): void => {
-    // Descendants lower separately, but their free outer bindings must first
-    // be transported through this closure's environment.
-    if (node !== fn && (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node))) {
-      if (host.checker) {
-        const transitive = collectTransitiveClosureCaptures(node, fn, host.checker);
-        transitive.referenced.forEach((name) => referenced.add(name));
-        transitive.written.forEach((name) => written.add(name));
-      }
-      return;
-    }
-    if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
-      referenced.add(node.text);
-      // (#6992) Every write form, destructuring and for-in/for-of heads included.
-      if (isLexicalBindingWrite(node)) written.add(node.text);
-    }
-    forEachChild(node, visit);
-  };
-  for (const parameter of fn.parameters) {
-    if (parameter.initializer) visit(parameter.initializer);
-  }
-  if (fn.body) visit(fn.body);
+  const roots: ts.Node[] = fn.parameters.flatMap((p) => (p.initializer ? [p.initializer] : []));
+  if (fn.body) roots.push(fn.body);
+  const { referenced, written } = collectFreeBindings(roots, fn, host.checker);
+  if (ts.isArrowFunction(fn) && functionLikeReferencesOwnThis(fn)) referenced.add("this");
 
   const outerWrites = collectOuterWrites(fn);
 

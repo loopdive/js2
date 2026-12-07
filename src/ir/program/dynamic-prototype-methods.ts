@@ -67,6 +67,7 @@ import { arrayConcat } from "./dynamic-array-concat.js";
 import { regexpExec, regexpTest } from "./dynamic-regexp-test.js";
 import { arrayPop } from "./dynamic-array-pop.js";
 import { arrayPush } from "./dynamic-array-push.js";
+import { numberDecimalFormat } from "./dynamic-number-format-methods.js";
 
 /**
  * A built-in a callee may be: the catalog ids of its function objects and its identity test at a call. `name`: the
@@ -178,6 +179,15 @@ export function heldBuiltinRungs(program: LegalizationProgram): BuiltinRung[] {
             thisless: true,
           }),
         ]
+      : []),
+    ...(objects.wrappers.has("Number")
+      ? BUILTIN_RUNG_NAMES.number
+          .filter((name) => objects.prototypeMethodNames.has(name))
+          .map((name) =>
+            identityRung(wrapperMethodId("Number", name), (b, call, r) => numberDecimalFormat(b, call, name, r), {
+              name,
+            }),
+          )
       : []),
     ...BUILTIN_RUNG_NAMES.conversions.flatMap((name) =>
       conversionMethods(program, name).map(

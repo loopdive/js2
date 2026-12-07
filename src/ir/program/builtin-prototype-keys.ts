@@ -28,6 +28,7 @@ import {
   REALM_BRAND,
   SLOPPY_FUNCTION_OWN_CALLER_KEY,
   NATIVE_STRING_PROTOTYPE_ALGORITHMS,
+  NUMBER_DECIMAL_FORMAT_METHODS,
   NATIVE_ARRAY_PROTOTYPE_ALGORITHMS,
   WRAPPER_DATA,
   modelledRow,
@@ -127,7 +128,8 @@ export interface RealmObject {
 const realmObject = (name: string, family: RealmObject["family"]): RealmObject => {
   const id = intrinsicId(name);
   const row = NATIVE_REALM_CATALOG.intrinsics.find((candidate) => candidate.id === id)!;
-  return { name, id, family, methods: [...stringKeys(row.properties)], modelled: row.identityOnly };
+  const methods = [...stringKeys(row.properties.filter((p) => p.kind === "data" && p.value.kind === "intrinsic"))];
+  return { name, id, family, methods, modelled: row.identityOnly?.filter((key) => methods.includes(key)) };
 };
 /** The realm's plain objects; a read of one's name is the realm's object where its family is held. */
 export const REALM_OBJECT_ROWS: readonly RealmObject[] = [
@@ -366,6 +368,7 @@ export const BUILTIN_RUNG_NAMES = Object.freeze({
   call: NATIVE_PROTOTYPE_METHODS["Function.prototype"],
   methods: NATIVE_OBJECT_PROTOTYPE_METHODS,
   string: NATIVE_STRING_PROTOTYPE_ALGORITHMS,
+  number: NUMBER_DECIMAL_FORMAT_METHODS,
   conversions: ["toString", "valueOf"],
   dateTime: DATE_TIME_METHODS,
   bigint: "BigInt",

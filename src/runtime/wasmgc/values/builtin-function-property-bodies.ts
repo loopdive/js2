@@ -22,6 +22,9 @@ export interface BuiltinFunctionPropertyOperands extends BuiltinFunctionBodyOper
   readonly findOrdinary: FuncHandle;
   readonly findOwn: FuncHandle;
   readonly sameValue: FuncHandle;
+  /** The prototype and initial string shape of these ordinary, partially materialized realm objects are known. */
+  readonly partialObjectShapes: readonly { readonly singleton: number; readonly hiddenKeys: readonly Instr[][] }[];
+  readonly propertyStringType: number;
   readonly provenOwnMisses: readonly { readonly singleton: number; readonly keys: readonly (readonly Instr[])[] }[];
   readonly defineData: FuncHandle;
   readonly defineAccessor: FuncHandle;
@@ -162,7 +165,7 @@ export function buildUnmodelledDispatch(d: BuiltinFunctionPropertyOperands): Bui
 }
 /** Skip the trap only for a proven (constructor singleton, own-missing key) pair. */
 function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readonly Instr[]): Instr[] {
-  if (!d.provenOwnMisses.length)
+  if (!d.provenOwnMisses.length && !d.partialObjectShapes.length)
     return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, abortUnmodelledRow(d, storage));
   const proven = d.provenOwnMisses.flatMap(({ singleton, keys }): Instr[] => [
     get(0),
@@ -180,8 +183,26 @@ function abortUnknownOwnMiss(d: BuiltinFunctionPropertyOperands, storage: readon
       ]),
     },
   ]);
+  const shapeMiss = d.partialObjectShapes.flatMap(({ singleton, hiddenKeys }): Instr[] => [
+    get(0),
+    { op: "global.get", index: singleton },
+    call(d.sameValue),
+    {
+      op: "if",
+      blockType: empty,
+      then: [
+        get(1),
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: d.propertyStringType },
+        { op: "i32.eqz" },
+        { op: "br_if", depth: 0 },
+        ...hiddenKeys.flatMap((key): Instr[] => [get(1), ...key, call(d.sameValue), { op: "br_if", depth: 0 }]),
+        { op: "br", depth: 1 },
+      ],
+    },
+  ]);
   return abortWhereMarked(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG, [
-    { op: "block", blockType: empty, body: [...proven, ...abortUnmodelledRow(d, storage)] },
+    { op: "block", blockType: empty, body: [...proven, ...shapeMiss, ...abortUnmodelledRow(d, storage)] },
   ]);
 }
 

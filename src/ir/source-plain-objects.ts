@@ -20,7 +20,7 @@
  */
 import { isIteratorKeyOrTypeof } from "./dynamic-member-keys.js";
 import { ts } from "../ts-api.js";
-import { isNonReferenceName, skipOuterExpressions } from "../shared/binding-writes.js";
+import { isNonReferenceName, occurrenceIsWriteTarget, skipOuterExpressions } from "../shared/binding-writes.js";
 import { everyYieldedValue } from "./analysis/carrier-expression.js";
 import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import { holdsRegExpExec, type ProgramObjects, type RegExpMatchPart } from "./program/dynamic-value-kinds.js";
@@ -46,7 +46,12 @@ import {
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
-import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
+import {
+  isNativeNumberDecimalFormatMethod,
+  REGEXP_EXEC_METHOD,
+  STRING_FROM_CHAR_CODE,
+  unmodelledMathMethod,
+} from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
@@ -111,6 +116,7 @@ export function programObjects(
   const regexpUnbuiltMatchParts = new Set<RegExpMatchPart>();
   let namesExec = false;
   const realmObjects = new Set<RealmObject>();
+  let mathOwnProperties = false;
   const memberNames = new Set<string>();
   let readsString = false;
   let namesFromCharCode = false;
@@ -173,7 +179,13 @@ export function programObjects(
       }
     }
     readsString ||= ctor?.name === "String";
-    if (read?.object !== undefined) realmObjects.add(read.object);
+    if (read?.object !== undefined) {
+      realmObjects.add(read.object);
+      // A reference to the pristine singleton needs its ordinary shape when it escapes, a different
+      // property is observed, or the direct pow member is replaced. A direct unimplemented method stays refused.
+      if (read.object.family === "math" && (read.member === undefined || !unmodelledMathMethod(read.member)))
+        mathOwnProperties ||= read.member !== "pow" || occurrenceIsWriteTarget(node.parent);
+    }
     // (#7579) An array literal makes an array, as `Array(…)` does.
     if (ts.isArrayLiteralExpression(node)) realmFamilies.add("array");
     if (ts.isRegularExpressionLiteral(node)) {
@@ -219,7 +231,8 @@ export function programObjects(
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       memberNames.add(node.argumentExpression.text);
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
-      if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
+      if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
+        prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesExec ||= node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
@@ -233,6 +246,7 @@ export function programObjects(
   sourceFiles.forEach(visit);
   // The symbol-free concat algorithm cannot serve a call here. A read of the property alone still returns the builtin.
   if (namesSymbol) methodValues.delete("concat");
+  if (mathOwnProperties) realmFamilies.add("math");
   for (const { family, modelled } of realmObjects)
     if (modelled === undefined || modelled.some((name) => memberNames.has(name))) realmFamilies.add(family);
   // (#7709) A realm plain object's method name reads its method only where the program holds the object (`var log`).
@@ -262,6 +276,11 @@ export function programObjects(
     wrappers.add("String");
     realmFamilies.add("wrapper");
   }
+  // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
+  if ([...memberNames].some(isNativeNumberDecimalFormatMethod)) {
+    wrappers.add("Number");
+    realmFamilies.add("wrapper");
+  }
   return {
     present: present || globalObject || realmFamilies.has("error"),
     functions,
@@ -270,6 +289,7 @@ export function programObjects(
     methodValues,
     globalObject,
     realmFamilies,
+    mathOwnProperties,
     wrappers,
     bigintPrototype,
     mayHoldStringObjects,
