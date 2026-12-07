@@ -195,14 +195,17 @@ export const definesAccessors = (symbol: string): boolean => ACCESSOR_DEFINING.h
  * (#7841) The descriptor defines (a key, a value or halves, and a descriptor word as the last operand), by the kind of
  * property each writes; `define-attributes` keeps the existing property's kind.
  */
-const DESCRIPTOR_DEFINES: Readonly<Partial<Record<string, "data" | "accessor" | "attributes">>> = Object.freeze({
-  "js.object.define-data": "data",
-  "js.object.define-function-data": "data",
-  "js.object.define-accessor": "accessor",
-  "js.object.define-attributes": "attributes",
-});
+const DESCRIPTOR_DEFINES: Readonly<Partial<Record<OrdinaryObjectRuntimeFeature, "data" | "accessor" | "attributes">>> =
+  Object.freeze({
+    "js.object.define-data": "data",
+    "js.object.define-function-data": "data",
+    "js.object.define-accessor": "accessor",
+    "js.object.define-attributes": "attributes",
+  });
 export const descriptorDefineKind = (feature: string | undefined): "data" | "accessor" | "attributes" | undefined =>
-  feature === undefined ? undefined : DESCRIPTOR_DEFINES[feature];
+  feature !== undefined && Object.hasOwn(DESCRIPTOR_DEFINES, feature)
+    ? DESCRIPTOR_DEFINES[feature as OrdinaryObjectRuntimeFeature]
+    : undefined;
 
 /** Exact semantic binding only; neither display names nor runtime aliases qualify. */
 export function irOrdinaryObjectCallableDeclaration(ref: IrFuncRef): IrRuntimeCallableDeclaration | undefined {

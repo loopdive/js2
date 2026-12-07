@@ -104,6 +104,9 @@ out += (D.m() === D) + "," + new E().k;`,
       "js.object.define-attributes": "attributes",
       "js.object.define-function-data": "data",
     });
+    const named = ORDINARY_OBJECT_RUNTIME_FEATURES.filter((feature) => feature.startsWith("js.object.define-"));
+    expect(named.filter((feature) => descriptorDefineKind(feature) === undefined)).toEqual([]);
+    expect(descriptorDefineKind("constructor")).toBeUndefined();
   });
 
   // Off the standalone native lane a class is no value: the gc and wasi Prepared lanes keep that refusal, whatever
