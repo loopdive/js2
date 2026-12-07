@@ -728,8 +728,8 @@ that makes it cheap and non-blocking:
 - **No `[skip ci]`.** The PR needs its checks to run to reach `CLEAN`, and the
   landing commit needs to be visible to `deploy-pages`.
 - **The PR must be opened by an actor that is not `GITHUB_TOKEN`** (mint a
-  GitHub App token). A `GITHUB_TOKEN`-created PR fires no `pull_request` /
-  `pull_request_target` events, so it never gets CI or `cla-check`, never
+  GitHub App token). A `GITHUB_TOKEN`-created PR fires no `pull_request`
+  events, so it never gets CI or `cla-check`, never
   reaches `CLEAN`, and `auto-enqueue` never touches it — a PR that strands
   forever while looking healthy.
 - **Do not enqueue from the workflow** (#2786). `auto-enqueue.yml` is the single
@@ -1178,6 +1178,64 @@ gh api repos/loopdive/js2wasm/rules/branches/main \
 | `equivalence-gate`                  | `ci.yml`              | merge queue and push only — `skipped` on a PR (#7558). Semantic equivalence regressions across the sharded equivalence suite after the shard partials are merged. Each of the 8 shards runs its files in one fork per runner core (#7565) and logs its slowest files, with a warning for any file over 150 s: one file that slow sets the queue's clock, so split it.                                                                                                                                                                                                                                                                                                                                                                            |
 | `check for test262 regressions`     | `test262-sharded.yml` | js-host net gate (net ≥ 0, ≤ 50 per bucket, ratio, trap growth) below the inline catastrophic threshold. Not per-row: pass→fail rows of a completed edition are blocked by `merge shard reports` (§3, #6786).                                                                                                                                                                                                                                                                         |
 | `cla-check`                         | `cla-check.yml`       | CLA acceptance for external contributors while preserving internal and bot exemptions.                                                                                                                                                                                                                                                                                                                                                                                                |
+
+**No `pull_request_target` (#7917, owner decision 2026-12-07).** GitHub
+restricts `pull_request_target` on public repositories by default, and from
+2026-12-02 22:41 UTC every run on it failed at startup, so `cla-check` never
+posted. `cla-check.yml`, `auto-arm-merge.yml` and `passive-stack-retarget.yml`
+run on `pull_request` with their former `types:`:
+
+- Each checks out only a base ref (`github.event.pull_request.base.sha` or the
+  default branch), never the PR head or the merge ref that is the
+  `pull_request` default. The workflow YAML and its inline scripts do come from
+  the PR merge commit, so a same-repository PR can edit its own gate. That is no
+  escalation over a `push` workflow, but the CLA check for a same-repository PR
+  now rests on trust: a write-access outside collaborator could edit
+  `cla-check.yml` to pass. The `merge_group` re-check runs the same edited YAML,
+  so it does not catch that.
+  - The only mitigation that holds is CODEOWNERS plus a ruleset `pull_request`
+    rule with `require_code_owner_review`, scoped to `.github/workflows/**` and
+    `.github/cla/**`.
+  - **Open owner decision; the residual risk is accepted until it is decided.**
+- **`cla-check` runs for every PR, fork or not**, because a skipped required
+  check counts as passing. It has two jobs, each with least privilege; the
+  workflow default is `contents: read`.
+  - **Verify job (`cla-check`).** It runs on `pull_request` for same-repository
+    and fork PRs (a third of the queue comes from the team fork). It writes
+    nothing on `pull_request`. Exempt or already-signed authors pass; anyone
+    else fails with the instruction. The verdict is its own check run, named
+    `cla-check` like the required context.
+  - **Record job (`cla-record`).** It runs on `issue_comment` only and holds
+    `contents: write` and `actions: write`. When the PR author comments the
+    agreement phrase, it records the signature and re-runs the PR's failed
+    verify run, which turns green.
+  - **The PR-template checkbox alone no longer records acceptance.** A non-exempt
+    author also posts that line as a comment, and the template says so.
+- **External forks rest on a human.** A fork's `pull_request` run uses the
+  fork's YAML, so a fork can define its own passing `cla-check` job, and
+  `merge_group` runs the same YAML.
+  - What stands in the way today is the maintainer who approves the fork's run:
+    `approve-fork-runs.yml` auto-approves only `ttraenkler/js2`.
+  - Auto-enqueue's author-trust gate also keeps untrusted authors out of the
+    queue.
+  - The durable fix is an **open owner decision**: a `workflow_run`-triggered
+    verdict (default-branch YAML, posted by the ENQUEUE App), with the ruleset's
+    `cla-check` pinned to that App's `integration_id`.
+- `auto-arm-merge` and `passive-stack-retarget` need secrets, so their jobs
+  carry the guard
+  `github.event.pull_request.head.repo.full_name == github.repository`.
+  - A fork PR is not armed. The auto-enqueue sweep still enqueues it.
+  - The retarget helper refuses a fork child before it takes the
+    `stack-retarget-pending` label, so no label waits on a release that a fork
+    cannot run.
+- `auto-arm-merge` also runs on `synchronize`. GitHub runs no `pull_request`
+  workflow while a PR has a merge conflict, so the push that resolves the
+  conflict re-enforces a `hold` added meanwhile. As a side effect, every push
+  re-arms an unheld PR, including one a human disarmed without a label. `hold`
+  is the sanctioned way to stop a PR.
+- A PR with a merge conflict gets no `cla-check` until it merges `main`, which
+  it must do before the queue anyway.
+- `tests/issue-7917-no-pull-request-target.test.ts` pins all of this.
 
 The CODEOWNERS file gates **who** can approve. The required checks gate
 **what** must pass. Both must clear for a PR to merge.
