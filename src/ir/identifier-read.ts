@@ -10,6 +10,7 @@ import type { TypeOracle } from "../checker/oracle.js";
 import { calledStaticMemberName, isAmbientIntrinsicValueUse } from "../shared/ambient-intrinsics.js";
 import { skipOuterExpressions } from "../shared/binding-writes.js";
 import { isGlobalUndefinedIdentifier } from "./analysis/operand-admissibility.js";
+import { readsGlobalThisObject } from "./builtin-global-binding.js";
 import { exactKey, keyValues } from "./key-values.js";
 import { checkerOracleOf } from "./module-bindings.js";
 import { realmConstructorId } from "./program/builtin-prototype-keys.js";
@@ -30,6 +31,8 @@ export type IdentifierRead<Binding> =
   | { readonly kind: "module-binding"; readonly binding: ModuleBinding }
   /** (#7354 G1) A built-in function object the realm holds, by catalog id ({@link realmIntrinsicRead}). */
   | { readonly kind: "realm-intrinsic"; readonly id: string }
+  /** (#7608) The unchanged `globalThis`: the realm's global object, as script-level `this` (#7609). */
+  | { readonly kind: "global-object" }
   /** The global `undefined` as a value: the carrier's undefined (#7106 item 1). */
   | { readonly kind: "global-undefined" }
   /** `NaN` / `Infinity` (#7104, legacy's `identifiers.ts` arm). */
@@ -78,6 +81,8 @@ export function classifyIdentifierRead<Binding>(
   const resolver = cx.resolver;
   const moduleBinding = resolver?.resolveModuleBinding?.(expr);
   if (moduleBinding) return { kind: "module-binding", binding: moduleBinding };
+  if (resolver?.isPristineBuiltinGlobal && readsGlobalThisObject(expr, resolver.isPristineBuiltinGlobal))
+    return { kind: "global-object" };
   const intrinsic = realmIntrinsicRead(expr, resolver);
   if (intrinsic !== undefined) {
     // Folded calls never read the singleton. A dynamic call has to load the actual method,

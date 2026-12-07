@@ -1210,7 +1210,7 @@ export function runPreparedIrPipelinePresentation(
       checker: entryAst.checker,
       policy: preparedPresentationPolicy(backendOptions.backend, target),
       deferTopLevelInit: options.deferTopLevelInit === true,
-      ...preparedSourceOptions(options),
+      ...preparedSourceOptions(options, backendOptions),
       unlowerableBodies,
       literalDynamicCodeSources: snapshot.literalDynamicCodeSources,
     },

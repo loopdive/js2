@@ -1,10 +1,18 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
-import type { Instr, LocalDef } from "../../../wasm/model/instructions.js";
+import type { GlobalHandle, Instr, LocalDef, TypeHandle } from "../../../wasm/model/instructions.js";
+
+export const SMALL_INDEX_KEY_COUNT = 16;
+
+interface IndexKeyCache {
+  readonly arrayType: TypeHandle;
+  readonly global: GlobalHandle;
+}
 
 /** ToString for unsigned integer property indices. */
 export function buildStringIndexKeyDefinition(
   flatType: number,
   dataType: number,
+  cache?: IndexKeyCache,
 ): {
   locals: LocalDef[];
   body: Instr[];
@@ -20,6 +28,7 @@ export function buildStringIndexKeyDefinition(
       { name: "data", type: { kind: "ref", typeIdx: dataType } },
     ],
     body: [
+      ...(cache ? smallIndexKey(cache) : []),
       get(0),
       set(1),
       n(0),
@@ -77,4 +86,24 @@ export function buildStringIndexKeyDefinition(
       { op: "extern.convert_any" },
     ],
   };
+}
+
+/** The pool holds primitive String values and cannot change the property's key semantics. */
+function smallIndexKey(cache: IndexKeyCache): Instr[] {
+  return [
+    { op: "local.get", index: 0 },
+    { op: "i32.const", value: SMALL_INDEX_KEY_COUNT },
+    { op: "i32.lt_u" },
+    {
+      op: "if",
+      blockType: { kind: "empty" },
+      then: [
+        { op: "global.get", index: cache.global },
+        { op: "local.get", index: 0 },
+        { op: "array.get", typeIdx: cache.arrayType },
+        { op: "extern.convert_any" },
+        { op: "return" },
+      ],
+    },
+  ];
 }

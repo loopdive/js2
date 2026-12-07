@@ -15,6 +15,7 @@ import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as encoding } from "../../../runtim
 import {
   requireNativeObjectLookupReservations,
   requireCompletedNativeObjectLookup,
+  ordinaryObjectKeyOperands,
   type NativeObjectLookupDependencies,
   type NativeObjectLookupReservations,
 } from "./native-object-access.js";
@@ -180,14 +181,7 @@ export function fillNativeObjectStorageResources(
     pack.insert,
     buildOrdinaryObjectInsertDefinition({
       ...types,
-      anyStrTypeIdx: d.strings.layout.anyStrTypeIdx,
-      nativeStrTypeIdx: d.strings.layout.nativeStrTypeIdx,
-      nativeStrRef: { kind: "ref", typeIdx: d.strings.layout.nativeStrTypeIdx },
-      strDataTypeIdx: d.strings.layout.nativeStrDataTypeIdx,
-      symbolTypeIdx: d.symbols.types.symbol.typeIndex,
-      symbolKeysEnabled: true,
-      strFlattenIdx: d.flatten.flatten.handle,
-      strEqualsIdx: d.equality.equals.handle,
+      ...ordinaryObjectKeyOperands(d),
       keyEqualsIdx: lookup.keyEquals.handle,
       objHashIdx: lookup.hash.handle,
       tombstoneFlag: encoding.tombstone,

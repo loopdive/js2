@@ -88,6 +88,23 @@ describe.each([false, true])("native builtin function objects; displaced=%s", (o
     ];
     expect(values.map((value) => r.match(value))).toEqual([1, 0, 3, 2, 0]);
   });
+  it("retains a seeded singleton during reentry and propagates a failed realm on later reads", () => {
+    const { runtime: r } = builtinFunctionRuntime(offset);
+    const singleton = r.functionPrototype();
+    const length = r.key(1);
+    r.state.value = 1;
+    expect(r.functionPrototype()).toBe(singleton);
+    expect(r.match(singleton)).toBe(1);
+    expect(r.state.value).toBe(1);
+    r.state.value = -1;
+    for (const read of [
+      () => r.functionPrototype(),
+      () => r.match(singleton),
+      () => r.get(singleton, length, singleton),
+    ])
+      typeError(read, r.exception);
+    expect(r.state.value).toBe(-1);
+  });
   it("executes the real callable prototype with one authentic common root and no imports", () => {
     const { runtime: r, fixture: f, compiled, keyTexts } = builtinFunctionRuntime(offset),
       kernel = f.kernel!;
