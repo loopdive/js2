@@ -34,7 +34,7 @@ export class FrameOperations<B extends FrameBridge> {
     readonly runtime: CurrentPreparedIrAsyncRuntime,
     values: readonly FrameValue[],
     readonly bridge: (capability: NativeFrameBridge["role"]) => B,
-    readonly mode: "host" | "native" = "host",
+    readonly mode: "host" | "native",
   ) {
     this.values = new Map(values.map((value) => [value.id, value]));
   }

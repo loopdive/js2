@@ -404,9 +404,12 @@ adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepar
   native async planner only the result field; the generator planner only the forced undefined (its `extend`). Host
   error texts are unchanged. Both native planners and the resources take `PreparedNativeFrameInput` from the
   contracts.
-- **One frame-ref mapping.** `frameValType(type, frame, binding?)` (`resources/prepared-frame-layout.ts`) maps the
-  frame's support ref to its reserved struct for the reservation (with the foreign-binding check) and for
-  `bindNativeFrame` (without). The native resources share one `ext`.
+- **One frame-ref mapping.** `frameValType(type, frame, binding)` (`resources/prepared-frame-layout.ts`) maps the
+  frame's support ref to its reserved struct, refusing a ref to any other frame, for both the reservation and
+  `bindNativeFrame`. The native resources share one `ext`; the host planner reuses the layout module's.
+- **Plan rows from the resolver.** A recipe's resolver returns its own plan rows (`bridges` for native, `imports` for
+  host), which `planFrame` adds to the shared rows. `bindOperations` binds the bridges and calls and maps the plan's
+  calls, conversions and undefined source in one place, so `bindNativeFrame` is 56 lines.
 - **One planner envelope.** `frameOutcome(input, feature, plan)` (layout module) turns a `FrameGap` into the
   `unsupported` outcome for all three planners; the host planner's copy is folded in. The outcome types are one
   generic `PreparedFrameOutcome<P, F>` in the contracts.
@@ -428,16 +431,42 @@ adapter pins (`adapter-host-control`, `adapter-native-control`). `scripts/prepar
   carrying an async plan, and an async owner carrying a generator plan. Deleting `runtime.plan.kind !== kind` from
   `authenticatedRuntime` fails both (measured).
 
-**Size (measured against `24ed2677`, `src`, files merged from main excluded).** +877 / −441: **+436 net**, against
-the +270 estimate. The host fold removed 15 lines from the host planner but the shared recipe types cost more, so the
-overrun did not shrink. The largest contributors: `native-frame-resources.ts` 200 (new; `bindNativeFrame` is 74
-lines), `prepared-frame-planning.ts` 96 (new), the adapter split +71, `prepared-native-generator-frame.ts` 61 (new),
-`prepared-async-frame-layout.ts` +41 (`frameOutcome`, `withResultField`). The adapter is 368 lines with no function
-over 90. No LOC or function budget grant. Tests: +962 / −212, +750 net.
+**Size (measured against `24ed2677`, `src`, files merged from main excluded).** +870 / −447: **+423 net**, against
+the +270 estimate. The lead accepted it on 2026-12-06, with no gate grant. Per module:
+
+| Module | Net | Why |
+|---|---|---|
+| `backend/wasmgc/resources/native-frame-resources.ts` (new) | +196 | The shared native binder: owner, runtime and association checks, operation binding, function binding, publish |
+| `ir/program/prepared-frame-planning.ts` (new) | +95 | One planner core for host, native async and generator frames, and the native bridge resolver |
+| `backend/wasmgc/async/prepared-async-frame-adapter.ts` | +71 | Split into owner, value, instruction, state and guard functions, plus the generator emitter |
+| `backend/wasmgc/resources/prepared-native-generator-frame.ts` (new) | +61 | The generator resource: reserve and fill, with the re-entrancy TypeError binding |
+| `ir/program/prepared-async-frame-layout.ts` | +41 | `frameOutcome` (one planner envelope), `withResultField`, the plan-kind check, the generator `primary` |
+| `ir/program/prepared-native-generator-frame-plan.ts` (new) | +29 | The generator planner: its recipe and the forced undefined |
+| `ir/program/prepared-async-frame-contracts.ts` | +23 | The generic outcome type, the generator plan type, `PreparedNativeFrameInput` |
+| `shared/contracts/frame-auxiliaries.ts` (new) | +18 | The one role table, below both IR and backend |
+| `backend/wasmgc/resources/prepared-frame-layout.ts` | +17 | The generic reservation over the role table, and `frameValType` |
+| `ir/core/async-plan.ts` | +17 | `PLAN_FUNC_KIND` and `planSuspendOperand` |
+| `ir/program/prepared-async-frame-declarations.ts` | +9 | `frameMachinery` reads the role table; the auxiliary key types |
+| `ir/async-linear-prepare.ts` | +6 | The generic profile, `resumeCarrier` |
+| `runtime/wasmgc/async/prepared-async-frame-types.ts` | +2 | `PreparedIrFrameMapping` and the generator resources type |
+| `ir/program-consumer.ts` | +1 | The consumer reads the role table |
+| `ir/runtime/async-attachment.ts` | 0 | Re-exports the two core helpers for the adapter |
+| `ir/program/prepared-async-frame-operations.ts` | +1 | One suspend arm for both kinds |
+| `backend/wasmgc/resources/prepared-async-frame.ts` | −7 | Its reservations type is the generic one |
+| `ir/program/prepared-async-frame-plan.ts` | −17 | The host planner keeps only its resolver, mode and callbacks |
+| `ir/program/prepared-native-async-frame-plan.ts` | −42 | The native async planner keeps only its recipe and result field |
+| `backend/wasmgc/resources/prepared-native-async-frame.ts` | −98 | The shared binder took its kind-neutral half |
+
+The adapter is 368 lines with no function over 90; `bindNativeFrame` is 56. No LOC or function budget grant. Tests:
++962 / −212, +750 net.
 
 **Not run:** gc `byte-diff-corpus --corpus sample` and acorn M1/M2 (they need a second compiler tree and the
 test262 inputs). gc never sets the generator lowering option; the shared async producer and planners keep their
 outputs (the pins and `check:prepared-bytes` above). `issue-3518-program-codec-replay` fails the same 4 tests on base
 and head.
+
+**Pre-existing failures.** This PR does not touch `tests/issue-3527-prepared-async-any-carrier.test.ts` or
+`tests/issue-3527-prepared-promise-parameter.test.ts`. Their 13 failures ("retains a dynamic type after
+legalization") occur identically on main `c25effc6`; #7853 tracks them.
 
 **Open for the lead:** risk 5 (post the profile member and the role table on #7526 before the PR).

@@ -18,7 +18,7 @@ export type { PreparedNativeAsyncFramePlan } from "./prepared-async-frame-contra
 /** Descriptive native frame recipe; complete program/resource acceptance remains mandatory. */
 export function planPreparedNativeAsyncFrame(input: PreparedNativeFrameInput): PreparedNativeAsyncFrameOutcome {
   return frameOutcome(input, "prepared-native-async-frame", () => {
-    const { fields, layout, resolved } = planFrame(input, {
+    const { fields, layout } = planFrame(input, {
       mode: "native",
       kind: "async-function",
       layout: (runtime) => withResultField(frameLayout(runtime, "native"), { kind: "native-promise" as const }),
@@ -28,7 +28,6 @@ export function planPreparedNativeAsyncFrame(input: PreparedNativeFrameInput): P
       ...fields,
       kind: "native",
       resultField: layout.resultField,
-      bridges: [...resolved.bridges.values()],
     };
     return freezePreparedIrValue(plan) as PreparedNativeAsyncFramePlan;
   });

@@ -22,7 +22,7 @@ import type {
   PreparedAsyncFrameCallable,
   PreparedFrameOutcome,
 } from "./prepared-async-frame-contracts.js";
-const ext: ValType = { kind: "externref" };
+export const ext: ValType = { kind: "externref" };
 const i32: ValType = { kind: "i32" };
 
 export class FrameGap extends Error {
@@ -61,7 +61,7 @@ export function frameOutcome<P, F extends string>(
 }
 
 /** The adapter's kind-only conversions cannot preserve branded/unsigned domains. */
-export function scalar(type: IrType, where: string, mode: "host" | "native" = "host"): ValType {
+export function scalar(type: IrType, where: string, mode: "host" | "native"): ValType {
   const dynamic = mode === "host" ? preparedHostAsyncDynamicCarrier(type) : undefined;
   if (dynamic) return dynamic;
   if (
@@ -89,8 +89,8 @@ export function abiCallable(entry: PreparedIrAbiEntry): Extract<PreparedIrAbiEnt
 
 export function authenticatedRuntime(
   input: PreparedFrameInput,
-  mode: "host" | "native" = "host",
-  kind: IrAsyncPlan["kind"] = "async-function",
+  mode: "host" | "native",
+  kind: IrAsyncPlan["kind"],
 ): CurrentPreparedIrAsyncRuntime {
   const { fn } = input;
   if (input.backend !== "wasmgc" || input.target !== (mode === "host" ? "host" : "standalone"))
@@ -121,7 +121,7 @@ export function authenticatedRuntime(
 }
 
 /** The fixed prefix, the parameters and the spills; an async planner appends its result with `withResultField`. */
-export function frameLayout(runtime: CurrentPreparedIrAsyncRuntime, mode: "host" | "native" = "host") {
+export function frameLayout(runtime: CurrentPreparedIrAsyncRuntime, mode: "host" | "native") {
   const semantic = runtime.plan;
   const fields = ["state", "sent", "mode", "abrupt", "error"].map((name, index) => ({
     name,
@@ -170,7 +170,7 @@ export function withResultField<T extends FrameField["type"]>(layout: ReturnType
 export function primary(
   input: PreparedFrameInput,
   runtime: CurrentPreparedIrAsyncRuntime,
-  mode: "host" | "native" = "host",
+  mode: "host" | "native",
 ): PreparedAsyncFrameCallable {
   const bindingId = irUnitCallableBindingId(input.fn.unitId);
   const own = input.abiEntries.find((row) => row.plan.id === bindingId);

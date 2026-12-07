@@ -20,18 +20,14 @@ export type PreparedFrameReservations<K extends IrAsyncPlan["kind"]> = {
   readonly entry: FunctionReservation;
 } & Readonly<Record<FrameAuxiliaryKey<K>, FunctionReservation>>;
 
-/**
- * A frame signature type as a wasm type: the frame's support ref becomes a ref to its reserved struct. Given the
- * frame's `binding`, a support ref to any other frame fails.
- */
+/** A frame signature type as a wasm type: the support ref to the frame `binding` becomes a ref to its struct. */
 export function frameValType(
   type: PreparedAsyncFrameSignatureType,
   frame: TypeReservation,
-  binding?: IrBindingId,
+  binding: IrBindingId,
 ): ValType {
   if (type.kind !== "support-ref") return type;
-  if (binding !== undefined && type.ref.binding.bindingId !== binding)
-    throw new Error("prepared async resources: foreign frame signature");
+  if (type.ref.binding.bindingId !== binding) throw new Error("prepared async resources: foreign frame signature");
   return { kind: type.nullable ? "ref_null" : "ref", typeIdx: frame.typeIndex };
 }
 

@@ -12,7 +12,7 @@ import type {
 /** Descriptive native generator frame recipe: the sibling of `planPreparedNativeAsyncFrame` without a Promise. */
 export function planPreparedNativeGeneratorFrame(input: PreparedNativeFrameInput): PreparedNativeGeneratorFrameOutcome {
   return frameOutcome(input, "prepared-native-generator-frame", () => {
-    const { fields, resolved } = planFrame(input, {
+    const { fields } = planFrame(input, {
       mode: "native",
       kind: "generator",
       layout: (runtime) => frameLayout(runtime, "native"),
@@ -23,7 +23,6 @@ export function planPreparedNativeGeneratorFrame(input: PreparedNativeFrameInput
     const plan: PreparedNativeGeneratorFramePlan = {
       ...fields,
       kind: "native-generator",
-      bridges: [...resolved.bridges.values()],
     };
     return freezePreparedIrValue(plan) as PreparedNativeGeneratorFramePlan;
   });
