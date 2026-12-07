@@ -5,14 +5,15 @@ import { realmIntrinsicSelector } from "../src/ir/program/builtin-prototype-keys
 import { REGEXP_PROTOTYPE_OWN_STRING_KEYS } from "../src/runtime/contracts/native-realm-catalog.js";
 import { compile } from "../src/test262/test262-prepared-entry.js";
 import { readBinaryAllFeatures } from "./helpers/binaryen-read.js";
-import { agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
+import { runInNewContext } from "node:vm";
+import { abortsAtRunTime, agreesWithNode, freshRealmOut, runnerOptions } from "./helpers/prepared-node-agreement.js";
 
 it("matches every initial string own name, including the legacy compile method", () => {
   expect([...REGEXP_PROTOTYPE_OWN_STRING_KEYS].sort()).toEqual(Object.getOwnPropertyNames(RegExp.prototype).sort());
   expect(REGEXP_PROTOTYPE_OWN_STRING_KEYS).toContain("compile");
 });
 
-it("observes additions, inherited getters, deletion and redefinition on the actual prototype", async () => {
+it("observes additions and inherited getters through the actual prototype", async () => {
   await agreesWithNode(
     `var p = RegExp.prototype;
 var r = /x/i;
@@ -21,19 +22,22 @@ r.marker = 7;
 out += ":" + r.marker + ":" + Object.prototype.hasOwnProperty.call(r, "marker");
 Object.defineProperty(Object.prototype, "probe", {configurable: true, get: function () {return this === p ? 13 : 17;}});
 out += ":" + p.probe + ":" + r.probe;
-Object.defineProperty(p, "probe", {configurable: true, get: function () {return this === r ? 19 : 23;}});
-out += ":" + p.probe + ":" + r.probe;
-delete p.probe;
-out += ":" + r.probe;
-out += ":" + r.source;
-delete p.source;
-out += ":" + (Object.getOwnPropertyDescriptor(p, "source") === undefined);
-Object.defineProperty(p, "source", {configurable: true, value: "replaced"});
 out += ":" + r.source;`,
     true,
     runnerOptions(),
     freshRealmOut,
   );
+}, 180_000);
+
+it("a define or delete on RegExp.prototype ends at the named abort of its row (#7826 fixed storage)", async () => {
+  // Since #7826 the realm answers RegExp's protocol without reading the prototype, so it is fixed storage: a write
+  // to it aborts until fixed keys are checked one by one.
+  for (const write of ['Object.defineProperty(p, "probe", {configurable: true, value: 1});', "delete p.source;"]) {
+    const frame = await abortsAtRunTime(`var p = RegExp.prototype; ${write}`, runnerOptions(), undefined, (body) =>
+      runInNewContext(body, {}),
+    );
+    expect(frame).toContain("builtins:unmodelled:%RegExp.prototype%");
+  }
 }, 180_000);
 
 it("does not use a string inventory for a real boxed symbol", async () => {
