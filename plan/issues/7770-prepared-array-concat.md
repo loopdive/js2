@@ -39,3 +39,7 @@ On December 3, 2026, the complete official concat directory on Test262 `b363f29d
 The 9,029-file frozen ES5-and-earlier manifest contains nine of those 69 files. Eight now pass, up from zero. The ninth, `S15.4.4.4_A1_T4.js`, remains a frontend refusal for an unconverted dynamic value in an array literal. The five other gains are outside that edition manifest.
 
 Five differential tests cover accessors that delete future elements, inherited destination setters, boxed receivers, borrowed calls, constructor exceptions and ordinary constructor objects without species. A separate typed concat control retained byte-identical Wasm and WAT on the ordinary JS-host and standalone paths.
+
+## Tests
+
+`tests/prepared-array-concat.test.ts` holds the five differential tests named above; each runs the same program in Node and on the Prepared standalone path and requires the same result.
