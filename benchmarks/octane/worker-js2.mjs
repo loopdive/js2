@@ -17,7 +17,13 @@ import {
   RUNTIME_EVAL_IMPORT_MODULE,
   selectCachedRuntimeEvalProvider,
 } from "../../scripts/runtime-eval-provider.mjs";
-import { buildImports, compile, instantiateWasm } from "../../src/index.ts";
+import { buildImports, compile as legacyCompile, instantiateWasm } from "../../src/index.ts";
+import {
+  compile as preparedCompile,
+  requiredPreparedAbortBodies,
+  requiredPreparedEmission,
+  requiredPreparedFailure,
+} from "../../src/test262/test262-prepared-entry.ts";
 import {
   calibrateReps,
   classifyThrow,
@@ -44,6 +50,13 @@ const LANE_OPTIONS = {
   gc: { ...SCRIPT_GOAL },
   standalone: { target: "standalone", runtimeEvalProvider: false, ...SCRIPT_GOAL },
   linear: { target: "linear", ...SCRIPT_GOAL },
+  // IR-only: the Prepared whole-program path (the test262 `TEST262_COMPILER_PATH=ir` front door).
+  // It cannot take runtimeEvalProvider:false (a strict compile refuses to disable a demanded provider).
+  ir: {
+    target: "standalone",
+    wholeProgram: { kind: "prepared-program-required", version: 1 },
+    ...SCRIPT_GOAL,
+  },
 };
 
 const args = parseWorkerArgs();
@@ -67,6 +80,7 @@ row.driver = driverPath;
 
 // ---- compile ---------------------------------------------------------------
 let result;
+const compile = args.lane === "ir" ? preparedCompile : legacyCompile;
 const t0 = now();
 try {
   result = await compile(src, {
@@ -80,6 +94,17 @@ try {
   emitRow({ ...row, status: "compile-error", error: `compiler threw: ${describeThrown(e)}`, stack: stackTop(e) });
 }
 row.compileMs = Math.round(now() - t0);
+if (args.lane === "ir") {
+  // Proof the row came from the Prepared IR emission, plus how many function bodies compiled to the run-time abort.
+  const emission = requiredPreparedEmission(result);
+  row.irEmitted = Boolean(emission);
+  if (emission) row.irUnits = { original: emission.units.original.length, emitted: emission.units.emitted.length };
+  const aborts = requiredPreparedAbortBodies(result);
+  if (aborts) row.irAbortBodies = aborts.length;
+  if (aborts?.length) row.irAbortSample = aborts.slice(0, 12);
+  const failure = requiredPreparedFailure(result);
+  if (failure) row.irFailure = JSON.stringify(failure).slice(0, 2000);
+}
 if (!result.success || !result.binary?.length) {
   const errors = (result.errors ?? []).map((e) => String(e.message ?? e.messageText ?? e).split("\n")[0]);
   emitRow({
@@ -106,7 +131,7 @@ try {
 // ---- instantiate (module init runs the scripts' top-level code) -----------
 let instance;
 try {
-  if (args.lane === "standalone") {
+  if (args.lane === "standalone" || args.lane === "ir") {
     // The runtime-eval provider is itself a pure-Wasm module (QuickJS or the
     // js2 interpreter), linked module-to-module with no JS host in between —
     // the same link test262's standalone lane uses for eval-dependent tests.
