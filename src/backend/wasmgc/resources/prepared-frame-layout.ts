@@ -5,6 +5,12 @@ import type {
   PreparedAsyncFrameSignatureType,
 } from "../../../ir/program/prepared-async-frame-plan.js";
 import type { FrameAuxiliaries, FrameAuxiliaryKey } from "../../../ir/program/prepared-async-frame-declarations.js";
+import type { FrameBridge, FrameNumericConversion } from "../../../ir/program/prepared-async-frame-contracts.js";
+import type {
+  PreparedFrameCommonResources,
+  PreparedFrameFunction,
+  PreparedIrFrameMapping,
+} from "../../../runtime/wasmgc/async/prepared-async-frame-types.js";
 import { FRAME_AUXILIARIES } from "../../../shared/contracts/frame-auxiliaries.js";
 import type { IrBindingId } from "../../../shared/contracts/ir-identity.js";
 import type { ValType } from "../../../wasm/model/instructions.js";
@@ -57,4 +63,41 @@ export function reservePreparedFrameLayout<K extends IrAsyncPlan["kind"]>(
     });
   }
   return Object.freeze({ frame, entry, ...auxiliaries }) as PreparedFrameReservations<K>;
+}
+
+type FrameKeptOperation = FrameNumericConversion | { readonly kind: "not-required" };
+type FrameOperationRows<B extends FrameBridge> = {
+  readonly calls: PreparedHostAsyncFramePlan["calls"];
+  readonly conversions: readonly {
+    readonly from: ValType;
+    readonly to: ValType;
+    readonly operation: FrameNumericConversion | B;
+  }[];
+  readonly undefinedSource: { readonly kind: "not-required" } | B;
+};
+
+/**
+ * Maps a host or native frame plan's operation rows onto bound functions: each call to its target, and each
+ * conversion or undefined source that a bridge lowers to a call of the bridge's function.
+ */
+export function mapFrameOperations<B extends FrameBridge>(
+  plan: FrameOperationRows<B>,
+  call: (row: PreparedHostAsyncFramePlan["calls"][number]) => PreparedFrameFunction,
+  bridge: (operation: B) => PreparedFrameFunction,
+): Omit<PreparedIrFrameMapping, "values"> & Pick<PreparedFrameCommonResources, "conversions" | "undefinedSource"> {
+  const callTargets = new Map(plan.calls.map((row) => [row.referenceKey, call(row)]));
+  const helper = (operation: B) => ({ kind: "helper" as const, target: bridge(operation) });
+  return {
+    callTargets,
+    callSignatures: new Map(plan.calls.map((row) => [row.referenceKey, { params: row.params, results: row.results }])),
+    conversions: plan.conversions.map((row) => ({
+      ...row,
+      operation: isKept(row.operation) ? row.operation : helper(row.operation),
+    })),
+    undefinedSource: isKept(plan.undefinedSource) ? plan.undefinedSource : helper(plan.undefinedSource),
+  };
+}
+
+function isKept(operation: FrameKeptOperation | FrameBridge): operation is FrameKeptOperation {
+  return operation.kind === "numeric" || operation.kind === "not-required";
 }

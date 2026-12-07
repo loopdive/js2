@@ -19,7 +19,11 @@ import type {
   PreparedFrameFunction,
   PreparedIrAsyncFrameResources,
 } from "../../../runtime/wasmgc/async/prepared-async-frame-types.js";
-import { reservePreparedFrameLayout, type PreparedFrameReservations } from "./prepared-frame-layout.js";
+import {
+  mapFrameOperations,
+  reservePreparedFrameLayout,
+  type PreparedFrameReservations,
+} from "./prepared-frame-layout.js";
 import { emitPreparedIrAsyncFrame } from "../async/prepared-async-frame-adapter.js";
 
 export type PreparedAsyncFrameReservations = PreparedFrameReservations<"async-function">;
@@ -121,17 +125,11 @@ export function fillPreparedAsyncFrame(
     exceptionTag,
     values: plan.values,
     operations: [...byBinding.values()],
-    callTargets: new Map(plan.calls.map((row) => [row.referenceKey, binding(row.bindingId)])),
-    callSignatures: new Map(plan.calls.map((row) => [row.referenceKey, { params: row.params, results: row.results }])),
-    conversions: plan.conversions.map((row) => ({
-      ...row,
-      operation:
-        row.operation.kind === "helper" ? { kind: "helper", target: binding(row.operation.bindingId) } : row.operation,
-    })),
-    undefinedSource:
-      plan.undefinedSource.kind === "helper"
-        ? { kind: "helper", target: binding(plan.undefinedSource.bindingId) }
-        : plan.undefinedSource,
+    ...mapFrameOperations(
+      plan,
+      (row) => binding(row.bindingId),
+      (helper) => binding(helper.bindingId),
+    ),
     runtime: {
       kind: "host",
       create: capability("async.promise.capability.create"),

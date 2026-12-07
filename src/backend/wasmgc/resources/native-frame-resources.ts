@@ -25,11 +25,19 @@ import type {
   PreparedIrFrameMapping,
 } from "../../../runtime/wasmgc/async/prepared-async-frame-types.js";
 import { NativeFrameBindings } from "./native-frame-bindings.js";
-import { frameValType, type PreparedFrameReservations } from "./prepared-frame-layout.js";
+import { frameValType, mapFrameOperations, type PreparedFrameReservations } from "./prepared-frame-layout.js";
 
 /** The externref type every native frame signature uses. */
 export const ext = { kind: "externref" } as const;
 const f64 = { kind: "f64" } as const;
+const BRIDGE_SIGNATURES: Record<
+  NativeFrameBridge["role"],
+  { params: readonly ValType[]; results: readonly ValType[] }
+> = {
+  "number.box": { params: [f64], results: [ext] },
+  "number.unbox": { params: [ext], results: [f64] },
+  "async.value.undefined": { params: [], results: [ext] },
+};
 
 export function fail(detail: string): never {
   throw new Error(`native frame: ${detail}`);
@@ -105,32 +113,20 @@ function bindOperations(
 ) {
   const bridges = new Map<NativeFrameBridge["role"], PreparedFrameFunction>();
   for (const { role } of plan.bridges) {
-    const token = d.bridges.get(role) ?? fail(`missing bridge ${role}`);
-    const params = role === "number.box" ? [f64] : role === "number.unbox" ? [ext] : [];
-    bridges.set(role, bindings.function(token, params, role === "number.unbox" ? [f64] : [ext]));
+    const { params, results } = BRIDGE_SIGNATURES[role];
+    bridges.set(role, bindings.function(d.bridges.get(role) ?? fail(`missing bridge ${role}`), params, results));
   }
-  const calls = new Map(
-    plan.calls.map((row) => [
-      row.referenceKey,
+  const mapping = mapFrameOperations(
+    plan,
+    (row) =>
       bindings.function(
         d.calls.get(row.referenceKey) ?? fail(`missing call ${row.referenceKey}`),
         row.params,
         row.results,
       ),
-    ]),
+    ({ role }) => bridges.get(role) ?? fail(`unplanned bridge ${role}`),
   );
-  /** A planned native bridge becomes a call of its bound helper; any other operation is kept. */
-  const helper = <O extends { readonly kind: "numeric" | "not-required" }>(operation: O | NativeFrameBridge) =>
-    operation.kind === "native-helper"
-      ? { kind: "helper" as const, target: bridges.get(operation.role) ?? fail(`unplanned bridge ${operation.role}`) }
-      : operation;
-  return {
-    operations: [...bridges.values(), ...calls.values()],
-    callTargets: calls,
-    callSignatures: new Map(plan.calls.map((row) => [row.referenceKey, { params: row.params, results: row.results }])),
-    conversions: plan.conversions.map((row) => ({ ...row, operation: helper(row.operation) })),
-    undefinedSource: helper(plan.undefinedSource),
-  };
+  return { operations: [...bridges.values(), ...mapping.callTargets.values()], ...mapping };
 }
 
 /**

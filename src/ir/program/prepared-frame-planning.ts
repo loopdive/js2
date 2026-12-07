@@ -80,6 +80,7 @@ export function planFrame<K extends IrAsyncPlan["kind"], L extends FrameRows, B 
     layout,
     callbacks,
     fields: {
+      ...resolved.rows,
       owner: input.fn.unitId,
       frame,
       auxiliaries,
@@ -89,7 +90,6 @@ export function planFrame<K extends IrAsyncPlan["kind"], L extends FrameRows, B 
       conversions: operations.conversions,
       undefinedSource: operations.undefinedSource,
       entries: declarations.entries,
-      ...resolved.rows,
     },
   };
 }
