@@ -264,6 +264,19 @@ const ARRAY_PROTOTYPE: PinnedPrototype = {
   creates: (use) => ARRAY_CONTRACTS.has(use.feature),
   always: [],
 };
+/** The Date family's contracts; each holds the prototype with its time-value methods. */
+const DATE_CONTRACTS: ReadonlySet<string> = new Set([
+  "js.object.create-date",
+  "js.object.date-time",
+  "js.object.set-date-time",
+  "js.object.date-utc",
+]);
+/** (#7915) Date.prototype's other members are held where a key names them, as the other families' are. */
+const DATE_PROTOTYPE: PinnedPrototype = {
+  name: "Date",
+  creates: (use) => DATE_CONTRACTS.has(use.feature),
+  always: DATE_TIME_METHODS,
+};
 /** (#7574) The realm's root, which every program that holds `Object` can obtain (its `prototype`). */
 const OBJECT_PROTOTYPE: PinnedPrototype = {
   name: "Object",
@@ -299,7 +312,8 @@ const pinnedMembers =
     return prototypes.flatMap(({ name, creates, always }) => {
       const [ctor, prototype] = [`%${name}%`, `%${name}.prototype%`];
       if (!uses.some(creates) && !named.has(prototype)) {
-        if (!named.has(ctor) || (!queriesPrototype && !mutatesPrototype(ctor))) return [];
+        // (#7915) A read of the constructor's `prototype` reaches its members as a created object's would.
+        if (!named.has(ctor) || (!queriesPrototype && !readsPrototype && !mutatesPrototype(ctor))) return [];
         // Presence and mutation only need the descriptor. Another read can expose its value through an alias.
         if (!readsPrototype) return [prototype];
       }
@@ -361,14 +375,9 @@ const HELD_FAMILIES: readonly HeldFamily[] = [
   },
   {
     members: familyIntrinsics(["Date"]),
-    contracts: new Set([
-      "js.object.create-date",
-      "js.object.date-time",
-      "js.object.set-date-time",
-      "js.object.date-utc",
-    ]),
+    contracts: DATE_CONTRACTS,
     base: [DATE_ID, DATE_PROTOTYPE_ID, DATE_UTC_ID],
-    pinned: () => DATE_TIME_METHODS.map((name) => realmMethodId("Date.prototype", name)),
+    pinned: pinnedMembers([DATE_PROTOTYPE]),
   },
   // (#7739) The prototype's getters come with it: the prototype's modelled keys are static.
   {

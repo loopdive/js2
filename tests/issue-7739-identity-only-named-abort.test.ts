@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 //
 // #7739 — what the realm does not model of a catalog row it holds only as an identity (`identityOnly`: the
-// constructors, %RegExp.prototype%, %Date.prototype%, the global object) or holds fixed (`fixed`: `Object`'s statics)
-// is unknown, so the kernel aborts: an own-key miss, its own keys, its [[Prototype]] link, a write to a fixed row. The
+// constructors and the global object; (#7915) %RegExp.prototype% and %Date.prototype% are complete rows) or holds
+// fixed (`fixed`: `Object`'s statics) is unknown, so the kernel aborts: an own-key miss, its own keys, its [[Prototype]] link, a write to a fixed row. The
 // abort fires in a function named for that row (`…:builtins:unmodelled:<catalog id>`), so a trap's innermost frame
 // names it.
 import { runInNewContext } from "node:vm";
@@ -14,7 +14,6 @@ afterEach(() => vi.restoreAllMocks());
 const SLOW = 180_000;
 
 it.each([
-  ["an unmodelled RegExp.prototype key", "var f = /a/.compile;", "%RegExp.prototype%"],
   [
     "a partial String prototype's own names",
     "var n = Object.getOwnPropertyNames(String.prototype);",
@@ -26,7 +25,6 @@ it.each([
     "%Array.prototype%",
   ],
   ["RegExp.prototype's own names", "var n = Object.getOwnPropertyNames(RegExp.prototype);", "%RegExp.prototype%"],
-  ["an unmodelled Date.prototype key", "var f = new Date(0).toISOString;", "%Date.prototype%"],
   ["an unmodelled global object key", "var g = this.foo;", "%GlobalObject%"],
   [
     "a call through an identity-only constructor value",

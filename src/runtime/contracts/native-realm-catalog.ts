@@ -289,6 +289,59 @@ export const REGEXP_MATCH_CONTRACTS = Object.freeze([
 export const DATE_ID = "%Date%";
 export const DATE_PROTOTYPE_ID = "%Date.prototype%";
 export const DATE_TIME_METHODS = ["getTime", "valueOf", "setTime"] as const;
+/**
+ * §21.4.4: Date.prototype's methods besides the time value's own ({@link DATE_TIME_METHODS}), and Annex B.2.3's in
+ * `legacy`. Every row is a realm value the family pins by key (#7915); one without an algorithm aborts when called.
+ */
+const DATE_PROTOTYPE_MEMBERS: { readonly methods: readonly Method[]; readonly legacy: readonly Method[] } = {
+  methods: [
+    ...[
+      "getDate",
+      "getDay",
+      "getFullYear",
+      "getHours",
+      "getMilliseconds",
+      "getMinutes",
+      "getMonth",
+      "getSeconds",
+      "getTimezoneOffset",
+      "getUTCDate",
+      "getUTCDay",
+      "getUTCFullYear",
+      "getUTCHours",
+      "getUTCMilliseconds",
+      "getUTCMinutes",
+      "getUTCMonth",
+      "getUTCSeconds",
+      "toDateString",
+      "toISOString",
+      "toLocaleDateString",
+      "toLocaleString",
+      "toLocaleTimeString",
+      "toString",
+      "toTimeString",
+      "toUTCString",
+      "toTemporalInstant",
+    ].map((name): Method => [name, 0, ["ThisTimeValue"]]),
+    ...["setDate", "setMilliseconds", "setUTCDate", "setUTCMilliseconds"].map(
+      (name): Method => [name, 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ),
+    ...["setMonth", "setSeconds", "setUTCMonth", "setUTCSeconds"].map(
+      (name): Method => [name, 2, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ),
+    ...["setFullYear", "setMinutes", "setUTCFullYear", "setUTCMinutes"].map(
+      (name): Method => [name, 3, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ),
+    ["setHours", 4, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ["setUTCHours", 4, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ["toJSON", 1, ["ToObject", "ToPrimitive", "Invoke"]],
+  ],
+  legacy: [
+    ["getYear", 0, ["ThisTimeValue"]],
+    ["setYear", 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
+    ["toGMTString", 0, ["ThisTimeValue"]],
+  ],
+};
 export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "trim",
   "indexOf",
@@ -363,6 +416,8 @@ const regexpMethods: readonly Method[] = [
   [REGEXP_TEST_METHOD, 1, ["ToString", "RegExpExec"]],
   ["toString", 0, ["ToString"]],
 ];
+/** Annex B.2.4: RegExp.prototype.compile, so the complete prototype (#7915) names every string key it has. */
+const regexpLegacy: readonly Method[] = [["compile", 2, ["RegExpInitialize"]]];
 
 export const STRING_FROM_CHAR_CODE_ID = realmMethodId("String", STRING_FROM_CHAR_CODE);
 /** The catalog id of the intrinsic the global `name` names (`%Math%`). */
@@ -784,6 +839,11 @@ export const NATIVE_VALUE_INTRINSICS: readonly string[] = Object.freeze([
   REGEXP_EXEC_ID,
   ...plainObjectIds(CONSOLE),
   ...REGEXP_GETTER_IDS,
+  ...[...DATE_PROTOTYPE_MEMBERS.methods, ...DATE_PROTOTYPE_MEMBERS.legacy].map(([name]) =>
+    realmMethodId("Date.prototype", name),
+  ),
+  realmMethodId("RegExp.prototype", "toString"),
+  ...regexpLegacy.map(([name]) => realmMethodId("RegExp.prototype", name)),
 ]);
 /** A read of the same Math singleton with its ordinary property contract. Identity-only reads keep their selector. */
 export const MATH_OWN_PROPERTIES_SELECTOR = NATIVE_VALUE_INTRINSICS.length;
@@ -913,62 +973,16 @@ function freeze<T>(value: T): T {
   }
   return value;
 }
-/** Date prototype entries remain visible to the catalog even when their algorithms are unmodelled. */
+/** The Date family: the constructor stays identity-only; (#7915) its prototype is complete. */
 function dateRows(): NativeRealmIntrinsic[] {
   const time: readonly Method[] = DATE_TIME_METHODS.map((name) =>
     name === "setTime" ? [name, 1, ["ThisTimeValue", "ToNumber", "TimeClip"]] : [name, 0, ["ThisTimeValue"]],
   );
-  const other: readonly Method[] = [
-    ...[
-      "getDate",
-      "getDay",
-      "getFullYear",
-      "getHours",
-      "getMilliseconds",
-      "getMinutes",
-      "getMonth",
-      "getSeconds",
-      "getTimezoneOffset",
-      "getUTCDate",
-      "getUTCDay",
-      "getUTCFullYear",
-      "getUTCHours",
-      "getUTCMilliseconds",
-      "getUTCMinutes",
-      "getUTCMonth",
-      "getUTCSeconds",
-      "toDateString",
-      "toISOString",
-      "toLocaleDateString",
-      "toLocaleString",
-      "toLocaleTimeString",
-      "toString",
-      "toTimeString",
-      "toUTCString",
-      "toTemporalInstant",
-    ].map((name): Method => [name, 0, ["ThisTimeValue"]]),
-    ...["setDate", "setMilliseconds", "setUTCDate", "setUTCMilliseconds"].map(
-      (name): Method => [name, 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ),
-    ...["setMonth", "setSeconds", "setUTCMonth", "setUTCSeconds"].map(
-      (name): Method => [name, 2, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ),
-    ...["setFullYear", "setMinutes", "setUTCFullYear", "setUTCMinutes"].map(
-      (name): Method => [name, 3, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ),
-    ["setHours", 4, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ["setUTCHours", 4, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ["toJSON", 1, ["ToObject", "ToPrimitive", "Invoke"]],
-  ];
+  const { methods: other, legacy } = DATE_PROTOTYPE_MEMBERS;
   const statics: readonly Method[] = [
     ["now", 0, ["CurrentTime"]],
     ["parse", 1, ["ToString", "ParseDateTime"]],
     [DATE_UTC_METHOD, DATE_UTC_DEFAULTS.length, ["ToNumber", "MakeDay", "MakeTime", "TimeClip"]],
-  ];
-  const legacy: readonly Method[] = [
-    ["getYear", 0, ["ThisTimeValue"]],
-    ["setYear", 1, ["ThisTimeValue", "ToNumber", "TimeClip"]],
-    ["toGMTString", 0, ["ThisTimeValue"]],
   ];
   return [
     {
@@ -994,7 +1008,6 @@ function dateRows(): NativeRealmIntrinsic[] {
         ...methodProperties("Date.prototype", legacy).map(legacyProperty),
       ]),
       knownStringShape: true as const,
-      identityOnly: ["constructor", ...DATE_TIME_METHODS],
     },
     ...members("Date", statics),
     ...members("Date.prototype", time),
@@ -1060,12 +1073,13 @@ function regexpRows(): NativeRealmIntrinsic[] {
         reference("constructor", REGEXP_ID),
         ...methodProperties("RegExp.prototype", regexpMethods),
         ...REGEXP_ACCESSORS.map((name) => accessor(name, regexpGetterId(name))),
+        ...methodProperties("RegExp.prototype", regexpLegacy).map(legacyProperty),
       ]),
-      identityOnly: ["constructor", REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD, ...REGEXP_ACCESSORS],
       // The IR answers `exec`, `constructor` and the flags without reading them (#7826 `ownProtocol`).
       fixed: ["constructor", REGEXP_EXEC_METHOD, ...REGEXP_ACCESSORS],
     },
     ...members("RegExp.prototype", regexpMethods),
+    ...members("RegExp.prototype", regexpLegacy, true),
     ...REGEXP_ACCESSORS.map((name) =>
       callable(
         regexpGetterId(name),
