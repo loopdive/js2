@@ -28,7 +28,7 @@
  * `obj[k](h)`) is not attributed to its slot.
  */
 import { forEachChild, ts } from "../ts-api.js";
-import { isNonReferenceName } from "../shared/binding-writes.js";
+import { isNonReferenceName, isTypePosition } from "../shared/binding-writes.js";
 import { identifierIndex } from "../shared/callee-name-index.js";
 import { closureSignatureEquals, irTypeEquals, type IrClosureSignature, type IrType } from "./nodes.js";
 
@@ -155,15 +155,6 @@ function sameBinding(resolved: ts.Declaration, declaration: ts.Declaration): boo
     resolved.name !== undefined &&
     resolved.name.text === declaration.name?.text
   );
-}
-
-function isTypePosition(id: ts.Identifier): boolean {
-  for (let node: ts.Node = id; node.parent; node = node.parent) {
-    if (ts.isTypeNode(node.parent) && !ts.isExpressionWithTypeArguments(node.parent)) return true;
-    if (ts.isTypeAliasDeclaration(node.parent) || ts.isInterfaceDeclaration(node.parent)) return true;
-    if (ts.isExpression(node.parent) || ts.isStatement(node.parent)) return false;
-  }
-  return false;
 }
 
 function valueHasExactSignature(
