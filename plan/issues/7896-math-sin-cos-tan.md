@@ -45,6 +45,7 @@ V8's `src/base/ieee754.cc` (fdlibm `s_sin.c`, `s_cos.c`, `s_tan.c`, `k_sin.c`, `
 - `__kernel_rem_pio2(x, y, e0, nx, prec)` (Payne–Hanek) works on four arrays of up to 20 entries (`iq`, `f`, `fq`,
   `q`), indexed by loop variables, and reads two tables: `ipio2[66]` (24-bit digits of 2/π) and `PIo2[8]` (π/2 in
   24-bit pieces, for `fq[i] = Σ PIo2[j]·q[i−j]`).
+- `__kernel_sin/cos/tan(x, y, k)`: polynomials over `(x, y)`; no storage.
 
 Storage inventory, and where each item lives under B′:
 
@@ -70,16 +71,19 @@ arithmetic, using the existing word helpers (`src/stdlib/math/words.ts`); no new
 - `a << s`: `__f64_scale(a, s)`.
 - `a & (2^k − 1)`: `a − __f64_scale(Math.floor(__f64_scale(a, −k)), k)`.
 - `0xffffff − j`, `0x1000000 − j`: plain subtraction.
-- The exponent `e0`: `Math.floor(__f64_hi(x) / 2^20) − 1046`.
+- The exponent `e0` reads `ix = |hx|`, the high word of |x|: `e0 = Math.floor(__f64_hi(Math.abs(x)) / 2^20) − 1046`.
+  `SET_HIGH_WORD(z, ix − (e0 << 20))` lowers the exponent of |x| by `e0` and keeps its significand, so it is
+  `__f64_scale(Math.abs(x), −e0)`, exact because `e0 ≥ 0` and the result stays normal.
 - `scalbn`: `__f64_scale`.
 - `rem_pio2`'s `tx[i] = (double)(int)(z)`, `z = (z − tx[i])·2^24`: `Math.trunc` and a multiplication.
 
-Every integer involved is below 2^24, products of two 24-bit digits stay below 2^48, and every operation above is exact
+The kernel's integers (digits, indices, shift counts) stay below 2^24, and products of two 24-bit digits below 2^48.
+The high words (`ix`, `npio2_hw`) are about 2^30. All of them stay below 2^53, and every operation above is exact
 in f64 over that range (`floor`/`trunc` of an exact value, multiplication or `__f64_scale` by a power of two,
 subtraction of integers below 2^53). So each emulated operation returns the same integer as the C operation. The
 arithmetic of the reference then runs unchanged on the same values, and the results are bit-identical by construction.
-The existing `Object.is` test against node, extended with arguments above 1.6e6, checks it.
-- `__kernel_sin/cos/tan(x, y, k)`: polynomials over `(x, y)`; no storage.
+The existing `Object.is` test against node, extended with arguments above 1.6e6 in magnitude (negative ones
+included), checks it.
 
 The dialect (`src/stdlib/math/index.ts`) has pure `(f64 × arity) → f64` functions only: no arrays, no multiple
 results. The Prepared path admits exactly such leaves (`planF64Leaves`, results fixed to `[F64]`).
@@ -152,7 +156,8 @@ implementation changes gc output (about +6 to +7 KB on every Math-embedding prog
   reaches a scratch accessor.
 - **Criteria**:
   - `Object.is` with node 22 and 25 on the accuracy input set, extended with arguments above 1.6e6;
-  - `sin(1e22)`, `sin(1.7976931348623157e308)`, `cos(2^1023)` and 1,000,000 arguments above 1.6e6 agree;
+  - `sin(1e22)`, `sin(-1e22)`, `sin(1.7976931348623157e308)`, `sin(-1.7976931348623157e308)`, `cos(2^1023)` and
+    1,000,000 arguments above 1.6e6 in magnitude, half of them negative, agree;
   - the 14 Prepared files pass;
   - gc A/B with every changed binary explained (owner OK, as for #7895);
   - prepared bytes, acorn, node 25;
