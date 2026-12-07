@@ -42,8 +42,8 @@ fix it.
 Branched from #7950's branch, which also touches `known-failures-gate.mjs`. It queues after #7950.
 
 - `scripts/known-failures-gate.mjs`:
-  - `serialFileTimeoutMs` defaults to 1200 s. That is 788 s with room for a slower runner, and below the 30-minute
-    batch timeout. The deadline cap (`untilDeadlineMs`) still bounds every re-run.
+  - `serialFileTimeoutMs` defaults to 1200 s: 788 s with room for a slower runner. The deadline cap
+    (`untilDeadlineMs`, step timeout minus 15 min) still bounds every re-run, so no shard overruns its step.
   - New `warnSlowFiles(results, label)`, called once at the end of `runFiles`. It prints a GitHub `::warning::` for
     each file whose wall time is over half the serial timeout, so a file drifting towards it is split before its
     re-run is scored red.
@@ -64,6 +64,12 @@ Branched from #7950's branch, which also touches `known-failures-gate.mjs`. It q
 
 - In a parallel pass, a file's wall time includes contention with its neighbours. The warning can therefore name a
   file that runs under half the timeout alone. This is deliberate: it is an early signal, not a verdict.
+- **Cost of a truly hung file.** It now costs up to 30 min (batch timeout) plus 20 min (serial re-run), about 50 of
+  a ci.yml shard's 85-min budget; before, it cost 33 min. With two hung files, the deadline cuts off the rest of the
+  shard. Those files stay unscored, so the run fails instead of banking a red. That is safe but slower to report. A
+  lower default (900 to 1000 s) is the alternative if the runner proves no slower than the local box.
+- `warnSlowFiles` runs on every `runFiles` call, including the serial confirm pass. A slow file that is also a
+  confirm candidate is therefore named twice, under two labels.
 - Splitting `issue-7350-b3e-number-radix` remains worthwhile for shard balance. The warning will name it on every
   run until then.
 
