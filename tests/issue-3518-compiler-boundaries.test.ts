@@ -143,6 +143,7 @@ it("records exactly the existing frontend debt affected by contracts-only activa
       state: "unmigrated",
       layer: "frontend-ts",
     });
+  // (#7833) The checker-only export-signature classifier joined the clean frontend-ts roots.
   expect(policy.layers.find((row: { id: string }) => row.id === "frontend-ts")).toEqual({
     id: "frontend-ts",
     status: "active",
@@ -150,12 +151,14 @@ it("records exactly the existing frontend debt affected by contracts-only activa
       "src/frontend/builtins/contracts.ts",
       "src/frontend/builtins/prepare-string-output.ts",
       "src/frontend/typescript.ts",
+      "src/frontend/function-export-signature.ts",
     ],
     required: true,
     entries: [
       "src/frontend/builtins/contracts.ts",
       "src/frontend/builtins/prepare-string-output.ts",
       "src/frontend/typescript.ts",
+      "src/frontend/function-export-signature.ts",
     ],
     minModules: 3,
   });

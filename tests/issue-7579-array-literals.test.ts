@@ -48,6 +48,8 @@ var out = a[i] + "|" + a.length + "|" + a[3] + String(a[5]) + "|" + b[0] + b[1] 
 ];
 
 const MODULE: readonly (readonly [string, string])[] = [
+  // (#7717) A closure's arguments object.
+  ["reads a closure's arguments object", "var f = function () { return arguments[0]; }; var out = String(f(3)) + f();"],
   [
     "enumerates a literal in function-local for-in order",
     'var f = function () { var s = ""; for (var p in [1, 2]) s += p; return s; }; var out = f();',
@@ -214,9 +216,7 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       'var o = Object.create(Array.prototype); var k = "sort"; var out = typeof o[k];',
     ],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
-    // A string's and a String object's index properties are not built (`stringOwnKey`, #7350 B3c).
-    ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
-    ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
+    // A String object's index properties are not built (#7350 B3c); a string's are read (#7693, below).
     ["a computed key past a String object's length", 'var s = new String("ab"), i = 2; var out = String(s[i]);'],
     // V8's message renders an object key its own way (`#<Object>`, a function's source, or nothing).
     [
@@ -227,12 +227,17 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
       "a computed key where a String object may be",
       'var s = new String("ab"), o = {}, i = 1; o[i] = 2; var out = String(s[i]);',
     ],
-    ["arguments", "var f = function () { return arguments[0]; }; var out = String(f(3));"],
     [
       "for-of over a literal in a function",
       "var f = function () { var s = 0; for (var v of [1, 2]) s += v; return s; }; var out = String(f());",
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
+
+  // (#7693) A string's own index keys, the run-time abort here before.
+  it.each([
+    ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
+    ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
+  ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([
     ["a spread element", "var a = [1, 2]; var b = [0, ...a]; var out = String(b.length);"],
