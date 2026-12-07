@@ -280,8 +280,8 @@ function symbolReads(
     if (
       ts.isIdentifier(child) &&
       child !== exclude &&
-      !isNonReferenceName(child) &&
       !isTypePosition(child) &&
+      !isNonReferenceName(child) &&
       !ts.isMetaProperty(child.parent) &&
       checker.getSymbolAtLocation(child) === symbol
     )
