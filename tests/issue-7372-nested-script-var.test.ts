@@ -28,6 +28,14 @@ describe("#7372 slice 1 — a var nested in top-level code", () => {
     ["in a branch never taken", "if (false) { var y = 1; }", "y !== undefined", "y !== 1"],
     ["in a block", "{ var b = 5; }", "b !== 5", "b !== 6"],
     ["in a try block", "try { var t = 2; } catch (e) {}", "t !== 2", "t !== undefined"],
+    // #7910: refused until #7579 (PR #7562) brought array literals to the Prepared path.
+    ["as a for-in head over an array", "for (var key in [1]) {}", 'key !== "0"', 'key !== "1"'],
+    [
+      "as a for-in head over an array with a hole",
+      'var s = ""; for (var k in [5, , 7]) s = s + k;',
+      's !== "02"',
+      's !== "012"',
+    ],
     ["in a catch block", "try { throw 1; } catch (e) { var c = 3; }", "c !== 3", "c !== undefined"],
     ["in a finally block", "try {} finally { var f = 4; }", "f !== 4", "f !== undefined"],
     ["in a switch case", "switch (1) { case 1: var s = 3; }", "s !== 3", "s !== undefined"],
@@ -140,11 +148,6 @@ describe("#7372 slice 1 — a var nested in top-level code", () => {
       "whole-program binding pattern requires the existing destructuring producer",
     ],
     // (#7377) The head is a script var now; an array receiver is what stops it.
-    [
-      "a for-in head var over an array",
-      'for (var key in [1]) {} if (key !== "0") throw 1;',
-      "resolver cannot register vec for array literal",
-    ],
     // Review RV7321b: crashed with an invariant on the base (`module-init var leaf 'a' has no slot its value fits`).
     [
       "a pattern in a nested var of an ES module",
