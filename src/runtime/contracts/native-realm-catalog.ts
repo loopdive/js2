@@ -187,6 +187,11 @@ export const NATIVE_OBJECT_PROTOTYPE_METHODS = Object.freeze([
   "propertyIsEnumerable",
 ] as const);
 export type NativeObjectPrototypeMethod = (typeof NATIVE_OBJECT_PROTOTYPE_METHODS)[number];
+export const NUMBER_DECIMAL_FORMAT_METHODS = ["toFixed", "toPrecision"] as const;
+export type NativeNumberDecimalFormatMethod = (typeof NUMBER_DECIMAL_FORMAT_METHODS)[number];
+export function isNativeNumberDecimalFormatMethod(name: string | undefined): name is NativeNumberDecimalFormatMethod {
+  return NUMBER_DECIMAL_FORMAT_METHODS.some((method) => method === name);
+}
 /**
  * (#7354 P1, #7557) The prototype methods a realm holds by name, by the prototype that holds them: where a key of the
  * program names one, the realm holds that prototype's all, or that one alone ({@link SINGLY_HELD_PROTOTYPE_METHODS};
@@ -245,7 +250,7 @@ export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
  */
 export const REALM_BRAND = { error: 0x800, array: 0x1000, regexp: 0x4000, date: 0x8000, arguments: 0x40000 } as const;
 export const STRING_FROM_CHAR_CODE = "fromCharCode" as const;
-export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = ["pop", "push", "indexOf", "join"] as const;
+export const NATIVE_ARRAY_PROTOTYPE_ALGORITHMS = ["pop", "push", "indexOf", "join", "forEach", "every"] as const;
 export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
@@ -305,6 +310,7 @@ const NATIVE_MEMBERS: Readonly<Record<string, readonly string[]>> = {
   "String.prototype": ["toString", "valueOf", ...NATIVE_STRING_PROTOTYPE_ALGORITHMS],
   Date: [DATE_UTC_METHOD],
   "Date.prototype": DATE_TIME_METHODS,
+  "Number.prototype": NUMBER_DECIMAL_FORMAT_METHODS,
   "BigInt.prototype": BIGINT_PROTOTYPE_METHODS,
   "RegExp.prototype": [REGEXP_EXEC_METHOD, REGEXP_TEST_METHOD],
 };

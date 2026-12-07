@@ -196,6 +196,7 @@ export function declarationValueBindings(
   sourceId: IrSourceId,
   declarations: readonly ValueDeclaration[],
   firstOrdinal: number,
+  functionKind: "var" | "block-function" = "var",
 ): IrModuleInitBindingIntent[] {
   return declarations.map((declaration, index) => {
     const ordinal = firstOrdinal + index;
@@ -203,7 +204,7 @@ export function declarationValueBindings(
     return Object.freeze({
       declarationOrdinal: ordinal,
       names: Object.freeze([valueBindingName(declaration)]),
-      declarationKind: lexical ? ("const" as const) : ("var" as const),
+      declarationKind: lexical ? ("const" as const) : functionKind,
       mutable: !lexical,
       initialization: lexical ? ("tdz" as const) : ("undefined-at-instantiation" as const),
       globalBindingId: irModuleGlobalBindingId(sourceId, ordinal),
