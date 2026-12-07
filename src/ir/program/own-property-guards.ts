@@ -15,11 +15,9 @@ import {
 } from "./builtin-prototype-keys.js";
 import { stringObjectHasIndices } from "./dynamic-realm-calls.js";
 import { builtinMethodChain, identityTest } from "./dynamic-builtin-methods.js";
-import { booleanConst, boxedBoolean, type ChainBuilders } from "./dynamic-value-chains.js";
+import { booleanConst, boxedBoolean, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import { MEMBER_ACCESS_ARM, holdsFamily, type CarrierKind, type LegalizationProgram } from "./dynamic-value-kinds.js";
 import { CARRIER } from "./dynamic-value-types.js";
-
-type Arm = (result: IrValueId) => IrInstr[];
 
 /** (#7486) The reasons of the run-time aborts below. */
 const ROOT_OWN = "an own-property operation on Object.prototype with a key the realm's root may lack";
@@ -41,8 +39,8 @@ export interface OwnPropertyQuery {
 /**
  * The answer of `query` where its object holds `kind`, never `undefined` or `null` (the caller's ToObject threw), as a
  * boxed Boolean: an ordinary object's or a function's own properties are the kernel's (behind
- * {@link unlessUnheldOwnKey}); a number's or a Boolean's wrapper owns none; a string's own `length` and indices need
- * the String exotic the realm lacks: the run-time abort.
+ * {@link unlessUnheldOwnKey}); a number's, a Boolean's or (#7732) a BigInt's wrapper owns none; a string's own `length`
+ * and indices need the String exotic the realm lacks: the run-time abort.
  */
 export const ownPropertyOfKind =
   (b: ChainBuilders, instr: IrInstr, program: LegalizationProgram, query: OwnPropertyQuery) =>
@@ -56,7 +54,7 @@ export const ownPropertyOfKind =
         return unlessUnheldOwnKey(b, instr, program, object, known, own)(r);
       }
       default:
-        return kind === "number" || kind === "boolean"
+        return kind !== "string"
           ? boxedBoolean(b, instr, (t) => [booleanConst(false, t)], r)
           : b.abort(instr, `${operation} on a string: needs its own length and index properties`, r);
     }
@@ -102,7 +100,7 @@ export function unlessStringObject(
   key: string | undefined,
   then: Arm,
 ): Arm {
-  if (!program.objects.wrappers.has("String") || (key !== undefined && !isArrayIndexKey(key))) return then;
+  if (!program.objects.mayHoldStringObjects || (key !== undefined && !isArrayIndexKey(key))) return then;
   // Only a non-empty string has index properties (String.prototype's is "").
   return (r) => {
     const indexed = b.fresh();

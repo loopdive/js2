@@ -122,3 +122,15 @@ var out=String(result[1]===f && f.x===6 && result[2]===3 && caught===thrown);`,
     freshRealmOut,
   );
 }, 180000);
+
+// The reviver's three-argument dispatcher must exist though the program reads no built-in as a value.
+it("answers a direct call, with and without a reviver, in a program that holds no built-in as a value", async () => {
+  await agreesWithNode(
+    `
+var bumped=JSON.parse('{"a":1}',function(k,v){return typeof v==="number"?v+1:v;});
+var out=String(JSON.parse("[1,2,3]").length)+bumped.a;`,
+    true,
+    runnerOptions(),
+    freshRealmOut,
+  );
+}, 180000);

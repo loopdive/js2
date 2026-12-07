@@ -1,4 +1,5 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
+import { buildTargetTaggedTry } from "../../src/wasm/physical/exception-control.js";
 import { createEmptyModule } from "../../src/ir/types.js";
 import { PhysicalModuleReservations, type FunctionReservation } from "../../src/wasm/physical/module-reservations.js";
 import type { Instr, ValType } from "../../src/wasm/model/instructions.js";
@@ -453,12 +454,13 @@ export function sourceSubstrateRuntime(f: ReturnType<typeof sourceSubstrateFixtu
   tx.fillGlobal(thrown, [{ op: "ref.null.extern" }]);
   tx.fillFunction(callThrow, {
     locals: [],
+    // The emitters' one exception-handling form (`try_table`, #6979 S7-f): a module mixing it with legacy `try` is
+    // invalid under newer engines once any runtime body in it takes the new form.
     body: [
-      {
-        op: "try",
-        blockType: { kind: "val", type: ext },
-        body: [...receiver, { op: "call", funcIdx: f.pack.methods.find((row) => row.arity === 0)!.function.handle }],
-        catches: [
+      buildTargetTaggedTry(
+        { kind: "val", type: ext },
+        [...receiver, { op: "call", funcIdx: f.pack.methods.find((row) => row.arity === 0)!.function.handle }],
+        [
           {
             tagIdx: tx.physicalIndex(f.exception),
             body: [
@@ -468,7 +470,7 @@ export function sourceSubstrateRuntime(f: ReturnType<typeof sourceSubstrateFixtu
             ],
           },
         ],
-      },
+      ),
     ],
   });
   requireCompletedNativeInvocation(tx, f.pack);
