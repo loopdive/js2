@@ -332,18 +332,17 @@ export function isDynamicForInBinding(binding: ScopeBinding): boolean {
 }
 
 /** Locals and parameters explicitly assigned within this body, excluding nested functions. */
-export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn = false): Set<string> {
+export function collectMutatedLetNames(body: ts.ConciseBody | undefined, preparedForIn = false): Set<string> {
   const writes = new Set<string>();
   if (!body) return writes;
   const visit = (node: ts.Node): void => {
     // Skip nested function bodies — their writes belong to their own
     // scope. The outer `mutatedLets` only governs outer-scope `let`s.
     if (
-      node !== body &&
-      (ts.isFunctionDeclaration(node) ||
-        ts.isFunctionExpression(node) ||
-        ts.isArrowFunction(node) ||
-        ts.isMethodDeclaration(node))
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) ||
+      ts.isMethodDeclaration(node)
     ) {
       return;
     }
@@ -372,6 +371,6 @@ export function collectMutatedLetNames(body: ts.Block | undefined, preparedForIn
     }
     forEachChild(node, visit);
   };
-  forEachChild(body, visit);
+  visit(body);
   return writes;
 }

@@ -8,6 +8,8 @@ import {
   REGEXP_GETTER_IDS,
   DATE_TIME_METHODS,
   GLOBAL_OBJECT_ID,
+  MATH_ID,
+  MATH_OWN_PROPERTIES_SELECTOR,
   HELD_OBJECT_STATICS,
   NATIVE_ERROR_CONSTRUCTORS,
   NATIVE_OBJECT_PROTOTYPE_CONVERSIONS,
@@ -147,7 +149,9 @@ type Use = NativeObjectAccessRequirements["uses"][number];
 /** (#7354 G1) The catalog id `js.object.intrinsic` answers for `use`, if `use` is a call of it. */
 const intrinsicOf = (use: Use): string | undefined =>
   use.feature === "js.object.intrinsic" && use.selector !== undefined
-    ? NATIVE_VALUE_INTRINSICS[use.selector]
+    ? use.selector === MATH_OWN_PROPERTIES_SELECTOR
+      ? MATH_ID
+      : NATIVE_VALUE_INTRINSICS[use.selector]
     : undefined;
 /**
  * (#7354 P1, #7557) The prototype methods held by name (`NATIVE_PROTOTYPE_METHODS`) in the groups a realm holds
@@ -459,13 +463,26 @@ export function heldCatalogRows(description: NativeRealmDescription): readonly N
       callable !== undefined && heldWith === undefined && !values.has(id) ? [] : [id],
     ),
   );
+  const mathOwnProperties = description.objectUses.some(
+    (use) => use.feature === "js.object.intrinsic" && use.selector === MATH_OWN_PROPERTIES_SELECTOR,
+  );
   return held.map((row) => {
+    if (row.id === MATH_ID && !mathOwnProperties) {
+      const { initialStringKeys: _initialStringKeys, ...identity } = row;
+      return {
+        ...identity,
+        properties: row.properties.filter(
+          (property) => property.kind === "data" && property.value.kind === "intrinsic",
+        ),
+      };
+    }
     const properties = row.properties.filter(holdsValue(ids));
     return row.heldWith === undefined || properties.length === row.properties.length ? row : { ...row, properties };
   });
 }
 /**
- * The literal texts of the held rows, once each: each callable's initial name, each property's string key and string
+ * The literal texts of the held rows, once each: each callable's initial name, a partially materialized object's
+ * complete initial string keys (#7816, which its own-miss guard compares), each property's string key and string
  * value, skipping a property whose value the realm does not hold (#7354 A1). A superset of what the kernel seeds
  * (`familyProperties`): any held row's id counts as held, since reserving a text the kernel never reads is harmless
  * while a missing one fails the fill. The realm's literal plan and the public builtin declaration read this one set.
@@ -476,6 +493,7 @@ export function heldCatalogRowTexts(rows: readonly NativeRealmIntrinsic[]): read
     ...new Set(
       rows.flatMap((row) => [
         ...(row.callable ? [row.callable.initialName] : []),
+        ...(row.initialStringKeys ?? []),
         ...row.properties
           .filter(held)
           .flatMap((property) => [
