@@ -528,7 +528,8 @@ async function locateErrorFiles(search, files, keys) {
   let exhausted = false;
   for (const part of [files.slice(0, half), files.slice(half)]) {
     // The budget counts only time spent bisecting: the batches' own vitest runs between bisections do not use it.
-    const remaining = bisection.budgetMs - bisection.spentMs;
+    // (#7901) Nor may a bisection run past the shard's deadline: naming a file never costs the shard its partial.
+    const remaining = Math.min(bisection.budgetMs - bisection.spentMs, untilDeadlineMs());
     if (remaining <= 0) return true;
     const t0 = Date.now();
     const r = await runOnce(root, toRel, part, { ...options, timeoutMs: Math.min(options.timeoutMs, remaining) });
