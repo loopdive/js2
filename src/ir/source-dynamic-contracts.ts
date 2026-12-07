@@ -27,6 +27,7 @@
  *   through one {@link ProgramDynamicContracts} per program, so the home, the
  *   result contracts and the flow rule answer from the same provenance.
  */
+import type { TypeOracle } from "../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 import { primitiveRealmStringMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
@@ -459,6 +460,8 @@ export interface RefusalOwners {
 
 export interface DynamicSourceInput {
   readonly checker: ts.TypeChecker;
+  /** The oracle binding resolution asks; absent: the checker's. */
+  readonly oracle?: TypeOracle;
   readonly policy: SourcePolicy;
   readonly entrySource?: ts.SourceFile;
   /** (#7829) The entry's carrier exports (`exportCarrierProjection`); absent: none. */
@@ -568,7 +571,7 @@ export function programDynamicContracts(
   const receivers = receiverBindings(sourceFiles, codeStrictness, literalCode);
   const objects = { ...source, functions };
   const provenance = sourceDynamicProvenance(
-    checker,
+    input,
     startupSources,
     globals.isPristineGlobal,
     nativeDynamicLane(policy),
