@@ -42,8 +42,7 @@ Prototype, not committed: `"Math"` removed from the namespace list in `appendSta
 | | Programs | Saving per binary |
 | --- | --- | --- |
 | Upper bound (Math never seeded) | 1366 / 1366, 0 compile failures | median 25.7 KB (8.3 % of a median 309 KB), max 28.9 KB; 35.2 MB in all |
-| Conservative predicate (estimated by source regex, every `this` counted) | 779 / 1366 | median 25.7 KB; 20.0 MB in all |
-| Predicate with `this` counted only where it can be the global object (estimated) | about 1218 / 1366 | median 25.7 KB; about 31.3 MB |
+| The predicate that ships (below), estimated by a source-regex approximation of it | 781 / 1366 | median 25.7 KB; 20.1 MB in all |
 
 The saving is far more than the library bodies. Seeding the namespace also builds every member's closure, its
 `ToNumber` adapter and the property records. The three programs whose saving is under 1 KB name `Math` themselves
@@ -60,20 +59,31 @@ A Wasm module cannot add a function at run time, so the bodies cannot be created
 realm's `Math` namespace only when the program can reach it through the realm object.
 
 - **Predicate**, in `src/shared/intrinsic-prototype-writes.ts`. That walk already computes `spelledNames`,
-  `dynamicCodeReferences`, `reflective` (which includes `with`) and `globalObjectEscapes` once per source file, so the
-  predicate extends it instead of adding a second scan. The new export is
-  `sourceMayReachNamespaceDynamically(sourceFile, name)`. It is true when any of these hold:
-  1. `spelledNames.has(name)`: `Math` as a reference, binding, key or string (`typeof Math`, `this.Math`,
-     `"Math" in globalThis`, `{ Math: 1 }`);
-  2. `dynamicCodeReferences.length > 0`: `eval` (direct or indirect) or `Function`, by any name route;
-  3. a `with` statement;
-  4. a new read-side flag, `globalObjectMayBeRead`. It is set by any use of `globalThis`, `self`, `window` or
-     `global` other than a member access with a static name, and by any `this` that can be the global object: `this`
-     at script top level or in a non-strict, non-method, non-arrow function, counted conservatively wherever the walk
-     cannot prove a receiver. The existing `globalObjectEscapes` answers the write question (#7487), so it is not
-     reused as is: a computed read such as `globalThis[k]` must count here.
-  A multi-file program asks every source file. A module (`.mjs`) has no script `this`, so arm 4 counts only its
-  global-object names.
+  `dynamicCodeReferences`, `reflective` (which includes `with`) and the prototype-patch sets once per source file, so
+  the predicate extends it instead of adding a second scan. The new export is
+  `sourceMayReachNamespaceDynamically(sourceFile, name)`, and the module header's list of exports names it. The rule
+  is sound first: a smaller saving is acceptable, and a missed path is a wrong answer. It is true when any of these
+  hold:
+  1. `spelledNames.has(name)`: `Math` as a reference, binding, key or string (`typeof Math`, `"Math" in o`,
+     `{ Math: 1 }`).
+  2. A static member access of `Math` on a global-object name or on `this` (`globalThis.Math`, `self.Math`,
+     `window.Math`, `global.Math`, `this.Math`). `spelledNames` excludes a member read's name by definition, so this
+     arm is needed.
+  3. `dynamicCodeReferences.length > 0`: `eval` (direct or indirect) or `Function`, by any name route.
+  4. A `with` statement.
+  5. Any `this` in the program, except at the top level of a module. This covers top-level arrows (they inherit
+     `this` lexically), detached sloppy methods and accessors (`var m = { f() { return this; } }.f; m()`), and strict
+     getters reached through an accessor on `Object.prototype` read as a bare name (global lookup calls them with the
+     global object as receiver). No finer rule ships.
+  6. Any use of a global-object name (`globalThis`, `self`, `window`, `global`) other than a plain read of a static,
+     non-`Math` member with no call (`globalThis.foo`). A call (`globalThis.valueOf()`, `globalThis.hasOwnProperty(k)`,
+     `globalThis.__lookupGetter__(k)`, a user method on `Object.prototype`), a computed access, an argument, an alias
+     and a `typeof` all count. The existing `globalObjectEscapes` / `isInertUse` treat a static member access as inert
+     because they answer the write question (#7487), so they are not reused for this arm.
+  7. `sourceMayPatchPrototype(sourceFile, "Object")`, which the walk already computes. A patched `Object.prototype`
+     can turn even the plain reads that arm 6 exempts into calls (an accessor named `foo`).
+
+  A multi-file program asks every source file. The yield estimate above (781 / 1366) is for exactly this rule.
 - **Gate**, in `appendStandaloneGlobalNamespaceSeeds` (`src/codegen/standalone-global-object-carriers.ts`). It skips
   `Math` when no source file of the compile may reach it. The question comes from the compile's source files, as for
   the other consumers of the walk. No other namespace is gated in this issue; `Array`, `Object`, `JSON`, `Proxy` and
@@ -81,10 +91,16 @@ realm's `Math` namespace only when the program can reach it through the realm ob
 - **Unchanged**: static `Math.x` reads and calls (the ambient path and the IR's Math arm), and the Prepared path, which
   builds its own realm. The gate is checked there anyway: `prepared-byte-identity` must stay identical.
 - **Tests**, `tests/issue-7897-math-namespace-gate.test.ts`, on gc and standalone:
-  - one row per predicate arm, each reaching `Math` that way and checking it works: `globalThis["Ma" + "th"].abs(-2)`,
-    `eval("Math.abs(-2)")`, `Function("return Math")().abs(-2)`, `with (globalThis) Math.abs(-2)`,
-    `(function () { return this; })().Math.abs(-2)` in sloppy code, `Object.getOwnPropertyNames(globalThis)` containing
-    `"Math"`, `"Math" in this`;
+  - one row per arm and per known escape, each reaching `Math` that way and checking it works:
+    - `globalThis["Ma" + "th"].abs(-2)`, `eval("Math.abs(-2)")`, `Function("return Math")().abs(-2)`;
+    - `with (globalThis) Math.abs(-2)`, `(function () { return this; })().Math.abs(-2)` in sloppy code;
+    - `Object.getOwnPropertyNames(globalThis)` containing `"Math"`, `"Math" in this`;
+    - `globalThis.Math.abs(-2)`, `self.Math.abs(-2)`, `globalThis.valueOf().Math.abs(-2)`;
+    - `globalThis.hasOwnProperty("Ma" + "th")` returning true;
+    - a top-level arrow's `this` (`(() => this)().Math.abs(-2)`);
+    - a detached sloppy object method (`var m = { f() { return this; } }.f; m().Math.abs(-2)`);
+    - an `Object.prototype` getter read as a bare name
+      (`Object.defineProperty(Object.prototype, "g", { get() { return this; } }); g.Math.abs(-2)`);
   - one row asserting that a program with a script `var` and none of the arms contains no `Math_*` body;
   - one row asserting that same program's observable behaviour is unchanged.
 
@@ -96,4 +112,5 @@ realm's `Math` namespace only when the program can reach it through the realm ob
   about 25 KB each, nothing else changes).
 - `prepared-byte-identity`: identical. acorn M1/M2. Node 25.
 - Owner OK for the gc byte change before merge.
-- Code quality per the IR rule: one predicate in the existing walk, no second scan, one gate.
+- Code quality per the IR rule: one predicate in the existing walk, no second scan, one gate. The arms are
+  conservative by design: no finer `this` rule without its own review.
