@@ -289,16 +289,12 @@ type Row =
       readonly body: Body;
       /** The body calls ToPropertyDescriptor (`RecordHelpers`). */
       readonly readsDescriptors?: true;
-      /** (#7574, #7710) The body formats array index keys (the realm arrays' `indexKey`). */
-      readonly formatsIndexKeys?: true;
       /** The realm string literals the body reads beyond the catalog's (`native-realm-literals.ts`). */
       readonly literals?: readonly string[];
       readonly own?: readonly OwnHelper[];
     }
   | {
       readonly binds: (dependencies: NativeSourceObjectDependencies) => FunctionReservation;
-      /** (#7715) The bound function formats array index keys (RegExp exec's match Array). */
-      readonly formatsIndexKeys?: true;
       /** (#7350 B3e) The realm string literals the bound function reads beyond the catalog's (an error's name). */
       readonly literals?: readonly string[];
     };
@@ -313,7 +309,6 @@ const REGEXP_MATCH_LITERALS = [
 const ownKeyListRow = (contract: OwnKeyListContract): Row => ({
   signature: { params: [EXTERNREF], results: [EXTERNREF] },
   body: ({ kernel, arrays }, tx) => nativeRealmOwnPropertyNamesDefinition(tx, kernel, arrays, contract),
-  formatsIndexKeys: true,
 });
 /** String.prototype.indexOf's adapter, which String split calls too. */
 const STRING_INDEX_OF = {
@@ -365,12 +360,10 @@ const ROWS = {
   "js.object.regexp-exec": {
     binds: ({ regexpMatch }) => regexpMatch?.exec ?? fail("missing RegExp VM"),
     literals: [...REGEXP_MATCH_LITERALS, "index", "input", "groups"],
-    formatsIndexKeys: true,
   },
   "js.object.regexp-split": {
     binds: ({ regexpMatch }) => regexpMatch?.split ?? fail("missing RegExp split VM"),
     literals: REGEXP_MATCH_LITERALS,
-    formatsIndexKeys: true,
   },
   "js.object.regexp-global": {
     binds: ({ regexpMatch }) => regexpMatch?.global ?? fail("missing RegExp VM"),
@@ -471,7 +464,6 @@ const ROWS = {
   "js.object.string-index-of": STRING_INDEX_OF,
   "js.object.string-split": {
     signature: { params: [EXTERNREF, EXTERNREF, F64], results: [EXTERNREF] },
-    formatsIndexKeys: true,
     own: [{ name: "split-index-of", ...STRING_INDEX_OF, servedAs: "js.object.string-index-of" }],
     body: ({ kernel, flatten, arrays, descriptors }, tx, _records, [indexOf]) => {
       if (!arrays?.indexKey || indexOf === undefined) fail("missing String split operands");
@@ -511,7 +503,6 @@ const ROWS = {
   },
   "js.object.json-parse": {
     signature: { params: [EXTERNREF, EXTERNREF], results: [EXTERNREF] },
-    formatsIndexKeys: true,
     literals: [...Object.values(JSON_PARSE_ERRORS), "", "source"],
     // Its one helper is the parser pack's entry (`reserveJsonParser`), bound at reservation.
     body: (_dependencies, _tx, _helpers, [parser]): SourceObjectDefinition => ({
@@ -600,6 +591,17 @@ const ROWS = {
   "js.object.has-brand": {
     signature: { params: [EXTERNREF, I32], results: [I32] },
     body: ({ layouts }) => buildHasBrandDefinition({ objectTypeIdx: layouts.object.typeIndex }),
+  },
+  "js.object.is-ordinary-carrier": {
+    signature: { params: [EXTERNREF], results: [I32] },
+    body: ({ layouts }) => ({
+      locals: [],
+      body: [
+        { op: "local.get", index: 0 },
+        { op: "any.convert_extern" },
+        { op: "ref.test", typeIdx: layouts.object.typeIndex },
+      ],
+    }),
   },
   // (#7352) Only a realm that holds the Array family creates arrays, and only it serves the contract.
   "js.object.create-array": { binds: ({ arrays }) => arrays!.create },
@@ -842,9 +844,6 @@ const adapterOf = (feature: NativeSourceObjectFeature): Extract<Row, { body: Bod
   const row = rowOf(feature);
   return "body" in row ? row : undefined;
 };
-/** (#7574, #7710, #7715) Whether a served contract formats array index keys, which the realm arrays then reserve. */
-export const nativeSourceObjectsFormatIndexKeys = (features: readonly OrdinaryObjectRuntimeFeature[]): boolean =>
-  features.some((feature) => isServed(feature) && rowOf(feature).formatsIndexKeys === true);
 /** Whether the adapter converts descriptor attributes with ToBoolean. */
 export const nativeSourceObjectReadsDescriptor = (feature: OrdinaryObjectRuntimeFeature): boolean =>
   isServed(feature) && adapterOf(feature)?.readsDescriptors === true;
