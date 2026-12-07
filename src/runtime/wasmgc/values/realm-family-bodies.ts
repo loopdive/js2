@@ -22,7 +22,7 @@ import { BUILTIN_FIXED_FLAG, BUILTIN_IDENTITY_ONLY_FLAG } from "./builtin-functi
 
 /**
  * A family property: a string, (#7350 B3a) a number, or a realm entry or object by catalog id; (#7489) or an accessor
- * whose halves are realm entries.
+ * whose halves are realm entries, (#7739) its setter absent for a getter-only one.
  */
 export interface RealmFamilyProperty {
   readonly key: string;
@@ -30,9 +30,11 @@ export interface RealmFamilyProperty {
     | { readonly kind: "string"; readonly value: string }
     | { readonly kind: "number"; readonly value: number }
     | { readonly kind: "intrinsic"; readonly id: string }
-    | { readonly kind: "accessor"; readonly get: string; readonly set: string };
+    | { readonly kind: "accessor"; readonly get: string; readonly set?: string };
   readonly writable: boolean;
   readonly configurable: boolean;
+  /** (#7709) The console's methods. */
+  readonly enumerable?: true;
 }
 export interface RealmFamilyOperands {
   readonly objectTypeIdx: number;
@@ -67,6 +69,10 @@ export interface RealmFamilyOperands {
     readonly properties: readonly RealmFamilyProperty[];
     /** (#7609) The catalog models only the object's identity (the global object). */
     readonly identityOnly?: true;
+    /** (#7826) The object's own properties never change (`NativeRealmIntrinsic.fixed`). */
+    readonly fixed?: true;
+    /** (#7739) With `identityOnly`: the function that aborts, its name naming this object. */
+    readonly unmodelledAbort?: FuncHandle;
     readonly scriptProperties?: readonly string[];
   }[];
   /** (#7574) The root's properties whose value is a held family member (`constructor`, the held methods). */
@@ -88,9 +94,10 @@ function intrinsic(d: RealmFamilyOperands, id: string): Instr[] {
   return [global(entry.singleton), { op: "ref.as_non_null" }, { op: "extern.convert_any" }];
 }
 
-/** A non-enumerable data property's whole descriptor word, every field present. */
-const word = (property: Pick<RealmFamilyProperty, "writable" | "configurable">): number =>
+/** A data property's whole descriptor word, every field present. */
+const word = (property: Pick<RealmFamilyProperty, "writable" | "configurable" | "enumerable">): number =>
   (property.writable ? flags.writable : 0) |
+  (property.enumerable ? flags.enumerable : 0) |
   (property.configurable ? flags.configurable : 0) |
   flags.writableSpecified |
   flags.enumerableSpecified |
@@ -124,7 +131,10 @@ export function realmFamilyAllocation(d: RealmFamilyOperands): Instr[] {
   });
 }
 
-/** The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's. */
+/**
+ * The externref of `property`'s value; (#7489) an accessor's getter's, then its setter's, or (#7739) for a getter-only
+ * one the descriptor body's absent-setter slot (`ref.null.extern`, not JavaScript `undefined`).
+ */
 function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
   switch (property.value.kind) {
     case "string":
@@ -136,8 +146,10 @@ function value(d: RealmFamilyOperands, property: RealmFamilyProperty): Instr[] {
       ];
     case "intrinsic":
       return intrinsic(d, property.value.id);
-    case "accessor":
-      return [...intrinsic(d, property.value.get), ...intrinsic(d, property.value.set)];
+    case "accessor": {
+      const { get, set } = property.value;
+      return [...intrinsic(d, get), ...(set === undefined ? [{ op: "ref.null.extern" } as Instr] : intrinsic(d, set))];
+    }
   }
 }
 
@@ -157,13 +169,17 @@ function define(d: RealmFamilyOperands, target: readonly Instr[], property: Real
 /**
  * The members' own properties (on their bags), then the objects', then (#7574) the root's; last, once nothing more is
  * defined on it, (#7350 B3a) the identity mark on the bag of each identity-only member and (#7609) on each
- * identity-only object, and (#7580) the fixed mark on each fixed member's bag.
+ * identity-only object, and (#7580) the fixed mark on each fixed member's bag and (#7826) on each fixed object.
  */
 export function realmFamilySeed(d: RealmFamilyOperands & { readonly undefinedGlobal: number }): Instr[] {
   const bag = (entry: RealmFamilyOperands["entries"][number]): Instr[] => [
     global(entry.singleton),
     { op: "ref.as_non_null" },
     { op: "struct.get", typeIdx: entry.typeIdx, fieldIdx: CLOSURE_BAG_FIELD_IDX },
+  ];
+  const marks = (storage: Instr[], row: { readonly identityOnly?: true; readonly fixed?: true }): Instr[] => [
+    ...(row.identityOnly ? markObjectFlag(d.objectTypeIdx, storage, BUILTIN_IDENTITY_ONLY_FLAG) : []),
+    ...(row.fixed ? markObjectFlag(d.objectTypeIdx, storage, BUILTIN_FIXED_FLAG) : []),
   ];
   return [
     ...d.entries.flatMap((entry) => entry.properties.flatMap((property) => define(d, bag(entry), property))),
@@ -180,13 +196,8 @@ export function realmFamilySeed(d: RealmFamilyOperands & { readonly undefinedGlo
       ]),
     ]),
     ...d.rootProperties.flatMap((property) => define(d, [global(d.objectPrototype)], property)),
-    ...d.entries.flatMap((entry) => [
-      ...(entry.identityOnly ? markObjectFlag(d.objectTypeIdx, bag(entry), BUILTIN_IDENTITY_ONLY_FLAG) : []),
-      ...(entry.fixed ? markObjectFlag(d.objectTypeIdx, bag(entry), BUILTIN_FIXED_FLAG) : []),
-    ]),
-    ...d.objects.flatMap((object) =>
-      object.identityOnly ? markObjectFlag(d.objectTypeIdx, [global(object.global)], BUILTIN_IDENTITY_ONLY_FLAG) : [],
-    ),
+    ...d.entries.flatMap((entry) => marks(bag(entry), entry)),
+    ...d.objects.flatMap((object) => marks([global(object.global)], object)),
   ];
 }
 

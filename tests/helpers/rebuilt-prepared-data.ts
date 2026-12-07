@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 
+import { freezePreparedIrRuntimeValue } from "../../src/ir/program/data.js";
+import type { PreparedIrProgram } from "../../src/ir/program/prepared-contracts.js";
+
 /**
  * An equal prepared-data tree in which every object is new.
  *
@@ -26,4 +29,32 @@ function rebuild(value: unknown): unknown {
   const copy = Object.create(null) as Record<PropertyKey, unknown>;
   for (const key of Reflect.ownKeys(value)) copy[key] = rebuild((value as Record<PropertyKey, unknown>)[key]);
   return copy;
+}
+
+/**
+ * `value` (a fixture assembled from prepared data: a spread program, edited bodies, derivation options) frozen in
+ * place, children before parents, as every producer of prepared data must freeze (#7704). A requirement record frozen
+ * over a fixture that can still change throws with the self-checks on. Identities are kept, so a projection passed
+ * beside its program stays the program's own. Mutate a fixture before this, never after.
+ */
+export function frozenFixture<T>(value: T): T {
+  return freezePreparedIrRuntimeValue(value);
+}
+
+/**
+ * A copy of `original` whose bodies (both views) and allocation snapshot are its own, to edit for a corruption probe.
+ * The rest is shared with `original`. Freeze it with `frozenFixture` before anything derives from it.
+ */
+export function isolatedProgramCopy(original: PreparedIrProgram) {
+  const projection = {
+    ...original.runtime[0]!,
+    prepared: { ...original.runtime[0]!.prepared, functions: structuredClone(original.runtime[0]!.prepared.functions) },
+  };
+  const program = {
+    ...original,
+    ir: { ...original.ir, functions: structuredClone(original.ir.functions) },
+    allocations: structuredClone(original.allocations),
+    runtime: [projection],
+  };
+  return { program, projection };
 }

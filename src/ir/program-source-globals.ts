@@ -1,13 +1,16 @@
 // Copyright (c) 2026 Loopdive GmbH. Licensed under Apache-2.0 WITH LLVM-exception.
 import { ts } from "../ts-api.js";
-import type { IrUnitId } from "../shared/contracts/ir-identity.js";
 import { irSourceGlobalRef } from "./abi-bindings.js";
 import type { ModuleBindingGlobal } from "./ast-lowering-plans.js";
 import type { IrType } from "./core/types.js";
 import type { makeIrIdentityModuleBindingResolver, IrModuleBindingIdentity } from "./module-bindings.js";
 import { isModuleInitGlobalDeclaration, moduleInitBindings } from "./module-init-vars.js";
 import { IrUnsupportedError } from "./outcomes.js";
-import { requireIrPlanningOwnerUnitId, type buildIrPlanningIdentityContext } from "./planning-identity.js";
+import {
+  requireIrPlanningOwnerUnitId,
+  type buildIrPlanningIdentityContext,
+  type IrPlanningDiagnosticOwner,
+} from "./planning-identity.js";
 import type { IrProgramSourcePreparation } from "./program-source.js";
 
 function unsupported(detail: string): never {
@@ -37,7 +40,7 @@ export function prepareSourceGlobals(
   moduleResolver: ReturnType<typeof makeIrIdentityModuleBindingResolver>,
   globalById: Map<string, IrProgramSourcePreparation["globals"][number]>,
   globalByDeclaration: Map<ts.Declaration, IrProgramSourcePreparation["globals"][number]>,
-  diagnostic: { active: IrUnitId | undefined },
+  diagnostic: IrPlanningDiagnosticOwner,
   ownsScriptVarProperty: ((node: ts.Node) => boolean) | undefined,
 ): void {
   for (const source of sourceFiles) {

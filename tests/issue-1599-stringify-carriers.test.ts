@@ -179,16 +179,7 @@ export function test() {
     expect((await instantiateHostFree(r)).test()).toBe(1);
   });
 
-  it("still refuses a tuple (no codec arm reads it positionally)", async () => {
-    const r = await compile(
-      `export function test(): number { const v: [number, string] = [1, "x"]; return JSON.stringify(v).length; }`,
-      {
-        fileName: "t.ts",
-        target: "standalone",
-        skipSemanticDiagnostics: true,
-      },
-    );
-    expect(r.success).toBe(false);
-    expect(r.errors.map((e) => e.message).join(" ")).toContain("#1599");
+  it("serialises a tuple as a JSON array (#7862)", async () => {
+    expect(await stringifiesTo(`const v: [number, string] = [1, "x"];`, `JSON.stringify(v)`, `[1,"x"]`)).toBe(1);
   });
 });

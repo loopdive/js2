@@ -49,13 +49,18 @@ describe("#1599 --target standalone refuses dynamic unsupported JSON shapes", ()
   });
 
   it("compiles JSON.stringify of a dynamic array (closed typed-vec — #1599 Phase 2 carriers)", async () => {
-    // The codec normalises a `__vec_*` into its `$ObjVec` arm (#4085), so the
-    // array-typed refusal now covers only tuples.
+    // The codec normalises a `__vec_*` into its `$ObjVec` arm (#4085).
     await expectAccepted(`export function f(a: number[]): string { return JSON.stringify(a); }`);
   });
 
-  it("still rejects JSON.stringify of a tuple (no positional codec arm)", async () => {
-    await expectRefused(`export function f(a: [number, string]): string { return JSON.stringify(a); }`);
+  it("compiles JSON.stringify of a tuple (#7862 — opened into the `$ObjVec` arm)", async () => {
+    await expectAccepted(`export function f(a: [number, string]): string { return JSON.stringify(a); }`);
+  });
+
+  it("still rejects JSON.stringify with a dynamic space argument", async () => {
+    await expectRefused(
+      `export function f(o: { a: number }, n: number): string { return JSON.stringify(o, null, n); }`,
+    );
   });
 
   it("compiles JSON.stringify of a dynamic string (#1599 Phase 2 — pure-Wasm __json_quote_string)", async () => {
@@ -77,18 +82,25 @@ describe("#1599 --target standalone refuses dynamic unsupported JSON shapes", ()
     await expectAccepted(`export function f(): number { return JSON.parse('{"x":42}').x; }`);
   });
 
-  it("compiles a dynamic array stringify and refuses a tuple under --target wasi", async () => {
+  it("compiles dynamic array and tuple stringify, and refuses a dynamic space, under --target wasi", async () => {
     // A dynamic JSON.parse text compiles under wasi too (PR-C, host-import-
     // free — covered by the #2166 PR-C wasi test).
     await expectAccepted(`export function f(a: number[]): string { return JSON.stringify(a); }`, "wasi");
-    await expectRefused(`export function f(a: [number, string]): string { return JSON.stringify(a); }`, "wasi");
+    await expectAccepted(`export function f(a: [number, string]): string { return JSON.stringify(a); }`, "wasi");
+    await expectRefused(
+      `export function f(o: { a: number }, n: number): string { return JSON.stringify(o, null, n); }`,
+      "wasi",
+    );
     await expectAccepted(`export function f(s: string): number { return JSON.parse(s).x; }`, "wasi");
   });
 
   it("emits no env::JSON_* import when refused", async () => {
-    const r = await compile(`export function f(a: [number, string]): string { return JSON.stringify(a); }`, {
-      target: "standalone",
-    });
+    const r = await compile(
+      `export function f(o: { a: number }, n: number): string { return JSON.stringify(o, null, n); }`,
+      {
+        target: "standalone",
+      },
+    );
     expect(r.success).toBe(false);
     const labels = r.imports.map((i) => `${i.module}::${i.name}`);
     expect(labels.some((l) => /JSON_stringify|JSON_parse/.test(l))).toBe(false);
@@ -120,18 +132,20 @@ describe("#1599 primitive JSON.stringify slice still works standalone (#1324)", 
   });
 });
 
-describe("#1599 default (JS-host) mode unchanged", () => {
+describe("#1599 default (JS-host) mode uses the same native codec", () => {
+  // (#6979) The JS-host lane no longer imports `env::JSON_stringify` / `env::JSON_parse`: every target compiles JSON
+  // through the native codec, so the default mode must compile these shapes without a JSON host import.
   it("compiles JSON.stringify of an object in default mode", async () => {
     const r = await compile(`export function f(): string { return JSON.stringify({ a: 1 }); }`, {});
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     const labels = r.imports.map((i) => `${i.module}::${i.name}`);
-    expect(labels.some((l) => /JSON_stringify/.test(l))).toBe(true);
+    expect(labels.some((l) => /JSON_stringify/.test(l))).toBe(false);
   });
 
   it("compiles JSON.parse in default mode", async () => {
     const r = await compile(`export function f(s: string): number { return JSON.parse(s).x; }`, {});
     expect(r.success, r.errors.map((e) => e.message).join("\n")).toBe(true);
     const labels = r.imports.map((i) => `${i.module}::${i.name}`);
-    expect(labels.some((l) => /JSON_parse/.test(l))).toBe(true);
+    expect(labels.some((l) => /JSON_parse/.test(l))).toBe(false);
   });
 });

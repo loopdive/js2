@@ -226,6 +226,12 @@ describe("#7363 A4 — a sloppy function whose this escapes refuses the site by 
 });
 
 describe("#7363 A4 — the proof's boundary (#7503)", () => {
+  // (#7608) `globalThis` is a value, so the name alone refuses nothing: a static member read cannot replace eval.
+  // What keeps the proof is the escape check, pinned by the rows below.
+  it("a member read through globalThis leaves the site admitted", async () => {
+    expect(await gaps('eval("1");\nglobalThis.x;')).toEqual([]);
+  });
+
   it("keeps a harmless global receiver identity comparison beside a discarded eval", async () => {
     const source = 'var g = this; eval("1"); if (g !== this) throw 1;';
     expect(node(source)).toBe("returned");
@@ -243,14 +249,42 @@ describe("#7363 A4 — the proof's boundary (#7503)", () => {
     expect(await gaps(source)).toEqual([NOT_PRISTINE]);
   });
 
+  // An escaped global object lets user code replace eval before the site runs.
+  const VALUE_SITE = 'if (eval("1") !== 9) throw 1;';
+  const STATEMENT_SITE = 'var r = 0; eval("r = 1"); if (r !== 0) throw 1;';
   it.each([
-    ["assignment", "g.eval = replacement"],
-    ["computed key", 'g["ev" + "al"] = replacement'],
-    ["property definition", 'Object.defineProperty(g, "eval", { value: replacement })'],
-  ])("refuses a literal site when %s can replace eval through the Script receiver", async (_name, write) => {
-    const source = `var g = this; function replacement() { return 9; } ${write}; if (eval("1") !== 9) throw 1;`;
+    ["an assignment through this", "var g = this; g.eval = replacement", VALUE_SITE, NOT_PRISTINE],
+    ["a computed key through this", 'var g = this; g["ev" + "al"] = replacement', VALUE_SITE, NOT_PRISTINE],
+    [
+      "a property definition through this",
+      'var g = this; Object.defineProperty(g, "eval", { value: replacement })',
+      VALUE_SITE,
+      NOT_PRISTINE,
+    ],
+    ["an assignment through a globalThis alias", "var g = globalThis; g.eval = replacement", VALUE_SITE, NOT_PRISTINE],
+    [
+      "a computed key through a globalThis alias",
+      'var g = globalThis; g["ev" + "al"] = replacement',
+      VALUE_SITE,
+      NOT_PRISTINE,
+    ],
+    ["a member write on globalThis", "globalThis.eval = replacement", VALUE_SITE, NOT_PRISTINE],
+    [
+      "globalThis passed through a call",
+      "function id(v) { return v; } id(globalThis).eval = replacement",
+      VALUE_SITE,
+      NOT_PRISTINE,
+    ],
+    [
+      "a globalThis alias before a statement site",
+      "var g = globalThis; g.eval = replacement",
+      STATEMENT_SITE,
+      NO_PROVIDER,
+    ],
+  ])("refuses a literal site when %s can replace eval", async (_name, write, site, refusal) => {
+    const source = `function replacement() { return 9; } ${write}; ${site}`;
     expect(node(source)).toBe("returned");
-    expect(await gaps(source)).toEqual([NOT_PRISTINE]);
+    expect(await gaps(source)).toEqual([refusal]);
   });
 });
 

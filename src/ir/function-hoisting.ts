@@ -6,7 +6,7 @@
  * here.
  */
 import { ts, forEachChild } from "../ts-api.js";
-import { skipOuterExpressions } from "../shared/binding-writes.js";
+import { identifierValueSymbol, skipOuterExpressions } from "../shared/binding-writes.js";
 import { isSimpleParameterList, isStrictContext } from "../shared/is-strict-function.js";
 import { isVarDeclarationList } from "../shared/var-declaration-lists.js";
 import { argumentsUsePlan, collectPatternBindingNames } from "./analysis/ast-scope.js";
@@ -109,7 +109,7 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
     else list.push(value);
   };
   const visit = (node: ts.Node, inFunction: boolean): void => {
-    const symbol = ts.isIdentifier(node) ? bindingSymbol(node, checker) : undefined;
+    const symbol = ts.isIdentifier(node) ? identifierValueSymbol(checker, node) : undefined;
     if (symbol !== undefined) {
       add(references, symbol, node as ts.Identifier);
       if (inFunction) readByFunction.add(symbol);
@@ -141,14 +141,6 @@ function bodyBindings(body: ts.Block, checker: ts.TypeChecker): BodyBindings {
   const bindings = { names, captured };
   analysed.set(body, bindings);
   return bindings;
-}
-
-/** The binding an identifier names; a shorthand property (`{ x }`) names its value's. */
-function bindingSymbol(identifier: ts.Identifier, checker: ts.TypeChecker): ts.Symbol | undefined {
-  const { parent } = identifier;
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-    ? checker.getShorthandAssignmentValueSymbol(parent)
-    : checker.getSymbolAtLocation(identifier);
 }
 
 /** A parameter of `body`'s function, or a `let` statement's binding in it. */
