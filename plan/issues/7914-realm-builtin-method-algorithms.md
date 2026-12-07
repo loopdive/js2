@@ -52,7 +52,9 @@ census log. Files per callee (ES5 in parentheses):
 | String.prototype.toLocaleLowerCase / toLocaleUpperCase | 8 / 8 (8 / 8) | | 10 others, 1 file each | 10 (1) |
 | not a catalogued function id (callee unidentified) | 5 (4) | | | |
 
-By prototype: Array.prototype 150 files (68 ES5), String.prototype 78 (73), Object.prototype 7 (7), Number.prototype 1.
+By prototype, per callee (the probe): Array.prototype 150 files (68 ES5), String.prototype 78 (73), Object.prototype 7
+(7), Number.prototype 1. The census report's "Array.prototype 135, String.prototype 76" count test directories
+(`built-ins/Array/prototype/…`), not callees: some files in other directories call these methods.
 
 ## Representation
 
@@ -112,13 +114,16 @@ Standalone only; no host import. Every algorithm is the spec's, over the realm's
 - **The loop gains a direction. This is new work, not reuse.** `indexLoop` and `indexSearch` (`dynamic-index-loop.ts`)
   both go through `countUp` only today. Slice 1 turns `countUp` into the one loop with a direction (up from start /
   down from start), shared by `indexLoop` and `indexSearch`. There is no `countDown` copy.
-- **`lastIndexOf`** (§23.1.3.20) is `arrayIndexOf`'s search (`dynamic-array-index-of.ts`) run down. Its `fromIndex` is
-  its own arm (steps 4–6):
-  - absent → len − 1;
-  - ToIntegerOrInfinity, with `-0` → 0;
-  - `−∞` → answer −1 without searching;
-  - ≥ 0 → min(n, len − 1);
-  - < 0 → len + n, and −1 when that is < 0.
+- **`lastIndexOf`** (§23.1.3.20) is `arrayIndexOf`'s search (`dynamic-array-index-of.ts`) run down.
+  - Before `fromIndex`, both methods answer −1 when len = 0 (§23.1.3.20 / §23.1.3.16 step 3). `fromIndex` is then never
+    converted, so its `valueOf` never runs. `arrayIndexOf` already has this arm (`wherePositive` around `startIndex`, `dynamic-array-index-of.ts`); `lastIndexOf`
+    takes the same arm, and the test rows pin it for both.
+  - After that, `fromIndex` is its own arm (steps 4–6):
+    - absent → len − 1;
+    - ToIntegerOrInfinity, with `-0` → 0;
+    - `−∞` → answer −1 without searching;
+    - ≥ 0 → min(n, len − 1);
+    - < 0 → len + n, and −1 when that is < 0.
 - **`concat`, `slice`, `splice`, `toString`, `toLocaleString`.**
   - `toString` is §23.1.3.36: `join` (`arrayJoin`) where `join` is callable, else `Object.prototype.toString`'s tag,
     which `dynamic-object-tag-call.ts` already answers.
@@ -148,11 +153,23 @@ The locale forms are the plain forms: the realm has no locale data (§22.1.3.27,
 
 **Case mapping body.** Today the bodies of `__str_toUpperCase` / `__str_toLowerCase` are emitted by the legacy codegen
 (`src/codegen/case-convert-native.ts`, `emitNativeCaseConversion`). The `_uni` variants carry the full Unicode mapping:
-the simple and special case tables and Final_Sigma.
-- The Prepared backend needs a body it can reserve from the runtime layer. So the table data and the body builder move to
-  `src/runtime/wasmgc/values/string-case-body.ts`, beside `string-trim-body.ts`.
-- `case-convert-native.ts` then imports them instead of owning them. It is a pure move, with no change to what legacy
-  emits, and that is the only legacy-codegen edit, stated here for the freeze.
+the simple and special case tables and Final_Sigma. The Prepared backend needs a body it can reserve from the runtime
+layer.
+
+**"Pure move", exactly:**
+- **What moves.** Only two things go to `src/runtime/wasmgc/values/string-case-body.ts`, beside `string-trim-body.ts`:
+  - the case table data (`UPPER_CASE_RUNS`, `LOWER_CASE_RUNS`, `UPPER_CASE_SPECIAL`, `LOWER_CASE_SPECIAL` and the
+    Final_Sigma scan data);
+  - a body builder that is a pure function of the type and function indices it is given, returning the function
+    definition, as `buildStringTrimDefinition` does. It reads no `ctx` and registers nothing.
+- **What stays in `case-convert-native.ts`, in the same order:**
+  - every registration: the `ctx.funcMap.has("__str_toUpperCase_uni")` guard, the `ctx.mod.types.push` of the i32
+    table array type and its `ctx.caseTableArrTypeIdx` memo, the function and table index allocation, and the
+    `funcMap` / resolution-map entries;
+  - it calls the builder where it emitted the body inline.
+  So the module's type, function and global order is unchanged.
+- **Direction.** The runtime module never imports `src/codegen/`; only codegen imports the runtime module.
+- **Freeze.** This is the only legacy-codegen edit, stated here for the freeze.
 - The new realm features build their bodies with that builder (`native-source-objects.ts`, like `js.object.string-trim`).
 - The mapping is the `_uni` one the spec requires, not ASCII.
 - Acceptance: gc byte identity IDENTICAL over the corpus, which proves the move. There is one case table in the
@@ -168,6 +185,16 @@ slice is coordinated with #7739, which owns `RegExp.prototype` in the realm; it 
 ### Slice 4 — the remainder
 
 The 12 Array files above plus `String.prototype.normalize`, `String.prototype.bold` and `Number.prototype.toLocaleString` (15 files, 2 ES5), as yield allows. The 5 unidentified callees get re-probed after slices 1–3.
+
+### Compiler boundaries
+
+The new modules get rows in `scripts/compiler-boundaries.json`, matching their siblings:
+- `src/ir/program/dynamic-array-species.ts` and `src/ir/program/dynamic-array-copy.ts`: inventory rows
+  `{ "state": "clean", "layer": "ir-program" }`, like `dynamic-array-like.ts`.
+- `src/runtime/wasmgc/values/string-case-body.ts`: an entry in the `native-runtime` layer's `entries`, plus an inventory
+  row `{ "state": "clean", "layer": "native-runtime" }`, like `string-trim-body.ts`.
+- `src/codegen/case-convert-native.ts` keeps its row (`unmigrated`, `mixed-needs-split`). The move is the first step of
+  its `nextBoundary` (separating generated native runtime) and leaves its state as it is.
 
 ### Reuse and removal
 
@@ -192,7 +219,9 @@ The 12 Array files above plus `String.prototype.normalize`, `String.prototype.bo
     - the observable order of getters, `ToPropertyKey` and callbacks;
     - an array-like `this`, a hole, and a length shrunk mid-iteration (`15.4.4.20-9-*`);
     - a non-callable callback's TypeError;
-    - `lastIndexOf`'s `fromIndex` arms (absent, `-0`, negative, ≥ length, `−∞`).
+    - `lastIndexOf`'s `fromIndex` arms (absent, `-0`, negative, ≥ length, `−∞`);
+    - for both `indexOf` and `lastIndexOf` on an empty array-like, −1 with a `fromIndex` whose `valueOf` throws or
+      counts calls, which is never invoked.
   - Species rows for each of filter, map, concat, slice and splice:
     - a plain Array → realm Array;
     - an array-like `this` → realm Array;
