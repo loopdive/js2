@@ -2,7 +2,7 @@
 
 import { forEachChild, ts } from "../ts-api.js";
 import {
-  bindingSymbol,
+  identifierValueSymbol,
   isLexicalBindingWrite,
   isNonReferenceName,
   varDeclaratorWrittenNames,
@@ -106,7 +106,7 @@ export function collectFreeBindings(
   const written = new Set<string>();
   const visit = (node: ts.Node, nested: boolean): void => {
     if (ts.isIdentifier(node) && !isNonReferenceName(node)) {
-      const symbol = checker && bindingSymbol(node, checker);
+      const symbol = checker && identifierValueSymbol(checker, node);
       const lexical = ts.SymbolFlags.Variable | ts.SymbolFlags.Function | ts.SymbolFlags.Class;
       // Descendants transport only proven free bindings. In this body an unresolved
       // name can still refer to a dynamically scoped outer binding.

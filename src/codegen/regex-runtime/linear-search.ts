@@ -57,7 +57,7 @@ import {
   whileLoop,
   and,
   type X,
-} from "./dsl.js";
+} from "../../runtime/wasmgc/values/regexp-pattern-compiler/dsl.js";
 import { addFuncType } from "../registry/types.js";
 
 /** The opcodes `isLinearSafe` accepts, as a bitmask over `ReOp` values. */
