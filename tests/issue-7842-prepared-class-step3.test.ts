@@ -38,6 +38,11 @@ var d = Object.getOwnPropertyDescriptor(C.prototype, "constructor");
 out += C.prototype.constructor() + "," + (C.prototype.constructor === C) + "," + d.enumerable + "," + typeof new C();`,
     ],
     [
+      "an instance method keyed `prototype`: a property of the prototype object, not the class's `prototype`",
+      `class C { ['prototype']() { return 3; } }
+out += new C().prototype() + "," + C.prototype.hasOwnProperty("prototype") + "," + (C.prototype.prototype !== C.prototype);`,
+    ],
+    [
       "a duplicate literal key: the later definition wins",
       `class C { ['m']() { return 1; } m() { return 2; } ['m']() { return 3; } }
 out += new C().m();`,
@@ -77,9 +82,8 @@ out += "," + D;`,
 /** Each global export's value after the module-init, by name. */
 async function exportedValues(source: string): Promise<Record<string, unknown>> {
   await yieldToRpc();
-  const result = await compile(source, { ...moduleOptions(), emitWat: true });
+  const result = await compile(source, moduleOptions());
   expect(result.errors.filter((error) => error.severity !== "warning")).toEqual([]);
-  expect(result.wat).toMatch(/\(global \$\S+ \(mut externref\)/);
   const exports = instantiatePreparedArtifact(result).instance.exports;
   (exports.__module_init as (() => void) | undefined)?.();
   return Object.fromEntries(
@@ -93,20 +97,41 @@ describe("#7842 — exported classes as carrier globals (Prepared path)", () => 
   it(
     "exports `export class`, `export default class` (named and anonymous) and `export { C }` as their class values",
     async () => {
-      const values = await exportedValues(`var count = 0;
-export class A { m() { return 1; } }
-class E {}
+      // Each class export is the global its binding's home is: the same reference as a value read of the binding
+      // (`aliasA`, `aliasE`), whose class `probe` identifies by its `name` and an instance method's result.
+      const values = await exportedValues(`export class A { m() { return 1; } }
+class E { k() { return 5; } }
 export { E as F, E };
-if (true) count += 1;
-if (new A().m() !== 1 || count !== 1) throw 1;
+export var aliasA = A;
+export var aliasE = E;
+export var probe = 0;
+if (true) probe = new A().m() * 10 + new E().k() * 1 + A.name.length * 100 + E.name.length * 1000;
 `);
-      expect(Object.keys(values).sort()).toEqual(["A", "E", "F"]);
-      for (const name of ["A", "E", "F"]) expect(values[name]).not.toBeNull();
-      expect(values.E).toBe(values.F);
-      const named = await exportedValues("export default class G {}\nvar n = G.name;\nif (n !== 'G') throw 1;\n");
+      expect(Object.keys(values).sort()).toEqual(["A", "E", "F", "aliasA", "aliasE", "probe"]);
+      expect(values.probe).toBe(1115);
+      expect(values.A).not.toBeNull();
+      expect(values.A).toBe(values.aliasA);
+      expect(values.E).toBe(values.aliasE);
+      expect(values.F).toBe(values.aliasE);
+      expect(values.A === values.E).toBe(false);
+      const named = await exportedValues(
+        "export default class G { m() { return 7; } }\nexport var alias = G;\nexport var probe = 0;\nprobe = new G().m() * 1 + G.name.length * 1;\n",
+      );
+      expect(named.probe).toBe(8);
       expect(named.default).not.toBeNull();
+      expect(named.default).toBe(named.alias);
       const anonymous = await exportedValues("export default class {}\nvar n = 0;\nn += 1;\n");
       expect(anonymous.default).not.toBeNull();
+    },
+    SLOW,
+  );
+
+  // A local `export { C }` names the top-level `var C`, not a nested class of the same name: that class takes no part.
+  it(
+    "does not take a nested class for the declaration an `export { … }` names",
+    async () => {
+      const values = await exportedValues("var C = 1;\nexport { C };\nfunction f() { class C {} }\nC += 1;\n");
+      expect(values.C).toBe(2);
     },
     SLOW,
   );

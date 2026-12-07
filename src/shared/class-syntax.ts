@@ -12,6 +12,11 @@ export function isClassDefinition(node: ts.Node): node is ts.ClassLikeDeclaratio
   return ts.isClassLike(node) && !isAmbientDeclaration(node);
 }
 
+/** (#7840) A class's name in a message: its own, or what stands for an anonymous one. */
+export function classDisplayName(node: ts.ClassLikeDeclaration): string {
+  return node.name?.text ?? (ts.isClassDeclaration(node) ? "<anonymous default class>" : "<anonymous class>");
+}
+
 /** A member, or any declaration, with a `static` modifier. */
 export function hasStaticModifier(node: ts.Node): boolean {
   return (ts.getCombinedModifierFlags(node as ts.Declaration) & ts.ModifierFlags.Static) !== 0;

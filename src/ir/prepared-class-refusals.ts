@@ -3,9 +3,10 @@
  * The select-stage refusals of a class on the Prepared whole-program path: what its value path (`class-values.ts`)
  * does not take yet, refused by name before any body is lowered, so no unit is claimed and then withdrawn.
  *
- * - (#7488) A definition that runs code (an `extends` clause, a computed key that is not a literal, a decorator), or
- *   (#7500) an exported class whose export is not its value (#7842: `exportsClassValues`).
- * - (#7840) A class takes part in the value path when it has member units, a read of its binding, or is an expression.
+ * - (#7488) A definition that runs code (an `extends` clause, a computed key that is not a literal, a decorator).
+ *   Class exports: `prepared-class-export-refusals.ts`.
+ * - (#7840) A class takes part in the value path when it has member units, a read of its binding, (#7842) an export,
+ *   or is an expression.
  *   Such a class is refused when it is not a top-level declaration or an expression in top-level code of a program's
  *   only source, off the standalone native lane, or for a member the path does not make yet: an accessor (#7841), a
  *   field, a static block, a private name, or a generator or async method. (#7842) A read of its binding must follow
@@ -26,12 +27,13 @@ import type { IrUnsupportedCode } from "../shared/contracts/ir-preparation-failu
 import type { IrUnitInventory, IrUnitRecord } from "../shared/contracts/ir-unit-inventory.js";
 import { classDefinitionExpressions, type ClassDefinitionExpression } from "./class-definition-expressions.js";
 import { isClassMemberDeclaration } from "./class-values.js";
-import { hasStaticModifier, isClassDefinition, isStaticCtorMethod } from "../shared/class-syntax.js";
+import { classDisplayName, hasStaticModifier, isClassDefinition, isStaticCtorMethod } from "../shared/class-syntax.js";
 import { propertyKeyFunctionName } from "../shared/named-evaluation.js";
 import type { IrClassId } from "./identity.js";
 import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
-import { localExportSpecifiers } from "./module-init-plan.js";
+import { exportedDeclarations } from "./function-declaration-values.js";
+import { exportDefaultRefusal } from "./prepared-class-export-refusals.js";
 
 const EVALUATED = {
   decorator: "a decorator",
@@ -67,38 +69,13 @@ function runsCode(entry: ClassDefinitionExpression): entry is EvaluatingExpressi
   return entry.kind !== "computed-key" || !isLiteralKey(entry.expression);
 }
 
-const className = (node: ts.ClassLikeDeclaration) =>
-  node.name?.text ?? (ts.isClassDeclaration(node) ? "<anonymous default class>" : "<anonymous class>");
-
-const isExported = (node: ts.ClassLikeDeclaration): boolean =>
-  (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export) !== 0;
-
 /** (#7488) A class whose definition runs code. */
 export function classDefinitionRefusal(node: ts.ClassLikeDeclaration): ClassRefusal | undefined {
   const entry = classDefinitionExpressions(node).find(runsCode);
   return entry
     ? {
         code: "class-definition-evaluation",
-        detail: `class ${className(node)} evaluates ${EVALUATED[entry.kind]} at its definition, which no Prepared body lowers`,
-      }
-    : undefined;
-}
-
-/**
- * (#7842) Whether a class's export is its value, the carrier global of its binding's home (`exportsAsValue`): on the
- * carrier-export projection where classes are values, in a program of one source (another may be a module whose
- * export is not the entry's).
- */
-export function exportsClassValues(program: ClassValueProgram): boolean {
-  return program.functionObjects && program.carrierExports && program.identity.sourceFileBySourceId.size === 1;
-}
-
-/** (#7500) A class declaration the `export` modifier exports, where its export is not its value. */
-export function classExportRefusal(program: ClassValueProgram, node: ts.ClassDeclaration): ClassRefusal | undefined {
-  return isExported(node) && !exportsClassValues(program)
-    ? {
-        code: "class-export-unsupported",
-        detail: `class ${className(node)} is exported where its export is not its value (carrier exports, one source)`,
+        detail: `class ${classDisplayName(node)} evaluates ${EVALUATED[entry.kind]} at its definition, which no Prepared body lowers`,
       }
     : undefined;
 }
@@ -132,14 +109,10 @@ export function classValueRefusal(program: ClassValueProgram, file: ts.SourceFil
   collect(file);
   // Another source (a literal eval's or `Function` site's text included) may read any class, which no rule here sees.
   const alone = program.identity.sourceFileBySourceId.size === 1;
-  // (#7842) A declaration a local `export { … }` names is exported as its binding's value, as one the modifier marks.
-  const listed = new Set(
-    file.statements.flatMap((statement) => localExportSpecifiers(statement)?.map((entry) => entry.localName) ?? []),
-  );
-  const exported = (node: ts.ClassLikeDeclaration) =>
-    isExported(node) || (ts.isClassDeclaration(node) && node.name !== undefined && listed.has(node.name.text));
+  // (#7842) An exported declaration takes part in the value path, by its modifier or a local `export { … }`.
+  const exported = exportedDeclarations(file, program.checker);
   for (const node of classes) {
-    const reads = bindingReads(program.checker, node, exported(node));
+    const reads = bindingReads(program.checker, node, exported.has(node));
     if (reads === undefined && alone) continue;
     const refusal = classRefusal(program, file, node, reads ?? { reads: [], written: false, exported: false }, alone);
     if (refusal) return { node, refusal };
@@ -154,7 +127,7 @@ function classRefusal(
   reads: ClassBindingReads,
   alone: boolean,
 ): ClassRefusal | undefined {
-  const name = className(node);
+  const name = classDisplayName(node);
   const unsupported = (detail: string): ClassRefusal => ({
     code: "class-value-unsupported",
     detail: `class ${name} ${detail}`,
@@ -183,14 +156,7 @@ function classRefusal(
     return unsupported(
       `reads its inner name binding (\`${inner.parent.getText()}\`), which is not made yet (a #7842 follow-up)`,
     );
-  // `export default C` exports the value of an expression, which the Prepared path makes for no binding (functions
-  // included); `export { C as default }` exports the binding.
-  return reads.reads.some((read) => ts.isExportAssignment(read.parent))
-    ? {
-        code: "class-export-unsupported",
-        detail: `class ${name} is exported by \`export default ${name}\`, an expression's value the Prepared path does not export`,
-      }
-    : undefined;
+  return exportDefaultRefusal(node, reads.reads);
 }
 
 /**

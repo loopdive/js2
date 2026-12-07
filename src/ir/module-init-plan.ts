@@ -15,6 +15,7 @@ import type { AnnexBBlockFunction } from "../shared/annexb-block-functions.js";
 import { moduleBindingDeclarations } from "./module-bindings.js";
 import { isModuleInitGlobalDeclaration, moduleBindingDeclarationOrder } from "./module-init-vars.js";
 import type { ScriptVarModel } from "../shared/var-declaration-lists.js";
+import { hasDefaultModifier, hasExportModifier } from "../shared/declaration-modifiers.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
 
 import type {
@@ -133,20 +134,6 @@ function declarationKind(list: ts.VariableDeclarationList): IrModuleBindingDecla
   if ((list.flags & ts.NodeFlags.Const) !== 0) return "const";
   if ((list.flags & ts.NodeFlags.Let) !== 0) return "let";
   return "var";
-}
-
-function hasExportModifier(node: ts.Node): boolean {
-  return (
-    ts.canHaveModifiers(node) &&
-    (ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false)
-  );
-}
-
-function hasDefaultModifier(node: ts.Node): boolean {
-  return (
-    ts.canHaveModifiers(node) &&
-    (ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.DefaultKeyword) ?? false)
-  );
 }
 
 function invocationPolicy(

@@ -40,6 +40,7 @@ import { preparedBindingRewritten } from "./module-binding-script-var.js";
 import { annexBDeclaringRange, annexBWritesScriptBinding } from "../shared/annexb-block-functions.js";
 import { primitiveSignature } from "../frontend/function-export-signature.js";
 import { findConstructorImplementation, isClassDefinition } from "../shared/class-syntax.js";
+import { hasDefaultModifier, hasExportModifier } from "../shared/declaration-modifiers.js";
 import { functionInstanceName } from "../shared/named-evaluation.js";
 import { emitThrowTypeErrorIf } from "./throw-type-error.js";
 
@@ -65,6 +66,11 @@ export interface CarrierExportProgram {
   readonly exportCarrierProjection?: "standalone-native";
 }
 
+/** (#7829, #7842) Whether the program's exports are carrier globals: the standalone-native projection. */
+export function exportsCarriers(program: Pick<CarrierExportProgram, "exportCarrierProjection"> | undefined): boolean {
+  return program?.exportCarrierProjection === "standalone-native";
+}
+
 /**
  * (#7829, #7833) Whether the program's export of a declaration is its value: under the carrier-export projection, an
  * entry declaration that is (#7842) a class, or a synchronous function without a primitive signature
@@ -79,8 +85,8 @@ export function exportsAsValue(
   program: CarrierExportProgram | undefined,
 ): boolean {
   return (
-    program?.exportCarrierProjection === "standalone-native" &&
-    declaration.getSourceFile() === program.entrySource &&
+    exportsCarriers(program) &&
+    declaration.getSourceFile() === program?.entrySource &&
     (ts.isClassDeclaration(declaration) ||
       ((ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Async) === 0 &&
         primitiveSignature(checker, declaration) === undefined))
@@ -99,10 +105,35 @@ export type ValueDeclaration = ts.FunctionDeclaration | ts.ClassDeclaration;
  */
 export function isClassValueDeclaration(node: ts.Node): node is ts.ClassDeclaration {
   return (
-    isClassDefinition(node) &&
-    ts.isClassDeclaration(node) &&
-    (node.name !== undefined || (ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Default) !== 0)
+    isClassDefinition(node) && ts.isClassDeclaration(node) && (node.name !== undefined || hasDefaultModifier(node))
   );
+}
+
+/**
+ * (#7842) The declarations `file` exports by name: a function with a body or a class with a binding that an `export`
+ * modifier marks, and the local target of each `export { … }` specifier, as the checker resolves it (so a nested
+ * declaration of the same name is none).
+ */
+export function exportedDeclarations(file: ts.SourceFile, checker: ts.TypeChecker): ReadonlySet<ts.Declaration> {
+  const exported = new Set<ts.Declaration>();
+  for (const statement of file.statements) {
+    if (
+      ((ts.isFunctionDeclaration(statement) && statement.body) || isClassValueDeclaration(statement)) &&
+      hasExportModifier(statement)
+    )
+      exported.add(statement);
+    else if (
+      ts.isExportDeclaration(statement) &&
+      !statement.moduleSpecifier &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause)
+    )
+      for (const element of statement.exportClause.elements) {
+        const declaration = checker.getExportSpecifierLocalTargetSymbol(element)?.valueDeclaration;
+        if (declaration) exported.add(declaration);
+      }
+  }
+  return exported;
 }
 
 /**
@@ -144,17 +175,9 @@ export function declarationsReadAsValues(
   if (owners.length === 0) return [];
   const read = new Set<ts.Declaration>();
   const called = new Set<ts.Declaration>();
-  const exported = new Set<ts.Declaration>();
+  const exported = new Set(startupSources.flatMap((source) => [...exportedDeclarations(source, checker)]));
   const visit = (node: ts.Node): void => {
-    if (
-      ((ts.isFunctionDeclaration(node) && node.body) || isClassValueDeclaration(node)) &&
-      ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export
-    )
-      exported.add(node);
-    else if (ts.isExportSpecifier(node) && !node.parent.parent.moduleSpecifier) {
-      const declaration = checker.getExportSpecifierLocalTargetSymbol(node)?.valueDeclaration;
-      if (declaration) exported.add(declaration);
-    } else if (ts.isIdentifier(node) && (readsValue(node) || isCallee(node))) {
+    if (ts.isIdentifier(node) && (readsValue(node) || isCallee(node))) {
       if (!modules || (isValueReference(node) && !ts.isImportSpecifier(node.parent))) {
         let symbol = modules ? identifierValueSymbol(checker, node) : checker.getSymbolAtLocation(node);
         if (modules && symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);

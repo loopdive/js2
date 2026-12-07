@@ -157,7 +157,7 @@ An exported class is refused as `class-export-unsupported` (`export class C`, `e
 - **Select.** `classDefinitionRefusal` is #7488 only. `classExportRefusal` refuses an exported class where its export
   is not its value (`exportsClassValues`: function objects, carrier exports, one source), and the specifier check
   accepts a class binding there. `preparedSelectRefusal` builds its `ClassValueProgram` from the source input itself
-  (`program-source.ts` shrinks by 9 lines, so no LOC grant). `export default C` keeps a refusal of its own: an
+  (`program-source.ts` shrinks by 8 lines, so no LOC grant). `export default C` keeps a refusal of its own: an
   expression's export, which the Prepared path makes for no binding (`export default f` fails the same way, at the
   export join).
 
@@ -171,9 +171,13 @@ An exported class is refused as `class-export-unsupported` (`export class C`, `e
   (`class-value-unsupported`): the unit inventory gives such a source no module-init (class statements are not in the
   shared population), so nothing would make the exported value. Before, it was refused as `class-export-unsupported`.
   The refusal counts an export by modifier or by a local `export { … }` as the class taking part in the value path.
-- `prepared-class-refusals.ts` grows from 292 to 343 lines, more than the export rule alone: the inner-name predicate,
-  the export participation (`exported` in `ClassBindingReads`), the `prototype` key rule and longer messages.
-  `program-source.ts` shrinks by 9 lines, `module-init-plan.ts` by 4 net.
+- **Under `--wit` an anonymous `export default class {}` is now refused** (`class-export-unsupported`, no carrier
+  export). Before it compiled without its export: the anonymous class had no binding, so the export was silently
+  dropped. On the standalone carrier projection it now compiles with its export.
+- After review round 1, the class-export refusals live in their own module, `prepared-class-export-refusals.ts`
+  (54 lines), and `prepared-class-refusals.ts` is 309 lines (base 292): the inner-name predicate, the export
+  participation (`exported` in `ClassBindingReads`), the `prototype` key rule and longer messages.
+  `program-source.ts` shrinks by 8 lines, `module-init-plan.ts` by 6 net.
 
 ### Measurements
 

@@ -11,10 +11,7 @@ import type { TypeOracle } from "../checker/oracle.js";
 import { nativeTypeOfDeclaration } from "./native-type-annotations.js";
 import { isAmbientDeclaration } from "../shared/ambient-declarations.js";
 
-export function hasExportModifier(node: ts.Node): boolean {
-  const modifiers = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
-  return modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
-}
+export { hasExportModifier } from "../shared/declaration-modifiers.js";
 
 export function hasDeclareModifier(node: ts.Node): boolean {
   const modifiers = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
