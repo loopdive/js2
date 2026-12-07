@@ -197,6 +197,8 @@ describe("#7471 slice 2 — delete of a name", () => {
     ["a named function expression's own name", 'var h = function k() { return delete k; }; var out = "" + h();'],
     ["a comma expression, evaluated", 'var x = 1; var out = "" + (delete (0, x)) + "," + x;'],
     ["the statement form", 'var v = 1; delete v; var out = "" + v;'],
+    // (#7840) A class is a value on the Prepared path, so its name is a binding the lowering resolves: no refusal.
+    ["a class name", 'class C {} var out = "" + (delete C);'],
   ])("answers %s as node does", (_label, body) => script(body), 180_000);
 
   // (PRV-7471 point 8) An early SyntaxError, before any lowering; the checker reports it too (code 1102).
@@ -229,7 +231,6 @@ describe("#7471 slice 2 — delete of a name", () => {
       "var x = delete arguments;",
       'delete of "arguments", which names no binding this lowering resolves',
     ],
-    ["a class name", "class C {} var x = delete C;", 'delete of "C", which names no binding this lowering resolves'],
   ])("refuses %s by name", async (_label, source, reason) => {
     expect(await refusal(source, runnerOptions())).toContain(reason);
   });
