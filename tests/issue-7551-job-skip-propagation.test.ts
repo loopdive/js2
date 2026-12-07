@@ -31,7 +31,7 @@ import { describe, expect, it } from "vitest";
 const read = (file: string) => readFileSync(join(process.cwd(), ".github/workflows", file), "utf8");
 const WORKFLOW = read("test262-sharded.yml");
 const EVENTS = ["schedule", "workflow_dispatch", "push", "merge_group", "pull_request"] as const;
-type Event = (typeof EVENTS)[number] | "pull_request_target";
+type Event = (typeof EVENTS)[number];
 
 /**
  * Jobs whose ancestors are skipped only together with the job itself, through
@@ -172,6 +172,8 @@ function runStates(jobs: Job[], event: Event, failed: ReadonlySet<string> = new 
       if (id === "github.event_name") return event;
       if (id === "github.actor") return "a-developer";
       if (id === "github.repository") return "loopdive/js2";
+      // (#7917) This repository's PRs come from its own branches, so the fork guard passes.
+      if (id === "github.event.pull_request.head.repo.full_name") return "loopdive/js2";
       const result = /^needs\.([a-z0-9-]+)\.result$/.exec(id);
       if (result) {
         const s = state(result[1]!);
@@ -304,15 +306,14 @@ function productions(
   for (const file of PRODUCERS[context]!) {
     const text = read(file);
     const on = triggers(text);
-    const trigger = event === "pull_request" && !on.has(event) ? "pull_request_target" : event;
-    if (!on.has(trigger)) continue;
+    if (!on.has(event)) continue;
     const jobs = mutate(file, parseJobs(text));
     const job = jobs.find((j) => j.display === context);
     if (!job) continue;
     out.push({
       file,
-      state: runStates(jobs, trigger).get(job.name)!,
-      pathFiltered: on.get(trigger)!.paths,
+      state: runStates(jobs, event).get(job.name)!,
+      pathFiltered: on.get(event)!.paths,
     });
   }
   return out;

@@ -26,8 +26,13 @@ name: Arm merge-when-ready on eligible PRs
 # transition left to fire on. The already-clean race is handled below by
 # treating "clean status" errors as success: a green PR is the sweep's to take.
 #
-# SECURITY: pull_request_target grants secrets. Checkout is restricted to the
-# queue helper at github.workflow_sha, never PR-head code; all actions use metadata.
+# SECURITY (#7917 — pull_request, not pull_request_target, which GitHub now
+# restricts on public repositories): a same-repository PR's pull_request run
+# gets secrets. Checkout is restricted to the queue helper at the PR's BASE sha
+# (github.workflow_sha would be the PR merge commit under pull_request), never
+# PR-head code; all actions use metadata. A fork PR gets no secrets on
+# pull_request, so the job is skipped for forks instead of failing to mint the
+# App token; forks were never armed by the trust gate anyway.
 # The author-trust gate (#2549 parity) arms only OWNER/MEMBER/COLLABORATOR PRs;
 # external-contributor PRs still require a deliberate maintainer act.
 #
@@ -43,7 +48,7 @@ name: Arm merge-when-ready on eligible PRs
 # would not — the reason auto-refresh was once disabled).
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, ready_for_review, converted_to_draft, labeled, unlabeled]
 
 permissions:
@@ -60,15 +65,17 @@ jobs:
   arm:
     # This is maintainer-only merge-queue automation; fork PR events must not
     # attempt to mint the canonical repository's App token.
-    if: github.repository == 'loopdive/js2'
+    if: >-
+      github.repository == 'loopdive/js2' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # Only the helper from THIS trusted workflow revision; never PR-head code.
+      # Only the helper from the PR's trusted base; never PR-head code.
       - name: Read trusted queue-hold helper
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.workflow_sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           sparse-checkout: scripts/enforce-pr-queue-hold.mjs
           sparse-checkout-cone-mode: false

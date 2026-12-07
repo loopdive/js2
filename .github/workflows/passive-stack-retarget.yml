@@ -4,8 +4,12 @@ name: Retarget stacked PR children after parent merge
 # merge event on GitHub itself so no developer agent or polling loop has to
 # survive until the merge queue reaches that parent.
 #
-# SECURITY — pull_request_target:
-#   - this workflow checks out ONLY the repository's default branch;
+# SECURITY (#7917 — pull_request, not pull_request_target, which GitHub now
+# restricts on public repositories; a same-repository PR's run gets secrets):
+#   - this workflow checks out ONLY the repository's default branch, named
+#     explicitly because the pull_request default is the PR merge ref;
+#   - both jobs are skipped for fork PRs, which get no secrets on pull_request
+#     (a fork is never a stacked parent);
 #   - it never checks out or executes the merged PR's head;
 #   - event fields are passed as data and verified against a fresh API read;
 #   - GITHUB_TOKEN can only manage the automation-owned pending label;
@@ -18,7 +22,7 @@ name: Retarget stacked PR children after parent merge
 # head.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [closed, synchronize]
 
 permissions:
@@ -29,6 +33,7 @@ jobs:
   retarget:
     if: >-
       github.repository == 'loopdive/js2' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.action == 'closed' &&
       github.event.pull_request.merged == true &&
       github.event.pull_request.base.ref == github.event.repository.default_branch
@@ -87,6 +92,7 @@ jobs:
   release-pending:
     if: >-
       github.repository == 'loopdive/js2' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.action == 'synchronize' &&
       github.event.pull_request.base.ref == github.event.repository.default_branch
     runs-on: ubuntu-latest
