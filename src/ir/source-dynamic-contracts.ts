@@ -29,7 +29,7 @@
  */
 import type { TypeOracle } from "../checker/oracle.js";
 import type { IrPlanningIdentityContext } from "./planning-identity.js";
-import { primitiveRealmStringMethodCall } from "./function-object-lowering.js";
+import { primitiveRealmMethodCall } from "./function-object-lowering.js";
 import { ts } from "../ts-api.js";
 import type { IrType } from "./core/types.js";
 import type { IrFunction } from "./core/nodes.js";
@@ -878,7 +878,7 @@ function landsInCarrier(
   if (dispatchedArgument(value, checker, carries)) return true;
   if (!ts.isCallExpression(parent) || parent.expression === value) return false;
   const access = parent.expression;
-  if (ts.isPropertyAccessExpression(access) && primitiveRealmStringMethodCall(access, checker)) return true;
+  if (ts.isPropertyAccessExpression(access) && primitiveRealmMethodCall(access, checker)) return true;
   const callee = sourceFunctionCallee(checker, parent);
   if (callee === undefined) return false;
   const parameter = callee.parameters[parent.arguments.indexOf(value)];

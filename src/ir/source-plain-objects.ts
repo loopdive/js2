@@ -46,7 +46,11 @@ import {
 } from "./program/builtin-prototype-keys.js";
 import type { NativeWrapperConstructor } from "../runtime/contracts/native-realm-catalog.js";
 import { sourceLetsIntrinsicEscape } from "../shared/intrinsic-prototype-writes.js";
-import { REGEXP_EXEC_METHOD, STRING_FROM_CHAR_CODE } from "../runtime/contracts/native-realm-catalog.js";
+import {
+  isNativeNumberDecimalFormatMethod,
+  REGEXP_EXEC_METHOD,
+  STRING_FROM_CHAR_CODE,
+} from "../runtime/contracts/native-realm-catalog.js";
 import { isOwnKeyListStatic } from "./runtime/contracts/manifest.js";
 import { isFunctionLocalDeclaration } from "./function-declaration-values.js";
 import { isClassDefinition } from "../shared/class-syntax.js";
@@ -219,7 +223,8 @@ export function programObjects(
     if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression))
       memberNames.add(node.argumentExpression.text);
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && !isFoldedTagName(node)) {
-      if (PROTOTYPE_METHOD_NAMES.has(node.text)) prototypeMethodNames.add(node.text);
+      if (PROTOTYPE_METHOD_NAMES.has(node.text) || isNativeNumberDecimalFormatMethod(node.text))
+        prototypeMethodNames.add(node.text);
       namesFromCharCode ||= node.text === STRING_FROM_CHAR_CODE;
       namesExec ||= node.text === REGEXP_EXEC_METHOD;
       if (VALUE_BUILTIN_NAMES.has(node.text) && !valueOfPresenceKeys?.has(node) && !isCalledOrDefinedMember(node)) {
@@ -257,6 +262,11 @@ export function programObjects(
   const mayHoldStringObjects = wrappers.has("String");
   if (callsStringMethods) {
     wrappers.add("String");
+    realmFamilies.add("wrapper");
+  }
+  // (#7007) `toFixed` / `toPrecision` read as a member are looked up on the live Number.prototype.
+  if ([...memberNames].some(isNativeNumberDecimalFormatMethod)) {
+    wrappers.add("Number");
     realmFamilies.add("wrapper");
   }
   return {

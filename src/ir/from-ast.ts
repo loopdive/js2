@@ -9626,7 +9626,7 @@ function lowerMethodCall(expr: ts.CallExpression, cx: LowerCtx, statementPositio
     );
   }
 
-  if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType.kind === "dynamic"))
+  if (functionObjects.usesCarrierMethodCall(expr.expression, cx, recvType))
     return functionObjects.lowerDynamicMemberCall(expr, expr.expression, () => recv, functionObjectLoweringHost(cx));
   if (recvType.kind === "dynamic") {
     // Preserve the static property name for the host-side ordinary-class
