@@ -794,13 +794,22 @@ export function nativeBuiltinFunctionReservationInventory(
     ] as const),
   });
 }
+/** Resolve aliases from the same authenticated reservation pack while building a physical body. */
+export function nativeBuiltinFunctionSingletonBindings(
+  tx: PhysicalModuleReservations,
+  pack: NativeBuiltinFunctionReservations,
+): (alias: string) => Entry {
+  current(tx, pack);
+  const bindings = new Map<string, Entry>();
+  for (const [index, row] of pack.requests.requirements.intrinsics.entries())
+    for (const alias of row.aliases) bindings.set(alias, pack.entries[index]!);
+  return (alias) => bindings.get(alias) ?? fail("unknown intrinsic alias");
+}
+
 export function nativeBuiltinFunctionSingletonBinding(
   tx: PhysicalModuleReservations,
   pack: NativeBuiltinFunctionReservations,
   alias: string,
 ): Entry {
-  current(tx, pack);
-  const index = pack.requests.requirements.intrinsics.findIndex((row) => row.aliases.includes(alias));
-  if (index < 0) fail("unknown intrinsic alias");
-  return pack.entries[index]!;
+  return nativeBuiltinFunctionSingletonBindings(tx, pack)(alias);
 }
