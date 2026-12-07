@@ -1,7 +1,9 @@
 ---
 id: 7876
 title: "known-failures-gate serial re-run: three follow-ups from the #7860 review"
-status: ready
+status: done
+completed: 2026-12-06
+assignee: ttraenkler/T-main-red2
 sprint: current
 created: 2026-12-06
 updated: 2026-12-06
@@ -38,3 +40,29 @@ All in `scripts/known-failures-gate.mjs` `runFiles`, and the test in
 
 Acceptance: the existing gate tests stay green; item 1 gets a row in which a fake `vitestOnce` starts nothing and
 times out.
+
+## Result
+
+Done as planned, in `scripts/known-failures-gate.mjs` `runFiles`:
+
+1. **A broken runner stops the serial loop.** When a serial invocation times out and vitest started no file, the gate
+   logs `a serial re-run started nothing in <cap> s; stopping, <n> file(s) left unscored` and breaks. The remaining
+   files stay absent from the report, so the run fails. Before, each of them cost the full cap until the deadline.
+2. **The cap is read once,** as `fileTimeoutMs` next to `batch`, `heap` and `rerunHeap`.
+3. **The hang row's cap is 20 s** (was 8 s). The row takes about 21 s, well inside its 120 s limit.
+
+**Test.** The new row in `tests/issue-7860-known-failures-incomplete-shard.test.ts` uses a real broken runner instead of
+a fake `vitestOnce`, which is not injectable: a vitest `globalSetup` that never returns, so vitest starts no file and
+every invocation hits the cap. With a 6 s cap and 3 files, the row asserts that:
+- there are no results;
+- the stop is logged;
+- the call returns in under 2 caps (about 6 s measured), not 3.
+
+It fails on main's `known-failures-gate.mjs`.
+
+**Verification:**
+- `tests/issue-7860-known-failures-incomplete-shard.test.ts` passes 10/10.
+- `tests/issue-7014.test.ts` and `tests/issue-7014-integrity.test.ts` pass 33/33, and `tests/known-failures-gate.test.ts`
+  passes.
+- No `src/` change, so there is no byte impact.
+

@@ -552,6 +552,7 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
   const batch = envInt("KNOWN_FAILURES_BATCH", 150);
   const heap = envInt("KNOWN_FAILURES_FORK_HEAP_MB", 2048);
   const rerunHeap = envInt("KNOWN_FAILURES_RERUN_HEAP_MB", 4096);
+  const fileTimeoutMs = serialFileTimeoutMs();
   const results = new Map();
   const want = new Set(files);
   const suspects = serial ? [...files] : [];
@@ -598,7 +599,7 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
   }
 
   // Serial re-runs: one file per vitest invocation, so a crash or hang names its file exactly and costs at most
-  // serialFileTimeoutMs(). Past the cap (mass crashes mean the runner, not the files, is broken), for a file vitest
+  // fileTimeoutMs. Past the cap (mass crashes mean the runner, not the files, is broken), for a file vitest
   // never picks up, and for a file the deadline cuts off, there is NO result: the gate reports it absent from the
   // report — a run failure, never a red file to bank.
   const cap = serial ? suspects.length : envInt("KNOWN_FAILURES_CRASH_MAX", 40);
@@ -611,14 +612,22 @@ export async function runFiles(root, toRel, files, { label, serial = false, onRu
     const r = await vitestOnce(root, toRel, [file], {
       serial: true,
       heapMb: rerunHeap,
-      timeoutMs: Math.min(serialFileTimeoutMs(), untilDeadlineMs()),
+      timeoutMs: Math.min(fileTimeoutMs, untilDeadlineMs()),
     });
+    if (r.timedOut && r.started.size === 0) {
+      // (#7876) The runner itself is broken: every remaining file would cost the full cap. They stay unscored.
+      console.error(
+        `known-failures-gate: a serial re-run started nothing in ${fileTimeoutMs / 1000} s; ` +
+          `stopping, ${queue.length - index} file(s) left unscored.`,
+      );
+      break;
+    }
     if (onRunIntegrity) for (const error of unaccountedRunErrors(r, [file])) onRunIntegrity(error);
     for (const [rel, entry] of r.ended) if (want.has(rel)) results.set(rel, { entry });
     if (!results.has(file) && r.started.has(file) && !(r.timedOut && untilDeadlineMs() <= 0)) {
       results.set(file, {
         crash: r.timedOut
-          ? `timeout: did not finish within ${serialFileTimeoutMs() / 1000} s when run alone`
+          ? `timeout: did not finish within ${fileTimeoutMs / 1000} s when run alone`
           : `worker died even when run alone at ${rerunHeap} MB heap (OOM / crash)`,
       });
     }
