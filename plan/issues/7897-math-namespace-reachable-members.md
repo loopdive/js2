@@ -1,0 +1,99 @@
+---
+id: 7897
+title: "Native Math namespace: embed only the members a program can reach"
+status: backlog
+created: 2026-12-06
+updated: 2026-12-07
+priority: medium
+feasibility: medium
+reasoning_effort: high
+task_type: implementation
+area: codegen, stdlib
+goal: ir-full-coverage
+horizon: m
+assignee: ttraenkler/T-main-red
+related: [7895, 7896, 7566, 7665]
+---
+
+# #7897 — the native `Math` namespace carries every library body
+
+## Problem
+
+Measured for #7895 (sample corpus of `scripts/byte-diff-corpus.mts`, base main c4019762, 2026-12-06): 1366 of the
+2226 binaries that compile embed all 21 `Math_*` library bodies, whether or not the program calls a `Math` member.
+Example: `test262/test/annexB/built-ins/escape/to-string-observe.js` never names `Math`, and its 302 KB module
+holds every body.
+
+The chain: building the realm global object calls `appendStandaloneGlobalNamespaceSeeds`
+(`src/codegen/standalone-global-object-carriers.ts`), which puts `Array`, `Object`, `JSON`, `Math`, `Proxy` and
+`Reflect` on it. `builtin-ctor-own-props.ts` then defines every `CTOR_STATIC_METHODS` member of the namespace as a
+real closure, and each `Math` closure emits its library body. A script-level `var` is enough to build the global
+object.
+
+Consequences: binary size for every such program, and every `Math` library port (#7566, #7665, #7895) changes the
+bytes of all of them on the JS target (gc), not only of programs that call the ported member.
+
+## Measured saving (2026-12-07)
+
+Prototype, not committed: `"Math"` removed from the namespace list in `appendStandaloneGlobalNamespaceSeeds`, on main
+124e8da0. Both sides compiled the 1366 sample programs that embed the Math bodies (the set #7895's A/B found), with
+`byte-diff-corpus`'s options (gc "default" and wasi):
+
+| | Programs | Saving per binary |
+| --- | --- | --- |
+| Upper bound (Math never seeded) | 1366 / 1366, 0 compile failures | median 25.7 KB (8.3 % of a median 309 KB), max 28.9 KB; 35.2 MB in all |
+| Conservative predicate (estimated by source regex, every `this` counted) | 779 / 1366 | median 25.7 KB; 20.0 MB in all |
+| Predicate with `this` counted only where it can be the global object (estimated) | about 1218 / 1366 | median 25.7 KB; about 31.3 MB |
+
+The saving is far more than the library bodies. Seeding the namespace also builds every member's closure, its
+`ToNumber` adapter and the property records. The three programs whose saving is under 1 KB name `Math` themselves
+(`playground/examples/js/builtins.ts` among them), which confirms that a static `Math.x` does not go through the realm
+object. Which arm makes the predicate true, over those 1366: `this` 391, dynamic code (`eval`, `Function`) 194, a
+global-object name (`globalThis`, `self`, `window`, `global`) 79, `with` 23, `Math` 15.
+
+A real test262 run goes through the harness, which itself names the global object, so the saving there is small. The
+saving is for ordinary programs.
+
+## Implementation Plan
+
+A Wasm module cannot add a function at run time, so the bodies cannot be created lazily. The route is static: seed the
+realm's `Math` namespace only when the program can reach it through the realm object.
+
+- **Predicate**, in `src/shared/intrinsic-prototype-writes.ts`. That walk already computes `spelledNames`,
+  `dynamicCodeReferences`, `reflective` (which includes `with`) and `globalObjectEscapes` once per source file, so the
+  predicate extends it instead of adding a second scan. The new export is
+  `sourceMayReachNamespaceDynamically(sourceFile, name)`. It is true when any of these hold:
+  1. `spelledNames.has(name)`: `Math` as a reference, binding, key or string (`typeof Math`, `this.Math`,
+     `"Math" in globalThis`, `{ Math: 1 }`);
+  2. `dynamicCodeReferences.length > 0`: `eval` (direct or indirect) or `Function`, by any name route;
+  3. a `with` statement;
+  4. a new read-side flag, `globalObjectMayBeRead`. It is set by any use of `globalThis`, `self`, `window` or
+     `global` other than a member access with a static name, and by any `this` that can be the global object: `this`
+     at script top level or in a non-strict, non-method, non-arrow function, counted conservatively wherever the walk
+     cannot prove a receiver. The existing `globalObjectEscapes` answers the write question (#7487), so it is not
+     reused as is: a computed read such as `globalThis[k]` must count here.
+  A multi-file program asks every source file. A module (`.mjs`) has no script `this`, so arm 4 counts only its
+  global-object names.
+- **Gate**, in `appendStandaloneGlobalNamespaceSeeds` (`src/codegen/standalone-global-object-carriers.ts`). It skips
+  `Math` when no source file of the compile may reach it. The question comes from the compile's source files, as for
+  the other consumers of the walk. No other namespace is gated in this issue; `Array`, `Object`, `JSON`, `Proxy` and
+  `Reflect` carry no library bodies, and each would need its own measurement.
+- **Unchanged**: static `Math.x` reads and calls (the ambient path and the IR's Math arm), and the Prepared path, which
+  builds its own realm. The gate is checked there anyway: `prepared-byte-identity` must stay identical.
+- **Tests**, `tests/issue-7897-math-namespace-gate.test.ts`, on gc and standalone:
+  - one row per predicate arm, each reaching `Math` that way and checking it works: `globalThis["Ma" + "th"].abs(-2)`,
+    `eval("Math.abs(-2)")`, `Function("return Math")().abs(-2)`, `with (globalThis) Math.abs(-2)`,
+    `(function () { return this; })().Math.abs(-2)` in sloppy code, `Object.getOwnPropertyNames(globalThis)` containing
+    `"Math"`, `"Math" in this`;
+  - one row asserting that a program with a script `var` and none of the arms contains no `Math_*` body;
+  - one row asserting that same program's observable behaviour is unchanged.
+
+## Acceptance criteria
+
+- test262, both targets: the gc lane and the standalone lane (ordinary pipeline), and the Prepared IR lane for the
+  current edition. No pass → not-pass row on any of them.
+- Byte A/B on the sample corpus: every changed binary listed, with the reason (expected: the gated programs shrink by
+  about 25 KB each, nothing else changes).
+- `prepared-byte-identity`: identical. acorn M1/M2. Node 25.
+- Owner OK for the gc byte change before merge.
+- Code quality per the IR rule: one predicate in the existing walk, no second scan, one gate.
