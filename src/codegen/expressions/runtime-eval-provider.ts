@@ -55,9 +55,7 @@ import { foldedEvalStaticSyntaxError } from "../../frontend/eval/script.js";
 import { parseEvalScript, providerOwnsEvalDeclarations } from "./eval-script.js";
 import { isRuntimeEvalProviderAbsent } from "./standalone-dynamic-code.js";
 import { emitUndefined, ensureLateImport, flushLateImportShifts } from "./late-imports.js";
-
-/** Core-Wasm provider namespace owned by #2928/#2527. */
-export const RUNTIME_EVAL_IMPORT_MODULE = "js2wasm:runtime-eval";
+import { RUNTIME_EVAL_IMPORT_MODULE } from "../../shared/contracts/runtime-eval-abi.js";
 
 /**
  * Build the program's runtime-eval boundary plan and enable the callable boundary it requires. The source tags

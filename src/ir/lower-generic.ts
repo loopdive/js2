@@ -3788,6 +3788,10 @@ export function lowerIrFunctionBody<S, Slot>(
         });
         return;
       }
+      case "gen.start":
+      case "gen.yield":
+        // invariant (producer-promise): the generator producer turns these into plan suspends (#7850).
+        throw new Error(`ir/lower: ${instr.kind} in ${func.name} was not split into a generator plan`);
       // (#4070) Exhaustiveness gate — the highest-severity one in the IR.
       // This switch returns `void`, so nothing in the type system forced it to
       // be total: a new IR instruction kind without a case here used to fall
@@ -3964,6 +3968,7 @@ export function lowerIrFunctionBody<S, Slot>(
 function collectIrUses(instr: IrInstr): readonly IrValueId[] {
   switch (instr.kind) {
     case "const":
+    case "gen.start":
       return [];
     case "call":
       return instr.args;
@@ -4173,6 +4178,7 @@ function collectIrUses(instr: IrInstr): readonly IrValueId[] {
     // microtask-queue calls; until then they're never emitted by
     // from-ast and never reach the lowerer.
     case "await":
+    case "gen.yield":
       return [instr.operand];
     case "async.return":
       return [instr.value];

@@ -118,8 +118,12 @@ export function lowerPreparedIn(
   if (endsInThrow(expr.left)) return unread();
   const receiver = lower(expr.right);
   if (endsInThrow(expr.right)) return unread();
-  const operands = [box(receiver, expr.right), box(key, expr.left)];
-  const result = builder.emitCall(irRuntimeFuncRef(IR_DYNAMIC_IN), operands, irBool());
+  return emitPreparedHasProperty(builder, box(receiver, expr.right), box(key, expr.left));
+}
+
+/** Shared by the in operator and Object Environment Record binding resolution. */
+export function emitPreparedHasProperty(builder: IrFunctionBuilder, receiver: IrValueId, key: IrValueId): IrValueId {
+  const result = builder.emitCall(irRuntimeFuncRef(IR_DYNAMIC_IN), [receiver, key], irBool());
   if (result === null) throw new Error("Prepared has-property helper returned no value");
   return result;
 }
