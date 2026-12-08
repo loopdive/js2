@@ -266,6 +266,8 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+/** (#7920) String.prototype.match: for a non-global RegExp its answer is `exec`'s match Array. */
+export const STRING_MATCH_METHOD = "match";
 /**
  * (#7739) %RegExp.prototype%'s getter-only accessors (§22.2.6): `flags`, the flag getters (`RE_FLAGS`, in `flags`'
  * order) and `source`, whose answer for %RegExp.prototype% itself is `"(?:)"`.
@@ -293,6 +295,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "trim",
   "indexOf",
   "lastIndexOf",
+  STRING_MATCH_METHOD,
   "replace",
   "charCodeAt",
   "charAt",
