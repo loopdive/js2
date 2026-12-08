@@ -62,5 +62,7 @@ canonicalization makes the 130 declarations one type at run time.
   all: `tests/canonical-recgroup.test.ts`, the physical type-layout and module-reservation tests, the native builtin
   function tests and the slot-read tests.
 - Acorn self-parse (`/home/user/bench/acorn-ir-bench2.mjs`: one compile of `acorn.mjs` plus a `parseSelf` export,
-  30 warm calls, alternating runs of saved binaries). The base is main + #7985, median ≈ 575 ms. With this change it
-  is ≈ 450 ms, about 20 % less. A first experiment that tested only one metadata type gave the same figure.
+  30 warm calls; three alternating runs of the saved binaries on a 4-core cloud box, Node 22). The base is main
+  `c4f551f9`. Fastest call: base 407–417 ms, this change 288–304 ms, about 28 % less. Medians are noisier on the
+  shared box: base 431–560 ms, this change 327–427 ms. V8 on the same box: 7–12 ms. The module also shrinks from
+  4,370,288 to 4,369,261 bytes.
