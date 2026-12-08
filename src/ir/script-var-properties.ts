@@ -118,10 +118,11 @@ export function scriptVarProperties(
 
 /**
  * (#7372 slice 3) The names an assignment writes as properties of the global object (§6.2.5.6 PutValue on an
- * unresolvable reference: sloppy code creates the property, strict code throws while it is absent): no declaration
- * anywhere in the script binds them, the realm serves no global of that name, and the global object's prototype chain
- * cannot answer them. None when the script spells `eval` (code the graph does not hold may declare one) or has a
- * `with` (an object may bind one).
+ * unresolvable reference: sloppy code creates the property, strict code throws while it is absent): the checker binds
+ * them to nothing, the realm serves no global of that name, and the global object's prototype chain cannot answer
+ * them. A standard global the realm does not model (`escape`, `WeakRef`) is kept out by the first rule: the program's
+ * lib declares it. None when the script spells `eval` (code the graph does not hold may declare one) or has a `with`
+ * (an object may bind one).
  */
 function implicitScriptGlobals(checker: ts.TypeChecker, script: ts.SourceFile): ReadonlySet<string> {
   const created = new Set<string>();
@@ -141,8 +142,6 @@ function implicitScriptGlobals(checker: ts.TypeChecker, script: ts.SourceFile): 
           isProvidedGlobalName(name) ||
           REALM_GLOBAL_NAMES.has(name) ||
           OBJECT_PROTOTYPE_KEYS.has(name) ||
-          Object.hasOwn(Object.prototype, name) ||
-          name === "globalThis" ||
           name === "arguments"
         )
           excluded.add(name);

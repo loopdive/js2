@@ -44,25 +44,29 @@ const object = (d: BuiltinFunctionPrototypeOperands, local: number): Instr[] => 
  * (`createdKeyMiss`), so the walk continues to the seeded parent.
  */
 const parentLink = (d: BuiltinFunctionPrototypeOperands, cursor: number, key?: number): Instr[] => {
-  const known: Instr[] = [
-    ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
-      get(cursor),
-      { op: "global.get", index: singleton },
-      call(d.sameValue),
-      { op: "br_if", depth: 0 },
-    ]),
-    ...(key === undefined ? [] : createdKeyMiss(d, cursor, key, 0)),
-  ];
+  const unmodelled = abortIfUnmodelled(
+    d,
+    object(d, cursor),
+    key === undefined ? [] : createdKeyMiss(d, cursor, key, 0),
+  );
   return [
-    ...(known.length
+    ...(d.partialObjectShapes.length
       ? [
           {
             op: "block",
             blockType: empty,
-            body: [...known, ...abortIfUnmodelled(d, object(d, cursor))],
+            body: [
+              ...d.partialObjectShapes.flatMap(({ singleton }): Instr[] => [
+                get(cursor),
+                { op: "global.get", index: singleton },
+                call(d.sameValue),
+                { op: "br_if", depth: 0 },
+              ]),
+              ...unmodelled,
+            ],
           } satisfies Instr,
         ]
-      : abortIfUnmodelled(d, object(d, cursor))),
+      : unmodelled),
     ...object(d, cursor),
     { op: "struct.get", typeIdx: d.objectTypeIdx, fieldIdx: 0 },
     { op: "extern.convert_any" },

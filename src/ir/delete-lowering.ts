@@ -9,6 +9,7 @@ import type { IrFromAstResolver } from "./from-ast.js";
 import { JS_TAG_IDS } from "./js-tag-domain.js";
 import { irDynamic, irVal, type IrType, type IrValueId } from "./nodes.js";
 import { demoteToLegacy } from "./outcomes.js";
+import { scriptProperty } from "./script-property-reference.js";
 
 const IR_BOOL = irBool();
 
@@ -71,7 +72,8 @@ function lowerDynamicDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): 
  * declarative binding, or a script `var` / function the global object holds non-configurable: `false`, the name
  * unevaluated (steps 3–4; strict code rejects the form early). Any other expression is evaluated and answers `true`
  * (step 2). A `with` binding (an object environment's, whose [[Delete]] can remove it) and a name only the global
- * object holds refuse by name. Returns null for a property reference.
+ * object holds refuse by name, except (#7372 slice 3) a name only a write creates. Returns null for a property
+ * reference.
  */
 function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringHost): IrValueId | null {
   const operand = skipOuterExpressions(expr.expression);
@@ -81,6 +83,8 @@ function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringH
     return cx.builder.emitConst({ kind: "bool", value: true }, IR_BOOL);
   }
   const read = cx.classifyIdentifier(operand);
+  if (read.kind === "script-property" && cx.resolver?.scriptPropertyMayBeAbsent?.(operand))
+    return lowerCreatedGlobalDelete(expr, operand, cx);
   if (read.kind === "scope" && read.binding.kind === "withField")
     demoteToLegacy("body-shape-rejected", `ir/from-ast: delete of a with-scope binding in ${cx.funcName}`);
   // An unshadowed `arguments` inside a non-arrow function is that function's own binding.
@@ -99,6 +103,18 @@ function lowerReferencelessDelete(expr: ts.DeleteExpression, cx: DeleteLoweringH
       `ir/from-ast: delete of "${operand.text}", which names no binding this lowering resolves, in ${cx.funcName}`,
     );
   return cx.builder.emitConst({ kind: "bool", value: false }, IR_BOOL);
+}
+
+/**
+ * (#7372 slice 3) `delete x` of a name only a sloppy write creates: the global object Environment Record's
+ * DeleteBinding (§9.1.1.4.7), the [[Delete]] of its configurable property, `true` while it is absent.
+ */
+function lowerCreatedGlobalDelete(expr: ts.DeleteExpression, name: ts.Identifier, cx: DeleteLoweringHost): IrValueId {
+  const symbol = cx.resolver?.dynamicDeleteSymbol?.(expr);
+  if (symbol === undefined)
+    demoteToLegacy("body-shape-rejected", `ir/from-ast: delete of "${name.text}" has no [[Delete]] in ${cx.funcName}`);
+  const { target, key } = scriptProperty(name.text, cx);
+  return cx.builder.emitCall(irRuntimeFuncRef(symbol), [target, key], irVal({ kind: "i32", boolean: true }))!;
 }
 
 /**

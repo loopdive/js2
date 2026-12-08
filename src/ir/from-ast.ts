@@ -12908,7 +12908,8 @@ function storeIdentifierWrite(
   if (target.kind === "script-property") {
     const { target, key, sloppy } = scriptProperty(id.text, cx);
     const result = value.lower(irDynamic());
-    // (#7372 slice 3) Strict PutValue of a name no binding answers yet throws (§6.2.5.6 step 3.a).
+    // (#7372 slice 3) Strict PutValue of an unresolvable name throws (§6.2.5.6 step 3.a); tested after the right side,
+    // as V8 does, where the spec resolves the reference first.
     if (!sloppy) throwIfUnresolvable(id, { target, key }, cx);
     cx.builder.emitDynMemberSet(target, key, boxDynamicStoreOperand(result, rhs, cx), sloppy);
     return result;

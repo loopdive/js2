@@ -42,6 +42,8 @@ const cases = [
     `function s() { y = 1; } function t() { "use strict"; y = 2; } s(); t();`,
     `y !== 2`,
   ],
+  ["delete removes a created property", `x = 1; if (delete x !== true) throw 1; ${referenceError("x")}`, `"x" in this`],
+  ["delete of an absent name answers true", `if (delete x !== true) throw 1; x = 1;`, `x !== 1`],
 ] as const;
 
 describe("#7372 slice 3: assignments to undeclared names on the Prepared path", () => {

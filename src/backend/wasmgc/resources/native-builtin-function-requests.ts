@@ -250,39 +250,37 @@ function validateRequirements(input: NativeBuiltinFunctionRequirements): void {
     }
   }
   for (const object of input.objects ?? []) {
-    const created = object.createdProperties;
-    if (
-      created !== undefined &&
-      (object.id !== GLOBAL_OBJECT_ID ||
-        object.identityOnly !== true ||
-        !Array.isArray(created) ||
-        created.length === 0 ||
-        new Set(created).size !== created.length ||
-        created.some(
-          (name) =>
-            typeof name !== "string" ||
-            name.length === 0 ||
-            object.scriptProperties?.includes(name) ||
-            object.properties.some(({ key }) => name === key),
-        ))
-    )
+    if (!validGlobalKeys(object, object.scriptProperties, [])) fail("invalid Script global property allocation");
+    if (!validGlobalKeys(object, object.createdProperties, object.scriptProperties ?? []))
       fail("invalid created Script global property");
-    const names = object.scriptProperties;
-    if (
-      names !== undefined &&
-      (object.id !== GLOBAL_OBJECT_ID ||
-        object.identityOnly !== true ||
-        !Array.isArray(names) ||
-        names.length === 0 ||
-        new Set(names).size !== names.length ||
-        names.some(
-          (name) => typeof name !== "string" || name.length === 0 || object.properties.some(({ key }) => name === key),
-        ))
-    )
-      fail("invalid Script global property allocation");
   }
   if (input.intrinsics[0]?.behavior !== "function-prototype")
     fail("Function.prototype must establish the realm anchor");
+}
+/**
+ * (#7609, #7372 slice 3) A list of the global object's Script keys: absent, or distinct non-empty names on the
+ * identity-only global object that none of its catalog properties and none of `disjointFrom` name.
+ */
+function validGlobalKeys(
+  object: NativeBuiltinObject,
+  names: readonly string[] | undefined,
+  disjointFrom: readonly string[],
+): boolean {
+  return (
+    names === undefined ||
+    (object.id === GLOBAL_OBJECT_ID &&
+      object.identityOnly === true &&
+      Array.isArray(names) &&
+      names.length > 0 &&
+      new Set(names).size === names.length &&
+      names.every(
+        (name) =>
+          typeof name === "string" &&
+          name.length > 0 &&
+          !disjointFrom.includes(name) &&
+          !object.properties.some(({ key }) => name === key),
+      ))
+  );
 }
 function freezeData<T>(value: T): T {
   if (value && typeof value === "object") {

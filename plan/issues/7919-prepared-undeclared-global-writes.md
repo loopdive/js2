@@ -44,7 +44,9 @@ Semantics (§6.2.5.5 GetValue, §6.2.5.6 PutValue, §9.1.1.4 the global Environm
   object is HasProperty);
 - `typeof` of the absent name answers `"undefined"`.
 
-Structure (no new module; each piece extends the mechanism #7949 built for observed Script `var`s):
+Structure (each piece extends the mechanism #7949 built for observed Script `var`s; one module,
+`src/ir/script-property-reference.ts`, takes #7949's `scriptProperty` out of from-ast.ts together with the new
+presence test, so the god-file does not grow):
 
 - `src/ir/script-var-properties.ts`: `implicitScriptGlobals` finds the names (an assignment target the checker binds
   to nothing; not a provided or realm global, not an `Object.prototype` key, not `globalThis` / `arguments`; none
@@ -53,7 +55,9 @@ Structure (no new module; each piece extends the mechanism #7949 built for obser
 - `src/ir/from-ast.ts`: the existing `script-property` arms. One helper, `throwIfUnresolvable`, emits the
   HasProperty test (`emitPreparedHasProperty`, shared with `in`) and the existing `lowerUnresolvableRead` throw; the
   read, compound and update arms take the reference through `scriptPropertyReference`, a strict store calls the
-  helper after its right-hand side. `typeof` reads without the test.
+  helper after its right-hand side (V8's order). `typeof` reads without the test.
+- `src/ir/delete-lowering.ts`: `delete x` of such a name is the realm's [[Delete]] of the global object's property
+  (configurable), not the `false` a declared Script `var` answers.
 - Startup plan (`IrModuleInitPlan.createdProperties`), its two validators, the realm description
   (`createdProperties`) and the kernel's object row carry the names to the realm.
 - Runtime: the global object stays identity-only. One helper, `createdKeyMiss`
