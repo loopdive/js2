@@ -995,6 +995,9 @@ function dateRows(): NativeRealmIntrinsic[] {
       ]),
       knownStringShape: true as const,
       identityOnly: ["constructor", ...DATE_TIME_METHODS],
+      // (#7918) §21.4.4 and B.2.3: the row lists every string own name, so a read of another key follows the real
+      // [[Prototype]] link to %Object.prototype% (`hasOwnProperty`, `isPrototypeOf`, ...).
+      initialStringKeys: ["constructor", ...[...time, ...other, ...legacy].map(([name]) => name)],
     },
     ...members("Date", statics),
     ...members("Date.prototype", time),

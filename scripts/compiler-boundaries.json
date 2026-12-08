@@ -518,6 +518,7 @@
         "src/runtime/wasmgc/values/builtin-function-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-property-bodies.ts",
         "src/runtime/wasmgc/values/builtin-function-prototype-bodies.ts",
+        "src/runtime/wasmgc/values/hinted-data-get.ts",
         "src/runtime/wasmgc/values/create-list-from-array-like-body.ts",
         "src/runtime/wasmgc/values/function-prototype-invoker-bodies.ts",
         "src/runtime/wasmgc/values/realm-object-layouts.ts",
@@ -529,6 +530,7 @@
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
+        "src/runtime/wasmgc/values/regexp-word-buckets.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
@@ -1973,6 +1975,7 @@
         "src/runtime/wasmgc/values/regexp-vm-bodies.ts",
         "src/runtime/wasmgc/values/regexp-search-body.ts",
         "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
+        "src/runtime/wasmgc/values/regexp-word-buckets.ts",
         "src/runtime/wasmgc/values/regexp-test-body.ts",
         "src/runtime/wasmgc/values/realm-regexp-result.ts",
         "src/runtime/wasmgc/values/realm-regexp-replace.ts",
@@ -12132,6 +12135,14 @@
       "layer": "wasm-emit"
     },
     {
+      "path": "src/emit/internal-gc-carriers.ts",
+      "state": "unmigrated",
+      "layer": "wasm-emit",
+      "destination": "wasm-emit",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Encode-time projection of private standalone carriers to native GC references (#7769); moves to src/wasm/emit with resolve-layout once WasmModule leaves the mixed ir/types model."
+    },
+    {
       "path": "src/emit/resolve-layout.ts",
       "state": "unmigrated",
       "layer": "wasm-emit",
@@ -17601,6 +17612,11 @@
       "layer": "native-runtime"
     },
     {
+      "path": "src/runtime/wasmgc/values/hinted-data-get.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
       "path": "src/backend/wasmgc/resources/native-invocation-substrate.ts",
       "state": "clean",
       "layer": "backend-wasmgc"
@@ -17717,6 +17733,11 @@
     },
     {
       "path": "src/ir/core/date-callables.ts",
+      "state": "clean",
+      "layer": "ir-core"
+    },
+    {
+      "path": "src/ir/core/switch-table.ts",
       "state": "clean",
       "layer": "ir-core"
     },
@@ -18816,6 +18837,11 @@
     },
     {
       "path": "src/runtime/wasmgc/values/regexp-indexed-alternatives.ts",
+      "state": "clean",
+      "layer": "native-runtime"
+    },
+    {
+      "path": "src/runtime/wasmgc/values/regexp-word-buckets.ts",
       "state": "clean",
       "layer": "native-runtime"
     },

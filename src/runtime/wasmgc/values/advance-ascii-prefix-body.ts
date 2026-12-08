@@ -42,6 +42,11 @@ export function buildAdvanceAsciiPrefixDefinition(
   const k = d.kernel;
   const { anyStrTypeIdx, nativeStrTypeIdx, nativeStrDataTypeIdx } = d.strings;
   const { objectTypeIdx: obj, entryTypeIdx: entry } = k;
+  // Operands: the receiver and its keys (methods: two verified source methods with their identities), then the
+  // accepted and the exiting ASCII bitmaps, four i32 words each.
+  const accepted = mode.kind === "methods" ? 7 : 3;
+  const exits = accepted + 4;
+  const firstLocal = exits + 4;
   const [
     raw,
     receiver,
@@ -57,7 +62,7 @@ export function buildAdvanceAsciiPrefixDefinition(
     character,
     consumed,
     input,
-  ] = [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+  ] = Array.from({ length: 14 }, (_, index) => firstLocal + index);
   const ref = (typeIdx: number) => ({ kind: "ref_null" as const, typeIdx });
   const locals: LocalDef[] = [
     { name: "value", type: { kind: "anyref" } },
@@ -169,7 +174,7 @@ export function buildAdvanceAsciiPrefixDefinition(
     n(128),
     { op: "i32.ge_u" },
     miss(1),
-    ...matches(mode.kind === "methods" ? 7 : 3),
+    ...matches(accepted),
     { op: "i32.eqz" },
     miss(1),
     get(cursor),
@@ -284,20 +289,20 @@ export function buildAdvanceAsciiPrefixDefinition(
           get(start),
           { op: "i32.sub" },
           tee(consumed),
+          { op: "if", blockType: empty, then: publish },
+          get(cursor),
+          get(length),
+          { op: "i32.ge_u" },
+          {
+            op: "if",
+            blockType: { kind: "val", type: i32 },
+            then: [n(1)],
+            else: [get(character), n(128), { op: "i32.lt_u" }, ...matches(exits), { op: "i32.and" }],
+          },
+          // The low bit marks completion: EOF or a proven exit. Methods also report the consumed count above it.
           ...(mode.kind === "methods"
-            ? ([{ op: "i32.eqz" }, miss(), ...publish, get(consumed)] satisfies Instr[])
-            : ([
-                { op: "if", blockType: empty, then: publish },
-                get(cursor),
-                get(length),
-                { op: "i32.ge_u" },
-                { op: "if", blockType: empty, then: [n(1), { op: "return" }] },
-                get(character),
-                n(128),
-                { op: "i32.lt_u" },
-                ...matches(7),
-                { op: "i32.and" },
-              ] satisfies Instr[])),
+            ? ([get(consumed), n(1), { op: "i32.shl" }, { op: "i32.or" }] satisfies Instr[])
+            : []),
           { op: "return" },
         ],
       },
