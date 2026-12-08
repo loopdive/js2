@@ -7,7 +7,11 @@
 // names it.
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, it, vi } from "vitest";
-import { initialObjectStringKeys, REGEXP_PROTOTYPE_ID } from "../src/runtime/contracts/native-realm-catalog.js";
+import {
+  DATE_PROTOTYPE_ID,
+  initialObjectStringKeys,
+  REGEXP_PROTOTYPE_ID,
+} from "../src/runtime/contracts/native-realm-catalog.js";
 import {
   abortsAtRunTime,
   agreesWithNode,
@@ -66,6 +70,28 @@ it("lists every initial string own name of RegExp.prototype, including the legac
     Object.getOwnPropertyNames(RegExp.prototype).sort(),
   );
 });
+
+// Node 22 has no Temporal, so its list lacks the one ES2026 name `toTemporalInstant`.
+it("lists every initial string own name of Date.prototype, including the Annex B names", () => {
+  expect([...initialObjectStringKeys(DATE_PROTOTYPE_ID)!].sort()).toEqual(
+    [...Object.getOwnPropertyNames(Date.prototype), "toTemporalInstant"].sort(),
+  );
+});
+
+it(
+  "inherits Object methods across Date.prototype",
+  async () => {
+    await agreesWithNode(
+      `var p = Date.prototype;
+var out = String(p.hasOwnProperty === Object.prototype.hasOwnProperty) + ":" + p.hasOwnProperty("getTime") + ":" +
+  p.hasOwnProperty("probe") + ":" + p.propertyIsEnumerable("getTime") + ":" + p.isPrototypeOf(new Date(0));`,
+      true,
+      runnerOptions(),
+      freshRealmOut,
+    );
+  },
+  SLOW,
+);
 
 it(
   "inherits Object methods across RegExp.prototype and observes an inherited replacement",
