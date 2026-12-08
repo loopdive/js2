@@ -130,7 +130,7 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   // (an accessor).
   "js.object.advance-ascii-prefix": declaration(
     "js.object.advance-ascii-prefix",
-    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32],
+    [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32, I32, I32, I32, I32],
     [I32],
   ),
   "js.object.init-ascii-method": declaration(

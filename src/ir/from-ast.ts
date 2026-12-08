@@ -11244,8 +11244,12 @@ function coerceLoopCondToBool(
   demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: ${loopKind} condition must be bool in ${cx.funcName}`);
 }
 
-/** Try the checked scalar prefix before the source's ordinary loop, which still owns every miss. */
-function emitAsciiPrefixBeforeLoop(stmt: ts.WhileStatement, cx: LowerCtx, body: readonly IrInstr[]): void {
+/** Try the checked scalar prefix before the source's ordinary loop. Its result proves a terminal read or EOF. */
+function emitAsciiPrefixBeforeLoop(
+  stmt: ts.WhileStatement,
+  cx: LowerCtx,
+  body: readonly IrInstr[],
+): IrValueId | undefined {
   if (!functionObjects.onPreparedDynamicLane(cx.resolver)) return;
   const receiver = cx.scope.get("this");
   if (receiver?.kind !== "local") return;
@@ -11279,17 +11283,21 @@ function emitAsciiPrefixBeforeLoop(stmt: ts.WhileStatement, cx: LowerCtx, body: 
     [
       b.emitCoerceToExternref(receiver.value),
       ...literals.map((value) => b.emitCoerceToExternref(b.emitStringConst(value))),
-      ...plan.bitmap.map((value) => b.emitConst({ kind: "i32", value }, IR_I32)),
+      ...[...plan.bitmap, ...plan.exit].map((value) => b.emitConst({ kind: "i32", value }, IR_I32)),
     ],
     IR_I32,
   )!;
+  const number = (value: number) => b.emitConst({ kind: "i32", value }, IR_I32);
+  // The low result bit marks completion. The remaining bits count consumed code units.
+  const complete = b.emitBinary("i32.and", count, number(1), IR_BOOL);
   if (flag?.kind === "slot") {
-    const consumed = b.emitBinary("i32.ne", count, b.emitConst({ kind: "i32", value: 0 }, IR_I32), IR_BOOL);
+    const consumed = b.emitBinary("i32.ge_u", count, number(2), IR_BOOL);
     const clear = b.collectBodyInstrs(() =>
       b.emitSlotWrite(flag.slotIndex, b.emitConst({ kind: "bool", value: false }, IR_BOOL)),
     );
     b.emitIfStmt({ cond: consumed, then: clear, else: [] });
   }
+  return complete;
 }
 
 function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {
@@ -11329,13 +11337,22 @@ function lowerWhileStatement(stmt: ts.WhileStatement, cx: LowerCtx): void {
   const bodyInstrs = loopCx.builder.collectBodyInstrs(() => {
     lowerStmt(stmt.statement, bodyCx);
   });
-  emitAsciiPrefixBeforeLoop(stmt, loopCx, bodyInstrs);
-  loopCx.builder.emitWhileLoop({
-    cond: condInstrs,
-    condValue: condResult,
-    body: bodyInstrs,
-    loopLabel,
-  });
+  const complete = emitAsciiPrefixBeforeLoop(stmt, loopCx, bodyInstrs);
+  const condValue = condResult;
+  const emitLoop = () =>
+    loopCx.builder.emitWhileLoop({
+      cond: condInstrs,
+      condValue,
+      body: bodyInstrs,
+      loopLabel,
+    });
+  if (complete === undefined) emitLoop();
+  else
+    loopCx.builder.emitIfStmt({
+      cond: complete,
+      then: [],
+      else: loopCx.builder.collectBodyInstrs(emitLoop),
+    });
   joinScopeStringEncodingFacts(cx.scope, [loopCx.scope]);
 }
 
