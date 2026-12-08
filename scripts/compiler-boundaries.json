@@ -150,7 +150,9 @@
         "src/ir/analysis/alloc-verification.ts",
         "src/ir/analysis/nested-stackification.ts",
         "src/ir/analysis/backend-legality.ts",
-        "src/ir/analysis/value-types.ts"
+        "src/ir/analysis/value-types.ts",
+        "src/ir/analysis/slot-ssa.ts",
+        "src/ir/analysis/induction.ts"
       ],
       "required": true,
       "entries": [
@@ -13159,6 +13161,14 @@
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
     },
     {
+      "path": "src/ir/lexical-block-eval.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7363",
+      "nextBoundary": "Move eval declaration and global-receiver proofs into the frontend with prepared Script admission."
+    },
+    {
       "path": "src/ir/isolated-activation-eval.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13599,6 +13609,14 @@
       "nextBoundary": "Keep the Script producer's Object Environment Record resolution on the shared property-presence and write operations as more statement shapes gain support."
     },
     {
+      "path": "src/ir/lowering/abrupt-exits.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "compiler",
+      "owner": "7734",
+      "nextBoundary": "Abrupt-exit and finally-completion lowering uses an injected emitter and only type-imports the IR nodes, value types and the backend emitter contract; establish a complete generic lowering contract closure before activation."
+    },
+    {
       "path": "src/ir/lower.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13943,6 +13961,14 @@
       "nextBoundary": "JavaScript producer for the open-object carrier (#7128 S1): emits the canonical runtime callable bindings; separate runtime-provider preparation from pure IR contracts."
     },
     {
+      "path": "src/ir/throw-reference-error.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-core",
+      "owner": "7776",
+      "nextBoundary": "Builds a lexical-binding ReferenceError through the Prepared native realm or the direct runtime. Separate the constructor binding from the shared IR throw when the direct path retires."
+    },
+    {
       "path": "src/ir/throw-type-error.ts",
       "state": "unmigrated",
       "layer": "mixed-needs-split",
@@ -13989,6 +14015,14 @@
       "destination": "ir-core",
       "owner": "3518-coordinator",
       "nextBoundary": "Separate pure IR contracts from frontend inventory and physical/backend dependencies."
+    },
+    {
+      "path": "src/ir/passes/narrow-counters.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "ir-passes",
+      "owner": "3518-coordinator",
+      "nextBoundary": "Counter narrowing still rewrites the mixed src/ir/nodes.ts aliases; move it to ir-passes once it reads only src/ir/core/nodes.ts."
     },
     {
       "path": "src/ir/passes/gvn-core.ts",
@@ -14397,6 +14431,14 @@
       "destination": "frontend-ts",
       "owner": "7609",
       "nextBoundary": "Source-and-checker plan of the Script vars a program observes as global object properties (#7609); moves with source-dynamic-contracts.ts under frontend/ts."
+    },
+    {
+      "path": "src/ir/script-property-reference.ts",
+      "state": "unmigrated",
+      "layer": "mixed-needs-split",
+      "destination": "frontend-ts",
+      "owner": "7919",
+      "nextBoundary": "The from-ast lowering of a bare name that is a global object property (#7949, #7919): the reference and its presence test; moves with from-ast.ts."
     },
     {
       "path": "src/ir/program-startup-proof.ts",
@@ -18484,6 +18526,16 @@
       "path": "src/ir/program/typeof-comparisons.ts",
       "state": "clean",
       "layer": "ir-program"
+    },
+    {
+      "path": "src/ir/analysis/slot-ssa.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
+    },
+    {
+      "path": "src/ir/analysis/induction.ts",
+      "state": "clean",
+      "layer": "ir-analysis"
     },
     {
       "path": "src/ir/analysis/value-types.ts",

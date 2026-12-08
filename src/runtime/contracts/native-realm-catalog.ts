@@ -244,9 +244,11 @@ export type NativeWrapperConstructor = (typeof NATIVE_WRAPPER_CONSTRUCTORS)[numb
 /**
  * (#7561) What `js.object.wrapper-data(object, method, selector)` answers: an object's [[StringData]] /
  * [[NumberData]] / [[BooleanData]] (`undefined` for any other object), or thisXValue of `object` where `method` is a
- * held wrapper prototype's `valueOf` / `toString` (`null` for any other method).
+ * held wrapper prototype's `valueOf` / `toString` (`null` for any other method). `stringIndexChain` answers the
+ * data of the String wrapper that supplies the given virtual index, or `undefined`. Its second operand is the
+ * canonical key, so a preceding ordinary own property can finish the search.
  */
-export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2 } as const;
+export const WRAPPER_DATA = { slot: 0, valueOf: 1, toString: 2, stringIndexChain: 3 } as const;
 /**
  * (#7692) The access `js.object.unheld(object, key, selector)` asks for: whether a member the realm left out answers
  * it in the realm's stead, before any property `object`'s chain holds. A read meets one anywhere on the chain; a
@@ -287,6 +289,8 @@ export const REGEXP_ID = "%RegExp%";
 export const REGEXP_PROTOTYPE_ID = "%RegExp.prototype%";
 export const REGEXP_TEST_METHOD = "test";
 export const REGEXP_EXEC_METHOD = "exec";
+/** (#7920) String.prototype.match: for a non-global RegExp its answer is `exec`'s match Array. */
+export const STRING_MATCH_METHOD = "match";
 /**
  * (#7739) %RegExp.prototype%'s getter-only accessors (§22.2.6): `flags`, the flag getters (`RE_FLAGS`, in `flags`'
  * order) and `source`, whose answer for %RegExp.prototype% itself is `"(?:)"`.
@@ -314,6 +318,7 @@ export const NATIVE_STRING_PROTOTYPE_ALGORITHMS = [
   "trim",
   "indexOf",
   "lastIndexOf",
+  STRING_MATCH_METHOD,
   "replace",
   "charCodeAt",
   "charAt",

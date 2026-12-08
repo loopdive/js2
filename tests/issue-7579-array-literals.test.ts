@@ -222,7 +222,6 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ],
     ["a computed __proto__ write", 'var o = {}, k = "__proto__"; o[k] = { z: 1 }; var out = String(o.z);'],
     // A String object's index properties are not built (#7350 B3c); a string's are read (#7693, below).
-    ["a computed key past a String object's length", 'var s = new String("ab"), i = 2; var out = String(s[i]);'],
     // V8's message renders an object key its own way (`#<Object>`, a function's source, or nothing).
     [
       "a nullish receiver with an object key",
@@ -238,10 +237,11 @@ describe("#7579 — what this slice leaves out aborts or refuses", () => {
     ],
   ])("aborts %s", async (_label, body) => aborts(body), SLOW);
 
-  // (#7693) A string's own index keys, the run-time abort here before.
+  // (#7693) A string's and a String object's index keys, the run-time abort here before.
   it.each([
     ["a computed key on a primitive", 'var s = "ab", i = 1; var out = s[i];'],
     ["a computed key past a string's length", 'var s = "ab", i = 2; var out = String(s[i]);'],
+    ["a computed key past a String object's length", 'var s = new String("ab"), i = 2; var out = String(s[i]);'],
   ])("reads %s", async (_label, body) => agrees(body), SLOW);
 
   it.each([

@@ -131,6 +131,11 @@ const DECLARATIONS: Readonly<Record<OrdinaryObjectRuntimeFeature, IrRuntimeCalla
   "js.object.number-format-exact": declaration("js.object.number-format-exact", [FLAGS, I32, I32], [EXTERNAL]),
   // (#7354 O2) IsConstructor (§7.2.4) of a function object: false for one `init-function` made without [[Construct]]
   // (an accessor).
+  "js.object.ascii-switch-exit": declaration(
+    "js.object.ascii-switch-exit",
+    [EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32, I32, I32, I32, I32],
+    [I32],
+  ),
   "js.object.advance-ascii-prefix": declaration(
     "js.object.advance-ascii-prefix",
     [EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, EXTERNAL, I32, I32, I32, I32, I32, I32, I32, I32],

@@ -212,7 +212,7 @@ function seededKeys(description: NativeRealmDescription): ReadonlyMap<string, Re
         "name",
         ...familyProperties(row, entryOf, description.restrictedFunctionAccessors).map(({ key }) => key),
       ]);
-  const { objects = [], root = [] } = familyObjects(held, entryOf);
+  const { objects = [], root = [] } = familyObjects(held, entryOf, description);
   for (const { id, properties } of objects)
     add(
       id,

@@ -198,7 +198,7 @@ function constantKey(
 /** Ordinary lookup is valid when the receiver has no virtual String-wrapper indices. */
 function guardStringObjectIndices(
   b: MemberAccessBuilders,
-  { instr, recv }: MemberSite,
+  { instr, recv, key }: MemberSite,
   { operation, resultType }: Pick<Access, "operation" | "resultType">,
   name: string | undefined,
   result: IrValueId,
@@ -208,7 +208,7 @@ function guardStringObjectIndices(
   if (!b.objects.mayHoldStringObjects || (name !== undefined && !isArrayIndexKey(name))) return ordinary(result);
   const indexed = b.fresh();
   return [
-    ...stringObjectHasIndices(b, instr, recv, indexed),
+    ...stringObjectHasIndices(b, instr, recv, indexed, resultType === BOOLEAN ? undefined : key),
     b.branch(
       indexed,
       (r) => abort(`${operation} of an object that may be a String object: needs its index properties`, r),
@@ -565,6 +565,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     b.kinds.learn(key, [kind]);
     return [carried(site.key, key), key];
   };
+  const operation = `member ${mode} with a computed key`;
   const keyed = (
     receiver: "object" | "function",
     r: IrValueId,
@@ -622,8 +623,12 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
         b.branch(unheld, (t) => abort(UNPINNED_KEY, t), held, s, resultType),
       ];
     };
+    const withKey = (key: IrValueId, lookup: (out: IrValueId) => IrInstr[]): IrInstr[] =>
+      receiver === "function"
+        ? lookup(r)
+        : guardStringObjectIndices(b, { ...site, key }, { operation, resultType }, undefined, r, abort, lookup);
     const kinds = b.kindsOf(site.key);
-    if (kinds.length === 1 && kinds[0] === "string") return named(site.key, r);
+    if (kinds.length === 1 && kinds[0] === "string") return withKey(site.key, (out) => named(site.key, out));
 
     // Strings and object coercions can produce any name. Other primitives use the direct access path.
     const namedKinds = kinds.filter(
@@ -631,22 +636,25 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
     );
     const [text, key] = [b.fresh(), b.fresh()];
     const conversion = [...b.stringOf(instr, site.key, text), carried(text, key)];
-    if (namedKinds.length === kinds.length) return [...conversion, ...named(key, r)];
-    if (namedKinds.length === 0) return [...conversion, ...access(key, r)];
-    const lookup = b.fresh();
     return [
       ...conversion,
-      ...b.anyKind(instr, namedKinds, site.key, lookup),
-      b.branch(
-        lookup,
-        (out) => named(key, out),
-        (out) => access(key, out),
-        r,
-        resultType,
-      ),
+      ...withKey(key, (out) => {
+        if (namedKinds.length === kinds.length) return named(key, out);
+        if (namedKinds.length === 0) return access(key, out);
+        const lookup = b.fresh();
+        return [
+          ...b.anyKind(instr, namedKinds, site.key, lookup),
+          b.branch(
+            lookup,
+            (s) => named(key, s),
+            (s) => access(key, s),
+            out,
+            resultType,
+          ),
+        ];
+      }),
     ];
   };
-  const operation = `member ${mode} with a computed key`;
   return {
     operation,
     resultType,
@@ -681,10 +689,7 @@ function computedAccess(b: MemberAccessBuilders, site: MemberSite, strictDelete?
       return b.kindChain(instr, site.key, r, byKey, b.kindsOf(site.key), resultType);
     },
     unread,
-    object: (r, abort, throwTypeError) =>
-      guardStringObjectIndices(b, site, { operation, resultType }, undefined, r, abort, (s) =>
-        keyed("object", s, throwTypeError, abort),
-      ),
+    object: (r, abort, throwTypeError) => keyed("object", r, throwTypeError, abort),
     function: (r, throwTypeError, abort) => keyed("function", r, throwTypeError, abort),
     primitive: (kind, r) => {
       const abort = (s: IrValueId) => b.abort(instr, `${operation} of ${article(kind)}`, s);

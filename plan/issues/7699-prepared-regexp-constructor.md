@@ -3,7 +3,7 @@ id: 7699
 title: "Prepared path: new RegExp(<string>[, <string>]) builds the realm RegExp object at run time (acorn S4b)"
 status: done
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-05
 completed: 2026-12-03
 priority: high
 feasibility: medium
@@ -255,3 +255,9 @@ Bytes, against a copy of the base `9929f3db`, after the review fixes: `npm run -
 (804 programs; none constructs a RegExp). `scripts/byte-diff-corpus.mts --compare --corpus sample`: IDENTICAL, 0 rows
 differ (default 2,212 compiled + 493 failing on both, wasi 14 + 12). `--corpus regexp`: IDENTICAL, 0 rows differ,
 6,478 identical binaries (default 2,159 + 532 failing on both, standalone 2,160 + 531, wasi 2,159 + 532).
+
+## Inline object operands (2026-12-05)
+
+A direct pattern or flags object can supply its own `toString` or `valueOf`. Its ordinary data fields hold JavaScript values, even when TypeScript gives the field a contextual library signature. Leave coercion to the existing RegExp constructor. Limit the flow rule to the first level of a literal passed to the pristine constructor or call.
+
+On PR #7773 at `12e0f478e4dd`, all nine affected ES5 RegExp files failed compilation. With the change, all nine reached their tests through standalone WasmGC IR and six passed. The three remaining files (`S15.10.4.1_A8_T3`, `T4` and `T5`) trapped during property lookup. With the same change on the Acorn integration at `257e3d7d842d`, all nine passed. These are targeted file counts.
