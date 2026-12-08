@@ -290,12 +290,12 @@ function objectStaticOperands(
   };
 }
 function objectIntegrityOperands(dependencies: NativeSourceObjectDependencies, tx: PhysicalModuleReservations) {
-  const d = nativeBuiltinFunctionOperands(tx, dependencies.kernel);
+  const { kernel } = dependencies;
+  const d = nativeBuiltinFunctionOperands(tx, kernel);
   return {
     ...objectStaticOperands(dependencies, tx),
-    initializer: d.initializer,
     sameValue: d.sameValue,
-    incompleteTargets: nativePartialOwnKeyReceivers(d),
+    partialReceivers: nativePartialOwnKeyReceivers(d, kernel, kernel.requests.partialOwnKeys),
   };
 }
 function sourceFunctionInit(

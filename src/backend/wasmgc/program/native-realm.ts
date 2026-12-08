@@ -384,10 +384,15 @@ function beginRealm(
     intrinsics,
     ...familyObjects(held, entryOf, requirements.description),
   };
-  const needsOwnNames = requirements.description.objectUses.some(({ feature }) => feature === "js.object.own-names");
+  const uses = (...features: readonly string[]) =>
+    requirements.description.objectUses.some(({ feature }) => features.includes(feature));
   const requests = declareNativeBuiltinFunctionRequests(
     tx,
-    needsOwnNames ? { ...builtinRows, completeOwnNames: true } : builtinRows,
+    {
+      ...builtinRows,
+      ...(uses("js.object.own-names") ? { completeOwnNames: true as const } : {}),
+      ...(uses("js.object.set-integrity", "js.object.test-integrity") ? { completeOwnKeys: true as const } : {}),
+    },
     {
       arguments: substrate.arguments,
       argumentPlan: substrate.argumentPlan,

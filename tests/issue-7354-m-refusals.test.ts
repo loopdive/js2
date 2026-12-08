@@ -183,11 +183,6 @@ describe("#7354 M1 — refusals that stay", () => {
       "var o = {}; Object.assign(o, {});",
       gapText("Object.assign is not reachable on this path yet (#7350 B3bc)"),
     ],
-    [
-      "F44: a return inside try",
-      "function fin(v){ try { return 1; } finally { v.z; } } fin({z:1});",
-      "ir/from-ast: early return inside try/for-of-iter not in IR scope (fin)",
-    ],
   ])("refuses %s", async (_label, source, reason) => {
     expect(await refusal(source)).toContain(reason);
   });
@@ -205,5 +200,11 @@ it(
     agreesWithNode(
       "function f(v){ return Object.prototype.toString.call(v); } var s = typeof Symbol; var out = f({});",
     ),
+  180_000,
+);
+
+it(
+  "answers F44: a return inside try runs its finally",
+  () => agreesWithNode("function fin(v){ try { return 1; } finally { v.z; } } var out = String(fin({z:1}));"),
   180_000,
 );

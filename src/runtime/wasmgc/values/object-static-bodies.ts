@@ -18,7 +18,12 @@ import {
 import { CREATE_DATA_PROPERTY, type SourceObjectDefinition } from "./source-object-bodies.js";
 import { ORDINARY_OBJECT_DESCRIPTOR_ENCODING as flags } from "./ordinary-object-descriptor-common.js";
 import { I31_HEAP_TYPE } from "./prototype-receiver-bodies.js";
-import { eachOwnKey, type OwnKeyWalkOperands } from "./own-key-walk-bodies.js";
+import {
+  abortAtPartialReceivers,
+  eachOwnKey,
+  type OwnKeyWalkOperands,
+  type PartialOwnKeyReceiver,
+} from "./own-key-walk-bodies.js";
 
 export interface ObjectStaticOperands extends DescriptorRecordOperands, OwnKeyWalkOperands {
   readonly newVector: FuncHandle;
@@ -158,23 +163,10 @@ export function buildOwnDescriptorDefinition(
   };
 }
 
+/** The kernel's SameValue and the held receivers whose own keys the integrity walk cannot see all of. */
 interface OwnKeyCompleteness {
-  readonly incompleteTargets: readonly (readonly Instr[])[];
-  readonly initializer: FuncHandle;
   readonly sameValue: FuncHandle;
-}
-
-function requireCompleteOwnKeys(d: OwnKeyCompleteness, object: number): Instr[] {
-  if (!d.incompleteTargets.length) return [];
-  return [
-    call(d.initializer),
-    ...d.incompleteTargets.flatMap((target): Instr[] => [
-      get(object),
-      ...target,
-      call(d.sameValue),
-      { op: "if", blockType: { kind: "empty" }, then: [{ op: "unreachable" }] },
-    ]),
-  ];
+  readonly partialReceivers: readonly PartialOwnKeyReceiver[];
 }
 
 type IntegrityOperands = OwnKeyWalkOperands & OwnKeyCompleteness;
@@ -201,7 +193,7 @@ export function buildTestIntegrityDefinition(
       ...object,
       call(d.isExtensible),
       returnFalse,
-      ...requireCompleteOwnKeys(d, INTEGRITY_OBJECT),
+      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, object),
       ...eachOwnKey(d, object, INTEGRITY_KEYS, [
         get(INTEGRITY_KEYS.word),
         n(flags.configurable | flags.writable),
@@ -252,7 +244,7 @@ export function buildSetIntegrityDefinition(d: SetIntegrityOperands): SourceObje
   return {
     locals: [...INTEGRITY_LOCALS],
     body: [
-      ...requireCompleteOwnKeys(d, object),
+      ...abortAtPartialReceivers(d.sameValue, d.partialReceivers, [get(object)]),
       get(object),
       call(d.preventExtensions),
       { op: "i32.eqz" },
