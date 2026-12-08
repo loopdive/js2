@@ -4,6 +4,7 @@
  * source functions have [[Construct]].
  */
 import { forEachChild, ts } from "../ts-api.js";
+import { forEachOwnScopeUse } from "./body-references-own-this.js";
 
 /**
  * The name of a meta property (`new.target`'s `target`): no read of a binding, though the checker may resolve it to
@@ -18,22 +19,20 @@ export function isNewTargetMeta(node: ts.Node): boolean {
   return ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.NewKeyword && node.name.text === "target";
 }
 
+const ownNewTargetCache = new WeakMap<ts.Node, boolean>();
+
 /**
  * Whether `node` reads `new.target` in its own activation: arrows included (an arrow's `new.target` is its enclosing
- * function's), other functions and classes not.
+ * function's), other functions and classes not, save the parts its code evaluates (computed names, heritage), the
+ * boundary `this` has (`forEachOwnScopeUse`). Memoised: an arrow asks once per enclosing function.
  */
 export function referencesOwnNewTarget(node: ts.Node): boolean {
-  let found = false;
-  const visit = (n: ts.Node): void => {
-    if (found) return;
-    if (isNewTargetMeta(n)) {
-      found = true;
-      return;
-    }
-    if ((ts.isFunctionLike(n) && !ts.isArrowFunction(n)) || ts.isClassLike(n)) return;
-    forEachChild(n, visit);
-  };
-  forEachChild(node, visit);
+  const cached = ownNewTargetCache.get(node);
+  if (cached !== undefined) return cached;
+  const children: ts.Node[] = [];
+  forEachChild(node, (child) => void children.push(child));
+  const found = forEachOwnScopeUse(children, isNewTargetMeta, () => true) === true;
+  ownNewTargetCache.set(node, found);
   return found;
 }
 

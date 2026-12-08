@@ -208,12 +208,29 @@ out += typeof new Outer().inner;`,
       "a nested function",
       "function G() { function F() { var a = () => new.target; return a(); } return new F(); }\nout += typeof G();",
     ],
+    [
+      "a method of a class whose constructor reads it (undefined)",
+      "class C { constructor() { out += (new.target === C) + ','; } m() { return (() => new.target)(); } }\n" +
+        "out += typeof new C().m();",
+    ],
+    [
+      "a function, reading this as well",
+      "function F() { this.v = 1; var a = () => this.v + ':' + (new.target === F); out += a() + ','; }\n" +
+        "new F(); F.call({});",
+    ],
   ])(
     "lets an arrow read its function's new.target, inside %s",
     async (_label, body) => {
       await agreesWithNode(`var out = "";\n${body}\n`, true, options());
     },
     SLOW,
+  );
+
+  // (Review) Once class fields are defined on the Prepared path, a field's arrow must read the field initializer's
+  // new.target (undefined), not the constructor's binding: `environmentRead` consults `cx.scope` before
+  // `newTargetOwner`, so a field initializer lowered inside the constructor's scope would capture the constructor's.
+  it.todo(
+    "keeps a class field arrow's new.target undefined: class C { f = () => new.target; constructor() { new.target } }",
   );
 
   // (Review B1) The leading parameter is the Prepared lane's ABI only: on the JS-host lanes the function keeps its old

@@ -6,15 +6,21 @@
  * method's is its `__self` parameter, which the integration loop binds. (#7609) At script level, in strict and sloppy
  * code alike, it is the global Environment Record's [[GlobalThisValue]]. Module code binds it to undefined.
  *
- * (#7844) Beside it, the function Environment Record's other field (§9.1.1.3): [[NewTarget]], which on the Prepared lane
- * only a function with [[Construct]] that reads it (`isNewTargetObserver`) binds. A function with a `__self` of its own
- * (a function expression, a nested declaration) takes [[Construct]]'s record at entry (`enterClosure`); one without (a
- * top-level declaration's unit, a class constructor's) receives its trampoline's take as a leading parameter
- * (`newTargetParameter`), and a direct call passes `undefined`. Every other function's `new.target` is `undefined`.
+ * (#7844) Beside it, the function Environment Record's other field (§9.1.1.3): [[NewTarget]], which on the Prepared
+ * lane only a function with [[Construct]] that reads it (`isNewTargetObserver`) binds. A function with a `__self` of
+ * its own (a function expression, a nested declaration) takes [[Construct]]'s record at entry (`enterClosure`); one
+ * without (a top-level declaration's unit, a class constructor's) receives its trampoline's take as a leading
+ * parameter (`newTargetParameter`), and a direct call passes `undefined`. Every other function's `new.target` is
+ * `undefined`.
  */
-import { isReceiverBindingFunction } from "../shared/body-references-own-this.js";
+import { functionLikeReferencesOwnThis, isReceiverBindingFunction } from "../shared/body-references-own-this.js";
 import { isModuleSourceFile } from "../shared/is-strict-function.js";
-import { isFunctionConstructor, isNewTargetMeta, isNewTargetObserver } from "../shared/new-target-reads.js";
+import {
+  isFunctionConstructor,
+  isNewTargetMeta,
+  isNewTargetObserver,
+  referencesOwnNewTarget,
+} from "../shared/new-target-reads.js";
 import { irIntrinsicFuncRef } from "./callable-bindings.js";
 import { IR_CLOSURE_TAKE_NEW_TARGET } from "./core/closure-invocation-callables.js";
 import { ts } from "../ts-api.js";
@@ -40,8 +46,19 @@ export function bindEntryThis(
   scope.set("this", { kind: "local", value: builder.emitDynCurrentThis(strict), type: irDynamic() });
 }
 
-/** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures (`analyseClosureCaptures`). */
-export const NEW_TARGET = "new.target";
+/** (#7844) The scope binding of a function's `new.target`, which an arrow inside it captures. */
+const NEW_TARGET = "new.target";
+
+/**
+ * The environment-record fields (§9.1.1.3) an arrow reads from its function's, which it captures like a binding
+ * (`analyseClosureCaptures`): `this`, and (#7844) `new.target` where that function binds one.
+ */
+export function arrowInheritedBindings(fn: ts.ArrowFunction): readonly string[] {
+  const names: string[] = [];
+  if (functionLikeReferencesOwnThis(fn)) names.push("this");
+  if (referencesOwnNewTarget(fn)) names.push(NEW_TARGET);
+  return names;
+}
 
 type EntryScope = { set(name: string, binding: LocalThis): unknown };
 
@@ -183,7 +200,9 @@ export function environmentRead(
   );
 }
 
-/** The activation whose [[NewTarget]] a `new.target` reads: the nearest function, field or static block, not an arrow. */
+/**
+ * The activation whose [[NewTarget]] a `new.target` reads: the nearest function, field or static block, not an arrow.
+ */
 function newTargetOwner(expr: ts.Expression): ts.Node | undefined {
   return ts.findAncestor(
     expr.parent,
