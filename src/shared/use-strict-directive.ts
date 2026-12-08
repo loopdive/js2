@@ -79,3 +79,24 @@ export function isUseStrictDirectiveExpression(expr: ts.Expression): boolean {
   if (raw === undefined) return true; // synthesized: cooked text is all there is
   return raw === '"use strict"' || raw === "'use strict'";
 }
+
+/**
+ * (#2923 park fix) Does the eval Script begin with a `"use strict"` directive
+ * prologue? Per §11.2.1 a directive prologue is the leading run of
+ * ExpressionStatements whose expression is a StringLiteral; `"use strict"`
+ * anywhere in that run turns the body strict. A strict eval body carries
+ * early-error + strict-name semantics (function `eval`/`arguments` params,
+ * assignment to `eval`, …) the AST splice does not enforce, so we keep bailing
+ * function declarations in such a body to the dynamic host-eval path.
+ */
+export function evalBodyHasUseStrictDirective(stmts: ts.NodeArray<ts.Statement>): boolean {
+  for (const s of stmts) {
+    if (!ts.isExpressionStatement(s)) break;
+    // Only a plain StringLiteral counts as a directive (a template does not).
+    if (!ts.isStringLiteral(s.expression)) break;
+    // §11.2.2 matches the RAW token (see above).
+    if (isUseStrictDirectiveExpression(s.expression)) return true;
+    // Some other directive (e.g. "use asm") → keep scanning the prologue.
+  }
+  return false;
+}
