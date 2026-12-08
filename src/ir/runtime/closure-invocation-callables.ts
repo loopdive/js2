@@ -80,7 +80,10 @@ export function irClosureInvocationCallableDeclaration(ref: IrFuncRef): IrRuntim
             results: [],
           }
         : kind === "vector"
-          ? { params: Array.from({ length: closureVectorArity(symbol)! }, () => EXTERNAL), results: [EXTERNAL] }
+          ? {
+              params: [scalar("f64"), ...Array.from({ length: closureVectorArity(symbol)! }, () => EXTERNAL)],
+              results: [EXTERNAL],
+            }
           : FIXED[kind];
   return Object.freeze({
     feature: `js.closure.${kind}` as const,

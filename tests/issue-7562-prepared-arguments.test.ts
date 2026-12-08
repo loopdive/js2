@@ -256,7 +256,10 @@ describe("#7562 — first-class arguments with zero formals", () => {
     ],
   ])("%s", (_label, body) => agreesWithNode(body, true, runnerOptions()), SLOW);
   it.each([
-    "(a){return arguments;}",
+    "(a){return a+arguments;}",
+    "(a){var g=function(){return a;};return arguments;}",
+    "(a){function a(){}return arguments;}",
+    "(a){(function(){eval('a=5');})();return arguments;}",
     "(){arguments=1;return arguments;}",
     "(){var arguments=1;return arguments;}",
     "(){return ()=>arguments;}",

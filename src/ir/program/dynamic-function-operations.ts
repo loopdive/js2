@@ -20,6 +20,7 @@ import {
 } from "../core/closure-invocation-callables.js";
 import { argumentOf, callSpliced, closureCall, realmCall, typeErrorThen } from "./dynamic-realm-calls.js";
 import { gap } from "./dynamic-value-gap.js";
+import { numberConst } from "./dynamic-value-types.js";
 import { BOOLEAN, CARRIER, I32, booleanConst, carried, type Arm, type ChainBuilders } from "./dynamic-value-chains.js";
 import {
   IS_OBJECT,
@@ -258,17 +259,27 @@ function boundConstruct(b: Builders, instr: Construct, record: IrValueId): Arm {
     const nested = () => (s: IrValueId) => b.abort(instr, "new on a bound function whose target is bound", s);
     return [
       ...target.instrs,
-      siteVector(instr.args, site),
+      ...siteVector(b, instr.args, site),
       ...constructChain(b, instr, target.value, spliced, nested)(r),
     ];
   };
 }
 
 /** A site's arguments as an argument vector (`js.closure.vector:N`), or null (none) where it passes none. */
-const siteVector = (args: readonly IrValueId[], result: IrValueId): IrInstr =>
-  args.length
-    ? { kind: "call", target: irClosureVectorReference(args.length), args, result, resultType: CARRIER }
-    : { kind: "const", value: { kind: "null", ty: CARRIER }, result, resultType: CARRIER };
+function siteVector(b: Builders, args: readonly IrValueId[], result: IrValueId): IrInstr[] {
+  if (!args.length) return [{ kind: "const", value: { kind: "null", ty: CARRIER }, result, resultType: CARRIER }];
+  const length = b.fresh();
+  return [
+    numberConst(args.length, length),
+    {
+      kind: "call",
+      target: irClosureVectorReference(args.length),
+      args: [length, ...args],
+      result,
+      resultType: CARRIER,
+    },
+  ];
+}
 
 /**
  * `v instanceof C` (§13.10.2 InstanceofOperator) without `@@hasInstance`, which only a program that names `Symbol`
