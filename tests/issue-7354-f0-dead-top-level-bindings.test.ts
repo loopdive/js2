@@ -559,6 +559,23 @@ describe("#7354 F0 — elideDeadTopLevelBindings purity and declaration rules", 
     expect(elide("var pq = 7; export function keys() { return Object.keys(globalThis); }")).toEqual(["pq"]);
   });
 
+  it("reads one named own key of the global object or installs an accessor on a fresh literal without pinning", () => {
+    const scriptVars = (source: string) => elideDeadTopLevelBindings(source, ts.ScriptKind.JS, [], true).elided;
+    const named = `var unused = 1; function f() { k = 1; } f();
+      if (Object.getOwnPropertyDescriptor(this, "k").value !== 1) throw 1;`;
+    const fresh = `var unused = 1; var obj = {}; Object.defineProperty(obj, "p", { get: function () { return 1; } });
+      if (obj.p !== 1 || this.x !== undefined) throw 1;`;
+    for (const source of [named, fresh]) {
+      const result = elideDeadTopLevelBindings(source, ts.ScriptKind.JS, [], true);
+      expect(result.elided).toEqual(["unused"]);
+      expect(node(source)).toBe("returned");
+      expect(node(result.source)).toBe("returned");
+    }
+    // The key `globalThis` holds the global object itself; `__proto__` may link the literal into its chain.
+    expect(scriptVars(named.replace('"k"', '"globalThis"'))).toEqual([]);
+    expect(scriptVars(fresh + " var linked = { __proto__: obj }; linked;")).toEqual([]);
+  });
+
   // ToNumeric of an object runs its valueOf/toString and `+` of a BigInt throws; `!` and `void` never run code.
   it("treats `-`/`+`/`~` as pure only on a primitive operand, and `+` not on a BigInt", () => {
     for (const init of [

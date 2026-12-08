@@ -229,6 +229,16 @@ main's behaviour: `new.target` lowers, so the #7354 F0 rows refuse at a
 `debugger` statement; a sloppy callee's receiver is the global object (#7737);
 an undeclared global write is read back (#7919).
 
+The stack's dead-binding elision keeps every Script var once the global object
+may be observed. Main's undeclared-global writes (#7919) turn off when the
+Script spells `eval`, and the kept `$262` shim spells it, so 7 ES5 files
+regressed in the queue (11.13.1-4-1, directive-prologue `*-accsr-*-runtime`).
+Two uses no longer pin the Script vars: `Object.getOwnPropertyDescriptor(this,
+"k")` / `Object.hasOwn(this, "k")` (reads one named key, the mention scan
+records it), and `Object.defineProperty(o, …)` where `o` is only ever an object
+literal (the accessor cannot reach the global object's chain unless the file
+spells `__proto__` or `setPrototypeOf`).
+
 ### Measurement
 
 Same 4-core cloud box, `acorn-ir-bench2` (compileMulti of acorn.mjs plus a

@@ -55,7 +55,12 @@ import { PositionMap } from "./position-map.js";
 import { subtreeHasEarlyError } from "./compiler/early-errors/index.js"; // (#4464)
 import { GLOBAL_CONSTANTS } from "./shared/ambient-intrinsics.js";
 import { isReceiverBindingFunction } from "./shared/body-references-own-this.js";
-import { isNonReferenceName } from "./shared/binding-writes.js";
+import {
+  isBindingSiteName,
+  isNonReferenceName,
+  occurrenceIsWriteTarget,
+  skipOuterExpressions,
+} from "./shared/binding-writes.js";
 import { hasOtherBindingOrWrite, isNumericLoopIndex } from "./shared/numeric-loop-index.js";
 import { outermostTransparent } from "./shared/transparent-expressions.js";
 import { isInertFunctionMention } from "./shared/function-mention.js";
@@ -190,6 +195,7 @@ function mayInspectScriptVars(node: ts.Node): ReceiverUse {
       ? "instanceof"
       : true;
   }
+  if (readsOneNamedOwnKey(parent, receiver)) return false;
   // These uses can observe identity, truthiness or conversion methods (the latter are pinned separately).
   if (ts.isTypeOfExpression(parent) || ts.isVoidExpression(parent) || ts.isPrefixUnaryExpression(parent)) return false;
   if (
@@ -199,6 +205,97 @@ function mayInspectScriptVars(node: ts.Node): ReceiverUse {
   )
     return false;
   return true;
+}
+
+// `__proto__` or `setPrototypeOf`, spelled anywhere, may link an object into the global object's prototype chain.
+const PROTOTYPE_LINKS = new Set(["__proto__", "setPrototypeOf"]);
+const prototypeLinks = new WeakMap<ts.SourceFile, boolean>();
+function mayLinkPrototypes(sf: ts.SourceFile): boolean {
+  let known = prototypeLinks.get(sf);
+  if (known === undefined) {
+    const visit = (n: ts.Node): boolean | undefined =>
+      ((ts.isIdentifier(n) || ts.isStringLiteralLike(n)) && PROTOTYPE_LINKS.has(n.text)) || forEachChild(n, visit);
+    known = !!visit(sf);
+    prototypeLinks.set(sf, known);
+  }
+  return known;
+}
+
+// `Object.getOwnPropertyDescriptor(this, "k")` and `Object.hasOwn(this, "k")` read only the own key the literal
+// spells, which the mention scan already records (test262 checks a sloppy global write this way).
+const NAMED_OWN_KEY_READERS = new Set(["getOwnPropertyDescriptor", "hasOwn"]);
+function readsOneNamedOwnKey(parent: ts.Node, receiver: ts.Expression): boolean {
+  if (!ts.isCallExpression(parent) || parent.arguments[0] !== receiver) return false;
+  const key = parent.arguments[1];
+  const callee = parent.expression;
+  return (
+    key !== undefined &&
+    ts.isStringLiteralLike(key) &&
+    ts.isPropertyAccessExpression(callee) &&
+    NAMED_OWN_KEY_READERS.has(callee.name.text) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === "Object" &&
+    key.text !== "globalThis" &&
+    !ts.findAncestor(parent, ts.isWithStatement) &&
+    isUnboundIntrinsic(parent.getSourceFile(), "Object")
+  );
+}
+
+// The declarations and writes of `name` anywhere in `sf`. A direct eval cannot add one unnoticed: computed
+// source keeps every candidate anyway, and literal source is scanned like the file.
+const bindingSites = new WeakMap<ts.SourceFile, Map<string, { declarations: ts.Identifier[]; writes: number }>>();
+function bindingSitesOf(sf: ts.SourceFile, name: string): { declarations: ts.Identifier[]; writes: number } {
+  let byFile = bindingSites.get(sf);
+  if (!byFile) bindingSites.set(sf, (byFile = new Map()));
+  let sites = byFile.get(name);
+  if (!sites) {
+    const found = { declarations: [] as ts.Identifier[], writes: 0 };
+    const visit = (n: ts.Node): void => {
+      if (ts.isIdentifier(n) && n.text === name) {
+        if (isBindingSiteName(n)) found.declarations.push(n);
+        else if (!isNonReferenceName(n) && occurrenceIsWriteTarget(n)) found.writes++;
+      }
+      forEachChild(n, visit);
+    };
+    visit(sf);
+    byFile.set(name, (sites = found));
+  }
+  return sites;
+}
+
+/** `name` is the global intrinsic: nothing in the file declares or writes it. */
+function isUnboundIntrinsic(sf: ts.SourceFile, name: string): boolean {
+  const sites = bindingSitesOf(sf, name);
+  return sites.declarations.length === 0 && sites.writes === 0;
+}
+
+/**
+ * `Object.defineProperty(o, …)` with `o` only ever an object literal installs on that fresh object: neither the
+ * global object nor its prototype chain (unless `__proto__` or `setPrototypeOf` links it in) receives the accessor.
+ */
+function installsOnFreshLiteral(installer: ts.Identifier): boolean {
+  const callee = installer.parent;
+  const call = callee.parent;
+  if (
+    !ts.isPropertyAccessExpression(callee) ||
+    callee.name !== installer ||
+    !ts.isCallExpression(call) ||
+    call.expression !== callee ||
+    !ts.isIdentifier(callee.expression) ||
+    callee.expression.text !== "Object"
+  )
+    return false;
+  const target = call.arguments[0];
+  const sf = installer.getSourceFile();
+  if (!target || !ts.isIdentifier(target) || !isUnboundIntrinsic(sf, "Object") || mayLinkPrototypes(sf)) return false;
+  const { declarations, writes } = bindingSitesOf(sf, target.text);
+  const declaration = declarations.length === 1 && writes === 0 ? declarations[0]!.parent : undefined;
+  return (
+    declaration !== undefined &&
+    ts.isVariableDeclaration(declaration) &&
+    declaration.initializer !== undefined &&
+    ts.isObjectLiteralExpression(skipOuterExpressions(declaration.initializer))
+  );
 }
 
 // A custom @@hasInstance or Proxy may pass instanceof's left operand to user code. The Prepared ordinary
@@ -379,7 +476,9 @@ export function elideDeadTopLevelBindings(
     const key = ts.isIdentifier(node) || ts.isStringLiteralLike(node) ? node.text : undefined;
     const unknown = mayRecoverUnspelledCapability(node);
     const hook = unknown || (key !== undefined && INSTANCEOF_HOOK_NAMES.has(key));
-    const accessor = unknown || (key !== undefined && ACCESSOR_INSTALLERS.has(key));
+    const accessor =
+      unknown ||
+      (key !== undefined && ACCESSOR_INSTALLERS.has(key) && !(ts.isIdentifier(node) && installsOnFreshLiteral(node)));
     if (!use && !hook && !accessor) return;
     const pos = literalPos ?? node.getStart(sf);
     if (use) mentions.push({ pos, use });
