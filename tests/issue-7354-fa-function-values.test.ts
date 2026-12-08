@@ -18,7 +18,7 @@ import {
   requiredPreparedEmission,
   type Test262CompileOptions,
 } from "../src/test262/test262-prepared-entry.js";
-import { abortsAtRunTime, agreesWithNode, yieldToRpc } from "./helpers/prepared-node-agreement.js";
+import { agreesWithNode, yieldToRpc } from "./helpers/prepared-node-agreement.js";
 
 const options = (target: "standalone" | "gc" = "standalone"): Test262CompileOptions =>
   ({
@@ -148,21 +148,12 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       "var f = function (a = 1) { return a; }; f();",
       "module-level closure binding 'f' not in module-init Slice 2 scope",
     ],
-    [
-      "an arrow function",
-      "var f = (a) => a; f(1);",
-      "module-level closure binding 'f' not in module-init Slice 2 scope",
-    ],
+    // (#7743) An arrow function in a var is a function value now: an agreement test below.
     // (#7354 F1) A closure returned as a dynamic result is a function value
     // (tests/issue-7354-f1-function-expressions.test.ts), called through a value in slice F2. (#7354 L0c) A captured
     // `var` written after the closure is created is the function's one cell now
     // (tests/issue-7354-l0c-captured-writes.test.ts).
-    // A written parameter: what the slot does not serve yet, each by its own name.
-    [
-      "a nested closure reading a written parameter",
-      "var f = function (a) { var k = function () { return a; }; a = 2; return k(); }; f(1);",
-      'captures non-local binding "a"',
-    ],
+    // (#7909) A nested closure reading a written parameter shares the body entry's cell: an agreement test below.
     // (#7354 L0c) A nested closure writing a parameter shares the carrier's cell now
     // (tests/issue-7354-l0c-captured-writes.test.ts).
     // (#7717) `arguments` aliasing a written parameter: an agreement test below.
@@ -175,9 +166,18 @@ describe("#7354 Fa — function values on the Prepared path", () => {
     expect(await refusal(program)).toContain(message);
   });
 
+  // (#7743) An untyped arrow function stored in a var is called through its function value.
+  it("calls an arrow function stored in a var", () => agreesWithNode("var f = (a) => a; var out = String(f(1));"));
+
   // (#7717) A sloppy closure's mapped arguments object aliases its written parameter.
   it("reads `arguments` aliasing a written parameter", () =>
     agreesWithNode("var f = function (a) { a = 2; return arguments[0]; }; var out = String(f(1)) + f(5, 6);"));
+
+  // (#7909) A written parameter a nested closure reads lives in the body entry's cell, as a captured `var` does.
+  it("reads a written parameter from a nested closure", () =>
+    agreesWithNode(
+      "var f = function (a) { var k = function () { return a; }; a = 2; return k(); }; var out = String(f(1));",
+    ));
 
   // (#7354 L0c) JavaScript hoists the `var`: a function body binds a local read before its declaration at entry.
   it("reads a local declared after the closure that reads it", () =>
@@ -185,9 +185,9 @@ describe("#7354 Fa — function values on the Prepared path", () => {
       "function g() { var k = function () { return x; }; var x = 1; return k(); }\nvar out = String(g());",
     ));
 
-  // (#7354 C2) Sloppy `this` without a receiver would be the global object, which the realm lacks: the run-time abort.
-  it("ends a sloppy function value's `this` without a receiver at the run-time abort", () =>
-    abortsAtRunTime("var f = function () { return this; }; f();"));
+  // (#7354 C2, #7737) Sloppy `this` without a receiver is the global object.
+  it("binds a sloppy function value's `this` without a receiver to the global object", () =>
+    agreesWithNode("var f = function () { return this; }; var out = typeof f();"));
 
   // The ABI join admits a closure only as a lifted closure body's `__self`: a nested function taking a captured
   // closure as a parameter (annotated TypeScript, so it reaches the join) still needs a boundary producer.
@@ -303,6 +303,11 @@ describe("#7354 Fa — the closure contracts", () => {
     ["initialized with a literal without the contract", ["var f = function (a = 1) { return a; };"]],
     // (#7372 2a-3) An Annex B block function of the name writes the var when it is evaluated (§B.3.2.2).
     ["redeclared by a block-level function", ["var f = function (a) { return 1; }; { function f(a) { return 2; } }"]],
+    // A top-level `this.f = ...` writes the Script global's `f`, so the var no longer holds its closure.
+    [
+      "rewritten through top-level `this`",
+      ["var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
+    ],
   ])("refuses a static closure to a var %s", (_, sources) => {
     const { resolver, f } = contractsOf(sources);
     expect(resolver.staticFunctionValue!(f)).toBe(false);
@@ -313,7 +318,6 @@ describe("#7354 Fa — the closure contracts", () => {
   it.each([
     ["in a source that lets the global object escape", "var f = function (a) { return a; }; var g = globalThis;"],
     ["in a source that runs dynamic code", 'var f = function (a) { return a; }; eval("");'],
-    ["rewritten through `this`", "var f = function (a) { return 1; }; this.f = function (a) { return 2; };"],
     ["rewritten through `this` in a function", "var f = function (a) { return 1; }; function w() { this.f = 0; }"],
     ["rewritten through `globalThis.f`", "var f = function (a) { return 1; }; globalThis.f = 0;"],
     ["in a source that reaches `Function` by `constructor`", 'var f = function (a) {}; f.constructor("f = 0")();'],

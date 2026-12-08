@@ -13703,11 +13703,11 @@ function lowerConditionalBranches(
       : resultType(ttype, ftype);
   if (joined.kind === "dynamic")
     [whenTrue, whenFalse] = [
-      [thenBody, whenTrue, expr.whenTrue, thenCx] as const,
-      [elseBody, whenFalse, expr.whenFalse, elseCx] as const,
+      [thenBody, whenTrue, expr.whenTrue, functionObjectLoweringHost(thenCx)] as const,
+      [elseBody, whenFalse, expr.whenFalse, functionObjectLoweringHost(elseCx)] as const,
     ].map(
-      ([body, value, arm, armCx]) =>
-        armOnCarrier(cx.builder, { body, value, box: (v, t) => boxConcreteToDynamic(v, t, arm, armCx) }) ??
+      ([body, value, arm, host]) =>
+        armOnCarrier(cx.builder, { body, value, box: (v) => carrierOperand(v, arm, host) }) ??
         demoteToLegacy("operand-coercion-unsupported", `ir/from-ast: conditional arm has no carrier in ${cx.funcName}`),
     ) as [IrValueId, IrValueId];
   joinScopeStringEncodingFacts(cx.scope, [thenCx.scope, elseCx.scope]);
@@ -16451,13 +16451,13 @@ function liftClosureBody(
     }
   }
   enterClosure(expr, selfV, thisStrict, cx.resolver, scope, builder, (emit) => scaffold(expr, emit));
-  // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '` in assert.js's `sameValue`,
-  // `if (a === undefined) a = 3` in a function value) reads through mutable storage, seeded from its entry value:
-  // the slot a top-level function's reassigned parameter gets. Any other closure keeps its parameters immutable.
-  const mutatedLets = hoisting.collectMutatedLetNames(body, cx.unselected);
+  // (#7106 Stage 4, #7354 Fa) A reassigned parameter (`message += ' '`, `if (a === undefined) a = 3`) reads through the
+  // slot a top-level function's reassigned parameter gets, seeded from its entry value, or (#7909) the body entry's
+  // cell when a function inside shares it (`functionMutations`). Any other closure keeps its parameters immutable.
+  const { mutatedLets, mutableParameter } = hoisting.functionMutations(expr, { ...cx, functionCodeStrict });
   if (functionMemberClosure || writtenParameterSlots) {
     for (const parameter of expr.parameters) {
-      if (!ts.isIdentifier(parameter.name) || !mutatedLets.has(parameter.name.text)) continue;
+      if (!ts.isIdentifier(parameter.name) || !mutableParameter(parameter, parameter.name.text)) continue;
       const binding = scope.get(parameter.name.text);
       if (binding?.kind !== "local") demoteToLegacy("body-shape-rejected", "function-member closure parameter binding");
       const param = { name: parameter.name.text, type: binding.type, value: binding.value };
